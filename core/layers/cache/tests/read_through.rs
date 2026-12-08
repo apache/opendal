@@ -27,6 +27,7 @@ use opendal_core::*;
 use opendal_executor_tokio::TokioExecutor;
 use opendal_layer_cache::{CacheDecision, CacheLayer, CacheReadRequest};
 use opendal_layer_checksum::ChecksumLayer;
+use opendal_layer_throttle::ThrottleLayer;
 use opendal_service_fs::Fs;
 use tokio::sync::Semaphore;
 
@@ -617,9 +618,12 @@ async fn bounded_cache_configuration_and_backend_failures() -> Result<()> {
 }
 
 #[tokio::test]
-async fn disk_cache_reuses_persisted_metadata_and_chunks() -> Result<()> {
+async fn throttled_disk_cache_reuses_persisted_metadata_and_chunks() -> Result<()> {
     let directory = tempfile::tempdir().unwrap();
-    let open_cache = || Operator::new(Fs::default().root(directory.path().to_str().unwrap()));
+    let open_cache = || -> Result<Operator> {
+        let cache = Operator::new(Fs::default().root(directory.path().to_str().unwrap()))?;
+        Ok(cache.layer(ThrottleLayer::new(1024 * 1024, 32 * 1024)))
+    };
     let probe = Probe::verifiable();
     let origin = memory()?.layer(probe.clone());
     origin
@@ -645,7 +649,11 @@ async fn disk_cache_reuses_persisted_metadata_and_chunks() -> Result<()> {
         );
         assert_eq!(stream.read_all().await?.to_vec(), b"cdefg");
     }
-    assert_eq!(probe.observed.reads.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        probe.observed.reads.load(Ordering::Relaxed),
+        1,
+        "the persisted pointer must let the reopened cache serve the read without contacting the source"
+    );
     Ok(())
 }
 

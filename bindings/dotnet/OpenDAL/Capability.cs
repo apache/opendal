@@ -84,8 +84,7 @@ public struct Capability
         CopyWithIfVersionNotMatch = native.copyWithIfVersionNotMatch != 0;
         CopyWithSourceVersion = native.copyWithSourceVersion != 0;
         CopyWithUserMetadata = native.copyWithUserMetadata != 0;
-        CopyWithContentType = native.copyWithContentType != 0;
-        CopyWithContentLanguage = native.copyWithContentLanguage != 0;
+        CopyWithReplaceMetadata = native.copyWithReplaceMetadata != 0;
         CopyCanMulti = native.copyCanMulti != 0;
         CopyMultiMinSize = DecodeLimit(native.copyMultiMinSize);
         CopyMultiMaxSize = DecodeLimit(native.copyMultiMaxSize);
@@ -369,14 +368,9 @@ public struct Capability
     public bool CopyWithUserMetadata { get; private set; }
 
     /// <summary>
-    /// Indicates if copy operations can replace the destination's Content-Type.
+    /// Indicates if copy operations can replace the destination's whole metadata set, including on same-path copies.
     /// </summary>
-    public bool CopyWithContentType { get; private set; }
-
-    /// <summary>
-    /// Indicates if copy operations can replace the destination's Content-Language.
-    /// </summary>
-    public bool CopyWithContentLanguage { get; private set; }
+    public bool CopyWithReplaceMetadata { get; private set; }
 
     /// <summary>
     /// Indicates if copy operations can be split into multiple server-side tasks.

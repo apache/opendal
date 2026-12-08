@@ -45,8 +45,13 @@ tokio = { workspace = true, features = ["rt"] }
 [dev-dependencies]
 futures = { workspace = true, features = ["executor"] }
 http = { workspace = true }
+# The FS origin tests use suffix reads provided by the default operator stack.
+opendal-core = { path = "../../core", version = "0.59.5", default-features = false, features = [
+  "auto-simulate",
+] }
 opendal-executor-tokio = { path = "../../executors/tokio", version = "0.59.5" }
 opendal-layer-checksum = { path = "../checksum", version = "0.59.5" }
+opendal-layer-throttle = { path = "../throttle", version = "0.59.5" }
 opendal-service-fs = { path = "../../services/fs", version = "0.59.5" }
 opendal-service-http = { path = "../../services/http", version = "0.59.5" }
 tempfile = "3"

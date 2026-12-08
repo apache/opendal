@@ -914,6 +914,10 @@ mod tests {
         fn execute(&self, future: BoxedStaticFuture<()>) {
             tokio::spawn(future);
         }
+
+        fn sleep(&self, duration: Duration) -> Option<BoxedStaticFuture<()>> {
+            Some(Box::pin(sleep(duration)))
+        }
     }
 
     #[derive(Debug, Clone, Default)]

@@ -447,17 +447,14 @@ pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
         // https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/423
         // We should retry it when we get 423 error.
         423 => (ErrorKind::RateLimited, true),
-        // Service like Upyun could return 499 error with a message like:
-        // Client Disconnect, we should retry it.
         499 => (ErrorKind::Unexpected, true),
         500 | 502 | 503 | 504 => (ErrorKind::Unexpected, true),
         _ => (ErrorKind::Unexpected, false),
     };
 
-    let (message, _github_content_err) =
-        serde_json::from_reader::<_, GithubError>(bs.clone().reader())
-            .map(|github_content_err| (format!("{github_content_err:?}"), Some(github_content_err)))
-            .unwrap_or_else(|_| (String::from_utf8_lossy(&bs).into_owned(), None));
+    let message = serde_json::from_reader::<_, GithubError>(bs.clone().reader())
+        .map(|github_content_err| format!("{github_content_err:?}"))
+        .unwrap_or_else(|_| String::from_utf8_lossy(&bs).into_owned());
 
     let mut err = Error::new(kind, message);
 

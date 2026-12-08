@@ -64,3 +64,28 @@ async fn main() -> Result<()> {
     Ok(())
 }
 ```
+
+For an ordinary internal or third-party OBS service endpoint (bucket configured
+separately, not a bucket-bound CNAME), enable virtual host style so requests are
+addressed as `{bucket}.{endpoint}` and signed with `/bucket/...`:
+
+```rust,no_run
+# use opendal_core::Result;
+# use opendal_service_obs::Obs;
+# fn main() -> Result<()> {
+let builder = Obs::default()
+    .bucket("example-bucket")
+    .endpoint("http://obs.internal.example")
+    .enable_virtual_host_style()
+    .access_key_id("access_key_id")
+    .secret_access_key("secret_access_key");
+# let _ = builder;
+# Ok(())
+# }
+```
+
+Virtual host style needs `{bucket}.{endpoint host}` to resolve in DNS. The signed
+host comes from the endpoint's host only, without its port or path. A literal IP
+endpoint has no bucket-prefixed hostname to resolve, and this service does not
+support putting the bucket in the request path, so a separately configured
+bucket cannot be reached through a literal IP endpoint.

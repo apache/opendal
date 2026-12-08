@@ -75,8 +75,7 @@ Capability parse_capability(const ffi::Capability &cap) {
   capability.copy_with_if_version_not_match = cap.copy_with_if_version_not_match;
   capability.copy_with_source_version = cap.copy_with_source_version;
   capability.copy_with_user_metadata = cap.copy_with_user_metadata;
-  capability.copy_with_content_type = cap.copy_with_content_type;
-  capability.copy_with_content_language = cap.copy_with_content_language;
+  capability.copy_with_replace_metadata = cap.copy_with_replace_metadata;
   capability.copy_can_multi = cap.copy_can_multi;
   capability.copy_multi_min_size = cap.copy_multi_min_size;
   capability.copy_multi_max_size = cap.copy_multi_max_size;

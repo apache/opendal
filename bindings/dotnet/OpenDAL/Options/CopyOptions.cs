@@ -86,27 +86,31 @@ public sealed class CopyOptions : IOptions<OpenDALCopyOptions>
     public string? SourceVersion { get; init; }
 
     /// <summary>
-    /// Replaces the destination's whole metadata set and stores exactly these user metadata entries; every field left unset takes the service default.
+    /// Replace the destination's metadata set. Defaults to <see langword="false"/>.
+    /// </summary>
+    /// <seealso cref="Capability.CopyWithReplaceMetadata"/>
+    public bool ReplaceMetadata { get; init; }
+
+    /// <summary>
+    /// Store these entries as the destination's complete user metadata.
     /// </summary>
     /// <seealso cref="Capability.CopyWithUserMetadata"/>
     public IReadOnlyDictionary<string, string>? UserMetadata { get; init; }
 
     /// <summary>
-    /// Replaces the destination's whole metadata set and stores this Content-Type; omitted user metadata and other fields take the service default.
+    /// Request the destination's Content-Type when replacing metadata.
     /// </summary>
     /// <remarks>
     /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
     /// </remarks>
-    /// <seealso cref="Capability.CopyWithContentType"/>
     public string? ContentType { get; init; }
 
     /// <summary>
-    /// Replaces the destination's whole metadata set and stores this Content-Language; omitted user metadata and other fields take the service default.
+    /// Request the destination's Content-Language when replacing metadata.
     /// </summary>
     /// <remarks>
     /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
     /// </remarks>
-    /// <seealso cref="Capability.CopyWithContentLanguage"/>
     public string? ContentLanguage { get; init; }
 
     /// <summary>
@@ -144,6 +148,7 @@ public sealed class CopyOptions : IOptions<OpenDALCopyOptions>
         native.IfVersionNotMatch = writer.String(IfVersionNotMatch);
         native.IfNotChanged = writer.MetadataPointer(IfNotChanged);
         native.SourceVersion = writer.String(SourceVersion);
+        native.ReplaceMetadata = ReplaceMetadata ? (byte)1 : (byte)0;
         (native.UserMetadataHasValue, native.UserMetadataKeys, native.UserMetadataValues, native.UserMetadataLen) = writer.Pairs(UserMetadata);
         native.ContentType = writer.String(ContentType);
         native.ContentLanguage = writer.String(ContentLanguage);
@@ -176,6 +181,7 @@ internal struct OpenDALCopyOptions
     public IntPtr IfVersionNotMatch;
     public IntPtr IfNotChanged;
     public IntPtr SourceVersion;
+    public byte ReplaceMetadata;
     public byte UserMetadataHasValue;
     public IntPtr UserMetadataKeys;
     public IntPtr UserMetadataValues;

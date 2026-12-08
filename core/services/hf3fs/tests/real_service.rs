@@ -20,7 +20,7 @@
 use std::time::Duration;
 
 use futures::TryStreamExt;
-use opendal_core::{ErrorKind, Executor, Operator};
+use opendal_core::{Entry, ErrorKind, Executor, Operator};
 use opendal_executor_tokio::TokioExecutor;
 use opendal_service_hf3fs::Hf3fs;
 
@@ -108,6 +108,49 @@ async fn read_write_ranges_and_metadata() {
         ErrorKind::NotFound
     );
     assert_eq!(buffer.to_vec(), data);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a real 3FS mount and USRBIO library"]
+async fn list_options_on_mount() {
+    let (dir, op) = fixture(4096);
+    std::fs::create_dir_all(dir.path().join("tree/nested")).unwrap();
+    for path in [
+        "tree/z.bin",
+        "tree/a.txt",
+        "tree/b.bin",
+        "tree/nested/z.txt",
+    ] {
+        std::fs::write(dir.path().join(path), b"data").unwrap();
+    }
+
+    let entries = op.list_with("tree/").recursive(true).await.unwrap();
+    let mut paths: Vec<_> = entries.iter().map(Entry::path).collect();
+    paths.sort_unstable();
+    assert_eq!(
+        paths,
+        [
+            "tree/",
+            "tree/a.txt",
+            "tree/b.bin",
+            "tree/nested/",
+            "tree/nested/z.txt",
+            "tree/z.bin",
+        ]
+    );
+
+    let entries = op
+        .list_with("tree/")
+        .start_after("tree/b.bin")
+        .await
+        .unwrap();
+    let paths: Vec<_> = entries.iter().map(Entry::path).collect();
+    assert_eq!(paths, ["tree/nested/", "tree/z.bin"]);
+
+    let entries = op.list_with("tree/").glob("**/*.txt").await.unwrap();
+    let mut paths: Vec<_> = entries.iter().map(Entry::path).collect();
+    paths.sort_unstable();
+    assert_eq!(paths, ["tree/a.txt", "tree/nested/z.txt"]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

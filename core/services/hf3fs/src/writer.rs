@@ -29,17 +29,17 @@ pub(crate) struct Hf3fsWriter {
     core: Arc<Hf3fsCore>,
     path: PathBuf,
     executor: Executor,
-    options: OpWrite,
+    concurrent: usize,
     inner: Option<oio::PositionWriter<Hf3fsWriteHandle>>,
 }
 
 impl Hf3fsWriter {
-    pub fn new(core: Arc<Hf3fsCore>, path: PathBuf, executor: Executor, options: OpWrite) -> Self {
+    pub fn new(core: Arc<Hf3fsCore>, path: PathBuf, executor: Executor, concurrent: usize) -> Self {
         Self {
             core,
             path,
             executor,
-            options,
+            concurrent,
             inner: None,
         }
     }
@@ -48,7 +48,6 @@ impl Hf3fsWriter {
         if self.inner.is_none() {
             let path = self.path.clone();
             let api = self.core.api.clone();
-            let exclusive = self.options.if_not_exists();
             let file = tokio::task::spawn_blocking(move || {
                 if let Some(parent) = path.parent() {
                     std::fs::create_dir_all(parent).map_err(new_std_io_error)?;
@@ -56,17 +55,9 @@ impl Hf3fsWriter {
                 let file = std::fs::OpenOptions::new()
                     .write(true)
                     .create(true)
-                    .create_new(exclusive)
                     .truncate(true)
                     .open(path)
-                    .map_err(|e| {
-                        if exclusive && e.kind() == std::io::ErrorKind::AlreadyExists {
-                            Error::new(ErrorKind::ConditionNotMatch, "file already exists")
-                                .set_source(e)
-                        } else {
-                            new_std_io_error(e)
-                        }
-                    })?;
+                    .map_err(new_std_io_error)?;
                 RegisteredFile::new(api, file)
             })
             .await
@@ -77,7 +68,7 @@ impl Hf3fsWriter {
                     file,
                     driver: self.core.write.clone(),
                 },
-                self.options.concurrent(),
+                self.concurrent,
             ));
         }
         Ok(self.inner.as_mut().expect("writer initialized"))
@@ -174,7 +165,7 @@ mod tests {
             core,
             target.clone(),
             Executor::with(TokioExecutor::default()),
-            OpWrite::new(),
+            1,
         );
         writer.abort().await.unwrap();
         assert!(!target.exists());
@@ -193,20 +184,12 @@ mod tests {
             write,
         });
 
-        let (options, _) = OpWrite::from_options(
-            &Capability::default(),
-            options::WriteOptions {
-                concurrent: 2,
-                ..Default::default()
-            },
-        )
-        .unwrap();
         let target = dir.path().join("opened/file");
         let mut writer = Hf3fsWriter::new(
             core,
             target.clone(),
             Executor::with(TokioExecutor::default()),
-            options,
+            2,
         );
 
         // First write stays cached in PositionWriter; second write spawns an

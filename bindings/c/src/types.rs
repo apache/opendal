@@ -553,12 +553,14 @@ mod option_tests {
             opendal_copy_options::opendal_copy_options_set_source_content_length_hint(opts, 4096);
             opendal_copy_options::opendal_copy_options_set_concurrent(opts, 4);
             opendal_copy_options::opendal_copy_options_set_chunk(opts, 1024);
+            opendal_copy_options::opendal_copy_options_set_replace_metadata(opts, true);
             assert_eq!(
                 (*opts).to_core(),
                 options::CopyOptions {
                     if_not_exists: true,
                     if_match: Some("\"m\"".to_string()),
                     source_version: Some("v1".to_string()),
+                    replace_metadata: true,
                     source_content_length_hint: Some(4096),
                     concurrent: 4,
                     chunk: Some(1024),
@@ -574,8 +576,10 @@ mod option_tests {
             assert_eq!(core.chunk, Some(0));
             opendal_copy_options::opendal_copy_options_set_if_match(opts, std::ptr::null());
             opendal_copy_options::opendal_copy_options_set_source_version(opts, std::ptr::null());
+            opendal_copy_options::opendal_copy_options_set_replace_metadata(opts, false);
             let core = (*opts).to_core();
             assert_eq!((core.if_match, core.source_version), (None, None));
+            assert!(!core.replace_metadata);
 
             opendal_copy_options::opendal_copy_options_free(opts);
         }

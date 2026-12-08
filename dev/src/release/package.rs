@@ -834,9 +834,41 @@ mod tests {
         let manifest = std::fs::read_to_string(&manifest_path).unwrap();
         assert_eq!(manifest.matches(" v0.59.6").count(), 5);
         assert!(manifest.contains("example.org/dependency v1.2.3"));
-        let linux = std::fs::read_to_string(bundled.join("companion_linux_arm64.go")).unwrap();
-        assert!(linux.contains("//go:build !opendal_external_lib && linux && !android && arm64"));
-        assert!(linux.contains("opendal.apache.org/go/artifacts/linux-arm64"));
+        let formatted_artifact = concat!(
+            "\tCurrent = Artifact{\n",
+            "\t\tData:               artifact.Data,\n",
+            "\t\tCompressedSHA256:   artifact.CompressedSHA256,\n",
+            "\t\tUncompressedSHA256: artifact.UncompressedSHA256,\n",
+            "\t\tUncompressedSize:   artifact.UncompressedSize,\n",
+            "\t}\n",
+        );
+        for (goos, goarch, extra_constraint) in [
+            ("darwin", "arm64", " && !ios"),
+            ("linux", "amd64", " && !android"),
+            ("linux", "arm64", " && !android"),
+            ("windows", "amd64", ""),
+            ("windows", "arm64", ""),
+        ] {
+            let wrapper_name = format!("companion_{goos}_{goarch}.go");
+            let wrapper = std::fs::read_to_string(bundled.join(&wrapper_name))
+                .unwrap_or_else(|err| panic!("failed to read {wrapper_name}: {err}"));
+            let module = format!("opendal.apache.org/go/artifacts/{goos}-{goarch}");
+            assert!(manifest.contains(&format!("\t{module} v0.59.6\n")));
+            assert!(
+                wrapper.contains(&format!(
+                    "//go:build !opendal_external_lib && {goos}{extra_constraint} && {goarch}\n"
+                )),
+                "{wrapper_name}: unexpected build constraint"
+            );
+            assert!(
+                wrapper.contains(&format!("import artifact \"{module}\"\n")),
+                "{wrapper_name}: unexpected artifact import"
+            );
+            assert!(
+                wrapper.contains(formatted_artifact),
+                "{wrapper_name}: expected a gofmt-aligned Artifact literal"
+            );
+        }
         assert!(update_go_version(&root, &Version::new(0, 60, 0)));
         assert_eq!(
             std::fs::read_to_string(manifest_path)

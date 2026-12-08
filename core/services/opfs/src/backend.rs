@@ -108,21 +108,15 @@ impl Service for OpfsBackend {
         Ok(RpStat::new(meta.build()))
     }
     fn read(&self, _ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<OpfsReader> = {
-            Ok(oio::StreamReader::new(OpfsReader::new(
-                self.clone(),
-                path,
-                args,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::StreamReader::new(OpfsReader::new(
+            self.clone(),
+            path,
+            args,
+        )))
     }
 
     fn list(&self, _ctx: &OperationContext, path: &str, _args: OpList) -> Result<Self::Lister> {
-        let output: OpfsLister = { Ok(OpfsLister::new(self.core.clone(), path.to_string())) }?;
-
-        Ok(output)
+        Ok(OpfsLister::new(self.core.clone(), path.to_string()))
     }
 
     async fn create_dir(
@@ -139,19 +133,13 @@ impl Service for OpfsBackend {
     }
 
     fn write(&self, _ctx: &OperationContext, path: &str, _args: OpWrite) -> Result<Self::Writer> {
-        let output: OpfsWriter = { Ok(OpfsWriter::new(self.core.clone(), path.to_string())) }?;
-
-        Ok(output)
+        Ok(OpfsWriter::new(self.core.clone(), path.to_string()))
     }
 
     fn delete(&self, _ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::OneShotDeleter<OpfsDeleter> = {
-            Ok(oio::OneShotDeleter::new(OpfsDeleter::new(
-                self.core.clone(),
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::OneShotDeleter::new(OpfsDeleter::new(
+            self.core.clone(),
+        )))
     }
 
     fn copy(&self, _: &OperationContext, _: &str, _: &str, _: OpCopy) -> Result<Self::Copier> {

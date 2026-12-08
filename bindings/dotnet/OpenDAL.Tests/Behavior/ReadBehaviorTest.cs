@@ -157,7 +157,9 @@ public sealed class ReadBehaviorTest : BehaviorTestBase
 
         var ex = Assert.Throws<OpenDALException>(() => Op.Read(NewPath("missing")));
 
-        Assert.True(IsMissingError(ex));
+        Assert.True(
+            IsMissingError(ex),
+            $"Expected a missing-path error, received {ex.Code}.\n{ex.Message}");
     }
 
     [Fact]
@@ -170,7 +172,9 @@ public sealed class ReadBehaviorTest : BehaviorTestBase
 
         var ex = await Assert.ThrowsAsync<OpenDALException>(() => Op.ReadAsync(NewPath("missing-async"), cancellationToken: CT));
 
-        Assert.True(IsMissingError(ex));
+        Assert.True(
+            IsMissingError(ex),
+            $"Expected a missing-path error, received {ex.Code}.\n{ex.Message}");
     }
 
     [Fact]

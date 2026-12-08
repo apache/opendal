@@ -338,6 +338,7 @@ func TestCopyWithSourceContentLengthHintZero(t *testing.T) {
 		ffi.cCopyOptionsSetIfNotExists = func(*opendalCopyOptions, bool) {}
 		ffi.cCopyOptionsSetIfMatch = func(*opendalCopyOptions, *byte) {}
 		ffi.cCopyOptionsSetSourceVersion = func(*opendalCopyOptions, *byte) {}
+		ffi.cCopyOptionsSetReplaceMetadata = func(*opendalCopyOptions, bool) {}
 		ffi.cCopyOptionsSetSourceContentLengthHint = func(opts *opendalCopyOptions, hint uint64) {
 			if opts != cOpts {
 				t.Fatalf("copy options = %p, want %p", opts, cOpts)

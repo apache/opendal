@@ -48,7 +48,7 @@ cargo build --package opendal-lua --release
 
 # Step 2: copy it to your Lua shared-library directory.
 # Adjust the path for your Lua version and OS.
-cp ../../target/release/libopendal_lua.so /usr/lib/lua/5.2/opendal.so
+cp target/release/libopendal_lua.so /usr/lib/lua/5.2/opendal.so
 ```
 
 Alternatively, use LuaRocks with the bundled rockspec:

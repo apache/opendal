@@ -437,19 +437,11 @@ impl Capability {
     }
 
     /// @yard
-    /// @def copy_with_content_type
-    /// Indicates if copy operations can replace the destination's Content-Type.
+    /// @def copy_with_replace_metadata
+    /// Indicates if copy operations can replace the destination's whole metadata set, including on same-path copies.
     /// @return [Boolean]
-    pub fn copy_with_content_type(&self) -> bool {
-        self.0.copy_with_content_type()
-    }
-
-    /// @yard
-    /// @def copy_with_content_language
-    /// Indicates if copy operations can replace the destination's Content-Language.
-    /// @return [Boolean]
-    pub fn copy_with_content_language(&self) -> bool {
-        self.0.copy_with_content_language()
+    pub fn copy_with_replace_metadata(&self) -> bool {
+        self.0.copy_with_replace_metadata()
     }
 
     /// @yard
@@ -889,12 +881,8 @@ pub fn include(ruby: &Ruby, gem_module: &RModule) -> Result<(), Error> {
         method!(Capability::copy_with_user_metadata, 0),
     )?;
     class.define_method(
-        "copy_with_content_type",
-        method!(Capability::copy_with_content_type, 0),
-    )?;
-    class.define_method(
-        "copy_with_content_language",
-        method!(Capability::copy_with_content_language, 0),
+        "copy_with_replace_metadata",
+        method!(Capability::copy_with_replace_metadata, 0),
     )?;
     class.define_method("copy_can_multi", method!(Capability::copy_can_multi, 0))?;
     class.define_method(

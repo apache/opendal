@@ -20,9 +20,6 @@
 //! This crate intentionally does not depend on `libfuzzer-sys` so that its
 //! unit tests can run with the standard test harness.
 
-#[path = "../../tests/behavior/logging.rs"]
-pub mod logging;
-
 use arbitrary::Arbitrary;
 use arbitrary::Unstructured;
 use opendal::Operator;

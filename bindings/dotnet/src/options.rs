@@ -527,6 +527,7 @@ pub struct OpendalCopyOptions {
     pub if_version_not_match: *const c_char,
     pub if_not_changed: *const OpendalMetadata,
     pub source_version: *const c_char,
+    pub replace_metadata: u8,
     pub user_metadata_has_value: u8,
     pub user_metadata_keys: *const *const c_char,
     pub user_metadata_values: *const *const c_char,
@@ -553,6 +554,7 @@ impl NativeOptions for OpendalCopyOptions {
             borrowed_string(self.if_version_not_match, "if_version_not_match")?;
         options.if_not_changed = borrowed_metadata(self.if_not_changed)?;
         options.source_version = borrowed_string(self.source_version, "source_version")?;
+        options.replace_metadata = self.replace_metadata != 0;
         options.user_metadata = borrowed_string_pairs(
             self.user_metadata_has_value,
             self.user_metadata_keys,
@@ -587,6 +589,7 @@ impl Default for OpendalCopyOptions {
             if_version_not_match: std::ptr::null(),
             if_not_changed: std::ptr::null(),
             source_version: std::ptr::null(),
+            replace_metadata: 0,
             user_metadata_has_value: 0,
             user_metadata_keys: std::ptr::null(),
             user_metadata_values: std::ptr::null(),

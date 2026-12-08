@@ -622,14 +622,20 @@ mod tests {
         let vector_crc = BASE64_STANDARD.encode(0xae8b_1486_0a79_9888_u64.to_le_bytes());
         for (outcome, expected_error) in [
             (created().body(Bytes::new()).unwrap(), None),
-            (crc64_mismatch(), Some(ErrorKind::ChecksumMismatch)),
+            (
+                crc64_mismatch(),
+                Some((
+                    ErrorKind::ChecksumMismatch,
+                    Error::is_persistent as fn(&Error) -> bool,
+                )),
+            ),
             (
                 Response::builder()
                     .status(StatusCode::PRECONDITION_FAILED)
                     .header("x-ms-error-code", "AppendPositionConditionNotMet")
                     .body(Bytes::new())
                     .unwrap(),
-                Some(ErrorKind::Conflict),
+                Some((ErrorKind::Conflict, Error::is_permanent)),
             ),
         ] {
             let transport = ScriptedTransport::new(vec![
@@ -654,10 +660,10 @@ mod tests {
                 .unwrap();
             writer.write("a").await.unwrap();
             let result = writer.write("123456789").await;
-            if let Some(kind) = expected_error {
+            if let Some((kind, check_status)) = expected_error {
                 let err = result.unwrap_err();
                 assert_eq!(err.kind(), kind);
-                assert!(err.is_persistent());
+                assert!(check_status(&err), "{err}");
                 writer.abort().await.unwrap();
             } else {
                 result.unwrap();

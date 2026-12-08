@@ -17,7 +17,7 @@
 
 use crate::{datetime_to_timestamp, timestamp_to_datetime};
 use object_store::{
-    Attribute, AttributeValue, GetOptions, GetRange, ObjectMeta, PutOptions, PutResult,
+    Attribute, AttributeValue, GetOptions, GetRange, GetResult, ObjectMeta, PutOptions, PutResult,
 };
 use opendal::raw::*;
 use opendal::*;
@@ -50,11 +50,12 @@ pub fn parse_op_stat(args: &OpStat) -> Result<GetOptions> {
         options.if_unmodified_since = timestamp_to_datetime(if_unmodified_since);
     }
 
+    check_get_conditions(&options)?;
     Ok(options)
 }
 
 /// Parse OpRead arguments to object_store GetOptions
-pub fn parse_op_read(args: &OpRead, range: BytesRange) -> Result<GetOptions> {
+pub fn parse_op_read(args: &OpRead) -> Result<GetOptions> {
     let mut options = GetOptions::default();
 
     if let Some(version) = args.version() {
@@ -77,30 +78,47 @@ pub fn parse_op_read(args: &OpRead, range: BytesRange) -> Result<GetOptions> {
         options.if_unmodified_since = timestamp_to_datetime(if_unmodified_since);
     }
 
-    match range {
+    check_get_conditions(&options)?;
+    Ok(options)
+}
+
+pub fn format_get_range(range: BytesRange) -> Result<Option<GetRange>> {
+    let range = match range {
         BytesRange::Range {
             offset: 0,
             size: None,
-        } => {}
-        BytesRange::Range { offset, size } => match size {
-            Some(size) => {
-                let end = offset.checked_add(size).ok_or_else(|| {
-                    Error::new(ErrorKind::RangeNotSatisfied, "range exceeds content length")
-                        .with_context("offset", offset)
-                        .with_context("size", size)
-                })?;
-                options.range = Some(GetRange::Bounded(offset..end));
-            }
-            None => {
-                options.range = Some(GetRange::Offset(offset));
-            }
-        },
-        BytesRange::Suffix { size } => {
-            options.range = Some(GetRange::Suffix(size));
+        } => None,
+        BytesRange::Range {
+            offset,
+            size: Some(size),
+        } => {
+            let end = offset.checked_add(size).ok_or_else(|| {
+                Error::new(ErrorKind::RangeNotSatisfied, "range exceeds content length")
+                    .with_context("offset", offset)
+                    .with_context("size", size)
+            })?;
+            Some(GetRange::Bounded(offset..end))
         }
-    }
+        BytesRange::Range { offset, size: None } => Some(GetRange::Offset(offset)),
+        BytesRange::Suffix { size } => Some(GetRange::Suffix(size)),
+    };
+    Ok(range)
+}
 
-    Ok(options)
+fn check_get_conditions(options: &GetOptions) -> Result<()> {
+    // GetOptions follows HTTP precedence and skips time conditions in these pairs.
+    let pair = if options.if_match.is_some() && options.if_unmodified_since.is_some() {
+        "if_match and if_unmodified_since"
+    } else if options.if_none_match.is_some() && options.if_modified_since.is_some() {
+        "if_none_match and if_modified_since"
+    } else {
+        return Ok(());
+    };
+    Err(Error::new(
+        ErrorKind::Unsupported,
+        "object_store cannot enforce both conditions",
+    )
+    .with_context("conditions", pair))
 }
 
 /// Parse OpWrite arguments to object_store PutOptions
@@ -161,6 +179,74 @@ pub fn format_put_result(result: PutResult) -> Metadata {
 
 /// Format `object_store::ObjectMeta` to `opendal::Metadata`.
 pub fn format_metadata(meta: &ObjectMeta) -> Metadata {
+    metadata_builder(meta).build()
+}
+
+/// Format the metadata and attributes that the store returns in a read or head response.
+pub(super) fn format_get_metadata(result: &GetResult) -> Metadata {
+    let mut metadata = metadata_builder(&result.meta);
+    if result.attributes.is_empty() {
+        return metadata.build();
+    }
+
+    // Compact metadata stores a u16 bitmap and a u16 end offset per field.
+    const INDEX_BYTES: usize = size_of::<u16>();
+    let mut remaining_bytes = u16::MAX as usize - INDEX_BYTES;
+    for identity in [result.meta.e_tag.as_deref(), result.meta.version.as_deref()]
+        .into_iter()
+        .flatten()
+    {
+        remaining_bytes = remaining_bytes.saturating_sub(INDEX_BYTES + identity.len());
+    }
+
+    let mut header = |attribute| {
+        let value = result.attributes.get(&attribute)?;
+        remaining_bytes = remaining_bytes.checked_sub(INDEX_BYTES + value.len())?;
+        Some(value.as_ref())
+    };
+    if let Some(value) = header(Attribute::CacheControl) {
+        metadata.cache_control(value);
+    }
+    if let Some(value) = header(Attribute::ContentDisposition) {
+        metadata.content_disposition(value);
+    }
+    if let Some(value) = header(Attribute::ContentEncoding) {
+        metadata.content_encoding(value);
+    }
+    if let Some(value) = header(Attribute::ContentLanguage) {
+        metadata.content_language(value);
+    }
+    if let Some(value) = header(Attribute::ContentType) {
+        metadata.content_type(value);
+    }
+
+    let mut user_metadata = Vec::new();
+    // Keep user metadata as a unit. The map has a field offset, a pair count,
+    // and two offsets per pair.
+    let mut map_size = 2 * INDEX_BYTES;
+    for (attribute, value) in &result.attributes {
+        if let Attribute::Metadata(key) = attribute {
+            map_size = map_size
+                .saturating_add(2 * INDEX_BYTES)
+                .saturating_add(key.len())
+                .saturating_add(value.len());
+            if map_size > remaining_bytes {
+                return metadata.build();
+            }
+            user_metadata.push((key.as_ref(), value.as_ref()));
+        }
+    }
+    if !user_metadata.is_empty() {
+        metadata.user_metadata(
+            user_metadata
+                .into_iter()
+                .map(|(key, value)| (key.to_owned(), value.to_owned())),
+        );
+    }
+    metadata.build()
+}
+
+fn metadata_builder(meta: &ObjectMeta) -> MetadataBuilder {
     let mut metadata = MetadataBuilder::file(meta.size);
     if let Some(last_modified) = datetime_to_timestamp(meta.last_modified) {
         metadata.last_modified(last_modified);
@@ -171,7 +257,7 @@ pub fn format_metadata(meta: &ObjectMeta) -> Metadata {
     if let Some(version) = &meta.version {
         metadata.version(version);
     }
-    metadata.build()
+    metadata
 }
 
 #[cfg(test)]
@@ -179,10 +265,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_parse_op_read_suffix_range() -> Result<()> {
-        let opts = parse_op_read(&OpRead::new(), BytesRange::suffix(8))?;
-
-        assert_eq!(opts.range, Some(GetRange::Suffix(8)));
+    fn test_format_get_suffix_range() -> Result<()> {
+        assert_eq!(
+            format_get_range(BytesRange::suffix(8))?,
+            Some(GetRange::Suffix(8))
+        );
         Ok(())
     }
 }

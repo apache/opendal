@@ -787,6 +787,15 @@ struct CopyOptions {
   /// that cannot split copy operations can ignore it. `0` has the same behavior
   /// as `std::nullopt`.
   std::optional<std::size_t> chunk;
+  /// Replace the destination's metadata set. Defaults to `false`.
+  ///
+  /// When enabled, the copy clears the copied metadata and uses service
+  /// defaults. Same-path copy is allowed and keeps the copied version's
+  /// content.
+  ///
+  /// The operation returns `Unsupported` when enabled without
+  /// `opendal::Capability::copy_with_replace_metadata`.
+  bool replace_metadata{false};
 };
 
 /**

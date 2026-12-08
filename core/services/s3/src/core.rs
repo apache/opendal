@@ -537,6 +537,17 @@ impl S3Core {
         req
     }
 
+    fn write_content_encoding<'a>(&self, args: &'a OpWrite) -> Option<&'a str> {
+        // Directory buckets accept only aws-chunked. Omit other presentation
+        // values without changing the body.
+        args.content_encoding().filter(|encoding| {
+            !self.signer_spec.is_express
+                || encoding
+                    .trim_matches([' ', '\t'])
+                    .eq_ignore_ascii_case("aws-chunked")
+        })
+    }
+
     pub fn insert_metadata_headers(
         &self,
         mut req: http::request::Builder,
@@ -555,7 +566,7 @@ impl S3Core {
             req = req.header(CONTENT_DISPOSITION, pos)
         }
 
-        if let Some(encoding) = args.content_encoding() {
+        if let Some(encoding) = self.write_content_encoding(args) {
             req = req.header(CONTENT_ENCODING, encoding);
         }
 
@@ -1004,22 +1015,25 @@ impl S3Core {
             req = req.header(constants::X_AMZ_COPY_SOURCE_IF_MATCH, source_if_match);
         }
 
-        // Without REPLACE, S3 copies the source metadata and ignores these headers.
-        if args.content_type().is_some()
-            || args.content_language().is_some()
-            || args.user_metadata().is_some()
-        {
+        if let Some(storage_class) = &self.default_storage_class {
+            req = req.header(
+                HeaderName::from_static(constants::X_AMZ_STORAGE_CLASS),
+                storage_class,
+            );
+        }
+
+        if args.replace_metadata() {
             req = req.header(constants::X_AMZ_METADATA_DIRECTIVE, "REPLACE");
-        }
-        if let Some(mime) = args.content_type() {
-            req = req.header(CONTENT_TYPE, mime);
-        }
-        if let Some(language) = args.content_language() {
-            req = req.header(CONTENT_LANGUAGE, language);
-        }
-        if let Some(user_metadata) = args.user_metadata() {
-            for (key, value) in user_metadata {
-                req = req.header(format!("{X_AMZ_META_PREFIX}{key}"), value);
+            if let Some(mime) = args.content_type() {
+                req = req.header(CONTENT_TYPE, mime);
+            }
+            if let Some(language) = args.content_language() {
+                req = req.header(CONTENT_LANGUAGE, language);
+            }
+            if let Some(user_metadata) = args.user_metadata() {
+                for (key, value) in user_metadata {
+                    req = req.header(format!("{X_AMZ_META_PREFIX}{key}"), value);
+                }
             }
         }
 
@@ -1202,7 +1216,7 @@ impl S3Core {
             req = req.header(CACHE_CONTROL, cache_control)
         }
 
-        if let Some(content_encoding) = args.content_encoding() {
+        if let Some(content_encoding) = self.write_content_encoding(args) {
             req = req.header(CONTENT_ENCODING, content_encoding)
         }
 
@@ -1279,16 +1293,18 @@ impl S3Core {
 
         let mut req = Request::post(&url);
 
-        // A multipart copy never inherits source metadata, so set it on creation.
-        if let Some(mime) = args.content_type() {
-            req = req.header(CONTENT_TYPE, mime);
-        }
-        if let Some(language) = args.content_language() {
-            req = req.header(CONTENT_LANGUAGE, language);
-        }
-        if let Some(user_metadata) = args.user_metadata() {
-            for (key, value) in user_metadata {
-                req = req.header(format!("{X_AMZ_META_PREFIX}{key}"), value);
+        // Multipart copies set destination metadata when creating the upload.
+        if args.replace_metadata() {
+            if let Some(mime) = args.content_type() {
+                req = req.header(CONTENT_TYPE, mime);
+            }
+            if let Some(language) = args.content_language() {
+                req = req.header(CONTENT_LANGUAGE, language);
+            }
+            if let Some(user_metadata) = args.user_metadata() {
+                for (key, value) in user_metadata {
+                    req = req.header(format!("{X_AMZ_META_PREFIX}{key}"), value);
+                }
             }
         }
 
@@ -2003,7 +2019,7 @@ mod tests {
             .bucket("example")
             .region("us-east-1")
             .skip_signature()
-            .build_with_scheme(crate::S3_SCHEME)
+            .build_inner(crate::S3_SCHEME)
             .unwrap();
         let cases = [
             (Some((StatusCode::NO_CONTENT, "")), None),

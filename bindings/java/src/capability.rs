@@ -30,7 +30,7 @@ pub(crate) fn make_capability<'a>(env: &mut Env<'a>, cap: Capability) -> Result<
     let capability = env.new_object(
         jni_str!("org/apache/opendal/Capability"),
         jni_sig!(
-            "(ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZJJJZZZZZZZJZZZZZZZZZZZJJZZZZZZZZZZZZZZZZZZZZZZZZZZ)V"
+            "(ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZJJJZZZZZZZJZZZZZZZZZZJJZZZZZZZZZZZZZZZZZZZZZZZZZZ)V"
         ),
         &[
             JValue::Bool(cap.stat()),
@@ -82,8 +82,7 @@ pub(crate) fn make_capability<'a>(env: &mut Env<'a>, cap: Capability) -> Result<
             JValue::Bool(cap.copy_with_if_version_not_match()),
             JValue::Bool(cap.copy_with_source_version()),
             JValue::Bool(cap.copy_with_user_metadata()),
-            JValue::Bool(cap.copy_with_content_type()),
-            JValue::Bool(cap.copy_with_content_language()),
+            JValue::Bool(cap.copy_with_replace_metadata()),
             JValue::Bool(cap.copy_can_multi()),
             JValue::Long(convert::limit_to_jlong(cap.copy_multi_min_size())),
             JValue::Long(convert::limit_to_jlong(cap.copy_multi_max_size())),

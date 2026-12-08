@@ -80,6 +80,11 @@ an optional scalar that has no clear setter.
 ```
 
 String and write metadata setters copy their inputs before returning.
+
+Use `opendal_copy_options_set_replace_metadata(opts, true)` to clear the
+copied metadata with `opendal_operator_copy_with()` or
+`opendal_operator_copier_with()`. Check `OPENDAL_CAP_COPY_WITH_REPLACE_METADATA`
+before enabling it. The capability also allows copying onto the same path.
 Changing an input buffer later leaves the option value unchanged. Call the
 setter again to replace it. Pass `NULL` to a string setter to clear that
 option or `""` to set it to an empty string.

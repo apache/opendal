@@ -193,12 +193,8 @@ impl<F: Future<Output = Result<PresignedRequest>>> FuturePresignStat<F> {
 }
 
 /// [`Operator::presign_delete_with`] returns this future.
-///
-/// Use its methods to configure the operation before awaiting it.
 pub type FuturePresignDelete<F> =
     OperatorFuture<(options::DeleteOptions, Duration), PresignedRequest, F>;
-
-impl<F: Future<Output = Result<PresignedRequest>>> FuturePresignDelete<F> {}
 
 /// [`Operator::presign_read_with`] returns this future.
 ///
@@ -207,6 +203,24 @@ pub type FuturePresignRead<F> =
     OperatorFuture<(options::ReadOptions, Duration), PresignedRequest, F>;
 
 impl<F: Future<Output = Result<PresignedRequest>>> FuturePresignRead<F> {
+    /// Set the byte range for a presigned read on services that support it.
+    ///
+    /// See [`options::ReadOptions::range`] for the supported range forms.
+    /// Send the returned headers with the request.
+    pub fn range(mut self, range: impl Into<BytesRange>) -> Self {
+        self.args.0.range = range.into();
+        self
+    }
+
+    /// Presign a read of the specified file version.
+    ///
+    /// Returns [`ErrorKind::Unsupported`] if the service lacks
+    /// [`Capability::read_with_version`]. See [`options::ReadOptions::version`].
+    pub fn version(mut self, version: &str) -> Self {
+        self.args.0.version = Some(version.to_string());
+        self
+    }
+
     /// Refer to [`options::ReadOptions::override_content_disposition`] for more details.
     pub fn override_content_disposition(mut self, v: &str) -> Self {
         self.args.0.override_content_disposition = Some(v.to_string());
@@ -267,9 +281,59 @@ impl<F: Future<Output = Result<PresignedRequest>>> FuturePresignWrite<F> {
         self
     }
 
+    /// Set the Content-Language of the presigned write.
+    ///
+    /// See [`options::WriteOptions::content_language`].
+    pub fn content_language(mut self, value: &str) -> Self {
+        self.args.0.content_language = Some(value.to_string());
+        self
+    }
+
     /// Refer to [`options::WriteOptions::cache_control`] for more details.
     pub fn cache_control(mut self, v: &str) -> Self {
         self.args.0.cache_control = Some(v.to_string());
+        self
+    }
+
+    /// Require that the file does not exist when executing the presigned write.
+    ///
+    /// Pass `false` to clear the condition. Requiring the condition returns
+    /// [`ErrorKind::Unsupported`] if the service lacks [`Capability::write_with_if_not_exists`].
+    /// See [`options::WriteOptions::if_not_exists`].
+    pub fn if_not_exists(mut self, enabled: bool) -> Self {
+        self.args.0.if_not_exists = enabled;
+        self
+    }
+
+    /// Require that the file has this exact ETag when executing the presigned write.
+    ///
+    /// Returns [`ErrorKind::Unsupported`] if the service lacks
+    /// [`Capability::write_with_if_match`]. See [`options::WriteOptions::if_match`].
+    pub fn if_match(mut self, etag: &str) -> Self {
+        self.args.0.if_match = Some(etag.to_string());
+        self
+    }
+
+    /// Set the user metadata to include in the presigned write.
+    ///
+    /// See [`options::WriteOptions::user_metadata`].
+    pub fn user_metadata(mut self, data: impl IntoIterator<Item = (String, String)>) -> Self {
+        self.args.0.user_metadata = Some(HashMap::from_iter(data));
+        self
+    }
+
+    /// Set the precomputed full-file checksum for the presigned write.
+    ///
+    /// Pass the algorithm and raw digest bytes in [`Checksum`]. OpenDAL uses
+    /// [`WriteChecksum::Expected`], the only checksum intent accepted by S3
+    /// presigning. S3 checksum support depends on the service preset and
+    /// algorithm. Send the returned request headers with the matching payload.
+    ///
+    /// Presigning returns [`ErrorKind::ConfigInvalid`] if the digest length
+    /// does not match the algorithm, or [`ErrorKind::Unsupported`] if the
+    /// service cannot use the checksum for a presigned write.
+    pub fn checksum(mut self, checksum: Checksum) -> Self {
+        self.args.0.checksum = Some(WriteChecksum::Expected(checksum));
         self
     }
 }
@@ -487,13 +551,9 @@ impl<F: Future<Output = Result<Buffer>>> FutureRead<F> {
     }
 }
 
-/// [`Operator::read_with`] and [`Operator::reader_with`] return this future.
+/// [`Operator::reader_with`] returns this future.
 ///
 /// Use its methods to configure the operation before awaiting it.
-///
-/// # Notes
-///
-/// `(OpRead, ())` is a trick to make sure `FutureReader` is different from `FutureRead`
 pub type FutureReader<F> = OperatorFuture<options::ReaderOptions, Reader, F>;
 
 impl<F: Future<Output = Result<Reader>>> FutureReader<F> {
@@ -548,6 +608,15 @@ impl<F: Future<Output = Result<Reader>>> FutureReader<F> {
     /// ```
     pub fn concurrent(mut self, concurrent: usize) -> Self {
         self.args.concurrent = concurrent.max(1);
+        self
+    }
+
+    /// Set how many finished reads can free a slot for another concurrent range read.
+    ///
+    /// The default of `0` disables these extra slots. Larger values can
+    /// increase memory use. See [`options::ReaderOptions::prefetch`].
+    pub fn prefetch(mut self, prefetch: usize) -> Self {
+        self.args.prefetch = prefetch;
         self
     }
 
@@ -1457,8 +1526,10 @@ impl<F: Future<Output = Result<Writer>>> FutureWriter<F> {
     ///
     /// The duration overrides the service's default TTL and requires
     /// [`crate::Capability::write_with_expires`]. Opening the writer returns
-    /// [`crate::ErrorKind::Unsupported`] without that capability. A zero or
-    /// unrepresentable duration fails the write with [`crate::ErrorKind::ConfigInvalid`].
+    /// [`crate::ErrorKind::Unsupported`] without that capability or
+    /// [`crate::ErrorKind::ConfigInvalid`] for a zero duration. Durations outside
+    /// the service's supported range return [`crate::ErrorKind::ConfigInvalid`]
+    /// during the write.
     pub fn expires(mut self, expires: Duration) -> Self {
         self.args.expires = Some(expires);
         self
@@ -1909,7 +1980,15 @@ impl<F: Future<Output = Result<Metadata>>> FutureCopy<F> {
         self
     }
 
-    /// Replace the destination's user metadata with these entries.
+    /// Replace the destination's whole metadata set when enabled.
+    ///
+    /// Refer to [`options::CopyOptions::replace_metadata`] for the full contract.
+    pub fn replace_metadata(mut self, v: bool) -> Self {
+        self.args.0.replace_metadata = v;
+        self
+    }
+
+    /// Supply these user metadata entries when replacing metadata.
     ///
     /// Refer to [`options::CopyOptions::user_metadata`] for the full contract.
     pub fn user_metadata(mut self, data: impl IntoIterator<Item = (String, String)>) -> Self {
@@ -1917,7 +1996,7 @@ impl<F: Future<Output = Result<Metadata>>> FutureCopy<F> {
         self
     }
 
-    /// Replace the destination's Content-Type with this value.
+    /// Request this Content-Type when replacing metadata.
     ///
     /// Refer to [`options::CopyOptions::content_type`] for the full contract.
     pub fn content_type(mut self, v: &str) -> Self {
@@ -1925,7 +2004,7 @@ impl<F: Future<Output = Result<Metadata>>> FutureCopy<F> {
         self
     }
 
-    /// Replace the destination's Content-Language with this value.
+    /// Request this Content-Language when replacing metadata.
     ///
     /// Refer to [`options::CopyOptions::content_language`] for the full contract.
     pub fn content_language(mut self, v: &str) -> Self {
@@ -2021,7 +2100,15 @@ impl<F: Future<Output = Result<Copier>>> FutureCopier<F> {
         self
     }
 
-    /// Replace the destination's user metadata with these entries.
+    /// Replace the destination's whole metadata set when enabled.
+    ///
+    /// Refer to [`options::CopyOptions::replace_metadata`] for the full contract.
+    pub fn replace_metadata(mut self, v: bool) -> Self {
+        self.args.0.replace_metadata = v;
+        self
+    }
+
+    /// Supply these user metadata entries when replacing metadata.
     ///
     /// Refer to [`options::CopyOptions::user_metadata`] for the full contract.
     pub fn user_metadata(mut self, data: impl IntoIterator<Item = (String, String)>) -> Self {
@@ -2029,7 +2116,7 @@ impl<F: Future<Output = Result<Copier>>> FutureCopier<F> {
         self
     }
 
-    /// Replace the destination's Content-Type with this value.
+    /// Request this Content-Type when replacing metadata.
     ///
     /// Refer to [`options::CopyOptions::content_type`] for the full contract.
     pub fn content_type(mut self, v: &str) -> Self {
@@ -2037,7 +2124,7 @@ impl<F: Future<Output = Result<Copier>>> FutureCopier<F> {
         self
     }
 
-    /// Replace the destination's Content-Language with this value.
+    /// Request this Content-Language when replacing metadata.
     ///
     /// Refer to [`options::CopyOptions::content_language`] for the full contract.
     pub fn content_language(mut self, v: &str) -> Self {

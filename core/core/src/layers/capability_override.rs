@@ -21,6 +21,36 @@ use std::sync::Arc;
 use crate::raw::*;
 use crate::*;
 
+/// Register the `capability_override` layer with an operator registry.
+///
+/// Set `layer.capability_override.overrides` to at least one assignment in the
+/// format accepted by [`CapabilityOverrideLayer::from_overrides`]. Missing or
+/// invalid assignments return [`ErrorKind::ConfigInvalid`].
+pub fn register_capability_override_layer(registry: &OperatorRegistry) {
+    registry.register_layer("capability_override", |options| {
+        const OPTION: &str = "layer.capability_override.overrides";
+        let overrides = options
+            .get("overrides")
+            .filter(|value| value.split(',').any(|token| !token.trim().is_empty()))
+            .ok_or_else(|| {
+                Error::new(
+                    ErrorKind::ConfigInvalid,
+                    "at least one assignment is required",
+                )
+                .with_context("option", OPTION)
+            })?;
+
+        // The parser's diagnostic includes the input token.
+        CapabilityOverrideLayer::from_overrides(overrides).map_err(|_| {
+            Error::new(
+                ErrorKind::ConfigInvalid,
+                "invalid capability or storage hint assignment",
+            )
+            .with_context("option", OPTION)
+        })
+    });
+}
+
 /// Layer for overriding an operator's effective capability and hints.
 ///
 /// Use this layer to describe the capabilities and hints of a specific endpoint
@@ -289,7 +319,6 @@ fn parse_bool(value: &str) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
     use std::sync::atomic::AtomicUsize;
     use std::sync::atomic::Ordering;
 
@@ -328,8 +357,7 @@ mod tests {
             Capability::new()
                 .with_copy(true)
                 .with_copy_with_user_metadata(self.metadata)
-                .with_copy_with_content_type(self.metadata)
-                .with_copy_with_content_language(self.metadata)
+                .with_copy_with_replace_metadata(self.metadata)
         }
 
         fn hints(&self) -> Hints {
@@ -406,16 +434,6 @@ mod tests {
         }
     }
 
-    async fn copy_with_metadata(op: &Operator) -> Vec<Result<Metadata>> {
-        vec![
-            op.copy_with("from", "to")
-                .user_metadata(HashMap::from([("mtime".to_owned(), "42".to_owned())]))
-                .await,
-            op.copy_with("from", "to").content_type("text/plain").await,
-            op.copy_with("from", "to").content_language("en").await,
-        ]
-    }
-
     #[tokio::test]
     async fn capability_override_gates_copy_metadata() -> Result<()> {
         let copies = Arc::new(AtomicUsize::new(0));
@@ -424,14 +442,17 @@ mod tests {
             copies: copies.clone(),
         })?
         .layer(CapabilityOverrideLayer::new(|cap| {
-            cap.with_copy_with_user_metadata(false)
-                .with_copy_with_content_type(false)
-                .with_copy_with_content_language(false)
+            cap.with_copy_with_replace_metadata(false)
         }));
 
-        for res in copy_with_metadata(&op).await {
-            assert_eq!(res.unwrap_err().kind(), ErrorKind::Unsupported);
-        }
+        let err = op
+            .copy_with("from", "to")
+            .replace_metadata(true)
+            .content_type("text/plain")
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unsupported);
+        assert!(err.to_string().contains("replace_metadata"));
         assert_eq!(copies.load(Ordering::SeqCst), 0);
 
         let op = Operator::new(CopyCounter {
@@ -439,14 +460,14 @@ mod tests {
             copies: copies.clone(),
         })?
         .layer(CapabilityOverrideLayer::from_overrides(
-            "copy_with_user_metadata=true,copy_with_content_type=true,copy_with_content_language=true",
+            "copy_with_replace_metadata=true,copy_with_user_metadata=true",
         )?);
 
-        for res in copy_with_metadata(&op).await {
-            res?;
-        }
-        assert_eq!(copies.load(Ordering::SeqCst), 3);
-
+        op.copy_with("from", "to")
+            .replace_metadata(true)
+            .user_metadata([])
+            .await?;
+        assert_eq!(copies.load(Ordering::SeqCst), 1);
         Ok(())
     }
 

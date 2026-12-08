@@ -20,6 +20,8 @@ Haskell through a single, consistent API backed by the OpenDAL Rust core.
 
 Requires a working Rust toolchain (`cargo`) in addition to GHC and `cabal`.
 The custom build step compiles the Rust FFI library automatically.
+The tagged CI source tarball pins the matching Rust core on crates.io.
+Building from that tarball requires the pinned Rust core version to be available.
 
 ```bash
 cabal build

@@ -156,14 +156,11 @@ pub const OPENDAL_CAP_COPY_WITH_SOURCE_VERSION: u16 = 62;
 /// Indicates if copy operations can replace the destination's user metadata.
 pub const OPENDAL_CAP_COPY_WITH_USER_METADATA: u16 = 63;
 
-/// Indicates if copy operations can replace the destination's Content-Type.
-pub const OPENDAL_CAP_COPY_WITH_CONTENT_TYPE: u16 = 64;
-
-/// Indicates if copy operations can replace the destination's Content-Language.
-pub const OPENDAL_CAP_COPY_WITH_CONTENT_LANGUAGE: u16 = 65;
+/// Indicates if copy operations can replace the destination's whole metadata set, including on same-path copies.
+pub const OPENDAL_CAP_COPY_WITH_REPLACE_METADATA: u16 = 64;
 
 /// Indicates if copy operations can be split into multiple server-side tasks.
-pub const OPENDAL_CAP_COPY_CAN_MULTI: u16 = 66;
+pub const OPENDAL_CAP_COPY_CAN_MULTI: u16 = 65;
 
 /// Indicates if the operator supports composing complete source objects.
 pub const OPENDAL_CAP_COMPOSE: u16 = 72;

@@ -87,7 +87,7 @@ namespace OpenDAL.ServiceConfig
         /// </summary>
         public string? DefaultRegion { get; init; }
         /// <summary>
-        /// default storage_class for this backend. Available values: - `DEEP_ARCHIVE` - `GLACIER` - `GLACIER_IR` - `INTELLIGENT_TIERING` - `ONEZONE_IA` - `EXPRESS_ONEZONE` - `OUTPOSTS` - `REDUCED_REDUNDANCY` - `STANDARD` - `STANDARD_IA` S3 compatible services don't support all of them
+        /// Default storage class for objects created by writes and copies. Available values: - `DEEP_ARCHIVE` - `GLACIER` - `GLACIER_IR` - `INTELLIGENT_TIERING` - `ONEZONE_IA` - `EXPRESS_ONEZONE` - `OUTPOSTS` - `REDUCED_REDUNDANCY` - `STANDARD` - `STANDARD_IA` S3 compatible services don't support all of them
         /// </summary>
         public string? DefaultStorageClass { get; init; }
         /// <summary>

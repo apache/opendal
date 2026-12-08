@@ -104,6 +104,81 @@ fn rejects_invalid_config_and_unregistered_components() {
     }
 }
 
+#[tokio::test]
+async fn configured_capability_override_applies_to_uri_and_map_callers() -> Result<()> {
+    #[cfg(not(feature = "auto-register-services"))]
+    opendal::init_default_registry();
+
+    let uri = Operator::from_uri(concat!(
+        "memory:///?layers=capability_override",
+        "&layer.capability_override.overrides=write_with_if_not_exists%3Dfalse",
+        "%2Cfile_and_dir_coexist%3Dfalse%2Cdelete_max_size%3D7",
+    ))?;
+    let map = Operator::via_iter(
+        "memory",
+        [
+            ("layers", "capability_override"),
+            (
+                "layer.capability_override.overrides",
+                "write_with_if_not_exists=false,file_and_dir_coexist=false,delete_max_size=7",
+            ),
+            ("layer.capability_override.future_option", "ignored"),
+        ]
+        .map(|(key, value)| (key.to_owned(), value.to_owned())),
+    )?;
+    for op in [uri, map] {
+        let info = op.info();
+        assert!(!info.capability().write_with_if_not_exists());
+        assert_eq!(info.capability().delete_max_size(), Some(7));
+        assert!(!info.hints().file_and_dir_coexist());
+
+        op.write("file", "body").await?;
+        let error = op
+            .write_with("other", "body")
+            .if_not_exists(true)
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Unsupported);
+    }
+    Ok(())
+}
+
+#[test]
+fn configured_capability_override_rejects_invalid_assignments() {
+    #[cfg(not(feature = "auto-register-services"))]
+    opendal::init_default_registry();
+
+    const OPTION: &str = "layer.capability_override.overrides";
+    for overrides in [
+        None,
+        Some(""),
+        Some(",,"),
+        Some("read"),
+        Some("read_with_override_cache_control=true"),
+        Some("shared=invalid-probe-value"),
+        Some("delete_max_size=-1"),
+        Some("presign=true"),
+    ] {
+        let mut uri = "memory:///?layers=capability_override".to_owned();
+        let mut options = vec![("layers".to_owned(), "capability_override".to_owned())];
+        if let Some(value) = overrides {
+            uri.push_str(&format!("&{OPTION}={value}"));
+            options.push((OPTION.to_owned(), value.to_owned()));
+        }
+        for result in [
+            Operator::from_uri(uri),
+            Operator::via_iter("memory", options),
+        ] {
+            let error = result.unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::ConfigInvalid, "{overrides:?}");
+            for diagnostic in [error.to_string(), format!("{error:#?}")] {
+                assert!(diagnostic.contains(OPTION), "{diagnostic}");
+                assert!(!diagnostic.contains("invalid-probe-value"), "{diagnostic}");
+            }
+        }
+    }
+}
+
 #[cfg(any(
     feature = "layers-aimd",
     feature = "layers-checksum",
@@ -263,6 +338,31 @@ fn s3_uri_components_take_precedence_with_http_options_and_layers() -> Result<()
     ))?;
     assert_eq!(op.info().name(), "uri-bucket");
     assert_eq!(op.info().root(), "/uri-root/");
+    Ok(())
+}
+
+#[cfg(feature = "services-baidu-netdisk")]
+#[test]
+fn baidu_netdisk_uri_requires_empty_authority() -> Result<()> {
+    opendal::init_default_registry();
+
+    let root = "/apps/MyApp/data";
+    let token = ("access_token", "test-token");
+    let options = [token, ("root", root)];
+    let from_path = Operator::from_uri(("baidu-netdisk:///apps/MyApp/data", [token]))?;
+    assert_eq!(from_path.info().root(), "/apps/MyApp/data/");
+    let from_options = Operator::from_uri(("baidu-netdisk", options))?;
+    assert_eq!(from_options.info().root(), "/apps/MyApp/data/");
+
+    for uri in [
+        "baidu-netdisk://ignored/apps/MyApp/data",
+        "baidu-netdisk://localhost:8080/apps/MyApp/data",
+        "baidu-netdisk://ignored",
+    ] {
+        let err = Operator::from_uri((uri, options)).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid, "{uri}: {err}");
+        assert!(err.message().contains("authority"), "{uri}: {err}");
+    }
     Ok(())
 }
 

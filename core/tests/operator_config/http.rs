@@ -57,9 +57,8 @@ async fn configured_aimd_enforces_the_overridden_burst_per_operator() -> anyhow:
 #[cfg(all(feature = "layers-retry", feature = "layers-timeout"))]
 #[tokio::test]
 async fn configured_timeout_retry_order_matches_typed_layers() -> anyhow::Result<()> {
-    use std::future::pending;
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
     use http::{Request, Response, StatusCode};
@@ -85,16 +84,16 @@ async fn configured_timeout_retry_order_matches_typed_layers() -> anyhow::Result
         }
     }
 
-    struct DeadlineRecorder(Arc<AtomicUsize>);
+    struct TimerRecorder(Arc<Mutex<Vec<Duration>>>);
 
-    impl Execute for DeadlineRecorder {
+    impl Execute for TimerRecorder {
         fn execute(&self, future: BoxedStaticFuture<()>) {
             tokio::spawn(future);
         }
 
-        fn sleep(&self, _: Duration) -> Option<BoxedStaticFuture<()>> {
-            self.0.fetch_add(1, Ordering::Relaxed);
-            Some(Box::pin(pending()))
+        fn sleep(&self, duration: Duration) -> Option<BoxedStaticFuture<()>> {
+            self.0.lock().unwrap().push(duration);
+            Some(Box::pin(tokio::time::sleep(duration)))
         }
     }
 
@@ -121,15 +120,21 @@ async fn configured_timeout_retry_order_matches_typed_layers() -> anyhow::Result
     let op = build("timeout,retry".to_owned())?;
     let reversed = build("retry,timeout".to_owned())?;
 
-    for (op, deadlines) in [(typed, 2), (op, 2), (reversed, 1)] {
-        let calls = Arc::new(AtomicUsize::new(0));
+    let deadline = Duration::from_secs(60);
+    let backoff = Duration::from_millis(1);
+    for (op, expected_timers) in [
+        (typed, [deadline, backoff, deadline].as_slice()),
+        (op, [deadline, backoff, deadline].as_slice()),
+        (reversed, [deadline, backoff].as_slice()),
+    ] {
+        let timers = Arc::new(Mutex::new(Vec::new()));
         let ctx = op
             .base_context()
             .with_http_transport(HttpTransporter::new(RetryOnce(AtomicUsize::new(0))))
-            .with_executor(Executor::with(DeadlineRecorder(calls.clone())));
+            .with_executor(Executor::with(TimerRecorder(timers.clone())));
         let op = op.with_context(ctx);
         op.stat("object").await?;
-        assert_eq!(calls.load(Ordering::Relaxed), deadlines);
+        assert_eq!(*timers.lock().unwrap(), expected_timers);
     }
     Ok(())
 }

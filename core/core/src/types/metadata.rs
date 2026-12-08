@@ -23,6 +23,7 @@ use crate::EntryMode;
 use crate::raw::Timestamp;
 use crate::types::compact::CompactFieldWriter;
 use crate::types::compact::CompactValues;
+use crate::{Error, ErrorKind, Result};
 
 const MODE_MASK: u16 = 0b11;
 const MODE_FILE: u16 = 0b01;
@@ -591,8 +592,10 @@ impl MetadataBuilder {
 
         let mut lengths = fields.map(|value| value.map(<[u8]>::len));
         if let Some(user_metadata) = user_metadata {
-            lengths[ValueField::UserMetadata as usize] =
-                Some(user_metadata_encoded_len(user_metadata));
+            lengths[ValueField::UserMetadata as usize] = Some(
+                user_metadata_encoded_len(user_metadata)
+                    .expect("user metadata fits in compact storage"),
+            );
         }
 
         let values = CompactValues::encode_with(&lengths, |field, output| {
@@ -729,21 +732,20 @@ impl<'a> IntoIterator for &UserMetadata<'a> {
     }
 }
 
-pub(crate) fn user_metadata_encoded_len(values: &[(String, String)]) -> usize {
-    u16::try_from(values.len()).expect("user metadata contains too many pairs");
-    let header_len = size_of::<u16>() + values.len() * 2 * size_of::<u16>();
-    let payload_len: usize = values
-        .iter()
-        .map(|(key, value)| key.len() + value.len())
-        .sum();
-    let total_len = header_len
-        .checked_add(payload_len)
-        .expect("user metadata length overflowed");
-    assert!(
-        total_len <= u16::MAX as usize,
-        "user metadata exceeds 64 KiB"
-    );
-    total_len
+pub(crate) fn user_metadata_encoded_len(values: &[(String, String)]) -> Result<usize> {
+    let header_len = values
+        .len()
+        .checked_mul(2 * size_of::<u16>())
+        .and_then(|offsets_len| offsets_len.checked_add(size_of::<u16>()));
+    header_len
+        .filter(|&len| len <= u16::MAX as usize)
+        .and_then(|len| {
+            values.iter().try_fold(len, |total, (key, value)| {
+                total.checked_add(key.len())?.checked_add(value.len())
+            })
+        })
+        .filter(|&len| len <= u16::MAX as usize)
+        .ok_or_else(|| Error::new(ErrorKind::ConfigInvalid, "user metadata exceeds 64 KiB"))
 }
 
 pub(crate) fn write_user_metadata(

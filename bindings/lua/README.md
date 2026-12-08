@@ -26,7 +26,7 @@ cd bindings/lua
 cargo build --package opendal-lua --release
 
 # Copy the native library to your Lua shared-library directory.
-cp ../../target/release/libopendal_lua.so /usr/lib/lua/5.2/opendal.so
+cp target/release/libopendal_lua.so /usr/lib/lua/5.2/opendal.so
 ```
 
 ### Install with LuaRocks

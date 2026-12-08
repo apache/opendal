@@ -84,6 +84,29 @@ value that is not a string, such as a number, `null`, an array, or a nested
 object, and an object that repeats a key, even when every occurrence has the
 same value.
 
+## Capability overrides
+
+The default facade registry supports the built-in `capability_override` layer.
+Include `capability_override` in `layers` and set
+`layer.capability_override.overrides` to a comma-separated list with at least
+one `key=value` assignment. This URI disables the `if_not_exists` write option
+and sets the `file_and_dir_coexist` storage hint to false.
+
+```text
+memory:///?layers=capability_override&layer.capability_override.overrides=write_with_if_not_exists=false,file_and_dir_coexist=false
+```
+
+With a configuration map, pass `layers` and `layer.capability_override.overrides`
+as separate keys. Assignments use the canonical snake_case capability and
+storage hint names, including `shared`, `file_and_dir_coexist`, and `dir_stat`.
+Booleans accept `true` or `false` and the aliases `on`/`off` and `yes`/`no`.
+Limits take an unsigned 64-bit integer or `none`, `null`, or `unset`. Zero also
+clears a limit. Assignments apply from left to right. Use `presign=false` to
+clear all presign capabilities and the operation-specific `presign_*` keys to
+enable them.
+Missing assignments, unknown assignment keys, and invalid values, including
+`presign=true`, return `ConfigInvalid` during construction.
+
 ## Trusted input
 
 Pass only trusted operator configuration, including the entire URI and any

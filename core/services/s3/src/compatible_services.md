@@ -101,16 +101,26 @@ let op = op.layer(CapabilityOverrideLayer::from_overrides(
 # }
 ```
 
-### Copy with metadata replacement
+### Replacing metadata on copy
 
-`copy_with_user_metadata`, `copy_with_content_type` and `copy_with_content_language` are enabled for every endpoint. They send `CopyObject` with `x-amz-metadata-directive: REPLACE`, and a multipart copy sets the metadata on `CreateMultipartUpload`.
+The S3 service advertises `copy_with_replace_metadata` and
+`copy_with_user_metadata` for every endpoint. With `replace_metadata`
+enabled, single-request copy sends `x-amz-metadata-directive: REPLACE` and
+multipart copy sets the destination metadata on `CreateMultipartUpload`.
+Omit the metadata options to reset the copied metadata to service defaults.
+Content-Type and Content-Language are best effort. Stat the destination to
+verify their stored values.
 
-The behavior tests for these options pass on AWS S3, Garage v2.1.0, SeaweedFS 4.52 and Silo. No known service rejects them so far. The other services in this list, and S3 Express One Zone directory buckets, are not verified. If a service ignores or rejects the directive, override the three capabilities to `false`:
+Ordinary `CopyObject` uses S3's default metadata directive. Ordinary multipart
+copy creates a new upload with the service defaults.
+
+The supplied-metadata paths have been exercised on AWS S3, Garage v2.1.0,
+SeaweedFS 4.52, Silo, and MinIO. If an endpoint ignores or rejects the directive,
+disable these capabilities on that operator:
 
 ```rust,ignore
 let op = Operator::new(builder)?.layer(CapabilityOverrideLayer::new(|cap| {
-    cap.with_copy_with_user_metadata(false)
-        .with_copy_with_content_type(false)
-        .with_copy_with_content_language(false)
+    cap.with_copy_with_replace_metadata(false)
+        .with_copy_with_user_metadata(false)
 }));
 ```

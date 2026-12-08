@@ -85,10 +85,13 @@ def local_proxy(release, bundle, work):
     common = Path(
         output("git", "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
     )
+    # Git treats a carriage return here as part of the object directory path.
     (vcs / ".git/objects/info/alternates").write_text(
-        (common / "objects").as_posix() + "\n", encoding="utf-8"
+        (common / "objects").as_posix() + "\n", encoding="utf-8", newline="\n"
     )
-    (vcs / ".git/info/attributes").write_text("* -export-subst -export-ignore\n")
+    (vcs / ".git/info/attributes").write_text(
+        "* -export-subst -export-ignore\n", encoding="utf-8", newline="\n"
+    )
     upstream = go_env("direct", work / "seed-modcache", "sum.golang.org")
     run_go(
         GO_BINDING,
@@ -105,7 +108,9 @@ def local_proxy(release, bundle, work):
     shutil.copyfile(GO_BINDING / "go.mod", root / f"{release.module_version}.mod")
     commit_time = output("git", "show", "-s", "--format=%cI", release.sha).strip()
     (root / f"{release.module_version}.info").write_text(
-        json.dumps({"Version": release.module_version, "Time": commit_time})
+        json.dumps({"Version": release.module_version, "Time": commit_time}),
+        encoding="utf-8",
+        newline="\n",
     )
     (root / "list").write_bytes(f"{release.module_version}\n".encode())
 
@@ -300,7 +305,9 @@ def check(release, target, bundle, work):
         "#ifdef _WIN32\n#define EXPORT __declspec(dllexport)\n#else\n#define EXPORT\n#endif\n"
         "EXPORT uint32_t opendal_c_abi_version(void) { return 3; }\n"
         "EXPORT uintptr_t opendal_c_capability_size(void) { return 72; }\n"
-        'EXPORT const char *opendal_c_version(void) { return "abi-test"; }\n'
+        'EXPORT const char *opendal_c_version(void) { return "abi-test"; }\n',
+        encoding="utf-8",
+        newline="\n",
     )
     bad_library = mismatch / library.name
     kind = "-dynamiclib" if target.startswith("darwin-") else "-shared"

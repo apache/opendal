@@ -211,10 +211,8 @@ export declare class Capability {
   get copyWithSourceVersion(): boolean
   /** Indicates if copy operations can replace the destination's user metadata. */
   get copyWithUserMetadata(): boolean
-  /** Indicates if copy operations can replace the destination's Content-Type. */
-  get copyWithContentType(): boolean
-  /** Indicates if copy operations can replace the destination's Content-Language. */
-  get copyWithContentLanguage(): boolean
+  /** Indicates if copy operations can replace the destination's whole metadata set, including on same-path copies. */
+  get copyWithReplaceMetadata(): boolean
   /** Indicates if copy operations can be split into multiple server-side tasks. */
   get copyCanMulti(): boolean
   /** Minimum size required for segmented copy tasks. */
@@ -1241,8 +1239,10 @@ export declare class RetryLayer {
  *
  * # Note
  *
- * When setting the ThrottleLayer, always consider the largest possible operation size as the burst size,
- * as **the burst size should be larger than any possible byte length to allow it to pass through**.
+ * Streaming reads acquire quota as they deliver bytes. The underlying request
+ * can start before that quota is available. An exact range request from a
+ * chunked read or a write buffer fails with a rate limit error if it exceeds
+ * the burst.
  *
  * # Examples
  *
@@ -1603,49 +1603,40 @@ export interface CopyOptions {
    */
   sourceVersion?: string
   /**
-   * Replaces the destination's whole metadata set and stores exactly these
-   * user metadata entries; every field left unset takes the service default.
+   * Replace the destination's metadata set. Defaults to `false`.
    *
-   * Setting this option, `contentType` or `contentLanguage`
-   * replaces the destination's whole metadata set. The destination gets exactly the values given here
-   * and inherits nothing from the source: every field left unset, including
-   * user metadata, Content-Type, Content-Language and other system metadata
-   * such as Cache-Control, takes the service default. To change one field
-   * and keep the others, pass the complete target set. Only these three
-   * fields can be passed back; other source headers such as Cache-Control,
-   * Content-Disposition and Content-Encoding reset. Setting any of them also
-   * allows `from` and `to` to be the same path, which updates metadata
-   * without rewriting the content. On S3 this is `CopyObject` with
-   * `x-amz-metadata-directive: REPLACE`.
+   * When enabled, the copy uses the supplied metadata and resets omitted
+   * fields to service defaults or leaves them unset. Leave all metadata
+   * options unset to clear the copied metadata. Same-path copy is allowed
+   * and keeps the copied version's content.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
-   * service does not advertise
-   * `Capability.copyWithUserMetadata`.
+   * The operation returns an error whose message includes `Unsupported` when enabled
+   * without `Capability.copyWithReplaceMetadata`. It produces
+   * an error whose message includes `ConfigInvalid` if any metadata option is supplied
+   * while this flag is `false`.
+   */
+  replaceMetadata?: boolean
+  /**
+   * Store these entries as the destination's complete user metadata.
+   *
+   * Requires `replaceMetadata`. The operation returns
+   * an error whose message includes `Unsupported` without
+   * `Capability.copyWithUserMetadata`, even for an empty map.
    */
   userMetadata?: Record<string, string>
   /**
-   * Replaces the destination's whole metadata set and stores this
-   * Content-Type; omitted user metadata and other fields take the service
-   * default.
+   * Request the destination's Content-Type when replacing metadata.
    *
-   * Follows the same replacement rules as `userMetadata`.
-   *
-   * The operation returns an error whose message includes `Unsupported` when the
-   * service does not advertise
-   * `Capability.copyWithContentType`.
+   * Requires `replaceMetadata`. The service applies this field on
+   * a best-effort basis. Stat the destination to verify the stored value.
    */
   contentType?: string
   /**
-   * Replaces the destination's whole metadata set and stores this
-   * Content-Language; omitted user metadata and other fields take the
-   * service default.
+   * Request the destination's Content-Language when replacing metadata.
    *
    * Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
-   * Follows the same replacement rules as `userMetadata`.
-   *
-   * The operation returns an error whose message includes `Unsupported` when the
-   * service does not advertise
-   * `Capability.copyWithContentLanguage`.
+   * Requires `replaceMetadata`. The service applies this field on
+   * a best-effort basis. Stat the destination to verify the stored value.
    */
   contentLanguage?: string
   /**
@@ -1994,6 +1985,8 @@ export interface ReaderOptions {
   /**
    * Readers returned by `reader()` and `readerSync()` read the whole file as one range, so
    * `gap`, which merges nearby ranges, has no effect.
+   *
+   * A negative value, or one above `2^64 - 1`, fails the operation.
    */
   gap?: bigint
   /**
@@ -2148,7 +2141,11 @@ export interface ReadOptions {
    * fails the read with an error whose message includes `Unsupported`.
    */
   chunk?: number
-  /** Each call to `read()` or `readSync()` reads a single byte range, so `gap` has no effect. */
+  /**
+   * Each call to `read()` or `readSync()` reads a single byte range, so `gap` has no effect.
+   *
+   * A negative value, or one above `2^64 - 1`, fails the operation.
+   */
   gap?: bigint
   /**
    * Read from this byte offset instead of from the start of the file.
@@ -2579,6 +2576,8 @@ export interface WriteOptions {
    * - Improve overall throughput
    * - Lower operation costs
    * - Better utilize network bandwidth
+   *
+   * A negative value, or one above `2^64 - 1`, fails the operation.
    */
   chunk?: bigint
   /**
@@ -2761,8 +2760,12 @@ export interface WriteOptions {
    * durations up to their supported precision.
    *
    * Returns an error whose message includes `Unsupported` when the service does not
-   * advertise `Capability.writeWithExpires`. A duration that
-   * the service cannot represent produces an error whose message includes `ConfigInvalid`.
+   * advertise `Capability.writeWithExpires`.
+   * A duration that the service cannot represent produces an error whose message
+   * includes `ConfigInvalid` during the write or when closing a writer.
+   *
+   * Invalid values such as `0` fail with `InvalidArg` during argument validation,
+   * before OpenDAL checks service capabilities.
    *
    * The unit is seconds. The value must be an integer between 1 and 4294967295.
    */

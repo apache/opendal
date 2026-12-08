@@ -22,6 +22,36 @@ Use [`crate::GcsConfig`] for serializable configuration and this builder's
 methods for direct construction. The field and method documentation defines
 accepted values, defaults, and environment interaction.
 
+## Requester Pays
+
+Set `user_project` to the project ID or number to bill for requests to Requester
+Pays buckets. OpenDAL leaves it unset by default and never derives it from the
+credentials, an ADC quota project, or the bucket's project.
+
+```rust,no_run
+use opendal_core::{Operator, Result};
+use opendal_service_gcs::Gcs;
+
+fn requester_pays() -> Result<Operator> {
+    Operator::new(Gcs::default().bucket("data-bucket").user_project("billing-project"))
+}
+```
+
+The caller needs `serviceusage.services.use` on the billing project and the
+storage permissions for each operation. This setting does not grant permissions.
+It also applies to ordinary buckets and can change which project pays their
+request charges. It is a project identifier, not a billing account ID. Empty or
+whitespace-only values return `ConfigInvalid` when building the service.
+
+OpenDAL uses `userProject` for JSON API requests and `x-goog-user-project` for
+XML API requests. XML multipart uploads include the header in every stage.
+Resumable uploads select the billing project when creating the session; later
+requests preserve the session URI returned by GCS. Presigned requests include
+the billing header in their signature, and callers must send the returned
+headers along with the URL.
+
+See [Use Requester Pays](https://cloud.google.com/storage/docs/using-requester-pays).
+
 ## CRC32C checksums
 
 The authenticated default JSON endpoint verifies CRC32C before committing writes.

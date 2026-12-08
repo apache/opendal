@@ -799,8 +799,10 @@ pub struct WriteOptions {
     /// durations up to their supported precision.
     ///
     /// Returns [`crate::ErrorKind::Unsupported`] when the service does not
-    /// advertise [`crate::Capability::write_with_expires`]. A zero or
-    /// unrepresentable duration returns [`crate::ErrorKind::ConfigInvalid`].
+    /// advertise [`crate::Capability::write_with_expires`]. With that capability,
+    /// a zero duration returns [`crate::ErrorKind::ConfigInvalid`] before the
+    /// writer opens. Durations outside the service's supported range return
+    /// the same error during the write.
     pub expires: Option<Duration>,
     /// Request native checksum verification for this write.
     ///
@@ -1155,45 +1157,37 @@ pub struct CopyOptions {
     /// this option.
     pub source_version: Option<String>,
 
-    /// Replaces the destination's whole metadata set and stores exactly these
-    /// user metadata entries; every field left unset takes the service default.
+    /// Replace the destination's metadata set. Defaults to `false`.
     ///
-    /// Setting this option, [`Self::content_type`] or [`Self::content_language`]
-    /// replaces the destination's whole metadata set. The destination gets exactly the values given here
-    /// and inherits nothing from the source: every field left unset, including
-    /// user metadata, Content-Type, Content-Language and other system metadata
-    /// such as Cache-Control, takes the service default. To change one field
-    /// and keep the others, pass the complete target set. Only these three
-    /// fields can be passed back; other source headers such as Cache-Control,
-    /// Content-Disposition and Content-Encoding reset. Setting any of them also
-    /// allows `from` and `to` to be the same path, which updates metadata
-    /// without rewriting the content. On S3 this is `CopyObject` with
-    /// `x-amz-metadata-directive: REPLACE`.
+    /// When enabled, the copy uses the supplied metadata and resets omitted
+    /// fields to service defaults or leaves them unset. Leave all metadata
+    /// options unset to clear the copied metadata. Same-path copy is allowed
+    /// and keeps the copied version's content.
     ///
-    /// The operation returns [`crate::ErrorKind::Unsupported`] when the
-    /// service does not advertise
-    /// [`crate::Capability::copy_with_user_metadata`].
+    /// The operation returns [`crate::ErrorKind::Unsupported`] when enabled
+    /// without [`crate::Capability::copy_with_replace_metadata`]. It returns
+    /// [`crate::ErrorKind::ConfigInvalid`] if any metadata option is supplied
+    /// while this flag is `false`.
+    pub replace_metadata: bool,
+
+    /// Store these entries as the destination's complete user metadata.
+    ///
+    /// Requires [`Self::replace_metadata`]. The operation returns
+    /// [`crate::ErrorKind::Unsupported`] without
+    /// [`crate::Capability::copy_with_user_metadata`], even for an empty map.
     pub user_metadata: Option<HashMap<String, String>>,
-    /// Replaces the destination's whole metadata set and stores this
-    /// Content-Type; omitted user metadata and other fields take the service
-    /// default.
+
+    /// Request the destination's Content-Type when replacing metadata.
     ///
-    /// Follows the same replacement rules as [`Self::user_metadata`].
-    ///
-    /// The operation returns [`crate::ErrorKind::Unsupported`] when the
-    /// service does not advertise
-    /// [`crate::Capability::copy_with_content_type`].
+    /// Requires [`Self::replace_metadata`]. The service applies this field on
+    /// a best-effort basis. Stat the destination to verify the stored value.
     pub content_type: Option<String>,
-    /// Replaces the destination's whole metadata set and stores this
-    /// Content-Language; omitted user metadata and other fields take the
-    /// service default.
+
+    /// Request the destination's Content-Language when replacing metadata.
     ///
     /// Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
-    /// Follows the same replacement rules as [`Self::user_metadata`].
-    ///
-    /// The operation returns [`crate::ErrorKind::Unsupported`] when the
-    /// service does not advertise
-    /// [`crate::Capability::copy_with_content_language`].
+    /// Requires [`Self::replace_metadata`]. The service applies this field on
+    /// a best-effort basis. Stat the destination to verify the stored value.
     pub content_language: Option<String>,
 
     /// Asserted complete content length of the source object.

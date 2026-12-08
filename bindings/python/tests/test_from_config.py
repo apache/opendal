@@ -26,6 +26,7 @@ import pytest
 
 import opendal
 from opendal.config import (
+    CapabilityOverrideLayerConfig,
     ConcurrentLimitLayerConfig,
     FsConfig,
     HdfsNativeConfig,
@@ -345,6 +346,20 @@ def test_from_config_context_and_layers_are_keyword_only(operator_type):
         operator_type.from_config({"scheme": "memory"}, {})
     with pytest.raises(TypeError, match="positional"):
         operator_type.from_config({"scheme": "memory"}, {}, [])
+
+
+@pytest.mark.parametrize("operator_type", [opendal.Operator, opendal.AsyncOperator])
+def test_from_config_applies_capability_override(operator_type):
+    layer = CapabilityOverrideLayerConfig(
+        name="capability_override", overrides="read=false,shared=true"
+    )
+    op = operator_type.from_config({"scheme": "memory"}, layers=[layer])
+    assert not op.capability().read
+    assert op.hints().shared
+
+    layer["overrides"] = "shared=maybe"
+    with pytest.raises(ConfigInvalid, match=r"layer\.capability_override\.overrides"):
+        operator_type.from_config({"scheme": "memory"}, layers=[layer])
 
 
 def test_from_config_validates_layer_options():

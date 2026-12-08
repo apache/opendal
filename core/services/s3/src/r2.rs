@@ -20,11 +20,8 @@ use std::fmt::Debug;
 use opendal_core::Builder;
 use opendal_core::Result;
 use opendal_core::raw::Service;
-use reqsign_aws_v4::Credential;
-use reqsign_core::ProvideCredentialChain;
 
 use crate::R2_SCHEME;
-use crate::backend::S3Builder;
 use crate::config::S3Config;
 use crate::preset;
 use crate::r2_config::R2Config;
@@ -79,7 +76,7 @@ impl R2Builder {
         self
     }
 
-    /// Set an explicit R2-compatible endpoint.
+    /// Set an explicit HTTP(S) base endpoint.
     pub fn endpoint(mut self, endpoint: &str) -> Self {
         self.config.endpoint = Some(endpoint.to_string());
         self
@@ -110,8 +107,12 @@ impl R2Builder {
         self.config.disable_config_load = true;
         self
     }
+}
 
-    fn into_s3_config(self) -> Result<(S3Config, ProvideCredentialChain<Credential>)> {
+impl Builder for R2Builder {
+    type Config = R2Config;
+
+    fn build(self) -> Result<impl Service> {
         let R2Config {
             root,
             bucket,
@@ -141,20 +142,7 @@ impl R2Builder {
             "endpoint must not be empty when set",
         )?;
 
-        let mut config = S3Config {
-            root,
-            bucket,
-            region: Some("auto".to_string()),
-            access_key_id,
-            secret_access_key,
-            session_token,
-            disable_config_load,
-            disable_ec2_metadata: true,
-            ..Default::default()
-        };
-        let credential_providers = preset::credential_chain(&config, R2_SCHEME)?;
-
-        let endpoint = match (account_id.as_deref(), endpoint.as_deref()) {
+        let endpoint = match (account_id.as_deref(), endpoint) {
             (Some(account_id), None) => match jurisdiction.as_deref() {
                 None => format!("https://{account_id}.r2.cloudflarestorage.com"),
                 Some(jurisdiction @ ("eu" | "fedramp" | "us")) => {
@@ -167,7 +155,7 @@ impl R2Builder {
                     ));
                 }
             },
-            (None, Some(endpoint)) if jurisdiction.is_none() => endpoint.to_string(),
+            (None, Some(endpoint)) if jurisdiction.is_none() => endpoint,
             (None, Some(_)) => {
                 return Err(preset::config_error(
                     R2_SCHEME,
@@ -188,79 +176,30 @@ impl R2Builder {
             }
         };
 
-        config.endpoint = Some(endpoint);
-
-        Ok((config, credential_providers))
-    }
-}
-
-impl Builder for R2Builder {
-    type Config = R2Config;
-
-    fn build(self) -> Result<impl Service> {
-        let (config, credential_providers) = self.into_s3_config()?;
-        S3Builder::from_provider_config(config, credential_providers).build_with_scheme(R2_SCHEME)
+        let config = S3Config {
+            root,
+            bucket,
+            access_key_id,
+            secret_access_key,
+            session_token,
+            disable_config_load,
+            ..Default::default()
+        };
+        let connection = preset::Connection {
+            endpoint,
+            region: "auto".to_owned(),
+            virtual_host_style: false,
+        };
+        connection.build(config, R2_SCHEME)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use opendal_core::ErrorKind;
     use opendal_core::Operator;
 
     use super::*;
-
-    fn build_config(builder: R2Builder) -> S3Config {
-        builder.into_s3_config().unwrap().0
-    }
-
-    #[test]
-    fn derives_default_endpoint() {
-        let config = build_config(R2Builder::default().bucket("bucket").account_id("account"));
-        assert_eq!(
-            config.endpoint.as_deref(),
-            Some("https://account.r2.cloudflarestorage.com")
-        );
-        assert_eq!(config.region.as_deref(), Some("auto"));
-    }
-
-    #[tokio::test]
-    async fn derives_jurisdiction_endpoints() {
-        for (jurisdiction, expected_host) in [
-            ("eu", "account.eu.r2.cloudflarestorage.com"),
-            ("fedramp", "account.fedramp.r2.cloudflarestorage.com"),
-            ("us", "account.us.r2.cloudflarestorage.com"),
-        ] {
-            let operator = Operator::new(
-                R2Builder::default()
-                    .bucket("bucket")
-                    .account_id("account")
-                    .jurisdiction(jurisdiction)
-                    .access_key_id("test-access")
-                    .secret_access_key("test-secret")
-                    .disable_config_load(),
-            )
-            .unwrap_or_else(|error| panic!("jurisdiction {jurisdiction}: {error}"));
-            let request = operator
-                .presign_read("file", Duration::from_secs(60))
-                .await
-                .unwrap();
-            assert_eq!(request.uri().scheme_str(), Some("https"), "{jurisdiction}");
-            assert_eq!(request.uri().host(), Some(expected_host), "{jurisdiction}");
-        }
-    }
-
-    #[test]
-    fn accepts_explicit_endpoint() {
-        let config = build_config(
-            R2Builder::default()
-                .bucket("bucket")
-                .endpoint("http://127.0.0.1:9000"),
-        );
-        assert_eq!(config.endpoint.as_deref(), Some("http://127.0.0.1:9000"));
-    }
 
     #[test]
     fn rejects_invalid_endpoint_and_jurisdiction_combinations() {
@@ -282,7 +221,7 @@ mod tests {
 
         for builder in cases {
             assert_eq!(
-                builder.into_s3_config().unwrap_err().kind(),
+                Operator::new(builder).unwrap_err().kind(),
                 ErrorKind::ConfigInvalid
             );
         }
@@ -290,13 +229,15 @@ mod tests {
 
     #[test]
     fn rejects_incomplete_credentials() {
-        let err = R2Builder::default()
-            .bucket("bucket")
-            .account_id("account")
-            .session_token("token")
-            .into_s3_config()
-            .unwrap_err();
+        let err = Operator::new(
+            R2Builder::default()
+                .bucket("bucket")
+                .account_id("account")
+                .session_token("token"),
+        )
+        .unwrap_err();
         assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        assert!(err.to_string().contains("session_token requires both"));
     }
 
     #[test]

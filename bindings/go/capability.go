@@ -313,22 +313,16 @@ func (c *Capability) CopyWithUserMetadata() bool {
 	return c.has(63)
 }
 
-// CopyWithContentType reports whether this capability is supported.
-// Indicates if copy operations can replace the destination's Content-Type.
-func (c *Capability) CopyWithContentType() bool {
+// CopyWithReplaceMetadata reports whether this capability is supported.
+// Indicates if copy operations can replace the destination's whole metadata set, including on same-path copies.
+func (c *Capability) CopyWithReplaceMetadata() bool {
 	return c.has(64)
-}
-
-// CopyWithContentLanguage reports whether this capability is supported.
-// Indicates if copy operations can replace the destination's Content-Language.
-func (c *Capability) CopyWithContentLanguage() bool {
-	return c.has(65)
 }
 
 // CopyCanMulti reports whether this capability is supported.
 // Indicates if copy operations can be split into multiple server-side tasks.
 func (c *Capability) CopyCanMulti() bool {
-	return c.has(66)
+	return c.has(65)
 }
 
 // Compose reports whether this capability is supported.

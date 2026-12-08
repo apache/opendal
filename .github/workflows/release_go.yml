@@ -81,10 +81,12 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install the audited release tools
+        shell: bash
         run: |
           rustup default 1.99.1
           rustup component add rust-docs
-          cargo install --locked cargo-about --version 0.9.2
+          cargo install --locked cargo-about --version 0.9.2 --features cli
+          cargo about --version
           cargo install --locked cargo-deny --version 0.20.2
           python -m pip install zstandard==0.25.0
       - name: Install the Linux glibc 2.28 build tools

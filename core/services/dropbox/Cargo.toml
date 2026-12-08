@@ -43,6 +43,8 @@ reqsign-dropbox = { version = "1.0.0", default-features = false }
 reqsign-oauth2 = { version = "1.0.0", default-features = false }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
+url = { workspace = true }
 
 [dev-dependencies]
+futures = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

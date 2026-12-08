@@ -72,6 +72,7 @@ pub struct GcsCore {
     pub capability: Capability,
     pub endpoint: String,
     pub bucket: String,
+    pub user_project: Option<String>,
     pub root: String,
 
     pub sign_ctx: Context,
@@ -193,6 +194,9 @@ impl GcsCore {
         );
 
         let mut url = QueryPairsWriter::new(&url).push("alt", "media");
+        if let Some(project) = &self.user_project {
+            url = url.push("userProject", &gcs_percent_encode_path(project));
+        }
         if let Some(version) = args.version() {
             url = url.push("generation", &gcs_percent_encode_path(version));
         }
@@ -267,6 +271,9 @@ impl GcsCore {
         }
 
         let mut req = Request::get(&url);
+        if let Some(project) = &self.user_project {
+            req = req.header("x-goog-user-project", project);
+        }
 
         if let Some(if_match) = args.if_match() {
             req = req.header(IF_MATCH, if_match);
@@ -349,6 +356,15 @@ impl GcsCore {
             },
             gcs_percent_encode_path(&p)
         );
+
+        if let Some(project) = &self.user_project {
+            write!(
+                &mut url,
+                "&userProject={}",
+                gcs_percent_encode_path(project)
+            )
+            .unwrap();
+        }
 
         if let Some(acl) = &self.predefined_acl {
             write!(&mut url, "&predefinedAcl={acl}").unwrap();
@@ -438,6 +454,9 @@ impl GcsCore {
         let mut url = QueryPairsWriter::new(&base)
             .push("uploadType", "resumable")
             .push("name", &gcs_percent_encode_path(&p));
+        if let Some(project) = &self.user_project {
+            url = url.push("userProject", &gcs_percent_encode_path(project));
+        }
 
         if let Some(acl) = &self.predefined_acl {
             url = url.push("predefinedAcl", acl);
@@ -577,6 +596,9 @@ impl GcsCore {
         let url = format!("{}/{}/{}", self.endpoint, self.bucket, p);
 
         let mut req = Request::put(&url);
+        if let Some(project) = &self.user_project {
+            req = req.header("x-goog-user-project", project);
+        }
 
         if let Some(user_metadata) = args.user_metadata() {
             for (key, value) in user_metadata {
@@ -644,6 +666,9 @@ impl GcsCore {
         );
 
         let mut url = QueryPairsWriter::new(&url);
+        if let Some(project) = &self.user_project {
+            url = url.push("userProject", &gcs_percent_encode_path(project));
+        }
         if let Some(version) = args.version() {
             url = url.push("generation", &gcs_percent_encode_path(version));
         }
@@ -713,6 +738,9 @@ impl GcsCore {
         }
 
         let mut req = Request::head(&url);
+        if let Some(project) = &self.user_project {
+            req = req.header("x-goog-user-project", project);
+        }
 
         if let Some(if_none_match) = args.if_none_match() {
             req = req.header(IF_NONE_MATCH, if_none_match);
@@ -774,6 +802,9 @@ impl GcsCore {
         );
 
         let mut url = QueryPairsWriter::new(&url);
+        if let Some(project) = &self.user_project {
+            url = url.push("userProject", &gcs_percent_encode_path(project));
+        }
         if let Some(version) = args.version() {
             url = url.push("generation", &gcs_percent_encode_path(version));
         }
@@ -839,6 +870,9 @@ impl GcsCore {
             gcs_percent_encode_path(&destination)
         );
         let mut url = QueryPairsWriter::new(&base);
+        if let Some(project) = &self.user_project {
+            url = url.push("userProject", &gcs_percent_encode_path(project));
+        }
         if let Some(acl) = &self.predefined_acl {
             url = url.push("destinationPredefinedAcl", acl);
         }
@@ -916,6 +950,9 @@ impl GcsCore {
         );
 
         let mut url = QueryPairsWriter::new(&url);
+        if let Some(project) = &self.user_project {
+            url = url.push("userProject", &gcs_percent_encode_path(project));
+        }
 
         if let Some(version) = args.source_version() {
             url = url.push("sourceGeneration", &gcs_percent_encode_path(version));
@@ -953,6 +990,9 @@ impl GcsCore {
         let p = build_absolute_path(&self.root, path);
         let url = format!("{}/storage/v1/b/{}/o", self.endpoint, self.bucket);
         let mut url = QueryPairsWriter::new(&url);
+        if let Some(project) = &self.user_project {
+            url = url.push("userProject", &gcs_percent_encode_path(project));
+        }
         url = url.push("prefix", &gcs_percent_encode_path(&p));
         if soft_deleted {
             url = url.push("softDeleted", "true");
@@ -1014,6 +1054,10 @@ impl GcsCore {
             .extension(Operation::Write)
             .extension(ServiceOperation("CreateMultipartUpload"));
 
+        if let Some(project) = &self.user_project {
+            builder = builder.header("x-goog-user-project", project);
+        }
+
         if let Some(header_val) = op.content_disposition() {
             builder = builder.header(CONTENT_DISPOSITION, header_val);
         }
@@ -1073,6 +1117,9 @@ impl GcsCore {
         );
 
         let mut req = Request::put(&url);
+        if let Some(project) = &self.user_project {
+            req = req.header("x-goog-user-project", project);
+        }
 
         req = req.header(CONTENT_LENGTH, size);
 
@@ -1103,7 +1150,10 @@ impl GcsCore {
             gcs_percent_encode_path(upload_id)
         );
 
-        let req = Request::post(&url);
+        let mut req = Request::post(&url);
+        if let Some(project) = &self.user_project {
+            req = req.header("x-goog-user-project", project);
+        }
 
         let content = quick_xml::se::to_string(&CompleteMultipartUploadRequest { part: parts })
             .map_err(new_xml_serialize_error)?;
@@ -1140,7 +1190,11 @@ impl GcsCore {
             gcs_percent_encode_path(upload_id)
         );
 
-        let req = Request::delete(&url)
+        let mut req = Request::delete(&url);
+        if let Some(project) = &self.user_project {
+            req = req.header("x-goog-user-project", project);
+        }
+        let req = req
             .extension(Operation::Write)
             .extension(ServiceOperation("AbortMultipartUpload"))
             .body(Buffer::new())
@@ -1444,9 +1498,6 @@ mod tests {
                 .with_copy_with_if_version_not_match(true)
                 .with_copy_with_if_not_exists(true)
                 .with_copy_with_source_version(true)
-                .with_copy_with_content_type(true)
-                .with_copy_with_content_language(true)
-                .with_copy_with_user_metadata(true)
                 .with_compose(true)
                 .with_compose_with_user_metadata(true)
                 .with_compose_with_if_match(true)
@@ -1463,6 +1514,7 @@ mod tests {
             ),
             request_signer: Arc::new(RequestSigner::new("storage")),
             signers: HttpTransportCache::new(),
+            user_project: None,
             predefined_acl: None,
             default_storage_class: None,
             skip_signature: false,
@@ -1481,6 +1533,144 @@ mod tests {
 
     fn copy_args(options: options::CopyOptions) -> OpCopy {
         OpCopy::from_options(&test_core().capability, options).unwrap()
+    }
+
+    #[test]
+    fn test_user_project_requests() {
+        for (project, encoded) in [
+            (None, None),
+            (Some("billing-project"), Some("billing-project")),
+            (Some("123456789"), Some("123456789")),
+            (
+                Some("example.com:billing+one"),
+                Some("example.com%3Abilling%2Bone"),
+            ),
+        ] {
+            let mut core = test_core();
+            core.user_project = project.map(str::to_string);
+            let sources = [GcsComposeSource {
+                path: "source".to_string(),
+                version: None,
+                if_version_match: None,
+            }];
+            let requests = [
+                core.gcs_get_object_request("object", BytesRange::new(0, Some(32)), &OpRead::new())
+                    .unwrap(),
+                core.gcs_head_object_request("object", &OpStat::new())
+                    .unwrap(),
+                core.gcs_build_list_objects_request("dir/", "", &OpList::new(), false)
+                    .unwrap(),
+                core.gcs_build_list_objects_request("dir/", "page+/=", &OpList::new(), true)
+                    .unwrap(),
+                core.gcs_delete_object_request("object", &OpDelete::new())
+                    .unwrap(),
+                core.gcs_insert_object_request(
+                    "object",
+                    Some(0),
+                    &OpWrite::new(),
+                    Buffer::new(),
+                    None,
+                    None,
+                )
+                .unwrap(),
+                core.gcs_insert_object_request(
+                    "object",
+                    Some(0),
+                    &write_args(options::WriteOptions {
+                        content_type: Some("text/plain".to_string()),
+                        ..Default::default()
+                    }),
+                    Buffer::new(),
+                    Some("token"),
+                    None,
+                )
+                .unwrap(),
+                core.gcs_initiate_resumable_upload_request("object", &OpWrite::new(), "token")
+                    .unwrap(),
+                core.gcs_rewrite_object_request("source", "target", &OpCopy::new(), None, None)
+                    .unwrap(),
+                core.gcs_rewrite_object_request(
+                    "source",
+                    "target",
+                    &OpCopy::new(),
+                    None,
+                    Some("next+/="),
+                )
+                .unwrap(),
+                core.gcs_compose_object_request(&sources, "target", &OpCompose::new())
+                    .unwrap(),
+            ];
+            for req in requests {
+                let values = req
+                    .uri()
+                    .query()
+                    .unwrap_or_default()
+                    .split('&')
+                    .filter_map(|pair| pair.strip_prefix("userProject="))
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    values,
+                    encoded.into_iter().collect::<Vec<_>>(),
+                    "{}",
+                    req.uri()
+                );
+                assert!(!req.headers().contains_key("x-goog-user-project"));
+            }
+            let batch = core
+                .gcs_delete_objects_request(&[
+                    ("one".to_string(), OpDelete::new()),
+                    (
+                        "two".to_string(),
+                        delete_args(options::DeleteOptions {
+                            version: Some("123".to_string()),
+                            ..Default::default()
+                        }),
+                    ),
+                ])
+                .unwrap();
+            let body = String::from_utf8(batch.body().to_vec()).unwrap();
+            let deletes = body
+                .lines()
+                .filter(|line| line.starts_with("DELETE "))
+                .collect::<Vec<_>>();
+            assert_eq!(deletes.len(), 2);
+            for line in deletes {
+                assert_eq!(
+                    line.matches("userProject=").count(),
+                    usize::from(encoded.is_some())
+                );
+                if let Some(encoded) = encoded {
+                    assert!(line.contains(&format!("userProject={encoded}")));
+                }
+            }
+            assert!(body.contains("generation=123"));
+
+            for req in [
+                core.gcs_get_object_xml_request("object", BytesRange::default(), &OpRead::new())
+                    .unwrap(),
+                core.gcs_head_object_xml_request("object", &OpStat::new())
+                    .unwrap(),
+                core.gcs_insert_object_xml_request("object", &OpWrite::new(), Buffer::new())
+                    .unwrap(),
+            ] {
+                assert_eq!(
+                    req.headers()
+                        .get("x-goog-user-project")
+                        .map(|v| v.to_str().unwrap()),
+                    project
+                );
+                assert_eq!(
+                    req.headers().get_all("x-goog-user-project").iter().count(),
+                    usize::from(project.is_some())
+                );
+                assert!(
+                    !req.uri()
+                        .query()
+                        .unwrap_or_default()
+                        .contains("userProject=")
+                );
+            }
+        }
     }
 
     #[test]
@@ -1535,7 +1725,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_insert_object_signing_preserves_wire_uri() {
-        let core = test_core();
+        let mut core = test_core();
+        core.user_project = Some("example.com:billing+one".to_string());
         let req = core
             .gcs_insert_object_request(
                 "nested/object #1.txt",

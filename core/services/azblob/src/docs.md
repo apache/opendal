@@ -29,6 +29,15 @@ account and read the blob. Set a positive expiration of at most seven days.
 Response content-disposition overrides return `Unsupported` with user
 delegation SAS. Supplied SAS and SharedKey credentials take precedence.
 
+### Segmented copy
+
+Segmented copy supports Shared Key, SAS, and Microsoft Entra bearer credentials.
+With Entra, the copier uses the bearer token to authorize Azure to read the
+source blob for each block. The identity needs read access to the source and
+write access to the destination. Configure a trusted HTTPS Blob endpoint.
+With bearer credentials, a plain HTTP endpoint returns `ConfigInvalid` before
+the copier sends a block staging request.
+
 ### Soft-deleted blobs
 
 Use `list_with(path).deleted(true)` to include soft-deleted blobs retained by
@@ -67,6 +76,11 @@ HTTP 412 (`ConditionNotMet`) and preserved the blob.
 Use [`crate::AzblobConfig`] for serializable configuration and this builder's
 methods for direct construction. The field and method documentation defines
 accepted values, defaults, and environment interaction.
+
+An empty `account_name` or `account_key` is treated as unset. When the
+endpoint identifies the storage account, OpenDAL can infer the name and use
+a supplied key. Without a key, other configured or default credentials can
+sign requests.
 
 ## Examples
 

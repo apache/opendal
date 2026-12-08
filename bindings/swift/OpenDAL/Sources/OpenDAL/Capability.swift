@@ -166,11 +166,8 @@ public struct Capability {
     /// Indicates if copy operations can replace the destination's user metadata.
     public var copyWithUserMetadata: Bool { has(UInt16(OPENDAL_CAP_COPY_WITH_USER_METADATA)) }
 
-    /// Indicates if copy operations can replace the destination's Content-Type.
-    public var copyWithContentType: Bool { has(UInt16(OPENDAL_CAP_COPY_WITH_CONTENT_TYPE)) }
-
-    /// Indicates if copy operations can replace the destination's Content-Language.
-    public var copyWithContentLanguage: Bool { has(UInt16(OPENDAL_CAP_COPY_WITH_CONTENT_LANGUAGE)) }
+    /// Indicates if copy operations can replace the destination's whole metadata set, including on same-path copies.
+    public var copyWithReplaceMetadata: Bool { has(UInt16(OPENDAL_CAP_COPY_WITH_REPLACE_METADATA)) }
 
     /// Indicates if copy operations can be split into multiple server-side tasks.
     public var copyCanMulti: Bool { has(UInt16(OPENDAL_CAP_COPY_CAN_MULTI)) }

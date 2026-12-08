@@ -673,6 +673,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_reader_with_prefetch() -> Result<()> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use futures::FutureExt;
+
+        struct EagerExecutor(Arc<AtomicUsize>);
+
+        impl Execute for EagerExecutor {
+            fn execute(&self, future: BoxedStaticFuture<()>) {
+                assert!(future.now_or_never().is_some());
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+
+        let op = Operator::new(services::Memory::default())?;
+        op.write("file", "0123456789").await?;
+
+        for (prefetch, expected_reads) in [(0, 2), (1, 3)] {
+            let completed = Arc::new(AtomicUsize::new(0));
+            let executor = Executor::with(EagerExecutor(completed.clone()));
+            let op = op
+                .clone()
+                .with_context(op.context().with_executor(executor));
+            let reader = op
+                .reader_with("file")
+                .chunk(1)
+                .concurrent(2)
+                .prefetch(prefetch)
+                .await?;
+            let mut stream = reader.into_stream(0..10).await?;
+
+            assert_eq!(stream.try_next().await?.unwrap().to_bytes(), "0");
+            assert_eq!(completed.load(Ordering::Relaxed), expected_reads);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn test_reader_metadata_after_read() -> Result<()> {
         let op = Operator::via_iter(services::MEMORY_SCHEME, [])?;
         op.write("test", Buffer::from("HelloWorld")).await?;

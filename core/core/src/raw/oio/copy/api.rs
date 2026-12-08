@@ -60,10 +60,17 @@ type CopyFutureFactory = Box<dyn FnMut() -> BoxedStaticFuture<Result<Metadata>>>
 
 /// OneShotCopier drives a single asynchronous copy step.
 pub struct OneShotCopier {
-    factory: Option<CopyFutureFactory>,
-    fut: Option<BoxedStaticFuture<Result<Metadata>>>,
-    meta: Option<Metadata>,
-    consumed: bool,
+    state: State,
+}
+
+enum State {
+    Once(BoxedStaticFuture<Result<Metadata>>),
+    WithFactory {
+        factory: CopyFutureFactory,
+        fut: Option<BoxedStaticFuture<Result<Metadata>>>,
+    },
+    Completed(Metadata),
+    Consumed,
 }
 
 /// # Safety
@@ -81,10 +88,7 @@ impl OneShotCopier {
     /// Create a new one-shot copier.
     pub fn new(fut: impl Future<Output = Result<Metadata>> + MaybeSend + 'static) -> Self {
         Self {
-            factory: None,
-            fut: Some(Box::pin(fut)),
-            meta: None,
-            consumed: false,
+            state: State::Once(Box::pin(fut)),
         }
     }
 
@@ -98,29 +102,24 @@ impl OneShotCopier {
         Fut: Future<Output = Result<Metadata>> + MaybeSend + 'static,
     {
         Self {
-            factory: Some(Box::new(move || {
-                Box::pin(factory()) as BoxedStaticFuture<Result<Metadata>>
-            })),
-            fut: None,
-            meta: None,
-            consumed: false,
+            state: State::WithFactory {
+                factory: Box::new(move || Box::pin(factory())),
+                fut: None,
+            },
         }
     }
 
     /// Create a one-shot copier that has already completed.
     pub fn completed() -> Self {
         Self {
-            factory: None,
-            fut: None,
-            meta: Some(MetadataBuilder::unknown().build()),
-            consumed: true,
+            state: State::Completed(MetadataBuilder::unknown().build()),
         }
     }
 }
 
 impl Copy for OneShotCopier {
     async fn next(&mut self) -> Result<Option<usize>> {
-        if self.meta.is_none() {
+        if !matches!(self.state, State::Completed(_)) {
             self.close().await?;
         }
 
@@ -128,61 +127,37 @@ impl Copy for OneShotCopier {
     }
 
     async fn close(&mut self) -> Result<Metadata> {
-        if let Some(meta) = self.meta.clone() {
-            return Ok(meta);
-        }
-
-        if self.consumed {
-            return Err(Error::new(
-                ErrorKind::Unexpected,
-                "one-shot copier has already been consumed",
-            )
-            .set_persistent());
-        }
-
-        if self.fut.is_none()
-            && let Some(factory) = self.factory.as_mut()
-        {
-            self.fut = Some(factory());
-        }
-
-        if let Some(fut) = self.fut.as_mut() {
-            // Keep the future in `self.fut` across `.await` so dropping `close`
-            // while pending (for example on timeout) lets the next call resume it.
-            let res = fut.as_mut().await;
-            self.fut = None;
-
-            return match res {
-                Ok(meta) => {
-                    self.factory = None;
-                    self.consumed = true;
-                    self.meta = Some(meta.clone());
-                    Ok(meta)
-                }
+        // Keep the future in the state across `.await` so the next call can
+        // resume it if this one is canceled.
+        let meta = match &mut self.state {
+            State::Once(fut) => match fut.as_mut().await {
+                Ok(meta) => meta,
                 Err(err) => {
-                    if self.factory.is_none() {
-                        self.consumed = true;
-                        return Err(err.set_persistent());
-                    }
-
-                    Err(err)
+                    self.state = State::Consumed;
+                    return Err(err.set_persistent());
                 }
-            };
-        }
+            },
+            State::WithFactory { factory, fut } => {
+                let result = fut.get_or_insert_with(factory).as_mut().await;
+                *fut = None;
+                result?
+            }
+            State::Completed(meta) => return Ok(meta.clone()),
+            State::Consumed => {
+                return Err(Error::new(
+                    ErrorKind::Unexpected,
+                    "one-shot copier has already been consumed",
+                )
+                .set_persistent());
+            }
+        };
 
-        self.consumed = true;
-        Err(Error::new(
-            ErrorKind::Unexpected,
-            "one-shot copier has no future to drive",
-        )
-        .set_persistent())
+        self.state = State::Completed(meta.clone());
+        Ok(meta)
     }
 
     async fn abort(&mut self) -> Result<()> {
-        self.factory = None;
-        self.fut = None;
-        self.meta = None;
-        self.consumed = true;
+        self.state = State::Consumed;
         Ok(())
     }
 }

@@ -1699,6 +1699,13 @@ public interface ServiceConfig {
          * <p>Takes precedence over <code>credential</code> and <code>credential_path</code>.</p>
          */
         public final String token;
+        /**
+         * <p>Project ID or number billed for requests, including Requester Pays access.</p>
+         * <p>Defaults to unset. This project is independent of the credentials and
+         * bucket projects. Supplying it can also bill requests to ordinary buckets.
+         * Empty or whitespace-only values return <code>ConfigInvalid</code> when building.</p>
+         */
+        public final String userProject;
 
         @Override
         public String scheme() {
@@ -1747,6 +1754,9 @@ public interface ServiceConfig {
             }
             if (token != null) {
                 map.put("token", token);
+            }
+            if (userProject != null) {
+                map.put("user_project", userProject);
             }
             return map;
         }
@@ -3273,7 +3283,11 @@ public interface ServiceConfig {
          */
         public final Boolean disableConfigLoad;
         /**
-         * <p>MinIO endpoint.</p>
+         * <p>Use virtual-hosted-style addressing with a DNS endpoint configured in <code>MINIO_DOMAIN</code>.</p>
+         */
+        public final Boolean enableVirtualHostStyle;
+        /**
+         * <p>HTTP(S) base URL of the MinIO server.</p>
          * <p>This field is required because MinIO deployments do not share a
          * universal endpoint.</p>
          */
@@ -3319,6 +3333,9 @@ public interface ServiceConfig {
             map.put("bucket", bucket);
             if (disableConfigLoad != null) {
                 map.put("disable_config_load", String.valueOf(disableConfigLoad));
+            }
+            if (enableVirtualHostStyle != null) {
+                map.put("enable_virtual_host_style", String.valueOf(enableVirtualHostStyle));
             }
             map.put("endpoint", endpoint);
             if (region != null) {
@@ -3651,6 +3668,22 @@ public interface ServiceConfig {
          */
         public final Boolean enableVersioning;
         /**
+         * <p>Enable virtual host style so that OpenDAL addresses the bucket as
+         * <code>{bucket}.{endpoint}</code> and signs with <code>/bucket/object</code> as
+         * CanonicalizedResource.</p>
+         * <p>By default, only Huawei public OBS hostnames (<code>obs.*.myhuaweicloud.com</code>
+         * / <code>obs.*.huawei.com</code>) use that mode. Every other endpoint is treated as a
+         * bucket-bound custom domain (CNAME), which signs with the endpoint host as
+         * the bucket name. Set this to <code>true</code> for an ordinary internal or
+         * third-party OBS service endpoint where the bucket is configured
+         * separately (see #8321).</p>
+         * <p>The endpoint host must resolve in DNS as <code>{bucket}.{endpoint host}</code>.
+         * Virtual host style therefore cannot address a literal IP endpoint, which
+         * Huawei's SDKs keep on path-style addressing, and the endpoint's port and
+         * path are not part of the signed host.</p>
+         */
+        public final Boolean enableVirtualHostStyle;
+        /**
          * <p>Endpoint for obs.</p>
          */
         public final String endpoint;
@@ -3696,6 +3729,9 @@ public interface ServiceConfig {
             }
             if (enableVersioning != null) {
                 map.put("enable_versioning", String.valueOf(enableVersioning));
+            }
+            if (enableVirtualHostStyle != null) {
+                map.put("enable_virtual_host_style", String.valueOf(enableVirtualHostStyle));
             }
             if (endpoint != null) {
                 map.put("endpoint", endpoint);
@@ -4575,7 +4611,7 @@ public interface ServiceConfig {
          */
         public final Boolean disableConfigLoad;
         /**
-         * <p>Explicit R2-compatible endpoint.</p>
+         * <p>Explicit HTTP(S) base URL for R2.</p>
          * <p>Use this field for a proxy, gateway, or test server. Set exactly one of
          * <code>endpoint</code> and <code>account_id</code>.</p>
          */
@@ -5005,7 +5041,7 @@ public interface ServiceConfig {
          */
         public final String defaultRegion;
         /**
-         * <p>default storage_class for this backend.</p>
+         * <p>Default storage class for objects created by writes and copies.</p>
          * <p>Available values:</p>
          * <ul>
          * <li><code>DEEP_ARCHIVE</code></li>

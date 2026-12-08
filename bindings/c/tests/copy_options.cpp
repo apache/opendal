@@ -45,6 +45,8 @@ ASSERT_SIGNATURE(opendal_copy_options_set_concurrent,
     void (*)(struct opendal_copy_options*, uintptr_t));
 ASSERT_SIGNATURE(opendal_copy_options_set_chunk,
     void (*)(struct opendal_copy_options*, uintptr_t));
+ASSERT_SIGNATURE(opendal_copy_options_set_replace_metadata,
+    void (*)(struct opendal_copy_options*, bool));
 ASSERT_SIGNATURE(opendal_operator_copy_with,
     struct opendal_error* (*)(const struct opendal_operator*, const char*, const char*,
         const struct opendal_copy_options*));
@@ -65,6 +67,7 @@ TEST(OpendalCopyOptionsTest, NullPointerGuards)
     opendal_copy_options_set_if_match(nullptr, "value");
     opendal_copy_options_set_source_content_length_hint(nullptr, 1);
     opendal_copy_options_set_chunk(nullptr, 1);
+    opendal_copy_options_set_replace_metadata(nullptr, true);
     opendal_copy_options_free(nullptr);
 }
 
@@ -171,19 +174,21 @@ TEST_F(OpendalCopyOptionsFsTest, ExecutionOptionsCopy)
     opendal_copy_options_free(opts);
 }
 
-// `fs` advertises none of if_not_exists, if_match, and source_version, so
+// `fs` advertises none of if_not_exists, if_match, source_version, and replace_metadata, so
 // each fails the copy and the copier creation before storage is accessed,
 // even for a missing source.
 TEST_F(OpendalCopyOptionsFsTest, UnsupportedOptionsFailFirst)
 {
-    for (int option = 0; option < 3; option++) {
+    for (int option = 0; option < 4; option++) {
         opendal_copy_options* opts = opendal_copy_options_new();
         if (option == 0) {
             opendal_copy_options_set_if_not_exists(opts, true);
         } else if (option == 1) {
             opendal_copy_options_set_if_match(opts, "\"x\"");
-        } else {
+        } else if (option == 2) {
             opendal_copy_options_set_source_version(opts, "v1");
+        } else {
+            opendal_copy_options_set_replace_metadata(opts, true);
         }
         for (const char* src : { "file", "missing" }) {
             EXPECT_EQ(copy_with(src, "dest", opts), error(OPENDAL_UNSUPPORTED)) << option << src;

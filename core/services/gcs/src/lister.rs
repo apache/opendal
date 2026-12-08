@@ -225,6 +225,7 @@ mod tests {
             ),
             request_signer: Arc::new(RequestSigner::new("storage")),
             signers: HttpTransportCache::new(),
+            user_project: None,
             predefined_acl: None,
             default_storage_class: None,
             skip_signature: true,

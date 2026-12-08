@@ -130,47 +130,37 @@ pub struct CopyOptions {
     /// this option.
     pub source_version: Option<String>,
 
-    /// Replaces the destination's whole metadata set and stores exactly these
-    /// user metadata entries; every field left unset takes the service default.
+    /// Replace the destination's metadata set. Defaults to `false`.
     ///
-    /// Setting this option, `contentType` or `contentLanguage`
-    /// replaces the destination's whole metadata set. The destination gets exactly the values given here
-    /// and inherits nothing from the source: every field left unset, including
-    /// user metadata, Content-Type, Content-Language and other system metadata
-    /// such as Cache-Control, takes the service default. To change one field
-    /// and keep the others, pass the complete target set. Only these three
-    /// fields can be passed back; other source headers such as Cache-Control,
-    /// Content-Disposition and Content-Encoding reset. Setting any of them also
-    /// allows `from` and `to` to be the same path, which updates metadata
-    /// without rewriting the content. On S3 this is `CopyObject` with
-    /// `x-amz-metadata-directive: REPLACE`.
+    /// When enabled, the copy uses the supplied metadata and resets omitted
+    /// fields to service defaults or leaves them unset. Leave all metadata
+    /// options unset to clear the copied metadata. Same-path copy is allowed
+    /// and keeps the copied version's content.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
-    /// service does not advertise
-    /// `Capability.copyWithUserMetadata`.
+    /// The operation returns an error whose message includes `Unsupported` when enabled
+    /// without `Capability.copyWithReplaceMetadata`. It produces
+    /// an error whose message includes `ConfigInvalid` if any metadata option is supplied
+    /// while this flag is `false`.
+    pub replace_metadata: Option<bool>,
+
+    /// Store these entries as the destination's complete user metadata.
+    ///
+    /// Requires `replaceMetadata`. The operation returns
+    /// an error whose message includes `Unsupported` without
+    /// `Capability.copyWithUserMetadata`, even for an empty map.
     pub user_metadata: Option<std::collections::HashMap<String, String>>,
 
-    /// Replaces the destination's whole metadata set and stores this
-    /// Content-Type; omitted user metadata and other fields take the service
-    /// default.
+    /// Request the destination's Content-Type when replacing metadata.
     ///
-    /// Follows the same replacement rules as `userMetadata`.
-    ///
-    /// The operation returns an error whose message includes `Unsupported` when the
-    /// service does not advertise
-    /// `Capability.copyWithContentType`.
+    /// Requires `replaceMetadata`. The service applies this field on
+    /// a best-effort basis. Stat the destination to verify the stored value.
     pub content_type: Option<String>,
 
-    /// Replaces the destination's whole metadata set and stores this
-    /// Content-Language; omitted user metadata and other fields take the
-    /// service default.
+    /// Request the destination's Content-Language when replacing metadata.
     ///
     /// Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
-    /// Follows the same replacement rules as `userMetadata`.
-    ///
-    /// The operation returns an error whose message includes `Unsupported` when the
-    /// service does not advertise
-    /// `Capability.copyWithContentLanguage`.
+    /// Requires `replaceMetadata`. The service applies this field on
+    /// a best-effort basis. Stat the destination to verify the stored value.
     pub content_language: Option<String>,
 
     /// Asserted complete content length of the source object.
@@ -229,6 +219,7 @@ impl TryFrom<CopyOptions> for opendal::options::CopyOptions {
             if_version_not_match: value.if_version_not_match,
             if_not_changed: value.if_not_changed.map(super::MetadataArg::into_inner),
             source_version: value.source_version,
+            replace_metadata: value.replace_metadata.unwrap_or_default(),
             user_metadata: value.user_metadata,
             content_type: value.content_type,
             content_language: value.content_language,

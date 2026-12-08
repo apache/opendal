@@ -278,14 +278,20 @@ impl B2Core {
             req = req.header(header::CONTENT_TYPE, "b2/x-auto")
         }
 
-        if let Some(pos) = args.content_disposition() {
-            req = req.header(header::CONTENT_DISPOSITION, pos)
+        let disposition_key = constants::CONTENT_DISPOSITION_FILE_INFO_KEY;
+        let content_disposition = args.content_disposition();
+        if let Some(value) = content_disposition {
+            req = req.header(
+                format!("{}{disposition_key}", constants::X_BZ_INFO_PREFIX),
+                percent_encode_path(value),
+            );
         }
 
-        // Set user metadata headers.
-        // B2 uses X-Bz-Info-* prefix for custom file info.
         if let Some(user_metadata) = args.user_metadata() {
             for (key, value) in user_metadata {
+                if content_disposition.is_some() && key.eq_ignore_ascii_case(disposition_key) {
+                    continue;
+                }
                 req = req.header(
                     format!("{}{}", constants::X_BZ_INFO_PREFIX, key),
                     percent_encode_path(value),
@@ -1351,6 +1357,78 @@ pub(crate) mod tests {
                 .body(HttpBody::new(futures::stream::iter([Ok(buf)]), Some(len)))
                 .map_err(new_request_build_error)
         }
+    }
+
+    #[tokio::test]
+    async fn ordinary_upload_sets_content_disposition_file_info() -> Result<()> {
+        struct UploadTransport {
+            expected_disposition: &'static str,
+        }
+
+        impl HttpTransport for UploadTransport {
+            async fn fetch(&self, request: Request<Buffer>) -> Result<Response<HttpBody>> {
+                let body = match request.uri().path() {
+                    "/b2api/v2/b2_get_upload_url" => {
+                        r#"{"uploadUrl":"https://upload.example/file","authorizationToken":"file-token"}"#
+                    }
+                    "/file" => {
+                        let headers = request.headers();
+                        assert!(!headers.contains_key(header::CONTENT_DISPOSITION));
+                        let dispositions: Vec<_> = headers
+                            .get_all("x-bz-info-b2-content-disposition")
+                            .iter()
+                            .map(|value| value.to_str().unwrap())
+                            .collect();
+                        assert_eq!(dispositions, [self.expected_disposition]);
+                        assert_eq!(
+                            headers["x-bz-info-application-validation"],
+                            "r%C3%A9sum%C3%A9%20%2B%20%25"
+                        );
+                        assert_eq!(headers["x-bz-info-content-disposition"], "custom");
+                        ""
+                    }
+                    path => panic!("unexpected path: {path}"),
+                };
+                Ok(Response::new(HttpBody::new(
+                    futures::stream::iter([Ok(Buffer::from(body))]),
+                    Some(body.len() as u64),
+                )))
+            }
+        }
+
+        let core = test_core("/");
+        for (disposition, expected_disposition) in [
+            (
+                Some(r#"attachment; filename="a + %20.txt""#),
+                "attachment%3B%20filename%3D%22a%20%2B%20%2520.txt%22",
+            ),
+            (None, "inline"),
+        ] {
+            let (args, _) = OpWrite::from_options(
+                &Capability::new().with_write_with_user_metadata(true),
+                options::WriteOptions {
+                    content_disposition: disposition.map(str::to_owned),
+                    user_metadata: Some(
+                        [
+                            ("B2-Content-Disposition", "inline"),
+                            ("Content-Disposition", "custom"),
+                            ("Application-Validation", "résumé + %"),
+                        ]
+                        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+                        .into(),
+                    ),
+                    ..Default::default()
+                },
+            )?;
+            let ctx = OperationContext::new().with_http_transport(HttpTransporter::new(
+                UploadTransport {
+                    expected_disposition,
+                },
+            ));
+            core.upload_file(&ctx, "file", 3, &args, None, Buffer::from("abc"))
+                .await?;
+        }
+        Ok(())
     }
 
     #[tokio::test]

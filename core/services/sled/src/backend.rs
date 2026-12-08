@@ -194,44 +194,28 @@ impl Service for SledBackend {
         }
     }
     fn read(&self, _ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<SledReader> = {
-            Ok(oio::StreamReader::new(SledReader::new(
-                self.clone(),
-                path,
-                args,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::StreamReader::new(SledReader::new(
+            self.clone(),
+            path,
+            args,
+        )))
     }
 
     fn write(&self, _ctx: &OperationContext, path: &str, _: OpWrite) -> Result<Self::Writer> {
-        let output: SledWriter = {
-            let p = build_absolute_path(&self.root, path);
-            let writer = SledWriter::new(self.core.clone(), p);
-            Ok(writer)
-        }?;
-
-        Ok(output)
+        let p = build_absolute_path(&self.root, path);
+        let writer = SledWriter::new(self.core.clone(), p);
+        Ok(writer)
     }
 
     fn delete(&self, _ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::OneShotDeleter<SledDeleter> = {
-            let deleter = SledDeleter::new(self.core.clone(), self.root.clone());
-            Ok(oio::OneShotDeleter::new(deleter))
-        }?;
-
-        Ok(output)
+        let deleter = SledDeleter::new(self.core.clone(), self.root.clone());
+        Ok(oio::OneShotDeleter::new(deleter))
     }
 
     fn list(&self, _ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        let output: oio::HierarchyLister<SledLister> = {
-            let p = build_absolute_path(&self.root, path);
-            let lister = SledLister::new(self.core.clone(), self.root.clone(), p)?;
-            Ok(oio::HierarchyLister::new(lister, path, args.recursive()))
-        }?;
-
-        Ok(output)
+        let p = build_absolute_path(&self.root, path);
+        let lister = SledLister::new(self.core.clone(), self.root.clone(), p)?;
+        Ok(oio::HierarchyLister::new(lister, path, args.recursive()))
     }
 
     fn copy(

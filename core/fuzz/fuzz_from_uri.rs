@@ -29,7 +29,7 @@ struct FuzzInput {
 }
 
 fuzz_target!(|input: FuzzInput| {
-    opendal_fuzz::logging::init(logforth::starter_log::stderr());
+    let _ = logforth::starter_log::stderr().try_install();
 
     let _ = OperatorUri::new(&input.uri, input.options.clone());
     let _ = Operator::from_uri(input.uri.as_str());

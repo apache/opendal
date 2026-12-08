@@ -24,12 +24,18 @@ use crate::raw::PresignedRequest;
 use crate::types::IntoOperatorUri;
 use crate::*;
 
-/// Use OpenDAL in blocking context.
+/// A blocking wrapper around [`AsyncOperator`].
 ///
-/// # Notes
+/// # Tokio runtime
 ///
-/// blocking::Operator is a wrapper around [`AsyncOperator`]. It calls async runtimes' `block_on` API to spawn blocking tasks.
-/// Please avoid using blocking::Operator in async context.
+/// [`Self::new`] captures the current Tokio runtime. Keep that runtime alive
+/// while using the operator and perform storage operations from a blocking context.
+///
+/// Presign methods spawn a task on the captured runtime and wait for its result.
+/// A multi-thread runtime runs these tasks on its workers. A current-thread
+/// runtime needs [`tokio::runtime::Runtime::block_on`] running on another
+/// thread to drive these tasks while the caller waits. If the presign task is
+/// cancelled or panics, the call returns [`ErrorKind::Unexpected`].
 ///
 /// # Examples
 ///
@@ -58,11 +64,10 @@ use crate::*;
 /// }
 /// ```
 ///
-/// ## In async context with blocking functions
+/// ## Initialize using a runtime handle
 ///
-/// If `blocking::Operator` is called in blocking function, please fetch a [`tokio::runtime::EnterGuard`]
-/// first. You can use [`Handle::try_current`] first to get the handle and then call [`Handle::enter`].
-/// This often happens in the case that async function calls blocking function.
+/// Use [`Handle::enter`] to select the runtime during construction. The
+/// operator retains the handle after the guard is dropped.
 ///
 /// ```rust,no_run
 /// # use opendal_core::services;
@@ -130,7 +135,7 @@ pub struct Operator {
 }
 
 impl Operator {
-    /// Create a new `BlockingLayer` with the current runtime's handle
+    /// Create a blocking operator using the current Tokio runtime.
     pub fn new(op: AsyncOperator) -> Result<Self> {
         Ok(Self {
             handle: Handle::try_current()
@@ -188,9 +193,9 @@ impl Operator {
 impl Operator {
     /// Create a presigned request for stat.
     ///
-    /// See [`Operator::presign_stat`] for more details.
+    /// See [`AsyncOperator::presign_stat`] for more details.
     pub fn presign_stat(&self, path: &str, expire: Duration) -> Result<PresignedRequest> {
-        self.handle.block_on(self.op.presign_stat(path, expire))
+        self.presign_stat_options(path, expire, Default::default())
     }
 
     /// Create a presigned request for stat with additional options.
@@ -207,9 +212,9 @@ impl Operator {
 
     /// Create a presigned request for read.
     ///
-    /// See [`Operator::presign_read`] for more details.
+    /// See [`AsyncOperator::presign_read`] for more details.
     pub fn presign_read(&self, path: &str, expire: Duration) -> Result<PresignedRequest> {
-        self.handle.block_on(self.op.presign_read(path, expire))
+        self.presign_read_options(path, expire, Default::default())
     }
 
     /// Create a presigned request for read with additional options.
@@ -226,9 +231,9 @@ impl Operator {
 
     /// Create a presigned request for write.
     ///
-    /// See [`Operator::presign_write`] for more details.
+    /// See [`AsyncOperator::presign_write`] for more details.
     pub fn presign_write(&self, path: &str, expire: Duration) -> Result<PresignedRequest> {
-        self.handle.block_on(self.op.presign_write(path, expire))
+        self.presign_write_options(path, expire, Default::default())
     }
 
     /// Create a presigned request for write with additional options.
@@ -245,9 +250,9 @@ impl Operator {
 
     /// Create a presigned request for delete.
     ///
-    /// See [`Operator::presign_delete`] for more details.
+    /// See [`AsyncOperator::presign_delete`] for more details.
     pub fn presign_delete(&self, path: &str, expire: Duration) -> Result<PresignedRequest> {
-        self.handle.block_on(self.op.presign_delete(path, expire))
+        self.presign_delete_options(path, expire, Default::default())
     }
 
     /// Create a presigned request for delete with additional options.
@@ -281,9 +286,6 @@ impl Operator {
     /// | stat dir without `/`   | `abc/def_dir`   | Error `NotFound` or metadata with dir mode |
     /// | stat file with `/`     | `abc/def_file/` | Error `NotFound`                           |
     /// | stat not existing path | `xyz`           | Error `NotFound`                           |
-    ///
-    /// Refer to [RFC: List Prefix](https://github.com/apache/opendal/blob/main/core/core/src/docs/rfcs/3243_list_prefix.md)
-    /// for more details.
     ///
     /// ## Services that not support `create_dir`
     ///
@@ -334,9 +336,6 @@ impl Operator {
     /// | stat dir without `/`   | `abc/def_dir`   | Error `NotFound` or metadata with dir mode |
     /// | stat file with `/`     | `abc/def_file/` | Error `NotFound`                           |
     /// | stat not existing path | `xyz`           | Error `NotFound`                           |
-    ///
-    /// Refer to [RFC: List Prefix](https://github.com/apache/opendal/blob/main/core/core/src/docs/rfcs/3243_list_prefix.md)
-    /// for more details.
     ///
     /// ## Services that not support `create_dir`
     ///
@@ -1055,6 +1054,34 @@ mod tests {
         let _guard = rt.enter();
         let op = AsyncOperator::new(services::Memory::default()).unwrap();
         Operator::new(op).unwrap()
+    }
+
+    #[test]
+    fn test_presign_uses_captured_runtime() {
+        let rt = new_runtime();
+        let op = new_blocking_operator(&rt);
+        let expire = Duration::from_secs(60);
+        let presign_methods = [
+            Operator::presign_stat as fn(&Operator, &str, Duration) -> _,
+            Operator::presign_read,
+            Operator::presign_write,
+            Operator::presign_delete,
+        ];
+
+        for presign in presign_methods {
+            let err = presign(&op, "file", expire).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Unsupported);
+        }
+
+        drop(rt);
+        for presign in presign_methods {
+            let err = presign(&op, "file", expire).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Unexpected);
+            let join_error = std::error::Error::source(&err)
+                .and_then(|source| source.downcast_ref::<tokio::task::JoinError>())
+                .expect("the captured runtime must cancel the presign task");
+            assert!(join_error.is_cancelled());
+        }
     }
 
     #[test]

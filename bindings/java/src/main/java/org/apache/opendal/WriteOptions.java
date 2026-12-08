@@ -101,7 +101,7 @@ public class WriteOptions {
     /**
      * Sets concurrent write operations for this writer.
      *
-     * <p>Defaults to {@code 1}. Values less than or equal to {@code 0}, or too large for the native platform's unsigned pointer-sized integer, fail with {@link OpenDALException.Code#Unexpected}.
+     * <p>Defaults to {@code 1}. Values less than or equal to {@code 0}, or too large for the native platform's unsigned pointer-sized integer, fail with {@link OpenDALException.Code#ConfigInvalid}.
      */
     @Builder.Default
     public final int concurrent = 1;
@@ -109,7 +109,7 @@ public class WriteOptions {
     /**
      * Sets chunk size for buffered writes.
      *
-     * <p>The default of {@code -1L} uses the service's default chunk size. Positive values set the chunk size in bytes and must fit the native platform's unsigned pointer-sized integer. {@code 0L}, other negative values, and values that do not fit fail with {@link OpenDALException.Code#Unexpected}.
+     * <p>The default of {@code -1L} uses the service's default chunk size. Positive values set the chunk size in bytes and must fit the native platform's unsigned pointer-sized integer. {@code 0L}, other negative values, and values that do not fit fail with {@link OpenDALException.Code#ConfigInvalid}.
      *
      * @see Capability#writeMultiMinSize
      * @see Capability#writeMultiMaxSize

@@ -245,57 +245,41 @@ impl Service for LakefsBackend {
         }
     }
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<LakefsReader> = {
-            Ok(oio::StreamReader::new(LakefsReader::new(
-                self.clone(),
-                ctx.clone(),
-                path,
-                args,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::StreamReader::new(LakefsReader::new(
+            self.clone(),
+            ctx.clone(),
+            path,
+            args,
+        )))
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        let output: oio::PageLister<LakefsLister> = {
-            let l = LakefsLister::new(
-                self.core.clone(),
-                ctx.clone(),
-                path.to_string(),
-                args.limit(),
-                args.start_after(),
-                args.recursive(),
-            );
+        let l = LakefsLister::new(
+            self.core.clone(),
+            ctx.clone(),
+            path.to_string(),
+            args.limit(),
+            args.start_after(),
+            args.recursive(),
+        );
 
-            Ok(oio::PageLister::new(l))
-        }?;
-
-        Ok(output)
+        Ok(oio::PageLister::new(l))
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
-        let output: oio::OneShotWriter<LakefsWriter> = {
-            Ok(oio::OneShotWriter::new(LakefsWriter::new(
-                self.core.clone(),
-                ctx.clone(),
-                path.to_string(),
-                args,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::OneShotWriter::new(LakefsWriter::new(
+            self.core.clone(),
+            ctx.clone(),
+            path.to_string(),
+            args,
+        )))
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::OneShotDeleter<LakefsDeleter> = {
-            Ok(oio::OneShotDeleter::new(LakefsDeleter::new(
-                self.core.clone(),
-                ctx.clone(),
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::OneShotDeleter::new(LakefsDeleter::new(
+            self.core.clone(),
+            ctx.clone(),
+        )))
     }
 
     fn copy(

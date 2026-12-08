@@ -1695,6 +1695,21 @@ func CopyWithChunk(chunk uint) WithCopyFn {
 	}
 }
 
+// CopyWithReplaceMetadata sets the replace_metadata option.
+//
+// Replace the destination's metadata set. Defaults to `false`.
+//
+// When enabled, the copy clears the copied metadata and uses service defaults. Same-path copy is allowed
+// and keeps the copied version's content.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when enabled
+// without `Capability.CopyWithReplaceMetadata`.
+func CopyWithReplaceMetadata(replaceMetadata bool) WithCopyFn {
+	return func(o *copyOptions) {
+		o.replaceMetadata = replaceMetadata
+	}
+}
+
 type copyOptions struct {
 	ifNotExists             bool
 	ifMatch                 *string
@@ -1702,6 +1717,7 @@ type copyOptions struct {
 	sourceContentLengthHint *uint64
 	concurrent              uint
 	chunk                   uint
+	replaceMetadata         bool
 }
 
 func parseCopyOptions(opts ...WithCopyFn) *copyOptions {
@@ -1747,6 +1763,7 @@ func newOpendalCopyOptions(ffi *bindings, o *copyOptions) (*opendalCopyOptions, 
 	if o.chunk != 0 {
 		ffi.cCopyOptionsSetChunk(cOpts, o.chunk)
 	}
+	ffi.cCopyOptionsSetReplaceMetadata(cOpts, o.replaceMetadata)
 	return cOpts, nil
 }
 
@@ -1820,6 +1837,7 @@ type optionsBindings struct {
 	cCopyOptionsSetSourceContentLengthHint    func(*opendalCopyOptions, uint64)
 	cCopyOptionsSetConcurrent                 func(*opendalCopyOptions, uint)
 	cCopyOptionsSetChunk                      func(*opendalCopyOptions, uint)
+	cCopyOptionsSetReplaceMetadata            func(*opendalCopyOptions, bool)
 	cCopyOptionsFree                          func(*opendalCopyOptions)
 }
 
@@ -1894,6 +1912,7 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_copy_options_set_source_content_length_hint", &ffi.cCopyOptionsSetSourceContentLengthHint},
 		{"opendal_copy_options_set_concurrent", &ffi.cCopyOptionsSetConcurrent},
 		{"opendal_copy_options_set_chunk", &ffi.cCopyOptionsSetChunk},
+		{"opendal_copy_options_set_replace_metadata", &ffi.cCopyOptionsSetReplaceMetadata},
 		{"opendal_copy_options_free", &ffi.cCopyOptionsFree},
 	}
 }

@@ -72,6 +72,19 @@ impl Debug for GcsBuilder {
 }
 
 impl GcsBuilder {
+    /// Sets the project ID or number billed for GCS requests.
+    ///
+    /// This explicit setting enables access to Requester Pays buckets. It also
+    /// applies to requests to ordinary buckets. The caller needs
+    /// `serviceusage.services.use` on this project and the usual storage permissions.
+    ///
+    /// Defaults to unset; OpenDAL does not infer it from credentials or the bucket.
+    /// Empty or whitespace-only values return [`ErrorKind::ConfigInvalid`] at build time.
+    pub fn user_project(mut self, user_project: &str) -> Self {
+        self.config.user_project = Some(user_project.to_string());
+        self
+    }
+
     /// set the working directory root of backend
     pub fn root(mut self, root: &str) -> Self {
         self.config.root = if root.is_empty() {
@@ -241,6 +254,20 @@ impl GcsBuilder {
     fn build_backend(self) -> Result<GcsBackend> {
         debug!("backend build started: {self:?}");
 
+        if self
+            .config
+            .user_project
+            .as_ref()
+            .is_some_and(|v| v.trim().is_empty())
+        {
+            return Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "user_project must not be empty or whitespace-only",
+            )
+            .with_operation("Builder::build")
+            .with_context("service", GCS_SCHEME));
+        }
+
         #[allow(deprecated)]
         let skip_signature = self.config.skip_signature || self.config.allow_anonymous;
 
@@ -401,6 +428,7 @@ impl GcsBuilder {
                 capability,
                 endpoint,
                 bucket: bucket.to_string(),
+                user_project: self.config.user_project,
                 root,
                 sign_ctx,
                 credential_provider,
@@ -487,16 +515,12 @@ impl Service for GcsBackend {
         Ok(RpStat::new(m))
     }
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<GcsReader> = {
-            Ok(oio::StreamReader::new(GcsReader::new(
-                self.clone(),
-                ctx.clone(),
-                path,
-                args,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::StreamReader::new(GcsReader::new(
+            self.clone(),
+            ctx.clone(),
+            path,
+            args,
+        )))
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
@@ -530,14 +554,10 @@ impl Service for GcsBackend {
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::BatchDeleter<GcsDeleter> = {
-            Ok(oio::BatchDeleter::new(
-                GcsDeleter::new(self.core.clone(), ctx.clone()),
-                self.core.capability.delete_max_size(),
-            ))
-        }?;
-
-        Ok(output)
+        Ok(oio::BatchDeleter::new(
+            GcsDeleter::new(self.core.clone(), ctx.clone()),
+            self.core.capability.delete_max_size(),
+        ))
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
@@ -551,12 +571,8 @@ impl Service for GcsBackend {
         to: &str,
         args: OpCopy,
     ) -> Result<Self::Copier> {
-        let output: GcsCopier = {
-            let copier = GcsCopier::new(self.core.clone(), ctx.clone(), from, to, args);
-            Ok(copier)
-        }?;
-
-        Ok(output)
+        let copier = GcsCopier::new(self.core.clone(), ctx.clone(), from, to, args);
+        Ok(copier)
     }
 
     fn compose(&self, ctx: &OperationContext, to: &str, args: OpCompose) -> Result<Self::Composer> {
@@ -809,6 +825,90 @@ mod tests {
             OperationContext::new().with_http_transport(HttpTransporter::new(transport.clone())),
         );
         (op, transport)
+    }
+
+    #[test]
+    fn test_user_project_rejects_empty_values_at_build() {
+        for value in ["", " ", "\t\n"] {
+            let builder = GcsBuilder::default().bucket("bucket").user_project(value);
+            assert_eq!(
+                builder.build_backend().unwrap_err().kind(),
+                ErrorKind::ConfigInvalid
+            );
+
+            let config = GcsConfig {
+                bucket: "bucket".to_string(),
+                user_project: Some(value.to_string()),
+                ..Default::default()
+            };
+            assert_eq!(
+                Operator::from_config(config).unwrap_err().kind(),
+                ErrorKind::ConfigInvalid
+            );
+            assert_eq!(
+                Operator::from_iter::<GcsBuilder>([
+                    ("bucket".to_string(), "bucket".to_string()),
+                    ("user_project".to_string(), value.to_string()),
+                ])
+                .unwrap_err()
+                .kind(),
+                ErrorKind::ConfigInvalid
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_user_project_public_configuration_entries() {
+        for project in [None, Some("billing-project"), Some("123456789")] {
+            let mut builder = GcsBuilder::default()
+                .bucket("example-bucket")
+                .skip_signature();
+            if let Some(project) = project {
+                builder = builder.user_project(project);
+            }
+            let config = GcsConfig {
+                bucket: "example-bucket".to_string(),
+                skip_signature: true,
+                user_project: project.map(str::to_string),
+                ..Default::default()
+            };
+            let mut options = vec![
+                ("bucket".to_string(), "example-bucket".to_string()),
+                ("skip_signature".to_string(), "true".to_string()),
+            ];
+            if let Some(project) = project {
+                options.push(("user_project".to_string(), project.to_string()));
+            }
+            let registry = OperatorRegistry::get();
+            registry.register::<GcsBuilder>("gcs");
+            let uri = OperatorUri::new("gcs://example-bucket/", options.clone()).unwrap();
+            for op in [
+                Operator::new(builder).unwrap(),
+                Operator::from_config(config).unwrap(),
+                Operator::from_iter::<GcsBuilder>(options).unwrap(),
+                Operator::from_uri(uri).unwrap(),
+            ] {
+                let transport = RecordingComposeTransport::default();
+                let op = op.with_context(
+                    OperationContext::new()
+                        .with_http_transport(HttpTransporter::new(transport.clone())),
+                );
+                op.stat("object").await.unwrap();
+                op.compose(["source"], "target").await.unwrap();
+                op.create_dir("dir/").await.unwrap();
+                let requests = transport.0.lock().unwrap();
+                assert_eq!(requests.len(), 3);
+                for (_, uri) in requests.iter() {
+                    let values = uri
+                        .query()
+                        .unwrap_or_default()
+                        .split('&')
+                        .filter_map(|pair| pair.strip_prefix("userProject="))
+                        .collect::<Vec<_>>();
+                    assert_eq!(values, project.into_iter().collect::<Vec<_>>(), "{uri}");
+                }
+            }
+        }
     }
 
     #[tokio::test]

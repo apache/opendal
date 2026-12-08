@@ -243,7 +243,7 @@ impl S3Builder {
         self
     }
 
-    /// Set default storage_class for this backend.
+    /// Set the default storage class for objects created by writes and copies.
     ///
     /// Available values:
     /// - `DEEP_ARCHIVE`
@@ -990,10 +990,6 @@ impl S3Builder {
         .credential_provider(credential_providers)
     }
 
-    pub(crate) fn build_with_scheme(self, scheme: &'static str) -> Result<S3Backend> {
-        self.build_inner(scheme)
-    }
-
     pub(crate) fn build_with_resolved_endpoint(
         self,
         scheme: &'static str,
@@ -1002,7 +998,7 @@ impl S3Builder {
         self.build_backend(scheme, Some(endpoint))
     }
 
-    fn build_inner(self, scheme: &'static str) -> Result<S3Backend> {
+    pub(crate) fn build_inner(self, scheme: &'static str) -> Result<S3Backend> {
         self.build_backend(scheme, None)
     }
 
@@ -1304,8 +1300,7 @@ impl S3Builder {
             .with_copy_with_if_match(true)
             .with_copy_with_source_version(!is_s3_express)
             .with_copy_with_user_metadata(true)
-            .with_copy_with_content_type(true)
-            .with_copy_with_content_language(true)
+            .with_copy_with_replace_metadata(true)
             // The min multipart size of S3 is 5 MiB.
             //
             // ref: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/qfacts.html>
@@ -1439,16 +1434,12 @@ impl Service for S3Backend {
         }
     }
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<S3Reader> = {
-            Ok(oio::StreamReader::new(S3Reader::new(
-                self.clone(),
-                ctx.clone(),
-                path,
-                args,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::StreamReader::new(S3Reader::new(
+            self.clone(),
+            ctx.clone(),
+            path,
+            args,
+        )))
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
@@ -1467,45 +1458,37 @@ impl Service for S3Backend {
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::BatchDeleter<S3Deleter> = {
-            Ok(oio::BatchDeleter::new(
-                S3Deleter::new(self.core.clone(), ctx.clone()),
-                self.core.capability.delete_max_size(),
-            ))
-        }?;
-
-        Ok(output)
+        Ok(oio::BatchDeleter::new(
+            S3Deleter::new(self.core.clone(), ctx.clone()),
+            self.core.capability.delete_max_size(),
+        ))
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        let output: S3Listers = {
-            let l = if args.versions() || args.deleted() {
-                ThreeWays::Three(oio::PageLister::new(S3ObjectVersionsLister::new(
-                    self.core.clone(),
-                    ctx.clone(),
-                    path,
-                    args,
-                )))
-            } else if self.core.disable_list_objects_v2 {
-                ThreeWays::One(oio::PageLister::new(S3ListerV1::new(
-                    self.core.clone(),
-                    ctx.clone(),
-                    path,
-                    args,
-                )))
-            } else {
-                ThreeWays::Two(oio::PageLister::new(S3ListerV2::new(
-                    self.core.clone(),
-                    ctx.clone(),
-                    path,
-                    args,
-                )))
-            };
+        let l = if args.versions() || args.deleted() {
+            ThreeWays::Three(oio::PageLister::new(S3ObjectVersionsLister::new(
+                self.core.clone(),
+                ctx.clone(),
+                path,
+                args,
+            )))
+        } else if self.core.disable_list_objects_v2 {
+            ThreeWays::One(oio::PageLister::new(S3ListerV1::new(
+                self.core.clone(),
+                ctx.clone(),
+                path,
+                args,
+            )))
+        } else {
+            ThreeWays::Two(oio::PageLister::new(S3ListerV2::new(
+                self.core.clone(),
+                ctx.clone(),
+                path,
+                args,
+            )))
+        };
 
-            Ok(l)
-        }?;
-
-        Ok(output)
+        Ok(l)
     }
 
     fn copy(
@@ -1515,12 +1498,7 @@ impl Service for S3Backend {
         to: &str,
         args: OpCopy,
     ) -> Result<Self::Copier> {
-        let output: S3Copiers = {
-            let copier = new_s3_copier(self.core.clone(), ctx, from, to, args)?;
-            Ok(copier)
-        }?;
-
-        Ok(output)
+        new_s3_copier(self.core.clone(), ctx, from, to, args)
     }
 
     async fn rename(
@@ -2390,6 +2368,7 @@ mod tests {
         op.write_with("target", "hello")
             .append(true)
             .content_type("text/plain")
+            .content_encoding("gzip")
             .if_not_exists(true)
             .await
             .expect("append creating new object must succeed");
@@ -2402,6 +2381,7 @@ mod tests {
         assert_eq!(header(put, constants::X_AMZ_WRITE_OFFSET_BYTES), "0");
         assert_eq!(header(put, "content-length"), "5");
         assert_eq!(header(put, "content-type"), "text/plain");
+        assert!(!put.headers.contains_key(http::header::CONTENT_ENCODING));
         assert_eq!(header_values(put, "if-none-match"), vec!["*"]);
 
         let no_such_key = "<Error><Code>NoSuchKey</Code>\
@@ -2556,6 +2536,73 @@ mod tests {
         assert_eq!(header(put, "content-type"), "text/plain");
         assert_eq!(header_values(put, "if-match"), vec!["\"etag-1\""]);
         assert_eq!(header_values(put, "if-none-match"), vec!["*"]);
+    }
+
+    #[tokio::test]
+    async fn test_write_content_encoding_respects_bucket_type() {
+        const PART_SIZE: usize = 5 * 1024 * 1024;
+        for (build_operator, encoding, expected) in [
+            (
+                s3_express_operator as fn(S3ExpressMockTransport) -> Operator,
+                "gzip",
+                None,
+            ),
+            (s3_express_operator, "aws-chunked, gzip", None),
+            (s3_express_operator, "aws-chunked", Some("aws-chunked")),
+            (s3_general_operator, "gzip", Some("gzip")),
+        ] {
+            let transport = S3ExpressMockTransport::new(CreateSessionOutcome::Success);
+            let op = build_operator(transport.clone());
+
+            op.write_with("single", "hello")
+                .content_encoding(encoding)
+                .await
+                .unwrap();
+            let mut writer = op
+                .writer_with("multipart")
+                .chunk(PART_SIZE)
+                .content_encoding(encoding)
+                .await
+                .unwrap();
+            writer.write(vec![0; PART_SIZE]).await.unwrap();
+            writer.write("tail").await.unwrap();
+            writer.close().await.unwrap();
+
+            let requests = transport.requests();
+            let put = requests
+                .iter()
+                .find(|request| request.method == Method::PUT && request.uri.query().is_none())
+                .expect("PutObject must be captured");
+            let initiate = requests
+                .iter()
+                .find(|request| request.uri.query() == Some("uploads"))
+                .expect("CreateMultipartUpload must be captured");
+            let presigned = op
+                .presign_write_options(
+                    "presigned",
+                    Duration::from_secs(60),
+                    options::WriteOptions {
+                        content_encoding: Some(encoding.to_owned()),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+
+            for (operation, headers) in [
+                ("PutObject", &put.headers),
+                ("CreateMultipartUpload", &initiate.headers),
+                ("presigned PutObject", presigned.header()),
+            ] {
+                assert_eq!(
+                    headers
+                        .get(http::header::CONTENT_ENCODING)
+                        .map(|value| value.to_str().unwrap()),
+                    expected,
+                    "{operation} with {encoding:?}"
+                );
+            }
+        }
     }
 
     #[tokio::test]
@@ -2976,11 +3023,57 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_s3_copy_paths_honor_default_storage_class() -> Result<()> {
+        const PART_SIZE: usize = 5 * 1024 * 1024;
+        for storage_class in [None, Some("GLACIER_IR")] {
+            let transport = S3ExpressMockTransport::new(CreateSessionOutcome::Success)
+                .with_source_content_length(2 * PART_SIZE as u64);
+            let mut builder = S3Builder::default()
+                .bucket("example")
+                .region("us-west-2")
+                .skip_signature();
+            if let Some(storage_class) = storage_class {
+                builder = builder.default_storage_class(storage_class);
+            }
+            let ctx = OperationContext::new()
+                .with_http_transport(HttpTransporter::new(transport.clone()));
+            let op = Operator::new(builder)?.with_context(ctx);
+
+            op.copy("source", "single").await?;
+            op.copy_with("source", "multipart").chunk(PART_SIZE).await?;
+
+            let requests = transport.requests();
+            let single = requests
+                .iter()
+                .find(|req| {
+                    req.uri.query().is_none()
+                        && req.headers.contains_key(constants::X_AMZ_COPY_SOURCE)
+                })
+                .expect("CopyObject request must be captured");
+            let multipart = requests
+                .iter()
+                .find(|req| req.uri.query() == Some("uploads"))
+                .expect("CreateMultipartUpload request must be captured");
+            for request in [single, multipart] {
+                assert_eq!(
+                    request.headers.get(constants::X_AMZ_STORAGE_CLASS),
+                    storage_class.map(HeaderValue::from_static).as_ref(),
+                    "{} {}",
+                    request.method,
+                    request.uri,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn test_s3_copy_replaces_metadata() {
         let transport = S3ExpressMockTransport::new(CreateSessionOutcome::Success);
         let op = s3_general_operator(transport.clone());
 
         op.copy_with("source", "source")
+            .replace_metadata(true)
             .user_metadata([("mtime".to_owned(), "42".to_owned())])
             .content_type("text/plain")
             .content_language("fr-CA, en")
@@ -3016,6 +3109,7 @@ mod tests {
         let op = s3_general_operator(transport.clone());
 
         op.copy_with("source", "target")
+            .replace_metadata(true)
             .user_metadata([("mtime".to_owned(), "42".to_owned())])
             .content_language("es-MX")
             .source_content_length_hint(5 * 1024 * 1024 + 1)

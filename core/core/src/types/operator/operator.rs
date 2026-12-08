@@ -1427,9 +1427,10 @@ impl Operator {
     /// # Notes
     ///
     /// - `from` and `to` must be a file.
-    /// - If `from` and `to` are the same and none of `source_version`,
-    ///   `user_metadata`, `content_type` or `content_language` is set, an
-    ///   `IsSameFile` error will occur.
+    /// - Supplying metadata options requires `replace_metadata = true`.
+    ///   Otherwise, the call returns [`ErrorKind::ConfigInvalid`].
+    /// - A same-path copy requires `source_version` or `replace_metadata = true`.
+    ///   Otherwise, the call returns [`ErrorKind::IsSameFile`].
     /// - `copy` is idempotent. For same `from` and `to` input, the result will be the same.
     ///
     /// # Options
@@ -1491,9 +1492,10 @@ impl Operator {
     /// # Notes
     ///
     /// - `from` and `to` must be a file.
-    /// - If `from` and `to` are the same and none of `source_version`,
-    ///   `user_metadata`, `content_type` or `content_language` is set, an
-    ///   `IsSameFile` error will occur.
+    /// - Supplying metadata options requires `replace_metadata = true`.
+    ///   Otherwise, the call returns [`ErrorKind::ConfigInvalid`].
+    /// - A same-path copy requires `source_version` or `replace_metadata = true`.
+    ///   Otherwise, the call returns [`ErrorKind::IsSameFile`].
     /// - `copy` is idempotent. For same `from` and `to` input, the result will be the same.
     ///
     /// # Options
@@ -1561,40 +1563,7 @@ impl Operator {
         from: String,
         (opts, to): (options::CopyOptions, String),
     ) -> Result<Metadata> {
-        if !validate_path(&from, EntryMode::FILE) {
-            return Err(
-                Error::new(ErrorKind::IsADirectory, "from path is a directory")
-                    .with_operation("Operator::copy")
-                    .with_context("service", srv.info().scheme())
-                    .with_context("from", from),
-            );
-        }
-
-        if !validate_path(&to, EntryMode::FILE) {
-            return Err(
-                Error::new(ErrorKind::IsADirectory, "to path is a directory")
-                    .with_operation("Operator::copy")
-                    .with_context("service", srv.info().scheme())
-                    .with_context("to", to),
-            );
-        }
-
-        if from == to
-            && opts.source_version.is_none()
-            && opts.user_metadata.is_none()
-            && opts.content_type.is_none()
-            && opts.content_language.is_none()
-        {
-            return Err(
-                Error::new(ErrorKind::IsSameFile, "from and to paths are same")
-                    .with_operation("Operator::copy")
-                    .with_context("service", srv.info().scheme())
-                    .with_context("from", &from)
-                    .with_context("to", &to),
-            );
-        }
-
-        let mut copier = Self::copier_inner(ctx, srv, from, (opts, to)).await?;
+        let mut copier = Self::create_copier(ctx, srv, from, to, opts, "Operator::copy")?;
         match copier.close().await {
             Ok(meta) => Ok(meta),
             Err(err) => {
@@ -1612,10 +1581,21 @@ impl Operator {
         from: String,
         (opts, to): (options::CopyOptions, String),
     ) -> Result<Copier> {
+        Self::create_copier(ctx, srv, from, to, opts, "Operator::copier")
+    }
+
+    fn create_copier(
+        ctx: OperationContext,
+        srv: Servicer,
+        from: String,
+        to: String,
+        opts: options::CopyOptions,
+        operation: &'static str,
+    ) -> Result<Copier> {
         if !validate_path(&from, EntryMode::FILE) {
             return Err(
                 Error::new(ErrorKind::IsADirectory, "from path is a directory")
-                    .with_operation("Operator::copier")
+                    .with_operation(operation)
                     .with_context("service", srv.info().scheme())
                     .with_context("from", from),
             );
@@ -1624,21 +1604,22 @@ impl Operator {
         if !validate_path(&to, EntryMode::FILE) {
             return Err(
                 Error::new(ErrorKind::IsADirectory, "to path is a directory")
-                    .with_operation("Operator::copier")
+                    .with_operation(operation)
                     .with_context("service", srv.info().scheme())
                     .with_context("to", to),
             );
         }
 
-        if from == to
-            && opts.source_version.is_none()
-            && opts.user_metadata.is_none()
-            && opts.content_type.is_none()
-            && opts.content_language.is_none()
-        {
+        OpCopy::validate_metadata_options(&opts).map_err(|err| {
+            err.with_operation(operation)
+                .with_context("service", srv.info().scheme())
+                .with_context("from", &from)
+                .with_context("to", &to)
+        })?;
+        if from == to && opts.source_version.is_none() && !opts.replace_metadata {
             return Err(
                 Error::new(ErrorKind::IsSameFile, "from and to paths are same")
-                    .with_operation("Operator::copier")
+                    .with_operation(operation)
                     .with_context("service", srv.info().scheme())
                     .with_context("from", &from)
                     .with_context("to", &to),

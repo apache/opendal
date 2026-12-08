@@ -16,6 +16,7 @@
 // under the License.
 
 use crate::core::{BaiduNetdiskCore, FILE_API, FileList};
+use crate::lister::{BaiduNetdiskLister, MAX_LIST_LIMIT};
 use http::Request;
 use opendal_core::{raw::*, *};
 use std::sync::Arc;
@@ -26,6 +27,30 @@ pub struct BaiduNetdiskDeleter {
 }
 impl oio::OneShotDelete for BaiduNetdiskDeleter {
     async fn delete_once(&self, path: String, args: OpDelete) -> Result<()> {
+        if path == "/" {
+            if !args.recursive() {
+                return Ok(());
+            }
+
+            let mut lister = oio::PageLister::new(BaiduNetdiskLister {
+                core: self.core.clone(),
+                ctx: self.ctx.clone(),
+                path,
+                limit: MAX_LIST_LIMIT,
+            });
+            let mut children = Vec::new();
+            // Deleting during listing would shift the offsets of later pages.
+            while let Some(entry) = oio::List::next(&mut lister).await? {
+                if entry.path() != "/" {
+                    children.push(entry.path().to_owned());
+                }
+            }
+            for child in children {
+                self.delete_path(&child).await?;
+            }
+            return Ok(());
+        }
+
         let file = match self.core.stat(&self.ctx, &path).await {
             Ok(file) => file,
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
@@ -57,12 +82,18 @@ impl oio::OneShotDelete for BaiduNetdiskDeleter {
                 ));
             }
         }
+        self.delete_path(&path).await
+    }
+}
+
+impl BaiduNetdiskDeleter {
+    async fn delete_path(&self, path: &str) -> Result<()> {
         match self
             .core
             .manage(
                 &self.ctx,
                 "delete",
-                serde_json::json!([self.core.absolute_path(&path)]),
+                serde_json::json!([self.core.absolute_path(path)]),
             )
             .await
         {

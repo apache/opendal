@@ -22,9 +22,11 @@ package org.apache.opendal.layer;
 import org.apache.opendal.Layer;
 
 /**
- * Limits bandwidth for bounded read ranges and write buffers.
- * A range or buffer larger than the configured burst fails with
- * {@link org.apache.opendal.OpenDALException.Code#RateLimited}.
+ * Limits bandwidth for reads and writes.
+ * Streaming reads acquire quota as they deliver bytes. The underlying request
+ * can start before that quota is available. An exact range request from a
+ * chunked read or a write buffer fails with
+ * {@link org.apache.opendal.OpenDALException.Code#RateLimited} if it exceeds the burst.
  *
  * @see <a href="https://docs.rs/opendal/latest/opendal/layers/struct.ThrottleLayer.html">ThrottleLayer's rustdoc</a>
  */

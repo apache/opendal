@@ -107,6 +107,17 @@ impl ServiceInfo {
 /// - The [`OperationContext`] carries layer-composed runtime resources for each
 ///   operation.
 ///
+/// # Stateful Operations
+///
+/// [`Service::read`], [`Service::write`], [`Service::list`], [`Service::delete`],
+/// [`Service::copy`], and [`Service::compose`] are synchronous factories. They
+/// can validate local arguments, select an implementation, and capture resources
+/// from the context. Success means the body was constructed.
+///
+/// Defer remote I/O and background work that advances the operation to the body
+/// methods. Those methods report remote errors as they encounter them. Layers
+/// apply retries, timeouts, and instrumentation around body execution.
+///
 /// # Capability Validation
 ///
 /// [`Operator`][crate::Operator] validates correctness-critical operation
@@ -180,14 +191,9 @@ pub trait Service: Send + Sync + Debug + Unpin + 'static {
         args: OpStat,
     ) -> impl Future<Output = Result<RpStat>> + MaybeSend;
 
-    /// Invoke the `read` operation on the specified path.
+    /// Construct a reusable [`oio::Read`] for the specified path and [`OpRead`].
     ///
-    /// Requires [`Capability::read`].
-    ///
-    /// # Behavior
-    ///
-    /// - `path` is a normalized file path.
-    /// - Range I/O is handled by the returned reader.
+    /// Requires [`Capability::read`]. `path` is a normalized file path.
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader>;
 
     /// Invoke the `write` operation on the specified path.

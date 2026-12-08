@@ -41,7 +41,11 @@ namespace OpenDAL.ServiceConfig
         /// </summary>
         public bool? DisableConfigLoad { get; init; }
         /// <summary>
-        /// MinIO endpoint. This field is required because MinIO deployments do not share a universal endpoint.
+        /// Use virtual-hosted-style addressing with a DNS endpoint configured in `MINIO_DOMAIN`.
+        /// </summary>
+        public bool? EnableVirtualHostStyle { get; init; }
+        /// <summary>
+        /// HTTP(S) base URL of the MinIO server. This field is required because MinIO deployments do not share a universal endpoint.
         /// </summary>
         public string? Endpoint { get; init; }
         /// <summary>
@@ -81,6 +85,10 @@ namespace OpenDAL.ServiceConfig
             if (DisableConfigLoad is not null)
             {
                 map["disable_config_load"] = Utilities.ToOptionString(DisableConfigLoad);
+            }
+            if (EnableVirtualHostStyle is not null)
+            {
+                map["enable_virtual_host_style"] = Utilities.ToOptionString(EnableVirtualHostStyle);
             }
             if (Endpoint is not null)
             {

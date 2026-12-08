@@ -112,6 +112,17 @@ to the writer it wraps:
  }
 ```
 
+### Throttled reads
+
+With `ThrottleLayer`, exact range requests from chunked `read()` or
+`readSync()` calls acquire quota before dispatch. A request larger than
+`burst` fails with an error whose message includes `RateLimited`. Set
+`chunk` to at most `burst` bytes or increase `burst`.
+
+For sequential reads, omit `chunk`. The layer acquires quota as it delivers
+bytes and can stream ranges larger than `burst`.
+See the [core throttle migration](https://github.com/apache/opendal/blob/main/core/core/src/docs/upgrade.md#throttlelayer-read-admission).
+
 # Upgrade to v0.48
 
 ## Breaking change

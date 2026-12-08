@@ -190,6 +190,10 @@ async fn test_truncated_http_range_resumption() -> anyhow::Result<()> {
 
     opendal::install_default();
     let op = Operator::new(Http::default().endpoint(&endpoint))?;
+    let context = op.base_context().with_executor(opendal::Executor::with(
+        opendal_executor_tokio::TokioExecutor::default(),
+    ));
+    let op = op.with_context(context);
     let client = async {
         let mut stream = op.reader("file").await?.into_stream(2..10).await?;
         let mut received = Vec::new();

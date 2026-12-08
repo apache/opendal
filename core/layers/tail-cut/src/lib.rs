@@ -20,10 +20,11 @@
 #![cfg_attr(docsrs, doc(auto_cfg))]
 #![deny(missing_docs)]
 use std::fmt::Debug;
-use std::pin::Pin;
+use std::future::poll_fn;
+use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::task::{Context, Poll};
+use std::task::Poll;
 
 use opendal_core::raw::*;
 use opendal_core::*;
@@ -288,15 +289,17 @@ impl TailCutLayerBuilder {
         );
 
         TailCutLayer {
-            config: Arc::new(TailCutConfig {
-                percentile: self.percentile,
-                safety_factor: self.safety_factor,
-                window: self.window,
-                min_samples: self.min_samples,
-                min_deadline: self.min_deadline,
-                max_deadline: self.max_deadline,
+            state: Arc::new(TailCutState {
+                config: TailCutConfig {
+                    percentile: self.percentile,
+                    safety_factor: self.safety_factor,
+                    window: self.window,
+                    min_samples: self.min_samples,
+                    min_deadline: self.min_deadline,
+                    max_deadline: self.max_deadline,
+                },
+                stats: TailCutStats::new(),
             }),
-            stats: Arc::new(TailCutStats::new()),
         }
     }
 }
@@ -346,14 +349,13 @@ struct TailCutConfig {
 /// ```
 #[derive(Clone)]
 pub struct TailCutLayer {
-    config: Arc<TailCutConfig>,
-    stats: Arc<TailCutStats>,
+    state: Arc<TailCutState>,
 }
 
 impl Debug for TailCutLayer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TailCutLayer")
-            .field("config", &self.config)
+            .field("config", &self.state.config)
             .finish_non_exhaustive()
     }
 }
@@ -382,8 +384,7 @@ impl Layer for TailCutLayer {
     fn apply_service(&self, inner: Servicer) -> Servicer {
         Arc::new(TailCutService {
             inner,
-            config: self.config.clone(),
-            stats: self.stats.clone(),
+            state: self.state.clone(),
         })
     }
 }
@@ -391,65 +392,14 @@ impl Layer for TailCutLayer {
 /// Service wrapper that applies tail-cut deadlines to operation calls.
 struct TailCutService {
     inner: Servicer,
-    config: Arc<TailCutConfig>,
-    stats: Arc<TailCutStats>,
+    state: Arc<TailCutState>,
 }
 
 impl Debug for TailCutService {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TailCutService")
-            .field("config", &self.config)
+            .field("config", &self.state.config)
             .finish_non_exhaustive()
-    }
-}
-
-impl TailCutService {
-    /// Calculate the deadline for a given operation and size.
-    fn calculate_deadline(&self, op: Operation, size: Option<u64>) -> Option<Duration> {
-        let op_stats = self.stats.stats_for(op);
-
-        if op_stats.total_samples(size, self.config.window) < self.config.min_samples {
-            return None;
-        }
-
-        let q = self.config.percentile as f64 / 100.0;
-        let pctl = op_stats.quantile(size, q, self.config.window)?;
-
-        let deadline = Duration::from_secs_f64(pctl.as_secs_f64() * self.config.safety_factor);
-        Some(deadline.clamp(self.config.min_deadline, self.config.max_deadline))
-    }
-
-    async fn with_deadline<F, T>(
-        &self,
-        ctx: &OperationContext,
-        op: Operation,
-        size: Option<u64>,
-        fut: F,
-    ) -> Result<T>
-    where
-        F: Future<Output = Result<T>>,
-    {
-        let start = Instant::now();
-
-        let result = if let Some(deadline) = self.calculate_deadline(op, size) {
-            match run_with_deadline(ctx.executor().inner(), deadline, fut).await {
-                Some(res) => res,
-                None => Err(Error::new(ErrorKind::Unexpected, "cancelled by tail cut")
-                    .with_operation(op)
-                    .with_context("percentile", format!("P{}", self.config.percentile))
-                    .with_context("deadline", format!("{:?}", deadline))
-                    .set_temporary()),
-            }
-        } else {
-            fut.await
-        };
-
-        if result.is_ok() {
-            let latency = start.elapsed();
-            self.stats.stats_for(op).record(size, latency);
-        }
-
-        result
     }
 }
 
@@ -474,14 +424,9 @@ impl Service for TailCutService {
     }
 
     fn compose(&self, ctx: &OperationContext, to: &str, args: OpCompose) -> Result<Self::Composer> {
-        self.inner.compose(ctx, to, args).map(|c| {
-            TailCutWrapper::new(
-                c,
-                self.config.clone(),
-                self.stats.clone(),
-                ctx.executor().clone(),
-            )
-        })
+        self.inner
+            .compose(ctx, to, args)
+            .map(|c| TailCutWrapper::new(c, &self.state, ctx.executor()))
     }
 
     async fn create_dir(
@@ -490,35 +435,26 @@ impl Service for TailCutService {
         path: &str,
         args: OpCreateDir,
     ) -> Result<RpCreateDir> {
-        self.with_deadline(
-            ctx,
-            Operation::CreateDir,
-            None,
-            self.inner.create_dir(ctx, path, args),
-        )
-        .await
+        self.state
+            .with_deadline(
+                ctx.executor(),
+                StatKey::CreateDir,
+                DeadlineKind::Service,
+                self.inner.create_dir(ctx, path, args),
+            )
+            .await
     }
 
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        self.inner.read(ctx, path, args).map(|r| {
-            TailCutWrapper::new(
-                r,
-                self.config.clone(),
-                self.stats.clone(),
-                ctx.executor().clone(),
-            )
-        })
+        self.inner
+            .read(ctx, path, args)
+            .map(|r| TailCutWrapper::new(r, &self.state, ctx.executor()))
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
-        self.inner.write(ctx, path, args).map(|w| {
-            TailCutWrapper::new(
-                w,
-                self.config.clone(),
-                self.stats.clone(),
-                ctx.executor().clone(),
-            )
-        })
+        self.inner
+            .write(ctx, path, args)
+            .map(|w| TailCutWrapper::new(w, &self.state, ctx.executor()))
     }
 
     fn copy(
@@ -528,14 +464,9 @@ impl Service for TailCutService {
         to: &str,
         args: OpCopy,
     ) -> Result<Self::Copier> {
-        self.inner.copy(ctx, from, to, args).map(|c| {
-            TailCutWrapper::new(
-                c,
-                self.config.clone(),
-                self.stats.clone(),
-                ctx.executor().clone(),
-            )
-        })
+        self.inner
+            .copy(ctx, from, to, args)
+            .map(|c| TailCutWrapper::new(c, &self.state, ctx.executor()))
     }
 
     async fn rename(
@@ -545,13 +476,14 @@ impl Service for TailCutService {
         to: &str,
         args: OpRename,
     ) -> Result<RpRename> {
-        self.with_deadline(
-            ctx,
-            Operation::Rename,
-            None,
-            self.inner.rename(ctx, from, to, args),
-        )
-        .await
+        self.state
+            .with_deadline(
+                ctx.executor(),
+                StatKey::Rename,
+                DeadlineKind::Service,
+                self.inner.rename(ctx, from, to, args),
+            )
+            .await
     }
 
     async fn restore(
@@ -560,40 +492,37 @@ impl Service for TailCutService {
         path: &str,
         args: OpRestore,
     ) -> Result<RpRestore> {
-        self.with_deadline(
-            ctx,
-            Operation::Restore,
-            None,
-            self.inner.restore(ctx, path, args),
-        )
-        .await
+        self.state
+            .with_deadline(
+                ctx.executor(),
+                StatKey::Restore,
+                DeadlineKind::Service,
+                self.inner.restore(ctx, path, args),
+            )
+            .await
     }
 
     async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {
-        self.with_deadline(ctx, Operation::Stat, None, self.inner.stat(ctx, path, args))
+        self.state
+            .with_deadline(
+                ctx.executor(),
+                StatKey::Stat,
+                DeadlineKind::Service,
+                self.inner.stat(ctx, path, args),
+            )
             .await
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
-        self.inner.delete(ctx).map(|d| {
-            TailCutWrapper::new(
-                d,
-                self.config.clone(),
-                self.stats.clone(),
-                ctx.executor().clone(),
-            )
-        })
+        self.inner
+            .delete(ctx)
+            .map(|d| TailCutWrapper::new(d, &self.state, ctx.executor()))
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        self.inner.list(ctx, path, args).map(|l| {
-            TailCutWrapper::new(
-                l,
-                self.config.clone(),
-                self.stats.clone(),
-                ctx.executor().clone(),
-            )
-        })
+        self.inner
+            .list(ctx, path, args)
+            .map(|l| TailCutWrapper::new(l, &self.state, ctx.executor()))
     }
 
     async fn presign(
@@ -602,155 +531,300 @@ impl Service for TailCutService {
         path: &str,
         args: OpPresign,
     ) -> Result<RpPresign> {
-        self.with_deadline(
-            ctx,
-            Operation::Presign,
-            None,
-            self.inner.presign(ctx, path, args),
-        )
-        .await
+        self.state
+            .with_deadline(
+                ctx.executor(),
+                StatKey::Presign,
+                DeadlineKind::Service,
+                self.inner.presign(ctx, path, args),
+            )
+            .await
     }
 }
 
 /// Body wrapper that applies tail-cut deadlines to streaming I/O calls.
 struct TailCutWrapper<R> {
     inner: R,
-    config: Arc<TailCutConfig>,
-    stats: Arc<TailCutStats>,
+    state: Arc<TailCutState>,
     executor: Executor,
 }
 
 impl<R> TailCutWrapper<R> {
-    fn new(
-        inner: R,
-        config: Arc<TailCutConfig>,
-        stats: Arc<TailCutStats>,
-        executor: Executor,
-    ) -> Self {
+    fn new(inner: R, state: &Arc<TailCutState>, executor: &Executor) -> Self {
         Self {
             inner,
-            config,
-            stats,
-            executor,
+            state: state.clone(),
+            executor: executor.clone(),
         }
     }
+}
 
-    fn calculate_deadline(&self, key: impl Into<StatKey>) -> Option<Duration> {
-        self.calculate_deadline_for(key, None)
+impl<R: oio::ReadStream> oio::ReadStream for TailCutWrapper<R> {
+    async fn read(&mut self) -> Result<Buffer> {
+        self.state
+            .with_deadline(
+                &self.executor,
+                StatKey::ReadStream,
+                DeadlineKind::BufferedIo,
+                self.inner.read(),
+            )
+            .await
+    }
+}
+
+impl<R: oio::Read> oio::Read for TailCutWrapper<R> {
+    fn check_range(&self, range: BytesRange) -> Result<()> {
+        self.inner.check_range(range)
     }
 
-    fn calculate_deadline_for(
-        &self,
-        key: impl Into<StatKey>,
-        size: Option<u64>,
-    ) -> Option<Duration> {
-        let op_stats = self.stats.stats_for(key);
+    async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
+        let (rp, stream) = self
+            .state
+            .with_deadline(
+                &self.executor,
+                StatKey::ReadOpen,
+                DeadlineKind::Io,
+                self.inner.open(range),
+            )
+            .await?;
 
-        if op_stats.total_samples(size, self.config.window) < self.config.min_samples {
+        Ok((
+            rp,
+            Box::new(TailCutWrapper::new(stream, &self.state, &self.executor))
+                as Box<dyn oio::ReadStreamDyn>,
+        ))
+    }
+
+    async fn read(&self, range: BytesRange) -> Result<(RpRead, Buffer)> {
+        self.state
+            .with_deadline(
+                &self.executor,
+                StatKey::Read(range.size()),
+                DeadlineKind::Io,
+                self.inner.read(range),
+            )
+            .await
+    }
+}
+
+impl<R: oio::Write> oio::Write for TailCutWrapper<R> {
+    async fn write(&mut self, bs: Buffer) -> Result<()> {
+        self.state
+            .with_deadline(
+                &self.executor,
+                StatKey::Write(Some(bs.len() as u64)),
+                DeadlineKind::BufferedIo,
+                self.inner.write(bs),
+            )
+            .await
+    }
+
+    async fn copy_from(&mut self, path: &str, args: OpRead, range: BytesRange) -> Result<()> {
+        self.state
+            .with_deadline(
+                &self.executor,
+                StatKey::Write(range.size()),
+                DeadlineKind::Io,
+                self.inner.copy_from(path, args, range),
+            )
+            .await
+    }
+
+    async fn close(&mut self) -> Result<Metadata> {
+        self.state
+            .with_deadline(
+                &self.executor,
+                StatKey::Write(None),
+                DeadlineKind::Io,
+                self.inner.close(),
+            )
+            .await
+    }
+
+    async fn abort(&mut self) -> Result<()> {
+        self.state
+            .with_deadline(
+                &self.executor,
+                StatKey::Write(None),
+                DeadlineKind::Io,
+                self.inner.abort(),
+            )
+            .await
+    }
+}
+
+impl<R: oio::List> oio::List for TailCutWrapper<R> {
+    async fn next(&mut self) -> Result<Option<oio::Entry>> {
+        self.state
+            .with_deadline(
+                &self.executor,
+                StatKey::List,
+                DeadlineKind::BufferedIo,
+                self.inner.next(),
+            )
+            .await
+    }
+}
+
+impl<R: oio::Delete> oio::Delete for TailCutWrapper<R> {
+    async fn delete(&mut self, path: &str, args: OpDelete) -> Result<()> {
+        self.state
+            .with_deadline(
+                &self.executor,
+                StatKey::Delete,
+                DeadlineKind::BufferedIo,
+                self.inner.delete(path, args),
+            )
+            .await
+    }
+
+    async fn close(&mut self) -> Result<()> {
+        self.state
+            .with_deadline(
+                &self.executor,
+                StatKey::Delete,
+                DeadlineKind::BufferedIo,
+                self.inner.close(),
+            )
+            .await
+    }
+}
+
+impl<C: oio::Copy> oio::Copy for TailCutWrapper<C> {
+    async fn next(&mut self) -> Result<Option<usize>> {
+        self.state
+            .with_deadline(
+                &self.executor,
+                StatKey::Copy,
+                DeadlineKind::Io,
+                self.inner.next(),
+            )
+            .await
+    }
+
+    async fn close(&mut self) -> Result<Metadata> {
+        self.state
+            .with_deadline(
+                &self.executor,
+                StatKey::Copy,
+                DeadlineKind::Io,
+                self.inner.close(),
+            )
+            .await
+    }
+
+    async fn abort(&mut self) -> Result<()> {
+        self.state
+            .with_deadline(
+                &self.executor,
+                StatKey::Copy,
+                DeadlineKind::Io,
+                self.inner.abort(),
+            )
+            .await
+    }
+}
+
+impl<C: oio::Compose> oio::Compose for TailCutWrapper<C> {
+    async fn compose(&mut self, path: &str, args: OpRead) -> Result<()> {
+        self.state
+            .with_deadline(
+                &self.executor,
+                StatKey::Compose,
+                DeadlineKind::BufferedIo,
+                self.inner.compose(path, args),
+            )
+            .await
+    }
+
+    async fn close(&mut self) -> Result<Metadata> {
+        self.state
+            .with_deadline(
+                &self.executor,
+                StatKey::Compose,
+                DeadlineKind::BufferedIo,
+                self.inner.close(),
+            )
+            .await
+    }
+}
+
+struct TailCutState {
+    config: TailCutConfig,
+    stats: TailCutStats,
+}
+
+impl TailCutState {
+    fn calculate_deadline(&self, histogram: &WindowedHistogram) -> Option<Duration> {
+        let config = &self.config;
+        if histogram.total_samples(config.window) < config.min_samples {
             return None;
         }
 
-        let q = self.config.percentile as f64 / 100.0;
-        let pctl = op_stats.quantile(size, q, self.config.window)?;
-
-        let deadline = Duration::from_secs_f64(pctl.as_secs_f64() * self.config.safety_factor);
-        Some(deadline.clamp(self.config.min_deadline, self.config.max_deadline))
+        let quantile = f64::from(config.percentile) / 100.0;
+        let latency = histogram.quantile(quantile, config.window)?;
+        let deadline = Duration::from_secs_f64(latency.as_secs_f64() * config.safety_factor);
+        Some(deadline.clamp(config.min_deadline, config.max_deadline))
     }
 
-    #[inline]
-    async fn with_io_deadline<F, T>(
+    async fn with_deadline<F, T>(
+        &self,
         executor: &Executor,
-        deadline: Option<Duration>,
-        percentile: u8,
-        stats: &Arc<TailCutStats>,
-        size: Option<u64>,
-        key: impl Into<StatKey>,
-        fut: F,
+        key: StatKey,
+        kind: DeadlineKind,
+        future: F,
     ) -> Result<T>
     where
-        F: std::future::Future<Output = Result<T>>,
+        F: Future<Output = Result<T>>,
     {
-        let key = key.into();
-        let start = Instant::now();
+        // Service calls include deadline calculation in their latency samples.
+        let service_start = matches!(kind, DeadlineKind::Service).then(Instant::now);
+        let histogram = self.stats.histogram(key);
+        let deadline = self.calculate_deadline(histogram);
+        let start = service_start.unwrap_or_else(Instant::now);
 
-        let result = if let Some(dl) = deadline {
-            match run_with_deadline(executor.inner(), dl, fut).await {
-                Some(res) => res,
-                None => Err(
-                    Error::new(ErrorKind::Unexpected, "io cancelled by tail cut")
-                        .with_operation(key.operation())
-                        .with_context("percentile", format!("P{}", percentile))
-                        .with_context("deadline", format!("{:?}", dl))
-                        .set_temporary(),
-                ),
+        // Buffered calls can complete on the first poll by serving queued data.
+        // Only calls that yield should train their adaptive deadline.
+        let mut record_sample = !matches!(kind, DeadlineKind::BufferedIo);
+        let result = {
+            let mut future = pin!(future);
+            let tracked = poll_fn(|cx| {
+                let poll = future.as_mut().poll(cx);
+                record_sample |= poll.is_pending();
+                poll
+            });
+
+            match deadline {
+                Some(deadline) => run_with_deadline(executor.inner(), deadline, tracked)
+                    .await
+                    .ok_or(deadline),
+                None => Ok(tracked.await),
             }
-        } else {
-            fut.await
         };
 
-        if result.is_ok() {
-            let latency = start.elapsed();
-            stats.stats_for(key).record(size, latency);
-        }
+        let result = result.map_err(|deadline| {
+            let message = match kind {
+                DeadlineKind::Service => "cancelled by tail cut",
+                DeadlineKind::Io | DeadlineKind::BufferedIo => "io cancelled by tail cut",
+            };
+            Error::new(ErrorKind::Unexpected, message)
+                .with_operation(key.operation())
+                .with_context("percentile", format!("P{}", self.config.percentile))
+                .with_context("deadline", format!("{:?}", deadline))
+                .set_temporary()
+        })?;
 
+        if record_sample && result.is_ok() {
+            histogram.record(start.elapsed());
+        }
         result
     }
+}
 
-    /// Like [`Self::with_io_deadline`], but only records a latency sample when
-    /// the inner future ever returns `Poll::Pending`.
-    ///
-    /// Operations like `Delete::delete` and `Compose::compose` are synchronous
-    /// buffer pushes on batching backends (`BatchDeleter`, `GcsComposer`), and
-    /// `List::next`, `Write::write`, and `ReadStream::read` complete
-    /// synchronously when they serve buffered pages, buffered chunks, or
-    /// in-memory payloads. Sampling those instant completions would flood the
-    /// lowest histogram bucket, pass `min_samples` before any real I/O ran,
-    /// and collapse the deadline toward `min_deadline`. The deadline itself is
-    /// still enforced so real async work (page fetches, mid-batch flushes,
-    /// network reads, and intermediate requests) cannot hang.
-    #[inline]
-    async fn with_buffered_io_deadline<F, T>(
-        executor: &Executor,
-        deadline: Option<Duration>,
-        percentile: u8,
-        stats: &Arc<TailCutStats>,
-        size: Option<u64>,
-        key: impl Into<StatKey>,
-        fut: F,
-    ) -> Result<T>
-    where
-        F: std::future::Future<Output = Result<T>>,
-    {
-        let key = key.into();
-        let start = Instant::now();
-        let tracked = YieldTrackingFuture::new(fut);
-
-        let (result, yielded) = if let Some(dl) = deadline {
-            match run_with_deadline(executor.inner(), dl, tracked).await {
-                Some((res, yielded)) => (res, yielded),
-                None => (
-                    Err(
-                        Error::new(ErrorKind::Unexpected, "io cancelled by tail cut")
-                            .with_operation(key.operation())
-                            .with_context("percentile", format!("P{}", percentile))
-                            .with_context("deadline", format!("{:?}", dl))
-                            .set_temporary(),
-                    ),
-                    true,
-                ),
-            }
-        } else {
-            let (res, yielded) = tracked.await;
-            (res, yielded)
-        };
-
-        if yielded && result.is_ok() {
-            let latency = start.elapsed();
-            stats.stats_for(key).record(size, latency);
-        }
-
-        result
-    }
+enum DeadlineKind {
+    Service,
+    Io,
+    BufferedIo,
 }
 
 async fn run_with_deadline<F: Future>(
@@ -762,361 +836,113 @@ async fn run_with_deadline<F: Future>(
         return tokio::time::timeout(duration, future).await.ok();
     };
 
-    let mut future = std::pin::pin!(future);
-    std::future::poll_fn(|cx| match future.as_mut().poll(cx) {
+    let mut future = pin!(future);
+    poll_fn(|cx| match future.as_mut().poll(cx) {
         Poll::Ready(output) => Poll::Ready(Some(output)),
         Poll::Pending => timer.as_mut().poll(cx).map(|()| None),
     })
     .await
 }
 
-/// Future wrapper that reports whether the inner future ever returned
-/// `Poll::Pending`, so buffered operations only sample real async work.
-struct YieldTrackingFuture<F> {
-    inner: Pin<Box<F>>,
-    yielded: bool,
-}
-
-impl<F> YieldTrackingFuture<F> {
-    fn new(inner: F) -> Self {
-        Self {
-            inner: Box::pin(inner),
-            yielded: false,
-        }
-    }
-}
-
-impl<F: Future> Future for YieldTrackingFuture<F> {
-    type Output = (F::Output, bool);
-
-    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        match self.inner.as_mut().poll(cx) {
-            Poll::Ready(output) => Poll::Ready((output, self.yielded)),
-            Poll::Pending => {
-                self.yielded = true;
-                Poll::Pending
-            }
-        }
-    }
-}
-
-impl<R: oio::ReadStream> oio::ReadStream for TailCutWrapper<R> {
-    async fn read(&mut self) -> Result<Buffer> {
-        let deadline = self.calculate_deadline(StatKey::ReadStream);
-        Self::with_buffered_io_deadline(
-            &self.executor,
-            deadline,
-            self.config.percentile,
-            &self.stats,
-            None,
-            StatKey::ReadStream,
-            self.inner.read(),
-        )
-        .await
-    }
-}
-
-impl<R: oio::Read> oio::Read for TailCutWrapper<R> {
-    fn check_range(&self, range: BytesRange) -> Result<()> {
-        self.inner.check_range(range)
-    }
-
-    async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
-        let deadline = self.calculate_deadline(StatKey::ReadOpen);
-        let (rp, stream) = Self::with_io_deadline(
-            &self.executor,
-            deadline,
-            self.config.percentile,
-            &self.stats,
-            None,
-            StatKey::ReadOpen,
-            self.inner.open(range),
-        )
-        .await?;
-
-        Ok((
-            rp,
-            Box::new(TailCutWrapper::new(
-                stream,
-                self.config.clone(),
-                self.stats.clone(),
-                self.executor.clone(),
-            )) as Box<dyn oio::ReadStreamDyn>,
-        ))
-    }
-
-    async fn read(&self, range: BytesRange) -> Result<(RpRead, Buffer)> {
-        let size = range.size();
-        let deadline = self.calculate_deadline_for(Operation::Read, size);
-        Self::with_io_deadline(
-            &self.executor,
-            deadline,
-            self.config.percentile,
-            &self.stats,
-            size,
-            Operation::Read,
-            self.inner.read(range),
-        )
-        .await
-    }
-}
-
-impl<R: oio::Write> oio::Write for TailCutWrapper<R> {
-    async fn write(&mut self, bs: Buffer) -> Result<()> {
-        let size = Some(bs.len() as u64);
-        let deadline = self.calculate_deadline_for(Operation::Write, size);
-        Self::with_buffered_io_deadline(
-            &self.executor,
-            deadline,
-            self.config.percentile,
-            &self.stats,
-            size,
-            Operation::Write,
-            self.inner.write(bs),
-        )
-        .await
-    }
-
-    async fn copy_from(&mut self, path: &str, args: OpRead, range: BytesRange) -> Result<()> {
-        let size = range.size();
-        let deadline = self.calculate_deadline_for(Operation::Write, size);
-        Self::with_io_deadline(
-            &self.executor,
-            deadline,
-            self.config.percentile,
-            &self.stats,
-            size,
-            Operation::Write,
-            self.inner.copy_from(path, args, range),
-        )
-        .await
-    }
-
-    async fn close(&mut self) -> Result<Metadata> {
-        let deadline = self.calculate_deadline(Operation::Write);
-        Self::with_io_deadline(
-            &self.executor,
-            deadline,
-            self.config.percentile,
-            &self.stats,
-            None,
-            Operation::Write,
-            self.inner.close(),
-        )
-        .await
-    }
-
-    async fn abort(&mut self) -> Result<()> {
-        let deadline = self.calculate_deadline(Operation::Write);
-        Self::with_io_deadline(
-            &self.executor,
-            deadline,
-            self.config.percentile,
-            &self.stats,
-            None,
-            Operation::Write,
-            self.inner.abort(),
-        )
-        .await
-    }
-}
-
-impl<R: oio::List> oio::List for TailCutWrapper<R> {
-    async fn next(&mut self) -> Result<Option<oio::Entry>> {
-        let deadline = self.calculate_deadline(Operation::List);
-        Self::with_buffered_io_deadline(
-            &self.executor,
-            deadline,
-            self.config.percentile,
-            &self.stats,
-            None,
-            Operation::List,
-            self.inner.next(),
-        )
-        .await
-    }
-}
-
-impl<R: oio::Delete> oio::Delete for TailCutWrapper<R> {
-    async fn delete(&mut self, path: &str, args: OpDelete) -> Result<()> {
-        let deadline = self.calculate_deadline(Operation::Delete);
-        Self::with_buffered_io_deadline(
-            &self.executor,
-            deadline,
-            self.config.percentile,
-            &self.stats,
-            None,
-            Operation::Delete,
-            self.inner.delete(path, args),
-        )
-        .await
-    }
-
-    async fn close(&mut self) -> Result<()> {
-        let deadline = self.calculate_deadline(Operation::Delete);
-        Self::with_buffered_io_deadline(
-            &self.executor,
-            deadline,
-            self.config.percentile,
-            &self.stats,
-            None,
-            Operation::Delete,
-            self.inner.close(),
-        )
-        .await
-    }
-}
-
-impl<C: oio::Copy> oio::Copy for TailCutWrapper<C> {
-    async fn next(&mut self) -> Result<Option<usize>> {
-        let deadline = self.calculate_deadline(Operation::Copy);
-        Self::with_io_deadline(
-            &self.executor,
-            deadline,
-            self.config.percentile,
-            &self.stats,
-            None,
-            Operation::Copy,
-            self.inner.next(),
-        )
-        .await
-    }
-
-    async fn close(&mut self) -> Result<Metadata> {
-        let deadline = self.calculate_deadline(Operation::Copy);
-        Self::with_io_deadline(
-            &self.executor,
-            deadline,
-            self.config.percentile,
-            &self.stats,
-            None,
-            Operation::Copy,
-            self.inner.close(),
-        )
-        .await
-    }
-
-    async fn abort(&mut self) -> Result<()> {
-        let deadline = self.calculate_deadline(Operation::Copy);
-        Self::with_io_deadline(
-            &self.executor,
-            deadline,
-            self.config.percentile,
-            &self.stats,
-            None,
-            Operation::Copy,
-            self.inner.abort(),
-        )
-        .await
-    }
-}
-
-impl<C: oio::Compose> oio::Compose for TailCutWrapper<C> {
-    async fn compose(&mut self, path: &str, args: OpRead) -> Result<()> {
-        let deadline = self.calculate_deadline(Operation::Compose);
-        Self::with_buffered_io_deadline(
-            &self.executor,
-            deadline,
-            self.config.percentile,
-            &self.stats,
-            None,
-            Operation::Compose,
-            self.inner.compose(path, args),
-        )
-        .await
-    }
-
-    async fn close(&mut self) -> Result<Metadata> {
-        let deadline = self.calculate_deadline(Operation::Compose);
-        Self::with_buffered_io_deadline(
-            &self.executor,
-            deadline,
-            self.config.percentile,
-            &self.stats,
-            None,
-            Operation::Compose,
-            self.inner.close(),
-        )
-        .await
-    }
-}
-
-/// Identifies a dedicated latency histogram slot in [`TailCutStats`].
+/// Identifies a latency distribution. Only full-range reads and writes use size buckets.
 #[derive(Clone, Copy, Debug)]
 enum StatKey {
-    Operation(Operation),
+    Stat,
+    CreateDir,
+    Read(Option<u64>),
+    Write(Option<u64>),
+    Copy,
+    Compose,
+    Rename,
+    Restore,
+    Delete,
+    List,
+    Presign,
     ReadOpen,
     ReadStream,
-}
-
-impl From<Operation> for StatKey {
-    fn from(op: Operation) -> Self {
-        Self::Operation(op)
-    }
 }
 
 impl StatKey {
     fn operation(self) -> Operation {
         match self {
-            Self::Operation(op) => op,
-            Self::ReadOpen | Self::ReadStream => Operation::Read,
+            Self::Stat => Operation::Stat,
+            Self::CreateDir => Operation::CreateDir,
+            Self::Read(_) | Self::ReadOpen | Self::ReadStream => Operation::Read,
+            Self::Write(_) => Operation::Write,
+            Self::Copy => Operation::Copy,
+            Self::Compose => Operation::Compose,
+            Self::Rename => Operation::Rename,
+            Self::Restore => Operation::Restore,
+            Self::Delete => Operation::Delete,
+            Self::List => Operation::List,
+            Self::Presign => Operation::Presign,
         }
     }
 }
 
-/// Statistics engine for tail cut layer.
 struct TailCutStats {
-    // One dedicated histogram per timed operation.
-    operations: [Arc<OperationStats>; 11],
-    // Dedicated histograms so stream open (TTFB) and per-chunk stream reads
-    // stay isolated from full-range `Read::read` baselines.
-    read_open: Arc<OperationStats>,
-    read_stream: Arc<OperationStats>,
+    stat: WindowedHistogram,
+    create_dir: WindowedHistogram,
+    read: SizedStats,
+    write: SizedStats,
+    copy: WindowedHistogram,
+    compose: WindowedHistogram,
+    rename: WindowedHistogram,
+    restore: WindowedHistogram,
+    delete: WindowedHistogram,
+    list: WindowedHistogram,
+    presign: WindowedHistogram,
+    // Keep stream open (TTFB) and chunk latencies separate from full-range reads.
+    read_open: WindowedHistogram,
+    read_stream: WindowedHistogram,
 }
 
 impl TailCutStats {
     fn new() -> Self {
         Self {
-            operations: std::array::from_fn(|_| Arc::new(OperationStats::new())),
-            read_open: Arc::new(OperationStats::new()),
-            read_stream: Arc::new(OperationStats::new()),
+            stat: WindowedHistogram::new(),
+            create_dir: WindowedHistogram::new(),
+            read: SizedStats::new(),
+            write: SizedStats::new(),
+            copy: WindowedHistogram::new(),
+            compose: WindowedHistogram::new(),
+            rename: WindowedHistogram::new(),
+            restore: WindowedHistogram::new(),
+            delete: WindowedHistogram::new(),
+            list: WindowedHistogram::new(),
+            presign: WindowedHistogram::new(),
+            read_open: WindowedHistogram::new(),
+            read_stream: WindowedHistogram::new(),
         }
     }
 
-    fn stats_for(&self, key: impl Into<StatKey>) -> &Arc<OperationStats> {
-        match key.into() {
+    fn histogram(&self, key: StatKey) -> &WindowedHistogram {
+        match key {
+            StatKey::Stat => &self.stat,
+            StatKey::CreateDir => &self.create_dir,
+            StatKey::Read(size) => self.read.histogram(size),
+            StatKey::Write(size) => self.write.histogram(size),
+            StatKey::Copy => &self.copy,
+            StatKey::Compose => &self.compose,
+            StatKey::Rename => &self.rename,
+            StatKey::Restore => &self.restore,
+            StatKey::Delete => &self.delete,
+            StatKey::List => &self.list,
+            StatKey::Presign => &self.presign,
             StatKey::ReadOpen => &self.read_open,
             StatKey::ReadStream => &self.read_stream,
-            StatKey::Operation(op) => {
-                let idx = match op {
-                    Operation::Stat => 0,
-                    Operation::CreateDir => 1,
-                    Operation::Read => 2,
-                    Operation::Write => 3,
-                    Operation::Copy => 4,
-                    Operation::Compose => 5,
-                    Operation::Rename => 6,
-                    Operation::Restore => 7,
-                    Operation::Delete => 8,
-                    Operation::List => 9,
-                    Operation::Presign => 10,
-                    _ => unreachable!("no TailCut histogram for {op}"),
-                };
-                &self.operations[idx]
-            }
         }
     }
 }
 
-/// Statistics for a single operation type.
-struct OperationStats {
-    buckets: Vec<SizeBucket>,
+struct SizedStats {
+    buckets: [SizeBucket; 6],
 }
 
-impl OperationStats {
+impl SizedStats {
     fn new() -> Self {
         Self {
-            buckets: vec![
+            buckets: [
                 SizeBucket::new(0, Some(4 * 1024)),                   // [0, 4KB)
                 SizeBucket::new(4 * 1024, Some(64 * 1024)),           // [4KB, 64KB)
                 SizeBucket::new(64 * 1024, Some(1024 * 1024)),        // [64KB, 1MB)
@@ -1127,25 +953,15 @@ impl OperationStats {
         }
     }
 
-    fn bucket_for(&self, size: Option<u64>) -> &SizeBucket {
+    fn histogram(&self, size: Option<u64>) -> &WindowedHistogram {
+        // Unknown sizes share the largest bucket.
         let size = size.unwrap_or(u64::MAX);
-
-        self.buckets
+        &self
+            .buckets
             .iter()
-            .find(|b| b.contains(size))
-            .unwrap_or(&self.buckets[self.buckets.len() - 1])
-    }
-
-    fn record(&self, size: Option<u64>, latency: Duration) {
-        self.bucket_for(size).histogram.record(latency);
-    }
-
-    fn quantile(&self, size: Option<u64>, q: f64, window: Duration) -> Option<Duration> {
-        self.bucket_for(size).histogram.quantile(q, window)
-    }
-
-    fn total_samples(&self, size: Option<u64>, window: Duration) -> usize {
-        self.bucket_for(size).histogram.total_samples(window)
+            .find(|bucket| bucket.contains(size))
+            .expect("size buckets cover all sizes")
+            .histogram
     }
 }
 
@@ -1542,29 +1358,32 @@ mod tests {
         // the stat baseline directly instead of sleeping in the stub.
         for millis in [480, 490, 500, 1200, 1400] {
             layer
+                .state
                 .stats
-                .stats_for(Operation::Stat)
-                .record(None, Duration::from_millis(millis));
+                .histogram(StatKey::Stat)
+                .record(Duration::from_millis(millis));
         }
 
         for _ in 0..5 {
             op.create_dir("dir/").await.unwrap();
         }
 
-        let window = layer.config.window;
+        let window = layer.state.config.window;
         assert_eq!(
             layer
+                .state
                 .stats
-                .stats_for(Operation::Stat)
-                .total_samples(None, window),
+                .histogram(StatKey::Stat)
+                .total_samples(window),
             5,
             "create_dir must not record samples in the stat histogram"
         );
         assert_eq!(
             layer
+                .state
                 .stats
-                .stats_for(Operation::CreateDir)
-                .total_samples(None, window),
+                .histogram(StatKey::CreateDir)
+                .total_samples(window),
             5
         );
 
@@ -1649,8 +1468,8 @@ mod tests {
             .min_deadline(Duration::from_millis(50))
             .build();
 
-        assert_eq!(layer.config.min_deadline, Duration::from_millis(50));
-        assert_eq!(layer.config.max_deadline, Duration::from_millis(200));
+        assert_eq!(layer.state.config.min_deadline, Duration::from_millis(50));
+        assert_eq!(layer.state.config.max_deadline, Duration::from_millis(200));
     }
 
     #[test]
@@ -1670,39 +1489,39 @@ mod tests {
             .max_deadline(deadline)
             .build();
 
-        assert_eq!(layer.config.min_deadline, deadline);
-        assert_eq!(layer.config.max_deadline, deadline);
+        assert_eq!(layer.state.config.min_deadline, deadline);
+        assert_eq!(layer.state.config.max_deadline, deadline);
     }
 
     #[test]
     fn test_each_operation_has_its_own_stats() {
         let layer = TailCutLayer::new();
         let keys = [
-            Operation::CreateDir.into(),
-            Operation::Read.into(),
-            Operation::Write.into(),
-            Operation::Copy.into(),
-            Operation::Compose.into(),
-            Operation::Rename.into(),
-            Operation::Restore.into(),
-            Operation::Stat.into(),
-            Operation::Delete.into(),
-            Operation::List.into(),
-            Operation::Presign.into(),
+            StatKey::CreateDir,
+            StatKey::Read(None),
+            StatKey::Write(None),
+            StatKey::Copy,
+            StatKey::Compose,
+            StatKey::Rename,
+            StatKey::Restore,
+            StatKey::Stat,
+            StatKey::Delete,
+            StatKey::List,
+            StatKey::Presign,
             StatKey::ReadOpen,
             StatKey::ReadStream,
         ];
 
         let window = Duration::from_secs(60);
         for key in keys {
-            let stats = layer.stats.stats_for(key);
+            let stats = layer.state.stats.histogram(key);
             assert_eq!(
-                stats.total_samples(None, window),
+                stats.total_samples(window),
                 0,
                 "unexpected sample for {key:?}"
             );
-            stats.record(None, Duration::from_millis(1));
-            assert_eq!(stats.total_samples(None, window), 1);
+            stats.record(Duration::from_millis(1));
+            assert_eq!(stats.total_samples(window), 1);
         }
     }
 
@@ -1714,13 +1533,15 @@ mod tests {
     }
 
     impl oio::Delete for StubDeleter {
-        async fn delete(&mut self, _: &str, _: OpDelete) -> Result<()> {
+        async fn delete(&mut self, path: &str, _: OpDelete) -> Result<()> {
             if self.hang {
-                std::future::pending::<Result<()>>().await
-            } else {
-                tokio::task::yield_now().await;
-                Ok(())
+                return std::future::pending::<Result<()>>().await;
             }
+            tokio::task::yield_now().await;
+            if path == "fail" {
+                return Err(Error::new(ErrorKind::PermissionDenied, "delete failed"));
+            }
+            Ok(())
         }
 
         async fn close(&mut self) -> Result<()> {
@@ -1778,9 +1599,8 @@ mod tests {
     ) -> TailCutWrapper<oio::Deleter> {
         TailCutWrapper::new(
             Box::new(inner) as oio::Deleter,
-            layer.config.clone(),
-            layer.stats.clone(),
-            Executor::with(()),
+            &layer.state,
+            &Executor::with(()),
         )
     }
 
@@ -1811,7 +1631,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn test_delete_records_latency_samples() {
+    async fn test_delete_records_only_successful_latency_samples() {
         let layer = TailCutLayer::builder()
             .percentile(50)
             .safety_factor(1.0)
@@ -1822,10 +1642,15 @@ mod tests {
 
         deleter.delete("test", OpDelete::new()).await.unwrap();
 
+        let error = deleter.delete("fail", OpDelete::new()).await.unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::PermissionDenied);
+        assert_eq!(error.message(), "delete failed");
+
         let samples = layer
+            .state
             .stats
-            .stats_for(Operation::Delete)
-            .total_samples(None, layer.config.window);
+            .histogram(StatKey::Delete)
+            .total_samples(layer.state.config.window);
         assert_eq!(samples, 1);
     }
 
@@ -1837,7 +1662,7 @@ mod tests {
             .min_samples(1)
             .min_deadline(Duration::from_secs(1))
             .build();
-        let stats = layer.stats.stats_for(Operation::Delete);
+        let stats = layer.state.stats.histogram(StatKey::Delete);
 
         let mut deleter = test_deleter(&layer, BufferedDeleter { buffered: 0 });
 
@@ -1850,12 +1675,12 @@ mod tests {
                 .await
                 .unwrap();
         }
-        assert_eq!(stats.total_samples(None, layer.config.window), 0);
-        assert!(deleter.calculate_deadline(Operation::Delete).is_none());
+        assert_eq!(stats.total_samples(layer.state.config.window), 0);
+        assert!(layer.state.calculate_deadline(stats).is_none());
 
         // The real async flush still counts as a sample.
         deleter.close().await.unwrap();
-        assert_eq!(stats.total_samples(None, layer.config.window), 1);
+        assert_eq!(stats.total_samples(layer.state.config.window), 1);
     }
 
     #[tokio::test(start_paused = true)]
@@ -1866,13 +1691,12 @@ mod tests {
             .min_samples(1)
             .min_deadline(Duration::from_secs(1))
             .build();
-        let stats = layer.stats.stats_for(Operation::Compose);
+        let stats = layer.state.stats.histogram(StatKey::Compose);
 
         let mut composer = TailCutWrapper::new(
             Box::new(BufferedComposer { buffered: 0 }) as oio::Composer,
-            layer.config.clone(),
-            layer.stats.clone(),
-            Executor::with(()),
+            &layer.state,
+            &Executor::with(()),
         );
 
         for i in 0..32 {
@@ -1881,10 +1705,10 @@ mod tests {
                 .await
                 .unwrap();
         }
-        assert_eq!(stats.total_samples(None, layer.config.window), 0);
+        assert_eq!(stats.total_samples(layer.state.config.window), 0);
 
         composer.close().await.unwrap();
-        assert_eq!(stats.total_samples(None, layer.config.window), 1);
+        assert_eq!(stats.total_samples(layer.state.config.window), 1);
     }
 
     #[test]
@@ -2075,7 +1899,7 @@ mod tests {
             .min_deadline(Duration::from_millis(10))
             .max_deadline(Duration::from_secs(1))
             .build();
-        let stats = layer.stats.stats_for(Operation::List);
+        let stats = layer.state.stats.histogram(StatKey::List);
 
         let lister = oio::PageLister::new(AsyncPageList {
             page_entries: 250,
@@ -2085,9 +1909,8 @@ mod tests {
         });
         let mut lister = TailCutWrapper::new(
             Box::new(lister) as oio::Lister,
-            layer.config.clone(),
-            layer.stats.clone(),
-            Executor::with(()),
+            &layer.state,
+            &Executor::with(()),
         );
 
         let mut entries = 0;
@@ -2101,7 +1924,7 @@ mod tests {
 
         assert_eq!(entries, 500);
         assert_eq!(
-            stats.total_samples(None, layer.config.window),
+            stats.total_samples(layer.state.config.window),
             2,
             "only the two async page fetches should be sampled"
         );
@@ -2128,27 +1951,29 @@ mod tests {
             .min_deadline(Duration::from_millis(10))
             .max_deadline(Duration::from_secs(1))
             .build();
-        let stats = layer.stats.stats_for(Operation::Write);
+        let stats = layer.state.stats.histogram(StatKey::Write(None));
 
         let writer = oio::OneShotWriter::new(SlowOneShotWrite {
             delay: Duration::from_millis(25),
         });
         let mut writer = TailCutWrapper::new(
             Box::new(writer) as oio::Writer,
-            layer.config.clone(),
-            layer.stats.clone(),
-            Executor::with(()),
+            &layer.state,
+            &Executor::with(()),
         );
 
         oio::Write::write(&mut writer, Buffer::from("hello"))
             .await
             .unwrap();
 
+        let write_stats = layer.state.stats.histogram(StatKey::Write(Some(5)));
+        assert_eq!(write_stats.total_samples(layer.state.config.window), 0);
+
         oio::Write::close(&mut writer)
             .await
             .expect("the healthy close must not be cancelled by a buffered write");
         assert_eq!(
-            stats.total_samples(None, layer.config.window),
+            stats.total_samples(layer.state.config.window),
             1,
             "only the async close should be sampled"
         );
@@ -2182,17 +2007,16 @@ mod tests {
             .min_deadline(Duration::from_millis(10))
             .max_deadline(Duration::from_secs(1))
             .build();
-        let stream_stats = layer.stats.stats_for(StatKey::ReadStream);
-        let read_stats = layer.stats.stats_for(Operation::Read);
+        let stream_stats = layer.state.stats.histogram(StatKey::ReadStream);
+        let read_stats = layer.state.stats.histogram(StatKey::Read(None));
 
         let mut stream = TailCutWrapper::new(
             MixedReadStream {
                 buffered_chunks: 2,
                 delay: Duration::from_millis(25),
             },
-            layer.config.clone(),
-            layer.stats.clone(),
-            Executor::with(()),
+            &layer.state,
+            &Executor::with(()),
         );
 
         for _ in 0..2 {
@@ -2205,12 +2029,12 @@ mod tests {
             .expect("the healthy read must not be cancelled by buffered chunks");
         assert!(eof.is_empty());
         assert_eq!(
-            stream_stats.total_samples(None, layer.config.window),
+            stream_stats.total_samples(layer.state.config.window),
             1,
             "only the async read should be sampled"
         );
         assert_eq!(
-            read_stats.total_samples(None, layer.config.window),
+            read_stats.total_samples(layer.state.config.window),
             0,
             "stream chunks must not pollute range read stats"
         );
@@ -2276,9 +2100,8 @@ mod tests {
                     chunks: 20,
                     read_delay: Duration::from_millis(80),
                 },
-                layer.config.clone(),
-                layer.stats.clone(),
-                Executor::with(()),
+                &layer.state,
+                &Executor::with(()),
             );
 
             let (_, mut stream) = oio::Read::open(&fast_open_reader, range).await.unwrap();
@@ -2287,26 +2110,29 @@ mod tests {
                 assert_eq!(chunk.len(), 16 * 1024);
             }
 
-            let window = layer.config.window;
+            let window = layer.state.config.window;
             assert_eq!(
                 layer
+                    .state
                     .stats
-                    .stats_for(StatKey::ReadOpen)
-                    .total_samples(None, window),
+                    .histogram(StatKey::ReadOpen)
+                    .total_samples(window),
                 1
             );
             assert_eq!(
                 layer
+                    .state
                     .stats
-                    .stats_for(StatKey::ReadStream)
-                    .total_samples(None, window),
+                    .histogram(StatKey::ReadStream)
+                    .total_samples(window),
                 20
             );
             assert_eq!(
                 layer
+                    .state
                     .stats
-                    .stats_for(Operation::Read)
-                    .total_samples(range.size(), window),
+                    .histogram(StatKey::Read(range.size()))
+                    .total_samples(window),
                 0
             );
 
@@ -2316,9 +2142,10 @@ mod tests {
                 .expect("healthy full-range read must not be cancelled by stream chunk samples");
             assert_eq!(
                 layer
+                    .state
                     .stats
-                    .stats_for(Operation::Read)
-                    .total_samples(range.size(), window),
+                    .histogram(StatKey::Read(range.size()))
+                    .total_samples(window),
                 1
             );
 
@@ -2330,18 +2157,18 @@ mod tests {
                     chunks: 0,
                     read_delay: Duration::from_millis(1),
                 },
-                layer.config.clone(),
-                layer.stats.clone(),
-                Executor::with(()),
+                &layer.state,
+                &Executor::with(()),
             );
             oio::Read::open(&slow_open_reader, range)
                 .await
                 .expect("healthy read open must not be cancelled by stream chunk samples");
             assert_eq!(
                 layer
+                    .state
                     .stats
-                    .stats_for(StatKey::ReadOpen)
-                    .total_samples(None, window),
+                    .histogram(StatKey::ReadOpen)
+                    .total_samples(window),
                 2
             );
         })
@@ -2368,9 +2195,8 @@ mod tests {
                     chunks: 1,
                     read_delay: Duration::from_millis(1),
                 },
-                layer.config.clone(),
-                layer.stats.clone(),
-                Executor::with(()),
+                &layer.state,
+                &Executor::with(()),
             );
 
             let (_, mut fast_stream) = oio::Read::open(&fast_reader, range).await.unwrap();
@@ -2384,9 +2210,8 @@ mod tests {
                     chunks: 0,
                     read_delay: Duration::from_millis(1),
                 },
-                layer.config.clone(),
-                layer.stats.clone(),
-                Executor::with(()),
+                &layer.state,
+                &Executor::with(()),
             );
             let open_err = match oio::Read::open(&slow_open_reader, range).await {
                 Ok(_) => panic!("slow Read::open must be cancelled by tail cut"),
@@ -2404,9 +2229,8 @@ mod tests {
                     chunks: 1,
                     read_delay: Duration::from_millis(1),
                 },
-                layer.config.clone(),
-                layer.stats.clone(),
-                Executor::with(()),
+                &layer.state,
+                &Executor::with(()),
             );
             let (_, mut slow_stream) = oio::Read::open(&slow_stream_reader, range).await.unwrap();
             let stream_err = slow_stream
@@ -2473,9 +2297,8 @@ mod tests {
                     small_delay: Duration::from_millis(1),
                     large_delay: Duration::from_millis(80),
                 },
-                layer.config.clone(),
-                layer.stats.clone(),
-                Executor::with(()),
+                &layer.state,
+                &Executor::with(()),
             );
 
             let small_size = 1024u64;
@@ -2487,16 +2310,24 @@ mod tests {
                     .unwrap();
             }
 
-            let stats = layer.stats.stats_for(Operation::Write);
-            let window = layer.config.window;
-            assert_eq!(stats.total_samples(Some(small_size), window), 15);
-            assert_eq!(stats.total_samples(Some(large_size), window), 0);
-            assert_eq!(stats.total_samples(None, window), 0);
+            let small_stats = layer
+                .state
+                .stats
+                .histogram(StatKey::Write(Some(small_size)));
+            let large_stats = layer
+                .state
+                .stats
+                .histogram(StatKey::Write(Some(large_size)));
+            let unknown_stats = layer.state.stats.histogram(StatKey::Write(None));
+            let window = layer.state.config.window;
+            assert_eq!(small_stats.total_samples(window), 15);
+            assert_eq!(large_stats.total_samples(window), 0);
+            assert_eq!(unknown_stats.total_samples(window), 0);
 
             oio::Write::write(&mut writer, Buffer::from(vec![0u8; large_size as usize]))
                 .await
                 .expect("large write must not be cancelled by small write samples");
-            assert_eq!(stats.total_samples(Some(large_size), window), 1);
+            assert_eq!(large_stats.total_samples(window), 1);
 
             oio::Write::copy_from(
                 &mut writer,
@@ -2506,8 +2337,8 @@ mod tests {
             )
             .await
             .expect("large copy_from must not be cancelled by small write samples");
-            assert_eq!(stats.total_samples(Some(large_size), window), 2);
-            assert_eq!(stats.total_samples(None, window), 0);
+            assert_eq!(large_stats.total_samples(window), 2);
+            assert_eq!(unknown_stats.total_samples(window), 0);
         })
         .await
         .expect("test should not hang");

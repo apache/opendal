@@ -22,6 +22,7 @@ use std::panic::catch_unwind;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread::available_parallelism;
+use std::time::Duration;
 
 use jni::Env;
 use jni::EnvUnowned;
@@ -77,6 +78,10 @@ impl Drop for Runtime {
 impl opendal::Execute for Executor {
     fn execute(&self, future: opendal::raw::BoxedStaticFuture<()>) {
         let _handle = self.spawn(future);
+    }
+
+    fn sleep(&self, duration: Duration) -> Option<opendal::raw::BoxedStaticFuture<()>> {
+        Some(Box::pin(self.enter_with(|| tokio::time::sleep(duration))))
     }
 }
 

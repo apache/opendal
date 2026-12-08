@@ -63,6 +63,10 @@ Recursive deletion targets the named filesystem entry. Deleting `a/`
 recursively removes that directory and its descendants and leaves siblings
 such as `ab/` intact. Use the trailing slash for portable directory deletion.
 
+For the configured root (`/`), a non-recursive delete succeeds and leaves the
+root and its contents intact. A recursive delete of `/` removes all children
+inside the configured root and preserves the root directory itself.
+
 Deleting a symbolic link removes the link and preserves its target, even with
 recursive deletion enabled. Use a path without a trailing `/` to delete a
 dangling link.

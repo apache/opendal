@@ -545,6 +545,7 @@ fn absent_copy_options() -> ffi::FfiCopyOptions {
         source_content_length_hint: bridge_u64(None),
         concurrent: 0,
         chunk: bridge_usize(None),
+        replace_metadata: false,
     }
 }
 
@@ -557,6 +558,7 @@ fn test_copy_options_carry_every_field() {
         source_content_length_hint: bridge_u64(Some(1024)),
         concurrent: 4,
         chunk: bridge_usize(Some(16)),
+        replace_metadata: true,
     };
 
     // The options that C++ does not expose keep their core defaults.
@@ -567,6 +569,7 @@ fn test_copy_options_carry_every_field() {
         source_content_length_hint: Some(1024),
         concurrent: 4,
         chunk: Some(16),
+        replace_metadata: true,
         ..Default::default()
     };
     assert_eq!(CopyOptions::from(opts), expected);

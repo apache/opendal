@@ -40,14 +40,19 @@ describe('bigint options', () => {
   })
 
   describe('read', () => {
-    for (const field of ['offset', 'size']) {
+    for (const field of ['offset', 'size', 'gap']) {
       for (const [label, value] of invalidValues) {
         it(`read rejects ${field} that is ${label}`, async () => {
-          await expect(op.read(path, { [field]: value })).rejects.toThrowError(`${field} must`)
+          await expect(op.read(path, { [field]: value })).rejects.toMatchObject({
+            code: 'InvalidArg',
+            message: expect.stringContaining(`${field} must`),
+          })
         })
 
         it(`readSync rejects ${field} that is ${label}`, () => {
-          expect(() => op.readSync(path, { [field]: value })).toThrowError(`${field} must`)
+          expect(() => op.readSync(path, { [field]: value })).toThrowError(
+            expect.objectContaining({ code: 'InvalidArg', message: expect.stringContaining(`${field} must`) }),
+          )
         })
       }
     }
@@ -82,7 +87,59 @@ describe('bigint options', () => {
     })
   })
 
+  describe('reader', () => {
+    for (const [label, value] of invalidValues) {
+      it(`reader rejects gap that is ${label}`, async () => {
+        await expect(op.reader(path, { gap: value })).rejects.toMatchObject({ code: 'InvalidArg' })
+      })
+
+      it(`readerSync rejects gap that is ${label}`, () => {
+        expect(() => op.readerSync(path, { gap: value })).toThrowError(expect.objectContaining({ code: 'InvalidArg' }))
+      })
+    }
+
+    it('accepts a zero gap synchronously', () => {
+      const reader = op.readerSync(path, { gap: 0n })
+      const buf = Buffer.alloc(content.length)
+      expect(reader.read(buf)).toBe(BigInt(content.length))
+      expect(buf.equals(content)).toBe(true)
+    })
+  })
+
   describe('write', () => {
+    for (const method of ['write', 'writer']) {
+      for (const [label, value] of invalidValues) {
+        const args = method === 'write' ? [path, 'replacement'] : [path]
+
+        it(`${method} rejects chunk that is ${label}`, async () => {
+          await expect(op[method](...args, { chunk: value })).rejects.toMatchObject({ code: 'InvalidArg' })
+          expect((await op.read(path)).equals(content)).toBe(true)
+        })
+
+        it(`${method}Sync rejects chunk that is ${label}`, () => {
+          expect(() => op[`${method}Sync`](...args, { chunk: value })).toThrowError(
+            expect.objectContaining({ code: 'InvalidArg' }),
+          )
+          expect(op.readSync(path).equals(content)).toBe(true)
+        })
+      }
+    }
+
+    it('accepts a zero chunk', async () => {
+      await op.write(path, content, { chunk: 0n })
+      expect((await op.read(path)).equals(content)).toBe(true)
+      op.writeSync(path, content, { chunk: 0n })
+      expect(op.readSync(path).equals(content)).toBe(true)
+      const writer = await op.writer(path, { chunk: 0n })
+      await writer.write(content)
+      await writer.close()
+      expect((await op.read(path)).equals(content)).toBe(true)
+      const syncWriter = op.writerSync(path, { chunk: 0n })
+      syncWriter.write(content)
+      syncWriter.close()
+      expect(op.readSync(path).equals(content)).toBe(true)
+    })
+
     it('accepts a chunk size', async () => {
       await op.write(path, 'chunked', { chunk: 4n })
       expect((await op.read(path)).toString()).toBe('chunked')

@@ -1284,21 +1284,23 @@ TEST(OptionsTest, CopyOptionsPositionalInitializerReachesBridge) {
   EXPECT_EQ(ffi.concurrent, std::size_t{4});
   EXPECT_TRUE(ffi.chunk.has_value);
   EXPECT_EQ(ffi.chunk.value, std::size_t{16});
+  EXPECT_FALSE(ffi.replace_metadata);
 }
 
 TEST(OptionsTest, CopyOptionsStructuredBindingsKeepMemberOrder) {
   opendal::CopyOptions options;
   auto &[if_not_exists, if_match, source_version, source_content_length_hint,
-         concurrent, chunk] = options;
+         concurrent, chunk, replace_metadata] = options;
 
   static_assert(
       std::is_same_v<std::tuple<decltype(if_not_exists), decltype(if_match),
                                 decltype(source_version),
                                 decltype(source_content_length_hint),
-                                decltype(concurrent), decltype(chunk)>,
+                                decltype(concurrent), decltype(chunk),
+                                decltype(replace_metadata)>,
                      std::tuple<bool, OptionalString, OptionalString,
                                 std::optional<std::uint64_t>, std::size_t,
-                                std::optional<std::size_t>>>);
+                                std::optional<std::size_t>, bool>>);
 
   EXPECT_EQ(&if_not_exists, &options.if_not_exists);
   EXPECT_EQ(&if_match, &options.if_match);
@@ -1306,6 +1308,7 @@ TEST(OptionsTest, CopyOptionsStructuredBindingsKeepMemberOrder) {
   EXPECT_EQ(&source_content_length_hint, &options.source_content_length_hint);
   EXPECT_EQ(&concurrent, &options.concurrent);
   EXPECT_EQ(&chunk, &options.chunk);
+  EXPECT_EQ(&replace_metadata, &options.replace_metadata);
 }
 
 TEST(OptionsTest, DefaultCopyOptionsReachBridgeAbsent) {
@@ -1319,6 +1322,25 @@ TEST(OptionsTest, DefaultCopyOptionsReachBridgeAbsent) {
   EXPECT_FALSE(ffi.source_content_length_hint.has_value);
   EXPECT_EQ(ffi.concurrent, std::size_t{0});
   EXPECT_FALSE(ffi.chunk.has_value);
+}
+
+TEST(OptionsTest, CopyReplaceMetadataRequiresCapability) {
+  using ::testing::AllOf;
+  using ::testing::HasSubstr;
+  using ::testing::StartsWith;
+  using ::testing::ThrowsMessage;
+
+  ReaderOptionsTempDir dir;
+  opendal::Operator op("fs", {{"root", dir.path()}});
+  op.Write("source", "hello");
+
+  opendal::CopyOptions options;
+  options.replace_metadata = true;
+  EXPECT_THAT(
+      [&] { op.Copy("source", "source", options); },
+      ThrowsMessage<std::exception>(
+          AllOf(StartsWith("Unsupported"), HasSubstr("replace_metadata"))));
+  EXPECT_EQ(op.Read("source"), "hello");
 }
 
 TEST(OptionsTest, CopyOptionsSucceedOnFs) {

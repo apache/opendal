@@ -17,6 +17,13 @@ through their operation options. Services can ignore these options, and their
 capability flags have been removed. A write with `user_metadata`, including
 an empty map, requires `write_with_user_metadata`.
 
+## Replacing metadata during copy
+
+Set `CopyOptions::replace_metadata` to clear copied metadata, including on
+a same-path copy. Check `Capability::copy_with_replace_metadata` first.
+The new boolean is the last member of `CopyOptions`. Add a seventh name to
+structured bindings that decompose this type, or use named member access.
+
 ## `opendal::Metadata` gains `content_language` and `user_metadata`
 
 `opendal::Metadata` is now generated from core and gains `content_language`

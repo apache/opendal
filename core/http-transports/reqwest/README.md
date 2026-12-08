@@ -14,10 +14,14 @@ Cargo feature set you need, build a `reqwest::Client` with reqwest's
 The default feature is `rustls`. Both `ReqwestTransport::default()` and the
 `context.http.*` factory use reqwest's automatic TLS backend selection.
 
-If this crate is built with only `rustls-no-provider`, install a Rustls default
-crypto provider before using `ReqwestTransport::default()` or loading an
-operator that builds a client from `context.http.*` options. You can also pass a
-preconfigured `reqwest::Client` to `ReqwestTransport::new`.
+If reqwest selects Rustls without a built-in crypto provider, install a
+process-wide Rustls provider before the first request or before loading an
+operator with `context.http.*` options that build a client. If reqwest panics
+because the provider is missing, the configured panic hook runs. With panic
+unwinding enabled, OpenDAL returns `ErrorKind::ConfigInvalid` and an existing
+default transport can initialize its client after installation. In a
+`panic = "abort"` build, install the provider before either path builds a client
+to avoid an abort.
 
 ### Reqwest TLS resolution
 
@@ -30,13 +34,10 @@ resolution order is:
   `ClientBuilder::tls_backend_preconfigured()`, but reqwest documents that API
   as semver-unstable because the concrete TLS config type must match reqwest's
   dependency versions.
-- Otherwise, reqwest's automatic TLS backend selection applies. The reqwest
-  `default-tls` feature takes precedence if any crate in the dependency tree
-  enables it. Disable reqwest defaults with `default-features = false` when you
-  need deterministic TLS features.
-- Cargo features are additive. If multiple TLS backends are compiled by feature
-  unification, use explicit client configuration instead of relying on automatic
-  selection.
+- When OpenDAL builds the client, reqwest selects the backend using its enabled
+  features. Cargo can enable additional reqwest features through other
+  dependencies. For a specific backend, configure the client explicitly and
+  pass it to `ReqwestTransport::new`.
 
 See reqwest's TLS documentation:
 

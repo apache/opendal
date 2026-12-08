@@ -652,7 +652,6 @@ impl WriteState {
 
 #[cfg(test)]
 mod tests {
-    use std::io::IsTerminal;
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
     use std::sync::atomic::Ordering;
@@ -662,8 +661,6 @@ mod tests {
     use bytes::BufMut;
     use bytes::Bytes;
     use log::debug;
-    use logforth::filter::rustlog::RustLogFilterBuilder;
-    use logforth::layout::TextLayout;
     use pretty_assertions::assert_eq;
     use rand::{Rng, RngExt, rng};
     use sha2::Digest;
@@ -2230,31 +2227,7 @@ mod tests {
     }
 
     fn setup() {
-        let starter = logforth::starter_log::testing();
-
-        let spec = std::env::var("RUST_LOG").unwrap_or_default();
-        // Keep valid directives when Logforth rejects part of the specification.
-        let filter = RustLogFilterBuilder::from_spec(&spec).unwrap_or_else(|_| {
-            let mut directives = Vec::new();
-            for directive in spec.split(',') {
-                match RustLogFilterBuilder::from_spec(directive) {
-                    Ok(_) => directives.push(directive),
-                    Err(err) => eprintln!("warning: {err}, ignoring it"),
-                }
-            }
-            RustLogFilterBuilder::from_spec(directives.join(",")).expect("validated log directives")
-        });
-
-        // Logforth 0.30 used stdout to detect color support, including for stderr logs.
-        let force_color = std::env::var("CLICOLOR_FORCE").is_ok_and(|value| value != "0");
-        let color = force_color
-            || (std::io::stdout().is_terminal()
-                && std::env::var("NO_COLOR").is_err()
-                && !std::env::var("CLICOLOR").is_ok_and(|value| value == "0"));
-        let layout = TextLayout::default();
-        let layout = if color { layout } else { layout.no_color() };
-
-        let _ = starter.filter(filter.build()).layout(layout).try_install();
+        let _ = logforth::starter_log::testing().try_install();
     }
 
     #[tokio::test]

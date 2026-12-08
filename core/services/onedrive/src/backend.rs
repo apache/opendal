@@ -253,40 +253,28 @@ impl Service for OnedriveBackend {
         Ok(RpStat::new(meta))
     }
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<OnedriveReader> = {
-            Ok(oio::StreamReader::new(OnedriveReader::new(
-                self.clone(),
-                ctx.clone(),
-                path,
-                args,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::StreamReader::new(OnedriveReader::new(
+            self.clone(),
+            ctx.clone(),
+            path,
+            args,
+        )))
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
-        let output: oio::OneShotWriter<OneDriveWriter> = {
-            Ok(oio::OneShotWriter::new(OneDriveWriter::new(
-                self.core.clone(),
-                ctx.clone(),
-                args,
-                path.to_string(),
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::OneShotWriter::new(OneDriveWriter::new(
+            self.core.clone(),
+            ctx.clone(),
+            args,
+            path.to_string(),
+        )))
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::OneShotDeleter<OneDriveDeleter> = {
-            Ok(oio::OneShotDeleter::new(OneDriveDeleter::new(
-                self.core.clone(),
-                ctx.clone(),
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::OneShotDeleter::new(OneDriveDeleter::new(
+            self.core.clone(),
+            ctx.clone(),
+        )))
     }
 
     fn copy(
@@ -336,12 +324,8 @@ impl Service for OnedriveBackend {
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        let output: oio::PageLister<OneDriveLister> = {
-            let l = OneDriveLister::new(path.to_string(), self.core.clone(), ctx.clone(), &args);
-            Ok(oio::PageLister::new(l))
-        }?;
-
-        Ok(output)
+        let l = OneDriveLister::new(path.to_string(), self.core.clone(), ctx.clone(), &args);
+        Ok(oio::PageLister::new(l))
     }
 
     async fn presign(

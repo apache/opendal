@@ -24,6 +24,7 @@ from typing import assert_type
 import opendal
 from opendal import AsyncOperator, Operator
 from opendal.config import (
+    CapabilityOverrideLayerConfig,
     ConcurrentLimitLayerConfig,
     ContextConfig,
     HttpContextConfig,
@@ -45,6 +46,7 @@ context = ContextConfig(
     )
 )
 layers: list[LayerConfig] = [
+    CapabilityOverrideLayerConfig(name="capability_override", overrides="shared=true"),
     ConcurrentLimitLayerConfig(name="concurrent_limit", permits=2),
     LoggingLayerConfig(name="logging"),
     MimeGuessLayerConfig(name="mime_guess"),
@@ -65,6 +67,7 @@ assert_type(
 
 Operator.from_config(service, context)  # type: ignore
 Operator.from_config(service, context={"http": {"prox": "bad-key"}})  # type: ignore
+AsyncOperator.from_config(service, layers=[{"name": "capability_override"}])  # type: ignore
 AsyncOperator.from_config(service, layers=[{"name": "concurrent_limit"}])  # type: ignore
 AsyncOperator.from_config(service, layers=[{"name": "retry", "factor": "1.5"}])  # type: ignore
 AsyncOperator.from_config(service, layers=[{"name": "throttle"}])  # type: ignore

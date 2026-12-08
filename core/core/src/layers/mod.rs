@@ -33,4 +33,4 @@ mod simulate;
 pub use simulate::SimulateLayer;
 
 mod capability_override;
-pub use capability_override::CapabilityOverrideLayer;
+pub use capability_override::{CapabilityOverrideLayer, register_capability_override_layer};

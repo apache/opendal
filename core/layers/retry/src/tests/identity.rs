@@ -86,6 +86,7 @@ fn retry_reader(
             .with_min_delay(Duration::ZERO)
             .with_max_delay(Duration::ZERO)
             .policy,
+        test_executor(),
     )
 }
 
@@ -294,10 +295,20 @@ async fn reopen_adopts_identity_after_empty_initial_rp_and_rejects_later_change(
 }
 
 #[tokio::test]
-async fn reopen_rejects_midstream_weak_etag_without_version() -> Result<()> {
+async fn reopen_rejects_midstream_weak_etag_without_strong_version() -> Result<()> {
+    for version in [None, Some("null"), Some("")] {
+        assert_weak_etag_conflict(version).await?;
+    }
+    Ok(())
+}
+
+async fn assert_weak_etag_conflict(version: Option<&str>) -> Result<()> {
     let opens = Arc::new(Mutex::new(Vec::new()));
     let mut meta = MetadataBuilder::file(8);
     meta.etag("W/\"v1\"");
+    if let Some(version) = version {
+        meta.version(version);
+    }
     let rp = RpRead::new(meta.build());
 
     let reader = retry_reader(ScriptedReader::new(
@@ -321,9 +332,9 @@ async fn reopen_rejects_midstream_weak_etag_without_version() -> Result<()> {
     );
     let err = oio::ReadStream::read(&mut stream)
         .await
-        .expect_err("mid-stream resume with weak etag and no version must fail");
-    assert_eq!(err.kind(), ErrorKind::Conflict);
-    assert!(!err.is_temporary());
+        .expect_err("mid-stream resume with weak ETag and no strong version must fail");
+    assert_eq!(err.kind(), ErrorKind::Conflict, "version={version:?}");
+    assert!(err.is_persistent());
     assert_eq!(opens.lock().unwrap().len(), 1);
 
     let err2 = oio::ReadStream::read(&mut stream)
@@ -430,10 +441,13 @@ async fn reopen_with_weak_etag_and_version_requires_matching_version_and_no_cont
     }
 
     // Dropping version and leaving only weak ETag rejects.
-    {
+    for version in [None, Some(""), Some("null")] {
         let opens = Arc::new(Mutex::new(Vec::new()));
         let mut dropped = MetadataBuilder::file(8);
         dropped.etag("W/\"v1\"");
+        if let Some(version) = version {
+            dropped.version(version);
+        }
         let reader = retry_reader(ScriptedReader::new(
             opens.clone(),
             vec![
@@ -503,32 +517,40 @@ async fn reopen_rejects_weak_etag_after_prior_progress_across_multiple_reopens()
 }
 
 #[tokio::test]
-async fn reopen_allows_omitting_last_modified_when_strong_etag_matches() -> Result<()> {
+async fn reopen_allows_missing_validators_when_strong_etag_matches() -> Result<()> {
     let ts = Timestamp::from_second(1_700_000_000).unwrap();
-    let opens = Arc::new(Mutex::new(Vec::new()));
-    let mut first = MetadataBuilder::file(8);
-    first.etag("\"e1\"").last_modified(ts);
-    let mut second = MetadataBuilder::file(8);
-    second.etag("\"e1\"");
+    for (first_version, reopened_version) in [("", "null"), ("null", "v1"), ("v1", "")] {
+        let opens = Arc::new(Mutex::new(Vec::new()));
+        let mut first = MetadataBuilder::file(8);
+        first
+            .version(first_version)
+            .etag("\"e1\"")
+            .last_modified(ts);
+        let mut reopened = MetadataBuilder::file(8);
+        reopened.version(reopened_version).etag("\"e1\"");
 
-    let reader = retry_reader(ScriptedReader::new(
-        opens.clone(),
-        vec![
-            ScriptedOpen {
-                rp: RpRead::new(first.build()),
-                chunks: [Ok(Bytes::from_static(b"AAAA")), Err(transient_err())].into(),
-            },
-            ScriptedOpen {
-                rp: RpRead::new(second.build()),
-                chunks: [Ok(Bytes::from_static(b"BBBB"))].into(),
-            },
-        ],
-    ));
+        let reader = retry_reader(ScriptedReader::new(
+            opens.clone(),
+            vec![
+                ScriptedOpen {
+                    rp: RpRead::new(first.build()),
+                    chunks: [Ok(Bytes::from_static(b"AAAA")), Err(transient_err())].into(),
+                },
+                ScriptedOpen {
+                    rp: RpRead::new(reopened.build()),
+                    chunks: [Ok(Bytes::from_static(b"BBBB"))].into(),
+                },
+            ],
+        ));
 
-    let (_, mut stream) = oio::Read::open(&reader, BytesRange::default()).await?;
-    let data = oio::ReadStream::read_all(&mut stream).await?.to_bytes();
-    assert_eq!(data, Bytes::from_static(b"AAAABBBB"));
-    assert_eq!(opens.lock().unwrap().len(), 2);
+        let (_, mut stream) = oio::Read::open(&reader, BytesRange::default()).await?;
+        let data = oio::ReadStream::read_all(&mut stream).await?.to_bytes();
+        assert_eq!(data, Bytes::from_static(b"AAAABBBB"));
+        assert_eq!(
+            *opens.lock().unwrap(),
+            [BytesRange::default(), BytesRange::new(4, Some(4))]
+        );
+    }
     Ok(())
 }
 
@@ -628,11 +650,11 @@ async fn http_partial_content_unknown_total_size_reopens_cleanly() -> Result<()>
     let ranges = Arc::new(Mutex::new(Vec::new()));
     let op = Operator::new(Http::default().endpoint("https://example.com"))?
         .with_context(
-            OperationContext::new().with_http_transport(HttpTransporter::new(
-                PartialUnknownSizeTransport {
+            OperationContext::new()
+                .with_executor(test_executor())
+                .with_http_transport(HttpTransporter::new(PartialUnknownSizeTransport {
                     ranges: ranges.clone(),
-                },
-            )),
+                })),
         )
         .layer(
             RetryLayer::new()

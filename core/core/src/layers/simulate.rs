@@ -146,17 +146,17 @@ impl Debug for SimulateService {
 }
 
 impl SimulateService {
-    fn simulate_capability(&self, mut cap: Capability) -> Capability {
-        if self.config.read_with_suffix && cap.read() && cap.stat() {
+    fn simulate_capability(config: &SimulateLayer, mut cap: Capability) -> Capability {
+        if config.read_with_suffix && cap.read() && cap.stat() {
             cap = cap.with_read_with_suffix(true);
         }
-        if self.config.list_recursive && cap.list() {
+        if config.list_recursive && cap.list() {
             cap = cap.with_list_with_recursive(true);
         }
-        if self.config.list_glob && cap.list() {
+        if config.list_glob && cap.list() {
             cap = cap.with_list_with_glob(true);
         }
-        if self.config.delete_recursive && cap.list() && cap.delete() && cap.list_with_recursive() {
+        if config.delete_recursive && cap.list() && cap.delete() && cap.list_with_recursive() {
             cap = cap.with_delete_with_recursive(true);
         }
         cap
@@ -224,37 +224,39 @@ impl SimulateService {
     }
 
     fn simulate_list(
-        &self,
+        srv: &Servicer,
+        config: &SimulateLayer,
         ctx: &OperationContext,
         path: &str,
         args: OpList,
     ) -> Result<SimulateLister> {
-        let cap = self.srv.capability();
+        let cap = srv.capability();
         if args.glob().is_some() {
-            if !cap.list() || cap.list_with_glob() || !self.config.list_glob {
-                return self.srv.list(ctx, path, args).map(SimulateLister::Direct);
+            if !cap.list() || cap.list_with_glob() || !config.list_glob {
+                return srv.list(ctx, path, args).map(SimulateLister::Direct);
             }
-            return glob::simulate_list(self, ctx, path, args).map(SimulateLister::Glob);
+            return glob::simulate_list(srv, config, ctx, path, args).map(SimulateLister::Glob);
         }
 
-        self.simulate_list_without_glob(ctx, path, args)
+        Self::simulate_list_without_glob(srv, config, ctx, path, args)
     }
 
     fn simulate_list_without_glob(
-        &self,
+        srv: &Servicer,
+        config: &SimulateLayer,
         ctx: &OperationContext,
         path: &str,
         args: OpList,
     ) -> Result<SimulateLister> {
-        let cap = self.srv.capability();
+        let cap = srv.capability();
         let lister = match (
             args.recursive(),
             cap.list_with_recursive(),
-            self.config.list_recursive,
+            config.list_recursive,
         ) {
             // Backend supports recursive list, forward directly.
             (_, true, _) => {
-                let p = self.srv.list(ctx, path, args)?;
+                let p = srv.list(ctx, path, args)?;
                 SimulateLister::Direct(p)
             }
             // Simulate recursive via flat list when enabled.
@@ -264,8 +266,7 @@ impl SimulateService {
                 } else {
                     get_parent(path)
                 };
-                let lister =
-                    ServicerFlatLister::new(ctx.clone(), self.srv.clone(), directory, args);
+                let lister = ServicerFlatLister::new(ctx.clone(), srv.clone(), directory, args);
                 if directory == path {
                     SimulateLister::Flat(lister)
                 } else {
@@ -274,17 +275,17 @@ impl SimulateService {
             }
             // Recursive requested but simulation disabled; rely on backend and propagate errors.
             (true, false, false) => {
-                let p = self.srv.list(ctx, path, args)?;
+                let p = srv.list(ctx, path, args)?;
                 SimulateLister::Direct(p)
             }
             // Non-recursive list: keep existing prefix handling semantics.
             (false, false, _) => {
                 if path.ends_with('/') {
-                    let p = self.srv.list(ctx, path, args)?;
+                    let p = srv.list(ctx, path, args)?;
                     SimulateLister::Direct(p)
                 } else {
                     let parent = get_parent(path);
-                    let p = self.srv.list(ctx, parent, args)?;
+                    let p = srv.list(ctx, parent, args)?;
                     let p = PrefixLister::new(p, path);
                     SimulateLister::Prefix(p)
                 }
@@ -292,42 +293,6 @@ impl SimulateService {
         };
 
         Ok(lister)
-    }
-
-    async fn simulate_delete_with_recursive(
-        &self,
-        ctx: &OperationContext,
-        path: &str,
-        args: OpDelete,
-        deleter: &mut oio::Deleter,
-    ) -> Result<()> {
-        if !self.capability().delete_with_recursive() {
-            return Err(Error::new(
-                ErrorKind::Unsupported,
-                "recursive delete is not supported",
-            ));
-        }
-
-        let mut non_recursive = args;
-        non_recursive.set_recursive(false);
-
-        let mut lister = self.simulate_list(
-            ctx,
-            path,
-            options::ListOptions {
-                recursive: true,
-                ..Default::default()
-            }
-            .into(),
-        )?;
-
-        while let Some(entry) = lister.next().await? {
-            deleter
-                .delete(entry.into_entry().path(), non_recursive.clone())
-                .await?;
-        }
-
-        Ok(())
     }
 }
 
@@ -344,7 +309,7 @@ impl Service for SimulateService {
     }
 
     fn capability(&self) -> Capability {
-        self.simulate_capability(self.srv.capability())
+        Self::simulate_capability(&self.config, self.srv.capability())
     }
 
     fn hints(&self) -> Hints {
@@ -434,7 +399,7 @@ impl Service for SimulateService {
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        self.simulate_list(ctx, path, args)
+        Self::simulate_list(&self.srv, &self.config, ctx, path, args)
     }
 
     async fn presign(
@@ -570,6 +535,54 @@ impl SimulateReader {
         .with_context("expected_size", expected_size.to_string())
         .with_context("actual_size", actual_size.to_string())
     }
+
+    async fn read_suffix<T, F>(
+        &self,
+        size: u64,
+        read_range: impl Fn(BytesRange) -> F,
+    ) -> Result<(RpRead, T)>
+    where
+        F: Future<Output = Result<(RpRead, T)>>,
+    {
+        if let Some(hint) = self.args.content_length_hint() {
+            return read_range(Self::suffix_to_range(hint, size)).await;
+        }
+
+        let mut expected_len = self.stat_content_length().await?;
+        let mut retried = false;
+        loop {
+            let resolved = Self::suffix_to_range(expected_len, size);
+            match read_range(resolved).await {
+                Ok((rp, body)) => {
+                    if let Some(actual_len) = rp
+                        .metadata()
+                        .filter(|m| m.is_file())
+                        .map(Metadata::content_length)
+                        && actual_len != expected_len
+                    {
+                        // Release the current response before opening another range.
+                        drop(body);
+                        if !retried {
+                            retried = true;
+                            expected_len = actual_len;
+                            continue;
+                        }
+                        return Err(self.size_changed_error(expected_len, actual_len));
+                    }
+                    return Ok((rp, body));
+                }
+                Err(err) if err.kind() == ErrorKind::RangeNotSatisfied && !retried => {
+                    let new_len = self.stat_content_length().await?;
+                    if new_len == expected_len {
+                        return Err(err);
+                    }
+                    retried = true;
+                    expected_len = new_len;
+                }
+                Err(err) => return Err(err),
+            }
+        }
+    }
 }
 
 impl oio::Read for SimulateReader {
@@ -586,97 +599,20 @@ impl oio::Read for SimulateReader {
     }
 
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
-        if !self.simulate_read_with_suffix || !range.is_suffix() {
-            return self.inner.open(range).await;
-        }
-
-        let BytesRange::Suffix { size } = range else {
-            unreachable!("checked by BytesRange::is_suffix")
-        };
-
-        if let Some(hint) = self.args.content_length_hint() {
-            return self.inner.open(Self::suffix_to_range(hint, size)).await;
-        }
-
-        let mut expected_len = self.stat_content_length().await?;
-        let mut retried = false;
-        loop {
-            let resolved = Self::suffix_to_range(expected_len, size);
-            match self.inner.open(resolved).await {
-                Ok((rp, stream)) => {
-                    if let Some(actual_len) = rp
-                        .metadata()
-                        .filter(|m| m.is_file())
-                        .map(Metadata::content_length)
-                        && actual_len != expected_len
-                    {
-                        drop(stream);
-                        if !retried {
-                            retried = true;
-                            expected_len = actual_len;
-                            continue;
-                        }
-                        return Err(self.size_changed_error(expected_len, actual_len));
-                    }
-                    return Ok((rp, stream));
-                }
-                Err(err) if err.kind() == ErrorKind::RangeNotSatisfied && !retried => {
-                    let new_len = self.stat_content_length().await?;
-                    if new_len == expected_len {
-                        return Err(err);
-                    }
-                    retried = true;
-                    expected_len = new_len;
-                }
-                Err(err) => return Err(err),
+        match range {
+            BytesRange::Suffix { size } if self.simulate_read_with_suffix => {
+                self.read_suffix(size, |range| self.inner.open(range)).await
             }
+            _ => self.inner.open(range).await,
         }
     }
 
     async fn read(&self, range: BytesRange) -> Result<(RpRead, Buffer)> {
-        if !self.simulate_read_with_suffix || !range.is_suffix() {
-            return self.inner.read(range).await;
-        }
-
-        let BytesRange::Suffix { size } = range else {
-            unreachable!("checked by BytesRange::is_suffix")
-        };
-
-        if let Some(hint) = self.args.content_length_hint() {
-            return self.inner.read(Self::suffix_to_range(hint, size)).await;
-        }
-
-        let mut expected_len = self.stat_content_length().await?;
-        let mut retried = false;
-        loop {
-            let resolved = Self::suffix_to_range(expected_len, size);
-            match self.inner.read(resolved).await {
-                Ok((rp, buf)) => {
-                    if let Some(actual_len) = rp
-                        .metadata()
-                        .filter(|m| m.is_file())
-                        .map(Metadata::content_length)
-                        && actual_len != expected_len
-                    {
-                        if !retried {
-                            retried = true;
-                            expected_len = actual_len;
-                            continue;
-                        }
-                        return Err(self.size_changed_error(expected_len, actual_len));
-                    }
-                    return Ok((rp, buf));
-                }
-                Err(err) if err.kind() == ErrorKind::RangeNotSatisfied && !retried => {
-                    let new_len = self.stat_content_length().await?;
-                    if new_len == expected_len {
-                        return Err(err);
-                    }
-                    retried = true;
-                    expected_len = new_len;
-                }
-                Err(err) => return Err(err),
+        match range {
+            BytesRange::Suffix { size } if self.simulate_read_with_suffix => {
+                self.read_suffix(size, |range| self.inner.read(range)).await
             }
+            _ => self.inner.read(range).await,
         }
     }
 }
@@ -950,6 +886,40 @@ impl SimulateDeleter {
             inner,
         }
     }
+
+    async fn simulate_delete_with_recursive(&mut self, path: &str, args: OpDelete) -> Result<()> {
+        if !SimulateService::simulate_capability(&self.config, self.srv.capability())
+            .delete_with_recursive()
+        {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "recursive delete is not supported",
+            ));
+        }
+
+        let mut non_recursive = args;
+        non_recursive.set_recursive(false);
+
+        let mut lister = SimulateService::simulate_list(
+            &self.srv,
+            &self.config,
+            &self.ctx,
+            path,
+            options::ListOptions {
+                recursive: true,
+                ..Default::default()
+            }
+            .into(),
+        )?;
+
+        while let Some(entry) = lister.next().await? {
+            self.inner
+                .delete(entry.into_entry().path(), non_recursive.clone())
+                .await?;
+        }
+
+        Ok(())
+    }
 }
 
 impl oio::Delete for SimulateDeleter {
@@ -962,13 +932,7 @@ impl oio::Delete for SimulateDeleter {
             }
 
             if self.config.delete_recursive {
-                let service = SimulateService {
-                    srv: self.srv.clone(),
-                    config: self.config.clone(),
-                };
-                return service
-                    .simulate_delete_with_recursive(&self.ctx, path, args, &mut self.inner)
-                    .await;
+                return self.simulate_delete_with_recursive(path, args).await;
             }
         }
 

@@ -76,23 +76,6 @@ pub struct ListOptions {
     pub glob: Option<String>,
 }
 
-impl<'a, 'py> FromPyObject<'a, 'py> for ListOptions {
-    type Error = PyErr;
-
-    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
-        let dict = downcast_kwargs(obj)?;
-
-        Ok(Self {
-            limit: extract_optional(&dict, "limit")?,
-            start_after: extract_optional(&dict, "start_after")?,
-            recursive: extract_optional(&dict, "recursive")?,
-            versions: extract_optional(&dict, "versions")?,
-            deleted: extract_optional(&dict, "deleted")?,
-            glob: extract_optional(&dict, "glob")?,
-        })
-    }
-}
-
 impl From<ListOptions> for ocore::options::ListOptions {
     fn from(opts: ListOptions) -> Self {
         Self {
@@ -214,28 +197,6 @@ pub struct StatOptions {
     ///
     /// See the checksum specification.
     pub checksum: bool,
-}
-
-impl<'a, 'py> FromPyObject<'a, 'py> for StatOptions {
-    type Error = PyErr;
-
-    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
-        let dict = downcast_kwargs(obj)?;
-
-        Ok(Self {
-            version: extract_optional(&dict, "version")?,
-            if_match: extract_optional(&dict, "if_match")?,
-            if_none_match: extract_optional(&dict, "if_none_match")?,
-            if_version_match: extract_optional(&dict, "if_version_match")?,
-            if_version_not_match: extract_optional(&dict, "if_version_not_match")?,
-            if_modified_since: extract_optional(&dict, "if_modified_since")?,
-            if_unmodified_since: extract_optional(&dict, "if_unmodified_since")?,
-            content_type: extract_optional(&dict, "content_type")?,
-            cache_control: extract_optional(&dict, "cache_control")?,
-            content_disposition: extract_optional(&dict, "content_disposition")?,
-            checksum: extract_optional(&dict, "checksum")?.unwrap_or_default(),
-        })
-    }
 }
 
 impl From<StatOptions> for ocore::options::StatOptions {
@@ -365,6 +326,16 @@ pub struct DeleteOptions {
     pub if_not_changed: Option<ocore::Metadata>,
 }
 
+pub(super) const DELETE_OPTION_KEYS: &[&str] = &[
+    "version",
+    "recursive",
+    "if_match",
+    "if_none_match",
+    "if_version_match",
+    "if_version_not_match",
+    "if_not_changed",
+];
+
 impl<'a, 'py> FromPyObject<'a, 'py> for DeleteOptions {
     type Error = PyErr;
 
@@ -412,18 +383,6 @@ pub struct DeleterOptions {
     /// supports batching. A service can use multiple requests to process a
     /// single task.
     pub concurrent: Option<usize>,
-}
-
-impl<'a, 'py> FromPyObject<'a, 'py> for DeleterOptions {
-    type Error = PyErr;
-
-    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
-        let dict = downcast_kwargs(obj)?;
-
-        Ok(Self {
-            concurrent: extract_optional(&dict, "concurrent")?,
-        })
-    }
 }
 
 impl From<DeleterOptions> for ocore::options::DeleterOptions {
@@ -607,6 +566,44 @@ pub struct ReadOptions {
     /// that support it, including for presigned read requests.
     pub content_disposition: Option<String>,
 }
+
+pub(super) const READ_OPTION_KEYS: &[&str] = &[
+    "version",
+    "concurrent",
+    "chunk",
+    "gap",
+    "offset",
+    "prefetch",
+    "size",
+    "limit",
+    "if_match",
+    "if_none_match",
+    "if_version_match",
+    "if_version_not_match",
+    "if_modified_since",
+    "if_unmodified_since",
+    "content_length_hint",
+    "content_type",
+    "cache_control",
+    "content_disposition",
+];
+
+pub(super) const OPEN_READ_OPTION_KEYS: &[&str] = &[
+    "version",
+    "concurrent",
+    "chunk",
+    "gap",
+    "offset",
+    "prefetch",
+    "size",
+    "if_match",
+    "if_none_match",
+    "if_version_match",
+    "if_version_not_match",
+    "if_modified_since",
+    "if_unmodified_since",
+    "content_length_hint",
+];
 
 impl<'a, 'py> FromPyObject<'a, 'py> for ReadOptions {
     type Error = PyErr;
@@ -933,13 +930,36 @@ pub struct WriteOptions {
     /// durations up to their supported precision.
     ///
     /// Raises `opendal.exceptions.Unsupported` when the service does not
-    /// advertise `op.capability().write_with_expires`. A zero or
-    /// unrepresentable duration raises `opendal.exceptions.ConfigInvalid`.
+    /// advertise `op.capability().write_with_expires`. With that capability,
+    /// `write()` and `open()` raise `opendal.exceptions.ConfigInvalid` for a
+    /// zero duration before accessing storage. A duration that the service cannot
+    /// represent raises the same exception during `write()` or when closing a file
+    /// returned by `open()`.
     pub expires: Option<std::time::Duration>,
     /// Request checksum verification for this write. See `WriteChecksum` for
     /// each form and its errors. `None` preserves the service default.
     pub checksum: Option<ocore::WriteChecksum>,
 }
+
+pub(super) const WRITE_OPTION_KEYS: &[&str] = &[
+    "append",
+    "chunk",
+    "concurrent",
+    "cache_control",
+    "content_type",
+    "content_disposition",
+    "content_encoding",
+    "content_language",
+    "if_match",
+    "if_none_match",
+    "if_version_match",
+    "if_version_not_match",
+    "if_not_exists",
+    "if_not_changed",
+    "user_metadata",
+    "expires",
+    "checksum",
+];
 
 impl<'a, 'py> FromPyObject<'a, 'py> for WriteOptions {
     type Error = PyErr;
@@ -1098,45 +1118,34 @@ pub struct CopyOptions {
     /// Check `op.capability().copy_with_source_version` before using
     /// this option.
     pub source_version: Option<String>,
-    /// Replaces the destination's whole metadata set and stores exactly these
-    /// user metadata entries; every field left unset takes the service default.
+    /// Replace the destination's metadata set. Defaults to `false`.
     ///
-    /// Setting this option, `content_type` or `content_language`
-    /// replaces the destination's whole metadata set. The destination gets exactly the values given here
-    /// and inherits nothing from the source: every field left unset, including
-    /// user metadata, Content-Type, Content-Language and other system metadata
-    /// such as Cache-Control, takes the service default. To change one field
-    /// and keep the others, pass the complete target set. Only these three
-    /// fields can be passed back; other source headers such as Cache-Control,
-    /// Content-Disposition and Content-Encoding reset. Setting any of them also
-    /// allows `source` and `target` to be the same path, which updates metadata
-    /// without rewriting the content. On S3 this is `CopyObject` with
-    /// `x-amz-metadata-directive: REPLACE`.
+    /// When enabled, the copy uses the supplied metadata and resets omitted
+    /// fields to service defaults or leaves them unset. Leave all metadata
+    /// options unset to clear the copied metadata. Same-path copy is allowed
+    /// and keeps the copied version's content.
     ///
-    /// The operation raises `opendal.exceptions.Unsupported` when the
-    /// service does not advertise
-    /// `op.capability().copy_with_user_metadata`.
+    /// The operation raises `opendal.exceptions.Unsupported` when enabled
+    /// without `op.capability().copy_with_replace_metadata`. It raises
+    /// `opendal.exceptions.ConfigInvalid` if any metadata option is supplied
+    /// while this flag is `false`.
+    pub replace_metadata: Option<bool>,
+    /// Store these entries as the destination's complete user metadata.
+    ///
+    /// Requires `replace_metadata`. The operation raises
+    /// `opendal.exceptions.Unsupported` without
+    /// `op.capability().copy_with_user_metadata`, even for an empty map.
     pub user_metadata: Option<std::collections::HashMap<String, String>>,
-    /// Replaces the destination's whole metadata set and stores this
-    /// Content-Type; omitted user metadata and other fields take the service
-    /// default.
+    /// Request the destination's Content-Type when replacing metadata.
     ///
-    /// Follows the same replacement rules as `user_metadata`.
-    ///
-    /// The operation raises `opendal.exceptions.Unsupported` when the
-    /// service does not advertise
-    /// `op.capability().copy_with_content_type`.
+    /// Requires `replace_metadata`. The service applies this field on
+    /// a best-effort basis. Stat the destination to verify the stored value.
     pub content_type: Option<String>,
-    /// Replaces the destination's whole metadata set and stores this
-    /// Content-Language; omitted user metadata and other fields take the
-    /// service default.
+    /// Request the destination's Content-Language when replacing metadata.
     ///
     /// Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
-    /// Follows the same replacement rules as `user_metadata`.
-    ///
-    /// The operation raises `opendal.exceptions.Unsupported` when the
-    /// service does not advertise
-    /// `op.capability().copy_with_content_language`.
+    /// Requires `replace_metadata`. The service applies this field on
+    /// a best-effort basis. Stat the destination to verify the stored value.
     pub content_language: Option<String>,
     /// Asserted complete content length of the source object.
     ///
@@ -1174,31 +1183,6 @@ pub struct CopyOptions {
     pub chunk: Option<usize>,
 }
 
-impl<'a, 'py> FromPyObject<'a, 'py> for CopyOptions {
-    type Error = PyErr;
-
-    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
-        let dict = downcast_kwargs(obj)?;
-
-        Ok(Self {
-            if_not_exists: extract_optional(&dict, "if_not_exists")?,
-            if_match: extract_optional(&dict, "if_match")?,
-            if_none_match: extract_optional(&dict, "if_none_match")?,
-            if_version_match: extract_optional(&dict, "if_version_match")?,
-            if_version_not_match: extract_optional(&dict, "if_version_not_match")?,
-            if_not_changed: extract_optional(&dict, "if_not_changed")?
-                .map(|meta: pyo3::PyRef<'_, crate::Metadata>| meta.to_core()),
-            source_version: extract_optional(&dict, "source_version")?,
-            user_metadata: extract_optional(&dict, "user_metadata")?,
-            content_type: extract_optional(&dict, "content_type")?,
-            content_language: extract_optional(&dict, "content_language")?,
-            source_content_length_hint: extract_optional(&dict, "source_content_length_hint")?,
-            concurrent: extract_optional(&dict, "concurrent")?,
-            chunk: extract_optional(&dict, "chunk")?,
-        })
-    }
-}
-
 impl From<CopyOptions> for ocore::options::CopyOptions {
     fn from(opts: CopyOptions) -> Self {
         Self {
@@ -1209,6 +1193,7 @@ impl From<CopyOptions> for ocore::options::CopyOptions {
             if_version_not_match: opts.if_version_not_match,
             if_not_changed: opts.if_not_changed,
             source_version: opts.source_version,
+            replace_metadata: opts.replace_metadata.unwrap_or(false),
             user_metadata: opts.user_metadata,
             content_type: opts.content_type,
             content_language: opts.content_language,
@@ -1241,18 +1226,6 @@ pub struct RenameOptions {
     /// service does not advertise
     /// `op.capability().rename_with_if_not_exists`.
     pub if_not_exists: Option<bool>,
-}
-
-impl<'a, 'py> FromPyObject<'a, 'py> for RenameOptions {
-    type Error = PyErr;
-
-    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
-        let dict = downcast_kwargs(obj)?;
-
-        Ok(Self {
-            if_not_exists: extract_optional(&dict, "if_not_exists")?,
-        })
-    }
 }
 
 impl From<RenameOptions> for ocore::options::RenameOptions {
@@ -1295,19 +1268,6 @@ pub struct RestoreOptions {
     /// raises `opendal.exceptions.Unsupported` when the service does not
     /// advertise `op.capability().restore_with_if_not_exists`.
     pub if_not_exists: Option<bool>,
-}
-
-impl<'a, 'py> FromPyObject<'a, 'py> for RestoreOptions {
-    type Error = PyErr;
-
-    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
-        let dict = downcast_kwargs(obj)?;
-
-        Ok(Self {
-            version: extract_optional(&dict, "version")?,
-            if_not_exists: extract_optional(&dict, "if_not_exists")?,
-        })
-    }
 }
 
 impl From<RestoreOptions> for ocore::options::RestoreOptions {
@@ -1362,30 +1322,6 @@ pub struct ComposeOptions {
     pub concurrent: Option<usize>,
 }
 
-impl<'a, 'py> FromPyObject<'a, 'py> for ComposeOptions {
-    type Error = PyErr;
-
-    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
-        let dict = downcast_kwargs(obj)?;
-
-        Ok(Self {
-            cache_control: extract_optional(&dict, "cache_control")?,
-            content_type: extract_optional(&dict, "content_type")?,
-            content_disposition: extract_optional(&dict, "content_disposition")?,
-            content_encoding: extract_optional(&dict, "content_encoding")?,
-            user_metadata: extract_optional(&dict, "user_metadata")?,
-            if_match: extract_optional(&dict, "if_match")?,
-            if_none_match: extract_optional(&dict, "if_none_match")?,
-            if_version_match: extract_optional(&dict, "if_version_match")?,
-            if_version_not_match: extract_optional(&dict, "if_version_not_match")?,
-            if_not_exists: extract_optional(&dict, "if_not_exists")?,
-            if_not_changed: extract_optional(&dict, "if_not_changed")?
-                .map(|meta: pyo3::PyRef<'_, crate::Metadata>| meta.to_core()),
-            concurrent: extract_optional(&dict, "concurrent")?,
-        })
-    }
-}
-
 impl From<ComposeOptions> for ocore::options::ComposeOptions {
     fn from(opts: ComposeOptions) -> Self {
         Self {
@@ -1436,6 +1372,14 @@ pub struct ComposeSourceOptions {
     /// a version nor a non-weak ETag.
     pub if_not_changed: Option<ocore::Metadata>,
 }
+
+pub(super) const COMPOSE_SOURCE_KEYS: &[&str] = &[
+    // The required source path lives outside the options struct.
+    "path",
+    "version",
+    "if_match",
+    "if_not_changed",
+];
 
 impl<'a, 'py> FromPyObject<'a, 'py> for ComposeSourceOptions {
     type Error = PyErr;

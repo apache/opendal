@@ -657,6 +657,7 @@ mod tests {
     #[derive(Clone)]
     struct MockResumableTransport {
         state: Arc<Mutex<MockState>>,
+        user_project: Option<&'static str>,
         insert_checksums: Option<(&'static str, &'static str)>,
         final_hash: Option<&'static str>,
         final_response: MockFinalResponse,
@@ -670,6 +671,7 @@ mod tests {
                     ..Default::default()
                 })),
                 insert_checksums: None,
+                user_project: None,
                 final_hash: None,
                 final_response: MockFinalResponse::Committed(None),
             }
@@ -797,6 +799,16 @@ mod tests {
     impl HttpTransport for MockResumableTransport {
         async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
             let query = req.uri().query().unwrap_or_default().to_string();
+            let projects = query
+                .split('&')
+                .filter_map(|v| v.strip_prefix("userProject="))
+                .collect::<Vec<_>>();
+            let expected = if req.method() == http::Method::POST {
+                self.user_project
+            } else {
+                None
+            };
+            assert_eq!(projects, expected.into_iter().collect::<Vec<_>>());
             let kind = match *req.method() {
                 http::Method::POST if query.contains("uploadType=resumable") => {
                     "initiate".to_string()
@@ -1016,6 +1028,7 @@ mod tests {
             ),
             request_signer: Arc::new(RequestSigner::new("storage")),
             signers: HttpTransportCache::new(),
+            user_project: transport.user_project.map(str::to_string),
             predefined_acl: None,
             default_storage_class: None,
             skip_signature: true,
@@ -1069,7 +1082,10 @@ mod tests {
 
     #[tokio::test]
     async fn retry_close_reconciles_lost_final_response() {
-        let transport = MockResumableTransport::default();
+        let transport = MockResumableTransport {
+            user_project: Some("billing-project"),
+            ..Default::default()
+        };
         transport.fail_final_response();
         let mut writer = test_writer(transport.clone());
         let expected = multi_chunk_body();
@@ -1482,7 +1498,10 @@ mod tests {
 
     #[tokio::test]
     async fn retry_close_reuses_session_idempotency_token_after_lost_response() {
-        let transport = MockResumableTransport::default();
+        let transport = MockResumableTransport {
+            user_project: Some("billing-project"),
+            ..Default::default()
+        };
         transport.fail_initiate_response();
         let mut writer = test_writer(transport.clone());
         let expected = multi_chunk_body();

@@ -63,6 +63,7 @@ pub mod constants {
 
     pub const X_MS_BLOB_TYPE: &str = "x-ms-blob-type";
     pub const X_MS_COPY_SOURCE: &str = "x-ms-copy-source";
+    pub const X_MS_COPY_SOURCE_AUTHORIZATION: &str = "x-ms-copy-source-authorization";
     pub const X_MS_COPY_SOURCE_RANGE: &str = "x-ms-source-range";
     pub const X_MS_BLOB_CACHE_CONTROL: &str = "x-ms-blob-cache-control";
     pub const X_MS_BLOB_CONTENT_TYPE: &str = "x-ms-blob-content-type";
@@ -702,16 +703,46 @@ impl AzblobCore {
                 .finish();
         }
 
-        let source = Request::get(source_url)
-            .extension(Operation::Copy)
-            .extension(ServiceOperation("GetBlob"))
-            .body(Buffer::new())
-            .map_err(new_request_build_error)?;
-        let source = self
-            .sign_query(ctx, source, Duration::from_secs(3600))
-            .await?;
-        let source = source.uri().to_string();
-        let req = self.azblob_put_block_from_url_request(&source, to, block_id, range)?;
+        let (mut source, ()) = Request::get(source_url)
+            .body(())
+            .map_err(new_request_build_error)?
+            .into_parts();
+        let mut source_authorization = None;
+        if !self.skip_signature {
+            let signer = self.signer(ctx);
+            let expires_in = Some(Duration::from_secs(3600));
+            let credential = signer
+                .credential_for(expires_in)
+                .await
+                .map_err(|err| new_request_sign_error(err.into()))?;
+            match &credential {
+                Credential::BearerToken { token, .. } => {
+                    let mut value = HeaderValue::from_str(&format!("Bearer {token}"))
+                        .map_err(|err| new_request_build_error(err.into()))?;
+                    value.set_sensitive(true);
+                    source_authorization = Some(value);
+                }
+                _ => signer
+                    .sign_with_credential(&mut source, &credential, expires_in)
+                    .await
+                    .map_err(|err| new_request_sign_error(err.into()))?,
+            }
+        }
+        let mut req =
+            self.azblob_put_block_from_url_request(&source.uri.to_string(), to, block_id, range)?;
+        if let Some(value) = source_authorization {
+            // Both URLs are built from the configured endpoint.
+            if source.uri.scheme() != Some(&http::uri::Scheme::HTTPS)
+                || req.uri().scheme() != Some(&http::uri::Scheme::HTTPS)
+            {
+                return Err(Error::new(
+                    ErrorKind::ConfigInvalid,
+                    "azblob segmented copy with bearer credentials requires an HTTPS endpoint",
+                ));
+            }
+            req.headers_mut()
+                .insert(constants::X_MS_COPY_SOURCE_AUTHORIZATION, value);
+        }
         let req = self.sign(ctx, req).await?;
         self.send(ctx, req).await
     }
@@ -1187,6 +1218,111 @@ mod tests {
             copy_source(sas(), versioned).await,
             (format!("{url}?versionid=v1&sv=x&sig=y"), true)
         );
+    }
+
+    struct BearerCopyTransport;
+
+    impl HttpTransport for BearerCopyTransport {
+        async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
+            if req.method() == http::Method::PUT {
+                assert_eq!(req.uri().scheme_str(), Some("https"));
+                assert_eq!(req.uri().host(), Some("account.blob.core.windows.net"));
+                assert_eq!(req.uri().path(), "/test/target");
+                assert_eq!(
+                    req.headers()[constants::X_MS_COPY_SOURCE],
+                    "https://account.blob.core.windows.net/test/source"
+                );
+                let auth = &req.headers()[constants::X_MS_COPY_SOURCE_AUTHORIZATION];
+                assert_eq!(auth, "Bearer dummy-bearer");
+                assert!(auth.is_sensitive());
+                assert_eq!(req.headers()[http::header::AUTHORIZATION], auth);
+                return Ok(Response::new(HttpBody::new(
+                    futures::stream::empty(),
+                    Some(0),
+                )));
+            }
+            assert_eq!(req.method(), http::Method::POST);
+            assert_eq!(req.uri().host(), Some("login.example.invalid"));
+            assert_eq!(req.uri().path(), "/dummy-tenant/oauth2/v2.0/token");
+            let token = Buffer::from(r#"{"access_token":"dummy-bearer","expires_in":3600}"#);
+            let size = token.len() as u64;
+            Ok(Response::new(HttpBody::new(
+                futures::stream::iter([Ok(token)]),
+                Some(size),
+            )))
+        }
+    }
+
+    #[tokio::test]
+    async fn segmented_copy_sends_resolved_bearer_for_source() -> Result<()> {
+        use crate::Azblob;
+
+        let builder = || {
+            Azblob::default()
+                .container("test")
+                .endpoint("https://account.blob.core.windows.net")
+        };
+        for (source, builder) in [
+            (
+                "client secret",
+                builder()
+                    .tenant_id("dummy-tenant")
+                    .client_id("dummy-client")
+                    .client_secret("dummy-secret")
+                    .authority_host("https://login.example.invalid"),
+            ),
+            (
+                "custom provider",
+                builder()
+                    .account_name("account")
+                    .account_key("a2V5")
+                    .credential_provider(StaticCredentialProvider::new_bearer_token(
+                        "dummy-bearer",
+                    )),
+            ),
+        ] {
+            let ctx = OperationContext::new()
+                .with_http_transport(HttpTransporter::new(BearerCopyTransport))
+                .with_executor(Executor::with(
+                    opendal_executor_tokio::TokioExecutor::default(),
+                ));
+            let op = Operator::new(builder)?.with_context(ctx);
+            assert!(op.info().capability().copy_can_multi());
+            let mut copier = op
+                .copier_with("source", "target")
+                .chunk(1024)
+                .source_content_length_hint(2048)
+                .await?;
+            assert_eq!(copier.next().await?, Some(1024), "{source}");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn segmented_copy_rejects_bearer_over_http() {
+        let core = AzblobCore {
+            endpoint: "http://account.blob.core.windows.net".into(),
+            credential_provider: Arc::new(StaticCredentialProvider::new_bearer_token(
+                "dummy-bearer",
+            )),
+            skip_signature: false,
+            ..test_core()
+        };
+        let ctx =
+            OperationContext::new().with_http_transport(HttpTransporter::new(BearerCopyTransport));
+        let err = core
+            .azblob_put_block_from_url(
+                &ctx,
+                "source",
+                "target",
+                None,
+                Uuid::nil(),
+                BytesRange::default(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        assert!(err.is_permanent());
     }
 
     #[test]

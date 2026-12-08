@@ -291,7 +291,7 @@ pub struct S3Config {
     ///
     /// <!-- @group Encryption -->
     pub server_side_encryption_customer_key_md5: Option<String>,
-    /// default storage_class for this backend.
+    /// Default storage class for objects created by writes and copies.
     ///
     /// Available values:
     /// - `DEEP_ARCHIVE`
@@ -421,7 +421,6 @@ impl Configurator for S3Config {
         Self::from_iter(map)
     }
 
-    #[allow(deprecated)]
     fn into_builder(self) -> Self::Builder {
         S3Builder {
             config: self,

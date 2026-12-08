@@ -3,6 +3,15 @@
 This guide covers the upgrade from OpenDAL core 0.59.5 to 0.60.0. Bindings and
 integrations have their own package versions.
 
+## Removed `docs::rfcs` module
+
+OpenDAL removes the doc-only `opendal::docs::rfcs` (`opendal_core::docs::rfcs`)
+module and the in-repo `core/core/src/docs/rfcs/` archive so the repository
+carries only living documentation (`DESIGN.md`, [`crate::docs::specs`], and API
+documentation). Historical RFCs remain available on their original GitHub pull
+requests and in git history; new design proposals live in
+[GitHub Discussions (Proposals)](https://github.com/apache/opendal/discussions/categories/proposals).
+
 ## Capability accessors and storage hints
 
 Replace capability field reads such as `cap.read` with `cap.read()`. Replace
@@ -31,8 +40,7 @@ write with a different requested value. See the
 [metadata specification][crate::docs::specs::metadata#presentation-headers].
 
 Check `write_with_user_metadata()` and `compose_with_user_metadata()` before
-supplying a user metadata map, including an explicitly empty one. Each of
-the three copy options for replacing metadata requires its own capability.
+supplying a user metadata map, including an explicitly empty one.
 
 Remove `CapabilityCheckLayer` and the `layers-capability-check` feature from
 applications that used them. Core validates strict options at the operation
@@ -43,6 +51,24 @@ effect, verify that behavior on the storage endpoint you use.
 Remove overrides for the deleted best-effort flags. Use `presign=false` to
 clear the presign capabilities or set the individual `presign_*` entries to
 enable them. Programmatic overrides can set storage hints with `with_hints`.
+
+## Replacing metadata on copy
+
+To replace metadata during a copy, check `copy_with_replace_metadata()` and
+set `CopyOptions::replace_metadata` or call `.replace_metadata(true)` on the
+copy or copier builder. Leave all metadata options unset to clear the copied
+metadata. Supplying any metadata option without this opt-in returns
+`ConfigInvalid`. A supplied user metadata map still requires
+`copy_with_user_metadata()`, even if the map is empty. Use
+`..Default::default()` for the new fields in existing `CopyOptions` literals
+that perform ordinary copies.
+
+Callers following the earlier 0.60 development API should replace checks for
+`copy_with_content_type()` and `copy_with_content_language()` with the
+replacement capability check. Content-Type and Content-Language are best
+effort. Call `stat` on the copied destination to verify any presentation
+values the application needs. For the portable contract, see the
+[metadata specification][crate::docs::specs::metadata#replacing-metadata-on-copy].
 
 ## Suffix reads and presigned operations
 
@@ -165,6 +191,22 @@ or exporter built with `metrics` 0.25. For Prometheus, upgrade to
 `metrics-exporter-prometheus` 0.19. Use `PrometheusBuilder::new().install_recorder()`
 when your application renders the metrics itself.
 
+## `ThrottleLayer` read admission
+
+`ThrottleLayer` acquires quota before dispatching each exact range request
+from a chunked read or `Reader::fetch`. An exact request larger than `burst`
+fails with a permanent `ErrorKind::RateLimited` error.
+
+For chunked reads, set `chunk` to at most `burst` bytes or increase `burst`.
+`Reader::fetch` can merge several ranges, including the gaps between them,
+into a single exact request. Set `chunk` on `Operator::reader_with` to split
+merged ranges into requests that fit in the burst.
+
+For sequential reads, omit `chunk` on `Operator::read_with` or use
+`Reader::read` on an unchunked reader. Full and single-range streaming reads
+acquire quota as they deliver bytes and can deliver more than one burst over
+time. The underlying request can start before delivery quota is available.
+
 ## Path normalization
 
 Operation paths preserve leading and trailing whitespace, including paths made
@@ -174,6 +216,18 @@ trim user input, call `trim()` before passing the input to OpenDAL.
 Operation paths and service roots remove components equal to `.`. For example,
 `./data/./file` addresses `data/file`. Operation paths still use a trailing `/`
 to mark directories.
+
+## Tokio runtime for blocking presign methods
+
+The four Rust methods `blocking::Operator::presign_stat`, `presign_read`,
+`presign_write`, and `presign_delete` now spawn tasks on the captured Tokio
+runtime, like their `_options` variants. The runtime must stay alive and
+advance those tasks while the caller waits.
+
+If your code uses an idle current-thread runtime, create the blocking
+operator with a multi-thread Tokio runtime. To keep using a current-thread
+runtime, drive it with `Runtime::block_on` on a separate thread during the
+blocking call. In async code, use the async `Operator` presign methods.
 
 ## Write checksum intents
 
@@ -188,12 +242,6 @@ Convert a checksum with `.into()` when assigning it directly to
 `WriteOptions::checksum`, and match `WriteChecksum::Expected` when reading a
 caller-supplied digest from `OpWrite::checksum()`. `Metadata::checksum()` still
 returns a verified full-file `Checksum` when available.
-
-If you used `opendal::WriteChecksumPolicy` or `opendal_core::WriteChecksumPolicy`
-in a development snapshot, enable the `layers-checksum` feature and import
-`opendal::layers::WriteChecksumPolicy` alongside `ChecksumLayer`. With a direct
-dependency on `opendal-layer-checksum`, use `opendal_layer_checksum::WriteChecksumPolicy`.
-A policy still converts to `WriteChecksum` through `.into()`.
 
 ## Per-write expiration
 
@@ -217,15 +265,25 @@ patterns, include `checksum` or ignore the new field with `..`.
 
 ## Checksum layer configuration
 
-The `ChecksumLayer` setters in development snapshots now use the `with_*` prefix.
-Keep the same arguments when updating calls.
+Development snapshots configured `ChecksumLayer` with `write(policy)` or
+`with_write(policy)`. Remove the `WriteChecksumPolicy` import from the crate
+root (`opendal` or `opendal_core`) or the layer (`opendal::layers` or
+`opendal_layer_checksum`), and choose the method for your previous argument.
 
-| Previous call | Current call |
+| Previous `write` or `with_write` argument | Current method |
 | --- | --- |
-| `write(policy)` | `with_write(policy)` |
-| `require_write(required)` | `with_require_write(required)` |
-| `verify_read(enabled)` | `with_verify_read(enabled)` |
-| `require_read(required)` | `with_require_read(required)` |
+| `WriteChecksumPolicy::Fast` | `with_write_fast()` (the default) |
+| `WriteChecksumPolicy::Any` | `with_write_any()` |
+| `WriteChecksumPolicy::Algo(algo)` | `with_write_algo(algo)` |
+| `None` | `without_write()` |
+
+Use the matching `WriteChecksum` variant directly where a per-write request
+previously accepted a `WriteChecksumPolicy`. A caller-supplied digest still
+applies to an individual write through `WriteChecksum::Expected`.
+
+For older snapshots, replace `require_write(required)`, `verify_read(enabled)`,
+and `require_read(required)` with `with_require_write(required)`,
+`with_verify_read(enabled)`, and `with_require_read(required)`.
 
 For example, require a supported checksum on whole-object reads and disable
 write checksum injection.
@@ -235,16 +293,14 @@ use opendal::Operator;
 use opendal::layers::ChecksumLayer;
 
 fn require_read_checksums(op: Operator) -> Operator {
-    op.layer(
-        ChecksumLayer::new()
-            .with_write(None)
-            .with_require_read(true),
-    )
+    op.layer(ChecksumLayer::new().without_write().with_require_read(true))
 }
 ```
 
-Enable the `layers-checksum` feature to import `opendal::layers::ChecksumLayer`.
-With a direct layer dependency, import `opendal_layer_checksum::ChecksumLayer`.
+Enable the `layers-checksum` feature to import `ChecksumLayer` and
+`register_checksum_layer` from `opendal::layers`. With a direct layer dependency,
+import them from `opendal_layer_checksum`. Call `register_checksum_layer` with
+`OperatorRegistry::get()` to register only this layer manually.
 
 ## Automatic capability simulation
 
@@ -338,6 +394,19 @@ names are the same for operations that `RetryLayer` handles. Include a
 wildcard arm when matching either non-exhaustive enum. If you use split
 crates, import these types from `opendal_layer_timeout` and
 `opendal_layer_retry`, respectively.
+
+`RetryLayer` uses the operation executor's `Execute::sleep` for async backoff.
+If your application relied on the implicit Tokio or browser timer, configure a
+base `OperationContext` with a timer-capable executor. For Tokio, use the
+[Tokio adapter](#use-standalone-http-transport-and-executor-adapters) with the
+runtime's time driver enabled. For a browser runtime, supply an executor whose
+`Execute::sleep` uses the host's timers.
+If an async retry needs to wait and the executor supplies no timer, it returns
+`ErrorKind::ConfigInvalid` with the triggering error as its source. Synchronous
+factory retries still use blocking waits.
+
+`HedgeLayer`, `TimeoutLayer`, and `TailCutLayer` still fall back to Tokio when their
+executor supplies no timer for a wait.
 
 Previously, when no `AimdLayerBuilder::with_sleep` hook was configured and
 the context executor supplied no timer, AIMD fell back to Tokio's timer. AIMD
@@ -530,6 +599,32 @@ linker omits the process constructor, call `opendal::install_default()` to
 install the enabled defaults and register the `http` context factory when
 Reqwest is enabled.
 
+## Reqwest Rustls feature alias removal
+
+In the published `opendal` 0.59.5, `reqwest-rustls-tls` enabled both
+`http-transport-reqwest` and `http-transport-reqwest-rustls`.
+`reqwest-rustls-no-provider-tls` enabled both `http-transport-reqwest` and
+`http-transport-reqwest-rustls-no-provider`. Both aliases enabled Reqwest's
+bundled `aws-lc-rs` provider even with `default-features = false` on `opendal`.
+
+Replace either alias with `http-transport-reqwest` to keep the bundled provider.
+This feature already enables `http-transport-reqwest-rustls`.
+
+To switch to an application-supplied Rustls provider, enable
+`http-transport-reqwest-rustls-no-provider` with `default-features = false` on
+`opendal`. Cargo features are additive, so ensure no dependency enables
+Reqwest's `rustls` feature. Install your provider with
+`rustls::crypto::CryptoProvider::install_default` before constructing a
+Reqwest client.
+
+If reqwest selects Rustls without a built-in crypto provider, install a
+process-wide provider before making a request with the default transport or
+loading an operator whose `context.http.*` options build a client. Reqwest's
+missing-provider panic invokes the configured panic hook. With panic unwinding
+enabled, OpenDAL returns `ErrorKind::ConfigInvalid` and the same default
+transport can make requests after installation. A `panic = "abort"` build aborts
+if reqwest panics because the provider is missing.
+
 ## `PrometheusClientLayer` uses `prometheus-client` 0.26
 
 `opendal-layer-prometheus-client` upgraded its `prometheus-client` dependency
@@ -604,6 +699,21 @@ to [`Operator::deleter_options`][crate::Operator::deleter_options] or use
 separately when constructing a `MultipartCopier`.
 
 ## Services
+
+### MinIO, R2, and lakeFS S3 presets
+
+`MinioConfig::endpoint` and `LakefsS3Config::root` now use `String` fields.
+Assign the string directly in place of `Some(value)`. The lakeFS root starts
+with a branch or reference, such as `dev/data`.
+
+For explicit MinIO and R2 endpoints, use an HTTP(S) base URL, such as
+`http://minio.example.com:9000` or `https://gateway.example.com/s3`. Keep the
+bucket in the `bucket` field. The endpoint accepts a port and a base path. Move
+credentials into the credential settings and omit query strings and fragments.
+
+MinIO defaults to path-style addressing. To use a DNS endpoint configured with
+`MINIO_DOMAIN`, call `Minio::enable_virtual_host_style(true)` or set
+`enable_virtual_host_style=true` in URI or map configuration.
 
 ### 3FS conditional writes
 
@@ -1038,7 +1148,7 @@ The legacy `opendal::raw::adapters::{kv, typed_kv}` modules have been deleted. S
 
 ### RFC-6189: Remove Native Blocking Support
 
-OpenDAL v0.54 implements [RFC-6189](https://opendal.apache.org/docs/rust/opendal/docs/rfcs/rfc_6189_remove_native_blocking/index.html), which removes all native blocking support in favor of using `block_on` from async runtimes.
+OpenDAL v0.54 implements [RFC-6189](https://github.com/apache/opendal/pull/6189), which removes all native blocking support in favor of using `block_on` from async runtimes.
 
 The following breaking changes have been made:
 
@@ -1055,7 +1165,7 @@ To migrate:
 
 ### RFC-6213: Options Based API
 
-OpenDAL v0.54 implements [RFC-6213](https://opendal.apache.org/docs/rust/opendal/docs/rfcs/rfc_6213_options_api/index.html), which introduces options-based APIs for more structured and extensible operation configuration.
+OpenDAL v0.54 implements [RFC-6213](https://github.com/apache/opendal/pull/6213), which introduces options-based APIs for more structured and extensible operation configuration.
 
 New APIs added:
 
@@ -1219,7 +1329,7 @@ Explore the detailed vision at [OpenDAL Vision](https://opendal.apache.org/visio
 
 ### RFC-5313: Remove Metakey
 
-OpenDAL v0.51 implements [RFC-5313](https://opendal.apache.org/docs/rust/opendal/docs/rfcs/rfc_5314_remove_metakey/index.html), which removes the concept of metakey.
+OpenDAL v0.51 implements [RFC-5313](https://github.com/apache/opendal/pull/5313), which removes the concept of metakey.
 
 The following structs have been removed:
 
@@ -1241,7 +1351,7 @@ OpenDAL used to perform capability checks for all services, but since v0.51, it 
 
 ### RFC-3911: Deleter API
 
-OpenDAL v0.51 implements [RFC-3911](https://opendal.apache.org/docs/rust/opendal/docs/rfcs/rfc_3911_deleter_api/index.html), which adds `Deleter` in OpenDAL to replace `batch` operation.
+OpenDAL v0.51 implements [RFC-3911](https://github.com/apache/opendal/pull/3911), which adds `Deleter` in OpenDAL to replace `batch` operation.
 
 The following new APIs have been added:
 
@@ -1615,7 +1725,7 @@ No raw API changes.
 
 ### List Prefix Supported
 
-After [RFC: List Prefix](crate::docs::rfcs::rfc_3243_list_prefix) landed, we have changed the behavior of `list` a path without `/`. OpenDAL used to return `NotADirectory` error, but now we will return the list of entries that start with given prefix instead.
+After [RFC: List Prefix](https://github.com/apache/opendal/pull/3243) landed, we have changed the behavior of `list` a path without `/`. OpenDAL used to return `NotADirectory` error, but now we will return the list of entries that start with given prefix instead.
 
 # Upgrade to v0.43
 
@@ -1623,7 +1733,7 @@ After [RFC: List Prefix](crate::docs::rfcs::rfc_3243_list_prefix) landed, we hav
 
 ### List Recursive
 
-After [RFC-3526: List Recursive](crate::docs::rfcs::rfc_3526_list_recursive) landed, we have changed the `list` API to accept `recursive` instead of `delimiter`:
+After [RFC-3526: List Recursive](https://github.com/apache/opendal/pull/3526) landed, we have changed the `list` API to accept `recursive` instead of `delimiter`:
 
 Users will need to change the following usage:
 
@@ -1634,7 +1744,7 @@ Users will need to change the following usage:
 
 ### Stat a dir path
 
-After [RFC: List Prefix](crate::docs::rfcs::rfc_3243_list_prefix) landed, we have changed the behavior of `stat` a dir path:
+After [RFC: List Prefix](https://github.com/apache/opendal/pull/3243) landed, we have changed the behavior of `stat` a dir path:
 
 Here are the behavior list:
 
@@ -1696,7 +1806,7 @@ There is no public API and raw API changes.
 
 ### RFC-2578 Merge Append Into Write
 
-[RFC-2578](crate::docs::rfcs::rfc_2758_merge_append_into_write) merges `append` into `write` and removes `append` API.
+[RFC-2758](https://github.com/apache/opendal/pull/2758) merges `append` into `write` and removes `append` API.
 
 - For writing a file at once, please use `op.write()` for convenience.
 - For appending a file, please use `op.write_with().append(true)` instead of `op.append()`.
@@ -1705,7 +1815,7 @@ The same rule applies to `writer()` and `writer_with()`.
 
 ### RFC-2774 Lister API
 
-[RFC-2774](crate::docs::rfcs::rfc_2774_lister_api) proposes a new `lister` API to replace current `list` and `scan`. And we add a new API `list` to return entries directly.
+[RFC-2774](https://github.com/apache/opendal/pull/2774) proposes a new `lister` API to replace current `list` and `scan`. And we add a new API `list` to return entries directly.
 
 - For listing a directory at once, please use `list()` for convenience.
 - For listing a directory recursively, please use `list_with().delimiter("")` or `lister_with().delimiter("")` instead of `scan()`.
@@ -1713,7 +1823,7 @@ The same rule applies to `writer()` and `writer_with()`.
 
 ### RFC-2779 List With Metakey
 
-[RFC-2779](crate::docs::rfcs::rfc_2779_list_with_metakey) proposes a new `op.list_with().metakey()` API to allow list with metakey and removes `op.metadata(&entry)` API.
+[RFC-2779](https://github.com/apache/opendal/pull/2779) proposes a new `op.list_with().metakey()` API to allow list with metakey and removes `op.metadata(&entry)` API.
 
 Please use `op.list_with().metakey()` instead of `op.metadata(&entry)`, for example:
 
@@ -1736,7 +1846,7 @@ for entry in entries {
 
 ### RFC-2852: Native Capability
 
-[RFC-2852](crate::docs::rfcs::rfc_2852_native_capability) proposes new `native_capability` and `full_capability` API to allow users to check if the underlying service supports a capability natively.
+[RFC-2852](https://github.com/apache/opendal/pull/2852) proposes new `native_capability` and `full_capability` API to allow users to check if the underlying service supports a capability natively.
 
 - `native_capability` returns `true` if the capability is supported natively.
 - `full_capability` returns `true` if the capability is supported, maybe via a layer.
@@ -1780,7 +1890,7 @@ OpenDAL v0.40 removed the origin `range_read` and `range_reader` interfaces, ple
 
 ### RFC-3017 Remove Write Copy From
 
-[RFC-3017](crate::docs::rfcs::rfc_3017_remove_write_copy_from) removes `copy_from` API from the `oio::Write` trait. Users who implements services and layers by hand should remove this API.
+[RFC-3017](https://github.com/apache/opendal/pull/3017) removes `copy_from` API from the `oio::Write` trait. Users who implements services and layers by hand should remove this API.
 
 # Upgrade to v0.39
 
@@ -1812,7 +1922,7 @@ OpenDAL add the `Write::sink` API to enable streaming writing. This is a breakin
 
 For a quick fix, users who have implemented `opendal::raw::oio::Write` can return an `Unsupported` error for `Write::sink()`.
 
-More details could be found at [RFC: Writer `sink` API][crate::docs::rfcs::rfc_2083_writer_sink_api].
+More details could be found at [RFC: Writer `sink` API](https://github.com/apache/opendal/pull/2083).
 
 # Upgrade to v0.37
 
@@ -1866,7 +1976,7 @@ let bs = bop.read_with("path/to/file")
 
 Along with this change, users don't need to call `OpXxx` anymore so we moved it to `raw` API.
 
-More details could be found at [RFC: Chain Based Operator API][crate::docs::rfcs::rfc_2299_chain_based_operator_api].
+More details could be found at [RFC: Chain Based Operator API](https://github.com/apache/opendal/pull/2299).
 
 ## Raw API
 
@@ -1958,7 +2068,7 @@ opendal = {
 
 In version 0.30, we made significant breaking changes by removing objects. Our goal in doing so was to provide our users with APIs that are easier to understand and maintain.
 
-More details could be found at [RFC: Remove Object Concept][crate::docs::rfcs::rfc_1477_remove_object_concept].
+More details could be found at [RFC: Remove Object Concept](https://github.com/apache/opendal/pull/1477).
 
 To upgrade to OpenDAL v0.30, users need to make the following changes:
 
@@ -1973,7 +2083,7 @@ To upgrade to OpenDAL v0.30, users need to make the following changes:
 
 # Upgrade to v0.29
 
-In v0.29, we introduced [Object Writer][crate::docs::rfcs::rfc_1420_object_writer] to replace existing Multipart related APIs.
+In v0.29, we introduced [Object Writer](https://github.com/apache/opendal/pull/1420) to replace existing Multipart related APIs.
 
 Users can now append multiparts bytes into object via:
 
@@ -1990,7 +2100,7 @@ Also, decompress related feature also removed. Users can use `async-compression`
 
 # Upgrade to v0.28
 
-In v0.28, we introduced [Query Based Metadata][crate::docs::rfcs::rfc_1398_query_based_metadata]. Users can query cached metadata with `ObjectMetakey` to make sure that OpenDAL always makes the best decision.
+In v0.28, we introduced [Query Based Metadata](https://github.com/apache/opendal/pull/1398). Users can query cached metadata with `ObjectMetakey` to make sure that OpenDAL always makes the best decision.
 
 ```diff
 - pub async fn metadata(&self) -> Result<ObjectMetadata>;
@@ -2184,7 +2294,7 @@ Let's start with our errors.
 
 ## Error Handling
 
-As described in [RFC-0977: Refactor Error](https://opendal.apache.org/rfcs/0977-refactor-error.html), we refactor opendal error by a new error
+As described in [RFC-0977: Refactor Error](https://github.com/apache/opendal/pull/977), we refactor opendal error by a new error
 called [`opendal::Error`](https://opendal.apache.org/opendal/struct.Error.html).
 
 This change will affect all APIs that are used to return `io::Error`.
@@ -2257,7 +2367,7 @@ Sorry for introducing too much breaking change in a single version. This version
 
 v0.20 is a big release that we introduce a lot of performance related changes.
 
-To make the best of information from `read` operation, we propose and implemented [RFC-0926: Object Reader](https://opendal.apache.org/rfcs/0926-object-reader.html). By this RFC, we can fetch content length from `ObjectReader` now!
+To make the best of information from `read` operation, we propose and implemented [RFC-0926: Object Reader](https://github.com/apache/opendal/pull/926). By this RFC, we can fetch content length from `ObjectReader` now!
 
 ```rust
 pub struct ObjectReader {
@@ -2327,7 +2437,7 @@ We move `path String` out of the `OpXxx` to function args so that we don't need 
 + async fn read(&self, path: &str, args: OpRead) -> Result<BytesReader>
 ```
 
-For more information about this change, please refer to [RFC-0661: Path In Accessor](https://opendal.apache.org/rfcs/0661-path-in-accessor.html).
+For more information about this change, please refer to [RFC-0661: Path In Accessor](https://github.com/apache/opendal/pull/661).
 
 And since OpenDAL v0.17, we will use `rustls` as default tls engine for our underlying http client. Since this release, we will not depend on `openssl` anymore.
 
@@ -2356,7 +2466,7 @@ async fn main() {
 }
 ```
 
-For more information about this change, please refer to [RFC-0627: Split Capabilities](https://opendal.apache.org/rfcs/0627-split-capabilities.html).
+For more information about this change, please refer to [RFC-0627: Split Capabilities](https://github.com/apache/opendal/pull/627).
 
 # Upgrade to v0.14
 
@@ -2384,7 +2494,7 @@ The following APIs have affected by this change:
 - `Object::write_from` has been added to support write from a reader.
 - All layers should be refactored to adapt new `Accessor` trait.
 
-For more information about this change, please refer to [RFC-0554: Write Refactor](https://opendal.apache.org/rfcs/0554-write-refactor.html).
+For more information about this change, please refer to [RFC-0554: Write Refactor](https://github.com/apache/opendal/pull/554).
 
 # Upgrade to v0.13
 
@@ -2425,7 +2535,7 @@ let op: Operator = Operator::new(builder.build()?);
 
 Along with these changes, `Operator::from_iter` and `Operator::from_env` now is a blocking API too.
 
-For more information about this change, please refer to [RFC-0501: New Builder](https://opendal.apache.org/rfcs/0501-new-builder.html).
+For more information about this change, please refer to [RFC-0501: New Builder](https://github.com/apache/opendal/pull/501).
 
 The following APIs have been deprecated:
 

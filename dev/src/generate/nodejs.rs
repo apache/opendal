@@ -353,9 +353,6 @@ enum Js {
     Count,
     /// A `usize` as a `number` read as `u32`. An omitted value is `0`.
     U32OrZero,
-    /// An `Option<usize>` as a `bigint` read with `BigInt::get_u64`, which
-    /// ignores the sign and the bits above 64.
-    LossyBigInt,
     /// An `Option<Timestamp>` as an ISO 8601 `string` that must parse.
     Timestamp,
     /// An `Option<HashMap<String, String>>` as a `Record<string, string>`.
@@ -385,7 +382,7 @@ impl Js {
         Some(match self {
             Js::String => OptionKind::OptionString,
             Js::Bool => OptionKind::Bool,
-            Js::U32 | Js::LossyBigInt | Js::UsizeBigInt => OptionKind::OptionUsize,
+            Js::U32 | Js::UsizeBigInt => OptionKind::OptionUsize,
             Js::Count | Js::U32OrZero => OptionKind::Usize,
             Js::Timestamp => OptionKind::OptionTimestamp,
             Js::StringMap => OptionKind::OptionStringMap,
@@ -470,7 +467,7 @@ const READ_OPTIONS: JsOptions = JsOptions {
         ("version", Js::String),
         ("concurrent", Js::Count),
         ("chunk", Js::U32),
-        ("gap", Js::LossyBigInt),
+        ("gap", Js::UsizeBigInt),
         ("range", Js::OffsetSize),
         ("if_match", Js::String),
         ("if_none_match", Js::String),
@@ -579,7 +576,7 @@ const READER_OPTIONS: JsOptions = JsOptions {
         ("concurrent", Js::Count),
         ("chunk", Js::U32),
         ("prefetch", Js::U32OrZero),
-        ("gap", Js::LossyBigInt),
+        ("gap", Js::UsizeBigInt),
         ("if_match", Js::String),
         ("if_none_match", Js::String),
         ("if_modified_since", Js::Timestamp),
@@ -644,7 +641,7 @@ const WRITE_OPTIONS: JsOptions = JsOptions {
     module: "write",
     fields: &[
         ("append", Js::Bool),
-        ("chunk", Js::LossyBigInt),
+        ("chunk", Js::UsizeBigInt),
         ("content_type", Js::String),
         ("content_disposition", Js::String),
         ("cache_control", Js::String),
@@ -664,10 +661,10 @@ const WRITE_OPTIONS: JsOptions = JsOptions {
     renamed: &[],
     docs: &[],
     // JS writes go through `write()`, `writeSync()`, and the writers that
-    // `writer()` and `writerSync()` return. JS has no `if_not_changed` and no
-    // reader metadata, the write `chunk` is a `bigint`, and a zero `expires`
-    // fails in the binding before core sees it. JS has no `Writer::copy_from`
-    // and takes the checksum forms of `write_checksum_ts_type`.
+    // `writer()` and `writerSync()` return. The write `chunk` is a `bigint`,
+    // and the binding rejects invalid `expires` values before core validates
+    // capabilities. JS has no `Writer::copy_from` and takes the checksum forms
+    // of `write_checksum_ts_type`.
     rewrites: &[
         (
             concat!(
@@ -704,8 +701,18 @@ const WRITE_OPTIONS: JsOptions = JsOptions {
             "`0n` has the same behavior as omitting it\n- When chunk size is set:",
         ),
         (
-            "A zero or\nunrepresentable duration produces",
-            "A duration that\nthe service cannot represent produces",
+            concat!(
+                ". With that capability,\n",
+                "a zero duration produces an error whose message includes `ConfigInvalid` before the\n",
+                "writer opens. Durations outside the service's supported range return\n",
+                "the same error during the write.",
+            ),
+            concat!(
+                ".\nA duration that the service cannot represent produces an error whose message\n",
+                "includes `ConfigInvalid` during the write or when closing a writer.\n\n",
+                "Invalid values such as `0` fail with `InvalidArg` during argument validation,\n",
+                "before OpenDAL checks service capabilities.",
+            ),
         ),
         (
             concat!(
@@ -757,6 +764,7 @@ const COPY_OPTIONS: JsOptions = JsOptions {
         ("if_version_not_match", Js::String),
         ("if_not_changed", Js::Metadata),
         ("source_version", Js::String),
+        ("replace_metadata", Js::Bool),
         ("user_metadata", Js::StringMap),
         ("content_type", Js::String),
         ("content_language", Js::String),
@@ -1142,10 +1150,6 @@ fn js_type(name: &str, form: Js) -> JsType {
         Js::U32OrZero => infallible(
             "Option<u32>",
             format!("value.{name}.unwrap_or_default() as usize"),
-        ),
-        Js::LossyBigInt => infallible(
-            "Option<napi::bindgen_prelude::BigInt>",
-            format!("value.{name}.map(|v| v.get_u64().1 as usize)"),
         ),
         Js::Timestamp => JsType {
             rs_type: "Option<String>",
@@ -2157,6 +2161,7 @@ mod tests {
         // On fs, a valid execution option can be ignored after parsing.
         for line in [
             "            if_not_exists: value.if_not_exists.unwrap_or_default(),\n",
+            "            replace_metadata: value.replace_metadata.unwrap_or_default(),\n",
             concat!(
                 "            source_content_length_hint: value\n",
                 "                .source_content_length_hint\n",
@@ -2271,9 +2276,9 @@ mod tests {
     #[test]
     fn test_read_options_conversion() {
         let rendered = render(core_options("ReadOptions"), &READ_OPTIONS).unwrap();
-        // The conversion on main: `offset` and `size` must fit a `u64`,
-        // `concurrent` must be a count, `chunk` is read as `u32`, `gap` drops
-        // its sign and high bits, and the overrides keep their JS names.
+        // `offset` and `size` must fit a `u64`, `concurrent` must be a count,
+        // `chunk` is read as `u32`, `gap` must fit a `usize`, and the overrides
+        // keep their JS names.
         for line in [
             "            range: super::bytes_range(value.offset, value.size)?,\n",
             "            version: value.version,\n",
@@ -2287,7 +2292,12 @@ mod tests {
                 "                .unwrap_or_default(),\n",
             ),
             "            chunk: value.chunk.map(|v| v as usize),\n",
-            "            gap: value.gap.map(|v| v.get_u64().1 as usize),\n",
+            concat!(
+                "            gap: value\n",
+                "                .gap\n",
+                "                .map(|v| super::bigint_to_usize(&v, \"gap\"))\n",
+                "                .transpose()?,\n",
+            ),
             "            override_content_type: value.content_type,\n",
             "            override_cache_control: value.cache_control,\n",
             "            override_content_disposition: value.content_disposition,\n",
@@ -2313,9 +2323,9 @@ mod tests {
     #[test]
     fn test_reader_options_conversion() {
         let rendered = render(core_options("ReaderOptions"), &READER_OPTIONS).unwrap();
-        // The conversion on main: the timestamps must parse, `concurrent`
+        // The timestamps must parse, `concurrent`
         // must be a count, `chunk` and `prefetch` are read as `u32`, an
-        // omitted `prefetch` is `0`, and `gap` drops its sign and high bits.
+        // omitted `prefetch` is `0`, and `gap` must fit a `usize`.
         for line in [
             "            version: value.version,\n",
             "            if_match: value.if_match,\n",
@@ -2340,7 +2350,12 @@ mod tests {
                 "                .unwrap_or_default(),\n",
             ),
             "            chunk: value.chunk.map(|v| v as usize),\n",
-            "            gap: value.gap.map(|v| v.get_u64().1 as usize),\n",
+            concat!(
+                "            gap: value\n",
+                "                .gap\n",
+                "                .map(|v| super::bigint_to_usize(&v, \"gap\"))\n",
+                "                .transpose()?,\n",
+            ),
             "            prefetch: value.prefetch.unwrap_or_default() as usize,\n",
             "            if_version_match: value.if_version_match,\n",
             "            if_version_not_match: value.if_version_not_match,\n",
@@ -2358,7 +2373,7 @@ mod tests {
     #[test]
     fn test_write_options_conversion() {
         let rendered = render(core_options("WriteOptions"), &WRITE_OPTIONS).unwrap();
-        // `concurrent` must be a count, `chunk` drops its sign and high bits,
+        // `concurrent` must be a count, `chunk` must fit a `usize`,
         // `expires` is checked as presign checks it, and `checksum` converts
         // its JS forms.
         for line in [
@@ -2379,7 +2394,12 @@ mod tests {
                 "                .transpose()?\n",
                 "                .unwrap_or_default(),\n",
             ),
-            "            chunk: value.chunk.map(|v| v.get_u64().1 as usize),\n",
+            concat!(
+                "            chunk: value\n",
+                "                .chunk\n",
+                "                .map(|v| super::bigint_to_usize(&v, \"chunk\"))\n",
+                "                .transpose()?,\n",
+            ),
             "            if_version_match: value.if_version_match,\n",
             "            if_version_not_match: value.if_version_not_match,\n",
             "            if_not_changed: value.if_not_changed.map(super::MetadataArg::into_inner),\n",
@@ -3013,6 +3033,7 @@ mod tests {
                 &[
                     "Each call to `read()` or `readSync()` reads a single byte range, so `gap` \
                    has no effect.",
+                    bigint_note,
                 ],
             ),
             (
@@ -3021,6 +3042,7 @@ mod tests {
                 &[
                     "Readers returned by `reader()` and `readerSync()` read the whole file as one \
                      range, so `gap`, which merges nearby ranges, has no effect.",
+                    bigint_note,
                 ],
             ),
             (

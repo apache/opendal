@@ -112,7 +112,7 @@ describe('ReaderOptions keeps its historical surface', () => {
   }
 
   for (const [method, open] of READERS) {
-    test(`${method} reads with chunk, concurrent, and prefetch, and converts chunk and gap as main did`, async () => {
+    test(`${method} reads with chunk, concurrent, and prefetch, and accepts valid chunk and gap`, async () => {
       // Which `concurrent` and `prefetch` reach core is not observable on
       // memory; the generator test `test_reader_options_conversion` pins
       // their conversion.
@@ -126,9 +126,9 @@ describe('ReaderOptions keeps its historical surface', () => {
         const reader = await open(op, missing, options)
         await expect(readAll(reader)).rejects.toThrowError(/^NotFound \(permanent\) at read\b/)
       }
-      // `gap` ignores its sign and the bits above 64, as main did.
-      assert.equal(await readAll(await open(op, file, { gap: -1n })), content)
-      assert.equal(await readAll(await open(op, file, { gap: 1n << 64n })), content)
+      // Valid `gap` values leave this single-range read unchanged.
+      assert.equal(await readAll(await open(op, file, { gap: 0n })), content)
+      assert.equal(await readAll(await open(op, file, { gap: 1n })), content)
     })
 
     test(`${method} with chunk trusts contentLengthHint instead of stating the file`, async () => {

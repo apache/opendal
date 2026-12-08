@@ -92,6 +92,8 @@ pub struct WriteOptions {
     /// - Improve overall throughput
     /// - Lower operation costs
     /// - Better utilize network bandwidth
+    ///
+    /// A negative value, or one above `2^64 - 1`, fails the operation.
     pub chunk: Option<napi::bindgen_prelude::BigInt>,
 
     /// Sets `Content-Type` header for this write operation.
@@ -263,8 +265,12 @@ pub struct WriteOptions {
     /// durations up to their supported precision.
     ///
     /// Returns an error whose message includes `Unsupported` when the service does not
-    /// advertise `Capability.writeWithExpires`. A duration that
-    /// the service cannot represent produces an error whose message includes `ConfigInvalid`.
+    /// advertise `Capability.writeWithExpires`.
+    /// A duration that the service cannot represent produces an error whose message
+    /// includes `ConfigInvalid` during the write or when closing a writer.
+    ///
+    /// Invalid values such as `0` fail with `InvalidArg` during argument validation,
+    /// before OpenDAL checks service capabilities.
     ///
     /// The unit is seconds. The value must be an integer between 1 and 4294967295.
     pub expires: Option<f64>,
@@ -370,7 +376,10 @@ impl TryFrom<WriteOptions> for opendal::options::WriteOptions {
                 .map(|v| crate::validate::parse_count(v, "concurrent", 0))
                 .transpose()?
                 .unwrap_or_default(),
-            chunk: value.chunk.map(|v| v.get_u64().1 as usize),
+            chunk: value
+                .chunk
+                .map(|v| super::bigint_to_usize(&v, "chunk"))
+                .transpose()?,
             checksum: value
                 .checksum
                 .map(crate::checksum::write_checksum)

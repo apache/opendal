@@ -106,4 +106,4 @@ resume the same copy.
 
 ## Historical decisions
 
-- [RFC 9166: Checksum Intent and Layer](https://github.com/apache/opendal/blob/main/core/core/src/docs/rfcs/9166_checksum_intent_and_layer.md)
+- [RFC 9166: Checksum Intent and Layer](https://github.com/apache/opendal/pull/9166)

@@ -460,7 +460,7 @@ async fn deleter_cancel_mid_flight_preserves_queued_paths_and_releases_budget() 
         VecDeque::from([Action::Pending, Action::TemporaryErr, Action::Ok]);
     let budget = TrackingBudget::new(1);
 
-    let op = Operator::new(CancelBuilder {
+    let op = test_operator(CancelBuilder {
         state: state.clone(),
     })?
     .layer(
@@ -507,7 +507,7 @@ async fn copier_abort_cancel_mid_flight_remains_abortable() -> Result<()> {
     let state = CancelState::default();
     *state.copy_abort_actions.lock().unwrap() = VecDeque::from([Action::Pending, Action::Ok]);
 
-    let op = Operator::new(CancelBuilder {
+    let op = test_operator(CancelBuilder {
         state: state.clone(),
     })?
     .layer(RetryLayer::new().with_min_delay(Duration::ZERO));
@@ -534,7 +534,7 @@ async fn writer_close_timeout_outside_retry_allows_abort() -> Result<()> {
     *state.write_close_actions.lock().unwrap() = VecDeque::from([Action::TemporaryErr]);
     let budget = TrackingBudget::new(1);
 
-    let op = Operator::new(CancelBuilder {
+    let op = test_operator(CancelBuilder {
         state: state.clone(),
     })?
     .layer(
@@ -693,6 +693,7 @@ async fn read_stream_cancel_mid_flight_preserves_reopen_guard_with_budget() -> R
             .with_min_delay(Duration::ZERO)
             .with_budget(budget.clone())
             .policy,
+        test_executor(),
     );
 
     let (_, mut stream) = reader.open(BytesRange::from(0..13)).await?;
@@ -728,6 +729,7 @@ async fn read_stream_cancel_mid_flight_preserves_reopen_guard_with_budget() -> R
             content_length: 13,
         },
         RetryLayer::new().with_min_delay(Duration::ZERO).policy,
+        test_executor(),
     );
 
     let (_, mut stream) = reader.open(BytesRange::from(0..13)).await?;

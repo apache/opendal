@@ -558,8 +558,11 @@ class WriteKwargs(TypedDict, total=False):
     durations up to their supported precision.
 
     Raises `opendal.exceptions.Unsupported` when the service does not
-    advertise `op.capability().write_with_expires`. A zero or
-    unrepresentable duration raises `opendal.exceptions.ConfigInvalid`.
+    advertise `op.capability().write_with_expires`. With that capability,
+    `write()` and `open()` raise `opendal.exceptions.ConfigInvalid` for a
+    zero duration before accessing storage. A duration that the service cannot
+    represent raises the same exception during `write()` or when closing a file
+    returned by `open()`.
     """
     checksum: WriteChecksum | None
     """Request checksum verification for this write. See `WriteChecksum` for
@@ -852,48 +855,38 @@ class CopyKwargs(TypedDict, total=False):
     Check `op.capability().copy_with_source_version` before using
     this option.
     """
+    replace_metadata: bool | None
+    """Replace the destination's metadata set. Defaults to `false`.
+
+    When enabled, the copy uses the supplied metadata and resets omitted
+    fields to service defaults or leaves them unset. Leave all metadata
+    options unset to clear the copied metadata. Same-path copy is allowed
+    and keeps the copied version's content.
+
+    The operation raises `opendal.exceptions.Unsupported` when enabled
+    without `op.capability().copy_with_replace_metadata`. It raises
+    `opendal.exceptions.ConfigInvalid` if any metadata option is supplied
+    while this flag is `false`.
+    """
     user_metadata: dict[str, str] | None
-    """Replaces the destination's whole metadata set and stores exactly these
-    user metadata entries; every field left unset takes the service default.
+    """Store these entries as the destination's complete user metadata.
 
-    Setting this option, `content_type` or `content_language`
-    replaces the destination's whole metadata set. The destination gets exactly the values given here
-    and inherits nothing from the source: every field left unset, including
-    user metadata, Content-Type, Content-Language and other system metadata
-    such as Cache-Control, takes the service default. To change one field
-    and keep the others, pass the complete target set. Only these three
-    fields can be passed back; other source headers such as Cache-Control,
-    Content-Disposition and Content-Encoding reset. Setting any of them also
-    allows `source` and `target` to be the same path, which updates metadata
-    without rewriting the content. On S3 this is `CopyObject` with
-    `x-amz-metadata-directive: REPLACE`.
-
-    The operation raises `opendal.exceptions.Unsupported` when the
-    service does not advertise
-    `op.capability().copy_with_user_metadata`.
+    Requires `replace_metadata`. The operation raises
+    `opendal.exceptions.Unsupported` without
+    `op.capability().copy_with_user_metadata`, even for an empty map.
     """
     content_type: str | None
-    """Replaces the destination's whole metadata set and stores this
-    Content-Type; omitted user metadata and other fields take the service
-    default.
+    """Request the destination's Content-Type when replacing metadata.
 
-    Follows the same replacement rules as `user_metadata`.
-
-    The operation raises `opendal.exceptions.Unsupported` when the
-    service does not advertise
-    `op.capability().copy_with_content_type`.
+    Requires `replace_metadata`. The service applies this field on
+    a best-effort basis. Stat the destination to verify the stored value.
     """
     content_language: str | None
-    """Replaces the destination's whole metadata set and stores this
-    Content-Language; omitted user metadata and other fields take the
-    service default.
+    """Request the destination's Content-Language when replacing metadata.
 
     Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
-    Follows the same replacement rules as `user_metadata`.
-
-    The operation raises `opendal.exceptions.Unsupported` when the
-    service does not advertise
-    `op.capability().copy_with_content_language`.
+    Requires `replace_metadata`. The service applies this field on
+    a best-effort basis. Stat the destination to verify the stored value.
     """
     source_content_length_hint: int | None
     """Asserted complete content length of the source object.

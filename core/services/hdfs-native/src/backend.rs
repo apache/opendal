@@ -360,13 +360,9 @@ impl Service for HdfsNativeBackend {
     }
 
     fn delete(&self, _ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::OneShotDeleter<HdfsNativeDeleter> = {
-            Ok(oio::OneShotDeleter::new(HdfsNativeDeleter::new(
-                Arc::clone(&self.core),
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::OneShotDeleter::new(HdfsNativeDeleter::new(
+            Arc::clone(&self.core),
+        )))
     }
 
     fn list(&self, _ctx: &OperationContext, path: &str, _args: OpList) -> Result<Self::Lister> {

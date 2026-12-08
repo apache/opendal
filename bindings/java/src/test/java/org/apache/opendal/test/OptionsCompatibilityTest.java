@@ -37,17 +37,17 @@ import org.junit.jupiter.params.provider.ValueSource;
 class OptionsCompatibilityTest {
     @ParameterizedTest
     @ValueSource(ints = {0, -2})
-    void listAndWriteKeepUnexpectedForInvalidSizes(int invalid) {
+    void listAndWriteReportConfigInvalidForInvalidSizes(int invalid) {
         try (Operator op = Operator.of(ServiceConfig.Memory.builder().build())) {
             ListOptions list = ListOptions.builder().limit(invalid).build();
             WriteOptions chunk = WriteOptions.builder().chunk(invalid).build();
             WriteOptions concurrent = WriteOptions.builder().concurrent(invalid).build();
             assertThatThrownBy(() -> op.list("", list))
-                    .is(OpenDALExceptionCondition.ofSync(OpenDALException.Code.Unexpected));
+                    .is(OpenDALExceptionCondition.ofSync(OpenDALException.Code.ConfigInvalid));
             assertThatThrownBy(() -> op.write("file", "data", chunk))
-                    .is(OpenDALExceptionCondition.ofSync(OpenDALException.Code.Unexpected));
+                    .is(OpenDALExceptionCondition.ofSync(OpenDALException.Code.ConfigInvalid));
             assertThatThrownBy(() -> op.write("file", "data", concurrent))
-                    .is(OpenDALExceptionCondition.ofSync(OpenDALException.Code.Unexpected));
+                    .is(OpenDALExceptionCondition.ofSync(OpenDALException.Code.ConfigInvalid));
         }
     }
 

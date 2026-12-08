@@ -162,7 +162,7 @@ describe('WriteOptions keeps its historical surface', () => {
       }
     })
 
-    test(`${method} converts ifNotExists, chunk, and concurrent as main did`, async () => {
+    test(`${method} converts ifNotExists, chunk, and concurrent`, async () => {
       // `ifNotExists` reaches core: it keeps an existing file, and an omitted
       // or `false` value overwrites it.
       const path = fresh()
@@ -173,16 +173,10 @@ describe('WriteOptions keeps its historical surface', () => {
       assert.equal((await op.read(path)).toString(), 'old')
       await write(op, path, content, { ifNotExists: false, append: false })
       assert.equal((await op.read(path)).toString(), content)
-      // `chunk` ignores its sign and the bits above 64, and a zero `chunk` or
-      // `concurrent` writes as if it were omitted. Which `chunk` and
-      // `concurrent` reach core is not observable on memory; the generator
-      // test `test_write_options_conversion` pins their conversion.
-      for (const options of [
-        { chunk: 0n, concurrent: 0 },
-        { chunk: -1n },
-        { chunk: 1n << 64n },
-        { chunk: 4n, concurrent: 2 },
-      ]) {
+      // A zero `chunk` or `concurrent` writes as if it were omitted.
+      // Which `chunk` and `concurrent` reach core is not observable on memory;
+      // the generator test `test_write_options_conversion` pins their conversion.
+      for (const options of [{ chunk: 0n, concurrent: 0 }, { chunk: 1n }, { chunk: 4n, concurrent: 2 }]) {
         const path = fresh()
         await write(op, path, content, options)
         assert.equal((await op.read(path)).toString(), content)

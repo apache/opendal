@@ -15,6 +15,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::error::Error as _;
 use std::panic::UnwindSafe;
 
 use futures::FutureExt as _;
@@ -24,7 +25,6 @@ use oio::List as _;
 use oio::Read as _;
 use oio::ReadStream as _;
 use oio::Write as _;
-use opendal_executor_tokio::TokioExecutor;
 
 use super::*;
 
@@ -116,13 +116,20 @@ async fn retry_limits_for_stat_and_reader_construction() -> Result<()> {
         for operation in [RetryOperation::Stat, RetryOperation::Read] {
             let budget = TestBudget::new(tokens);
             let service = MockBuilder::with_operation_failures(2);
-            let op = Operator::new(service.clone())?.layer(
-                RetryLayer::new()
-                    .with_max_times(max_times)
-                    .with_min_delay(Duration::ZERO)
-                    .with_budget(budget.clone())
-                    .with_notify(budget.clone()),
-            );
+            let executor = if operation == RetryOperation::Stat && expected_attempts > 1 {
+                test_executor()
+            } else {
+                Executor::with(())
+            };
+            let op = Operator::new(service.clone())?
+                .with_context(OperationContext::new().with_executor(executor))
+                .layer(
+                    RetryLayer::new()
+                        .with_max_times(max_times)
+                        .with_min_delay(Duration::ZERO)
+                        .with_budget(budget.clone())
+                        .with_notify(budget.clone()),
+                );
             let err = match operation {
                 RetryOperation::Stat if expected_attempts == 1 => op
                     .stat("file")
@@ -152,6 +159,91 @@ async fn retry_limits_for_stat_and_reader_construction() -> Result<()> {
 }
 
 #[tokio::test]
+async fn non_temporary_errors_keep_their_status() -> Result<()> {
+    let permanent = || Error::new(ErrorKind::PermissionDenied, "access denied");
+    let persistent =
+        || Error::new(ErrorKind::RateLimited, "inner retries exhausted").set_persistent();
+
+    for (temporary_failures, terminal_error) in [
+        (0, permanent as fn() -> Error),
+        (0, persistent),
+        (1, permanent),
+    ] {
+        let expected = terminal_error();
+        for operation in [RetryOperation::Stat, RetryOperation::Read] {
+            let service = MockBuilder {
+                terminal_error: Some(terminal_error),
+                ..MockBuilder::with_operation_failures(temporary_failures)
+            };
+            let budget = TestBudget::new(2);
+            let op = test_operator(service.clone())?.layer(
+                RetryLayer::new()
+                    .with_max_times(2)
+                    .with_min_delay(Duration::ZERO)
+                    .with_budget(budget.clone())
+                    .with_notify(budget.clone()),
+            );
+            let err = match operation {
+                RetryOperation::Stat => op.stat("file").await.expect_err("stat must fail"),
+                RetryOperation::Read => op
+                    .reader("file")
+                    .await
+                    .expect_err("reader creation must fail"),
+                _ => unreachable!(),
+            };
+            assert_eq!(err.kind(), expected.kind());
+            assert_eq!(*service.attempt.lock().unwrap(), 1 + temporary_failures);
+            let expected_events = if temporary_failures == 0 {
+                vec![]
+            } else {
+                vec![
+                    BudgetEvent::Reserve(operation),
+                    BudgetEvent::Retry(operation, 1, Duration::ZERO),
+                ]
+            };
+            assert_eq!(budget.take_events(), expected_events);
+            assert_eq!(
+                (err.is_permanent(), err.is_persistent()),
+                (expected.is_permanent(), expected.is_persistent()),
+                "{operation:?} after {temporary_failures} temporary failures: {err}",
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn missing_timer_refunds_reservation_without_retrying() -> Result<()> {
+    use BudgetEvent::*;
+
+    let budget = TestBudget::new(1);
+    let service = MockBuilder::with_operation_failures(1);
+    let op = Operator::new(service.clone())?
+        .with_context(OperationContext::new().with_executor(Executor::with(())))
+        .layer(
+            RetryLayer::new()
+                .with_min_delay(Duration::ZERO)
+                .with_budget(budget.clone())
+                .with_notify(budget.clone()),
+        );
+    let err = op
+        .stat("file")
+        .await
+        .expect_err("the executor has no timer");
+    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    assert!(!err.is_temporary());
+    let source = err.source().and_then(|err| err.downcast_ref::<Error>());
+    assert_eq!(source.map(Error::kind), Some(ErrorKind::RateLimited));
+    assert_eq!(*service.attempt.lock().unwrap(), 1);
+    assert_eq!(budget.available(), 1);
+    assert_eq!(
+        budget.take_events(),
+        [Reserve(RetryOperation::Stat), Release(RetryOperation::Stat)]
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn retry_reservation_is_shared_and_refunded_when_sleep_is_cancelled() -> Result<()> {
     use BudgetEvent::*;
 
@@ -168,8 +260,8 @@ async fn retry_reservation_is_shared_and_refunded_when_sleep_is_cancelled() -> R
     assert_eq!(budget.take_events(), [Deposit(RetryOperation::Stat)]);
 
     let service = MockBuilder::with_operation_failures(1);
-    let first = Operator::new(service.clone())?.layer(layer.clone().with_notify(budget.clone()));
-    let second = Operator::new(MockBuilder::with_operation_failures(1))?.layer(
+    let first = test_operator(service.clone())?.layer(layer.clone().with_notify(budget.clone()));
+    let second = test_operator(MockBuilder::with_operation_failures(1))?.layer(
         layer
             .with_min_delay(Duration::ZERO)
             .with_notify(budget.clone()),
@@ -198,7 +290,7 @@ async fn retry_reservation_is_shared_and_refunded_when_sleep_is_cancelled() -> R
     assert_eq!(budget.available(), 1);
     assert_eq!(budget.take_events(), [Release(RetryOperation::Stat)]);
 
-    let retrying = Operator::new(MockBuilder::with_operation_failures(1))?.layer(
+    let retrying = test_operator(MockBuilder::with_operation_failures(1))?.layer(
         RetryLayer::new()
             .with_min_delay(Duration::ZERO)
             .with_budget(budget.clone())
@@ -223,7 +315,7 @@ async fn stream_recovery_reserves_only_for_reopens() -> Result<()> {
 
     let budget = TestBudget::new(2);
     let builder = MockBuilder::default();
-    let op = Operator::new(builder.clone())?.layer(
+    let op = test_operator(builder.clone())?.layer(
         RetryLayer::new()
             .with_max_times(2)
             .with_min_delay(Duration::ZERO)
@@ -291,11 +383,7 @@ async fn exhausted_stream_cannot_reopen_without_a_reservation() -> Result<()> {
 #[tokio::test]
 async fn reader_deposit_is_independent_of_chunk_size() -> Result<()> {
     let budget = TestBudget::new(0);
-    let op = Operator::new(services::Memory::default())?;
-    let context = op
-        .context()
-        .with_executor(Executor::with(TokioExecutor::default()));
-    let op = op.with_context(context);
+    let op = test_operator(services::Memory::default())?;
     let content = Bytes::from_static(b"0123456789abcdefghijklmnopqrstuvwxyz");
     op.write("file", content.clone()).await?;
     let op = op.layer(RetryLayer::new().with_budget(budget.clone()));
@@ -366,7 +454,7 @@ async fn stateful_handles_deposit_only_once_at_completion() -> Result<()> {
         .with_min_delay(Duration::ZERO)
         .with_budget(budget.clone());
     let service = layer.apply_service(Arc::new(services::Memory::default().build()?));
-    let ctx = OperationContext::default();
+    let ctx = OperationContext::default().with_executor(test_executor());
 
     let mut writer = service.write(&ctx, "file", OpWrite::default())?;
     writer.write(Buffer::from("first")).await?;

@@ -35,8 +35,11 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from release_impact import PLAN_PATH, render_plan
+
 REPO = "apache/opendal"
 ATR = "https://releases.apache.org"
+GITHUB_RELEASE_BODY_LIMIT = 125_000
 RC = re.compile(r"([0-9]+\.[0-9]+\.[0-9]+)-rc\.([1-9][0-9]*)")
 FINAL_WORKFLOWS = (
     "release_rust.yml",
@@ -171,6 +174,10 @@ def ref_sha(kind, name):
     return obj["sha"]
 
 
+class CandidateNotStaged(ValueError):
+    """The Git candidate has neither an ATR release nor a recorded upload."""
+
+
 @dataclasses.dataclass(frozen=True)
 class Candidate:
     rc: str
@@ -206,12 +213,18 @@ class Candidate:
             "target_url": manifest_url(self.version, revision),
         }
 
-    def recorded_revision(self, status):
-        for recorded in pages(f"repos/{REPO}/commits/{self.sha}/statuses?per_page=100"):
+    def _atr_statuses(self):
+        prefix = f"release/atr/{self.version}/"
+        for status in pages(f"repos/{REPO}/commits/{self.sha}/statuses?per_page=100"):
             if (
-                recorded["context"] == status["context"]
-                and recorded["creator"]["login"] == "github-actions[bot]"
+                status["context"].startswith(prefix)
+                and status["creator"]["login"] == "github-actions[bot]"
             ):
+                yield status
+
+    def recorded_revision(self, status):
+        for recorded in self._atr_statuses():
+            if recorded["context"] == status["context"]:
                 return {key: recorded.get(key) for key in status}
         return None
 
@@ -219,7 +232,17 @@ class Candidate:
         release = atr_release(self.version, optional=True)
         if release is None:
             # Before the transition, each RC owned a separate ATR release and vote.
-            return atr_release(self.rc)
+            legacy_release = atr_release(self.rc, optional=True)
+            if legacy_release is not None:
+                return legacy_release
+            # Compose records the accepted revision on the Git candidate commit.
+            if any(
+                status["state"] == "success"
+                and (status.get("description") or "").startswith(f"{self.rc} ")
+                for status in self._atr_statuses()
+            ):
+                raise ValueError("ATR release is missing after staging")
+            raise CandidateNotStaged(f"{self.rc}: waiting for the first ATR upload")
         revision = selected_revision(release)
         status = self.revision_status(revision, atr_manifest(self.version, revision))
         return release if self.recorded_revision(status) == status else None
@@ -326,16 +349,18 @@ The Apache OpenDAL community
 """
 
 
-def version_notes(candidate):
-    from release_impact import PLAN_PATH, render_plan
-
+def release_plan(candidate):
     content = api(
         f"repos/{REPO}/contents/{PLAN_PATH}?ref={candidate.sha}", optional=True
     )
     if content is None:
-        return ""
-    plan = json.loads(base64.b64decode(content["content"]))
-    return render_plan(plan)
+        return None
+    return json.loads(base64.b64decode(content["content"]))
+
+
+def version_notes(candidate):
+    plan = release_plan(candidate)
+    return render_plan(plan) if plan is not None else ""
 
 
 def vote_start_instructions(candidate, atr_version, revision):
@@ -538,6 +563,8 @@ def sync():
                 approved_by_version.setdefault(candidate.version, []).append(rc)
             else:
                 notice(candidate, release)
+        except CandidateNotStaged as pending:
+            print(pending)
         except (RuntimeError, ValueError, OSError, KeyError) as error:
             errors.append(f"{rc}: {error}")
     unresolved = unbound - bound
@@ -916,6 +943,57 @@ def cleanup(candidate):
         )
 
 
+def latest_final_release_tag():
+    releases = pages(f"repos/{REPO}/releases?per_page=100")
+    final = [
+        release
+        for release in releases
+        if not release["draft"]
+        and not release["prerelease"]
+        and re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", release["tag_name"])
+    ]
+    if not final:
+        raise ValueError("no published final GitHub release")
+    return max(final, key=lambda release: release["published_at"])["tag_name"]
+
+
+def publish_github_release(candidate, announcement_body):
+    tag = f"v{candidate.version}"
+    existing = api(f"repos/{REPO}/releases/tags/{tag}", optional=True)
+    if existing:
+        if existing["draft"] or existing["prerelease"]:
+            raise ValueError("existing GitHub Release is still draft or prerelease")
+        return
+
+    plan = release_plan(candidate)
+    baseline = plan["baseline"] if plan is not None else latest_final_release_tag()
+    version_body = "\n" + render_plan(plan) if plan is not None else ""
+    curated_body = announcement_body + version_body
+    notes = api(
+        f"repos/{REPO}/releases/generate-notes",
+        {"tag_name": tag, "previous_tag_name": baseline},
+    )["body"]
+    release_body = f"{curated_body}\n{notes}"
+    if len(release_body) > GITHUB_RELEASE_BODY_LIMIT:
+        changelog = f"\nFull Changelog: https://github.com/{REPO}/compare/{baseline}...{tag}"
+        release_body = curated_body + changelog
+        if len(release_body) > GITHUB_RELEASE_BODY_LIMIT:
+            # Put the link before the cutoff in case the notes end inside a Markdown block.
+            prefix = announcement_body + changelog + "\n"
+            release_body = (prefix + version_body)[: GITHUB_RELEASE_BODY_LIMIT - 1] + "…"
+    api(
+        f"repos/{REPO}/releases",
+        {
+            "tag_name": tag,
+            "name": tag,
+            "body": release_body,
+            "draft": False,
+            "prerelease": False,
+            "generate_release_notes": False,
+        },
+    )
+
+
 def publish(candidate):
     release = candidate.atr()
     if release is None:
@@ -925,21 +1003,7 @@ def publish(candidate):
     revision = selected_revision(release)
     final_refs(candidate)
     body = announcement(candidate, release["version"])
-    existing = api(f"repos/{REPO}/releases/tags/v{candidate.version}", optional=True)
-    if existing and (existing["draft"] or existing["prerelease"]):
-        raise ValueError("existing GitHub Release is still draft or prerelease")
-    if not existing:
-        api(
-            f"repos/{REPO}/releases",
-            {
-                "tag_name": f"v{candidate.version}",
-                "name": f"v{candidate.version}",
-                "body": body + "\n" + version_notes(candidate),
-                "draft": False,
-                "prerelease": False,
-                "generate_release_notes": True,
-            },
-        )
+    publish_github_release(candidate, body)
     if release["phase"] != "release":
         # This is the endpoint used by apache/tooling-actions/release-on-atr.
         # ATR validates publication and download propagation before sending mail.
@@ -1009,17 +1073,7 @@ def main():
     parser.add_argument("--status", help="Publication status for the candidate notice")
     args = parser.parse_args()
     if args.action == "baseline":
-        releases = pages(f"repos/{REPO}/releases?per_page=100")
-        final = [
-            r
-            for r in releases
-            if not r["draft"]
-            and not r["prerelease"]
-            and re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", r["tag_name"])
-        ]
-        if not final:
-            raise ValueError("no published final GitHub release")
-        print(max(final, key=lambda r: r["published_at"])["tag_name"])
+        print(latest_final_release_tag())
     elif args.action == "sync":
         sync()
     else:

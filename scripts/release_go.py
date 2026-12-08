@@ -190,7 +190,7 @@ def freeze(release, proxy, output, previous=()):
             identity["sha256"][asset.name] = file_hash(asset)
     manifest = json.dumps(identity, indent=2, sort_keys=True) + "\n"
     load_identity(manifest, release)
-    (output / IDENTITY).write_text(manifest)
+    (output / IDENTITY).write_text(manifest, encoding="utf-8", newline="\n")
 
 
 def validate_bundle(release, bundle):
@@ -313,7 +313,9 @@ def sign(release, bundle, output):
                 )
                 verify_signature(home, archive, signature, fingerprint)
                 (output / f"{name}.sha256").write_text(
-                    f"{identity['sha256'][name]}  {name}\n"
+                    f"{identity['sha256'][name]}  {name}\n",
+                    encoding="utf-8",
+                    newline="\n",
                 )
         finally:
             subprocess.run(

@@ -14,6 +14,9 @@ let operator = Operator::new(BaiduNetdisk::default()
     .access_token("access-token"))?;
 ```
 
+For URI configuration, use `baidu-netdisk:///apps/MyApp/data` with the
+`access_token` option. A URI with an authority returns `ConfigInvalid`.
+
 The service supports stat, list, ranged reads, create directory, write, copy
 and delete. Baidu requires all block hashes before it opens an upload. Each
 writer accepts one payload of up to 16 MiB, retains it until close or abort,
@@ -33,12 +36,17 @@ checks its file ID against the copy response. Once Baidu acknowledges the copy,
 a retry of this lookup reuses the returned ID.
 Baidu's native move rejects an existing destination, so the service omits rename.
 
-Delete targets the exact file or directory. Ordinary deletion checks a directory
-for children and rejects a non-empty directory. Baidu only provides recursive
-directory deletion, so the emptiness check and deletion are separate requests.
-Callers must serialize writes into the directory and replacements of the target
-when using ordinary deletion. An explicit recursive delete removes the target
-directory and its contents. Similarly named siblings are preserved.
+Delete targets the exact file or directory. Ordinary deletion of a named
+directory checks for children and rejects a non-empty directory. Baidu only
+provides recursive directory deletion, so the emptiness check and deletion are
+separate requests. Callers must serialize writes into the directory and
+replacements of the target when using ordinary deletion. An explicit recursive
+delete of a named directory removes it and its contents. Similarly named
+siblings are preserved.
+
+Ordinary deletion of `/` succeeds as a no-op. Recursive deletion of `/` lists
+all children of the configured root before deleting them and preserves the root
+itself. Keep the directory contents stable while this operation runs.
 
 The caller obtains and renews the access token and builds a new operator when
 the token changes. Baidu returns `PermissionDenied` for an expired token.

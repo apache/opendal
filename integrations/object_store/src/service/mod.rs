@@ -35,17 +35,30 @@ mod reader;
 mod writer;
 
 use deleter::ObjectStoreDeleter;
-use error::parse_error;
+use error::parse_get_error;
 use lister::ObjectStoreLister;
 use reader::ObjectStoreReader;
 use writer::ObjectStoreWriter;
 
-use crate::service::core::format_metadata as parse_metadata;
-use crate::service::core::parse_op_stat;
+use crate::service::core::{format_get_metadata, parse_op_stat};
 
 pub const OBJECT_STORE_SCHEME: &str = "object_store";
+const DELETE_BATCH_SIZE: u64 = 1000;
 
-/// ObjectStore backend builder
+/// Expose an [`ObjectStore`] through an OpenDAL [`Operator`].
+///
+/// The adapter uses the supplied store's multipart API with the writer's
+/// requested concurrency. The default and `0` both upload parts serially.
+/// The adapter passes up to 1,000 paths per delete batch to the store.
+///
+/// For stat and read, `if_match` with `if_unmodified_since` and
+/// `if_none_match` with `if_modified_since` return [`ErrorKind::Unsupported`].
+/// The SDK gives the ETag condition precedence over its paired time condition.
+///
+/// Read and stat expose presentation headers and user metadata from the store's
+/// response within OpenDAL's metadata size limit. Availability depends on the
+/// supplied store. An explicit user metadata option on writes requires a
+/// capability override for a store known to support it.
 #[derive(Default)]
 pub struct ObjectStoreBuilder {
     store: Option<Arc<dyn ObjectStore + 'static>>,
@@ -83,12 +96,20 @@ impl Builder for ObjectStoreBuilder {
             capability: Capability::new()
                 .with_stat(true)
                 .with_stat_with_if_match(true)
+                .with_stat_with_if_none_match(true)
+                .with_stat_with_if_modified_since(true)
                 .with_stat_with_if_unmodified_since(true)
                 .with_read(true)
+                .with_read_with_if_match(true)
+                .with_read_with_if_none_match(true)
+                .with_read_with_if_modified_since(true)
+                .with_read_with_if_unmodified_since(true)
                 .with_read_with_suffix(true)
                 .with_write(true)
+                .with_write_can_multi(true)
                 .with_write_can_empty(true)
                 .with_delete(true)
+                .with_delete_max_size(Some(DELETE_BATCH_SIZE))
                 .with_list(true)
                 .with_list_with_start_after(true)
                 .with_list_with_recursive(true)
@@ -163,27 +184,30 @@ impl Service for ObjectStoreService {
             .store
             .get_opts(&path, opts)
             .await
-            .map_err(parse_error)?;
-        let metadata = parse_metadata(&result.meta);
-        Ok(RpStat::new(metadata))
+            .map_err(|err| parse_get_error(err, args.is_conditional()))?;
+        Ok(RpStat::new(format_get_metadata(&result)))
     }
 
     fn read(&self, _ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        Ok(oio::StreamReader::new(ObjectStoreReader::new(
-            self.store.clone(),
-            path,
-            args,
-        )))
+        let reader = ObjectStoreReader::new(self.store.clone(), path, args)?;
+        Ok(oio::StreamReader::new(reader))
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
+        let concurrent = args.concurrent();
         let writer = ObjectStoreWriter::new(self.store.clone(), path, args);
-        Ok(MultipartWriter::new(ctx.executor().clone(), writer, 10))
+        Ok(MultipartWriter::new(
+            ctx.executor().clone(),
+            writer,
+            concurrent,
+        ))
     }
 
     fn delete(&self, _ctx: &OperationContext) -> Result<Self::Deleter> {
-        let deleter = BatchDeleter::new(ObjectStoreDeleter::new(self.store.clone()), Some(1000));
-        Ok(deleter)
+        Ok(BatchDeleter::new(
+            ObjectStoreDeleter::new(self.store.clone()),
+            Some(DELETE_BATCH_SIZE),
+        ))
     }
 
     fn list(&self, _ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {

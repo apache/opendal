@@ -393,69 +393,53 @@ impl Service for WebhdfsBackend {
         }
     }
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<WebhdfsReader> = {
-            Ok(oio::StreamReader::new(WebhdfsReader::new(
-                self.clone(),
-                ctx.clone(),
-                path,
-                args,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::StreamReader::new(WebhdfsReader::new(
+            self.clone(),
+            ctx.clone(),
+            path,
+            args,
+        )))
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
-        let output: WebhdfsWriters = {
-            let w = WebhdfsWriter::new(
-                self.core.clone(),
-                ctx.clone(),
-                args.clone(),
-                path.to_string(),
-            );
+        let w = WebhdfsWriter::new(
+            self.core.clone(),
+            ctx.clone(),
+            args.clone(),
+            path.to_string(),
+        );
 
-            let w = if args.append() {
-                WebhdfsWriters::Two(oio::AppendWriter::new(w))
-            } else {
-                WebhdfsWriters::One(oio::BlockWriter::new(
-                    ctx.executor().clone(),
-                    w,
-                    args.concurrent(),
-                ))
-            };
+        let w = if args.append() {
+            WebhdfsWriters::Two(oio::AppendWriter::new(w))
+        } else {
+            WebhdfsWriters::One(oio::BlockWriter::new(
+                ctx.executor().clone(),
+                w,
+                args.concurrent(),
+            ))
+        };
 
-            Ok(w)
-        }?;
-
-        Ok(output)
+        Ok(w)
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::OneShotDeleter<WebhdfsDeleter> = {
-            Ok(oio::OneShotDeleter::new(WebhdfsDeleter::new(
-                self.core.clone(),
-                ctx.clone(),
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::OneShotDeleter::new(WebhdfsDeleter::new(
+            self.core.clone(),
+            ctx.clone(),
+        )))
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        let output: oio::PageLister<WebhdfsLister> = {
-            if args.recursive() {
-                return Err(Error::new(
-                    ErrorKind::Unsupported,
-                    "WebHDFS doesn't support list with recursive",
-                ));
-            }
+        if args.recursive() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "WebHDFS doesn't support list with recursive",
+            ));
+        }
 
-            let path = path.trim_end_matches('/');
-            let l = WebhdfsLister::new(self.core.clone(), ctx.clone(), path);
-            Ok(oio::PageLister::new(l))
-        }?;
-
-        Ok(output)
+        let path = path.trim_end_matches('/');
+        let l = WebhdfsLister::new(self.core.clone(), ctx.clone(), path);
+        Ok(oio::PageLister::new(l))
     }
 
     fn copy(

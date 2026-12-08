@@ -96,12 +96,12 @@ mod default_executor_tests {
 /// Register the facade's enabled services and configuration-driven layers in
 /// the global [`OperatorRegistry`].
 ///
-/// This function registers `memory` and the services enabled by `services-*`
-/// features on the current target. The built-in configuration layer names are
-/// `chaos`, `concurrent_limit`, `logging`, `mime_guess`, `retry`, `throttle`,
-/// `timeout`, and `tracing`, each gated by its corresponding `layers-*`
-/// feature. Registration makes these layers available for selection in
-/// `layers` when loading an operator.
+/// This function always registers `memory` and `capability_override`. It also
+/// registers services enabled by `services-*` features on the current target
+/// and the optional configuration layers `aimd`, `chaos`, `checksum`,
+/// `concurrent_limit`, `hedge`, `logging`, `mime_guess`, `retry`,
+/// `sanity_check`, `tail_cut`, `throttle`, `timeout`, and `tracing` when their
+/// corresponding `layers-*` features are enabled.
 ///
 /// The first call replaces earlier registrations for those service and layer
 /// names. Register your own replacements after initialization to keep them
@@ -416,6 +416,8 @@ fn init_default_registry_inner(registry: &OperatorRegistry) {
 
     #[cfg(feature = "layers-aimd")]
     opendal_layer_aimd::register_aimd_layer(registry);
+
+    opendal_core::layers::register_capability_override_layer(registry);
 
     #[cfg(feature = "layers-chaos")]
     opendal_layer_chaos::register_chaos_layer(registry);
@@ -937,7 +939,7 @@ pub mod layers {
     #[cfg(feature = "layers-chaos")]
     pub use opendal_layer_chaos::*;
     #[cfg(feature = "layers-checksum")]
-    pub use opendal_layer_checksum::{ChecksumLayer, WriteChecksumPolicy};
+    pub use opendal_layer_checksum::*;
     #[cfg(feature = "layers-concurrent-limit")]
     pub use opendal_layer_concurrent_limit::*;
     #[cfg(all(target_os = "linux", feature = "layers-dtrace"))]

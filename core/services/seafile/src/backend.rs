@@ -256,47 +256,31 @@ impl Service for SeafileBackend {
         metadata.map(RpStat::new)
     }
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<SeafileReader> = {
-            Ok(oio::StreamReader::new(SeafileReader::new(
-                self.clone(),
-                ctx.clone(),
-                path,
-                args,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::StreamReader::new(SeafileReader::new(
+            self.clone(),
+            ctx.clone(),
+            path,
+            args,
+        )))
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
-        let output: SeafileWriters = {
-            let w = SeafileWriter::new(self.core.clone(), ctx.clone(), args, path.to_string());
-            let w = oio::OneShotWriter::new(w);
+        let w = SeafileWriter::new(self.core.clone(), ctx.clone(), args, path.to_string());
+        let w = oio::OneShotWriter::new(w);
 
-            Ok(w)
-        }?;
-
-        Ok(output)
+        Ok(w)
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::OneShotDeleter<SeafileDeleter> = {
-            Ok(oio::OneShotDeleter::new(SeafileDeleter::new(
-                self.core.clone(),
-                ctx.clone(),
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::OneShotDeleter::new(SeafileDeleter::new(
+            self.core.clone(),
+            ctx.clone(),
+        )))
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, _args: OpList) -> Result<Self::Lister> {
-        let output: oio::PageLister<SeafileLister> = {
-            let l = SeafileLister::new(self.core.clone(), ctx.clone(), path);
-            Ok(oio::PageLister::new(l))
-        }?;
-
-        Ok(output)
+        let l = SeafileLister::new(self.core.clone(), ctx.clone(), path);
+        Ok(oio::PageLister::new(l))
     }
 
     fn copy(

@@ -28,32 +28,32 @@ use object_store::path::Path as ObjectStorePath;
 use opendal::raw::*;
 use opendal::*;
 
-use super::core::format_metadata;
-use super::core::parse_op_read;
-use super::error::parse_error;
+use super::core::{format_get_metadata, format_get_range, parse_op_read};
+use super::error::{parse_error, parse_get_error};
 
 /// ObjectStore reader
 pub struct ObjectStoreReader {
     store: Arc<dyn ObjectStore + 'static>,
-    path: String,
-    args: OpRead,
+    path: ObjectStorePath,
+    options: GetOptions,
+    conditional: bool,
 }
 
 impl ObjectStoreReader {
-    pub(crate) fn new(store: Arc<dyn ObjectStore + 'static>, path: &str, args: OpRead) -> Self {
-        Self {
+    pub(crate) fn new(
+        store: Arc<dyn ObjectStore + 'static>,
+        path: &str,
+        args: OpRead,
+    ) -> Result<Self> {
+        Ok(Self {
             store,
-            path: path.to_string(),
-            args,
-        }
+            path: ObjectStorePath::from(path),
+            options: parse_op_read(&args)?,
+            conditional: args.is_conditional(),
+        })
     }
 
-    async fn parse_open_error(
-        &self,
-        path: &ObjectStorePath,
-        range: Option<&GetRange>,
-        err: object_store::Error,
-    ) -> Error {
+    async fn parse_open_error(&self, range: Option<&GetRange>, err: object_store::Error) -> Error {
         // `object_store::Error` has no dedicated range variant and wraps
         // unsatisfiable range failures in `Error::Generic`.
         if let Some(range) = range
@@ -67,10 +67,10 @@ impl ObjectStoreReader {
 
             let head_opts = GetOptions {
                 head: true,
-                version: self.args.version().map(str::to_string),
+                version: self.options.version.clone(),
                 ..Default::default()
             };
-            if let Ok(head) = self.store.get_opts(path, head_opts).await
+            if let Ok(head) = self.store.get_opts(&self.path, head_opts).await
                 && range.as_range(head.meta.size).is_err()
             {
                 return Error::new(ErrorKind::RangeNotSatisfied, "range is not satisfiable")
@@ -78,24 +78,22 @@ impl ObjectStoreReader {
             }
         }
 
-        parse_error(err)
+        parse_get_error(err, self.conditional)
     }
 }
 
 impl oio::StreamRead for ObjectStoreReader {
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
-        let path = ObjectStorePath::from(self.path.as_str());
-        let opts = parse_op_read(&self.args, range)?;
-        let requested_range = opts.range.clone();
-        let result = match self.store.get_opts(&path, opts).await {
-            Ok(result) => result,
-            Err(err) => {
-                return Err(self
-                    .parse_open_error(&path, requested_range.as_ref(), err)
-                    .await);
-            }
+        let range = format_get_range(range)?;
+        let opts = GetOptions {
+            range: range.clone(),
+            ..self.options.clone()
         };
-        let rp = RpRead::new(format_metadata(&result.meta));
+        let result = match self.store.get_opts(&self.path, opts).await {
+            Ok(result) => result,
+            Err(err) => return Err(self.parse_open_error(range.as_ref(), err).await),
+        };
+        let rp = RpRead::new(format_get_metadata(&result));
         let stream = ObjectStoreReadStream::new(result.into_stream());
 
         Ok((rp, Box::new(stream) as Box<dyn oio::ReadStreamDyn>))

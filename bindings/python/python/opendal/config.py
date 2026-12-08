@@ -80,6 +80,15 @@ class ContextConfig(TypedDict, total=False):
     """Settings for this operator's HTTP transport."""
 
 
+class CapabilityOverrideLayerConfig(TypedDict):
+    """Configuration for the `capability_override` layer."""
+
+    name: Required[Literal["capability_override"]]
+    """The layer name, fixed to ``capability_override``."""
+    overrides: Required[str]
+    """Comma-separated capability and storage hint assignments."""
+
+
 class ConcurrentLimitLayerConfig(TypedDict):
     """Configuration for the `concurrent_limit` layer."""
 
@@ -140,7 +149,8 @@ class TimeoutLayerConfig(TypedDict):
 
 
 LayerConfig = (
-    ConcurrentLimitLayerConfig
+    CapabilityOverrideLayerConfig
+    | ConcurrentLimitLayerConfig
     | LoggingLayerConfig
     | MimeGuessLayerConfig
     | RetryLayerConfig
@@ -571,6 +581,8 @@ class GcsConfig(TypedDict):
     """Skip signature will skip loading credentials and signing requests."""
     token: NotRequired[str]
     """A Google Cloud OAuth2 token.  Takes precedence over `credential` and `credential_path`."""
+    user_project: NotRequired[str]
+    """Project ID or number billed for requests, including Requester Pays access.  Defaults to unset. This project is independent of the credentials and bucket projects. Supplying it can also bill requests to ordinary buckets. Empty or whitespace-only values return `ConfigInvalid` when building."""
 
 
 class GcsGrpcConfig(TypedDict):
@@ -972,8 +984,10 @@ class MinioConfig(TypedDict):
     """Bucket name.  This field is required."""
     disable_config_load: NotRequired[bool]
     """Disable loading credentials from AWS environment variables and shared profile files.  When enabled, signing requires both `access_key_id` and `secret_access_key`."""
+    enable_virtual_host_style: NotRequired[bool]
+    """Use virtual-hosted-style addressing with a DNS endpoint configured in `MINIO_DOMAIN`."""
     endpoint: Required[str]
-    """MinIO endpoint.  This field is required because MinIO deployments do not share a universal endpoint."""
+    """HTTP(S) base URL of the MinIO server.  This field is required because MinIO deployments do not share a universal endpoint."""
     region: NotRequired[str]
     """Signing region.  The default is `auto`. Set this field when the deployment requires a configured region."""
     root: NotRequired[str | os.PathLike[str]]
@@ -1073,6 +1087,8 @@ class ObsConfig(TypedDict):
     """Disable config load so that opendal will not load config from environment.  For examples:  - envs like `HUAWEI_CLOUD_ACCESS_KEY_ID`"""
     enable_versioning: NotRequired[bool]
     """Deprecated: OBS versioning capability is not controlled by service config. [Deprecated since 0.57.0] OBS versioning capability is not controlled by this option and this option is no longer needed."""
+    enable_virtual_host_style: NotRequired[bool]
+    """Enable virtual host style so that OpenDAL addresses the bucket as `{bucket}.{endpoint}` and signs with `/bucket/object` as CanonicalizedResource.  By default, only Huawei public OBS hostnames (`obs.*.myhuaweicloud.com` / `obs.*.huawei.com`) use that mode. Every other endpoint is treated as a bucket-bound custom domain (CNAME), which signs with the endpoint host as the bucket name. Set this to `true` for an ordinary internal or third-party OBS service endpoint where the bucket is configured separately (see #8321).  The endpoint host must resolve in DNS as `{bucket}.{endpoint host}`. Virtual host style therefore cannot address a literal IP endpoint, which Huawei's SDKs keep on path-style addressing, and the endpoint's port and path are not part of the signed host."""
     endpoint: NotRequired[str]
     """Endpoint for obs."""
     root: NotRequired[str | os.PathLike[str]]
@@ -1316,7 +1332,7 @@ class R2Config(TypedDict):
     disable_config_load: NotRequired[bool]
     """Disable loading credentials from AWS environment variables and shared profile files.  Set both `access_key_id` and `secret_access_key` when enabled."""
     endpoint: NotRequired[str]
-    """Explicit R2-compatible endpoint.  Use this field for a proxy, gateway, or test server. Set exactly one of `endpoint` and `account_id`."""
+    """Explicit HTTP(S) base URL for R2.  Use this field for a proxy, gateway, or test server. Set exactly one of `endpoint` and `account_id`."""
     jurisdiction: NotRequired[str]
     """R2 jurisdiction.  Supported values are `eu`, `fedramp`, and `us`. This field requires `account_id` and cannot be used with `endpoint`."""
     root: NotRequired[str | os.PathLike[str]]
@@ -1437,7 +1453,7 @@ class S3Config(TypedDict):
     default_region: NotRequired[str]
     """Fallback signing region when neither `region`, `AWS_REGION`, nor `AWS_DEFAULT_REGION` supplies one."""
     default_storage_class: NotRequired[str]
-    """default storage_class for this backend.  Available values: - `DEEP_ARCHIVE` - `GLACIER` - `GLACIER_IR` - `INTELLIGENT_TIERING` - `ONEZONE_IA` - `EXPRESS_ONEZONE` - `OUTPOSTS` - `REDUCED_REDUNDANCY` - `STANDARD` - `STANDARD_IA`  S3 compatible services don't support all of them"""
+    """Default storage class for objects created by writes and copies.  Available values: - `DEEP_ARCHIVE` - `GLACIER` - `GLACIER_IR` - `INTELLIGENT_TIERING` - `ONEZONE_IA` - `EXPRESS_ONEZONE` - `OUTPOSTS` - `REDUCED_REDUNDANCY` - `STANDARD` - `STANDARD_IA`  S3 compatible services don't support all of them"""
     delete_max_size: NotRequired[int]
     """Deprecated: S3 delete batch capability is enabled by default. [Deprecated since 0.57.0] S3 delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints."""
     disable_config_load: NotRequired[bool]
@@ -2013,6 +2029,7 @@ __all__ = [
     "ContextConfig",
     "HttpContextConfig",
     "LayerConfig",
+    "CapabilityOverrideLayerConfig",
     "ConcurrentLimitLayerConfig",
     "LoggingLayerConfig",
     "MimeGuessLayerConfig",

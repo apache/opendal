@@ -15,9 +15,6 @@
 // specific language governing permissions and limitations
 // under the License.
 
-#[path = "../../../tests/behavior/logging.rs"]
-mod logging;
-
 use std::env;
 
 use aws_config::BehaviorVersion;
@@ -33,7 +30,7 @@ use tokio::io::AsyncReadExt;
 
 fn main() {
     let _ = dotenvy::dotenv();
-    logging::init(logforth::starter_log::stderr());
+    let _ = logforth::starter_log::stderr().try_install();
 
     let endpoint = env::var("OPENDAL_S3_ENDPOINT").unwrap();
     let access_key = env::var("OPENDAL_S3_ACCESS_KEY_ID").unwrap();

@@ -152,6 +152,7 @@ fn retry_reader_with_notify<I: RetryInterceptor>(
             .with_max_delay(Duration::ZERO)
             .with_notify(notify)
             .policy,
+        test_executor(),
     )
 }
 
@@ -240,6 +241,7 @@ async fn unbounded_range_reaches_eof_without_retry() -> Result<()> {
             .with_notify(recorder.clone())
             .with_budget(budget.clone())
             .policy,
+        test_executor(),
     );
 
     let (_, mut stream) = oio::Read::open(&reader, BytesRange::default()).await?;

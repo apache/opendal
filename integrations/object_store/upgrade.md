@@ -7,6 +7,19 @@ update your direct `opendal` dependency to `0.60` so both crates use the same
 `Operator` type. The integration continues to implement the `object_store`
 0.14 API and requires `object_store` 0.14.2 or later in that series.
 
+## Throttled range reads
+
+When the operator uses `ThrottleLayer`, `OpendalStore::get_ranges` acquires
+quota before dispatching each merged range. A merged range larger than
+`burst` fails with an `object_store::Error::Generic` wrapping OpenDAL
+`RateLimited`. Increase `burst` to fit the largest merged span, including
+gaps, or batch ranges so each merged span fits.
+
+For sequential reads, call `ObjectStoreExt::get_range` for each range. That
+path acquires quota as it delivers bytes and can stream ranges larger than
+`burst`.
+See the [core throttle migration](https://github.com/apache/opendal/blob/main/core/core/src/docs/upgrade.md#throttlelayer-read-admission).
+
 ## Crypto provider for request signing
 
 `object_store_opendal` now enables `reqsign-rustcrypto` by default. If you

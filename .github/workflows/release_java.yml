@@ -123,6 +123,11 @@ jobs:
         working-directory: bindings/java
         shell: bash
         run: |
+          if [[ "$RUNNER_OS" == "Windows" && "${MSYS2_ENV_CONV_EXCL:-}" != "*" ]]; then
+            # Keep GNUPGHOME in POSIX form for Git for Windows' GPG.
+            export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}GNUPGHOME="
+          fi
+
           EXTRA_MVN_ARGS=""
           if [[ "${{ matrix.classifier }}" == *"musl" ]]; then
             EXTRA_MVN_ARGS="-Dexec.skip=true"

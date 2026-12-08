@@ -80,10 +80,14 @@ async fn presign(uri: &str, options: &[(&str, &str)]) -> (Url, String) {
     assert_eq!(op.info().scheme(), provider_uri.scheme());
     assert_eq!(op.info().root(), format!("{}/", provider_uri.path()));
 
+    presign_read(&op).await
+}
+
+async fn presign_read(op: &Operator) -> (Url, String) {
     let request = op
         .presign_read("file", Duration::from_secs(60))
         .await
-        .unwrap_or_else(|error| panic!("{uri}: {error}"));
+        .unwrap();
     let url = Url::parse(&request.uri().to_string()).unwrap();
     let credential = url
         .query_pairs()
@@ -93,6 +97,70 @@ async fn presign(uri: &str, options: &[(&str, &str)]) -> (Url, String) {
     assert_eq!(scope[0], "test-access");
     assert_eq!(scope[3], "s3");
     (url, scope[2].to_owned())
+}
+
+#[tokio::test]
+async fn minio_builder_presigns_with_selected_addressing() {
+    for (virtual_host_style, host, path) in [
+        (None, "minio.internal", "/proxy/minio/root/file"),
+        (Some(true), "minio.minio.internal", "/proxy/root/file"),
+        (Some(false), "minio.internal", "/proxy/minio/root/file"),
+    ] {
+        let builder = Minio::default()
+            .bucket("minio")
+            .root("root")
+            .endpoint("http://minio.internal:9000/proxy/")
+            .access_key_id("test-access")
+            .secret_access_key("test-secret")
+            .disable_config_load();
+        let (builder, expected_region) = match virtual_host_style {
+            None => (builder, "auto"),
+            Some(value) => (
+                builder
+                    .enable_virtual_host_style(value)
+                    .region("minio-local"),
+                "minio-local",
+            ),
+        };
+        let (url, region) = presign_read(&Operator::new(builder).unwrap()).await;
+        assert_eq!(url.scheme(), "http", "{virtual_host_style:?}");
+        assert_eq!(url.host_str(), Some(host), "{virtual_host_style:?}");
+        assert_eq!(url.port(), Some(9000), "{virtual_host_style:?}");
+        assert_eq!(url.path(), path, "{virtual_host_style:?}");
+        assert_eq!(region, expected_region, "{virtual_host_style:?}");
+    }
+}
+
+#[tokio::test]
+async fn r2_endpoints_use_path_style_and_sign_in_auto_region() {
+    let cases: &[(Options<'_>, &str)] = &[
+        (
+            &[("account_id", "account")],
+            "https://account.r2.cloudflarestorage.com/account/root/file",
+        ),
+        (
+            &[("account_id", "account"), ("jurisdiction", "eu")],
+            "https://account.eu.r2.cloudflarestorage.com/account/root/file",
+        ),
+        (
+            &[("account_id", "account"), ("jurisdiction", "fedramp")],
+            "https://account.fedramp.r2.cloudflarestorage.com/account/root/file",
+        ),
+        (
+            &[("account_id", "account"), ("jurisdiction", "us")],
+            "https://account.us.r2.cloudflarestorage.com/account/root/file",
+        ),
+        (
+            &[("endpoint", "http://account.example.test:9000/proxy/")],
+            "http://account.example.test:9000/proxy/account/root/file",
+        ),
+    ];
+    for &(options, expected) in cases {
+        let (mut url, region) = presign("r2://account/root", options).await;
+        url.set_query(None);
+        assert_eq!(url.as_str(), expected, "{options:?}");
+        assert_eq!(region, "auto", "{options:?}");
+    }
 }
 
 #[tokio::test]
@@ -361,10 +429,24 @@ async fn explicit_endpoint_addressing_and_signing_options_take_precedence() {
         ],
     )
     .await;
-    assert_eq!(url.host_str(), Some("127.0.0.1"));
-    assert_eq!(url.port(), Some(9000));
-    assert_eq!(url.path(), "/proxy/bucket/root/file");
-    assert_eq!(region, "custom-region");
+    let spaces = Operator::new(
+        Spaces::default()
+            .bucket("bucket")
+            .root("root")
+            .datacenter("nyc3")
+            .endpoint("http://127.0.0.1:9000/proxy/")
+            .region("custom-region")
+            .enable_virtual_host_style(false)
+            .access_key_id("test-access")
+            .secret_access_key("test-secret"),
+    )
+    .unwrap();
+    for (url, region) in [(url, region), presign_read(&spaces).await] {
+        assert_eq!(url.host_str(), Some("127.0.0.1"));
+        assert_eq!(url.port(), Some(9000));
+        assert_eq!(url.path(), "/proxy/bucket/root/file");
+        assert_eq!(region, "custom-region");
+    }
 
     let (url, region) = presign(
         "wasabi://bucket/root",
@@ -708,8 +790,18 @@ fn minio_uri_can_disable_config_loading_in_anonymous_mode() {
 
 #[test]
 fn invalid_provider_connection_options_fail_during_construction() {
-    let cases: [(&str, Options<'_>, &str); 13] = [
+    let cases: &[(&str, Options<'_>, &str)] = &[
         ("akamai", &[], "endpoint must be an HTTP(S) base URL"),
+        (
+            "minio",
+            &[("endpoint", "127.0.0.1:9000")],
+            "endpoint must be an HTTP(S) base URL",
+        ),
+        (
+            "r2",
+            &[("endpoint", "https://example.test?query=1")],
+            "endpoint must be an HTTP(S) base URL",
+        ),
         (
             "garage",
             &[("endpoint", "http://localhost:3900")],
@@ -773,7 +865,7 @@ fn invalid_provider_connection_options_fail_during_construction() {
             "must be provided together",
         ),
     ];
-    for (scheme, options, message) in cases {
+    for &(scheme, options, message) in cases {
         let error = registry()
             .load((format!("{scheme}://bucket/root"), options.iter().copied()))
             .unwrap_err();

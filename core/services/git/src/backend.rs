@@ -255,6 +255,7 @@ fn unsupported(operation: &'static str) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::GlobWalk;
     use bytes::Bytes;
     use futures::TryStreamExt;
     use opendal_core::layers::SimulateLayer;
@@ -933,6 +934,73 @@ mod tests {
                 .filter(|path| path.ends_with(".txt"))
                 .collect::<Vec<_>>()
         );
+    }
+
+    #[tokio::test]
+    async fn listed_metadata_matches_stat_for_non_utf8_names() {
+        let (_temp, dir) = init_repo();
+        std::fs::write(dir.join("small"), b"four").unwrap();
+        std::fs::write(dir.join("large"), b"thirty-one bytes of other data!").unwrap();
+        let small = git(&dir, &["hash-object", "-w", "small"]);
+        let large = git(&dir, &["hash-object", "-w", "large"]);
+        let mut index_info = format!("100644 {small}\t\u{FFFD}\n").into_bytes();
+        index_info.extend_from_slice(format!("100644 {large}\t").as_bytes());
+        index_info.extend_from_slice(b"\xff\n");
+        let mut update_index = Command::new("git")
+            .current_dir(&dir)
+            .args(["update-index", "--index-info"])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(&mut update_index.stdin.take().unwrap(), &index_info).unwrap();
+        assert!(update_index.wait().unwrap().success());
+        git(&dir, &["commit", "-q", "-m", "names"]);
+
+        let (native, _) = glob_operators(&dir, "/", false);
+        let stat = native.stat("\u{FFFD}").await.unwrap();
+        let expected = (stat.content_length(), stat.etag().map(str::to_string));
+        assert_eq!(expected.0, 4);
+        let listed = native.list("/").await.unwrap();
+        let (globbed, error) = glob_list(&native, "/", "*", false).await;
+        assert_eq!(error, None);
+        for (path, size, etag) in listed
+            .iter()
+            .map(|entry| {
+                let meta = entry.metadata();
+                let etag = meta.etag().map(str::to_string);
+                (entry.path().to_string(), meta.content_length(), etag)
+            })
+            .chain(globbed.into_iter().map(|entry| (entry.0, entry.2, entry.3)))
+        {
+            assert_eq!(
+                (path.as_str(), size, etag),
+                ("\u{FFFD}", expected.0, expected.1.clone())
+            );
+        }
+    }
+
+    #[test]
+    fn native_glob_returns_first_match_without_filling_a_batch() {
+        let (_temp, dir) = init_repo();
+        for parent in ["a", "b", "c"] {
+            std::fs::create_dir_all(dir.join(parent)).unwrap();
+            std::fs::write(dir.join(format!("{parent}/f.txt")), b"x").unwrap();
+        }
+        commit_all(&dir, "dirs");
+
+        let core = GitCore::new(
+            file_url(&dir),
+            "HEAD".to_string(),
+            "/".to_string(),
+            None,
+            None,
+            false,
+        );
+        let mut walk = GlobWalk::new("/", GlobPattern::new("*/f.txt").unwrap());
+        let mut entries = Vec::new();
+        core.glob_batch_blocking(&mut walk, &mut entries).unwrap();
+        let paths: Vec<_> = entries.iter().map(|(path, _)| path.as_str()).collect();
+        assert_eq!(paths, ["a/f.txt"]);
     }
 
     #[tokio::test]

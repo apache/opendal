@@ -342,7 +342,10 @@ impl GitCore {
         for entry in tree.iter() {
             let entry = entry
                 .map_err(|_| Error::new(ErrorKind::Unexpected, "failed to read tree entry"))?;
-            let name = entry.filename().to_string();
+            let Ok(name) = std::str::from_utf8(entry.filename()) else {
+                continue;
+            };
+            let name = name.to_string();
 
             if entry.mode().is_tree() {
                 entries.push((name, GitEntry::dir(commit_time)));
@@ -385,7 +388,7 @@ impl GitCore {
 
         // Also bound visited children so sparse matches stream and a dropped lister stops soon.
         let mut visited = 0;
-        while entries.len() < GLOB_BATCH_SIZE && visited < GLOB_BATCH_SIZE {
+        while entries.len() < walk.batch_entries && visited < GLOB_BATCH_SIZE {
             let Some(frame) = walk.frames.last_mut() else {
                 break;
             };
@@ -425,6 +428,7 @@ impl GitCore {
             }
         }
 
+        walk.batch_entries = (walk.batch_entries * 2).min(GLOB_BATCH_SIZE);
         Ok(())
     }
 
@@ -819,6 +823,8 @@ pub(super) struct GlobWalk {
     start: Option<(String, usize)>,
     /// Depth-first stack of visited trees.
     frames: Vec<GlobFrame>,
+    /// Starts at one so the first match returns early, then doubles to amortize task overhead.
+    batch_entries: usize,
 }
 
 impl GlobWalk {
@@ -846,6 +852,7 @@ impl GlobWalk {
             start: can_match.then_some((directory, position)),
             pattern,
             frames: Vec::new(),
+            batch_entries: 1,
         }
     }
 
@@ -874,6 +881,9 @@ impl GlobFrame {
         for entry in tree.iter() {
             let entry = entry
                 .map_err(|_| Error::new(ErrorKind::Unexpected, "failed to read tree entry"))?;
+            let Ok(name) = std::str::from_utf8(entry.filename()) else {
+                continue;
+            };
             if entry.mode().is_commit() {
                 return Err(Error::new(
                     ErrorKind::Unsupported,
@@ -881,7 +891,7 @@ impl GlobFrame {
                 ));
             }
             children.push(TreeChild {
-                name: entry.filename().to_string(),
+                name: name.to_string(),
                 mode: entry.mode(),
                 oid: entry.object_id(),
             });

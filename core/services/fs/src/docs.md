@@ -57,6 +57,29 @@ subdirectories that cannot match. Discovered subdirectories that become
 unreadable or disappear during traversal are skipped, while errors on the
 starting and leading literal directories are returned.
 
+Symbolic links are not traversed during recursive or `glob` directory scans, so
+discovered directory symlinks do not cause duplicate traversal or cycles.
+Symbolic links in the starting path (such as `list_with("alias/")`) or in a
+leading literal `glob` prefix that the service opens directly as the scan root
+(such as `alias/*` or `alias/**/*.jpg`) are followed. Patterns that can match
+the link entry itself (such as `alias/**` or `alias/**/`) start scanning in its
+parent directory, where `alias` is encountered as a discovered symlink rather
+than opened as the scan root.
+
+When `start_after` is unset, discovered symlinks are read without resolving
+their targets during scanning. Streaming directory-only globs (patterns ending
+with `/`, such as `*/` or `**/`) therefore match only real directories and do
+not match or descend into discovered symlinks, while emitted symlink entries
+have their target mode and trailing `/` resolved afterward (links whose target
+lookup returns [`opendal_core::ErrorKind::NotFound`] keep
+[`opendal_core::EntryMode::Unknown`], whereas other target lookup errors such as
+[`opendal_core::ErrorKind::NotADirectory`] are returned). When `start_after` is
+set, the service resolves discovered symlinks before cursor filtering and
+sorting so directory symlinks carry their trailing `/` in lexicographic order;
+a directory-only glob can therefore match a discovered directory symlink entry
+itself when `start_after` is set, while traversal still skips its children in
+both modes.
+
 ## Delete
 
 Recursive deletion targets the named filesystem entry. Deleting `a/`

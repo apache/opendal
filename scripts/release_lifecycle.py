@@ -966,12 +966,9 @@ def publish_github_release(candidate, announcement_body):
         return
 
     plan = release_plan(candidate)
-    curated_body = announcement_body
-    if plan is None:
-        baseline = latest_final_release_tag()
-    else:
-        baseline = plan["baseline"]
-        curated_body += "\n" + render_plan(plan)
+    baseline = plan["baseline"] if plan is not None else latest_final_release_tag()
+    version_body = "\n" + render_plan(plan) if plan is not None else ""
+    curated_body = announcement_body + version_body
     notes = api(
         f"repos/{REPO}/releases/generate-notes",
         {"tag_name": tag, "previous_tag_name": baseline},
@@ -981,8 +978,9 @@ def publish_github_release(candidate, announcement_body):
         changelog = f"\nFull Changelog: https://github.com/{REPO}/compare/{baseline}...{tag}"
         release_body = curated_body + changelog
         if len(release_body) > GITHUB_RELEASE_BODY_LIMIT:
-            # Keep the compare link outside any Markdown block in the version notes.
-            release_body = announcement_body + changelog
+            # Put the link before the cutoff in case the notes end inside a Markdown block.
+            prefix = announcement_body + changelog + "\n"
+            release_body = (prefix + version_body)[: GITHUB_RELEASE_BODY_LIMIT - 1] + "…"
     api(
         f"repos/{REPO}/releases",
         {

@@ -37,16 +37,16 @@ backon = { version = "1.6", default-features = false, features = [
   "std-blocking-sleep",
 ] }
 log = { workspace = true }
-opendal-core = { path = "../../core", version = "0.59.5", default-features = false }
+opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
 
 [dev-dependencies]
 bytes = { workspace = true }
 futures = { workspace = true }
 http = { workspace = true }
 logforth = { workspace = true }
-opendal-core = { path = "../../core", version = "0.59.5" }
-opendal-executor-tokio = { path = "../../executors/tokio", version = "0.59.5" }
-opendal-layer-logging = { path = "../logging", version = "0.59.5" }
-opendal-layer-timeout = { path = "../timeout", version = "0.59.5" }
-opendal-service-http = { path = "../../services/http", version = "0.59.5" }
+opendal-core = { path = "../../core", version = "0.60.0" }
+opendal-executor-tokio = { path = "../../executors/tokio", version = "0.60.0" }
+opendal-layer-logging = { path = "../logging", version = "0.60.0" }
+opendal-layer-timeout = { path = "../timeout", version = "0.60.0" }
+opendal-service-http = { path = "../../services/http", version = "0.60.0" }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

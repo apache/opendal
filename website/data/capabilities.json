@@ -1769,6 +1769,7 @@
       "native": {
         "dir_stat": true,
         "list": true,
+        "list_with_glob": true,
         "read": true,
         "shared": true,
         "stat": true

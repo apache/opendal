@@ -2012,6 +2012,30 @@ impl<F: Future<Output = Result<Metadata>>> FutureCopy<F> {
         self
     }
 
+    /// Request this Content-Disposition when replacing metadata.
+    ///
+    /// Refer to [`options::CopyOptions::content_disposition`] for the full contract.
+    pub fn content_disposition(mut self, v: &str) -> Self {
+        self.args.0.content_disposition = Some(v.to_string());
+        self
+    }
+
+    /// Request this Content-Encoding when replacing metadata.
+    ///
+    /// Refer to [`options::CopyOptions::content_encoding`] for the full contract.
+    pub fn content_encoding(mut self, v: &str) -> Self {
+        self.args.0.content_encoding = Some(v.to_string());
+        self
+    }
+
+    /// Request this Cache-Control when replacing metadata.
+    ///
+    /// Refer to [`options::CopyOptions::cache_control`] for the full contract.
+    pub fn cache_control(mut self, v: &str) -> Self {
+        self.args.0.cache_control = Some(v.to_string());
+        self
+    }
+
     /// Sets concurrent copy operations for this copy.
     ///
     /// Refer to [`options::CopyOptions::concurrent`] for more details.
@@ -2129,6 +2153,30 @@ impl<F: Future<Output = Result<Copier>>> FutureCopier<F> {
     /// Refer to [`options::CopyOptions::content_language`] for the full contract.
     pub fn content_language(mut self, v: &str) -> Self {
         self.args.0.content_language = Some(v.to_string());
+        self
+    }
+
+    /// Request this Content-Disposition when replacing metadata.
+    ///
+    /// Refer to [`options::CopyOptions::content_disposition`] for the full contract.
+    pub fn content_disposition(mut self, v: &str) -> Self {
+        self.args.0.content_disposition = Some(v.to_string());
+        self
+    }
+
+    /// Request this Content-Encoding when replacing metadata.
+    ///
+    /// Refer to [`options::CopyOptions::content_encoding`] for the full contract.
+    pub fn content_encoding(mut self, v: &str) -> Self {
+        self.args.0.content_encoding = Some(v.to_string());
+        self
+    }
+
+    /// Request this Cache-Control when replacing metadata.
+    ///
+    /// Refer to [`options::CopyOptions::cache_control`] for the full contract.
+    pub fn cache_control(mut self, v: &str) -> Self {
+        self.args.0.cache_control = Some(v.to_string());
         self
     }
 

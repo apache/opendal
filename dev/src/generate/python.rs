@@ -1302,6 +1302,24 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
                 "Option<String>",
             ),
             (
+                "content_disposition",
+                "content_disposition",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "content_encoding",
+                "content_encoding",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "cache_control",
+                "cache_control",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
                 "source_content_length_hint",
                 "source_content_length_hint",
                 OptionKind::OptionU64,
@@ -1538,6 +1556,9 @@ const KWARGS_ACCEPT_NONE: &[(&str, &str)] = &[
     ("CopyOptions", "user_metadata"),
     ("CopyOptions", "content_type"),
     ("CopyOptions", "content_language"),
+    ("CopyOptions", "content_disposition"),
+    ("CopyOptions", "content_encoding"),
+    ("CopyOptions", "cache_control"),
     ("CopyOptions", "source_content_length_hint"),
     ("CopyOptions", "concurrent"),
     ("CopyOptions", "chunk"),
@@ -3231,6 +3252,9 @@ print(json.dumps(docs))
                 "user_metadata: Option<std::collections::HashMap<String, String>>",
                 "content_type: Option<String>",
                 "content_language: Option<String>",
+                "content_disposition: Option<String>",
+                "content_encoding: Option<String>",
+                "cache_control: Option<String>",
                 "source_content_length_hint: Option<u64>",
                 "concurrent: Option<usize>",
                 "chunk: Option<usize>",
@@ -3271,6 +3295,9 @@ print(json.dumps(docs))
                 "user_metadata: copy_with_user_metadata / Unsupported".to_string(),
                 "content_type:  / ".to_string(),
                 "content_language:  / ".to_string(),
+                "content_disposition:  / ".to_string(),
+                "content_encoding:  / ".to_string(),
+                "cache_control:  / ".to_string(),
                 "source_content_length_hint:  / ".to_string(),
                 "concurrent:  / ".to_string(),
                 "chunk: copy_can_multi copy_multi_min_size copy_multi_max_size / ".to_string(),
@@ -4039,6 +4066,9 @@ print(json.dumps(docs))
                 "user_metadata: opts.user_metadata",
                 "content_type: opts.content_type",
                 "content_language: opts.content_language",
+                "content_disposition: opts.content_disposition",
+                "content_encoding: opts.content_encoding",
+                "cache_control: opts.cache_control",
                 "source_content_length_hint: opts.source_content_length_hint",
                 "concurrent: opts.concurrent.unwrap_or_default()",
                 "chunk: opts.chunk",
@@ -4423,6 +4453,9 @@ print(json.dumps(docs))
                 "user_metadata: dict[str, str] | None",
                 "content_type: str | None",
                 "content_language: str | None",
+                "content_disposition: str | None",
+                "content_encoding: str | None",
+                "cache_control: str | None",
                 "source_content_length_hint: int | None",
                 "concurrent: int | None",
                 "chunk: int | None",
@@ -4842,7 +4875,8 @@ print(json.dumps(docs))
         let copy = "if_not_exists=None if_match=None if_none_match=None \
                     if_version_match=None if_version_not_match=None if_not_changed=None \
                     source_version=None replace_metadata=None user_metadata=None content_type=None \
-                    content_language=None source_content_length_hint=None concurrent=None \
+                    content_language=None content_disposition=None content_encoding=None \
+                    cache_control=None source_content_length_hint=None concurrent=None \
                     chunk=None";
         for ty in ["Operator", "AsyncOperator"] {
             let key = (ty.to_string(), "copy".to_string());

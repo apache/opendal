@@ -114,6 +114,30 @@ public sealed class CopyOptions : IOptions<OpenDALCopyOptions>
     public string? ContentLanguage { get; init; }
 
     /// <summary>
+    /// Request the destination's Content-Disposition when replacing metadata.
+    /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
+    public string? ContentDisposition { get; init; }
+
+    /// <summary>
+    /// Request the destination's Content-Encoding when replacing metadata.
+    /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
+    public string? ContentEncoding { get; init; }
+
+    /// <summary>
+    /// Request the destination's Cache-Control when replacing metadata.
+    /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
+    public string? CacheControl { get; init; }
+
+    /// <summary>
     /// Asserted complete content length of the source object.
     /// </summary>
     public long? SourceContentLengthHint { get; init; }
@@ -152,6 +176,9 @@ public sealed class CopyOptions : IOptions<OpenDALCopyOptions>
         (native.UserMetadataHasValue, native.UserMetadataKeys, native.UserMetadataValues, native.UserMetadataLen) = writer.Pairs(UserMetadata);
         native.ContentType = writer.String(ContentType);
         native.ContentLanguage = writer.String(ContentLanguage);
+        native.ContentDisposition = writer.String(ContentDisposition);
+        native.ContentEncoding = writer.String(ContentEncoding);
+        native.CacheControl = writer.String(CacheControl);
         if (SourceContentLengthHint is { } sourceContentLengthHint)
         {
             native.SourceContentLengthHintHasValue = 1;
@@ -188,6 +215,9 @@ internal struct OpenDALCopyOptions
     public nuint UserMetadataLen;
     public IntPtr ContentType;
     public IntPtr ContentLanguage;
+    public IntPtr ContentDisposition;
+    public IntPtr ContentEncoding;
+    public IntPtr CacheControl;
     public byte SourceContentLengthHintHasValue;
     public ulong SourceContentLengthHint;
     public nuint Concurrent;

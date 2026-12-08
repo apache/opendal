@@ -40,7 +40,7 @@ pub struct MonoiofsCore {
     pub info: ServiceInfo,
     pub capability: Capability,
 
-    root: PathBuf,
+    pub(crate) root: PathBuf,
     /// sender that sends [`TaskSpawner`] to worker threads
     tx: Sender<TaskSpawner>,
     /// join handles of worker threads

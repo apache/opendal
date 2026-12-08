@@ -35,6 +35,9 @@ impl oio::OneShotDelete for CompfsDeleter {
     async fn delete_once(&self, path: String, _: OpDelete) -> Result<()> {
         let is_dir_path = path.ends_with('/');
         let path = self.core.prepare_path(&path)?;
+        if path == self.core.root {
+            return Ok(());
+        }
 
         #[cfg(windows)]
         let remove_as_dir = is_dir_path;
@@ -203,5 +206,61 @@ mod tests {
                 .kind(),
             std::io::ErrorKind::NotFound
         );
+    }
+
+    #[tokio::test]
+    async fn test_delete_root_nonrecursive_preserves_empty_and_populated_root() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let root = temp_dir.path().join("root");
+        let sibling = temp_dir.path().join("sibling.txt");
+        std::fs::write(&sibling, "keep").unwrap();
+
+        let op = Operator::new(crate::Compfs::default().root(root.to_str().unwrap())).unwrap();
+
+        // Non-recursive delete on an empty root must be a no-op and preserve the root directory.
+        op.delete("/").await.unwrap();
+        assert!(root.is_dir(), "empty root directory must be preserved");
+
+        // Non-recursive delete on a populated root must preserve both root and its contents.
+        op.write("file.txt", "hello").await.unwrap();
+        op.write("nested/child.txt", "world").await.unwrap();
+        op.delete("/").await.unwrap();
+        assert!(root.is_dir(), "populated root directory must be preserved");
+        assert!(op.exists("file.txt").await.unwrap());
+        assert!(op.exists("nested/child.txt").await.unwrap());
+        assert!(sibling.exists());
+    }
+
+    #[tokio::test]
+    async fn test_delete_root_recursive_clears_children_and_preserves_root() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let root = temp_dir.path().join("root");
+        let sibling = temp_dir.path().join("sibling.txt");
+        std::fs::write(&sibling, "keep").unwrap();
+
+        let op = Operator::new(crate::Compfs::default().root(root.to_str().unwrap()))
+            .unwrap()
+            .layer(opendal_core::layers::SimulateLayer::default());
+        op.write("file.txt", "hello").await.unwrap();
+        op.create_dir("empty_dir/").await.unwrap();
+        op.write("nested/dir/deep.txt", "deep").await.unwrap();
+
+        op.delete_with("/").recursive(true).await.unwrap();
+
+        assert!(root.is_dir(), "configured root directory must be preserved");
+        assert_eq!(
+            std::fs::read_dir(&root).unwrap().count(),
+            0,
+            "all children inside root must be removed"
+        );
+        assert!(sibling.exists(), "sibling outside root must be preserved");
+
+        // Recursive delete on an already-empty root must also preserve the root directory.
+        op.delete_with("/").recursive(true).await.unwrap();
+        assert!(root.is_dir());
+
+        // Subsequent operations continue working cleanly.
+        op.write("after.txt", "ok").await.unwrap();
+        assert_eq!(op.read("after.txt").await.unwrap().to_bytes(), "ok");
     }
 }

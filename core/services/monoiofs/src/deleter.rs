@@ -36,6 +36,9 @@ impl oio::OneShotDelete for MonoiofsDeleter {
     async fn delete_once(&self, path: String, _: OpDelete) -> Result<()> {
         let is_dir_path = path.ends_with('/');
         let path = self.core.prepare_path(&path)?;
+        if path == self.core.root {
+            return Ok(());
+        }
 
         self.core
             .dispatch(move || async move {
@@ -185,5 +188,28 @@ mod tests {
                 .kind(),
             std::io::ErrorKind::NotFound
         );
+    }
+
+    #[tokio::test]
+    async fn test_delete_root_preserves_empty_and_populated_root() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let root = temp_dir.path().join("root");
+        let sibling = temp_dir.path().join("sibling.txt");
+        std::fs::write(&sibling, "keep").unwrap();
+
+        let op = Operator::new(crate::Monoiofs::default().root(root.to_str().unwrap())).unwrap();
+
+        // Non-recursive delete on an empty root must be a no-op and preserve the root directory.
+        op.delete("/").await.unwrap();
+        assert!(root.is_dir(), "empty root directory must be preserved");
+
+        // Non-recursive delete on a populated root must preserve both root and its contents.
+        op.write("file.txt", "hello").await.unwrap();
+        op.write("nested/child.txt", "world").await.unwrap();
+        op.delete("/").await.unwrap();
+        assert!(root.is_dir(), "populated root directory must be preserved");
+        assert!(op.exists("file.txt").await.unwrap());
+        assert!(op.exists("nested/child.txt").await.unwrap());
+        assert!(sibling.exists());
     }
 }

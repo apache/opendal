@@ -131,7 +131,8 @@ impl Builder for GitBuilder {
         let capability = Capability::new()
             .with_stat(true)
             .with_read(true)
-            .with_list(true);
+            .with_list(true)
+            .with_list_with_glob(true);
 
         debug!("git backend build finished");
         Ok(GitBackend {
@@ -216,8 +217,8 @@ impl Service for GitBackend {
         Err(unsupported("delete"))
     }
 
-    fn list(&self, _ctx: &OperationContext, path: &str, _args: OpList) -> Result<Self::Lister> {
-        Ok(GitLister::new(self.core.clone(), path.to_string()))
+    fn list(&self, _ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
+        GitLister::new(self.core.clone(), path, args)
     }
 
     fn copy(&self, _ctx: &OperationContext, _from: &str, _to: &str, _args: OpCopy) -> Result<()> {
@@ -254,7 +255,11 @@ fn unsupported(operation: &'static str) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::GLOB_BATCH_SIZE;
+    use crate::core::GlobWalk;
     use bytes::Bytes;
+    use futures::TryStreamExt;
+    use opendal_core::layers::SimulateLayer;
     use opendal_core::raw::oio::List as _;
     use opendal_core::raw::oio::Read as _;
     use std::path::Path;
@@ -265,6 +270,7 @@ mod tests {
         let output = Command::new("git")
             .current_dir(dir)
             .args(args)
+            .stdin(std::process::Stdio::null())
             .output()
             .expect("git must be installed for the git service tests");
         assert!(
@@ -604,5 +610,422 @@ mod tests {
         assert_eq!(op.stat("sub/").await.unwrap().mode(), EntryMode::DIR);
         assert!(op.exists("plain.txt").await.unwrap());
         assert!(op.exists("sub/").await.unwrap());
+    }
+
+    type Listed = (String, EntryMode, u64, Option<String>, Option<Timestamp>);
+
+    /// Return the native operator and an operator whose glob runs in `SimulateLayer`.
+    fn glob_operators(dir: &Path, root: &str, resolve_lfs: bool) -> (Operator, Operator) {
+        let repository = file_url(dir);
+        let native = GitBuilder::default()
+            .repository(&repository)
+            .root(root)
+            .resolve_lfs(resolve_lfs)
+            .build()
+            .unwrap();
+        let capability = native.capability().with_list_with_glob(false);
+        let native = Operator::from_parts(OperationContext::default(), Arc::new(native))
+            .layer(SimulateLayer::default().with_list_glob(false));
+
+        let root = normalize_root(root);
+        let simulated = GitBackend {
+            core: Arc::new(GitCore::new(
+                repository,
+                "HEAD".to_string(),
+                root.clone(),
+                None,
+                None,
+                resolve_lfs,
+            )),
+            info: ServiceInfo::new(GIT_SCHEME, &root, ""),
+            capability,
+        };
+        let simulated = Operator::from_parts(OperationContext::default(), Arc::new(simulated))
+            .layer(SimulateLayer::default());
+        (native, simulated)
+    }
+
+    /// Return the entries listed before the end or the first error, and that error's kind.
+    async fn glob_list(
+        op: &Operator,
+        path: &str,
+        glob: &str,
+        recursive: bool,
+    ) -> (Vec<Listed>, Option<ErrorKind>) {
+        let mut lister = match op.lister_with(path).glob(glob).recursive(recursive).await {
+            Ok(lister) => lister,
+            Err(err) => return (Vec::new(), Some(err.kind())),
+        };
+        let mut listed = Vec::new();
+        loop {
+            match lister.try_next().await {
+                Ok(Some(entry)) => {
+                    let meta = entry.metadata();
+                    listed.push((
+                        entry.path().to_string(),
+                        meta.mode(),
+                        meta.content_length(),
+                        meta.etag().map(str::to_string),
+                        meta.last_modified(),
+                    ));
+                }
+                Ok(None) => return (listed, None),
+                Err(err) => return (listed, Some(err.kind())),
+            }
+        }
+    }
+
+    fn paths(listed: &[Listed]) -> Vec<&str> {
+        listed.iter().map(|entry| entry.0.as_str()).collect()
+    }
+
+    #[tokio::test]
+    async fn native_glob_matches_simulated_glob() {
+        let (_temp, dir) = init_repo();
+        for file in [
+            "a.jpg",
+            "a-1.jpg",
+            "a0.jpg",
+            "b.png",
+            "é.jpg",
+            "猫.jpg",
+            "[b].txt",
+            "a/x.jpg",
+            "a/b/c.jpg",
+            "a/b/b/c.jpg",
+            "a/b/x/c.jpg",
+            "a/x/b/c.jpg",
+            "ab/x.jpg",
+            "a-1/x.jpg",
+            "dir/[b]/file.json",
+            "dir/[b]/sub/deep.json",
+            "dir/c/file.json",
+            "pre/one.txt",
+            "prefix/two.txt",
+            "prefixed.txt",
+            "lfs/raw.bin",
+        ] {
+            let path = dir.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, file.as_bytes()).unwrap();
+        }
+        let lfs_oid = "b".repeat(64);
+        let pointer =
+            format!("version https://git-lfs.github.com/spec/v1\noid sha256:{lfs_oid}\nsize 4\n");
+        std::fs::write(dir.join("lfs/model.bin"), &pointer).unwrap();
+        commit_all(&dir, "initial");
+        let link_target = git(&dir, &["rev-parse", "HEAD:a.jpg"]);
+        let cacheinfo = format!("120000,{link_target},link.jpg");
+        git(&dir, &["update-index", "--add", "--cacheinfo", &cacheinfo]);
+        git(&dir, &["commit", "-q", "-m", "symlink"]);
+        let pointer_oid = git(&dir, &["rev-parse", "HEAD:lfs/model.bin"]);
+
+        let root_cases: &[(&str, &str, bool)] = &[
+            ("/", "*", false),
+            ("/", "*.jpg", false),
+            ("/", "*.jpg", true),
+            ("/", "?.jpg", false),
+            ("/", "[a-b].{jpg,png}", false),
+            ("/", "[!a-z].jpg", false),
+            ("/", "*.{jpg,{png,txt}}", false),
+            ("/", "{,a}.jpg", false),
+            ("/", r"\[b\].txt", false),
+            ("/", r"dir/\[b\]/**/*.json", false),
+            ("/", "**/*.jpg", false),
+            ("/", "**/?.jpg", true),
+            ("/", "a/**/**/b/**/c.jpg", false),
+            ("/", "**/b/**", false),
+            ("/", "a/b/**", false),
+            ("/", "**", false),
+            ("/", "*/", false),
+            ("/", "**/", false),
+            ("/", "a/*/", false),
+            ("/", "a/b/", false),
+            ("/", "a/x.jpg/", false),
+            ("/", "a/b/*.jpg", false),
+            ("/", "{a,b}*/**/*.jpg", false),
+            ("/", "lfs/*", false),
+            ("/", "**/*.bin", false),
+            ("/", "missing/sub/*.jpg", false),
+            ("/", "a.jpg/*.txt", false),
+            ("a/", "?.jpg", true),
+            ("a/", "**/c.jpg", false),
+            ("a/", "b/", false),
+            ("a/b", "b/*.jpg", false),
+            ("a/b", "b/**", false),
+            ("a/b", "b", false),
+            ("a/x", "b/*.jpg", false),
+            ("a", "**/*.jpg", false),
+            ("a", "*.jpg", false),
+            ("pre", "**", false),
+            ("pre", "*/*.txt", false),
+            ("prefix", "*", false),
+            ("a.jpg", "*", false),
+            ("missing/", "*", false),
+            ("a.jpg/", "*", false),
+            ("link.jpg/", "*", false),
+        ];
+        let nested_root_cases: &[(&str, &str, bool)] = &[
+            ("/", "**", false),
+            ("/", "*.jpg", false),
+            ("b/", "*", false),
+            ("b", "**/c.jpg", false),
+        ];
+
+        for resolve_lfs in [true, false] {
+            for (root, cases) in [("/", root_cases), ("/a/", nested_root_cases)] {
+                let (native, simulated) = glob_operators(&dir, root, resolve_lfs);
+                assert!(native.info().capability().list_with_glob());
+                for &(path, glob, recursive) in cases {
+                    let actual = glob_list(&native, path, glob, recursive).await;
+                    let expected = glob_list(&simulated, path, glob, recursive).await;
+                    assert_eq!(
+                        actual, expected,
+                        "root {root:?}, resolve_lfs {resolve_lfs}, list {path:?} glob {glob:?}"
+                    );
+                }
+            }
+
+            let (native, _) = glob_operators(&dir, "/", resolve_lfs);
+            let (listed, error) = glob_list(&native, "/", "**/c.jpg", false).await;
+            assert_eq!(error, None);
+            assert_eq!(
+                paths(&listed),
+                ["a/b/b/c.jpg", "a/b/c.jpg", "a/b/x/c.jpg", "a/x/b/c.jpg"]
+            );
+            let (listed, error) = glob_list(&native, "/", "**/*.bin", false).await;
+            assert_eq!(error, None);
+            let model = listed
+                .iter()
+                .find(|entry| entry.0 == "lfs/model.bin")
+                .unwrap();
+            if resolve_lfs {
+                assert_eq!((model.2, model.3.as_deref()), (4, Some(lfs_oid.as_str())));
+            } else {
+                assert_eq!(
+                    (model.2, model.3.as_deref()),
+                    (pointer.len() as u64, Some(pointer_oid.as_str()))
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn native_glob_reports_missing_reference() {
+        let (_temp, dir) = init_repo();
+        std::fs::write(dir.join("plain.txt"), b"hello").unwrap();
+        commit_all(&dir, "initial");
+        let service = GitBuilder::default()
+            .repository(&file_url(&dir))
+            .reference(&"0".repeat(40))
+            .build()
+            .unwrap();
+        let op = Operator::from_parts(OperationContext::default(), Arc::new(service));
+
+        assert_eq!(op.list("/").await.unwrap_err().kind(), ErrorKind::NotFound);
+        for glob in ["*", "sub/*"] {
+            let (listed, error) = glob_list(&op, "/", glob, false).await;
+            assert_eq!(
+                (listed, error),
+                (vec![], Some(ErrorKind::NotFound)),
+                "{glob:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn native_glob_rejects_invalid_patterns_in_list() {
+        let service = GitBuilder::default()
+            .repository("file:///missing-opendal-git-repository")
+            .build()
+            .unwrap();
+        let ctx = OperationContext::new();
+        for glob in ["", "/", "a**b", "../*.jpg", "[z-a]", "{a,b", "file\\"] {
+            let err = service
+                .list(&ctx, "/", OpList::default().with_glob(glob))
+                .err()
+                .unwrap_or_else(|| panic!("glob {glob:?} must be rejected"));
+            assert_eq!(err.kind(), ErrorKind::ConfigInvalid, "glob {glob:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn native_glob_skips_submodules_in_pruned_trees() {
+        let (_temp, dir) = init_repo();
+        std::fs::create_dir_all(dir.join("x/keep")).unwrap();
+        std::fs::create_dir_all(dir.join("x/mods")).unwrap();
+        std::fs::write(dir.join("x/keep/a.txt"), b"a").unwrap();
+        std::fs::write(dir.join("x/mods/file.txt"), b"m").unwrap();
+        commit_all(&dir, "initial");
+        let head = git(&dir, &["rev-parse", "HEAD"]);
+        for path in ["top", "x/mods/sm"] {
+            let cacheinfo = format!("160000,{head},{path}");
+            git(&dir, &["update-index", "--add", "--cacheinfo", &cacheinfo]);
+        }
+        git(&dir, &["commit", "-q", "-m", "submodules"]);
+
+        let (native, simulated) = glob_operators(&dir, "/", false);
+        for (path, glob, expected_paths, expected_error) in [
+            ("/", "x/k*/*", vec!["x/keep/a.txt"], None),
+            ("/", "x/keep/*", vec!["x/keep/a.txt"], None),
+            ("x/", "k*/*", vec!["x/keep/a.txt"], None),
+            ("/", "x/mods/*.txt", vec![], Some(ErrorKind::Unsupported)),
+            (
+                "/",
+                "x/*/**",
+                vec!["x/keep/", "x/keep/a.txt", "x/mods/"],
+                Some(ErrorKind::Unsupported),
+            ),
+            ("/", "x/**", vec![], Some(ErrorKind::Unsupported)),
+            ("/", "*/k*/*", vec![], Some(ErrorKind::Unsupported)),
+            ("/", "top/*", vec![], Some(ErrorKind::Unsupported)),
+            ("x/mods/sm/", "*", vec![], Some(ErrorKind::Unsupported)),
+        ] {
+            let actual = glob_list(&native, path, glob, false).await;
+            assert_eq!(
+                (paths(&actual.0), actual.1),
+                (expected_paths, expected_error),
+                "list {path:?} glob {glob:?}"
+            );
+            assert_eq!(
+                actual,
+                glob_list(&simulated, path, glob, false).await,
+                "list {path:?} glob {glob:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn native_glob_continues_after_batches_and_cancellation() {
+        const FILES: usize = 2500;
+        let (_temp, dir) = init_repo();
+        std::fs::create_dir_all(dir.join("many/sub")).unwrap();
+        for index in 0..FILES {
+            let parent = if index % 2 == 0 { "many" } else { "many/sub" };
+            std::fs::write(dir.join(format!("{parent}/{index:04}.txt")), b"x").unwrap();
+        }
+        commit_all(&dir, "many");
+
+        let (native, simulated) = glob_operators(&dir, "/", false);
+        let actual = glob_list(&native, "/", "many/**", false).await;
+        assert_eq!((actual.0.len(), actual.1), (FILES + 2, None));
+        assert_eq!(actual, glob_list(&simulated, "/", "many/**", false).await);
+
+        let service = GitBuilder::default()
+            .repository(&file_url(&dir))
+            .resolve_lfs(false)
+            .build()
+            .unwrap();
+        let ctx = OperationContext::new();
+        let mut lister = service
+            .list(&ctx, "/", OpList::default().with_glob("many/**/*.txt"))
+            .unwrap();
+        let mut listed = Vec::new();
+        if let Some(entry) = futures::FutureExt::now_or_never(lister.next()) {
+            listed.extend(entry.unwrap().map(|entry| entry.path().to_string()));
+        }
+        while let Some(entry) = lister.next().await.unwrap() {
+            listed.push(entry.path().to_string());
+        }
+        assert_eq!(listed.len(), FILES);
+        assert_eq!(
+            listed,
+            paths(&actual.0)
+                .into_iter()
+                .filter(|path| path.ends_with(".txt"))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[tokio::test]
+    async fn listed_metadata_matches_stat_for_non_utf8_names() {
+        let (_temp, dir) = init_repo();
+        std::fs::write(dir.join("small"), b"four").unwrap();
+        std::fs::write(dir.join("large"), b"thirty-one bytes of other data!").unwrap();
+        let small = git(&dir, &["hash-object", "-w", "small"]);
+        let large = git(&dir, &["hash-object", "-w", "large"]);
+        let mut index_info = format!("100644 {small}\t\u{FFFD}\n").into_bytes();
+        index_info.extend_from_slice(format!("100644 {large}\t").as_bytes());
+        index_info.extend_from_slice(b"\xff\n");
+        let mut update_index = Command::new("git")
+            .current_dir(&dir)
+            .args(["update-index", "--index-info"])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(&mut update_index.stdin.take().unwrap(), &index_info).unwrap();
+        assert!(update_index.wait().unwrap().success());
+        git(&dir, &["commit", "-q", "-m", "names"]);
+
+        let (native, _) = glob_operators(&dir, "/", false);
+        let stat = native.stat("\u{FFFD}").await.unwrap();
+        let expected = (stat.content_length(), stat.etag().map(str::to_string));
+        assert_eq!(expected.0, 4);
+        let listed = native.list("/").await.unwrap();
+        let (globbed, error) = glob_list(&native, "/", "*", false).await;
+        assert_eq!(error, None);
+        for (path, size, etag) in listed
+            .iter()
+            .map(|entry| {
+                let meta = entry.metadata();
+                let etag = meta.etag().map(str::to_string);
+                (entry.path().to_string(), meta.content_length(), etag)
+            })
+            .chain(globbed.into_iter().map(|entry| (entry.0, entry.2, entry.3)))
+        {
+            assert_eq!(
+                (path.as_str(), size, etag),
+                ("\u{FFFD}", expected.0, expected.1.clone())
+            );
+        }
+    }
+
+    #[test]
+    fn native_glob_returns_first_match_without_filling_a_batch() {
+        let (_temp, dir) = init_repo();
+        for index in 0..GLOB_BATCH_SIZE + 1 {
+            std::fs::write(dir.join(format!("a{index:04}.txt")), b"skip").unwrap();
+        }
+        for index in 0..3 {
+            std::fs::write(dir.join(format!("z{index}.md")), b"match").unwrap();
+        }
+        commit_all(&dir, "files");
+
+        let core = GitCore::new(
+            file_url(&dir),
+            "HEAD".to_string(),
+            "/".to_string(),
+            None,
+            None,
+            false,
+        );
+        let mut walk = GlobWalk::new("/", GlobPattern::new("*.md").unwrap());
+        let mut entries = Vec::new();
+        while entries.is_empty() && !walk.is_done() {
+            core.glob_batch_blocking(&mut walk, &mut entries).unwrap();
+        }
+        let paths: Vec<_> = entries.iter().map(|(path, _)| path.as_str()).collect();
+        assert_eq!(paths, ["z0.md"]);
+    }
+
+    #[tokio::test]
+    async fn native_glob_reads_only_matching_blobs() {
+        let (_temp, dir) = init_repo();
+        std::fs::create_dir_all(dir.join("keep")).unwrap();
+        std::fs::write(dir.join("keep/a.txt"), b"a").unwrap();
+        git(&dir, &["add", "."]);
+        // A blob entry that points to a tree cannot be read as a blob.
+        let unreadable = git(&dir, &["mktree"]);
+        let cacheinfo = format!("100644,{unreadable},keep/skip.bin");
+        git(&dir, &["update-index", "--add", "--cacheinfo", &cacheinfo]);
+        git(&dir, &["commit", "-q", "-m", "initial"]);
+
+        let (native, simulated) = glob_operators(&dir, "/", false);
+        let (listed, error) = glob_list(&native, "/", "keep/*.txt", false).await;
+        assert_eq!((paths(&listed), error), (vec!["keep/a.txt"], None));
+        let (_, error) = glob_list(&native, "/", "keep/*", false).await;
+        assert_eq!(error, Some(ErrorKind::Unsupported));
+        let (_, error) = glob_list(&simulated, "/", "keep/*.txt", false).await;
+        assert_eq!(error, Some(ErrorKind::Unsupported));
     }
 }

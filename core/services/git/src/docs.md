@@ -60,6 +60,13 @@ This service can be used to:
   instead of panicking.
 - `list` returns the immediate children of a directory. Recursive listing is
   not advertised by this service.
+- `list` skips entries whose names are not valid UTF-8, because no OpenDAL
+  path can address them.
+- `list` with `glob` evaluates the pattern while it walks the Git trees. It
+  enters leading literal directories directly, skips subtrees that cannot
+  match, and reads only the blobs of matching files. A visited directory that
+  contains a submodule returns `Unsupported`, as a plain `list` of that
+  directory does.
 
 ## Example
 

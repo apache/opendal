@@ -39,6 +39,7 @@ const LFS_SIZE_PREFIX: &str = "size ";
 const LFS_ACTION_REUSE_CAP: Duration = Duration::from_secs(60);
 const LFS_ACTION_EXPIRY_MARGIN: Duration = Duration::from_secs(5);
 const LFS_BATCH_BODY_LIMIT: usize = 1024 * 1024;
+pub(super) const GLOB_BATCH_SIZE: usize = 1024;
 
 /// Parsed Git LFS pointer.
 #[derive(Debug, Clone)]
@@ -330,38 +331,21 @@ impl GitCore {
     pub(super) fn list_dir_blocking(&self, path: &str) -> Result<Vec<(String, GitEntry)>> {
         let repo = self.get_or_create_repo()?;
         let commit_oid = self.resolve_reference(&repo)?;
-        let (mut tree, commit_time) = self.get_commit_tree(&repo, commit_oid)?;
+        let (tree, commit_time) = self.get_commit_tree(&repo, commit_oid)?;
 
         let rooted_path = build_rooted_absolute_path(&self.root, path);
-        let path = rooted_path.trim_matches('/');
-        if !path.is_empty() {
-            let Some(entry) = tree
-                .lookup_entry_by_path(path)
-                .map_err(|_| Error::new(ErrorKind::Unexpected, "failed to look up git path"))?
-            else {
-                return Ok(Vec::new());
-            };
-            if entry.mode().is_commit() {
-                return Err(Error::new(
-                    ErrorKind::Unsupported,
-                    "submodule entries are not supported",
-                ));
-            }
-            if !entry.mode().is_tree() {
-                return Ok(Vec::new());
-            }
-            tree = entry
-                .object()
-                .map_err(|_| Error::new(ErrorKind::Unexpected, "failed to read git object"))?
-                .try_into_tree()
-                .map_err(|_| Error::new(ErrorKind::Unexpected, "git entry is not a tree"))?;
-        }
+        let Some(tree) = open_dir_tree(tree, rooted_path.trim_matches('/'))? else {
+            return Ok(Vec::new());
+        };
 
         let mut entries = Vec::new();
         for entry in tree.iter() {
             let entry = entry
                 .map_err(|_| Error::new(ErrorKind::Unexpected, "failed to read tree entry"))?;
-            let name = entry.filename().to_string();
+            let Ok(name) = std::str::from_utf8(entry.filename()) else {
+                continue;
+            };
+            let name = name.to_string();
 
             if entry.mode().is_tree() {
                 entries.push((name, GitEntry::dir(commit_time)));
@@ -373,17 +357,95 @@ impl GitCore {
                     "submodule entries are not supported",
                 ));
             }
-
-            let blob_oid = entry.oid().to_string();
-            let blob = entry
-                .object()
-                .map_err(|_| Error::new(ErrorKind::Unexpected, "failed to read git object"))?
-                .try_into_blob()
-                .map_err(|_| Error::new(ErrorKind::Unsupported, "git entry is not a blob"))?;
-            entries.push((name, self.file_entry(&blob.data, blob_oid, commit_time)));
+            entries.push((
+                name,
+                self.blob_entry(&repo, entry.object_id(), commit_time)?,
+            ));
         }
 
         Ok(entries)
+    }
+
+    /// Continue a glob listing for one batch of visited children or until the walk ends.
+    ///
+    /// Entries pushed before an error stay in `entries`.
+    pub(super) fn glob_batch_blocking(
+        &self,
+        walk: &mut GlobWalk,
+        entries: &mut Vec<(String, GitEntry)>,
+    ) -> Result<()> {
+        let repo = self.get_or_create_repo()?;
+        let commit_oid = self.resolve_reference(&repo)?;
+        let (tree, commit_time) = self.get_commit_tree(&repo, commit_oid)?;
+
+        if let Some((directory, position)) = walk.start.take() {
+            let rooted_path = build_rooted_absolute_path(&self.root, &directory);
+            if let Some(tree) = open_dir_tree(tree, rooted_path.trim_matches('/'))? {
+                walk.frames
+                    .push(GlobFrame::new(&tree, directory, vec![position])?);
+            }
+        }
+
+        // Also bound visited children so sparse matches stream and a dropped lister stops soon.
+        let mut visited = 0;
+        while entries.len() < walk.batch_entries && visited < GLOB_BATCH_SIZE {
+            let Some(frame) = walk.frames.last_mut() else {
+                break;
+            };
+            let Some(child) = frame.children.next() else {
+                walk.frames.pop();
+                continue;
+            };
+            visited += 1;
+            let is_dir = child.mode.is_tree();
+            let mut path = format!("{}{}", frame.path, child.name);
+            if is_dir {
+                path.push('/');
+            }
+            if !path.starts_with(&walk.prefix) {
+                continue;
+            }
+            let positions = walk.pattern.advance(&frame.positions, &child.name);
+            if positions.is_empty() {
+                continue;
+            }
+
+            if walk.pattern.accepts(&positions, is_dir) {
+                let entry = if is_dir {
+                    GitEntry::dir(commit_time)
+                } else {
+                    self.blob_entry(&repo, child.oid, commit_time)?
+                };
+                entries.push((path.clone(), entry));
+            }
+            if is_dir && walk.pattern.can_descend(&positions) {
+                let tree = repo
+                    .find_object(child.oid)
+                    .map_err(|_| Error::new(ErrorKind::Unexpected, "failed to read git object"))?
+                    .try_into_tree()
+                    .map_err(|_| Error::new(ErrorKind::Unexpected, "git entry is not a tree"))?;
+                walk.frames.push(GlobFrame::new(&tree, path, positions)?);
+            }
+        }
+
+        if !entries.is_empty() {
+            walk.batch_entries = (walk.batch_entries * 2).min(GLOB_BATCH_SIZE);
+        }
+        Ok(())
+    }
+
+    fn blob_entry(
+        &self,
+        repo: &gix::Repository,
+        oid: gix::hash::ObjectId,
+        last_modified: i64,
+    ) -> Result<GitEntry> {
+        let blob = repo
+            .find_object(oid)
+            .map_err(|_| Error::new(ErrorKind::Unexpected, "failed to read git object"))?
+            .try_into_blob()
+            .map_err(|_| Error::new(ErrorKind::Unsupported, "git entry is not a blob"))?;
+        Ok(self.file_entry(&blob.data, oid.to_string(), last_modified))
     }
 
     pub(super) fn read_blob_blocking(&self, path: &str) -> Result<Bytes> {
@@ -722,6 +784,126 @@ fn compute_reuse_until(
         .map(|duration| duration.saturating_sub(LFS_ACTION_EXPIRY_MARGIN))
         .unwrap_or(LFS_ACTION_REUSE_CAP);
     now + lifetime.min(LFS_ACTION_REUSE_CAP)
+}
+
+/// Resolve a rooted directory path to its tree.
+///
+/// Returns `None` when the path is missing or is not a directory.
+fn open_dir_tree<'repo>(tree: gix::Tree<'repo>, path: &str) -> Result<Option<gix::Tree<'repo>>> {
+    if path.is_empty() {
+        return Ok(Some(tree));
+    }
+    let Some(entry) = tree
+        .lookup_entry_by_path(path)
+        .map_err(|_| Error::new(ErrorKind::Unexpected, "failed to look up git path"))?
+    else {
+        return Ok(None);
+    };
+    if entry.mode().is_commit() {
+        return Err(Error::new(
+            ErrorKind::Unsupported,
+            "submodule entries are not supported",
+        ));
+    }
+    if !entry.mode().is_tree() {
+        return Ok(None);
+    }
+    entry
+        .object()
+        .map_err(|_| Error::new(ErrorKind::Unexpected, "failed to read git object"))?
+        .try_into_tree()
+        .map(Some)
+        .map_err(|_| Error::new(ErrorKind::Unexpected, "git entry is not a tree"))
+}
+
+/// State of a native glob listing between blocking batches.
+pub(super) struct GlobWalk {
+    pattern: GlobPattern,
+    /// Listed entries must start with this prefix.
+    prefix: String,
+    /// The directory to open first, with its pattern position.
+    start: Option<(String, usize)>,
+    /// Depth-first stack of visited trees.
+    frames: Vec<GlobFrame>,
+    /// Starts at one so the first match returns early, then doubles after each batch with a match.
+    batch_entries: usize,
+}
+
+impl GlobWalk {
+    pub(super) fn new(path: &str, pattern: GlobPattern) -> Self {
+        let base = if path.ends_with('/') {
+            path
+        } else {
+            get_parent(path)
+        };
+        let prefix = if path == "/" { "" } else { path };
+        let mut directory = if base == "/" {
+            String::new()
+        } else {
+            base.to_string()
+        };
+        let mut position = 0;
+        for component in pattern.literal_directories() {
+            directory.push_str(component);
+            directory.push('/');
+            position += 1;
+        }
+        let can_match = position == 0 || directory.starts_with(prefix);
+        Self {
+            prefix: prefix.to_string(),
+            start: can_match.then_some((directory, position)),
+            pattern,
+            frames: Vec::new(),
+            batch_entries: 1,
+        }
+    }
+
+    pub(super) fn is_done(&self) -> bool {
+        self.start.is_none() && self.frames.is_empty()
+    }
+}
+
+struct GlobFrame {
+    /// Listed path of the tree: empty for the root, else ends with `/`.
+    path: String,
+    positions: Vec<usize>,
+    children: std::vec::IntoIter<TreeChild>,
+}
+
+struct TreeChild {
+    name: String,
+    mode: gix::objs::tree::EntryMode,
+    oid: gix::hash::ObjectId,
+}
+
+impl GlobFrame {
+    /// Visiting a tree that contains a submodule fails, as a plain `list` of it does.
+    fn new(tree: &gix::Tree<'_>, path: String, positions: Vec<usize>) -> Result<Self> {
+        let mut children = Vec::new();
+        for entry in tree.iter() {
+            let entry = entry
+                .map_err(|_| Error::new(ErrorKind::Unexpected, "failed to read tree entry"))?;
+            let Ok(name) = std::str::from_utf8(entry.filename()) else {
+                continue;
+            };
+            if entry.mode().is_commit() {
+                return Err(Error::new(
+                    ErrorKind::Unsupported,
+                    "submodule entries are not supported",
+                ));
+            }
+            children.push(TreeChild {
+                name: name.to_string(),
+                mode: entry.mode(),
+                oid: entry.object_id(),
+            });
+        }
+        Ok(Self {
+            path,
+            positions,
+            children: children.into_iter(),
+        })
+    }
 }
 
 pub(super) fn join_error(err: tokio::task::JoinError) -> Error {

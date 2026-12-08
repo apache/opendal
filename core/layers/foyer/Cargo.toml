@@ -33,16 +33,16 @@ all-features = true
 
 [dependencies]
 foyer = { version = "0.22.3" }
-opendal-core = { path = "../../core", version = "0.59.5", default-features = false }
+opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
 
 [dev-dependencies]
 futures = { workspace = true }
-opendal-core = { path = "../../core", version = "0.59.5", features = [
+opendal-core = { path = "../../core", version = "0.60.0", features = [
   "services-memory",
 ] }
-opendal-executor-tokio = { path = "../../executors/tokio", version = "0.59.5" }
-opendal-layer-retry = { path = "../retry", version = "0.59.5" }
-opendal-service-fs = { path = "../../services/fs", version = "0.59.5" }
+opendal-executor-tokio = { path = "../../executors/tokio", version = "0.60.0" }
+opendal-layer-retry = { path = "../retry", version = "0.60.0" }
+opendal-service-fs = { path = "../../services/fs", version = "0.60.0" }
 size = "0.6"
 tempfile = "3"
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }

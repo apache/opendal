@@ -1,3 +1,7 @@
+# v0.60.0
+
+- [Release notes](https://github.com/apache/opendal/releases/tag/v0.60.0)
+
 # v0.60.0 (unreleased)
 
 ### Fixed

@@ -17,7 +17,6 @@
 
 """Go companion release fixtures exercise local bytes, Git, and signing."""
 
-import base64
 import hashlib
 import json
 import os
@@ -379,74 +378,7 @@ class GoReleaseTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "module sums differ"):
                     go.verify_public_companions(identity)
 
-    def test_lifecycle_resumes_when_root_proxy_appears_after_tag(self):
-        with (
-            patch.object(go.GoRelease, "at", return_value=self.release),
-            patch.object(
-                lifecycle,
-                "workflow_runs",
-                return_value=[self.run | {"headSha": "b" * 40}],
-            ) as runs,
-            patch.object(go, "release_assets", return_value={}),
-            patch.object(go, "published_identity", return_value={}),
-            patch.object(go, "verify_origin"),
-            patch.object(go, "verify_public_companions"),
-            patch.object(go, "ensure_tag") as tag,
-            patch.object(
-                go,
-                "verify_public_root",
-                side_effect=[
-                    urllib.error.HTTPError("proxy", 404, "not visible", None, None),
-                    None,
-                ],
-            ),
-        ):
-            self.assertFalse(lifecycle.go_release(self.candidate))
-            tag.assert_not_called()
-            runs.return_value = [self.run]
-            with self.assertRaises(urllib.error.HTTPError):
-                lifecycle.go_release(self.candidate)
-            self.assertTrue(lifecycle.go_release(self.candidate))
-            self.assertEqual(
-                [call.args for call in tag.call_args_list],
-                [(self.release,), (self.release,)],
-            )
-
-    def test_legacy_retirement_checks_explicit_disable_drain_and_archival(self):
-        repo = {"archived": True}
-        workflow = {"state": "disabled_manually"}
-        queued = {"total_count": 0}
-        guide = {
-            "content": base64.b64encode(
-                b"Upgrade to bindings/go/v0.2.0 at https://github.com/apache/opendal/tree/main/bindings/go"
-            ).decode()
-        }
-
-        def get(path):
-            if "/runs?" in path:
-                return queued
-            if "/readme" in path:
-                return guide
-            if "/actions/" in path:
-                return workflow
-            self.assertEqual(
-                path, "https://api.github.com/repos/apache/opendal-go-services"
-            )
-            return repo
-
-        with patch.object(lifecycle, "request_json", side_effect=get):
-            go.verify_legacy_retirement()
-            repo["archived"] = False
-            with self.assertRaisesRegex(ValueError, "admin must archive"):
-                go.verify_legacy_retirement()
-            queued["total_count"] = 1
-            with self.assertRaisesRegex(ValueError, "still has queued runs"):
-                go.verify_legacy_retirement()
-            workflow["state"] = "disabled_inactivity"
-            with self.assertRaisesRegex(ValueError, "explicitly disabled"):
-                go.verify_legacy_retirement()
-
-    def test_local_signed_tag_retries_and_rejects_a_conflicting_commit(self):
+    def test_lifecycle_retries_the_signed_tag_until_the_root_proxy_serves_it(self):
         with tempfile.TemporaryDirectory(prefix="od-go-test-", dir="/tmp") as tmp:
             root = Path(tmp)
             repo, remote = root / "repo", root / "remote.git"
@@ -470,13 +402,33 @@ class GoReleaseTests(unittest.TestCase):
                 command(*commit, "candidate source", cwd=repo)
                 sha = command("git", "rev-parse", "HEAD", cwd=repo)
                 release = go.GoRelease(sha, self.release.core, self.release.version)
+                candidate = lifecycle.Candidate(self.candidate.rc, sha)
+                tag_ref = f"refs/tags/{release.module_tag}"
                 secret = identity.gpg(
                     "--armor", "--export-secret-keys", identity.fingerprint
                 ).decode()
                 public = identity.gpg("--armor", "--export", identity.fingerprint)
+                proxy_missing = urllib.error.HTTPError(
+                    go.PUBLIC_PROXY, 404, "not visible", None, None
+                )
                 with (
                     patch.object(go, "read_url", return_value=public),
-                    patch.object(go, "verify_legacy_retirement") as legacy,
+                    patch.object(
+                        lifecycle,
+                        "request_json",
+                        side_effect=AssertionError("unexpected Go release HTTP request"),
+                    ),
+                    patch.object(go.GoRelease, "at", return_value=release) as inventory,
+                    patch.object(
+                        lifecycle, "workflow_runs", return_value=[self.run]
+                    ) as runs,
+                    patch.object(go, "release_assets", return_value={}),
+                    patch.object(go, "published_identity", return_value={}),
+                    patch.object(go, "verify_origin"),
+                    patch.object(go, "verify_public_companions"),
+                    patch.object(
+                        go, "verify_public_root", side_effect=[proxy_missing, None]
+                    ),
                     patch.dict(
                         os.environ,
                         {
@@ -495,26 +447,31 @@ class GoReleaseTests(unittest.TestCase):
                             {p.name for p in signatures.iterdir()},
                             go.signature_files(self.release),
                         )
-                        go.ensure_tag(release)
-                        os.environ.pop("GPG_SECRET_KEY")
-                        go.ensure_tag(release)
-                        legacy.assert_called_once()
+                        self.assertFalse(lifecycle.go_release(candidate))
+                        self.assertEqual(
+                            command("git", "ls-remote", "--refs", "origin", tag_ref), ""
+                        )
+                        runs.return_value = [self.run | {"headSha": sha}]
+                        with self.assertRaises(urllib.error.HTTPError):
+                            lifecycle.go_release(candidate)
                         readback = command(
-                            "git",
-                            "rev-parse",
-                            f"{release.module_tag}^{{commit}}",
-                            cwd=remote,
+                            "git", "rev-parse", f"{tag_ref}^{{commit}}", cwd=remote
                         )
                         self.assertEqual(sha, readback)
+                        command("git", "verify-tag", tag_ref, cwd=remote)
+
+                        os.environ.pop("GPG_SECRET_KEY")
+                        self.assertTrue(lifecycle.go_release(candidate))
+
                         command(*commit, "conflicting candidate", cwd=repo)
+                        other_sha = command("git", "rev-parse", "HEAD", cwd=repo)
+                        inventory.return_value = go.GoRelease(
+                            other_sha, release.core, release.version
+                        )
+                        runs.return_value = [self.run | {"headSha": other_sha}]
+                        other_candidate = lifecycle.Candidate(candidate.rc, other_sha)
                         with self.assertRaisesRegex(ValueError, "different candidate"):
-                            go.ensure_tag(
-                                go.GoRelease(
-                                    command("git", "rev-parse", "HEAD", cwd=repo),
-                                    release.core,
-                                    release.version,
-                                )
-                            )
+                            lifecycle.go_release(other_candidate)
                     finally:
                         os.chdir(previous)
 

@@ -292,12 +292,13 @@ For new `releases/<version>-rc.N` candidates, the hourly workflow calls
    skipping disabled workflows, and promotes the approved Java Nexus staging
    repository. When the voted inventory includes Go, dispatches
    `release_go_publish.yml` after ATR reaches `release`. It publishes one frozen
-   five-target bundle on the final core release. The lifecycle checks the ASF
-   origin and Go checksum database, then signs and pushes the Go module tag for
-   the voted commit and runs a fresh Go consumer from the public proxy. Before
-   `bindings/go/v0.2.0`, the legacy repository admin must disable and drain the
-   polling workflow, update the migration README and archive the repository.
-   The ASF release, announcement and version-sync PR can proceed independently.
+   five-target bundle on the final core release. The lifecycle verifies the ASF
+   origin and checks companion module sums through direct discovery and the
+   public Go proxy with `sum.golang.org` enabled. It pushes a signed Go module
+   tag at the voted commit or verifies an existing tag's target and signature.
+   Once the public proxy serves the root module, the lifecycle checks `LICENSE`
+   and `NOTICE` in its zip and runs a fresh Go consumer. The ASF release,
+   announcement and version-sync PR can proceed independently.
 5. Reports optional distribution progress in the candidate Discussion. Retains
    RC branches while distribution needs follow-up so hourly discovery can resume
    it. Once complete, removes same-version RC branches; each deletion requires

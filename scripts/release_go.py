@@ -18,7 +18,6 @@
 """Freeze, sign, publish, and verify Go companion modules for a voted release."""
 
 import argparse
-import base64
 import dataclasses
 import hashlib
 import json
@@ -49,7 +48,6 @@ TARGETS = (
 IDENTITY = "identity.json"
 INAUGURAL = "0.2.0"
 WORKFLOW = "release_go_publish.yml"
-LEGACY_REPO = "apache/opendal-go-services"
 EXTENSIONS = ("info", "mod", "zip")
 REPO = lifecycle.REPO
 VERSION = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
@@ -563,50 +561,10 @@ def verify_public_root(release):
             )
 
 
-def verify_legacy_retirement():
-    # The release workflow token is scoped to apache/opendal.
-    base = f"https://api.github.com/repos/{LEGACY_REPO}"
-    repo = lifecycle.request_json(base)
-    workflow = f"{base}/actions/workflows/build_artifacts.yaml"
-    if lifecycle.request_json(workflow)["state"] != "disabled_manually":
-        raise ValueError(
-            "legacy build_artifacts.yaml must be explicitly disabled before the inaugural Go tag"
-        )
-    for status in ("queued", "in_progress", "requested", "waiting", "pending"):
-        if lifecycle.request_json(f"{workflow}/runs?status={status}&per_page=1")[
-            "total_count"
-        ]:
-            raise ValueError(f"legacy build_artifacts.yaml still has {status} runs")
-    guide = lifecycle.request_json(f"{base}/readme")
-    migration = base64.b64decode(guide["content"]).decode()
-    if (
-        "bindings/go/v0.2.0" not in migration
-        or f"https://github.com/{REPO}/tree/main/bindings/go" not in migration
-    ):
-        raise ValueError(
-            "legacy README must point to the Go v0.2.0 migration before archival"
-        )
-    if not repo["archived"]:
-        raise ValueError(
-            "legacy repository admin must archive apache/opendal-go-services before the inaugural Go tag"
-        )
-
-
 def ensure_tag(release):
     tag = release.module_tag
     ref = f"refs/tags/{tag}"
     remote = lifecycle.command("git", "ls-remote", "--refs", "origin", ref)
-    if not remote and (
-        release.version == INAUGURAL
-        or not lifecycle.command(
-            "git",
-            "ls-remote",
-            "--refs",
-            "origin",
-            f"refs/tags/bindings/go/v{INAUGURAL}",
-        )
-    ):
-        verify_legacy_retirement()
     fingerprint = signing_fingerprint()
     with tempfile.TemporaryDirectory(prefix="od-go-tag-", dir="/tmp") as home:
         gpg = ["gpg", "--homedir", home, "--batch"]

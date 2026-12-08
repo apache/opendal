@@ -127,6 +127,13 @@ impl<ONE: oio::List, TWO: oio::List> oio::List for TwoWays<ONE, TWO> {
             Self::Two(v) => v.next_buffered(buffered),
         }
     }
+
+    fn is_done(&self, buffered: oio::BufferedEntries) -> Option<bool> {
+        match self {
+            Self::One(v) => v.is_done(buffered),
+            Self::Two(v) => v.is_done(buffered),
+        }
+    }
 }
 
 /// ThreeWays is used to implement traits that based on three ways.
@@ -195,6 +202,14 @@ impl<ONE: oio::List, TWO: oio::List, THREE: oio::List> oio::List for ThreeWays<O
             Self::One(v) => v.next_buffered(buffered),
             Self::Two(v) => v.next_buffered(buffered),
             Self::Three(v) => v.next_buffered(buffered),
+        }
+    }
+
+    fn is_done(&self, buffered: oio::BufferedEntries) -> Option<bool> {
+        match self {
+            Self::One(v) => v.is_done(buffered),
+            Self::Two(v) => v.is_done(buffered),
+            Self::Three(v) => v.is_done(buffered),
         }
     }
 }

@@ -16,7 +16,7 @@
 // under the License.
 
 use std::future::Future;
-use std::ops::DerefMut;
+use std::ops::{Deref, DerefMut};
 
 use crate::raw::oio::Entry;
 use crate::raw::*;
@@ -40,6 +40,13 @@ pub trait List: Unpin + Send + Sync {
     /// Take the next entry if it is buffered. This must never start I/O.
     #[doc(hidden)]
     fn next_buffered(&mut self, _: BufferedEntries) -> Option<Entry> {
+        None
+    }
+
+    /// Whether `next` returns `None` without I/O, or `None` if the lister
+    /// does not track its pages. This must never start I/O.
+    #[doc(hidden)]
+    fn is_done(&self, _: BufferedEntries) -> Option<bool> {
         None
     }
 }
@@ -68,6 +75,11 @@ pub trait ListDyn: Unpin + Send + Sync {
     fn next_buffered_dyn(&mut self, _: BufferedEntries) -> Option<Entry> {
         None
     }
+
+    #[doc(hidden)]
+    fn is_done_dyn(&self, _: BufferedEntries) -> Option<bool> {
+        None
+    }
 }
 
 impl<T: List + ?Sized> ListDyn for T {
@@ -78,6 +90,10 @@ impl<T: List + ?Sized> ListDyn for T {
     fn next_buffered_dyn(&mut self, buffered: BufferedEntries) -> Option<Entry> {
         self.next_buffered(buffered)
     }
+
+    fn is_done_dyn(&self, buffered: BufferedEntries) -> Option<bool> {
+        self.is_done(buffered)
+    }
 }
 
 impl<T: ListDyn + ?Sized> List for Box<T> {
@@ -87,5 +103,9 @@ impl<T: ListDyn + ?Sized> List for Box<T> {
 
     fn next_buffered(&mut self, buffered: BufferedEntries) -> Option<Entry> {
         self.deref_mut().next_buffered_dyn(buffered)
+    }
+
+    fn is_done(&self, buffered: BufferedEntries) -> Option<bool> {
+        self.deref().is_done_dyn(buffered)
     }
 }

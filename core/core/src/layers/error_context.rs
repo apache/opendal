@@ -380,6 +380,10 @@ impl<T: oio::List> oio::List for ErrorContextWrapper<T> {
         self.processed += 1;
         Some(entry)
     }
+
+    fn is_done(&self, buffered: oio::BufferedEntries) -> Option<bool> {
+        self.inner.is_done(buffered)
+    }
 }
 
 impl<T: oio::Delete> oio::Delete for ErrorContextWrapper<T> {

@@ -25,6 +25,7 @@ use crate::layers::SimulateLayer;
 use crate::services::Memory;
 
 mod paging;
+mod scan;
 
 #[tokio::test]
 async fn glob_simulation_can_be_disabled_and_reenabled() -> Result<()> {
@@ -215,6 +216,7 @@ async fn background_listing_keeps_entries_order_and_requests() {
     // Below each top directory, a recursive service filters one recursive listing.
     let recursive = || ListFixture {
         recursive: true,
+        start_after: false,
         ..fixture()
     };
     let [sequential, eager, idle] = list_with_executors(recursive, "?/**/*.jpg").await;
@@ -331,6 +333,7 @@ async fn filtering_preserves_versions_and_delete_markers_at_the_same_path() -> R
 async fn native_glob_receives_the_original_list_options() -> Result<()> {
     let inner = Arc::new(ListFixture {
         native_glob: true,
+        recursive: true,
         ..ListFixture::new(&[])
     });
     let op = Operator::from_parts(OperationContext::default(), inner.clone())
@@ -451,6 +454,7 @@ async fn services_without_recursive_listing_keep_the_walk() -> Result<()> {
 async fn walk_filters_one_recursive_listing_below_a_matched_directory() -> Result<()> {
     let inner = Arc::new(ListFixture {
         recursive: true,
+        start_after: false,
         entries: vec![
             oio::Entry::new("logs/", MetadataBuilder::dir().build()),
             oio::Entry::new("logs/a/x.json", MetadataBuilder::file(0).build()),
@@ -478,6 +482,7 @@ async fn walk_filters_one_recursive_listing_below_a_matched_directory() -> Resul
 async fn recursive_services_walk_patterns_that_skip_directories() -> Result<()> {
     let inner = Arc::new(ListFixture {
         recursive: true,
+        start_after: false,
         ..ListFixture::new(&["t/a.parquet", "t/b.json"])
     });
     let op = Operator::from_parts(OperationContext::default(), inner.clone())
@@ -745,6 +750,7 @@ struct ListFixture {
     native_glob: bool,
     denied: Option<&'static str>,
     recursive: bool,
+    start_after: bool,
     tree: bool,
     fail_after: Option<(&'static str, usize)>,
     stalled: Option<&'static str>,
@@ -762,6 +768,7 @@ impl ListFixture {
             native_glob: false,
             denied: None,
             recursive: false,
+            start_after: true,
             tree: false,
             fail_after: None,
             stalled: None,
@@ -806,7 +813,7 @@ impl Service for ListFixture {
             .with_list(true)
             .with_list_with_glob(self.native_glob)
             .with_list_with_recursive(self.recursive)
-            .with_list_with_start_after(true)
+            .with_list_with_start_after(self.start_after)
             .with_list_with_versions(true)
             .with_list_with_deleted(true)
     }

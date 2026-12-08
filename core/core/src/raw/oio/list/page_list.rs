@@ -102,4 +102,8 @@ where
     fn next_buffered(&mut self, _: oio::BufferedEntries) -> Option<oio::Entry> {
         self.ctx.entries.pop_front()
     }
+
+    fn is_done(&self, _: oio::BufferedEntries) -> Option<bool> {
+        Some(self.ctx.done && self.ctx.entries.is_empty())
+    }
 }

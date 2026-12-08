@@ -160,29 +160,25 @@ pub(super) fn simulate_list(
         };
         let mut args = walk.args.clone();
         args.set_recursive(true);
-        let lister = srv.list(ctx, &root, args)?;
-        // The budget counts requests by the pages that the lister reports.
-        if lister.is_done(oio::BufferedEntries).is_some() {
-            scan = Some(Box::new(FilteredLister {
-                inner: Budget {
-                    inner: lister,
-                    walk: walk.clone(),
-                    root: root.clone(),
-                    open: std::mem::take(&mut directories),
-                    listed: 1,
-                    requests: 0,
-                    last: String::new(),
-                    skipped: 0,
-                    stopped: false,
-                },
-                pattern: walk.pattern.clone(),
-                base: base.to_owned(),
-                root,
-                start_after: None,
-                implied: Some(ImpliedDirectories::default()),
-                pending: None,
-            }));
-        }
+        scan = Some(Box::new(FilteredLister {
+            inner: Budget {
+                inner: srv.list(ctx, &root, args)?,
+                walk: walk.clone(),
+                root: root.clone(),
+                open: std::mem::take(&mut directories),
+                listed: 1,
+                requests: 0,
+                last: String::new(),
+                skipped: 0,
+                stopped: false,
+            },
+            pattern: walk.pattern.clone(),
+            base: base.to_owned(),
+            root,
+            start_after: None,
+            implied: Some(ImpliedDirectories::default()),
+            pending: None,
+        }));
     }
     Ok(GlobLister::Guided(GuidedLister {
         walk,
@@ -260,6 +256,10 @@ struct Budget {
 
 impl Budget {
     fn observe(&mut self, path: &str) {
+        // The marker of the operator root sorts first, but its path `/` sorts after `-/`.
+        if path == "/" {
+            return;
+        }
         self.skipped = 0;
         while let [_, .., directory] = self.open.as_slice()
             && !path.starts_with(&directory.path)
@@ -297,12 +297,12 @@ impl Budget {
         self.last.push_str(path);
     }
 
-    /// List after the subtree that the walk skips and that holds the last key.
+    /// List after the first `len` bytes of the last key, a subtree that the walk skips.
     /// The subtree keys sort before `\u{10FFFF}` unless that character follows.
-    fn skip_subtree(&mut self) -> Result<()> {
+    fn skip_subtree(&mut self, len: usize) -> Result<()> {
         let mut args = self.walk.args.clone();
         args.set_recursive(true);
-        args.set_start_after(&format!("{}\u{10FFFF}", &self.last[..self.skipped]))?;
+        args.set_start_after(&format!("{}\u{10FFFF}", &self.last[..len]))?;
         self.inner = self.walk.inner.list(&self.walk.ctx, &self.root, args)?;
         Ok(())
     }
@@ -322,26 +322,27 @@ impl Budget {
 
 impl List for Budget {
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
-        let entry = match self.inner.next_buffered(oio::BufferedEntries) {
-            Some(entry) => entry,
-            None if self.inner.is_done(oio::BufferedEntries) == Some(true) => return Ok(None),
-            None if self.requests > self.listed / LIST_CONCURRENCY => {
+        loop {
+            if let Some(entry) = self.inner.next_buffered(oio::BufferedEntries) {
+                self.observe(entry.path());
+                return Ok(Some(entry));
+            }
+            if self.inner.is_done(oio::BufferedEntries) {
+                return Ok(None);
+            }
+            if self.requests > self.listed / LIST_CONCURRENCY {
                 self.stopped = true;
                 return Ok(None);
             }
-            None => {
-                if self.skipped > 0 {
-                    self.skip_subtree()?;
-                }
-                self.requests += 1;
-                let Some(entry) = self.inner.next().await? else {
-                    return Ok(None);
-                };
-                entry
+            let skipped = std::mem::take(&mut self.skipped);
+            if skipped > 0 {
+                self.skip_subtree(skipped)?;
             }
-        };
-        self.observe(entry.path());
-        Ok(Some(entry))
+            // `next` can send several requests to pass empty pages. A lister that
+            // does not track its pages fetches nothing, so the walk lists everything.
+            self.requests += 1;
+            self.inner.fetch_page(oio::BufferedEntries).await?;
+        }
     }
 }
 

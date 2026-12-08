@@ -128,10 +128,17 @@ impl<ONE: oio::List, TWO: oio::List> oio::List for TwoWays<ONE, TWO> {
         }
     }
 
-    fn is_done(&self, buffered: oio::BufferedEntries) -> Option<bool> {
+    fn is_done(&self, buffered: oio::BufferedEntries) -> bool {
         match self {
             Self::One(v) => v.is_done(buffered),
             Self::Two(v) => v.is_done(buffered),
+        }
+    }
+
+    async fn fetch_page(&mut self, buffered: oio::BufferedEntries) -> Result<()> {
+        match self {
+            Self::One(v) => v.fetch_page(buffered).await,
+            Self::Two(v) => v.fetch_page(buffered).await,
         }
     }
 }
@@ -205,11 +212,19 @@ impl<ONE: oio::List, TWO: oio::List, THREE: oio::List> oio::List for ThreeWays<O
         }
     }
 
-    fn is_done(&self, buffered: oio::BufferedEntries) -> Option<bool> {
+    fn is_done(&self, buffered: oio::BufferedEntries) -> bool {
         match self {
             Self::One(v) => v.is_done(buffered),
             Self::Two(v) => v.is_done(buffered),
             Self::Three(v) => v.is_done(buffered),
+        }
+    }
+
+    async fn fetch_page(&mut self, buffered: oio::BufferedEntries) -> Result<()> {
+        match self {
+            Self::One(v) => v.fetch_page(buffered).await,
+            Self::Two(v) => v.fetch_page(buffered).await,
+            Self::Three(v) => v.fetch_page(buffered).await,
         }
     }
 }

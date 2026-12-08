@@ -105,8 +105,9 @@ impl SimulateLayer {
     /// would prune, and the walk continues after the last key read. When an
     /// executor is available, the guided walk can prefetch sibling directories
     /// already buffered in a listing page. Each walk runs at most eight
-    /// concurrent listing reads, including the foreground read, and yields
-    /// entries in traversal order.
+    /// concurrent listing reads, including the foreground read. The walk
+    /// yields entries in traversal order, and a recursive listing yields them
+    /// in key order.
     pub fn with_list_glob(mut self, enabled: bool) -> Self {
         self.list_glob = enabled;
         self

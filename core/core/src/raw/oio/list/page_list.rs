@@ -103,7 +103,14 @@ where
         self.ctx.entries.pop_front()
     }
 
-    fn is_done(&self, _: oio::BufferedEntries) -> Option<bool> {
-        Some(self.ctx.done && self.ctx.entries.is_empty())
+    fn is_done(&self, _: oio::BufferedEntries) -> bool {
+        self.ctx.done && self.ctx.entries.is_empty()
+    }
+
+    async fn fetch_page(&mut self, _: oio::BufferedEntries) -> Result<()> {
+        if self.ctx.done || !self.ctx.entries.is_empty() {
+            return Ok(());
+        }
+        self.inner.next_page(&mut self.ctx).await
     }
 }

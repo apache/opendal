@@ -43,11 +43,17 @@ pub trait List: Unpin + Send + Sync {
         None
     }
 
-    /// Whether `next` returns `None` without I/O, or `None` if the lister
-    /// does not track its pages. This must never start I/O.
+    /// Whether `next` returns `None` without I/O. This must never start I/O.
     #[doc(hidden)]
-    fn is_done(&self, _: BufferedEntries) -> Option<bool> {
-        None
+    fn is_done(&self, _: BufferedEntries) -> bool {
+        false
+    }
+
+    /// Send one page request and buffer its entries if no entry is buffered.
+    /// A lister that does not track its pages sends nothing.
+    #[doc(hidden)]
+    fn fetch_page(&mut self, _: BufferedEntries) -> impl Future<Output = Result<()>> + MaybeSend {
+        std::future::ready(Ok(()))
     }
 }
 
@@ -77,8 +83,13 @@ pub trait ListDyn: Unpin + Send + Sync {
     }
 
     #[doc(hidden)]
-    fn is_done_dyn(&self, _: BufferedEntries) -> Option<bool> {
-        None
+    fn is_done_dyn(&self, _: BufferedEntries) -> bool {
+        false
+    }
+
+    #[doc(hidden)]
+    fn fetch_page_dyn(&mut self, _: BufferedEntries) -> BoxedFuture<'_, Result<()>> {
+        Box::pin(std::future::ready(Ok(())))
     }
 }
 
@@ -91,8 +102,12 @@ impl<T: List + ?Sized> ListDyn for T {
         self.next_buffered(buffered)
     }
 
-    fn is_done_dyn(&self, buffered: BufferedEntries) -> Option<bool> {
+    fn is_done_dyn(&self, buffered: BufferedEntries) -> bool {
         self.is_done(buffered)
+    }
+
+    fn fetch_page_dyn(&mut self, buffered: BufferedEntries) -> BoxedFuture<'_, Result<()>> {
+        Box::pin(self.fetch_page(buffered))
     }
 }
 
@@ -105,7 +120,11 @@ impl<T: ListDyn + ?Sized> List for Box<T> {
         self.deref_mut().next_buffered_dyn(buffered)
     }
 
-    fn is_done(&self, buffered: BufferedEntries) -> Option<bool> {
+    fn is_done(&self, buffered: BufferedEntries) -> bool {
         self.deref().is_done_dyn(buffered)
+    }
+
+    async fn fetch_page(&mut self, buffered: BufferedEntries) -> Result<()> {
+        self.deref_mut().fetch_page_dyn(buffered).await
     }
 }

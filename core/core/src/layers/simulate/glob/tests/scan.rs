@@ -24,25 +24,35 @@ use super::*;
 /// and the page size.
 type Request = (String, bool, Option<String>, Option<usize>);
 
-/// Lists keys like S3: in byte order, in pages of `limit` or 1,000 entries,
-/// and with one entry for each child directory when not recursive.
+/// Lists keys like the S3 service: in byte order, in pages of `limit` or 1,000
+/// entries, and with one entry for each child directory when not recursive. A
+/// page returns its directories before its files. The key `/` is the marker of
+/// the operator root, which sorts before every other key.
 #[derive(Debug)]
 struct ObjectStore {
+    /// Keys relative to the operator root. The root marker is the empty key.
     keys: Arc<BTreeSet<String>>,
     start_after: bool,
     reports_pages: bool,
+    /// Empty pages that each recursive listing returns first.
+    empty_pages: usize,
     requests: Arc<Mutex<Vec<Request>>>,
 }
 
 impl ObjectStore {
     /// Return a service that lists after a key and one that cannot.
     fn pair(keys: impl IntoIterator<Item = String>) -> [Arc<Self>; 2] {
-        let keys = Arc::new(keys.into_iter().collect::<BTreeSet<_>>());
+        let keys = keys
+            .into_iter()
+            .map(|key| if key == "/" { String::new() } else { key })
+            .collect::<BTreeSet<_>>();
+        let keys = Arc::new(keys);
         [true, false].map(|start_after| {
             Arc::new(Self {
                 keys: keys.clone(),
                 start_after,
                 reports_pages: true,
+                empty_pages: 0,
                 requests: Arc::default(),
             })
         })
@@ -65,6 +75,7 @@ struct Pages {
     recursive: bool,
     start_after: Option<String>,
     limit: Option<usize>,
+    empty_pages: usize,
 }
 
 impl oio::PageList for Pages {
@@ -76,16 +87,31 @@ impl oio::PageList for Pages {
             self.limit,
         ));
         let prefix = if self.prefix == "/" { "" } else { &self.prefix };
+        // `Z<n>` counts the empty pages returned so far.
+        let empty = match ctx.token.strip_prefix('Z') {
+            Some(count) => count.parse().unwrap(),
+            None if ctx.token.is_empty() => 0,
+            None => usize::MAX,
+        };
+        if self.recursive && empty < self.empty_pages {
+            ctx.token = format!("Z{}", empty + 1);
+            return Ok(());
+        }
+        let after = self
+            .start_after
+            .as_deref()
+            .map(|key| if key == "/" { "" } else { key });
         // The token holds the next lower bound: `I` includes the key, `E` excludes it.
-        let mut lower = match (ctx.token.split_at_checked(1), &self.start_after) {
+        let mut lower = match (ctx.token.split_at_checked(1), after) {
             (Some(("I", key)), _) => Bound::Included(key.to_owned()),
             (Some(("E", key)), _) => Bound::Excluded(key.to_owned()),
-            (_, Some(key)) if key.as_str() >= prefix => Bound::Excluded(key.clone()),
+            (_, Some(key)) if key >= prefix => Bound::Excluded(key.to_owned()),
             _ => Bound::Included(prefix.to_owned()),
         };
         let page = self.limit.unwrap_or(1000);
+        let (mut directories, mut files) = (Vec::new(), Vec::new());
         let mut count = 0;
-        loop {
+        let done = loop {
             let bound = match &lower {
                 Bound::Included(key) => Bound::Included(key.as_str()),
                 Bound::Excluded(key) => Bound::Excluded(key.as_str()),
@@ -97,36 +123,37 @@ impl oio::PageList for Pages {
                 .next()
                 .filter(|key| key.starts_with(prefix))
             else {
-                ctx.done = true;
-                return Ok(());
+                break true;
             };
             if count == page {
-                ctx.token = match lower {
+                ctx.token = match &lower {
                     Bound::Included(key) => format!("I{key}"),
                     Bound::Excluded(key) => format!("E{key}"),
                     Bound::Unbounded => unreachable!("a page starts after a bound"),
                 };
-                return Ok(());
+                break false;
             }
             count += 1;
             let child = key[prefix.len()..].find('/').filter(|_| !self.recursive);
             if let Some(index) = child {
                 let directory = &key[..=prefix.len() + index];
-                ctx.entries
-                    .push_back(oio::Entry::new(directory, MetadataBuilder::dir().build()));
+                directories.push(oio::Entry::new(directory, MetadataBuilder::dir().build()));
                 // `0` follows `/`, so this skips every key below the directory.
                 lower = Bound::Included(format!("{}0", &directory[..directory.len() - 1]));
             } else {
-                let metadata = if key.ends_with('/') {
-                    MetadataBuilder::dir()
-                } else {
-                    MetadataBuilder::file(0)
+                let (path, metadata) = match key.as_str() {
+                    "" => ("/", MetadataBuilder::dir()),
+                    key if key.ends_with('/') => (key, MetadataBuilder::dir()),
+                    key => (key, MetadataBuilder::file(0)),
                 };
-                ctx.entries
-                    .push_back(oio::Entry::new(key, metadata.build()));
+                files.push(oio::Entry::new(path, metadata.build()));
                 lower = Bound::Excluded(key.clone());
             }
-        }
+        };
+        ctx.done = done;
+        ctx.entries.extend(directories);
+        ctx.entries.extend(files);
+        Ok(())
     }
 }
 
@@ -161,6 +188,7 @@ impl Service for ObjectStore {
             recursive: args.recursive(),
             start_after: args.start_after().map(str::to_owned),
             limit: args.limit(),
+            empty_pages: self.empty_pages,
         });
         if self.reports_pages {
             Ok(Box::new(pages))
@@ -235,8 +263,10 @@ async fn paths(op: &Operator, path: &str, pattern: &str, limit: Option<usize>) -
 }
 
 #[tokio::test]
-async fn scan_and_resumed_walk_return_the_walk_entries_once_in_order() {
+async fn scan_and_resumed_walk_return_the_walk_entries_once() {
     let mut keys = [
+        "/",
+        "-/x.jpg",
         "a-b/x.jpg",
         "a.jpg",
         "a/",
@@ -259,7 +289,7 @@ async fn scan_and_resumed_walk_return_the_walk_entries_once_in_order() {
     // Pages of `w/` can read 8 walked directories, then end in `z/`, which the walk skips.
     for directory in 0..40 {
         keys.push(format!("w/d{directory:02}/x.jpg"));
-        if directory % 20 == 10 {
+        if directory % 20 == 15 {
             keys.extend((0..30).map(|key| format!("w/d{directory:02}/z/{key:02}")));
             keys.push(format!("w/d{directory:02}/za.jpg"));
         }
@@ -280,13 +310,16 @@ async fn scan_and_resumed_walk_return_the_walk_entries_once_in_order() {
         ("w/d", "*/*"),
     ] {
         for limit in [Some(1), Some(2), Some(3), Some(10), None] {
-            let expected = paths(&walk.operator(), path, pattern, limit).await;
+            // A scan returns keys in key order. The walk returns each page's directories first.
+            let mut expected = paths(&walk.operator(), path, pattern, limit).await;
+            expected.sort_unstable();
             let walked: Vec<_> = walk
                 .take_requests()
                 .into_iter()
                 .map(|(path, recursive, ..)| (path, recursive))
                 .collect();
-            let got = paths(&scan.operator(), path, pattern, limit).await;
+            let mut got = paths(&scan.operator(), path, pattern, limit).await;
+            got.sort_unstable();
             assert_eq!(got, expected, "{path:?} {pattern:?} limit {limit:?}");
             let requests = scan.take_requests();
             if limit.is_none() {
@@ -358,6 +391,7 @@ async fn services_that_do_not_report_pages_keep_the_walk() {
         keys: scan.keys.clone(),
         start_after: true,
         reports_pages: false,
+        empty_pages: 0,
         requests: Arc::default(),
     });
     let expected = paths(&walk.operator(), "/", "s/*/_meta.json", None).await;
@@ -366,4 +400,24 @@ async fn services_that_do_not_report_pages_keep_the_walk() {
         expected
     );
     assert_eq!(hidden.take_requests(), walk.take_requests());
+}
+
+#[tokio::test]
+async fn empty_pages_count_against_the_budget() {
+    let [_, walk] = ObjectStore::pair(["a/_meta.json".to_owned()]);
+    let scan = Arc::new(ObjectStore {
+        keys: walk.keys.clone(),
+        start_after: true,
+        reports_pages: true,
+        empty_pages: 3,
+        requests: Arc::default(),
+    });
+    let expected = paths(&walk.operator(), "/", "?/_meta.json", Some(1)).await;
+    assert_eq!(expected, ["a/_meta.json"]);
+    assert_eq!(walk.take_requests().len(), 2);
+    assert_eq!(
+        paths(&scan.operator(), "/", "?/_meta.json", Some(1)).await,
+        expected
+    );
+    assert_eq!(scan.take_requests().len(), 3);
 }

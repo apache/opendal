@@ -54,24 +54,8 @@ module zip, it checks `LICENSE` and `NOTICE` and runs a clean `CGO_ENABLED=0`
 memory consumer. The next hourly pass can retry propagation with the same tag.
 Same-version RC branches stay discoverable through these checks.
 
-## Inaugural release and legacy repository
+## Migration from legacy service modules
 
-Before `bindings/go/v0.2.0`, coordinate these steps with the owner of
-[apache/opendal-go-services](https://github.com/apache/opendal-go-services):
-
-1. A maintainer with Actions write permission explicitly disables
-   `.github/workflows/build_artifacts.yaml`. Confirm the workflow reports
-   `disabled_manually` and that all in-flight runs have finished, including any
-   `generate` or `tag` jobs.
-2. A maintainer with write permission lands the README migration. Identify
-   `bindings/go/v0.2.0` as the migration version and link to
-   [the main binding and its upgrade guide](https://github.com/apache/opendal/tree/main/bindings/go).
-3. The legacy repository admin archives the repository after the README lands
-   and the workflow is drained. Coordinate with Apache Infrastructure if the
-   release manager lacks repository admin access. Preserve the existing tags so
-   pinned consumers can continue downloading the old services.
-
-The publication workflow can prepare and upload companions while this work is
-pending. The lifecycle checks all three conditions before it pushes a new
-`bindings/go/v0.2.0` tag. Candidates without a Go archive continue on their
-existing release path.
+The [migration README](https://github.com/apache/opendal-go-services#readme)
+guides users to `bindings/go/v0.2.0`. Existing applications can continue to use
+the [published service module tags](https://github.com/apache/opendal-go-services/tags).

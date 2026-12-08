@@ -97,11 +97,17 @@ impl SimulateLayer {
     /// Services that advertise native [`Capability::list_with_glob`] receive
     /// glob requests unchanged. Otherwise this simulation evaluates
     /// [`options::ListOptions::glob`] client-side by pruning unrelated
-    /// directories or filtering an underlying listing. When an executor is
-    /// available, the guided walk can prefetch sibling directories already
-    /// buffered in a listing page. Each walk runs at most eight concurrent
-    /// listing reads, including the foreground read, and yields entries in
-    /// traversal order.
+    /// directories or filtering an underlying listing. When the service
+    /// supports [`Capability::list_with_recursive`] and
+    /// [`Capability::list_with_start_after`], the simulation can first filter
+    /// one recursive listing while each request reads at least eight
+    /// directories that the walk would list. It skips subtrees that the walk
+    /// would prune, and the walk continues after the last key read. When an
+    /// executor is available, the guided walk can prefetch sibling directories
+    /// already buffered in a listing page. Each walk runs at most eight
+    /// concurrent listing reads, including the foreground read. The walk
+    /// yields entries in traversal order, and a recursive listing yields them
+    /// in key order.
     pub fn with_list_glob(mut self, enabled: bool) -> Self {
         self.list_glob = enabled;
         self

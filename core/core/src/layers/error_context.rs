@@ -380,6 +380,19 @@ impl<T: oio::List> oio::List for ErrorContextWrapper<T> {
         self.processed += 1;
         Some(entry)
     }
+
+    fn is_done(&self, buffered: oio::BufferedEntries) -> bool {
+        self.inner.is_done(buffered)
+    }
+
+    async fn fetch_page(&mut self, buffered: oio::BufferedEntries) -> Result<()> {
+        self.inner.fetch_page(buffered).await.map_err(|err| {
+            err.with_operation(Operation::List)
+                .with_context("service", self.scheme)
+                .with_context("path", &self.path)
+                .with_context("listed", self.processed.to_string())
+        })
+    }
 }
 
 impl<T: oio::Delete> oio::Delete for ErrorContextWrapper<T> {

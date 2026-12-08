@@ -34,7 +34,6 @@ use crate::raw::oio::{self, List};
 use crate::raw::*;
 use crate::*;
 
-#[cfg(not(target_arch = "wasm32"))]
 const LIST_CONCURRENCY: usize = 8;
 
 pub(super) enum GlobLister {
@@ -135,20 +134,56 @@ pub(super) fn simulate_list(
     }
 
     args.set_recursive(false);
-    let directories = if can_match {
-        vec![Directory::new(directory, vec![position], false, false)]
-    } else {
-        Vec::new()
-    };
-    Ok(GlobLister::Guided(GuidedLister {
-        walk: Arc::new(Walk {
-            ctx: ctx.clone(),
-            inner: srv.clone(),
-            pattern,
-            args,
+    let walk = Arc::new(Walk {
+        ctx: ctx.clone(),
+        inner: srv.clone(),
+        pattern,
+        args,
+        base: base.to_owned(),
+    });
+    let mut directories = Vec::new();
+    if can_match {
+        directories.push(Directory::new(directory, vec![position], false, false));
+    }
+    let mut scan = None;
+    // Keys arrive in order only if the service can list after a key. The walk
+    // then resumes after the last key that the scan read.
+    if can_match
+        && cap.list_with_recursive()
+        && cap.list_with_start_after()
+        && walk.pattern.walks_below(position)
+    {
+        let root = if directories[0].path.starts_with(prefix) {
+            directories[0].path.clone()
+        } else {
+            path.to_owned()
+        };
+        let mut args = walk.args.clone();
+        args.set_recursive(true);
+        scan = Some(Box::new(FilteredLister {
+            inner: Budget {
+                inner: srv.list(ctx, &root, args)?,
+                walk: walk.clone(),
+                root: root.clone(),
+                open: std::mem::take(&mut directories),
+                listed: 1,
+                requests: 0,
+                last: String::new(),
+                skipped: 0,
+                stopped: false,
+            },
+            pattern: walk.pattern.clone(),
             base: base.to_owned(),
-        }),
+            root,
+            start_after: None,
+            implied: Some(ImpliedDirectories::default()),
+            pending: None,
+        }));
+    }
+    Ok(GlobLister::Guided(GuidedLister {
+        walk,
         prefix: prefix.to_owned(),
+        scan,
         directories,
         next_directory: None,
         // The active directory has a reserved slot. Descent can always make
@@ -168,9 +203,12 @@ struct Walk {
 }
 
 impl Walk {
-    fn list(&self, path: &str, recursive: bool) -> Result<oio::Lister> {
+    fn list(&self, path: &str, recursive: bool, after: Option<&str>) -> Result<oio::Lister> {
         let mut args = self.args.clone();
         args.set_recursive(recursive);
+        if let Some(after) = after {
+            args.set_start_after(after)?;
+        }
         let lister = self.inner.list(&self.ctx, path, args)?;
         if recursive {
             Ok(Box::new(FilteredLister {
@@ -178,12 +216,132 @@ impl Walk {
                 pattern: self.pattern.clone(),
                 base: self.base.clone(),
                 root: path.to_owned(),
-                start_after: None,
+                start_after: after.map(str::to_owned),
                 implied: Some(ImpliedDirectories::default()),
                 pending: None,
             }))
         } else {
             Ok(lister)
+        }
+    }
+
+    /// Whether the walk filters one recursive listing of a directory at `positions`.
+    fn lists_recursively(&self, positions: &[usize]) -> bool {
+        self.inner.capability().list_with_recursive()
+            && positions
+                .iter()
+                .any(|&position| self.pattern.walks_whole_subtree(position))
+    }
+}
+
+/// Reads a recursive listing while it sends at most one request for every
+/// `LIST_CONCURRENCY` directories that the walk lists among the keys read. The
+/// walk lists each such directory with at least one request, at most
+/// `LIST_CONCURRENCY` at a time.
+struct Budget {
+    inner: oio::Lister,
+    walk: Arc<Walk>,
+    root: String,
+    /// The directories that the walk lists and that contain the last key, from
+    /// the start directory down.
+    open: Vec<Directory>,
+    /// The directories that the walk lists among the keys read.
+    listed: usize,
+    requests: usize,
+    last: String,
+    /// The length of the subtree of the last key that the walk skips, or 0.
+    skipped: usize,
+    stopped: bool,
+}
+
+impl Budget {
+    fn observe(&mut self, path: &str) {
+        // The marker of the operator root sorts first, but its path `/` sorts after `-/`.
+        if path == "/" {
+            return;
+        }
+        self.skipped = 0;
+        while let [_, .., directory] = self.open.as_slice()
+            && !path.starts_with(&directory.path)
+        {
+            self.open.pop();
+        }
+        loop {
+            let parent = self.open.last().expect("the start directory stays open");
+            if parent.recursive {
+                break;
+            }
+            let start = if parent.path == "/" {
+                0
+            } else {
+                parent.path.len()
+            };
+            let Some(end) = path.get(start..).and_then(|rest| rest.find('/')) else {
+                break;
+            };
+            let positions = self
+                .walk
+                .pattern
+                .advance(&parent.positions, &path[start..start + end]);
+            if !self.walk.pattern.can_descend(&positions) {
+                self.skipped = start + end + 1;
+                break;
+            }
+            let recursive = self.walk.lists_recursively(&positions);
+            let directory = path[..=start + end].to_owned();
+            self.open
+                .push(Directory::new(directory, positions, true, recursive));
+            self.listed += 1;
+        }
+        self.last.clear();
+        self.last.push_str(path);
+    }
+
+    /// List after the first `len` bytes of the last key, a subtree that the walk skips.
+    /// The subtree keys sort before `\u{10FFFF}` unless that character follows.
+    fn skip_subtree(&mut self, len: usize) -> Result<()> {
+        let mut args = self.walk.args.clone();
+        args.set_recursive(true);
+        args.set_start_after(&format!("{}\u{10FFFF}", &self.last[..len]))?;
+        self.inner = self.walk.inner.list(&self.walk.ctx, &self.root, args)?;
+        Ok(())
+    }
+
+    /// The directories from which the walk continues after the scan.
+    fn resume(self) -> Vec<Directory> {
+        if !self.stopped {
+            return Vec::new();
+        }
+        let mut open = self.open;
+        for directory in &mut open {
+            directory.after = (!self.last.is_empty()).then(|| self.last.clone());
+        }
+        open
+    }
+}
+
+impl List for Budget {
+    async fn next(&mut self) -> Result<Option<oio::Entry>> {
+        loop {
+            if let Some(entry) = self.inner.next_buffered(oio::BufferedEntries) {
+                self.observe(entry.path());
+                return Ok(Some(entry));
+            }
+            if self.inner.is_done(oio::BufferedEntries) {
+                return Ok(None);
+            }
+            if self.requests > self.listed / LIST_CONCURRENCY {
+                self.stopped = true;
+                return Ok(None);
+            }
+            let skipped = std::mem::take(&mut self.skipped);
+            if skipped > 0 {
+                self.skip_subtree(skipped)?;
+            }
+            // `next` can send several requests to pass empty pages. A lister that
+            // does not track its pages fetches nothing, so the walk lists everything.
+            self.requests += 1;
+            self.inner.fetch_page(oio::BufferedEntries).await?;
         }
     }
 }
@@ -218,6 +376,8 @@ struct Directory {
     discovered: bool,
     /// Filter one recursive listing instead of walking the directory.
     recursive: bool,
+    /// List only the entries after this key. A scan already read the others.
+    after: Option<String>,
     listing: Listing,
     steps: VecDeque<Step>,
 }
@@ -229,6 +389,7 @@ impl Directory {
             positions,
             discovered,
             recursive,
+            after: None,
             listing: Listing::Unopened,
             steps: VecDeque::new(),
         }
@@ -242,6 +403,7 @@ impl Directory {
         let walk = walk.clone();
         let path = self.path.clone();
         let recursive = self.recursive;
+        let after = self.after.clone();
         let started = Arc::new(AtomicBool::new(false));
         let task_started = started.clone();
         let executor = walk.ctx.executor().clone();
@@ -250,7 +412,7 @@ impl Directory {
             if task_started.swap(true, Ordering::AcqRel) {
                 return Ok(None);
             }
-            let mut lister = walk.list(&path, recursive)?;
+            let mut lister = walk.list(&path, recursive, after.as_deref())?;
             let entry = {
                 let mut next = pin!(lister.next());
                 // The outer TimeoutLayer covers the foreground walk. Use the
@@ -292,7 +454,8 @@ impl Directory {
             }
         }
         if matches!(self.listing, Listing::Unopened) {
-            self.listing = Listing::Open(walk.list(&self.path, self.recursive)?);
+            self.listing =
+                Listing::Open(walk.list(&self.path, self.recursive, self.after.as_deref())?);
         }
         let Listing::Open(lister) = &mut self.listing else {
             unreachable!("directory listing is open");
@@ -301,6 +464,14 @@ impl Directory {
     }
 
     fn step(&self, walk: &Walk, prefix: &str, entry: oio::Entry) -> Option<Step> {
+        // A listing after a key can still return the directory that holds the key.
+        if self
+            .after
+            .as_deref()
+            .is_some_and(|after| entry.path() <= after)
+        {
+            return None;
+        }
         if self.recursive {
             return Some(Step::Yield(entry));
         }
@@ -317,10 +488,7 @@ impl Directory {
         // All viable positions travel with the same child. Overlapping
         // recursive matches therefore visit and emit each entry only once.
         if is_dir && walk.pattern.can_descend(&positions) {
-            let recursive = walk.inner.capability().list_with_recursive()
-                && positions
-                    .iter()
-                    .any(|&position| walk.pattern.walks_whole_subtree(position));
+            let recursive = walk.lists_recursively(&positions);
             let child = Self::new(entry.path().to_owned(), positions, true, recursive);
             return Some(Step::Descend {
                 child,
@@ -385,6 +553,7 @@ impl Directory {
 pub(super) struct GuidedLister {
     walk: Arc<Walk>,
     prefix: String,
+    scan: Option<Box<FilteredLister<Budget>>>,
     directories: Vec<Directory>,
     // A matching directory must be yielded before starting its listing.
     next_directory: Option<Directory>,
@@ -394,6 +563,13 @@ pub(super) struct GuidedLister {
 
 impl List for GuidedLister {
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
+        if let Some(scan) = &mut self.scan {
+            if let Some(entry) = scan.next().await? {
+                return Ok(Some(entry));
+            }
+            let scan = self.scan.take().expect("the scan is running");
+            self.directories = scan.inner.resume();
+        }
         loop {
             let Some(directory) = self.directories.last_mut() else {
                 return Ok(None);
@@ -438,8 +614,8 @@ impl List for GuidedLister {
     }
 }
 
-pub(super) struct FilteredLister {
-    inner: oio::Lister,
+pub(super) struct FilteredLister<L = oio::Lister> {
+    inner: L,
     pattern: Arc<GlobPattern>,
     base: String,
     /// The listed path. As in the guided listing, a listed directory is not
@@ -459,7 +635,7 @@ struct ImpliedDirectories {
     checked: String,
 }
 
-impl FilteredLister {
+impl<L> FilteredLister<L> {
     /// Return the next unchecked parent of `entry` that matches, else `entry` if
     /// it matches. After a parent, `entry` waits in `pending`.
     fn take_next(&mut self, entry: oio::Entry) -> Option<oio::Entry> {
@@ -520,7 +696,7 @@ fn shared_directory_len(a: &str, b: &str) -> usize {
         .map_or(0, |index| index + 1)
 }
 
-impl List for FilteredLister {
+impl<L: List> List for FilteredLister<L> {
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         loop {
             let entry = match self.pending.take() {

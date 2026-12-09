@@ -88,7 +88,7 @@ Pass a `HashMap` of service-specific config keys to `OperatorConfig`. The
 write the scheme as a string literal:
 
 ```haskell
-import Data.HashMap.Strict qualified as HashMap
+import qualified Data.HashMap.Strict as HashMap
 import OpenDAL
 
 main :: IO ()

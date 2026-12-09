@@ -163,7 +163,7 @@ struct OperationLabels(observe::MetricLabels);
 
 impl OperationLabels {
     fn into_labels(self) -> Vec<Label> {
-        let mut labels = Vec::with_capacity(6);
+        let mut labels = Vec::with_capacity(7);
 
         labels.extend([
             Label::new(observe::LABEL_SCHEME, self.0.scheme),
@@ -190,6 +190,97 @@ impl OperationLabels {
             ));
         }
 
+        if let Some(http_method) = self.0.http_method {
+            labels.push(Label::new(observe::LABEL_HTTP_METHOD, http_method));
+        }
+
         labels
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    use metrics::Counter;
+    use metrics::Gauge;
+    use metrics::Histogram;
+    use metrics::Key;
+    use metrics::KeyName;
+    use metrics::Metadata;
+    use metrics::Recorder;
+    use metrics::SharedString;
+    use metrics::Unit;
+    use opendal_layer_observe_metrics_common as observe;
+    use opendal_layer_observe_metrics_common::MetricsIntercept;
+
+    use super::MetricsInterceptor;
+
+    #[derive(Default)]
+    struct HistogramKeyRecorder(Mutex<Vec<String>>);
+
+    impl Recorder for HistogramKeyRecorder {
+        fn describe_counter(&self, _: KeyName, _: Option<Unit>, _: SharedString) {}
+        fn describe_gauge(&self, _: KeyName, _: Option<Unit>, _: SharedString) {}
+        fn describe_histogram(&self, _: KeyName, _: Option<Unit>, _: SharedString) {}
+
+        fn register_counter(&self, _: &Key, _: &Metadata<'_>) -> Counter {
+            Counter::noop()
+        }
+
+        fn register_gauge(&self, _: &Key, _: &Metadata<'_>) -> Gauge {
+            Gauge::noop()
+        }
+
+        fn register_histogram(&self, key: &Key, _: &Metadata<'_>) -> Histogram {
+            let labels = key
+                .labels()
+                .map(|label| format!("{}={}", label.key(), label.value()))
+                .collect::<Vec<_>>();
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("{}{{{}}}", key.name(), labels.join(",")));
+            Histogram::noop()
+        }
+    }
+
+    #[test]
+    fn test_http_series_carry_http_method_and_operation_series_do_not() {
+        let http_labels = observe::MetricLabels {
+            scheme: "memory",
+            namespace: "test".into(),
+            root: "/".into(),
+            operation: "read",
+            service_operation: Some("GetObject"),
+            http_method: Some("PROPFIND"),
+            ..Default::default()
+        };
+        let operation_labels = observe::MetricLabels {
+            service_operation: None,
+            http_method: None,
+            ..http_labels.clone()
+        };
+        let duration = Duration::from_millis(1);
+        let recorder = HistogramKeyRecorder::default();
+        metrics::with_local_recorder(&recorder, || {
+            MetricsInterceptor.observe(
+                http_labels,
+                observe::MetricValue::HttpRequestDurationSeconds(duration),
+            );
+            MetricsInterceptor.observe(
+                operation_labels,
+                observe::MetricValue::OperationDurationSeconds(duration),
+            );
+        });
+
+        assert_eq!(
+            *recorder.0.lock().unwrap(),
+            [
+                "opendal_http_request_duration_seconds{scheme=memory,namespace=test,root=/,operation=read,service_operation=GetObject,http_method=PROPFIND}",
+                "opendal_operation_duration_seconds{scheme=memory,namespace=test,root=/,operation=read}",
+            ]
+        );
     }
 }

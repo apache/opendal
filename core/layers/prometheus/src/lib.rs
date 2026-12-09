@@ -374,7 +374,9 @@ impl PrometheusLayerBuilder {
             .map_err(parse_prometheus_error)?
         };
 
-        let http_labels = OperationLabels::names().with_service_operation();
+        let http_labels = OperationLabels::names()
+            .with_service_operation()
+            .with_http_method();
         let http_executing = {
             let metric = observe::MetricValue::HttpExecuting(0);
             register_int_gauge_vec_with_registry!(
@@ -464,6 +466,7 @@ impl PrometheusLayerBuilder {
 
         let http_labels_with_status_code = OperationLabels::names()
             .with_service_operation()
+            .with_http_method()
             .with_status_code();
         let http_status_errors_total = {
             let metric = observe::MetricValue::HttpStatusErrorsTotal;
@@ -658,6 +661,11 @@ impl OperationLabelNames {
         self.0.push(observe::LABEL_SERVICE_OPERATION);
         self
     }
+
+    fn with_http_method(mut self) -> Self {
+        self.0.push(observe::LABEL_HTTP_METHOD);
+        self
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -695,6 +703,7 @@ impl OperationLabels {
             self.0.root.as_ref(),
             self.0.operation,
             self.0.service_operation.unwrap_or("unknown"),
+            self.0.http_method.unwrap_or("unknown"),
         ];
 
         if let Some(error) = self.0.error {
@@ -706,5 +715,76 @@ impl OperationLabels {
         }
 
         labels
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use opendal_layer_observe_metrics_common as observe;
+    use opendal_layer_observe_metrics_common::MetricsIntercept;
+    use prometheus::Encoder;
+    use prometheus::Registry;
+    use prometheus::TextEncoder;
+
+    use super::PrometheusLayer;
+
+    #[test]
+    fn test_http_series_carry_http_method_and_operation_series_do_not() {
+        let registry = Registry::new();
+        let layer = PrometheusLayer::builder().register(&registry).unwrap();
+        let http_labels = observe::MetricLabels {
+            scheme: "memory",
+            namespace: "test".into(),
+            root: "/".into(),
+            operation: "read",
+            service_operation: Some("GetObject"),
+            http_method: Some("PROPFIND"),
+            ..Default::default()
+        };
+        let operation_labels = observe::MetricLabels {
+            service_operation: None,
+            http_method: None,
+            ..http_labels.clone()
+        };
+        let duration = Duration::from_millis(1);
+        layer.interceptor.observe(
+            http_labels.clone(),
+            observe::MetricValue::HttpRequestDurationSeconds(duration),
+        );
+        layer.interceptor.observe(
+            observe::MetricLabels {
+                status_code: 404u16.try_into().ok(),
+                ..http_labels.clone()
+            },
+            observe::MetricValue::HttpStatusErrorsTotal,
+        );
+        layer.interceptor.observe(
+            operation_labels,
+            observe::MetricValue::OperationDurationSeconds(duration),
+        );
+
+        let mut output = Vec::new();
+        TextEncoder::new()
+            .encode(&registry.gather(), &mut output)
+            .unwrap();
+        let output = String::from_utf8(output).unwrap();
+        let mut series = output
+            .lines()
+            .filter(|line| {
+                line.contains("_duration_seconds_count{")
+                    || line.starts_with("opendal_http_status_errors_total{")
+            })
+            .collect::<Vec<_>>();
+        series.sort();
+        assert_eq!(
+            series,
+            [
+                r#"opendal_http_request_duration_seconds_count{http_method="PROPFIND",namespace="test",operation="read",root="/",scheme="memory",service_operation="GetObject"} 1"#,
+                r#"opendal_http_status_errors_total{http_method="PROPFIND",namespace="test",operation="read",root="/",scheme="memory",service_operation="GetObject",status_code="404"} 1"#,
+                r#"opendal_operation_duration_seconds_count{namespace="test",operation="read",root="/",scheme="memory"} 1"#,
+            ]
+        );
     }
 }

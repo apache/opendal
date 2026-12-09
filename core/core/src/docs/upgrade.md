@@ -1,7 +1,24 @@
 # Unreleased
 
-This guide covers the upgrade from OpenDAL core 0.59.5 to 0.60.0. Bindings and
-integrations have their own package versions.
+## HTTP metrics include `http_method`
+
+The `metrics`, `prometheus`, `prometheus-client`, `fastmetrics`, and
+`otelmetrics` layers add an `http_method` label to all HTTP metrics. The label
+holds the request method, such as `GET` or `PROPFIND`. The
+[`opendal-layer-observe-metrics-common`](https://docs.rs/opendal-layer-observe-metrics-common)
+docs list the reported methods. Each other method reports as `_OTHER`.
+Operation metrics keep their labels. Update metrics consumers and dashboards
+that assume the previous HTTP metric label set.
+
+Before you upgrade, remove or rename each registry-wide constant label named
+`http_method`. With such a label, `prometheus` and `prometheus-client` export
+`http_method` twice in each HTTP sample, and `FastmetricsLayer` registration
+returns an error.
+
+`opendal_layer_observe_metrics_common::MetricLabels` has a new public field,
+`http_method`. A struct literal or pattern that names every field and has no
+`..` no longer compiles. In a literal, add `http_method: None` or end it with
+`..Default::default()`. In a pattern, add `http_method` or end it with `..`.
 
 ## Removed `docs::rfcs` module
 
@@ -11,6 +28,11 @@ carries only living documentation (`DESIGN.md`, [`crate::docs::specs`], and API
 documentation). Historical RFCs remain available on their original GitHub pull
 requests and in git history; new design proposals live in
 [GitHub Discussions (Proposals)](https://github.com/apache/opendal/discussions/categories/proposals).
+
+# Upgrade to v0.60
+
+This guide covers the upgrade from OpenDAL core 0.59.5 to 0.60.0. Bindings and
+integrations have their own package versions.
 
 ## Capability accessors and storage hints
 

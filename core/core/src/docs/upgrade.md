@@ -10,6 +10,11 @@ docs list the reported methods. Each other method reports as `_OTHER`.
 Operation metrics keep their labels. Update metrics consumers and dashboards
 that assume the previous HTTP metric label set.
 
+Before you upgrade, remove or rename each registry-wide constant label named
+`http_method`. With such a label, `prometheus` and `prometheus-client` export
+`http_method` twice in each HTTP sample, and `FastmetricsLayer` registration
+returns an error.
+
 `opendal_layer_observe_metrics_common::MetricLabels` has a new public field,
 `http_method`. A struct literal or pattern that names every field and has no
 `..` no longer compiles. In a literal, add `http_method: None` or end it with

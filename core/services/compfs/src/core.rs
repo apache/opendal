@@ -16,7 +16,7 @@
 // under the License.
 
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use compio::buf::{IoBuf, IoVectoredBuf};
 use compio::dispatcher::Dispatcher;
@@ -92,6 +92,53 @@ impl CompfsCore {
             .await
             .map_err(|_| Error::new(ErrorKind::Unexpected, "compio task cancelled"))
     }
+}
+
+/// Classify an already-failed filesystem call on Windows.
+///
+/// The failed call is never retried. Windows reports a directory target as
+/// `ERROR_ACCESS_DENIED`, and a regular file in a parent component as
+/// `ERROR_PATH_NOT_FOUND` or, from `create_dir_all`, `ERROR_ALREADY_EXISTS`.
+/// Unix reports these as `EISDIR` and `ENOTDIR`. A read-only metadata probe
+/// after the failure tells us what the path is, so the error kind can be
+/// mapped. The original error is kept as the source.
+pub(crate) async fn refine_path_error(err: std::io::Error, path: &Path) -> std::io::Error {
+    #[cfg(windows)]
+    {
+        use std::io::ErrorKind as IoKind;
+
+        let kind = match err.kind() {
+            IoKind::PermissionDenied
+                if compio::fs::metadata(path)
+                    .await
+                    .is_ok_and(|meta| meta.is_dir()) =>
+            {
+                Some(IoKind::IsADirectory)
+            }
+            IoKind::NotFound | IoKind::AlreadyExists if has_file_ancestor(path).await => {
+                Some(IoKind::NotADirectory)
+            }
+            _ => None,
+        };
+        if let Some(kind) = kind {
+            return std::io::Error::new(kind, err);
+        }
+    }
+
+    #[cfg(not(windows))]
+    let _ = path;
+    err
+}
+
+/// Returns whether the nearest existing ancestor of `path` is not a directory.
+#[cfg(windows)]
+async fn has_file_ancestor(path: &Path) -> bool {
+    for ancestor in path.ancestors().skip(1) {
+        if let Ok(meta) = compio::fs::metadata(ancestor).await {
+            return !meta.is_dir();
+        }
+    }
+    false
 }
 
 #[cfg(test)]

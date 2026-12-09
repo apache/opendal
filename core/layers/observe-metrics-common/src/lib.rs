@@ -28,16 +28,16 @@
 //!
 //! These metrics track operations at the storage abstraction level.
 //!
-//! | Metric Name                      | Type      | Description                                                                                | Labels                                          |
-//! |----------------------------------|-----------|--------------------------------------------------------------------------------------------|-------------------------------------------------|
-//! | operation_bytes                  | Histogram | Current operation size in bytes, represents the size of data being processed               | scheme, namespace, root, operation, path        |
-//! | operation_bytes_rate             | Histogram | Histogram of data processing rates in bytes per second within individual operations        | scheme, namespace, root, operation, path        |
-//! | operation_entries                | Histogram | Current operation size in entries, represents the entries being processed                  | scheme, namespace, root, operation, path        |
-//! | operation_entries_rate           | Histogram | Histogram of entries processing rates in entries per second within individual operations   | scheme, namespace, root, operation, path        |
-//! | operation_duration_seconds       | Histogram | Duration of operations in seconds, measured from start to completion                       | scheme, namespace, root, operation, path        |
-//! | operation_errors_total           | Counter   | Total number of failed operations                                                          | scheme, namespace, root, operation, path, error |
-//! | operation_executing              | Gauge     | Number of operations currently being executed                                              | scheme, namespace, root, operation              |
-//! | operation_ttfb_seconds           | Histogram | Time to first byte in seconds for operations                                               | scheme, namespace, root, operation, path        |
+//! | Metric Name                      | Type      | Description                                                                                | Labels                                    |
+//! |----------------------------------|-----------|--------------------------------------------------------------------------------------------|-------------------------------------------|
+//! | operation_bytes                  | Histogram | Current operation size in bytes, represents the size of data being processed               | scheme, namespace, root, operation        |
+//! | operation_bytes_rate             | Histogram | Histogram of data processing rates in bytes per second within individual operations        | scheme, namespace, root, operation        |
+//! | operation_entries                | Histogram | Current operation size in entries, represents the entries being processed                  | scheme, namespace, root, operation        |
+//! | operation_entries_rate           | Histogram | Histogram of entries processing rates in entries per second within individual operations   | scheme, namespace, root, operation        |
+//! | operation_duration_seconds       | Histogram | Duration of operations in seconds, measured from start to completion                       | scheme, namespace, root, operation        |
+//! | operation_errors_total           | Counter   | Total number of failed operations                                                          | scheme, namespace, root, operation, error |
+//! | operation_executing              | Gauge     | Number of operations currently being executed                                              | scheme, namespace, root, operation        |
+//! | operation_ttfb_seconds           | Histogram | Time to first byte in seconds for operations                                               | scheme, namespace, root, operation        |
 //!
 //! ## HTTP Metrics
 //!
@@ -63,8 +63,7 @@
 //! | namespace         | The storage service namespace (bucket, container, etc.)    | my-bucket, my-container         |
 //! | root              | The root path within the namespace                         | /data, /backup                  |
 //! | operation         | The operation being performed                              | read, write, stat, list, delete |
-//! | path              | The path of the object being operated on                   | /path/to/file.txt               |
-//! | error             | The error type or message for error metrics                | not_found, permission_denied    |
+//! | error             | The [`ErrorKind`] of the failed operation                  | NotFound, PermissionDenied      |
 //! | status_code       | The HTTP status code for HTTP error metrics                | 404, 403, 500                   |
 //! | service_operation | The service-specific request name, if the service sets one | GetObject, UploadPart           |
 //! | http_method       | The HTTP request method; other methods are `_OTHER`        | GET, PUT, PROPFIND, _OTHER      |

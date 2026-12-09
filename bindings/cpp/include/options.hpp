@@ -83,6 +83,8 @@ struct ListOptions {
   std::optional<std::size_t> limit;
   /// Start listing after this key, excluding the key itself.
   ///
+  /// List results have no guaranteed order.
+  ///
   /// Setting this requires `opendal::Capability::list_with_start_after`.
   std::optional<std::string> start_after;
   /// Whether to list recursively under the prefix; default `false`.

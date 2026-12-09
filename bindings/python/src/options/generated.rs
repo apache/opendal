@@ -42,6 +42,8 @@ pub struct ListOptions {
     pub limit: Option<usize>,
     /// Start listing after this key, excluding the key itself.
     ///
+    /// List results have no guaranteed order.
+    ///
     /// Setting this requires `op.capability().list_with_start_after`.
     pub start_after: Option<String>,
     /// Whether to list recursively under the prefix; default `false`.
@@ -73,6 +75,12 @@ pub struct ListOptions {
     /// - A trailing slash restricts matches to directories.
     ///
     /// Requires `op.capability().list_with_glob`. Services with native glob support handle patterns directly; otherwise OpenDAL evaluates patterns client-side. Empty or malformed patterns fail with `opendal.exceptions.ConfigInvalid`.
+    ///
+    /// OpenDAL can infer parent directories from object keys and track which
+    /// implied directories it has already returned within a listing. A new
+    /// listing with `start_after` resumes by key alone. To receive each matching
+    /// implied directory once, omit the marker and consume the same listing to
+    /// the end.
     pub glob: Option<String>,
 }
 

@@ -1629,6 +1629,9 @@ impl<F: Future<Output = Result<Vec<Entry>>>> FutureList<F> {
 
     /// Start listing after this key, excluding the key itself.
     ///
+    /// For glob listings, see [`options::ListOptions::glob`] for how resuming
+    /// by key affects implied directories.
+    ///
     /// Requires [`Capability::list_with_start_after`]; otherwise the operation
     /// fails with [`ErrorKind::Unsupported`].
     pub fn start_after(mut self, v: &str) -> Self {
@@ -1692,6 +1695,9 @@ impl<F: Future<Output = Result<Lister>>> FutureLister<F> {
 
     /// Start listing after this key, excluding the key itself.
     ///
+    /// For glob listings, see [`options::ListOptions::glob`] for how resuming
+    /// by key affects implied directories.
+    ///
     /// Requires [`Capability::list_with_start_after`]; otherwise the operation
     /// fails with [`ErrorKind::Unsupported`].
     pub fn start_after(mut self, v: &str) -> Self {
@@ -1729,6 +1735,9 @@ impl<F: Future<Output = Result<Lister>>> FutureLister<F> {
     }
 
     /// Filter entries using a Unix shell style glob pattern.
+    ///
+    /// To receive each matching implied directory once, omit the start marker
+    /// and consume the same [`Lister`] to the end.
     ///
     /// See [`options::ListOptions::glob`] for syntax, capability requirements,
     /// and error behavior.

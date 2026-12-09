@@ -1880,6 +1880,8 @@ export interface ListOptions {
   /**
    * Start listing after this key, excluding the key itself.
    *
+   * List results have no guaranteed order.
+   *
    * Setting this requires `Capability.listWithStartAfter`.
    */
   startAfter?: string
@@ -1924,6 +1926,12 @@ export interface ListOptions {
    * `startAfter`, `versions`, or `deleted` during client-side simulation
    * also requires `Capability.listWithRecursive`.
    * Empty or malformed patterns fail with an error whose message includes `ConfigInvalid`.
+   *
+   * OpenDAL can infer parent directories from object keys and track which
+   * implied directories it has already returned within a listing. A new
+   * listing with `startAfter` resumes by key alone. To receive each matching
+   * implied directory once, omit the marker and consume the same listing to
+   * the end.
    */
   glob?: string
 }

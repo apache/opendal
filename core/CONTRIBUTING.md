@@ -40,9 +40,9 @@ Behavior Tests are used to make sure every service works correctly.
 
 ```shell
 # Setup env
-cp .env.example .env
-# Run tests
-cargo test
+cp ../.env.example .env
+# Run tests, take `fs` for example
+OPENDAL_TEST=fs cargo test behavior --features tests,services-fs
 ```
 
 Please visit [Behavior Test README](./tests/behavior/README.md) for more details.

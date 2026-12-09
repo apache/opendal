@@ -254,6 +254,7 @@ pub struct Error {
 
     status: ErrorStatus,
     request_signing_failure: bool,
+    retry_progressed: bool,
     operation: &'static str,
     context: Vec<(&'static str, String)>,
 
@@ -349,6 +350,7 @@ impl Error {
 
             status: ErrorStatus::Permanent,
             request_signing_failure: false,
+            retry_progressed: false,
             operation: "",
             context: Vec::default(),
             source: None,
@@ -372,6 +374,19 @@ impl Error {
 
     pub(crate) fn is_request_signing_failure(&self) -> bool {
         self.request_signing_failure
+    }
+
+    /// Mark that a batched/concurrent operation made progress before this error.
+    #[doc(hidden)]
+    pub fn with_retry_progressed(mut self) -> Self {
+        self.retry_progressed = true;
+        self
+    }
+
+    /// Return true if a batched/concurrent operation made progress before this error.
+    #[doc(hidden)]
+    pub fn is_retry_progressed(&self) -> bool {
+        self.retry_progressed
     }
 
     /// Update error's operation.
@@ -560,6 +575,7 @@ mod tests {
         message: "something wrong happened".to_string(),
         status: ErrorStatus::Permanent,
         request_signing_failure: false,
+        retry_progressed: false,
         operation: "Read",
         context: vec![
             ("path", "/path/to/file".to_string()),

@@ -119,6 +119,8 @@ pub struct ConcurrentTasks<I, O> {
     /// If concurrent tasks hit an unrecoverable error, it will stop executing new tasks and return
     /// an unrecoverable error to users.
     errored: bool,
+    /// Tracks whether any task succeeded since the last temporary error was returned.
+    progressed_since_error: bool,
 }
 
 impl<I: Send + 'static, O: Send + 'static> ConcurrentTasks<I, O> {
@@ -147,6 +149,7 @@ impl<I: Send + 'static, O: Send + 'static> ConcurrentTasks<I, O> {
             prefetch,
             completed_but_unretrieved: Arc::default(),
             errored: false,
+            progressed_since_error: false,
         }
     }
 
@@ -164,6 +167,7 @@ impl<I: Send + 'static, O: Send + 'static> ConcurrentTasks<I, O> {
         self.retry_input = None;
         self.results.clear();
         self.completed_but_unretrieved = Arc::default();
+        self.progressed_since_error = false;
     }
 
     /// Check if there are remaining space to push new tasks.
@@ -219,10 +223,11 @@ impl<I: Send + 'static, O: Send + 'static> ConcurrentTasks<I, O> {
             return match o {
                 Ok(o) => {
                     self.results.push_back(o);
+                    self.progressed_since_error = true;
                     Ok(())
                 }
                 // We don't need to rebuild the future if it's not concurrent.
-                Err(err) => Err(err),
+                Err(err) => Err(self.mark_retry_progress(err)),
             };
         }
 
@@ -278,15 +283,26 @@ impl<I: Send + 'static, O: Send + 'static> ConcurrentTasks<I, O> {
         self.completed_but_unretrieved
             .fetch_sub(1, Ordering::Relaxed);
         match result {
-            Ok(output) => Some(Ok(output)),
+            Ok(output) => {
+                self.progressed_since_error = true;
+                Some(Ok(output))
+            }
             Err((input, err)) if err.is_temporary() => {
                 self.retry_input = Some(Box::new(Mutex::new(input)));
-                Some(Err(err))
+                Some(Err(self.mark_retry_progress(err)))
             }
             Err((_, err)) => {
                 self.fail();
                 Some(Err(err))
             }
+        }
+    }
+
+    fn mark_retry_progress(&mut self, err: Error) -> Error {
+        if err.is_temporary() && std::mem::take(&mut self.progressed_since_error) {
+            err.with_retry_progressed()
+        } else {
+            err
         }
     }
 

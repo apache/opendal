@@ -463,6 +463,11 @@ impl<'a, I: RetryInterceptor> RetryLoop<'a, I> {
         }
     }
 
+    fn reset(&mut self) {
+        self.backoff = self.policy.builder.build();
+        self.attempt = 0;
+    }
+
     fn reserve_retry(&mut self) -> Option<(Duration, RetryBudgetPermit<'a>)> {
         let delay = self.backoff.next()?;
         let budget = self.policy.budget.as_deref();
@@ -491,6 +496,9 @@ impl<'a, I: RetryInterceptor> RetryLoop<'a, I> {
     async fn sleep_or_fail(&mut self, executor: &Executor, err: Error) -> Result<()> {
         if !err.is_temporary() {
             return Err(err);
+        }
+        if err.is_retry_progressed() {
+            self.reset();
         }
         let Some((delay, permit)) = self.reserve_retry() else {
             return Err(err.set_persistent());
@@ -546,6 +554,9 @@ impl<I: RetryInterceptor> RetryPolicy<I> {
             };
             if !err.is_temporary() {
                 return Err(err);
+            }
+            if err.is_retry_progressed() {
+                retry.reset();
             }
             let Some((delay, permit)) = retry.reserve_retry() else {
                 return Err(err.set_persistent());
@@ -2038,5 +2049,114 @@ mod tests {
             ],
         );
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_retry_concurrent_multipart_parts_get_independent_retries() -> Result<()> {
+        let completed = run_flaky_multipart_test(4, 4, 1, |_| 1).await?;
+        assert_eq!(completed, vec![0, 1, 2, 3]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_retry_concurrent_multipart_part_exhausting_max_times_fails() -> Result<()> {
+        let err = run_flaky_multipart_test(4, 2, 1, |part| if part == 1 { 2 } else { 1 })
+            .await
+            .unwrap_err();
+        assert!(err.is_persistent());
+        Ok(())
+    }
+
+    async fn run_flaky_multipart_test(
+        concurrent: usize,
+        parts: usize,
+        max_times: usize,
+        fail_limit_for_part: fn(usize) -> usize,
+    ) -> Result<Vec<usize>> {
+        use std::collections::HashMap;
+        use opendal_core::raw::oio::Write as _;
+
+        #[derive(Clone)]
+        struct FlakyMultipart {
+            attempts: Arc<Mutex<HashMap<usize, usize>>>,
+            fail_limit_for_part: fn(usize) -> usize,
+            completed: Arc<Mutex<Vec<usize>>>,
+        }
+
+        impl oio::MultipartWrite for FlakyMultipart {
+            async fn write_once(&self, _size: u64, _body: Buffer) -> Result<Metadata> {
+                Ok(opendal_core::MetadataBuilder::unknown().build())
+            }
+
+            async fn initiate_part(&self) -> Result<String> {
+                Ok("u1".to_string())
+            }
+
+            async fn write_part(
+                &self,
+                _upload_id: &str,
+                part_number: usize,
+                size: u64,
+                _body: Buffer,
+            ) -> Result<oio::MultipartPart> {
+                let mut attempts = self.attempts.lock().unwrap();
+                let count = attempts.entry(part_number).or_insert(0);
+                *count += 1;
+                if *count <= (self.fail_limit_for_part)(part_number) {
+                    return Err(
+                        Error::new(ErrorKind::Unexpected, "transient part error").set_temporary()
+                    );
+                }
+                Ok(oio::MultipartPart {
+                    part_number,
+                    etag: format!("etag-{part_number}"),
+                    size: Some(size),
+                    checksum: None,
+                })
+            }
+
+            async fn complete_part(
+                &self,
+                _upload_id: &str,
+                parts: &[oio::MultipartPart],
+            ) -> Result<Metadata> {
+                let mut completed = self.completed.lock().unwrap();
+                *completed = parts.iter().map(|p| p.part_number).collect();
+                Ok(opendal_core::MetadataBuilder::unknown().build())
+            }
+
+            async fn abort_part(&self, _upload_id: &str) -> Result<()> {
+                Ok(())
+            }
+        }
+
+        setup();
+        let executor = Executor::with(TokioExecutor::default());
+        let completed = Arc::new(Mutex::new(Vec::new()));
+        let writer = oio::MultipartWriter::new(
+            executor.clone(),
+            FlakyMultipart {
+                attempts: Arc::new(Mutex::new(HashMap::new())),
+                fail_limit_for_part,
+                completed: completed.clone(),
+            },
+            concurrent,
+        );
+        let policy = RetryPolicy {
+            builder: ExponentialBuilder::default()
+                .with_min_delay(Duration::from_millis(1))
+                .with_max_delay(Duration::from_millis(1))
+                .with_max_times(max_times),
+            notify: Arc::new(DefaultRetryInterceptor),
+            budget: None,
+        };
+        let mut wrapped = RetryWrapper::new(writer, policy, executor);
+
+        for i in 0..parts {
+            wrapped.write(Buffer::from(format!("part-{i}"))).await?;
+        }
+        wrapped.close().await?;
+
+        Ok(completed.lock().unwrap().clone())
     }
 }

@@ -213,7 +213,8 @@ async fn background_listing_keeps_entries_order_and_requests() {
     // The walk lists each directory itself if a background listing does not start.
     assert_eq!(idle, sequential);
 
-    // Below each top directory, a recursive service filters one recursive listing.
+    // Below each top directory, a recursive service without `start_after` filters one
+    // recursive listing.
     let recursive = || ListFixture {
         recursive: true,
         start_after: false,
@@ -333,7 +334,6 @@ async fn filtering_preserves_versions_and_delete_markers_at_the_same_path() -> R
 async fn native_glob_receives_the_original_list_options() -> Result<()> {
     let inner = Arc::new(ListFixture {
         native_glob: true,
-        recursive: true,
         ..ListFixture::new(&[])
     });
     let op = Operator::from_parts(OperationContext::default(), inner.clone())
@@ -454,7 +454,6 @@ async fn services_without_recursive_listing_keep_the_walk() -> Result<()> {
 async fn walk_filters_one_recursive_listing_below_a_matched_directory() -> Result<()> {
     let inner = Arc::new(ListFixture {
         recursive: true,
-        start_after: false,
         entries: vec![
             oio::Entry::new("logs/", MetadataBuilder::dir().build()),
             oio::Entry::new("logs/a/x.json", MetadataBuilder::file(0).build()),
@@ -479,7 +478,7 @@ async fn walk_filters_one_recursive_listing_below_a_matched_directory() -> Resul
 }
 
 #[tokio::test]
-async fn recursive_services_walk_patterns_that_skip_directories() -> Result<()> {
+async fn services_without_start_after_walk_patterns_that_skip_directories() -> Result<()> {
     let inner = Arc::new(ListFixture {
         recursive: true,
         start_after: false,

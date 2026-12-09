@@ -86,9 +86,9 @@ impl GlobPattern {
         self.segments.len() > 1 || matches!(self.segments[0], Segment::Recursive)
     }
 
-    /// Whether a guided walk from a directory at `position` lists more than that directory.
-    pub(crate) fn walks_below(&self, position: usize) -> bool {
-        self.segments.len() > position + 1
+    /// Whether a guided walk from a directory at `position` can list several directories below it.
+    pub(crate) fn walks_many_directories(&self, position: usize) -> bool {
+        self.segments.len() > position + 1 && matches!(self.segments[position], Segment::Glob(_))
     }
 
     /// Whether a guided walk from a directory at `position` lists every directory below it.

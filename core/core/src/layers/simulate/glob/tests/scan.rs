@@ -36,8 +36,14 @@ struct ObjectStore {
     reports_pages: bool,
     /// Empty pages that each recursive listing returns first.
     empty_pages: usize,
+    /// The error for a request, given whether it is recursive.
+    fail: Option<Fail>,
+    /// Recursive pages list their keys in reverse order.
+    reversed: bool,
     requests: Arc<Mutex<Vec<Request>>>,
 }
+
+type Fail = fn(bool) -> Option<Error>;
 
 impl ObjectStore {
     /// Return a service that lists after a key and one that cannot.
@@ -53,13 +59,34 @@ impl ObjectStore {
                 start_after,
                 reports_pages: true,
                 empty_pages: 0,
+                fail: None,
+                reversed: false,
                 requests: Arc::default(),
             })
         })
     }
 
+    /// Return a service that lists after a key and fails requests with `fail`.
+    fn failing(self: &Arc<Self>, fail: Fail) -> Arc<Self> {
+        Arc::new(Self {
+            keys: self.keys.clone(),
+            start_after: true,
+            reports_pages: true,
+            empty_pages: 0,
+            fail: Some(fail),
+            reversed: false,
+            requests: Arc::default(),
+        })
+    }
+
+    /// Like `Operator::new`, wrap the service listers in `ErrorContextLayer`.
     fn operator(self: &Arc<Self>) -> Operator {
-        Operator::from_parts(OperationContext::default(), self.clone())
+        self.operator_with(OperationContext::default())
+    }
+
+    fn operator_with(self: &Arc<Self>, ctx: OperationContext) -> Operator {
+        Operator::from_parts(ctx, self.clone())
+            .layer(crate::layers::ErrorContextLayer)
             .layer(SimulateLayer::default())
     }
 
@@ -76,6 +103,8 @@ struct Pages {
     start_after: Option<String>,
     limit: Option<usize>,
     empty_pages: usize,
+    reversed: bool,
+    fail: Option<Fail>,
 }
 
 impl oio::PageList for Pages {
@@ -86,6 +115,9 @@ impl oio::PageList for Pages {
             self.start_after.clone(),
             self.limit,
         ));
+        if let Some(error) = self.fail.and_then(|fail| fail(self.recursive)) {
+            return Err(error);
+        }
         let prefix = if self.prefix == "/" { "" } else { &self.prefix };
         // `Z<n>` counts the empty pages returned so far.
         let empty = match ctx.token.strip_prefix('Z') {
@@ -150,6 +182,9 @@ impl oio::PageList for Pages {
                 lower = Bound::Excluded(key.clone());
             }
         };
+        if self.reversed {
+            files.reverse();
+        }
         ctx.done = done;
         ctx.entries.extend(directories);
         ctx.entries.extend(files);
@@ -189,9 +224,14 @@ impl Service for ObjectStore {
             start_after: args.start_after().map(str::to_owned),
             limit: args.limit(),
             empty_pages: self.empty_pages,
+            reversed: self.reversed && args.recursive(),
+            fail: self.fail,
         });
         if self.reports_pages {
-            Ok(Box::new(pages))
+            // The S3 service wraps its page listers like this.
+            Ok(Box::new(ThreeWays::<_, (), ()>::One(
+                TwoWays::<_, ()>::One(pages),
+            )))
         } else {
             Ok(Box::new(HiddenPages(pages)))
         }
@@ -241,6 +281,14 @@ impl Service for ObjectStore {
     }
 }
 
+struct Spawn;
+
+impl Execute for Spawn {
+    fn execute(&self, task: BoxedStaticFuture<()>) {
+        tokio::spawn(task);
+    }
+}
+
 /// Lists without reporting its pages, like a service lister that wraps pages.
 struct HiddenPages(oio::PageLister<Pages>);
 
@@ -263,10 +311,12 @@ async fn paths(op: &Operator, path: &str, pattern: &str, limit: Option<usize>) -
 }
 
 #[tokio::test]
-async fn scan_and_resumed_walk_return_the_walk_entries_once() {
+async fn recursive_page_returns_the_walk_entries() {
     let mut keys = [
         "/",
         "-/x.jpg",
+        "/a/x.jpg",
+        "/x.jpg",
         "a-b/x.jpg",
         "a.jpg",
         "a/",
@@ -286,16 +336,9 @@ async fn scan_and_resumed_walk_return_the_walk_entries_once() {
     ]
     .map(String::from)
     .to_vec();
-    // Pages of `w/` can read 8 walked directories, then end in `z/`, which the walk skips.
-    for directory in 0..40 {
-        keys.push(format!("w/d{directory:02}/x.jpg"));
-        if directory % 20 == 15 {
-            keys.extend((0..30).map(|key| format!("w/d{directory:02}/z/{key:02}")));
-            keys.push(format!("w/d{directory:02}/za.jpg"));
-        }
-    }
+    keys.extend((0..40).map(|directory| format!("w/d{directory:02}/x.jpg")));
     let [scan, walk] = ObjectStore::pair(keys);
-    let (mut resumed, mut skipped) = (0, 0);
+    let (mut whole, mut walked_after) = (0, 0);
     for (path, pattern) in [
         ("/", "*/*.jpg"),
         ("/", "*/*/*.jpg"),
@@ -310,39 +353,41 @@ async fn scan_and_resumed_walk_return_the_walk_entries_once() {
         ("w/d", "*/*"),
     ] {
         for limit in [Some(1), Some(2), Some(3), Some(10), None] {
-            // A scan returns keys in key order. The walk returns each page's directories first.
+            // The page keeps the service order. The walk returns each page's directories first.
             let mut expected = paths(&walk.operator(), path, pattern, limit).await;
             expected.sort_unstable();
-            let walked: Vec<_> = walk
-                .take_requests()
-                .into_iter()
-                .map(|(path, recursive, ..)| (path, recursive))
-                .collect();
+            let walked = walk.take_requests();
+            // A spawning executor lists ahead; an idle one leaves each listing to the walk.
+            let executors = [
+                Executor::with(Spawn),
+                Executor::with(IdleExecutor(Mutex::default())),
+            ];
+            for executor in executors {
+                let ctx = OperationContext::default().with_executor(executor);
+                let mut background = paths(&scan.operator_with(ctx), path, pattern, limit).await;
+                background.sort_unstable();
+                assert_eq!(background, expected, "{path:?} {pattern:?} limit {limit:?}");
+            }
+            scan.take_requests();
             let mut got = paths(&scan.operator(), path, pattern, limit).await;
             got.sort_unstable();
             assert_eq!(got, expected, "{path:?} {pattern:?} limit {limit:?}");
             let requests = scan.take_requests();
+            let (probe, rest) = requests.split_first().expect("the probe sends a request");
+            assert!(probe.1 && probe.3 == limit, "one recursive request");
+            // Either the page holds the whole listing, or the walk runs unchanged.
+            assert!(
+                rest.is_empty() || rest == walked,
+                "{path:?} {pattern:?} limit {limit:?}"
+            );
             if limit.is_none() {
-                assert_eq!(requests.len(), 1, "one page holds every key");
+                assert!(rest.is_empty(), "one page holds every key");
             }
-            for (listed, recursive, after, page) in requests {
-                assert_eq!(page, limit);
-                match after {
-                    Some(after) if after.ends_with('\u{10FFFF}') => skipped += 1,
-                    Some(_) => {
-                        assert!(
-                            walked.contains(&(listed, recursive)),
-                            "the walk resumes as the walk"
-                        );
-                        resumed += 1;
-                    }
-                    None => {}
-                }
-            }
+            whole += usize::from(rest.is_empty());
+            walked_after += usize::from(!rest.is_empty());
         }
     }
-    assert!(resumed > 0, "no scan stopped and resumed the walk");
-    assert!(skipped > 0, "no scan skipped a subtree");
+    assert!(whole > 0 && walked_after > 0);
 }
 
 /// `s/d000/` to `s/d199/` each hold `_meta.json` and `below_each` keys below
@@ -358,15 +403,15 @@ fn skewed(below_one: usize, below_each: usize) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn scan_costs_at_most_one_request_more_than_the_walk_on_skewed_trees() {
+async fn recursive_page_costs_at_most_one_request_more_than_the_walk() {
     let expected: Vec<_> = (0..200)
         .map(|directory| format!("s/d{directory:03}/_meta.json"))
         .collect();
     for (below_one, below_each, scan_requests) in [
+        // One page holds the whole listing.
         (0, 0, 1),
-        // The skewed tree from #9034: the second request lists after the subtree.
-        (1_000_000, 0, 2),
-        // Each page reads one directory, so the walk resumes after the first page.
+        // The skewed tree from #9034: the first page is partial, so the walk runs.
+        (1_000_000, 0, 202),
         (0, 999, 202),
     ] {
         let [scan, walk] = ObjectStore::pair(skewed(below_one, below_each));
@@ -382,6 +427,19 @@ async fn scan_costs_at_most_one_request_more_than_the_walk_on_skewed_trees() {
         );
         assert_eq!(scan.take_requests().len(), scan_requests, "scan, {case}");
     }
+    // A deep chain whose listing takes more than one page.
+    let chain = "a/b/c/d/e/f/g/";
+    let mut keys = vec![format!("{chain}x.jpg")];
+    for child in ["h", "i", "j"] {
+        keys.extend((0..1000).map(|key| format!("{chain}{child}/{key:04}")));
+    }
+    let [scan, walk] = ObjectStore::pair(keys);
+    let pattern = "*/*/*/*/*/*/*/x.jpg";
+    let expected = paths(&walk.operator(), "/", pattern, None).await;
+    assert_eq!(expected, [format!("{chain}x.jpg")]);
+    assert_eq!(walk.take_requests().len(), 8);
+    assert_eq!(paths(&scan.operator(), "/", pattern, None).await, expected);
+    assert_eq!(scan.take_requests().len(), 9);
 }
 
 #[tokio::test]
@@ -392,6 +450,8 @@ async fn services_that_do_not_report_pages_keep_the_walk() {
         start_after: true,
         reports_pages: false,
         empty_pages: 0,
+        fail: None,
+        reversed: false,
         requests: Arc::default(),
     });
     let expected = paths(&walk.operator(), "/", "s/*/_meta.json", None).await;
@@ -403,13 +463,15 @@ async fn services_that_do_not_report_pages_keep_the_walk() {
 }
 
 #[tokio::test]
-async fn empty_pages_count_against_the_budget() {
+async fn an_empty_first_page_leads_to_the_walk() {
     let [_, walk] = ObjectStore::pair(["a/_meta.json".to_owned()]);
     let scan = Arc::new(ObjectStore {
         keys: walk.keys.clone(),
         start_after: true,
         reports_pages: true,
         empty_pages: 3,
+        fail: None,
+        reversed: false,
         requests: Arc::default(),
     });
     let expected = paths(&walk.operator(), "/", "?/_meta.json", Some(1)).await;
@@ -420,4 +482,69 @@ async fn empty_pages_count_against_the_budget() {
         expected
     );
     assert_eq!(scan.take_requests().len(), 3);
+}
+
+#[tokio::test]
+async fn permanent_probe_errors_lead_to_the_walk() {
+    let [scan, walk] = ObjectStore::pair(skewed(0, 0));
+    let expected = paths(&walk.operator(), "/", "s/*/_meta.json", None).await;
+    let walk_requests = walk.take_requests().len();
+    // An access policy that allows only delimiter listings.
+    let failing = scan
+        .failing(|recursive| recursive.then(|| Error::new(ErrorKind::PermissionDenied, "denied")));
+    assert_eq!(
+        paths(&failing.operator(), "/", "s/*/_meta.json", None).await,
+        expected
+    );
+    assert_eq!(failing.take_requests().len(), walk_requests + 1);
+}
+
+#[tokio::test]
+async fn temporary_probe_errors_reach_the_caller() {
+    let [scan, _] = ObjectStore::pair(skewed(0, 0));
+    let failing = scan.failing(|recursive| {
+        recursive.then(|| Error::new(ErrorKind::Unexpected, "slow down").set_temporary())
+    });
+    let err = failing
+        .operator()
+        .list_with("/")
+        .glob("s/*/_meta.json")
+        .await
+        .unwrap_err();
+    assert!(err.is_temporary());
+}
+
+#[tokio::test]
+async fn unordered_listings_return_every_match() {
+    let [scan, walk] =
+        ObjectStore::pair(["a/x.jpg", "b/x.jpg", "c/x.jpg", "d/x.jpg"].map(String::from));
+    let unordered = Arc::new(ObjectStore {
+        keys: scan.keys.clone(),
+        start_after: true,
+        reports_pages: true,
+        empty_pages: 0,
+        fail: None,
+        reversed: true,
+        requests: Arc::default(),
+    });
+    for limit in [Some(2), None] {
+        let mut expected = paths(&walk.operator(), "/", "*/*.jpg", limit).await;
+        expected.sort_unstable();
+        let mut got = paths(&unordered.operator(), "/", "*/*.jpg", limit).await;
+        got.sort_unstable();
+        assert_eq!(got, expected, "limit {limit:?}");
+    }
+}
+
+#[tokio::test]
+async fn empty_names_match_like_the_walk() {
+    let [scan, walk] = ObjectStore::pair(["a//x", "a/y", "b/z"].map(String::from));
+    for (pattern, matches) in [
+        ("{a,b}/*", ["a//", "a/y", "b/z"].as_slice()),
+        ("*/*/", &["a//"]),
+    ] {
+        let expected = paths(&walk.operator(), "/", pattern, None).await;
+        assert_eq!(expected, matches, "{pattern}");
+        assert_eq!(paths(&scan.operator(), "/", pattern, None).await, expected);
+    }
 }

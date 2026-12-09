@@ -415,12 +415,6 @@ impl OpList {
         self.values = CompactValues::encode(&[self.values.get(0), None]);
     }
 
-    pub(crate) fn set_start_after(&mut self, start_after: &str) -> Result<()> {
-        self.values =
-            CompactValues::try_encode(&[Some(start_after.as_bytes()), self.values.get(1)])?;
-        Ok(())
-    }
-
     pub(crate) fn set_recursive(&mut self, recursive: bool) {
         if recursive {
             self.flags |= OP_LIST_RECURSIVE;

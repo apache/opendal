@@ -224,7 +224,7 @@ pub async fn test_list_with_glob(op: Operator) -> Result<()> {
     Ok(())
 }
 
-/// A glob returns the same entries at any page size, also when a page ends in a skipped subtree.
+/// A glob returns the same entries at any page size.
 pub async fn test_list_with_glob_at_any_page_size(op: Operator) -> Result<()> {
     let root = format!("{}/", uuid::Uuid::new_v4());
     let mut names = Vec::new();

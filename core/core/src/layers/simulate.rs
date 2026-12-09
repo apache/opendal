@@ -101,17 +101,15 @@ impl SimulateLayer {
     /// supports [`Capability::list_with_recursive`] and
     /// [`Capability::list_with_start_after`], and the first pattern component
     /// after the literal directories has wildcards and more components follow,
-    /// the simulation first filters one recursive listing. It sends one
-    /// request, then another only after it passed at least eight directories
-    /// that the walk would list per request sent. When a page ends inside a
-    /// subtree that the walk would prune, the next request starts after that
-    /// subtree. When the budget runs out or a request fails, the walk
-    /// continues after the last key read. Listers that do not report their
-    /// pages, such as those of `gcs` and `memory`, keep the walk. When an executor is
+    /// the simulation first sends one recursive listing request. If that page
+    /// holds the whole listing, the simulation filters it. Otherwise, or if the
+    /// request fails, it walks the directories, so a glob sends at most one
+    /// request more than the walk. Listers that do not report their pages,
+    /// such as those of `gcs` and `memory`, only walk. When an executor is
     /// available, the guided walk can prefetch sibling directories already
     /// buffered in a listing page. Each walk runs at most eight concurrent
     /// listing reads, including the foreground read. The walk yields entries
-    /// in traversal order, and a recursive listing yields them in key order.
+    /// in traversal order, and the recursive page yields them in service order.
     pub fn with_list_glob(mut self, enabled: bool) -> Self {
         self.list_glob = enabled;
         self

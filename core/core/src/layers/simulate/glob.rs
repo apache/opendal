@@ -34,6 +34,7 @@ use crate::raw::oio::{self, List};
 use crate::raw::*;
 use crate::*;
 
+#[cfg(not(target_arch = "wasm32"))]
 const LIST_CONCURRENCY: usize = 8;
 
 pub(super) enum GlobLister {
@@ -142,43 +143,27 @@ pub(super) fn simulate_list(
         pattern,
         args,
         base: base.to_owned(),
-        service_lists_recursively: cap.list_with_recursive(),
     });
     let mut directories = Vec::new();
     if can_match {
         directories.push(Directory::new(directory, vec![position], false, false));
     }
-    // The scan assumes that a service that lists after a key lists keys in byte
-    // order. The walk then resumes after the last key that the scan read.
-    let scan = (can_match
+    let mut probe = None;
+    if can_match
         && cap.list_with_recursive()
         && cap.list_with_start_after()
-        && walk.pattern.walks_many_directories(position))
-    .then(|| {
-        walk.open(&root, true, None)
-            .inspect_err(|err| log::debug!("glob listing walks without a recursive scan: {err}"))
-            .ok()
-    })
-    .flatten();
-    let phase = match scan {
-        Some(inner) => Phase::Scan(Box::new(FilteredLister {
-            inner: Budget {
-                inner,
-                walk: walk.clone(),
-                root: root.clone(),
-                open: directories,
-                passed: 0,
-                requests: 0,
-                last: None,
-                skipped: None,
-            },
-            pattern: walk.pattern.clone(),
-            base: base.to_owned(),
+        && walk.pattern.walks_many_directories(position)
+    {
+        let mut args = walk.args.clone();
+        args.set_recursive(true);
+        probe = srv.list(ctx, &root, args).ok();
+    }
+    let phase = match probe {
+        Some(lister) => Phase::Probe {
+            lister,
             root,
-            start_after: None,
-            implied: Some(ImpliedDirectories::in_key_order()),
-            pending: None,
-        })),
+            directories,
+        },
         None => Phase::Walk {
             directories,
             next_directory: None,
@@ -202,28 +187,20 @@ struct Walk {
     pattern: Arc<GlobPattern>,
     args: OpList,
     base: String,
-    service_lists_recursively: bool,
 }
 
 impl Walk {
-    fn open(&self, path: &str, recursive: bool, after: Option<&str>) -> Result<oio::Lister> {
+    fn list(&self, path: &str, recursive: bool) -> Result<oio::Lister> {
         let mut args = self.args.clone();
         args.set_recursive(recursive);
-        if let Some(after) = after {
-            args.set_start_after(after)?;
-        }
-        self.inner.list(&self.ctx, path, args)
-    }
-
-    fn list(&self, path: &str, recursive: bool, after: Option<&str>) -> Result<oio::Lister> {
-        let lister = self.open(path, recursive, after)?;
+        let lister = self.inner.list(&self.ctx, path, args)?;
         if recursive {
             Ok(Box::new(FilteredLister {
                 inner: lister,
                 pattern: self.pattern.clone(),
                 base: self.base.clone(),
                 root: path.to_owned(),
-                start_after: after.map(str::to_owned),
+                start_after: None,
                 implied: Some(ImpliedDirectories::default()),
                 pending: None,
             }))
@@ -232,146 +209,39 @@ impl Walk {
         }
     }
 
-    /// The directory at `path` that the walk lists, if an entry below it can match.
-    fn child(&self, path: &str, positions: Vec<usize>) -> Option<Directory> {
-        let recursive = self.lists_recursively(&positions);
-        self.pattern
-            .can_descend(&positions)
-            .then(|| Directory::new(path.to_owned(), positions, true, recursive))
-    }
-
+    /// Whether the walk filters one recursive listing of a directory at `positions`.
     fn lists_recursively(&self, positions: &[usize]) -> bool {
-        self.service_lists_recursively
+        self.inner.capability().list_with_recursive()
             && positions
                 .iter()
                 .any(|&position| self.pattern.walks_whole_subtree(position))
     }
 }
 
-/// Reads a recursive listing. It sends request `k + 1` only after it passed `8k` directories
-/// that the walk lists, which the walk lists with one request or more each, 8 at a time.
-struct Budget {
-    inner: oio::Lister,
-    walk: Arc<Walk>,
-    root: String,
-    /// The walk directories that hold the last key, from the start directory down.
-    /// The walk resumes from them after a stop; they are empty when the listing ends.
-    open: Vec<Directory>,
-    /// The walk directories that the scan read past.
-    passed: usize,
-    requests: usize,
-    last: Option<String>,
-    /// The length of the subtree of the last key that the walk skips.
-    skipped: Option<usize>,
+/// Return the entries of a listing that ends within its first page, in any
+/// order. Listing order is not guaranteed, so a partial page cannot stand in for the walk.
+async fn whole_page(lister: &mut oio::Lister) -> Result<Option<VecDeque<oio::Entry>>> {
+    lister.fetch_page(oio::BufferedEntries).await?;
+    let mut entries = VecDeque::new();
+    while let Some(entry) = lister.next_buffered(oio::BufferedEntries) {
+        // The walk skips keys with an empty name below the operator root.
+        if entry.path().starts_with('/') {
+            continue;
+        }
+        // The walk matches an empty name, as in `a//x`; the pattern filter does not.
+        if entry.path().contains("//") {
+            return Ok(None);
+        }
+        entries.push_back(entry);
+    }
+    Ok(lister.is_done(oio::BufferedEntries).then_some(entries))
 }
 
-impl Budget {
-    fn observe(&mut self, path: &str) {
-        self.skipped = None;
-        while let [_, .., directory] = self.open.as_slice()
-            && !path.starts_with(&directory.path)
-        {
-            self.open.pop();
-            self.passed += 1;
-        }
-        loop {
-            let parent = self.open.last().expect("the start directory stays open");
-            if parent.recursive {
-                break;
-            }
-            let start = if parent.path == "/" {
-                0
-            } else {
-                parent.path.len()
-            };
-            let Some(end) = path.get(start..).and_then(|rest| rest.find('/')) else {
-                break;
-            };
-            let positions = self
-                .walk
-                .pattern
-                .advance(&parent.positions, &path[start..start + end]);
-            let Some(directory) = self.walk.child(&path[..=start + end], positions) else {
-                self.skipped = Some(start + end + 1);
-                break;
-            };
-            self.open.push(directory);
-        }
-        let last = self.last.get_or_insert_default();
-        last.clear();
-        last.push_str(path);
-    }
+struct BufferedPage(VecDeque<oio::Entry>);
 
-    /// Send one page request; `next` would pass empty pages with more requests. After a page
-    /// that ends in a skipped subtree, list after it: its keys sort before `\u{10FFFF}`.
-    async fn request(&mut self) -> Result<()> {
-        if let (Some(len), Some(last)) = (self.skipped.take(), &self.last) {
-            let after = format!("{}\u{10FFFF}", &last[..len]);
-            self.inner = self.walk.open(&self.root, true, Some(&after))?;
-        }
-        self.requests += 1;
-        self.inner.fetch_page(oio::BufferedEntries).await
-    }
-
-    /// Let the walk resume after the last key read.
-    fn stop(&mut self) {
-        for directory in &mut self.open {
-            directory.after.clone_from(&self.last);
-        }
-    }
-}
-
-impl List for Budget {
+impl List for BufferedPage {
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
-        loop {
-            if let Some(entry) = self.inner.next_buffered(oio::BufferedEntries) {
-                // The walk skips keys with an empty name below the operator root. The
-                // path `/` of the root marker does not sort like its key.
-                if entry.path().starts_with('/') {
-                    continue;
-                }
-                // A key that does not sort after the last key, from a service that
-                // ignores `start_after` for example, stops the scan.
-                if self
-                    .last
-                    .as_deref()
-                    .is_some_and(|last| entry.path() <= last)
-                {
-                    self.stop();
-                    return Ok(None);
-                }
-                // No other key in a subtree that the walk skips can match.
-                if let (Some(len), Some(last)) = (self.skipped, &mut self.last)
-                    && entry.path().starts_with(&last[..len])
-                {
-                    last.clear();
-                    last.push_str(entry.path());
-                    continue;
-                }
-                // The walk matches an empty name, as in `a//x`; the pattern filter does not.
-                if entry.path().contains("//") {
-                    self.stop();
-                    return Ok(None);
-                }
-                self.observe(entry.path());
-                return Ok(Some(entry));
-            }
-            if self.inner.is_done(oio::BufferedEntries) {
-                self.open.clear();
-                return Ok(None);
-            }
-            if self.requests > self.passed / LIST_CONCURRENCY {
-                self.stop();
-                return Ok(None);
-            }
-            // On failure the walk takes over. It sends other requests, such as delimiter
-            // listings that an access policy allows, and reports their errors.
-            if let Err(err) = self.request().await {
-                log::debug!("glob listing continues without the recursive scan: {err}");
-                self.stop();
-                return Ok(None);
-            }
-        }
+        Ok(self.0.pop_front())
     }
 }
 
@@ -405,8 +275,6 @@ struct Directory {
     discovered: bool,
     /// Filter one recursive listing instead of walking the directory.
     recursive: bool,
-    /// List only the entries after this key. A scan already read the others.
-    after: Option<String>,
     listing: Listing,
     steps: VecDeque<Step>,
 }
@@ -418,7 +286,6 @@ impl Directory {
             positions,
             discovered,
             recursive,
-            after: None,
             listing: Listing::Unopened,
             steps: VecDeque::new(),
         }
@@ -432,7 +299,6 @@ impl Directory {
         let walk = walk.clone();
         let path = self.path.clone();
         let recursive = self.recursive;
-        let after = self.after.clone();
         let started = Arc::new(AtomicBool::new(false));
         let task_started = started.clone();
         let executor = walk.ctx.executor().clone();
@@ -441,7 +307,7 @@ impl Directory {
             if task_started.swap(true, Ordering::AcqRel) {
                 return Ok(None);
             }
-            let mut lister = walk.list(&path, recursive, after.as_deref())?;
+            let mut lister = walk.list(&path, recursive)?;
             let entry = {
                 let mut next = pin!(lister.next());
                 // The outer TimeoutLayer covers the foreground walk. Use the
@@ -483,8 +349,7 @@ impl Directory {
             }
         }
         if matches!(self.listing, Listing::Unopened) {
-            self.listing =
-                Listing::Open(walk.list(&self.path, self.recursive, self.after.as_deref())?);
+            self.listing = Listing::Open(walk.list(&self.path, self.recursive)?);
         }
         let Listing::Open(lister) = &mut self.listing else {
             unreachable!("directory listing is open");
@@ -493,14 +358,6 @@ impl Directory {
     }
 
     fn step(&self, walk: &Walk, prefix: &str, entry: oio::Entry) -> Option<Step> {
-        // A listing after a key can still return the directory that holds the key.
-        if self
-            .after
-            .as_deref()
-            .is_some_and(|after| entry.path() <= after)
-        {
-            return None;
-        }
         if self.recursive {
             return Some(Step::Yield(entry));
         }
@@ -516,7 +373,9 @@ impl Directory {
         let matches = walk.pattern.accepts(&positions, is_dir);
         // All viable positions travel with the same child. Overlapping
         // recursive matches therefore visit and emit each entry only once.
-        if is_dir && let Some(child) = walk.child(entry.path(), positions) {
+        if is_dir && walk.pattern.can_descend(&positions) {
+            let recursive = walk.lists_recursively(&positions);
+            let child = Self::new(entry.path().to_owned(), positions, true, recursive);
             return Some(Step::Descend {
                 child,
                 entry: matches.then_some(entry),
@@ -586,8 +445,13 @@ pub(super) struct GuidedLister {
 }
 
 enum Phase {
-    /// Filter one recursive listing while the budget allows.
-    Scan(Box<FilteredLister<Budget>>),
+    /// One recursive request, which replaces the walk if its page holds the whole listing.
+    Probe {
+        lister: oio::Lister,
+        root: String,
+        directories: Vec<Directory>,
+    },
+    Page(Box<FilteredLister<BufferedPage>>),
     Walk {
         directories: Vec<Directory>,
         // A matching directory must be yielded before starting its listing.
@@ -597,22 +461,47 @@ enum Phase {
 
 impl List for GuidedLister {
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
-        if let Phase::Scan(scan) = &mut self.phase {
-            if let Some(entry) = scan.next().await? {
-                return Ok(Some(entry));
-            }
-            let directories = std::mem::take(&mut scan.inner.open);
-            self.phase = Phase::Walk {
-                directories,
-                next_directory: None,
+        if let Phase::Probe {
+            lister,
+            root,
+            directories,
+        } = &mut self.phase
+        {
+            let page = match whole_page(lister).await {
+                Ok(page) => page,
+                // A retry sends the request again.
+                Err(err) if err.is_temporary() => return Err(err),
+                // The walk sends other requests, such as delimiter listings that an access
+                // policy allows, and reports their errors.
+                Err(err) => {
+                    log::debug!("glob listing walks the directories: {err}");
+                    None
+                }
+            };
+            let (root, directories) = (std::mem::take(root), std::mem::take(directories));
+            self.phase = match page {
+                Some(entries) => Phase::Page(Box::new(FilteredLister {
+                    inner: BufferedPage(entries),
+                    pattern: self.walk.pattern.clone(),
+                    base: self.walk.base.clone(),
+                    root,
+                    start_after: None,
+                    implied: Some(ImpliedDirectories::default()),
+                    pending: None,
+                })),
+                None => Phase::Walk {
+                    directories,
+                    next_directory: None,
+                },
             };
         }
-        let Phase::Walk {
-            directories,
-            next_directory,
-        } = &mut self.phase
-        else {
-            unreachable!("the scan has ended");
+        let (directories, next_directory) = match &mut self.phase {
+            Phase::Probe { .. } => unreachable!("the probe has ended"),
+            Phase::Page(page) => return page.next().await,
+            Phase::Walk {
+                directories,
+                next_directory,
+            } => (directories, next_directory),
         };
         loop {
             let Some(directory) = directories.last_mut() else {
@@ -672,30 +561,11 @@ pub(super) struct FilteredLister<L = oio::Lister> {
 
 /// Object stores return only keys. The guided listing also returns each
 /// directory that exists only as a key prefix.
+#[derive(Default)]
 struct ImpliedDirectories {
-    /// The directories already returned. A listing in key order returns each
-    /// directory before the keys below it, so it needs no record.
-    returned: Option<HashSet<String>>,
+    returned: HashSet<String>,
     /// A directory whose parents and itself are already checked.
     checked: String,
-}
-
-impl Default for ImpliedDirectories {
-    fn default() -> Self {
-        Self {
-            returned: Some(HashSet::new()),
-            checked: String::new(),
-        }
-    }
-}
-
-impl ImpliedDirectories {
-    fn in_key_order() -> Self {
-        Self {
-            returned: None,
-            checked: String::new(),
-        }
-    }
 }
 
 impl<L> FilteredLister<L> {
@@ -724,15 +594,10 @@ impl<L> FilteredLister<L> {
                     .start_after
                     .as_deref()
                     .is_none_or(|marker| parent > marker)
-                && implied
-                    .returned
-                    .as_ref()
-                    .is_none_or(|returned| !returned.contains(parent))
+                && !implied.returned.contains(parent)
                 && accepts(parent, true)
             {
-                if let Some(returned) = &mut implied.returned {
-                    returned.insert(parent.to_owned());
-                }
+                implied.returned.insert(parent.to_owned());
                 implied.checked.clear();
                 implied.checked.push_str(parent);
                 let parent = oio::Entry::new(parent, MetadataBuilder::dir().build());
@@ -748,12 +613,7 @@ impl<L> FilteredLister<L> {
         };
         implied.checked.clear();
         implied.checked.push_str(&path[..directory_len]);
-        let repeated = is_dir
-            && implied
-                .returned
-                .as_mut()
-                .is_some_and(|returned| !returned.insert(path.to_owned()));
-        if !accepts(path, is_dir) || repeated {
+        if !accepts(path, is_dir) || (is_dir && !implied.returned.insert(path.to_owned())) {
             return None;
         }
         Some(entry)

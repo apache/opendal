@@ -1028,4 +1028,84 @@ mod tests {
         let (_, error) = glob_list(&simulated, "/", "keep/*.txt", false).await;
         assert_eq!(error, Some(ErrorKind::Unsupported));
     }
+
+    #[tokio::test]
+    async fn read_range_semantics_on_git_blobs() {
+        let (_temp, dir) = init_repo();
+        std::fs::write(dir.join("plain.txt"), b"0123456789").unwrap();
+        std::fs::write(dir.join("empty.txt"), b"").unwrap();
+        commit_all(&dir, "initial");
+
+        let repository = file_url(&dir);
+        let op = Operator::new(
+            GitBuilder::default()
+                .repository(&repository)
+                .resolve_lfs(false),
+        )
+        .unwrap();
+
+        assert!(
+            op.read_with("plain.txt")
+                .range(15..)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            op.read_with("plain.txt")
+                .range(6..)
+                .limit(100)
+                .await
+                .unwrap()
+                .to_bytes(),
+            Bytes::from_static(b"6789")
+        );
+        assert_eq!(
+            op.read_with("plain.txt")
+                .range(10..)
+                .limit(4)
+                .await
+                .unwrap_err()
+                .kind(),
+            ErrorKind::RangeNotSatisfied
+        );
+        assert_eq!(
+            op.read_with("empty.txt").limit(1).await.unwrap_err().kind(),
+            ErrorKind::RangeNotSatisfied
+        );
+
+        let service = GitBuilder::default()
+            .repository(&repository)
+            .resolve_lfs(false)
+            .build()
+            .unwrap();
+        let ctx = OperationContext::new();
+        let reader = service.read(&ctx, "plain.txt", OpRead::default()).unwrap();
+        let (rp, suffix) = oio::Read::read(&reader, BytesRange::suffix(4))
+            .await
+            .unwrap();
+        assert_eq!(rp.metadata().unwrap().content_length(), 10);
+        assert_eq!(suffix.to_bytes(), Bytes::from_static(b"6789"));
+
+        let (_, full_suffix) = oio::Read::read(&reader, BytesRange::suffix(20))
+            .await
+            .unwrap();
+        assert_eq!(full_suffix.to_bytes(), Bytes::from_static(b"0123456789"));
+
+        let (_, empty) = oio::Read::read(&reader, BytesRange::new(100, Some(0)))
+            .await
+            .unwrap();
+        assert!(empty.is_empty());
+
+        let err = oio::Read::read(&reader, BytesRange::new(10, Some(4)))
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::RangeNotSatisfied);
+
+        let empty_reader = service.read(&ctx, "empty.txt", OpRead::default()).unwrap();
+        let err = oio::Read::read(&empty_reader, BytesRange::new(0, Some(1)))
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::RangeNotSatisfied);
+    }
 }

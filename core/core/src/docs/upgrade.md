@@ -5,9 +5,10 @@
 The `metrics`, `prometheus`, `prometheus-client`, `fastmetrics`, and
 `otelmetrics` layers add an `http_method` label to all HTTP metrics. The label
 holds the request method, such as `GET` or `PROPFIND`. The
-`opendal-layer-observe-metrics-common` docs list the reported methods. Each
-other method reports as `_OTHER`. Operation metrics keep their labels. Update
-metrics consumers and dashboards that assume the previous HTTP metric label set.
+[`opendal-layer-observe-metrics-common`](https://docs.rs/opendal-layer-observe-metrics-common)
+docs list the reported methods. Each other method reports as `_OTHER`.
+Operation metrics keep their labels. Update metrics consumers and dashboards
+that assume the previous HTTP metric label set.
 
 `opendal_layer_observe_metrics_common::MetricLabels` has a new public field,
 `http_method`. A struct literal or pattern that names every field and has no

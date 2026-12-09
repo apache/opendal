@@ -57,17 +57,17 @@
 //!
 //! ## Label Descriptions
 //!
-//! | Label             | Description                                             | Example Values                  |
-//! |-------------------|---------------------------------------------------------|---------------------------------|
-//! | scheme            | The storage service scheme                              | s3, gcs, azblob, fs, memory     |
-//! | namespace         | The storage service namespace (bucket, container, etc.) | my-bucket, my-container         |
-//! | root              | The root path within the namespace                      | /data, /backup                  |
-//! | operation         | The operation being performed                           | read, write, stat, list, delete |
-//! | path              | The path of the object being operated on                | /path/to/file.txt               |
-//! | error             | The error type or message for error metrics             | not_found, permission_denied    |
-//! | status_code       | The HTTP status code for HTTP error metrics             | 404, 403, 500                   |
-//! | service_operation | The service-specific request name                       | GetObject, UploadPart           |
-//! | http_method       | The HTTP request method; other methods are `_OTHER`     | GET, PUT, PROPFIND, _OTHER      |
+//! | Label             | Description                                                | Example Values                  |
+//! |-------------------|------------------------------------------------------------|---------------------------------|
+//! | scheme            | The storage service scheme                                 | s3, gcs, azblob, fs, memory     |
+//! | namespace         | The storage service namespace (bucket, container, etc.)    | my-bucket, my-container         |
+//! | root              | The root path within the namespace                         | /data, /backup                  |
+//! | operation         | The operation being performed                              | read, write, stat, list, delete |
+//! | path              | The path of the object being operated on                   | /path/to/file.txt               |
+//! | error             | The error type or message for error metrics                | not_found, permission_denied    |
+//! | status_code       | The HTTP status code for HTTP error metrics                | 404, 403, 500                   |
+//! | service_operation | The service-specific request name, if the service sets one | GetObject, UploadPart           |
+//! | http_method       | The HTTP request method; other methods are `_OTHER`        | GET, PUT, PROPFIND, _OTHER      |
 //!
 //! `http_method` reports these methods by name: `CONNECT`, `DELETE`, `GET`, `HEAD`,
 //! `OPTIONS`, `PATCH`, `POST`, `PUT`, `TRACE`, and the WebDAV methods `COPY`, `MKCOL`,
@@ -211,7 +211,6 @@ pub static LABEL_SERVICE_OPERATION: &str = "service_operation";
 /// The metric label for the HTTP request method (e.g., "GET", "PROPFIND").
 pub static LABEL_HTTP_METHOD: &str = "http_method";
 
-/// Methods that HTTP metrics report by name. Every other method reports as `_OTHER`.
 const HTTP_METHOD_LABELS: &[&str] = &[
     "CONNECT",
     "DELETE",
@@ -1715,7 +1714,7 @@ mod tests {
         let request_size = request_body.len() as u64;
 
         let resp = fetcher
-            .fetch(build_http_request_with_body(request_body))
+            .fetch(build_http_request_with_method("PROPFIND", request_body))
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
@@ -1758,6 +1757,12 @@ mod tests {
         );
         assert_eq!(mock.count_metric("opendal_http_connection_errors_total"), 0);
         assert_eq!(mock.gauge_value("opendal_http_executing"), 0);
+        let observations = mock.observations.lock().unwrap();
+        assert!(
+            observations
+                .iter()
+                .all(|(labels, _)| labels.http_method == Some("PROPFIND"))
+        );
     }
 
     #[tokio::test]
@@ -1872,7 +1877,9 @@ mod tests {
             let fetcher =
                 build_metrics_http_fetcher(mock.clone(), MockFetchBehavior::ConnectionError);
 
-            let res = fetcher.fetch(build_http_request()).await;
+            let res = fetcher
+                .fetch(build_http_request_with_method("DELETE", Buffer::new()))
+                .await;
             assert!(res.is_err());
 
             assert_eq!(mock.count_metric("opendal_http_connection_errors_total"), 1);
@@ -1882,6 +1889,12 @@ mod tests {
                     .is_some()
             );
             assert_eq!(mock.gauge_value("opendal_http_executing"), 0);
+            let observations = mock.observations.lock().unwrap();
+            assert!(
+                observations
+                    .iter()
+                    .all(|(labels, _)| labels.http_method == Some("DELETE"))
+            );
         })
         .await
         .unwrap();
@@ -1911,57 +1924,6 @@ mod tests {
 
         let unknown = http::Method::from_bytes(b"REPORT").unwrap();
         assert_eq!(http_method_label(&unknown), "_OTHER");
-    }
-
-    #[tokio::test]
-    async fn test_http_metrics_carry_request_method() {
-        let mock = MockInterceptor::default();
-        let fetcher = build_metrics_http_fetcher(
-            mock.clone(),
-            MockFetchBehavior::Respond(StatusCode::NOT_FOUND, vec![Ok(Buffer::from("missing"))]),
-        );
-
-        let req = build_http_request_with_method("PROPFIND", Buffer::from("<propfind/>"));
-        let resp = fetcher.fetch(req).await.unwrap();
-        resp.into_body().to_buffer().await.unwrap();
-
-        let observations = mock.observations.lock().unwrap();
-        let mut names: Vec<&str> = observations.iter().map(|(_, v)| v.name()).collect();
-        names.sort_unstable();
-        names.dedup();
-        assert_eq!(
-            names,
-            [
-                "opendal_http_executing",
-                "opendal_http_request_bytes",
-                "opendal_http_request_bytes_rate",
-                "opendal_http_request_duration_seconds",
-                "opendal_http_response_bytes",
-                "opendal_http_response_bytes_rate",
-                "opendal_http_response_duration_seconds",
-                "opendal_http_status_errors_total",
-            ]
-        );
-        for (labels, value) in observations.iter() {
-            assert_eq!(labels.http_method, Some("PROPFIND"), "{}", value.name());
-        }
-    }
-
-    #[tokio::test]
-    async fn test_http_connection_error_carries_request_method() {
-        let mock = MockInterceptor::default();
-        let fetcher = build_metrics_http_fetcher(mock.clone(), MockFetchBehavior::ConnectionError);
-
-        let req = build_http_request_with_method("DELETE", Buffer::new());
-        assert!(fetcher.fetch(req).await.is_err());
-
-        let observations = mock.observations.lock().unwrap();
-        let methods: Vec<_> = observations
-            .iter()
-            .filter(|(_, v)| matches!(v, MetricValue::HttpConnectionErrorsTotal))
-            .map(|(labels, _)| labels.http_method)
-            .collect();
-        assert_eq!(methods, [Some("DELETE")]);
     }
 
     #[tokio::test]

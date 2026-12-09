@@ -620,16 +620,29 @@ mod tests {
         }
     }
 
+    struct MockLfsStreamRead {
+        reader: GitReader,
+        pointer: LfsPointer,
+    }
+
+    impl oio::StreamRead for MockLfsStreamRead {
+        async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
+            self.reader.open_lfs(range, &self.pointer).await
+        }
+    }
+
     #[tokio::test]
     async fn lfs_reader_clamps_overflowing_bounded_range() {
+        use opendal_core::raw::oio::Read as _;
+
         for honors_range in [false, true] {
             let mut transport = MockTransport::new(b"0123456789");
             transport.honors_range = honors_range;
-            let reader = reader(transport.clone());
-            let pointer = pointer(&transport);
+            let git_reader = reader(transport.clone());
+            let lfs_pointer = pointer(&transport);
 
-            let (rp, stream) = reader
-                .open_lfs(BytesRange::new(6, Some(u64::MAX)), &pointer)
+            let (rp, stream) = git_reader
+                .open_lfs(BytesRange::new(6, Some(u64::MAX)), &lfs_pointer)
                 .await
                 .unwrap();
             assert_eq!(rp.metadata().unwrap().content_length(), 10);
@@ -641,6 +654,42 @@ mod tests {
             assert_eq!(
                 transport.range.lock().unwrap().as_deref(),
                 Some("bytes=6-9"),
+                "honors_range={honors_range}"
+            );
+
+            let stream_reader = oio::StreamReader::new(MockLfsStreamRead {
+                reader: reader(transport.clone()),
+                pointer: lfs_pointer,
+            });
+            let (rp, stream) = stream_reader
+                .open(BytesRange::new(6, Some(100)))
+                .await
+                .unwrap();
+            assert_eq!(rp.metadata().unwrap().content_length(), 10);
+            assert_eq!(
+                collect_stream(stream).await,
+                b"6789",
+                "honors_range={honors_range}"
+            );
+            assert_eq!(
+                stream_reader
+                    .read(BytesRange::new(6, Some(100)))
+                    .await
+                    .unwrap_err()
+                    .kind(),
+                ErrorKind::Unexpected,
+                "honors_range={honors_range}"
+            );
+            let (_, suffix_buf) = stream_reader.read(BytesRange::suffix(4)).await.unwrap();
+            assert_eq!(
+                suffix_buf.to_bytes(),
+                Bytes::from_static(b"6789"),
+                "honors_range={honors_range}"
+            );
+            let (_, full_suffix_buf) = stream_reader.read(BytesRange::suffix(20)).await.unwrap();
+            assert_eq!(
+                full_suffix_buf.to_bytes(),
+                Bytes::from_static(b"0123456789"),
                 "honors_range={honors_range}"
             );
         }

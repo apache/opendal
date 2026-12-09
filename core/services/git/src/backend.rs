@@ -131,6 +131,7 @@ impl Builder for GitBuilder {
         let capability = Capability::new()
             .with_stat(true)
             .with_read(true)
+            .with_read_with_suffix(true)
             .with_list(true)
             .with_list_with_glob(true);
 
@@ -1044,7 +1045,65 @@ mod tests {
                 .resolve_lfs(false),
         )
         .unwrap();
+        assert!(op.info().capability().read_with_suffix());
 
+        let native_no_sim = Operator::new(
+            GitBuilder::default()
+                .repository(&repository)
+                .resolve_lfs(false),
+        )
+        .unwrap()
+        .layer(SimulateLayer::default().with_read_with_suffix(false));
+        assert!(native_no_sim.info().capability().read_with_suffix());
+        assert_eq!(
+            native_no_sim
+                .read_with("plain.txt")
+                .range(BytesRange::suffix(4))
+                .await
+                .unwrap()
+                .to_bytes(),
+            Bytes::from_static(b"6789")
+        );
+
+        assert_eq!(
+            op.read_with("plain.txt")
+                .range(BytesRange::suffix(4))
+                .await
+                .unwrap()
+                .to_bytes(),
+            Bytes::from_static(b"6789")
+        );
+        assert_eq!(
+            op.read_with("plain.txt")
+                .range(BytesRange::suffix(20))
+                .await
+                .unwrap()
+                .to_bytes(),
+            Bytes::from_static(b"0123456789")
+        );
+        assert!(
+            op.read_with("plain.txt")
+                .range(BytesRange::suffix(0))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            op.read_with("plain.txt")
+                .limit(2)
+                .range(BytesRange::suffix(4))
+                .await
+                .unwrap()
+                .to_bytes(),
+            Bytes::from_static(b"67")
+        );
+        assert!(
+            op.read_with("plain.txt")
+                .range(10..)
+                .await
+                .unwrap()
+                .is_empty()
+        );
         assert!(
             op.read_with("plain.txt")
                 .range(15..)
@@ -1063,6 +1122,24 @@ mod tests {
         );
         assert_eq!(
             op.read_with("plain.txt")
+                .range(6..106)
+                .limit(100)
+                .await
+                .unwrap()
+                .to_bytes(),
+            Bytes::from_static(b"6789")
+        );
+        assert_eq!(
+            op.read_with("plain.txt")
+                .range(6..)
+                .limit(u64::MAX)
+                .await
+                .unwrap()
+                .to_bytes(),
+            Bytes::from_static(b"6789")
+        );
+        assert_eq!(
+            op.read_with("plain.txt")
                 .range(10..)
                 .limit(4)
                 .await
@@ -1074,6 +1151,13 @@ mod tests {
             op.read_with("empty.txt").limit(1).await.unwrap_err().kind(),
             ErrorKind::RangeNotSatisfied
         );
+        assert!(
+            op.read_with("empty.txt")
+                .range(BytesRange::suffix(4))
+                .await
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(
             op.read_with("plain.txt")
                 .range(6..106)
@@ -1081,6 +1165,51 @@ mod tests {
                 .unwrap_err()
                 .kind(),
             ErrorKind::Unexpected
+        );
+
+        let reader_api = op.reader("plain.txt").await.unwrap();
+        assert_eq!(
+            reader_api.read(2..6).await.unwrap().to_bytes(),
+            Bytes::from_static(b"2345")
+        );
+        assert_eq!(
+            reader_api.read(6..).await.unwrap().to_bytes(),
+            Bytes::from_static(b"6789")
+        );
+        assert!(reader_api.read(15..).await.unwrap().is_empty());
+        assert_eq!(
+            reader_api
+                .read(BytesRange::suffix(4))
+                .await
+                .unwrap()
+                .to_bytes(),
+            Bytes::from_static(b"6789")
+        );
+        assert_eq!(
+            reader_api
+                .read(BytesRange::suffix(20))
+                .await
+                .unwrap()
+                .to_bytes(),
+            Bytes::from_static(b"0123456789")
+        );
+        assert_eq!(
+            reader_api.read(6..106).await.unwrap_err().kind(),
+            ErrorKind::Unexpected
+        );
+        assert_eq!(
+            reader_api.read(10..14).await.unwrap_err().kind(),
+            ErrorKind::RangeNotSatisfied
+        );
+
+        let chunked_reader = op.reader_with("plain.txt").chunk(3).await.unwrap();
+        assert_eq!(
+            chunked_reader
+                .read(BytesRange::suffix(7))
+                .await
+                .unwrap()
+                .to_bytes(),
+            Bytes::from_static(b"3456789")
         );
 
         let service = GitBuilder::default()
@@ -1103,6 +1232,13 @@ mod tests {
         assert_eq!(
             clamped_stream.read_all().await.unwrap().to_bytes(),
             Bytes::from_static(b"6789")
+        );
+        assert_eq!(
+            oio::Read::read(&reader, BytesRange::new(6, Some(100)))
+                .await
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Unexpected
         );
 
         let (_, full_suffix) = oio::Read::read(&reader, BytesRange::suffix(20))

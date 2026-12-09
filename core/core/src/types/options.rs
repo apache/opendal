@@ -157,6 +157,9 @@ pub struct ListOptions {
     pub limit: Option<usize>,
     /// Start listing after this key, excluding the key itself.
     ///
+    /// List results have no guaranteed order. When using [`Self::glob`], a new
+    /// request resumes by key alone.
+    ///
     /// Setting this requires [`Capability::list_with_start_after`](crate::Capability::list_with_start_after).
     pub start_after: Option<String>,
     /// Whether to list recursively under the prefix; default `false`.
@@ -194,6 +197,11 @@ pub struct ListOptions {
     /// `start_after`, `versions`, or `deleted` during client-side simulation
     /// also requires [`Capability::list_with_recursive`](crate::Capability::list_with_recursive).
     /// Empty or malformed patterns fail with [`crate::ErrorKind::ConfigInvalid`].
+    ///
+    /// OpenDAL can infer parent directories from object keys. A new request
+    /// with [`Self::start_after`] carries no record of which implied directories
+    /// a previous lister returned. To receive each matching implied directory
+    /// once, start without a marker and consume the same [`crate::Lister`] to the end.
     pub glob: Option<String>,
 }
 

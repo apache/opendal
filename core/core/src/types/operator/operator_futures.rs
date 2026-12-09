@@ -1629,6 +1629,9 @@ impl<F: Future<Output = Result<Vec<Entry>>>> FutureList<F> {
 
     /// Start listing after this key, excluding the key itself.
     ///
+    /// For glob listings, see [`options::ListOptions::glob`] for how resuming
+    /// by key affects implied directories.
+    ///
     /// Requires [`Capability::list_with_start_after`]; otherwise the operation
     /// fails with [`ErrorKind::Unsupported`].
     pub fn start_after(mut self, v: &str) -> Self {
@@ -1691,6 +1694,9 @@ impl<F: Future<Output = Result<Lister>>> FutureLister<F> {
     }
 
     /// Start listing after this key, excluding the key itself.
+    ///
+    /// For glob listings, see [`options::ListOptions::glob`] for how resuming
+    /// by key affects implied directories.
     ///
     /// Requires [`Capability::list_with_start_after`]; otherwise the operation
     /// fails with [`ErrorKind::Unsupported`].

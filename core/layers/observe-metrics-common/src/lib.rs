@@ -43,29 +43,31 @@
 //!
 //! These metrics track the underlying HTTP requests made by OpenDAL services that use HTTP.
 //!
-//! | Metric Name                      | Type      | Description                                                                                | Labels                                          |
-//! |----------------------------------|-----------|--------------------------------------------------------------------------------------------|-------------------------------------------------|
-//! | http_connection_errors_total     | Counter   | Total number of HTTP requests that failed before receiving a response                      | scheme, namespace, root, operation, error       |
-//! | http_status_errors_total         | Counter   | Total number of HTTP requests that received error status codes (non-2xx responses)         | scheme, namespace, root, operation, status      |
-//! | http_executing                   | Gauge     | Number of HTTP requests currently in flight from this client                               | scheme, namespace, root                         |
-//! | http_request_bytes               | Histogram | Histogram of HTTP request body sizes in bytes                                              | scheme, namespace, root, operation              |
-//! | http_request_bytes_rate          | Histogram | Histogram of HTTP request bytes per second rates                                           | scheme, namespace, root, operation              |
-//! | http_request_duration_seconds    | Histogram | Histogram of time spent sending HTTP requests, from first byte sent to first byte received | scheme, namespace, root, operation              |
-//! | http_response_bytes              | Histogram | Histogram of HTTP response body sizes in bytes                                             | scheme, namespace, root, operation              |
-//! | http_response_bytes_rate         | Histogram | Histogram of HTTP response bytes per second rates                                          | scheme, namespace, root, operation              |
-//! | http_response_duration_seconds   | Histogram | Histogram of time spent receiving HTTP responses, from first byte to last byte received    | scheme, namespace, root, operation              |
+//! | Metric Name                      | Type      | Description                                                                                | Labels                                                                          |
+//! |----------------------------------|-----------|--------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------|
+//! | http_connection_errors_total     | Counter   | Total number of HTTP requests that failed before receiving a response                      | scheme, namespace, root, operation, service_operation, http_method              |
+//! | http_status_errors_total         | Counter   | Total number of HTTP requests that received error status codes (non-2xx responses)         | scheme, namespace, root, operation, service_operation, http_method, status_code |
+//! | http_executing                   | Gauge     | Number of HTTP requests currently in flight from this client                               | scheme, namespace, root, operation, service_operation, http_method              |
+//! | http_request_bytes               | Histogram | Histogram of HTTP request body sizes in bytes                                              | scheme, namespace, root, operation, service_operation, http_method              |
+//! | http_request_bytes_rate          | Histogram | Histogram of HTTP request bytes per second rates                                           | scheme, namespace, root, operation, service_operation, http_method              |
+//! | http_request_duration_seconds    | Histogram | Histogram of time spent sending HTTP requests, from first byte sent to first byte received | scheme, namespace, root, operation, service_operation, http_method              |
+//! | http_response_bytes              | Histogram | Histogram of HTTP response body sizes in bytes                                             | scheme, namespace, root, operation, service_operation, http_method              |
+//! | http_response_bytes_rate         | Histogram | Histogram of HTTP response bytes per second rates                                          | scheme, namespace, root, operation, service_operation, http_method              |
+//! | http_response_duration_seconds   | Histogram | Histogram of time spent receiving HTTP responses, from first byte to last byte received    | scheme, namespace, root, operation, service_operation, http_method              |
 //!
 //! ## Label Descriptions
 //!
-//! | Label     | Description                                                   | Example Values                         |
-//! |-----------|---------------------------------------------------------------|----------------------------------------|
-//! | scheme    | The storage service scheme                                    | s3, gcs, azblob, fs, memory            |
-//! | namespace | The storage service namespace (bucket, container, etc.)       | my-bucket, my-container                |
-//! | root      | The root path within the namespace                            | /data, /backup                         |
-//! | operation | The operation being performed                                 | read, write, stat, list, delete        |
-//! | path      | The path of the object being operated on                      | /path/to/file.txt                      |
-//! | error     | The error type or message for error metrics                   | not_found, permission_denied           |
-//! | status    | The HTTP status code for HTTP error metrics                   | 404, 403, 500                          |
+//! | Label             | Description                                             | Example Values                  |
+//! |-------------------|---------------------------------------------------------|---------------------------------|
+//! | scheme            | The storage service scheme                              | s3, gcs, azblob, fs, memory     |
+//! | namespace         | The storage service namespace (bucket, container, etc.) | my-bucket, my-container         |
+//! | root              | The root path within the namespace                      | /data, /backup                  |
+//! | operation         | The operation being performed                           | read, write, stat, list, delete |
+//! | path              | The path of the object being operated on                | /path/to/file.txt               |
+//! | error             | The error type or message for error metrics             | not_found, permission_denied    |
+//! | status_code       | The HTTP status code for HTTP error metrics             | 404, 403, 500                   |
+//! | service_operation | The service-specific request name                       | GetObject, UploadPart           |
+//! | http_method       | The HTTP request method; other methods are `_OTHER`     | GET, PUT, PROPFIND, _OTHER      |
 //!
 //! ## Metric Types
 //!
@@ -202,6 +204,36 @@ pub static LABEL_ERROR: &str = "error";
 pub static LABEL_STATUS_CODE: &str = "status_code";
 /// The metric label for the service-specific operation (e.g., "GetObject", "UploadPart").
 pub static LABEL_SERVICE_OPERATION: &str = "service_operation";
+/// The metric label for the HTTP request method (e.g., "GET", "PROPFIND").
+pub static LABEL_HTTP_METHOD: &str = "http_method";
+
+/// Methods that HTTP metrics report by name. Every other method reports as `_OTHER`.
+const HTTP_METHOD_LABELS: &[&str] = &[
+    "CONNECT",
+    "DELETE",
+    "GET",
+    "HEAD",
+    "OPTIONS",
+    "PATCH",
+    "POST",
+    "PUT",
+    "TRACE",
+    // WebDAV methods that the webdav service sends.
+    "COPY",
+    "MKCOL",
+    "MOVE",
+    "PROPFIND",
+    "PROPPATCH",
+];
+
+fn http_method_label(method: &http::Method) -> &'static str {
+    let method = method.as_str();
+    HTTP_METHOD_LABELS
+        .iter()
+        .find(|known| **known == method)
+        .copied()
+        .unwrap_or("_OTHER")
+}
 
 /// MetricLabels are the labels for the metrics.
 ///
@@ -232,6 +264,9 @@ pub struct MetricLabels {
     pub status_code: Option<StatusCode>,
     /// The service-specific operation name as an optional supplement for operation name.
     pub service_operation: Option<&'static str>,
+    /// The method of the HTTP request, such as `GET` or `PROPFIND`.
+    /// Only populated for HTTP metrics. A method outside the known set is `_OTHER`.
+    pub http_method: Option<&'static str>,
 }
 
 impl MetricLabels {
@@ -599,6 +634,7 @@ impl<I: MetricsIntercept> HttpTransport for MetricsHttpTransport<I> {
                 .unwrap_or("unknown"),
         );
         labels.service_operation = req.extensions().get::<ServiceOperation>().map(|s| s.0);
+        labels.http_method = Some(http_method_label(req.method()));
 
         let start = Instant::now();
         let req_size = req.body().len() as u64;
@@ -1413,6 +1449,7 @@ impl<C: oio::Copy, I: MetricsIntercept> oio::Copy for MetricsWrapper<C, I> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
     use std::collections::VecDeque;
     use std::sync::Mutex;
     use std::time::Instant;
@@ -1588,6 +1625,12 @@ mod tests {
         let mut req = http::Request::new(body);
         *req.uri_mut() = "https://example.com/test".parse().unwrap();
         req.extensions_mut().insert(Operation::Read);
+        req
+    }
+
+    fn build_http_request_with_method(method: &str, body: Buffer) -> http::Request<Buffer> {
+        let mut req = build_http_request_with_body(body);
+        *req.method_mut() = http::Method::from_bytes(method.as_bytes()).unwrap();
         req
     }
 
@@ -1838,6 +1881,129 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    #[test]
+    fn test_http_method_label_keeps_known_methods_and_maps_others() {
+        for method in [
+            "CONNECT",
+            "DELETE",
+            "GET",
+            "HEAD",
+            "OPTIONS",
+            "PATCH",
+            "POST",
+            "PUT",
+            "TRACE",
+            "COPY",
+            "MKCOL",
+            "MOVE",
+            "PROPFIND",
+            "PROPPATCH",
+        ] {
+            let parsed = http::Method::from_bytes(method.as_bytes()).unwrap();
+            assert_eq!(http_method_label(&parsed), method);
+        }
+
+        let unknown = http::Method::from_bytes(b"REPORT").unwrap();
+        assert_eq!(http_method_label(&unknown), "_OTHER");
+    }
+
+    #[tokio::test]
+    async fn test_http_metrics_carry_request_method() {
+        let mock = MockInterceptor::default();
+        let fetcher = build_metrics_http_fetcher(
+            mock.clone(),
+            MockFetchBehavior::Respond(StatusCode::NOT_FOUND, vec![Ok(Buffer::from("missing"))]),
+        );
+
+        let req = build_http_request_with_method("PROPFIND", Buffer::from("<propfind/>"));
+        let resp = fetcher.fetch(req).await.unwrap();
+        resp.into_body().to_buffer().await.unwrap();
+
+        let observations = mock.observations.lock().unwrap();
+        let mut names: Vec<&str> = observations.iter().map(|(_, v)| v.name()).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(
+            names,
+            [
+                "opendal_http_executing",
+                "opendal_http_request_bytes",
+                "opendal_http_request_bytes_rate",
+                "opendal_http_request_duration_seconds",
+                "opendal_http_response_bytes",
+                "opendal_http_response_bytes_rate",
+                "opendal_http_response_duration_seconds",
+                "opendal_http_status_errors_total",
+            ]
+        );
+        for (labels, value) in observations.iter() {
+            assert_eq!(labels.http_method, Some("PROPFIND"), "{}", value.name());
+        }
+    }
+
+    #[tokio::test]
+    async fn test_http_connection_error_carries_request_method() {
+        let mock = MockInterceptor::default();
+        let fetcher = build_metrics_http_fetcher(mock.clone(), MockFetchBehavior::ConnectionError);
+
+        let req = build_http_request_with_method("DELETE", Buffer::new());
+        assert!(fetcher.fetch(req).await.is_err());
+
+        let observations = mock.observations.lock().unwrap();
+        let methods: Vec<_> = observations
+            .iter()
+            .filter(|(_, v)| matches!(v, MetricValue::HttpConnectionErrorsTotal))
+            .map(|(labels, _)| labels.http_method)
+            .collect();
+        assert_eq!(methods, [Some("DELETE")]);
+    }
+
+    #[tokio::test]
+    async fn test_http_executing_returns_to_zero_for_each_method() {
+        let mock = MockInterceptor::default();
+        let cases = [
+            (
+                "GET",
+                MockFetchBehavior::Respond(StatusCode::OK, vec![Ok(Buffer::from("ok"))]),
+            ),
+            (
+                "PUT",
+                MockFetchBehavior::Respond(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    vec![Ok(Buffer::from("error"))],
+                ),
+            ),
+            ("PROPFIND", MockFetchBehavior::ConnectionError),
+            (
+                "REPORT",
+                MockFetchBehavior::Respond(StatusCode::OK, vec![Ok(Buffer::from("ok"))]),
+            ),
+        ];
+        for (method, behavior) in cases {
+            let fetcher = build_metrics_http_fetcher(mock.clone(), behavior);
+            let req = build_http_request_with_method(method, Buffer::new());
+            if let Ok(resp) = fetcher.fetch(req).await {
+                resp.into_body().to_buffer().await.unwrap();
+            }
+        }
+
+        let mut executing: HashMap<Option<&str>, isize> = HashMap::new();
+        for (labels, value) in mock.observations.lock().unwrap().iter() {
+            if let MetricValue::HttpExecuting(n) = value {
+                *executing.entry(labels.http_method).or_default() += n;
+            }
+        }
+        assert_eq!(
+            executing,
+            HashMap::from([
+                (Some("GET"), 0),
+                (Some("PUT"), 0),
+                (Some("PROPFIND"), 0),
+                (Some("_OTHER"), 0),
+            ])
+        );
     }
 
     #[tokio::test]
@@ -2730,6 +2896,11 @@ mod tests {
                     "missing duration histogram for {op_name}"
                 );
             }
+            assert!(
+                observations
+                    .iter()
+                    .all(|(labels, _)| labels.http_method.is_none())
+            );
         })
         .await
         .unwrap();

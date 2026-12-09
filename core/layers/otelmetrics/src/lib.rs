@@ -433,7 +433,7 @@ impl observe::MetricsIntercept for OtelMetricsInterceptor {
 
 impl OtelMetricsInterceptor {
     fn create_attributes(&self, attrs: observe::MetricLabels) -> Vec<KeyValue> {
-        let mut attributes = Vec::with_capacity(6);
+        let mut attributes = Vec::with_capacity(7);
 
         attributes.extend([
             KeyValue::new(observe::LABEL_SCHEME, attrs.scheme),
@@ -458,6 +458,10 @@ impl OtelMetricsInterceptor {
                 observe::LABEL_SERVICE_OPERATION,
                 service_operation,
             ));
+        }
+
+        if let Some(http_method) = attrs.http_method {
+            attributes.push(KeyValue::new(observe::LABEL_HTTP_METHOD, http_method));
         }
 
         attributes
@@ -503,5 +507,62 @@ fn register_f64_histogram_meter(
         builder.with_unit(unit).build()
     } else {
         builder.build()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use opendal_layer_observe_metrics_common as observe;
+
+    use super::OtelMetricsLayer;
+
+    #[test]
+    fn test_http_attributes_carry_http_method_and_operation_attributes_do_not() {
+        let meter = opentelemetry::global::meter("opendal-test");
+        let layer = OtelMetricsLayer::builder().register(&meter);
+        let attribute_pairs = |labels| {
+            layer
+                .interceptor
+                .create_attributes(labels)
+                .into_iter()
+                .map(|kv| (kv.key.to_string(), kv.value.to_string()))
+                .collect::<Vec<_>>()
+        };
+        let http_labels = observe::MetricLabels {
+            scheme: "memory",
+            namespace: "test".into(),
+            root: "/".into(),
+            operation: "read",
+            service_operation: Some("GetObject"),
+            http_method: Some("PROPFIND"),
+            ..Default::default()
+        };
+        let operation_labels = observe::MetricLabels {
+            service_operation: None,
+            http_method: None,
+            ..http_labels.clone()
+        };
+
+        let pair = |key: &str, value: &str| (key.to_string(), value.to_string());
+        assert_eq!(
+            attribute_pairs(http_labels),
+            [
+                pair("scheme", "memory"),
+                pair("namespace", "test"),
+                pair("root", "/"),
+                pair("operation", "read"),
+                pair("service_operation", "GetObject"),
+                pair("http_method", "PROPFIND"),
+            ]
+        );
+        assert_eq!(
+            attribute_pairs(operation_labels),
+            [
+                pair("scheme", "memory"),
+                pair("namespace", "test"),
+                pair("root", "/"),
+                pair("operation", "read"),
+            ]
+        );
     }
 }

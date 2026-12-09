@@ -163,7 +163,7 @@ struct OperationLabels(observe::MetricLabels);
 
 impl OperationLabels {
     fn into_labels(self) -> Vec<Label> {
-        let mut labels = Vec::with_capacity(6);
+        let mut labels = Vec::with_capacity(7);
 
         labels.extend([
             Label::new(observe::LABEL_SCHEME, self.0.scheme),
@@ -190,6 +190,65 @@ impl OperationLabels {
             ));
         }
 
+        if let Some(http_method) = self.0.http_method {
+            labels.push(Label::new(observe::LABEL_HTTP_METHOD, http_method));
+        }
+
         labels
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use opendal_layer_observe_metrics_common as observe;
+
+    use super::OperationLabels;
+
+    fn label_pairs(labels: observe::MetricLabels) -> Vec<(String, String)> {
+        OperationLabels(labels)
+            .into_labels()
+            .iter()
+            .map(|label| (label.key().to_string(), label.value().to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn test_http_labels_carry_http_method_and_operation_labels_do_not() {
+        let http_labels = observe::MetricLabels {
+            scheme: "memory",
+            namespace: "test".into(),
+            root: "/".into(),
+            operation: "read",
+            service_operation: Some("GetObject"),
+            http_method: Some("PROPFIND"),
+            ..Default::default()
+        };
+        let operation_labels = observe::MetricLabels {
+            service_operation: None,
+            http_method: None,
+            ..http_labels.clone()
+        };
+
+        let pair = |key: &str, value: &str| (key.to_string(), value.to_string());
+        assert_eq!(
+            label_pairs(http_labels),
+            [
+                pair("scheme", "memory"),
+                pair("namespace", "test"),
+                pair("root", "/"),
+                pair("operation", "read"),
+                pair("service_operation", "GetObject"),
+                pair("http_method", "PROPFIND"),
+            ]
+        );
+        assert_eq!(
+            label_pairs(operation_labels),
+            [
+                pair("scheme", "memory"),
+                pair("namespace", "test"),
+                pair("root", "/"),
+                pair("operation", "read"),
+            ]
+        );
     }
 }

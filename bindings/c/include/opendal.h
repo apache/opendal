@@ -3004,6 +3004,8 @@ void opendal_list_options_set_limit(struct opendal_list_options *opts, uintptr_t
  *
  * Start listing after this key, excluding the key itself.
  *
+ * List results have no guaranteed order.
+ *
  * Setting this requires `OPENDAL_CAP_LIST_WITH_START_AFTER`.
  *
  * The setter copies the string before returning. An empty string is an explicit

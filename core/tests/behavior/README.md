@@ -44,22 +44,22 @@ Use `capability=false` or `capability=true` to set boolean capabilities, and `ca
 
 ## Run
 
-Use `OPENDAL_TEST` to control which service to test:
+Use `OPENDAL_TEST` to control which service to test, and enable that service's `services-*` feature together with `tests` (only `memory` is always available):
 
 ```shell
-OPENDAL_TEST=fs cargo test behavior --features tests
+OPENDAL_TEST=fs cargo test behavior --features tests,services-fs
 ```
 
 To run certain types of tests(such as `write`), we use `behavior::test_write`.
 
 ```shell
-OPENDAL_TEST=fs cargo test behavior::test_write --features tests
+OPENDAL_TEST=fs cargo test behavior::test_write --features tests,services-fs
 ```
 
 You can also run specific test(such as `test_stat_dir`) for specific backend.
 
 ```shell
-OPENDAL_TEST=fs cargo test behavior::test_stat_dir --features tests
+OPENDAL_TEST=fs cargo test behavior::test_stat_dir --features tests,services-fs
 ```
 
 ## Run in Chrome

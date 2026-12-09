@@ -512,22 +512,26 @@ fn register_f64_histogram_meter(
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use opendal_layer_observe_metrics_common as observe;
+    use opendal_layer_observe_metrics_common::MetricsIntercept;
+    use opentelemetry::metrics::MeterProvider;
+    use opentelemetry_sdk::metrics::InMemoryMetricExporter;
+    use opentelemetry_sdk::metrics::PeriodicReader;
+    use opentelemetry_sdk::metrics::SdkMeterProvider;
+    use opentelemetry_sdk::metrics::data::AggregatedMetrics;
+    use opentelemetry_sdk::metrics::data::MetricData;
 
     use super::OtelMetricsLayer;
 
     #[test]
-    fn test_http_attributes_carry_http_method_and_operation_attributes_do_not() {
-        let meter = opentelemetry::global::meter("opendal-test");
-        let layer = OtelMetricsLayer::builder().register(&meter);
-        let attribute_pairs = |labels| {
-            layer
-                .interceptor
-                .create_attributes(labels)
-                .into_iter()
-                .map(|kv| (kv.key.to_string(), kv.value.to_string()))
-                .collect::<Vec<_>>()
-        };
+    fn test_http_series_carry_http_method_and_operation_series_do_not() {
+        let exporter = InMemoryMetricExporter::default();
+        let provider = SdkMeterProvider::builder()
+            .with_reader(PeriodicReader::builder(exporter.clone()).build())
+            .build();
+        let layer = OtelMetricsLayer::builder().register(&provider.meter("opendal-test"));
         let http_labels = observe::MetricLabels {
             scheme: "memory",
             namespace: "test".into(),
@@ -542,26 +546,39 @@ mod tests {
             http_method: None,
             ..http_labels.clone()
         };
-
-        let pair = |key: &str, value: &str| (key.to_string(), value.to_string());
-        assert_eq!(
-            attribute_pairs(http_labels),
-            [
-                pair("scheme", "memory"),
-                pair("namespace", "test"),
-                pair("root", "/"),
-                pair("operation", "read"),
-                pair("service_operation", "GetObject"),
-                pair("http_method", "PROPFIND"),
-            ]
+        let duration = Duration::from_millis(1);
+        layer.interceptor.observe(
+            http_labels,
+            observe::MetricValue::HttpRequestDurationSeconds(duration),
         );
+        layer.interceptor.observe(
+            operation_labels,
+            observe::MetricValue::OperationDurationSeconds(duration),
+        );
+        provider.force_flush().unwrap();
+
+        let mut series = Vec::new();
+        for resource in exporter.get_finished_metrics().unwrap() {
+            for metric in resource.scope_metrics().flat_map(|scope| scope.metrics()) {
+                let AggregatedMetrics::F64(MetricData::Histogram(histogram)) = metric.data() else {
+                    continue;
+                };
+                for point in histogram.data_points() {
+                    let mut attributes = point
+                        .attributes()
+                        .map(|kv| format!("{}={}", kv.key, kv.value))
+                        .collect::<Vec<_>>();
+                    attributes.sort();
+                    series.push(format!("{}{{{}}}", metric.name(), attributes.join(",")));
+                }
+            }
+        }
+        series.sort();
         assert_eq!(
-            attribute_pairs(operation_labels),
+            series,
             [
-                pair("scheme", "memory"),
-                pair("namespace", "test"),
-                pair("root", "/"),
-                pair("operation", "read"),
+                "opendal.http.request.duration{http_method=PROPFIND,namespace=test,operation=read,root=/,scheme=memory,service_operation=GetObject}",
+                "opendal.operation.duration{namespace=test,operation=read,root=/,scheme=memory}",
             ]
         );
     }

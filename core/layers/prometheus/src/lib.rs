@@ -750,8 +750,15 @@ mod tests {
         };
         let duration = Duration::from_millis(1);
         layer.interceptor.observe(
-            http_labels,
+            http_labels.clone(),
             observe::MetricValue::HttpRequestDurationSeconds(duration),
+        );
+        layer.interceptor.observe(
+            observe::MetricLabels {
+                status_code: 404u16.try_into().ok(),
+                ..http_labels.clone()
+            },
+            observe::MetricValue::HttpStatusErrorsTotal,
         );
         layer.interceptor.observe(
             operation_labels,
@@ -765,13 +772,17 @@ mod tests {
         let output = String::from_utf8(output).unwrap();
         let mut series = output
             .lines()
-            .filter(|line| line.contains("_duration_seconds_count{"))
+            .filter(|line| {
+                line.contains("_duration_seconds_count{")
+                    || line.starts_with("opendal_http_status_errors_total{")
+            })
             .collect::<Vec<_>>();
         series.sort();
         assert_eq!(
             series,
             [
                 r#"opendal_http_request_duration_seconds_count{http_method="PROPFIND",namespace="test",operation="read",root="/",scheme="memory",service_operation="GetObject"} 1"#,
+                r#"opendal_http_status_errors_total{http_method="PROPFIND",namespace="test",operation="read",root="/",scheme="memory",service_operation="GetObject",status_code="404"} 1"#,
                 r#"opendal_operation_duration_seconds_count{namespace="test",operation="read",root="/",scheme="memory"} 1"#,
             ]
         );

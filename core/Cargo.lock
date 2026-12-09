@@ -7596,6 +7596,7 @@ dependencies = [
  "opendal-core",
  "opendal-layer-observe-metrics-common",
  "opentelemetry",
+ "opentelemetry_sdk",
 ]
 
 [[package]]

@@ -69,6 +69,10 @@
 //! | service_operation | The service-specific request name                       | GetObject, UploadPart           |
 //! | http_method       | The HTTP request method; other methods are `_OTHER`     | GET, PUT, PROPFIND, _OTHER      |
 //!
+//! `http_method` reports these methods by name: `CONNECT`, `DELETE`, `GET`, `HEAD`,
+//! `OPTIONS`, `PATCH`, `POST`, `PUT`, `TRACE`, and the WebDAV methods `COPY`, `MKCOL`,
+//! `MOVE`, `PROPFIND` and `PROPPATCH`. Each other method reports as `_OTHER`.
+//!
 //! ## Metric Types
 //!
 //! * **Histogram**: Distribution of values with configurable buckets, includes count, sum and quantiles
@@ -238,8 +242,8 @@ fn http_method_label(method: &http::Method) -> &'static str {
 /// MetricLabels are the labels for the metrics.
 ///
 /// `scheme`, `namespace`, and `root` always come from the final service stack's
-/// [`ServiceInfo`]. HTTP requests only provide request-level labels such as
-/// [`Operation`] and [`ServiceOperation`] through extensions.
+/// [`ServiceInfo`]. HTTP requests provide request-level labels: [`Operation`] and
+/// [`ServiceOperation`] through extensions, and `http_method` from the request method.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct MetricLabels {
     /// The storage scheme identifier (e.g., "s3", "gcs", "azblob", "fs").
@@ -264,8 +268,8 @@ pub struct MetricLabels {
     pub status_code: Option<StatusCode>,
     /// The service-specific operation name as an optional supplement for operation name.
     pub service_operation: Option<&'static str>,
-    /// The method of the HTTP request, such as `GET` or `PROPFIND`.
-    /// Only populated for HTTP metrics. A method outside the known set is `_OTHER`.
+    /// The method of the HTTP request, such as `GET` or `PROPFIND`, or `_OTHER`.
+    /// Only populated for HTTP metrics. The crate docs list the reported methods.
     pub http_method: Option<&'static str>,
 }
 

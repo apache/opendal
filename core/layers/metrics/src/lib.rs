@@ -200,20 +200,54 @@ impl OperationLabels {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    use metrics::Counter;
+    use metrics::Gauge;
+    use metrics::Histogram;
+    use metrics::Key;
+    use metrics::KeyName;
+    use metrics::Metadata;
+    use metrics::Recorder;
+    use metrics::SharedString;
+    use metrics::Unit;
     use opendal_layer_observe_metrics_common as observe;
+    use opendal_layer_observe_metrics_common::MetricsIntercept;
 
-    use super::OperationLabels;
+    use super::MetricsInterceptor;
 
-    fn label_pairs(labels: observe::MetricLabels) -> Vec<(String, String)> {
-        OperationLabels(labels)
-            .into_labels()
-            .iter()
-            .map(|label| (label.key().to_string(), label.value().to_string()))
-            .collect()
+    #[derive(Default)]
+    struct HistogramKeyRecorder(Mutex<Vec<String>>);
+
+    impl Recorder for HistogramKeyRecorder {
+        fn describe_counter(&self, _: KeyName, _: Option<Unit>, _: SharedString) {}
+        fn describe_gauge(&self, _: KeyName, _: Option<Unit>, _: SharedString) {}
+        fn describe_histogram(&self, _: KeyName, _: Option<Unit>, _: SharedString) {}
+
+        fn register_counter(&self, _: &Key, _: &Metadata<'_>) -> Counter {
+            Counter::noop()
+        }
+
+        fn register_gauge(&self, _: &Key, _: &Metadata<'_>) -> Gauge {
+            Gauge::noop()
+        }
+
+        fn register_histogram(&self, key: &Key, _: &Metadata<'_>) -> Histogram {
+            let labels = key
+                .labels()
+                .map(|label| format!("{}={}", label.key(), label.value()))
+                .collect::<Vec<_>>();
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("{}{{{}}}", key.name(), labels.join(",")));
+            Histogram::noop()
+        }
     }
 
     #[test]
-    fn test_http_labels_carry_http_method_and_operation_labels_do_not() {
+    fn test_http_series_carry_http_method_and_operation_series_do_not() {
         let http_labels = observe::MetricLabels {
             scheme: "memory",
             namespace: "test".into(),
@@ -228,26 +262,24 @@ mod tests {
             http_method: None,
             ..http_labels.clone()
         };
+        let duration = Duration::from_millis(1);
+        let recorder = HistogramKeyRecorder::default();
+        metrics::with_local_recorder(&recorder, || {
+            MetricsInterceptor.observe(
+                http_labels,
+                observe::MetricValue::HttpRequestDurationSeconds(duration),
+            );
+            MetricsInterceptor.observe(
+                operation_labels,
+                observe::MetricValue::OperationDurationSeconds(duration),
+            );
+        });
 
-        let pair = |key: &str, value: &str| (key.to_string(), value.to_string());
         assert_eq!(
-            label_pairs(http_labels),
+            *recorder.0.lock().unwrap(),
             [
-                pair("scheme", "memory"),
-                pair("namespace", "test"),
-                pair("root", "/"),
-                pair("operation", "read"),
-                pair("service_operation", "GetObject"),
-                pair("http_method", "PROPFIND"),
-            ]
-        );
-        assert_eq!(
-            label_pairs(operation_labels),
-            [
-                pair("scheme", "memory"),
-                pair("namespace", "test"),
-                pair("root", "/"),
-                pair("operation", "read"),
+                "opendal_http_request_duration_seconds{scheme=memory,namespace=test,root=/,operation=read,service_operation=GetObject,http_method=PROPFIND}",
+                "opendal_operation_duration_seconds{scheme=memory,namespace=test,root=/,operation=read}",
             ]
         );
     }

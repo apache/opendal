@@ -291,6 +291,7 @@ impl GcsBuilder {
             .endpoint
             .clone()
             .unwrap_or_else(|| DEFAULT_GCS_ENDPOINT.to_string());
+        let endpoint = endpoint.trim_end_matches('/').to_string();
         debug!("backend use endpoint: {endpoint}");
 
         let scope = self
@@ -825,6 +826,29 @@ mod tests {
             OperationContext::new().with_http_transport(HttpTransporter::new(transport.clone())),
         );
         (op, transport)
+    }
+
+    #[tokio::test]
+    async fn test_endpoint_trailing_slash_does_not_duplicate_path_separator() {
+        let transport = RecordingComposeTransport::default();
+        let op = Operator::new(
+            GcsBuilder::default()
+                .endpoint("https://gcs.invalid/")
+                .bucket("example-bucket")
+                .skip_signature(),
+        )
+        .unwrap()
+        .with_context(
+            OperationContext::new().with_http_transport(HttpTransporter::new(transport.clone())),
+        );
+
+        op.stat("object").await.unwrap();
+
+        let requests = transport.0.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        let (method, uri) = &requests[0];
+        assert_eq!(method, http::Method::GET);
+        assert_eq!(uri.path(), "/storage/v1/b/example-bucket/o/object");
     }
 
     #[test]

@@ -262,6 +262,7 @@ mod tests {
     use opendal_core::layers::SimulateLayer;
     use opendal_core::raw::oio::List as _;
     use opendal_core::raw::oio::Read as _;
+    use opendal_core::raw::oio::ReadStream as _;
     use std::path::Path;
     use std::path::PathBuf;
     use std::process::Command;
@@ -1073,6 +1074,14 @@ mod tests {
             op.read_with("empty.txt").limit(1).await.unwrap_err().kind(),
             ErrorKind::RangeNotSatisfied
         );
+        assert_eq!(
+            op.read_with("plain.txt")
+                .range(6..106)
+                .await
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Unexpected
+        );
 
         let service = GitBuilder::default()
             .repository(&repository)
@@ -1086,6 +1095,15 @@ mod tests {
             .unwrap();
         assert_eq!(rp.metadata().unwrap().content_length(), 10);
         assert_eq!(suffix.to_bytes(), Bytes::from_static(b"6789"));
+
+        let (rp, mut clamped_stream) = oio::Read::open(&reader, BytesRange::new(6, Some(100)))
+            .await
+            .unwrap();
+        assert_eq!(rp.metadata().unwrap().content_length(), 10);
+        assert_eq!(
+            clamped_stream.read_all().await.unwrap().to_bytes(),
+            Bytes::from_static(b"6789")
+        );
 
         let (_, full_suffix) = oio::Read::read(&reader, BytesRange::suffix(20))
             .await

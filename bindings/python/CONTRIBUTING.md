@@ -85,7 +85,7 @@ OPENDAL_TEST=fs OPENDAL_FS_ROOT=/tmp just test -vk test_write
 We use `ruff` for Python linting/formatting and `cargo fmt`/`clippy` for Rust. `just`
 makes it easy to ensure your code meets our quality standards.
 
-- **Format all code:**
+- **Format all code and apply Ruff's automatic fixes:**
 
   ```shell
   just fmt
@@ -95,12 +95,6 @@ makes it easy to ensure your code meets our quality standards.
 
   ```shell
   just lint
-  ```
-
-- **Automatically fix what can be fixed:**
-
-  ```shell
-  just fix
   ```
 
 > **Important\!** Before committing your changes, please run the pre-commit checks to

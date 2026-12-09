@@ -62,6 +62,8 @@ func ListWithLimit(limit uint) WithListFn {
 //
 // Start listing after this key, excluding the key itself.
 //
+// List results have no guaranteed order.
+//
 // Setting this requires `Capability.ListWithStartAfter`.
 //
 // An empty string is an explicit value. Omit this option to leave it unset.

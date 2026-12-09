@@ -103,6 +103,8 @@ impl opendal_list_options {
     ///
     /// Start listing after this key, excluding the key itself.
     ///
+    /// List results have no guaranteed order.
+    ///
     /// Setting this requires `OPENDAL_CAP_LIST_WITH_START_AFTER`.
     ///
     /// The setter copies the string before returning. An empty string is an explicit

@@ -1736,6 +1736,9 @@ impl<F: Future<Output = Result<Lister>>> FutureLister<F> {
 
     /// Filter entries using a Unix shell style glob pattern.
     ///
+    /// To receive each matching implied directory once, omit the start marker
+    /// and consume the same [`Lister`] to the end.
+    ///
     /// See [`options::ListOptions::glob`] for syntax, capability requirements,
     /// and error behavior.
     pub fn glob(mut self, v: &str) -> Self {

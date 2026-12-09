@@ -1009,6 +1009,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn list_root_with_normalized_path_keeps_relative_entry_paths() {
+        let (_temp, dir) = init_repo();
+        std::fs::write(dir.join("plain.txt"), b"hello").unwrap();
+        std::fs::create_dir_all(dir.join("nested")).unwrap();
+        std::fs::write(dir.join("nested/inner.txt"), b"world").unwrap();
+        commit_all(&dir, "initial");
+
+        let ctx = OperationContext::new();
+        let service = GitBuilder::default()
+            .repository(&file_url(&dir))
+            .resolve_lfs(false)
+            .build()
+            .unwrap();
+
+        let mut lister = service.list(&ctx, "", OpList::default()).unwrap();
+        let mut entries = Vec::new();
+        while let Some(entry) = lister.next().await.unwrap() {
+            entries.push(entry.path().to_string());
+        }
+        entries.sort();
+        assert_eq!(entries, vec!["nested/", "plain.txt"]);
+    }
+
+    #[tokio::test]
     async fn native_glob_reads_only_matching_blobs() {
         let (_temp, dir) = init_repo();
         std::fs::create_dir_all(dir.join("keep")).unwrap();

@@ -93,10 +93,11 @@ impl DirLister {
         let (name, entry) = &entries[self.index];
         self.index += 1;
 
-        let full_path = if self.base_path == "/" {
+        let base = self.base_path.trim_matches('/');
+        let full_path = if base.is_empty() {
             name.clone()
         } else {
-            format!("{}/{}", self.base_path.trim_end_matches('/'), name)
+            format!("{base}/{name}")
         };
         let path = if entry.is_dir && !full_path.ends_with('/') {
             format!("{full_path}/")

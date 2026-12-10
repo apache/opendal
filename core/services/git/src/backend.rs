@@ -131,6 +131,7 @@ impl Builder for GitBuilder {
         let capability = Capability::new()
             .with_stat(true)
             .with_read(true)
+            .with_read_with_suffix(true)
             .with_list(true)
             .with_list_with_glob(true);
 
@@ -262,6 +263,7 @@ mod tests {
     use opendal_core::layers::SimulateLayer;
     use opendal_core::raw::oio::List as _;
     use opendal_core::raw::oio::Read as _;
+    use opendal_core::raw::oio::ReadStream as _;
     use std::path::Path;
     use std::path::PathBuf;
     use std::process::Command;
@@ -1028,5 +1030,237 @@ mod tests {
         assert_eq!(error, Some(ErrorKind::Unsupported));
         let (_, error) = glob_list(&simulated, "/", "keep/*.txt", false).await;
         assert_eq!(error, Some(ErrorKind::Unsupported));
+    }
+
+    #[tokio::test]
+    async fn read_range_semantics_on_git_blobs() {
+        let (_temp, dir) = init_repo();
+        std::fs::write(dir.join("plain.txt"), b"0123456789").unwrap();
+        std::fs::write(dir.join("empty.txt"), b"").unwrap();
+        commit_all(&dir, "initial");
+
+        let repository = file_url(&dir);
+        let op = Operator::new(
+            GitBuilder::default()
+                .repository(&repository)
+                .resolve_lfs(false),
+        )
+        .unwrap();
+        assert!(op.info().capability().read_with_suffix());
+
+        let native_no_sim = Operator::new(
+            GitBuilder::default()
+                .repository(&repository)
+                .resolve_lfs(false),
+        )
+        .unwrap()
+        .layer(SimulateLayer::default().with_read_with_suffix(false));
+        assert!(native_no_sim.info().capability().read_with_suffix());
+        assert_eq!(
+            native_no_sim
+                .read_with("plain.txt")
+                .range(BytesRange::suffix(4))
+                .await
+                .unwrap()
+                .to_bytes(),
+            Bytes::from_static(b"6789")
+        );
+
+        assert_eq!(
+            op.read_with("plain.txt")
+                .range(BytesRange::suffix(4))
+                .await
+                .unwrap()
+                .to_bytes(),
+            Bytes::from_static(b"6789")
+        );
+        assert_eq!(
+            op.read_with("plain.txt")
+                .range(BytesRange::suffix(20))
+                .await
+                .unwrap()
+                .to_bytes(),
+            Bytes::from_static(b"0123456789")
+        );
+        assert!(
+            op.read_with("plain.txt")
+                .range(BytesRange::suffix(0))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            op.read_with("plain.txt")
+                .limit(2)
+                .range(BytesRange::suffix(4))
+                .await
+                .unwrap()
+                .to_bytes(),
+            Bytes::from_static(b"67")
+        );
+        assert!(
+            op.read_with("plain.txt")
+                .range(10..)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            op.read_with("plain.txt")
+                .range(15..)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            op.read_with("plain.txt")
+                .range(6..)
+                .limit(100)
+                .await
+                .unwrap()
+                .to_bytes(),
+            Bytes::from_static(b"6789")
+        );
+        assert_eq!(
+            op.read_with("plain.txt")
+                .range(6..106)
+                .limit(100)
+                .await
+                .unwrap()
+                .to_bytes(),
+            Bytes::from_static(b"6789")
+        );
+        assert_eq!(
+            op.read_with("plain.txt")
+                .range(6..)
+                .limit(u64::MAX)
+                .await
+                .unwrap()
+                .to_bytes(),
+            Bytes::from_static(b"6789")
+        );
+        assert_eq!(
+            op.read_with("plain.txt")
+                .range(10..)
+                .limit(4)
+                .await
+                .unwrap_err()
+                .kind(),
+            ErrorKind::RangeNotSatisfied
+        );
+        assert_eq!(
+            op.read_with("empty.txt").limit(1).await.unwrap_err().kind(),
+            ErrorKind::RangeNotSatisfied
+        );
+        assert!(
+            op.read_with("empty.txt")
+                .range(BytesRange::suffix(4))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            op.read_with("plain.txt")
+                .range(6..106)
+                .await
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Unexpected
+        );
+
+        let reader_api = op.reader("plain.txt").await.unwrap();
+        assert_eq!(
+            reader_api.read(2..6).await.unwrap().to_bytes(),
+            Bytes::from_static(b"2345")
+        );
+        assert_eq!(
+            reader_api.read(6..).await.unwrap().to_bytes(),
+            Bytes::from_static(b"6789")
+        );
+        assert!(reader_api.read(15..).await.unwrap().is_empty());
+        assert_eq!(
+            reader_api
+                .read(BytesRange::suffix(4))
+                .await
+                .unwrap()
+                .to_bytes(),
+            Bytes::from_static(b"6789")
+        );
+        assert_eq!(
+            reader_api
+                .read(BytesRange::suffix(20))
+                .await
+                .unwrap()
+                .to_bytes(),
+            Bytes::from_static(b"0123456789")
+        );
+        assert_eq!(
+            reader_api.read(6..106).await.unwrap_err().kind(),
+            ErrorKind::Unexpected
+        );
+        assert_eq!(
+            reader_api.read(10..14).await.unwrap_err().kind(),
+            ErrorKind::RangeNotSatisfied
+        );
+
+        let chunked_reader = op.reader_with("plain.txt").chunk(3).await.unwrap();
+        assert_eq!(
+            chunked_reader
+                .read(BytesRange::suffix(7))
+                .await
+                .unwrap()
+                .to_bytes(),
+            Bytes::from_static(b"3456789")
+        );
+
+        let service = GitBuilder::default()
+            .repository(&repository)
+            .resolve_lfs(false)
+            .build()
+            .unwrap();
+        let ctx = OperationContext::new();
+        let reader = service.read(&ctx, "plain.txt", OpRead::default()).unwrap();
+        let (rp, suffix) = oio::Read::read(&reader, BytesRange::suffix(4))
+            .await
+            .unwrap();
+        assert_eq!(rp.metadata().unwrap().content_length(), 10);
+        assert_eq!(suffix.to_bytes(), Bytes::from_static(b"6789"));
+
+        let (rp, mut clamped_stream) = oio::Read::open(&reader, BytesRange::new(6, Some(100)))
+            .await
+            .unwrap();
+        assert_eq!(rp.metadata().unwrap().content_length(), 10);
+        assert_eq!(
+            clamped_stream.read_all().await.unwrap().to_bytes(),
+            Bytes::from_static(b"6789")
+        );
+        assert_eq!(
+            oio::Read::read(&reader, BytesRange::new(6, Some(100)))
+                .await
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Unexpected
+        );
+
+        let (_, full_suffix) = oio::Read::read(&reader, BytesRange::suffix(20))
+            .await
+            .unwrap();
+        assert_eq!(full_suffix.to_bytes(), Bytes::from_static(b"0123456789"));
+
+        let (_, empty) = oio::Read::read(&reader, BytesRange::new(100, Some(0)))
+            .await
+            .unwrap();
+        assert!(empty.is_empty());
+
+        let err = oio::Read::read(&reader, BytesRange::new(10, Some(4)))
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::RangeNotSatisfied);
+
+        let empty_reader = service.read(&ctx, "empty.txt", OpRead::default()).unwrap();
+        let err = oio::Read::read(&empty_reader, BytesRange::new(0, Some(1)))
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::RangeNotSatisfied);
     }
 }

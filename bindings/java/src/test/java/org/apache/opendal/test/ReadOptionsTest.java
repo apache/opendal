@@ -94,6 +94,7 @@ public class ReadOptionsTest {
                     body = CONTENT;
                 }
                 exchange.getResponseHeaders().set("ETag", "\"etag\"");
+                exchange.getResponseHeaders().set("Last-Modified", "Mon, 01 Jan 2024 12:00:00 GMT");
                 exchange.sendResponseHeaders(range == null ? 200 : 206, body.length);
                 exchange.getResponseBody().write(body);
             } finally {

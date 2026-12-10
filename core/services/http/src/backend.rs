@@ -23,7 +23,7 @@ use log::debug;
 
 use super::HTTP_SCHEME;
 use super::config::HttpConfig;
-use super::core::{ErrorContext, HttpCore, parse_error};
+use super::core::{ErrorContext, HttpCore, check_preconditions_on_success, parse_error};
 use super::reader::*;
 use opendal_core::raw::*;
 use opendal_core::*;
@@ -223,24 +223,47 @@ impl Service for HttpBackend {
     async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {
         // Stat root always returns a DIR.
         if path == "/" {
+            if args.is_conditional() {
+                return Err(Error::new(
+                    ErrorKind::Unsupported,
+                    "stat conditions are not supported for a synthesized root",
+                ));
+            }
             return Ok(RpStat::new(MetadataBuilder::dir().build()));
         }
 
+        let error_ctx = ErrorContext::new(ServiceOperation("Head"))
+            .with_caller_condition(args.is_conditional());
         let resp = self.core.http_head(ctx, path, &args).await?;
 
         let status = resp.status();
 
         match status {
-            StatusCode::OK => parse_into_metadata(path, resp.headers()).map(RpStat::new),
+            StatusCode::OK => {
+                let metadata = parse_into_metadata(path, resp.headers())?;
+                if let Err(err) = check_preconditions_on_success(
+                    resp.headers(),
+                    args.if_match(),
+                    args.if_none_match(),
+                    args.if_modified_since(),
+                    args.if_unmodified_since(),
+                ) {
+                    let (parts, _) = resp.into_parts();
+                    return Err(with_error_response_context(
+                        err.with_context("service_operation", "Head"),
+                        parts,
+                    ));
+                }
+                Ok(RpStat::new(metadata))
+            }
             // HTTP Server like nginx could return FORBIDDEN if auto-index
             // is not enabled, we should ignore them.
-            StatusCode::NOT_FOUND | StatusCode::FORBIDDEN if path.ends_with('/') => {
+            StatusCode::NOT_FOUND | StatusCode::FORBIDDEN
+                if path.ends_with('/') && !args.is_conditional() =>
+            {
                 Ok(RpStat::new(MetadataBuilder::dir().build()))
             }
-            _ => Err(parse_error(
-                ErrorContext::new(ServiceOperation("Head")),
-                resp,
-            )),
+            _ => Err(parse_error(error_ctx, resp)),
         }
     }
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
@@ -457,6 +480,192 @@ mod tests {
             assert_eq!(req.authorization.as_deref(), Some(expected_auth.as_str()));
         }
 
+        Ok(())
+    }
+
+    #[derive(Debug)]
+    struct StaticStatusTransport {
+        status: StatusCode,
+        last_modified: Option<&'static str>,
+        etag: Option<&'static str>,
+        requests: Arc<Mutex<usize>>,
+    }
+
+    impl HttpTransport for StaticStatusTransport {
+        async fn fetch(&self, _req: Request<Buffer>) -> Result<Response<HttpBody>> {
+            *self.requests.lock().unwrap() += 1;
+            let mut b = Response::builder()
+                .status(self.status)
+                .header(header::CONTENT_LENGTH, "5");
+            if let Some(etag) = self.etag {
+                b = b.header(header::ETAG, etag);
+            }
+            if let Some(lm) = self.last_modified {
+                b = b.header(header::LAST_MODIFIED, lm);
+            }
+            Ok(b.body(HttpBody::new(futures::stream::empty(), Some(0)))
+                .unwrap())
+        }
+    }
+
+    fn op_with_status(
+        status: StatusCode,
+        last_modified: Option<&'static str>,
+        etag: Option<&'static str>,
+        requests: Arc<Mutex<usize>>,
+    ) -> Operator {
+        Operator::new(HttpBuilder::default().endpoint("https://example.com"))
+            .unwrap()
+            .with_context(
+                OperationContext::new().with_http_transport(HttpTransporter::new(
+                    StaticStatusTransport {
+                        status,
+                        last_modified,
+                        etag,
+                        requests,
+                    },
+                )),
+            )
+    }
+
+    #[tokio::test]
+    async fn conditional_stat_on_root_and_trailing_slash_dirs_does_not_synthesize_dir() -> Result<()>
+    {
+        let requests = Arc::new(Mutex::new(0));
+        let op_404 = op_with_status(StatusCode::NOT_FOUND, None, None, requests.clone());
+
+        assert!(op_404.stat("/").await?.is_dir());
+        assert_eq!(*requests.lock().unwrap(), 0);
+        assert!(op_404.stat("missing_dir/").await?.is_dir());
+        assert_eq!(*requests.lock().unwrap(), 1);
+
+        let root_err = op_404
+            .stat_with("/")
+            .if_match("\"etag\"")
+            .await
+            .unwrap_err();
+        assert_eq!(root_err.kind(), ErrorKind::Unsupported);
+        assert_eq!(*requests.lock().unwrap(), 1);
+
+        let missing_err = op_404
+            .stat_with("missing_dir/")
+            .if_match("\"etag\"")
+            .await
+            .unwrap_err();
+        assert_eq!(missing_err.kind(), ErrorKind::NotFound);
+
+        let op_403 = op_with_status(StatusCode::FORBIDDEN, None, None, Arc::new(Mutex::new(0)));
+        assert!(op_403.stat("normal_dir/").await?.is_dir());
+        let forbidden_err = op_403
+            .stat_with("normal_dir/")
+            .if_match("\"etag\"")
+            .await
+            .unwrap_err();
+        assert_eq!(forbidden_err.kind(), ErrorKind::PermissionDenied);
+
+        for status in [StatusCode::NOT_MODIFIED, StatusCode::PRECONDITION_FAILED] {
+            let op = op_with_status(status, None, None, Arc::new(Mutex::new(0)));
+            assert_eq!(
+                op.stat("file.txt").await.unwrap_err().kind(),
+                ErrorKind::Unexpected
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn conditional_stat_enforces_conjunction_on_200_ok() -> Result<()> {
+        const LM: &str = "Thu, 01 Jan 1970 00:00:00 GMT";
+        let epoch = Timestamp::from_second(0)?;
+        let with_hdrs =
+            |lm, etag| op_with_status(StatusCode::OK, lm, etag, Arc::new(Mutex::new(0)));
+
+        assert_eq!(
+            with_hdrs(None, None)
+                .stat_with("f")
+                .if_unmodified_since(epoch)
+                .await?
+                .last_modified(),
+            None
+        );
+        assert_eq!(
+            with_hdrs(None, None)
+                .stat_with("f")
+                .if_modified_since(epoch)
+                .await?
+                .last_modified(),
+            None
+        );
+
+        for (lm, cutoff_ms, expected) in [
+            (Some(LM), 0, None),
+            (Some(LM), 999, None),
+            (Some(LM), -1, Some(ErrorKind::ConditionNotMatch)),
+            (Some("invalid date"), 0, Some(ErrorKind::Unexpected)),
+            (None, 0, Some(ErrorKind::Unsupported)),
+        ] {
+            let res = with_hdrs(lm, Some("\"e1\""))
+                .stat_with("f")
+                .if_match("\"e1\"")
+                .if_unmodified_since(Timestamp::from_millisecond(cutoff_ms)?)
+                .await;
+            assert_eq!(res.as_ref().err().map(Error::kind), expected);
+        }
+
+        for (lm, etag, inm, cutoff_ms, expected) in [
+            (Some(LM), Some("\"e1\""), Some("\"other\""), -1, None),
+            (
+                Some(LM),
+                Some("\"e1\""),
+                Some("\"other\""),
+                0,
+                Some(ErrorKind::ConditionNotMatch),
+            ),
+            (
+                Some(LM),
+                Some("\"e1\""),
+                Some("\"other\""),
+                1000,
+                Some(ErrorKind::ConditionNotMatch),
+            ),
+            (
+                Some(LM),
+                Some("\"e1\""),
+                None,
+                1000,
+                Some(ErrorKind::ConditionNotMatch),
+            ),
+            (
+                Some(LM),
+                Some("\"e1\""),
+                Some("\"e1\""),
+                -1000,
+                Some(ErrorKind::ConditionNotMatch),
+            ),
+            (
+                Some(LM),
+                Some("\"e1\""),
+                Some("W/\"a,1\", W/\"e1\""),
+                -1000,
+                Some(ErrorKind::ConditionNotMatch),
+            ),
+            (
+                None,
+                Some("\"e1\""),
+                Some("\"other\""),
+                -1,
+                Some(ErrorKind::Unsupported),
+            ),
+        ] {
+            let op = with_hdrs(lm, etag);
+            let mut fut = op
+                .stat_with("f")
+                .if_modified_since(Timestamp::from_millisecond(cutoff_ms)?);
+            if let Some(inm) = inm {
+                fut = fut.if_none_match(inm);
+            }
+            assert_eq!(fut.await.as_ref().err().map(Error::kind), expected);
+        }
         Ok(())
     }
 }

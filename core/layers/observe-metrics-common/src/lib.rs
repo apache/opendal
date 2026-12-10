@@ -60,7 +60,7 @@
 //!
 //! | Metric Name                            | OpenTelemetry Name               | Type      | Description                                                                                | Labels                                                                          |
 //! |----------------------------------------|----------------------------------|-----------|--------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------|
-//! | opendal_http_connection_errors_total   | opendal.http.connection_errors   | Counter   | Total number of HTTP requests that failed before a response or before the body ended       | scheme, namespace, root, operation, service_operation, http_method              |
+//! | opendal_http_connection_errors_total   | opendal.http.connection_errors   | Counter   | Total number of HTTP requests with no response or a body dropped before it ended           | scheme, namespace, root, operation, service_operation, http_method              |
 //! | opendal_http_status_errors_total       | opendal.http.status_errors       | Counter   | Total number of HTTP requests that received error status codes (non-2xx responses)         | scheme, namespace, root, operation, service_operation, http_method, status_code |
 //! | opendal_http_executing                 | opendal.http.executing           | Gauge     | Number of HTTP requests currently in flight from this client                               | scheme, namespace, root, operation, service_operation, http_method              |
 //! | opendal_http_request_bytes             | opendal.http.request.bytes       | Histogram | Histogram of HTTP request body sizes in bytes                                              | scheme, namespace, root, operation, service_operation, http_method              |
@@ -467,7 +467,7 @@ impl MetricValue {
             MetricValue::OperationTtfbSeconds(_) => "Time to first byte in seconds for operations",
 
             MetricValue::HttpConnectionErrorsTotal => {
-                "Total number of HTTP requests that failed before a response (DNS failures, connection refused, timeouts, TLS errors) or before the body ended"
+                "Total number of HTTP requests with no response (DNS failures, connection refused, timeouts, TLS errors) or a body dropped before it ended"
             }
             MetricValue::HttpStatusErrorsTotal => {
                 "Total number of HTTP requests that received error status codes (non-2xx responses)"

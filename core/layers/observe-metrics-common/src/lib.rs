@@ -48,13 +48,19 @@
 //! | opendal_operation_executing        | opendal.operation.executing    | Gauge     | Number of operations currently being executed                                            | scheme, namespace, root, operation        |
 //! | opendal_operation_ttfb_seconds     | opendal.operation.ttfb         | Histogram | Time to first byte in seconds for operations                                             | scheme, namespace, root, operation        |
 //!
+//! An operation that returns a reader, writer, lister or other handle counts as an `Unexpected`
+//! error when the handle is dropped before the operation finishes. A read finishes when it
+//! reaches the end of the stream or returns all bytes of its range. If the service returns no
+//! read metadata, the layer does not know the object length. A read whose range is open-ended,
+//! a suffix, or past the end of the object then finishes only at the end of the stream.
+//!
 //! ## HTTP Metrics
 //!
 //! These metrics track the underlying HTTP requests made by OpenDAL services that use HTTP.
 //!
 //! | Metric Name                            | OpenTelemetry Name               | Type      | Description                                                                                | Labels                                                                          |
 //! |----------------------------------------|----------------------------------|-----------|--------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------|
-//! | opendal_http_connection_errors_total   | opendal.http.connection_errors   | Counter   | Total number of HTTP requests that failed before receiving a response                      | scheme, namespace, root, operation, service_operation, http_method              |
+//! | opendal_http_connection_errors_total   | opendal.http.connection_errors   | Counter   | Total number of HTTP requests that failed or were dropped before the response ended        | scheme, namespace, root, operation, service_operation, http_method              |
 //! | opendal_http_status_errors_total       | opendal.http.status_errors       | Counter   | Total number of HTTP requests that received error status codes (non-2xx responses)         | scheme, namespace, root, operation, service_operation, http_method, status_code |
 //! | opendal_http_executing                 | opendal.http.executing           | Gauge     | Number of HTTP requests currently in flight from this client                               | scheme, namespace, root, operation, service_operation, http_method              |
 //! | opendal_http_request_bytes             | opendal.http.request.bytes       | Histogram | Histogram of HTTP request body sizes in bytes                                              | scheme, namespace, root, operation, service_operation, http_method              |
@@ -63,6 +69,10 @@
 //! | opendal_http_response_bytes            | opendal.http.response.bytes      | Histogram | Histogram of HTTP response body sizes in bytes                                             | scheme, namespace, root, operation, service_operation, http_method              |
 //! | opendal_http_response_bytes_rate       | opendal.http.response.bytes_rate | Histogram | Histogram of HTTP response bytes per second rates                                          | scheme, namespace, root, operation, service_operation, http_method              |
 //! | opendal_http_response_duration_seconds | opendal.http.response.duration   | Histogram | Histogram of time spent receiving HTTP responses, from first byte to last byte received    | scheme, namespace, root, operation, service_operation, http_method              |
+//!
+//! A response ends when its body reaches the end of the stream or returns all bytes that its
+//! `Content-Length` declares. A 4xx or 5xx response whose body is never read does not count
+//! as a connection error.
 //!
 //! ## Label Descriptions
 //!
@@ -454,7 +464,7 @@ impl MetricValue {
             MetricValue::OperationTtfbSeconds(_) => "Time to first byte in seconds for operations",
 
             MetricValue::HttpConnectionErrorsTotal => {
-                "Total number of HTTP requests that failed before receiving a response (DNS failures, connection refused, timeouts, TLS errors)"
+                "Total number of HTTP requests that failed or were dropped before the response ended (DNS failures, connection refused, timeouts, TLS errors, body read errors)"
             }
             MetricValue::HttpStatusErrorsTotal => {
                 "Total number of HTTP requests that received error status codes (non-2xx responses)"
@@ -693,6 +703,7 @@ impl<I: MetricsIntercept> HttpTransport for MetricsHttpTransport<I> {
                     MetricValue::HttpRequestDurationSeconds(req_duration),
                 );
 
+                let expected_size = parse_content_length(resp.headers()).ok().flatten();
                 let (parts, body) = resp.into_parts();
                 let body = body.map_inner(|s| {
                     Box::new(MetricsStream {
@@ -700,8 +711,10 @@ impl<I: MetricsIntercept> HttpTransport for MetricsHttpTransport<I> {
                         interceptor: self.interceptor.clone(),
                         labels: labels.clone(),
                         size: 0,
+                        expected_size,
                         start: Instant::now(),
                         succeeded: false,
+                        failed: false,
                         is_status_error,
                         polled: false,
                     })
@@ -723,8 +736,10 @@ struct MetricsStream<S, I: MetricsIntercept> {
 
     labels: MetricLabels,
     size: u64,
+    expected_size: Option<u64>,
     start: Instant,
     succeeded: bool,
+    failed: bool,
     /// Whether the response carried a 4xx/5xx status code.
     is_status_error: bool,
     /// Whether the body stream was polled at least once.
@@ -750,7 +765,10 @@ where
                 self.size += bs.len() as u64;
                 Poll::Ready(Some(Ok(bs)))
             }
-            Some(Err(err)) => Poll::Ready(Some(Err(err))),
+            Some(Err(err)) => {
+                self.failed = true;
+                Poll::Ready(Some(Err(err)))
+            }
             None => {
                 self.succeeded = true;
                 Poll::Ready(None)
@@ -764,10 +782,13 @@ impl<S, I: MetricsIntercept> Drop for MetricsStream<S, I> {
         let resp_size = self.size;
         let resp_duration = self.start.elapsed();
 
+        // Callers such as limited reads stop after the last expected byte without reading EOF.
+        let read_expected = !self.failed && self.expected_size == Some(resp_size);
+
         // An unread error response body is normal control flow, not a
         // connection failure; only a body that was started and never finished
         // counts as one.
-        if !self.succeeded && (!self.is_status_error || self.polled) {
+        if !self.succeeded && !read_expected && (!self.is_status_error || self.polled) {
             self.interceptor
                 .observe(self.labels.clone(), MetricValue::HttpConnectionErrorsTotal);
         }
@@ -1190,15 +1211,21 @@ impl<R: oio::Read, I: MetricsIntercept> oio::Read for MetricsReader<R, I> {
                     MetricValue::OperationTtfbSeconds(start.elapsed()),
                 );
                 guard.defuse();
-                Ok((
-                    rp,
-                    Box::new(MetricsWrapper::new(
-                        stream,
-                        self.interceptor.clone(),
-                        labels,
-                        start,
-                    )) as Box<dyn oio::ReadStreamDyn>,
-                ))
+                let object_length = rp
+                    .metadata()
+                    .filter(|metadata| metadata.is_file())
+                    .map(|metadata| metadata.content_length());
+                let mut stream =
+                    MetricsWrapper::new(stream, self.interceptor.clone(), labels, start);
+                stream.expected_size = match (range, object_length) {
+                    (BytesRange::Range { offset, size }, Some(length)) => {
+                        let remaining = length.saturating_sub(offset);
+                        Some(size.map_or(remaining, |size| size.min(remaining)))
+                    }
+                    (BytesRange::Suffix { size }, Some(length)) => Some(size.min(length)),
+                    (range, None) => range.size(),
+                };
+                Ok((rp, Box::new(stream) as Box<dyn oio::ReadStreamDyn>))
             }
             Err(err) => {
                 guard.complete();
@@ -1241,6 +1268,7 @@ struct MetricsWrapper<R, I: MetricsIntercept> {
 
     start: Instant,
     size: u64,
+    expected_size: Option<u64>,
     completed: bool,
 }
 
@@ -1248,8 +1276,10 @@ impl<R, I: MetricsIntercept> Drop for MetricsWrapper<R, I> {
     fn drop(&mut self) {
         let size = self.size;
         let duration = self.start.elapsed();
+        // Callers such as limited reads stop after the last expected byte without reading EOF.
+        let read_expected = self.expected_size == Some(size);
 
-        if !self.completed {
+        if !self.completed && !read_expected {
             self.interceptor.observe(
                 self.labels.clone().with_error(ErrorKind::Unexpected),
                 MetricValue::OperationErrorsTotal,
@@ -1294,6 +1324,7 @@ impl<R, I: MetricsIntercept> MetricsWrapper<R, I> {
             labels,
             start,
             size: 0,
+            expected_size: None,
             completed: false,
         }
     }
@@ -1592,6 +1623,8 @@ mod tests {
         /// Return a response with the given status code and a body stream that
         /// yields the given items.
         Respond(StatusCode, Vec<Result<Buffer>>),
+        /// Return a 200 response with the given `Content-Length` and body items.
+        RespondWithContentLength(u64, Vec<Result<Buffer>>),
         /// Fail before receiving a response.
         ConnectionError,
     }
@@ -1610,6 +1643,14 @@ mod tests {
                 MockFetchBehavior::Respond(status, items) => {
                     let body = HttpBody::new(stream::iter(items), None);
                     let resp = http::Response::builder().status(status).body(body).unwrap();
+                    Ok(resp)
+                }
+                MockFetchBehavior::RespondWithContentLength(length, items) => {
+                    let body = HttpBody::new(stream::iter(items), Some(length));
+                    let resp = http::Response::builder()
+                        .header(http::header::CONTENT_LENGTH, length)
+                        .body(body)
+                        .unwrap();
                     Ok(resp)
                 }
                 MockFetchBehavior::ConnectionError => {
@@ -2039,6 +2080,45 @@ mod tests {
         assert_eq!(mock.count_metric("opendal_http_connection_errors_total"), 1);
     }
 
+    #[tokio::test]
+    async fn test_http_body_dropped_after_content_length_records_no_connection_error() {
+        let cases: [(Vec<Result<Buffer>>, usize, usize); 3] = [
+            (vec![Ok(Buffer::from("hello"))], 1, 0),
+            (vec![Ok(Buffer::from("hel")), Ok(Buffer::from("lo"))], 1, 1),
+            (
+                vec![
+                    Ok(Buffer::from("hello")),
+                    Err(Error::new(ErrorKind::Unexpected, "connection reset")),
+                ],
+                2,
+                1,
+            ),
+        ];
+        for (items, reads, connection_errors) in cases {
+            let mock = MockInterceptor::default();
+            let fetcher = build_metrics_http_fetcher(
+                mock.clone(),
+                MockFetchBehavior::RespondWithContentLength(5, items),
+            );
+
+            let mut body = fetcher
+                .fetch(build_http_request())
+                .await
+                .unwrap()
+                .into_body();
+            for _ in 0..reads {
+                let _ = oio::ReadStream::read(&mut body).await;
+            }
+            drop(body);
+
+            assert_eq!(
+                mock.count_metric("opendal_http_connection_errors_total"),
+                connection_errors
+            );
+            assert_eq!(mock.gauge_value("opendal_http_executing"), 0);
+        }
+    }
+
     #[test]
     fn test_http_guard_cancelled_records_connection_error() {
         let mock = MockInterceptor::default();
@@ -2124,6 +2204,64 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_reader_open_stream_dropped_before_range_end_records_operation_error() {
+        let mock = MockInterceptor::default();
+        let labels = MetricLabels::new(test_info(), Operation::Read.into_static());
+        let reader = MetricsReader::new(
+            MockRawReader::with_open(vec![Ok(Buffer::from("hello")), Ok(Buffer::from("world"))]),
+            mock.clone(),
+            labels,
+        );
+
+        let (_, mut stream) = oio::Read::open(&reader, BytesRange::from(0_u64..10))
+            .await
+            .unwrap();
+        let chunk = oio::ReadStream::read(&mut stream).await.unwrap();
+        assert_eq!(chunk.len(), 5);
+        drop(stream);
+
+        assert_eq!(
+            mock.count_errors_with_kind("opendal_operation_errors_total", ErrorKind::Unexpected),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn test_read_stopped_after_last_byte_records_no_operation_error() {
+        let mock = MockInterceptor::default();
+        let op = Operator::new(services::Memory::default())
+            .unwrap()
+            .layer(MetricsLayer::new(mock.clone()));
+        op.write("file", vec![0; 10]).await.unwrap();
+
+        let buffer = op.read_with("file").limit(4).await.unwrap();
+        assert_eq!(buffer.len(), 4);
+
+        let buffer = op
+            .read_with("file")
+            .range(BytesRange::suffix(1024))
+            .limit(4)
+            .await
+            .unwrap();
+        assert_eq!(buffer.len(), 4);
+
+        let mut reader = op
+            .reader("file")
+            .await
+            .unwrap()
+            .into_futures_async_read(..)
+            .await
+            .unwrap();
+        let mut buf = [0; 10];
+        futures::AsyncReadExt::read_exact(&mut reader, &mut buf)
+            .await
+            .unwrap();
+        drop(reader);
+
+        assert_eq!(mock.count_metric("opendal_operation_errors_total"), 0);
+    }
+
+    #[tokio::test]
     async fn test_reader_read_records_operation_metrics() {
         let mock = MockInterceptor::default();
         let labels = MetricLabels::new(test_info(), Operation::Read.into_static());
@@ -2156,6 +2294,7 @@ mod tests {
             labels,
             start: Instant::now(),
             size: 0,
+            expected_size: None,
             completed: true,
         };
         wrapper.size = 42;
@@ -2494,6 +2633,7 @@ mod tests {
             labels,
             start: Instant::now(),
             size: 0,
+            expected_size: None,
             completed: false,
         };
         drop(wrapper);
@@ -2546,6 +2686,7 @@ mod tests {
                     labels,
                     start: Instant::now() + Duration::from_secs(60),
                     size,
+                    expected_size: None,
                     completed: true,
                 };
                 drop(wrapper);
@@ -2569,6 +2710,7 @@ mod tests {
                 labels,
                 start: past_instant(),
                 size: nonzero_size,
+                expected_size: None,
                 completed: true,
             };
             drop(wrapper);
@@ -2587,6 +2729,7 @@ mod tests {
             labels,
             start: past_instant(),
             size: 0,
+            expected_size: None,
             completed: true,
         };
         drop(wrapper);
@@ -2609,8 +2752,10 @@ mod tests {
                 interceptor: mock.clone(),
                 labels,
                 size,
+                expected_size: None,
                 start: Instant::now() + Duration::from_secs(60),
                 succeeded: true,
+                failed: false,
                 is_status_error: false,
                 polled: true,
             };
@@ -2637,8 +2782,10 @@ mod tests {
             interceptor: mock.clone(),
             labels,
             size: 1024,
+            expected_size: None,
             start: past_instant(),
             succeeded: true,
+            failed: false,
             is_status_error: false,
             polled: true,
         };

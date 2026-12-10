@@ -26,8 +26,12 @@
 //!
 //! `OtelMetricsLayer` uses the names in the OpenTelemetry Name column. It records the Gauge
 //! metrics as up-down counters. The other metrics layers use the names in the Metric Name
-//! column. With a Prometheus text profile, such as `TextProfile::PrometheusV0_0_4`,
-//! `fastmetrics` writes counter names without `_total`.
+//! column, with these encoder exceptions:
+//!
+//! * With a Prometheus text profile, such as `TextProfile::PrometheusV0_0_4`, `fastmetrics`
+//!   writes counter names without `_total`.
+//! * The protobuf output of `fastmetrics` and the OpenMetrics protobuf output of
+//!   `prometheus-client` write names without the unit suffix and without `_total`.
 //!
 //! ## Operation Metrics
 //!

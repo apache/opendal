@@ -556,7 +556,8 @@ mod tests {
                 .repository(&repository)
                 .resolve_lfs(false),
         )
-        .unwrap();
+        .unwrap()
+        .layer(SimulateLayer::default());
 
         // Listing a file as a directory returns an empty list, matching fs/compfs/memory.
         for path in ["plain.txt/", "plain.txt/child/"] {

@@ -547,24 +547,9 @@ impl GitCore {
     }
 
     pub(super) fn slice_blob(content: Bytes, range: BytesRange) -> Result<(RpRead, Bytes)> {
-        let size = content.len() as u64;
-        let rp = RpRead::new(MetadataBuilder::file(size).build());
-        if range.is_full() {
-            return Ok((rp, content));
-        }
-
-        let offset = range.offset();
-        if offset > size {
-            return Err(Error::new(
-                ErrorKind::RangeNotSatisfied,
-                "range start offset exceeds content length",
-            ));
-        }
-        let end = range
-            .size()
-            .map(|len| offset.saturating_add(len).min(size))
-            .unwrap_or(size);
-        Ok((rp, content.slice(offset as usize..end as usize)))
+        let slice = range.to_content_range(content.len())?;
+        let rp = RpRead::new(MetadataBuilder::file(content.len() as u64).build());
+        Ok((rp, content.slice(slice)))
     }
 
     fn repository_url(&self) -> Result<Url> {
@@ -1110,5 +1095,53 @@ mod tests {
         let reuse_until =
             compute_reuse_until(Some(120), Some("2030-01-01T00:00:20Z"), now, now_system);
         assert_eq!(reuse_until.duration_since(now), Duration::from_secs(15));
+    }
+
+    #[test]
+    fn slice_blob_matches_bytes_range_contract() {
+        let content = Bytes::from_static(b"0123456789");
+
+        for (range, expected) in [
+            (BytesRange::default(), &b"0123456789"[..]),
+            (BytesRange::new(2, Some(4)), &b"2345"[..]),
+            (BytesRange::new(6, Some(100)), &b"6789"[..]),
+            (BytesRange::new(6, Some(u64::MAX)), &b"6789"[..]),
+            (BytesRange::suffix(4), &b"6789"[..]),
+            (BytesRange::suffix(20), &b"0123456789"[..]),
+            (BytesRange::suffix(0), &b""[..]),
+            (BytesRange::new(10, None), &b""[..]),
+            (BytesRange::new(15, None), &b""[..]),
+            (BytesRange::new(u64::MAX, None), &b""[..]),
+            (BytesRange::new(100, Some(0)), &b""[..]),
+            (BytesRange::new(u64::MAX, Some(0)), &b""[..]),
+        ] {
+            let (rp, body) = GitCore::slice_blob(content.clone(), range)
+                .unwrap_or_else(|err| panic!("range {range:?} should succeed: {err:?}"));
+            assert_eq!(rp.metadata().unwrap().content_length(), 10);
+            assert_eq!(body.as_ref(), expected, "range {range:?}");
+        }
+
+        for range in [BytesRange::new(10, Some(4)), BytesRange::new(15, Some(4))] {
+            let err = GitCore::slice_blob(content.clone(), range)
+                .expect_err(&format!("range {range:?} must fail"));
+            assert_eq!(err.kind(), ErrorKind::RangeNotSatisfied, "range {range:?}");
+        }
+
+        let empty = Bytes::new();
+        for range in [
+            BytesRange::default(),
+            BytesRange::new(0, Some(0)),
+            BytesRange::new(5, None),
+            BytesRange::suffix(4),
+        ] {
+            let (rp, body) = GitCore::slice_blob(empty.clone(), range)
+                .unwrap_or_else(|err| panic!("empty blob range {range:?} should succeed: {err:?}"));
+            assert_eq!(rp.metadata().unwrap().content_length(), 0);
+            assert!(body.is_empty(), "empty blob range {range:?}");
+        }
+
+        let err = GitCore::slice_blob(empty, BytesRange::new(0, Some(4)))
+            .expect_err("non-empty bounded range on empty blob must fail");
+        assert_eq!(err.kind(), ErrorKind::RangeNotSatisfied);
     }
 }

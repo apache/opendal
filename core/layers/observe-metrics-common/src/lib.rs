@@ -24,9 +24,10 @@
 //!
 //! This document describes all metrics exposed by OpenDAL.
 //!
-//! `OtelMetricsLayer` uses the names in the OpenTelemetry Name column. The other metrics layers
-//! use the names in the Metric Name column. With a Prometheus text profile, such as
-//! `TextProfile::PrometheusV0_0_4`, `fastmetrics` writes counter names without `_total`.
+//! `OtelMetricsLayer` uses the names in the OpenTelemetry Name column. It records the Gauge
+//! metrics as up-down counters. The other metrics layers use the names in the Metric Name
+//! column. With a Prometheus text profile, such as `TextProfile::PrometheusV0_0_4`,
+//! `fastmetrics` writes counter names without `_total`.
 //!
 //! ## Operation Metrics
 //!
@@ -65,7 +66,7 @@
 //! |-------------------|------------------------------------------------------------|---------------------------------|
 //! | scheme            | The storage service scheme                                 | s3, gcs, azblob, fs, memory     |
 //! | namespace         | The storage service namespace (bucket, container, etc.)    | my-bucket, my-container         |
-//! | root              | The root path within the namespace                         | /data, /backup                  |
+//! | root              | The root path within the namespace                         | /data/, /backup/                |
 //! | operation         | The operation being performed                              | read, write, stat, list, delete |
 //! | error             | The [`ErrorKind`] of the failed operation                  | NotFound, PermissionDenied      |
 //! | status_code       | The HTTP status code for HTTP error metrics                | 404, 403, 500                   |
@@ -76,10 +77,10 @@
 //! `OPTIONS`, `PATCH`, `POST`, `PUT`, `TRACE`, and the WebDAV methods `COPY`, `MKCOL`,
 //! `MOVE`, `PROPFIND` and `PROPPATCH`. Each other method reports as `_OTHER`.
 //!
-//! An HTTP request outside an operation, such as a credential request, reports `operation` as
-//! `unknown`. If the service sets no `service_operation`, `PrometheusLayer` reports `unknown`
-//! and the other layers omit the label. If you call `disable_label_root(true)` on its builder,
-//! `PrometheusClientLayer` or `FastmetricsLayer` omits `root`.
+//! An HTTP request without an `Operation` extension, such as a credential request, reports
+//! `operation` as `unknown`. If the service sets no `service_operation`, `PrometheusLayer`
+//! reports `unknown`. The other layers omit the label. If you call `disable_label_root(true)`
+//! on `PrometheusClientLayerBuilder` or `FastmetricsLayerBuilder`, the layer omits `root`.
 //!
 //! ## Metric Types
 //!

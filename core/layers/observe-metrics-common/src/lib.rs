@@ -2094,7 +2094,7 @@ mod tests {
             (vec![length.clone()], vec![Ok(Buffer::from("hello"))], 1, 0),
             (
                 vec![length.clone()],
-                vec![Ok(Buffer::from("hel")), Ok(Buffer::from("lo"))],
+                vec![Ok(Buffer::from("hell")), Ok(Buffer::from("o"))],
                 1,
                 1,
             ),
@@ -2223,7 +2223,7 @@ mod tests {
         let mock = MockInterceptor::default();
         let labels = MetricLabels::new(test_info(), Operation::Read.into_static());
         let reader = MetricsReader::new(
-            MockRawReader::with_open(vec![Ok(Buffer::from("hello")), Ok(Buffer::from("world"))]),
+            MockRawReader::with_open(vec![Ok(Buffer::from("helloworl")), Ok(Buffer::from("d"))]),
             mock.clone(),
             labels,
         );
@@ -2232,7 +2232,7 @@ mod tests {
             .await
             .unwrap();
         let chunk = oio::ReadStream::read(&mut stream).await.unwrap();
-        assert_eq!(chunk.len(), 5);
+        assert_eq!(chunk.len(), 9);
         drop(stream);
 
         assert_eq!(

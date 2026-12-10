@@ -2307,7 +2307,7 @@ mod tests {
             inner: (),
             interceptor: mock.clone(),
             labels,
-            start: Instant::now(),
+            start: past_instant(),
             size: 0,
             expected_size: None,
             completed: true,

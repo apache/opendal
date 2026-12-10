@@ -51,8 +51,8 @@
 //! An operation that returns a reader, writer, lister or other handle counts as an `Unexpected`
 //! error when the handle is dropped before the operation finishes. A read finishes when it
 //! reaches the end of the stream or returns all bytes of its range. If the service returns no
-//! read metadata, the layer does not know the object length. A read whose range is open-ended,
-//! a suffix, or past the end of the object then finishes only at the end of the stream.
+//! read metadata, the layer does not know the object length. A read whose range is open-ended
+//! or covers bytes outside the object then finishes only at the end of the stream.
 //!
 //! ## HTTP Metrics
 //!
@@ -60,7 +60,7 @@
 //!
 //! | Metric Name                            | OpenTelemetry Name               | Type      | Description                                                                                | Labels                                                                          |
 //! |----------------------------------------|----------------------------------|-----------|--------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------|
-//! | opendal_http_connection_errors_total   | opendal.http.connection_errors   | Counter   | Total number of HTTP requests that failed or were dropped before the response ended        | scheme, namespace, root, operation, service_operation, http_method              |
+//! | opendal_http_connection_errors_total   | opendal.http.connection_errors   | Counter   | Total number of HTTP requests that failed before a response or before the body ended       | scheme, namespace, root, operation, service_operation, http_method              |
 //! | opendal_http_status_errors_total       | opendal.http.status_errors       | Counter   | Total number of HTTP requests that received error status codes (non-2xx responses)         | scheme, namespace, root, operation, service_operation, http_method, status_code |
 //! | opendal_http_executing                 | opendal.http.executing           | Gauge     | Number of HTTP requests currently in flight from this client                               | scheme, namespace, root, operation, service_operation, http_method              |
 //! | opendal_http_request_bytes             | opendal.http.request.bytes       | Histogram | Histogram of HTTP request body sizes in bytes                                              | scheme, namespace, root, operation, service_operation, http_method              |
@@ -70,9 +70,12 @@
 //! | opendal_http_response_bytes_rate       | opendal.http.response.bytes_rate | Histogram | Histogram of HTTP response bytes per second rates                                          | scheme, namespace, root, operation, service_operation, http_method              |
 //! | opendal_http_response_duration_seconds | opendal.http.response.duration   | Histogram | Histogram of time spent receiving HTTP responses, from first byte to last byte received    | scheme, namespace, root, operation, service_operation, http_method              |
 //!
-//! A response ends when its body reaches the end of the stream or returns all bytes that its
-//! `Content-Length` declares. A 4xx or 5xx response whose body is never read does not count
-//! as a connection error.
+//! `opendal_http_connection_errors_total` counts a response body that is dropped before it ends.
+//! A body ends when it reaches the end of the stream, or when it returns all bytes that its
+//! `Content-Length` declares and the response has no `Content-Encoding`. A body read error counts
+//! only if the body is then dropped before it ends. A size mismatch that `HttpBody` reports after
+//! the end of the stream does not count. A 4xx or 5xx response whose body is never read does not
+//! count.
 //!
 //! ## Label Descriptions
 //!
@@ -464,7 +467,7 @@ impl MetricValue {
             MetricValue::OperationTtfbSeconds(_) => "Time to first byte in seconds for operations",
 
             MetricValue::HttpConnectionErrorsTotal => {
-                "Total number of HTTP requests that failed or were dropped before the response ended (DNS failures, connection refused, timeouts, TLS errors, body read errors)"
+                "Total number of HTTP requests that failed before a response (DNS failures, connection refused, timeouts, TLS errors) or before the body ended"
             }
             MetricValue::HttpStatusErrorsTotal => {
                 "Total number of HTTP requests that received error status codes (non-2xx responses)"
@@ -703,7 +706,11 @@ impl<I: MetricsIntercept> HttpTransport for MetricsHttpTransport<I> {
                     MetricValue::HttpRequestDurationSeconds(req_duration),
                 );
 
-                let expected_size = parse_content_length(resp.headers()).ok().flatten();
+                // A transport can decode the body and keep the wire `Content-Length`.
+                let expected_size = match parse_content_encoding(resp.headers()) {
+                    Ok(None) => parse_content_length(resp.headers()).ok().flatten(),
+                    _ => None,
+                };
                 let (parts, body) = resp.into_parts();
                 let body = body.map_inner(|s| {
                     Box::new(MetricsStream {
@@ -1623,8 +1630,8 @@ mod tests {
         /// Return a response with the given status code and a body stream that
         /// yields the given items.
         Respond(StatusCode, Vec<Result<Buffer>>),
-        /// Return a 200 response with the given `Content-Length` and body items.
-        RespondWithContentLength(u64, Vec<Result<Buffer>>),
+        /// Return a 200 response with the given headers and body items.
+        RespondWithHeaders(Vec<(http::HeaderName, &'static str)>, Vec<Result<Buffer>>),
         /// Fail before receiving a response.
         ConnectionError,
     }
@@ -1645,13 +1652,12 @@ mod tests {
                     let resp = http::Response::builder().status(status).body(body).unwrap();
                     Ok(resp)
                 }
-                MockFetchBehavior::RespondWithContentLength(length, items) => {
-                    let body = HttpBody::new(stream::iter(items), Some(length));
-                    let resp = http::Response::builder()
-                        .header(http::header::CONTENT_LENGTH, length)
-                        .body(body)
-                        .unwrap();
-                    Ok(resp)
+                MockFetchBehavior::RespondWithHeaders(headers, items) => {
+                    let mut resp = http::Response::builder();
+                    for (name, value) in headers {
+                        resp = resp.header(name, value);
+                    }
+                    Ok(resp.body(HttpBody::new(stream::iter(items), None)).unwrap())
                 }
                 MockFetchBehavior::ConnectionError => {
                     Err(Error::new(ErrorKind::Unexpected, "mock connection refused"))
@@ -2082,10 +2088,18 @@ mod tests {
 
     #[tokio::test]
     async fn test_http_body_dropped_after_content_length_records_no_connection_error() {
-        let cases: [(Vec<Result<Buffer>>, usize, usize); 3] = [
-            (vec![Ok(Buffer::from("hello"))], 1, 0),
-            (vec![Ok(Buffer::from("hel")), Ok(Buffer::from("lo"))], 1, 1),
+        let length = (http::header::CONTENT_LENGTH, "5");
+        let gzip = (http::header::CONTENT_ENCODING, "gzip");
+        let cases: [(_, Vec<Result<Buffer>>, usize, usize); 4] = [
+            (vec![length.clone()], vec![Ok(Buffer::from("hello"))], 1, 0),
             (
+                vec![length.clone()],
+                vec![Ok(Buffer::from("hel")), Ok(Buffer::from("lo"))],
+                1,
+                1,
+            ),
+            (
+                vec![length.clone()],
                 vec![
                     Ok(Buffer::from("hello")),
                     Err(Error::new(ErrorKind::Unexpected, "connection reset")),
@@ -2093,12 +2107,13 @@ mod tests {
                 2,
                 1,
             ),
+            (vec![length, gzip], vec![Ok(Buffer::from("hello"))], 1, 1),
         ];
-        for (items, reads, connection_errors) in cases {
+        for (headers, items, reads, connection_errors) in cases {
             let mock = MockInterceptor::default();
             let fetcher = build_metrics_http_fetcher(
                 mock.clone(),
-                MockFetchBehavior::RespondWithContentLength(5, items),
+                MockFetchBehavior::RespondWithHeaders(headers, items),
             );
 
             let mut body = fetcher

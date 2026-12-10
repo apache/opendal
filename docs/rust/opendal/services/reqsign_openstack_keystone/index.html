@@ -1,0 +1,72 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="OpenStack Keystone authentication for reqsign."><title>opendal::services::reqsign_openstack_keystone - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../../static.files/rustdoc-203241e4.css"><meta name="rustdoc-vars" data-root-path="../../../" data-static-root-path="../../../static.files/" data-current-crate="opendal" data-themes="" data-resource-suffix="" data-rustdoc-version="1.100.0-nightly (1303417c4 2026-09-21)" data-channel="nightly" data-search-js="search-b167f383.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js"><script src="../../../static.files/storage-41dd4d93.js"></script><script defer="" src="../../../crates.js"></script><script defer="" src="../../../static.files/main-1814ead3.js"></script><noscript><link rel="stylesheet" href="../../../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../../static.files/favicon-044be391.svg"></head><body class="rustdoc mod crate"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><rustdoc-topbar><h2><a href="#">Crate reqsign_openstack_keystone</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><a class="logo-container" href="../../../opendal/index.html"><img src="/img/logo.svg" alt="logo"></a><h2><a href="../../../opendal/index.html">opendal</a><span class="version">0.61.0</span></h2></div><div class="sidebar-elems"><ul class="block"><li><a id="all-types" href="all.html">All Items</a></li></ul><section id="rustdoc-toc"><h3><a href="#">Sections</a></h3><ul class="block top-toc"><li><a href="#quick-start" title="Quick Start">Quick Start</a></li><li><a href="#swift-tempurl" title="Swift TempURL">Swift TempURL</a></li></ul><h3><a href="#structs">Crate Items</a></h3><ul class="block"><li><a href="#structs" title="Structs">Structs</a></li><li><a href="#enums" title="Enums">Enums</a></li></ul></section><div id="rustdoc-modnav"><h2><a href="../index.html">In opendal::<wbr>services</a></h2></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><div class="rustdoc-breadcrumbs"><a href="../../index.html">opendal</a>::<wbr><a href="../index.html">services</a></div><h1>Crate <span>reqsign_<wbr>openstack_<wbr>keystone</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"></span></div><span class="item-info"><div class="stab portability">Available on <strong>crate feature <code>services-swift</code></strong> only.</div></span><details class="toggle top-doc" open=""><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p>OpenStack Keystone authentication for reqsign.</p>
+<p>This crate authenticates against the Keystone v3 identity API with password
+credentials or accepts a pre-issued token, signs OpenStack service requests
+with the resulting token, and keeps the service catalog that Keystone
+returns for a scoped token so that callers can resolve the endpoint of a
+service such as Swift.</p>
+<h3 id="quick-start"><a class="doc-anchor" href="#quick-start">§</a>Quick Start</h3>
+<div class="example-wrap"><pre class="rust rust-example-rendered"><code><span class="kw">use </span>reqsign_core::{Context, OsEnv, <span class="prelude-ty">Result</span>, Signer};
+<span class="kw">use </span>reqsign_file_read_tokio::TokioFileRead;
+<span class="kw">use </span>reqsign_http_send_reqwest::ReqwestHttpSend;
+<span class="kw">use </span>reqsign_openstack_keystone::{DefaultCredentialProvider, RequestSigner};
+
+<span class="attr">#[tokio::main]
+</span><span class="kw">async fn </span>main() -&gt; <span class="prelude-ty">Result</span>&lt;()&gt; {
+    <span class="kw">let </span>ctx = Context::new()
+        .with_file_read(TokioFileRead)
+        .with_http_send(ReqwestHttpSend::default())
+        .with_env(OsEnv);
+
+    <span class="comment">// The default chain reads OS_AUTH_TOKEN, or OS_AUTH_URL, OS_USERNAME,
+    // and OS_PASSWORD for password authentication.
+    </span><span class="kw">let </span>signer = Signer::new(ctx, DefaultCredentialProvider::new(), RequestSigner);
+
+    <span class="kw">let </span><span class="kw-2">mut </span>req =
+        http::Request::get(<span class="string">"https://swift.example.com/v1/AUTH_test/container/object"</span>)
+            .body(())
+            .unwrap()
+            .into_parts()
+            .<span class="number">0</span>;
+
+    signer.sign(<span class="kw-2">&amp;mut </span>req, <span class="prelude-val">None</span>).<span class="kw">await</span><span class="question-mark">?</span>;
+    <span class="prelude-val">Ok</span>(())
+}</code></pre></div>
+<p>A non-empty <code>OS_AUTH_TOKEN</code> takes priority over password authentication and
+makes no Keystone request. Authentication with explicit credentials,
+pre-issued tokens, and endpoint lookup from the catalog are available through
+<a href="struct.KeystoneCredentialProvider.html" title="struct opendal::services::reqsign_openstack_keystone::KeystoneCredentialProvider"><code>KeystoneCredentialProvider</code></a>, <a href="struct.StaticCredentialProvider.html" title="struct opendal::services::reqsign_openstack_keystone::StaticCredentialProvider"><code>StaticCredentialProvider</code></a>, and
+<a href="struct.Credential.html#method.endpoint_in_region" title="method opendal::services::reqsign_openstack_keystone::Credential::endpoint_in_region"><code>Credential::endpoint_in_region</code></a>.</p>
+<h3 id="swift-tempurl"><a class="doc-anchor" href="#swift-tempurl">§</a>Swift TempURL</h3>
+<p><a href="struct.TempUrlSigner.html" title="struct opendal::services::reqsign_openstack_keystone::TempUrlSigner"><code>TempUrlSigner</code></a> creates Swift TempURLs with an explicit account or
+container key. TempURL signing never uses the Keystone <code>X-Auth-Token</code> as its
+key and does not require a <a href="../../reqsign_core/struct.Signer.html" title="struct opendal::reqsign_core::Signer"><code>Signer</code></a>. The signature
+covers the request method, the integer expiration time, and the object path
+after decoding percent escapes once, matching Swift’s decoded request path.
+The outgoing URI keeps its encoded path and query bytes and order. Existing
+non-auth query parameters are preserved, and existing TempURL authentication
+parameters are rejected even when their names are percent-encoded.</p>
+<p>Current Swift accepts the algorithm-tagged Base64 form emitted for SHA-1,
+SHA-256, and SHA-512, subject to the deployment’s
+<code>tempurl.allowed_digests</code>. Historical middleware that accepts only raw
+hexadecimal SHA-1 is not supported. Swift also rebuilds the downstream query
+string and filters incoming headers according to its configuration, so
+arbitrary query or header forwarding through TempURL is not guaranteed.</p>
+
+<div class="example-wrap"><pre class="rust rust-example-rendered"><code><span class="kw">use </span>std::time::Duration;
+
+<span class="kw">use </span>reqsign_core::{Context, <span class="prelude-ty">Result</span>};
+<span class="kw">use </span>reqsign_crypto_rustcrypto::RustCryptoProvider;
+<span class="kw">use </span>reqsign_openstack_keystone::TempUrlSigner;
+
+<span class="kw">let </span>ctx = Context::new().with_crypto(RustCryptoProvider::new());
+<span class="kw">let </span>signer = TempUrlSigner::new(<span class="string">"account-tempurl-key"</span>);
+<span class="kw">let </span>uri = <span class="string">"https://swift.example.com/v1/AUTH_test/container/object"
+    </span>.parse()
+    .unwrap();
+<span class="kw">let </span>presigned = signer.presign(
+    <span class="kw-2">&amp;</span>ctx,
+    <span class="kw-2">&amp;</span>http::Method::GET,
+    <span class="kw-2">&amp;</span>uri,
+    Duration::from_secs(<span class="number">3600</span>),
+)<span class="question-mark">?</span>;</code></pre></div></div></details><h2 id="structs" class="section-header">Structs<a href="#structs" class="anchor">§</a></h2><dl class="item-table"><dt><a class="struct" href="struct.CatalogEntry.html" title="struct opendal::services::reqsign_openstack_keystone::CatalogEntry">Catalog<wbr>Entry</a></dt><dd>A service entry from the Keystone service catalog.</dd><dt><a class="struct" href="struct.Credential.html" title="struct opendal::services::reqsign_openstack_keystone::Credential">Credential</a></dt><dd>Credential represents an OpenStack Keystone authentication token
+with the service catalog that Keystone returned for it.</dd><dt><a class="struct" href="struct.DefaultCredentialProvider.html" title="struct opendal::services::reqsign_openstack_keystone::DefaultCredentialProvider">Default<wbr>Credential<wbr>Provider</a></dt><dd>Default credential provider for OpenStack Keystone.</dd><dt><a class="struct" href="struct.DefaultCredentialProviderBuilder.html" title="struct opendal::services::reqsign_openstack_keystone::DefaultCredentialProviderBuilder">Default<wbr>Credential<wbr>Provider<wbr>Builder</a></dt><dd>Builder for <code>DefaultCredentialProvider</code>.</dd><dt><a class="struct" href="struct.Endpoint.html" title="struct opendal::services::reqsign_openstack_keystone::Endpoint">Endpoint</a></dt><dd>A single endpoint within a catalog entry.</dd><dt><a class="struct" href="struct.EnvCredentialProvider.html" title="struct opendal::services::reqsign_openstack_keystone::EnvCredentialProvider">EnvCredential<wbr>Provider</a></dt><dd>Credential provider that reads OpenStack credentials from environment variables.</dd><dt><a class="struct" href="struct.KeystoneCredentialProvider.html" title="struct opendal::services::reqsign_openstack_keystone::KeystoneCredentialProvider">Keystone<wbr>Credential<wbr>Provider</a></dt><dd>Credential provider that authenticates against a Keystone v3 identity service.</dd><dt><a class="struct" href="struct.RequestSigner.html" title="struct opendal::services::reqsign_openstack_keystone::RequestSigner">Request<wbr>Signer</a></dt><dd>RequestSigner for OpenStack services.</dd><dt><a class="struct" href="struct.StaticCredentialProvider.html" title="struct opendal::services::reqsign_openstack_keystone::StaticCredentialProvider">Static<wbr>Credential<wbr>Provider</a></dt><dd>Provider for a pre-issued OpenStack token.</dd><dt><a class="struct" href="struct.TempUrlKey.html" title="struct opendal::services::reqsign_openstack_keystone::TempUrlKey">Temp<wbr>UrlKey</a></dt><dd>A Swift account or container TempURL key.</dd><dt><a class="struct" href="struct.TempUrlSigner.html" title="struct opendal::services::reqsign_openstack_keystone::TempUrlSigner">Temp<wbr>UrlSigner</a></dt><dd>Signs Swift object URLs with a TempURL key.</dd></dl><h2 id="enums" class="section-header">Enums<a href="#enums" class="anchor">§</a></h2><dl class="item-table"><dt><a class="enum" href="enum.TempUrlHashAlgorithm.html" title="enum opendal::services::reqsign_openstack_keystone::TempUrlHashAlgorithm">Temp<wbr>UrlHash<wbr>Algorithm</a></dt><dd>Hash algorithm used to sign a Swift TempURL.</dd></dl></section></div></main></body></html>

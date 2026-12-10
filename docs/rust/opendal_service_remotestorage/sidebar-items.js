@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["REMOTESTORAGE_SCHEME"],"fn":["register_remotestorage_service"],"struct":["RemoteStorage","RemoteStorageConfig"]};

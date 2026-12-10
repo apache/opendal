@@ -24,36 +24,40 @@
 //!
 //! This document describes all metrics exposed by OpenDAL.
 //!
+//! `OtelMetricsLayer` uses the names in the OpenTelemetry Name column. The other metrics layers
+//! use the names in the Metric Name column. With a Prometheus text profile, such as
+//! `TextProfile::PrometheusV0_0_4`, `fastmetrics` writes counter names without `_total`.
+//!
 //! ## Operation Metrics
 //!
 //! These metrics track operations at the storage abstraction level.
 //!
-//! | Metric Name                      | Type      | Description                                                                                | Labels                                    |
-//! |----------------------------------|-----------|--------------------------------------------------------------------------------------------|-------------------------------------------|
-//! | operation_bytes                  | Histogram | Current operation size in bytes, represents the size of data being processed               | scheme, namespace, root, operation        |
-//! | operation_bytes_rate             | Histogram | Histogram of data processing rates in bytes per second within individual operations        | scheme, namespace, root, operation        |
-//! | operation_entries                | Histogram | Current operation size in entries, represents the entries being processed                  | scheme, namespace, root, operation        |
-//! | operation_entries_rate           | Histogram | Histogram of entries processing rates in entries per second within individual operations   | scheme, namespace, root, operation        |
-//! | operation_duration_seconds       | Histogram | Duration of operations in seconds, measured from start to completion                       | scheme, namespace, root, operation        |
-//! | operation_errors_total           | Counter   | Total number of failed operations                                                          | scheme, namespace, root, operation, error |
-//! | operation_executing              | Gauge     | Number of operations currently being executed                                              | scheme, namespace, root, operation        |
-//! | operation_ttfb_seconds           | Histogram | Time to first byte in seconds for operations                                               | scheme, namespace, root, operation        |
+//! | Metric Name                        | OpenTelemetry Name             | Type      | Description                                                                              | Labels                                    |
+//! |------------------------------------|--------------------------------|-----------|------------------------------------------------------------------------------------------|-------------------------------------------|
+//! | opendal_operation_bytes            | opendal.operation.bytes        | Histogram | Current operation size in bytes, represents the size of data being processed             | scheme, namespace, root, operation        |
+//! | opendal_operation_bytes_rate       | opendal.operation.bytes_rate   | Histogram | Histogram of data processing rates in bytes per second within individual operations      | scheme, namespace, root, operation        |
+//! | opendal_operation_entries          | opendal.operation.entries      | Histogram | Current operation size in entries, represents the entries being processed                | scheme, namespace, root, operation        |
+//! | opendal_operation_entries_rate     | opendal.operation.entries_rate | Histogram | Histogram of entries processing rates in entries per second within individual operations | scheme, namespace, root, operation        |
+//! | opendal_operation_duration_seconds | opendal.operation.duration     | Histogram | Duration of operations in seconds, measured from start to completion                     | scheme, namespace, root, operation        |
+//! | opendal_operation_errors_total     | opendal.operation.errors       | Counter   | Total number of failed operations                                                        | scheme, namespace, root, operation, error |
+//! | opendal_operation_executing        | opendal.operation.executing    | Gauge     | Number of operations currently being executed                                            | scheme, namespace, root, operation        |
+//! | opendal_operation_ttfb_seconds     | opendal.operation.ttfb         | Histogram | Time to first byte in seconds for operations                                             | scheme, namespace, root, operation        |
 //!
 //! ## HTTP Metrics
 //!
 //! These metrics track the underlying HTTP requests made by OpenDAL services that use HTTP.
 //!
-//! | Metric Name                      | Type      | Description                                                                                | Labels                                                                          |
-//! |----------------------------------|-----------|--------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------|
-//! | http_connection_errors_total     | Counter   | Total number of HTTP requests that failed before receiving a response                      | scheme, namespace, root, operation, service_operation, http_method              |
-//! | http_status_errors_total         | Counter   | Total number of HTTP requests that received error status codes (non-2xx responses)         | scheme, namespace, root, operation, service_operation, http_method, status_code |
-//! | http_executing                   | Gauge     | Number of HTTP requests currently in flight from this client                               | scheme, namespace, root, operation, service_operation, http_method              |
-//! | http_request_bytes               | Histogram | Histogram of HTTP request body sizes in bytes                                              | scheme, namespace, root, operation, service_operation, http_method              |
-//! | http_request_bytes_rate          | Histogram | Histogram of HTTP request bytes per second rates                                           | scheme, namespace, root, operation, service_operation, http_method              |
-//! | http_request_duration_seconds    | Histogram | Histogram of time spent sending HTTP requests, from first byte sent to first byte received | scheme, namespace, root, operation, service_operation, http_method              |
-//! | http_response_bytes              | Histogram | Histogram of HTTP response body sizes in bytes                                             | scheme, namespace, root, operation, service_operation, http_method              |
-//! | http_response_bytes_rate         | Histogram | Histogram of HTTP response bytes per second rates                                          | scheme, namespace, root, operation, service_operation, http_method              |
-//! | http_response_duration_seconds   | Histogram | Histogram of time spent receiving HTTP responses, from first byte to last byte received    | scheme, namespace, root, operation, service_operation, http_method              |
+//! | Metric Name                            | OpenTelemetry Name               | Type      | Description                                                                                | Labels                                                                          |
+//! |----------------------------------------|----------------------------------|-----------|--------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------|
+//! | opendal_http_connection_errors_total   | opendal.http.connection_errors   | Counter   | Total number of HTTP requests that failed before receiving a response                      | scheme, namespace, root, operation, service_operation, http_method              |
+//! | opendal_http_status_errors_total       | opendal.http.status_errors       | Counter   | Total number of HTTP requests that received error status codes (non-2xx responses)         | scheme, namespace, root, operation, service_operation, http_method, status_code |
+//! | opendal_http_executing                 | opendal.http.executing           | Gauge     | Number of HTTP requests currently in flight from this client                               | scheme, namespace, root, operation, service_operation, http_method              |
+//! | opendal_http_request_bytes             | opendal.http.request.bytes       | Histogram | Histogram of HTTP request body sizes in bytes                                              | scheme, namespace, root, operation, service_operation, http_method              |
+//! | opendal_http_request_bytes_rate        | opendal.http.request.bytes_rate  | Histogram | Histogram of HTTP request bytes per second rates                                           | scheme, namespace, root, operation, service_operation, http_method              |
+//! | opendal_http_request_duration_seconds  | opendal.http.request.duration    | Histogram | Histogram of time spent sending HTTP requests, from first byte sent to first byte received | scheme, namespace, root, operation, service_operation, http_method              |
+//! | opendal_http_response_bytes            | opendal.http.response.bytes      | Histogram | Histogram of HTTP response body sizes in bytes                                             | scheme, namespace, root, operation, service_operation, http_method              |
+//! | opendal_http_response_bytes_rate       | opendal.http.response.bytes_rate | Histogram | Histogram of HTTP response bytes per second rates                                          | scheme, namespace, root, operation, service_operation, http_method              |
+//! | opendal_http_response_duration_seconds | opendal.http.response.duration   | Histogram | Histogram of time spent receiving HTTP responses, from first byte to last byte received    | scheme, namespace, root, operation, service_operation, http_method              |
 //!
 //! ## Label Descriptions
 //!
@@ -71,6 +75,11 @@
 //! `http_method` reports these methods by name: `CONNECT`, `DELETE`, `GET`, `HEAD`,
 //! `OPTIONS`, `PATCH`, `POST`, `PUT`, `TRACE`, and the WebDAV methods `COPY`, `MKCOL`,
 //! `MOVE`, `PROPFIND` and `PROPPATCH`. Each other method reports as `_OTHER`.
+//!
+//! An HTTP request outside an operation, such as a credential request, reports `operation` as
+//! `unknown`. If the service sets no `service_operation`, `PrometheusLayer` reports `unknown`
+//! and the other layers omit the label. If you call `disable_label_root(true)` on its builder,
+//! `PrometheusClientLayer` or `FastmetricsLayer` omits `root`.
 //!
 //! ## Metric Types
 //!

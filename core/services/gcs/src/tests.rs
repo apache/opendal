@@ -15,15 +15,19 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::Gcs;
 use crate::reqsign_google::StaticCredentialProvider;
+use futures::TryStreamExt;
 use http::{Method, Request, Response, StatusCode};
 use opendal_core::{
-    Buffer, HttpBody, HttpTransport, HttpTransporter, OperationContext, Operator, Result,
+    Buffer, Executor, HttpBody, HttpTransport, HttpTransporter, OperationContext, Operator, Result,
 };
+use opendal_executor_tokio::TokioExecutor;
+use percent_encoding::percent_decode_str;
 
 #[derive(Clone, Default)]
 struct RecordingTransport(Arc<Mutex<Vec<http::request::Parts>>>);
@@ -319,5 +323,244 @@ async fn presigned_requests_sign_and_return_billing_header() -> Result<()> {
             assert_eq!(headers.contains("x-goog-user-project"), project.is_some());
         }
     }
+    Ok(())
+}
+
+#[derive(Default)]
+struct ListingState {
+    queries: Vec<String>,
+    in_flight: usize,
+    peak_in_flight: usize,
+}
+
+#[derive(Clone)]
+struct ListingTransport {
+    objects: &'static [&'static str],
+    soft_deleted: &'static [&'static str],
+    page_size: usize,
+    state: Arc<Mutex<ListingState>>,
+}
+
+impl ListingTransport {
+    fn new(objects: &'static [&'static str], page_size: usize) -> Self {
+        Self {
+            objects,
+            soft_deleted: &[],
+            page_size,
+            state: Arc::default(),
+        }
+    }
+
+    fn queries(&self) -> Vec<String> {
+        self.state.lock().unwrap().queries.clone()
+    }
+
+    fn peak_in_flight(&self) -> usize {
+        self.state.lock().unwrap().peak_in_flight
+    }
+
+    fn page(&self, query: &str) -> String {
+        let param = |key: &str| {
+            query.split('&').find_map(|pair| {
+                let value = pair.strip_prefix(key)?.strip_prefix('=')?;
+                Some(
+                    percent_decode_str(value)
+                        .decode_utf8()
+                        .unwrap()
+                        .into_owned(),
+                )
+            })
+        };
+        for pair in query.split('&') {
+            let key = pair.split('=').next().unwrap();
+            assert!(
+                ["prefix", "delimiter", "pageToken", "softDeleted"].contains(&key),
+                "unsupported query parameter: {query}"
+            );
+        }
+        let prefix = param("prefix").unwrap_or_default();
+        let delimited = param("delimiter").is_some();
+        let soft_deleted = param("softDeleted").is_some();
+        let names = if soft_deleted {
+            self.soft_deleted
+        } else {
+            self.objects
+        };
+
+        let mut entries = BTreeSet::new();
+        for name in names.iter().filter(|name| name.starts_with(&prefix)) {
+            let child = &name[prefix.len()..];
+            match child.find('/').filter(|_| delimited) {
+                Some(end) => entries.insert((format!("{prefix}{}", &child[..=end]), true)),
+                None => entries.insert((name.to_string(), false)),
+            };
+        }
+        let start: usize = param("pageToken").map_or(0, |token| token.parse().unwrap());
+        let end = (start + self.page_size).min(entries.len());
+        let page = entries.iter().skip(start).take(end - start);
+        let (prefixes, items): (Vec<_>, Vec<_>) = page.partition(|(_, is_prefix)| *is_prefix);
+
+        let items = items
+            .into_iter()
+            .map(|(name, _)| {
+                let mut item = serde_json::json!({
+                    "name": name,
+                    "size": "4",
+                    "generation": if soft_deleted { "2" } else { "1" },
+                    "updated": "2026-01-01T00:00:00Z",
+                });
+                if soft_deleted {
+                    item["softDeleteTime"] = "2026-01-02T00:00:00Z".into();
+                }
+                item
+            })
+            .collect::<Vec<_>>();
+        let mut body = serde_json::json!({
+            "items": items,
+            "prefixes": prefixes.into_iter().map(|(name, _)| name).collect::<Vec<_>>(),
+        });
+        if end < entries.len() {
+            body["nextPageToken"] = end.to_string().into();
+        }
+        body.to_string()
+    }
+}
+
+impl HttpTransport for ListingTransport {
+    async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
+        assert_eq!(req.uri().path(), "/storage/v1/b/test-bucket/o");
+        let query = req.uri().query().unwrap_or_default().to_string();
+        {
+            let mut state = self.state.lock().unwrap();
+            state.queries.push(query.clone());
+            state.in_flight += 1;
+            state.peak_in_flight = state.peak_in_flight.max(state.in_flight);
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        self.state.lock().unwrap().in_flight -= 1;
+        response(StatusCode::OK, &self.page(&query))
+    }
+}
+
+fn listing_operator(transport: &ListingTransport) -> Operator {
+    let builder = Gcs::default()
+        .bucket("test-bucket")
+        .token("test-token".to_string())
+        .disable_config_load()
+        .disable_vm_metadata();
+    Operator::new(builder).unwrap().with_context(
+        OperationContext::new()
+            .with_http_transport(HttpTransporter::new(transport.clone()))
+            .with_executor(Executor::with(TokioExecutor::default())),
+    )
+}
+
+async fn glob(op: &Operator, path: &str, pattern: &str) -> Result<Vec<String>> {
+    let mut paths: Vec<String> = op
+        .lister_with(path)
+        .glob(pattern)
+        .await?
+        .map_ok(|entry| entry.path().to_string())
+        .try_collect()
+        .await?;
+    paths.sort();
+    Ok(paths)
+}
+
+#[tokio::test]
+async fn glob_lists_a_tree_in_one_request_when_the_first_page_holds_it() -> Result<()> {
+    let transport = ListingTransport::new(
+        &[
+            "hive/other.parquet",
+            "hive/year=2023/month=01/a.parquet",
+            "hive/year=2023/month=02/b.parquet",
+            "hive/year=2024/month=01/c.json",
+            "hive/year=2024/month=01/c.parquet",
+        ],
+        1000,
+    );
+    let op = listing_operator(&transport);
+
+    let paths = glob(&op, "hive/", "year=*/month=*/*.parquet").await?;
+
+    assert_eq!(
+        paths,
+        [
+            "hive/year=2023/month=01/a.parquet",
+            "hive/year=2023/month=02/b.parquet",
+            "hive/year=2024/month=01/c.parquet",
+        ]
+    );
+    assert_eq!(transport.queries(), ["prefix=hive%2F"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn glob_walk_lists_sibling_directories_concurrently_after_a_partial_page() -> Result<()> {
+    let transport = ListingTransport::new(
+        &[
+            "wide/t0/_meta.json",
+            "wide/t1/_meta.json",
+            "wide/t2/_meta.json",
+            "wide/t3/_meta.json",
+            "wide/t4/_meta.json",
+            "wide/t5/_meta.json",
+        ],
+        3,
+    );
+    let op = listing_operator(&transport);
+
+    let paths = glob(&op, "wide/", "*/_meta.json").await?;
+
+    assert_eq!(
+        paths,
+        [
+            "wide/t0/_meta.json",
+            "wide/t1/_meta.json",
+            "wide/t2/_meta.json",
+            "wide/t3/_meta.json",
+            "wide/t4/_meta.json",
+            "wide/t5/_meta.json",
+        ]
+    );
+    let queries = transport.queries();
+    assert_eq!(queries[0], "prefix=wide%2F");
+    assert!(
+        queries[1..]
+            .iter()
+            .all(|query| query.contains("delimiter="))
+    );
+    assert!(transport.peak_in_flight() > 1, "{queries:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn list_with_deleted_merges_both_streams_and_returns_each_prefix_once() -> Result<()> {
+    let transport = ListingTransport {
+        soft_deleted: &["dir/a", "dir/sub/y"],
+        ..ListingTransport::new(&["dir/a", "dir/sub/x"], 1000)
+    };
+    let op = listing_operator(&transport);
+
+    let entries = op.list_with("dir/").deleted(true).await?;
+    let entries = entries
+        .iter()
+        .map(|entry| {
+            let meta = entry.metadata();
+            (entry.path(), meta.version(), meta.is_deleted())
+        })
+        .collect::<Vec<_>>();
+
+    assert_eq!(
+        entries,
+        [
+            ("dir/sub/", None, false),
+            ("dir/a", Some("1"), false),
+            ("dir/a", Some("2"), true),
+        ]
+    );
+    let queries = transport.queries();
+    assert_eq!(queries.len(), 2);
+    assert!(queries[1].contains("softDeleted=true"), "{queries:?}");
     Ok(())
 }

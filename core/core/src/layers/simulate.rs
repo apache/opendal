@@ -105,7 +105,7 @@ impl SimulateLayer {
     /// holds the whole listing, the simulation filters it. Otherwise, or if the
     /// request fails, it walks the directories, so a glob sends at most one
     /// request more than the walk. Listers that do not report their pages,
-    /// such as those of `gcs` and `memory`, only walk. When an executor is
+    /// such as those of `gcs-grpc` and `memory`, only walk. When an executor is
     /// available, the guided walk can prefetch sibling directories already
     /// buffered in a listing page. Each walk runs at most eight concurrent
     /// listing reads, including the foreground read. The walk yields entries

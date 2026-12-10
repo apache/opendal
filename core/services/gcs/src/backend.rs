@@ -44,7 +44,9 @@ use super::core::constants::GCS_REWRITE_MIN_CHUNK_SIZE;
 use super::core::parse_error;
 use super::core::*;
 use super::deleter::GcsDeleter;
-use super::lister::GcsLister;
+use super::lister::GcsDeletedLister;
+use super::lister::GcsListPage;
+use super::lister::GcsListers;
 use super::reader::*;
 use super::writer::GcsResumableWriter;
 use super::writer::GcsWriter;
@@ -462,7 +464,7 @@ pub struct GcsBackend {
 impl Service for GcsBackend {
     type Reader = oio::StreamReader<GcsReader>;
     type Writer = GcsWriters;
-    type Lister = GcsLister;
+    type Lister = GcsListers;
     type Deleter = oio::BatchDeleter<GcsDeleter>;
     type Copier = GcsCopier;
     type Composer = GcsComposer;
@@ -562,7 +564,18 @@ impl Service for GcsBackend {
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        Ok(GcsLister::new(self.core.clone(), ctx.clone(), path, args))
+        let core = self.core.clone();
+        let lister = if args.deleted() {
+            TwoWays::Two(GcsDeletedLister::new(core, ctx.clone(), path, args))
+        } else {
+            TwoWays::One(oio::PageLister::new(GcsListPage::new(
+                core,
+                ctx.clone(),
+                path,
+                args,
+            )))
+        };
+        Ok(lister)
     }
 
     fn copy(

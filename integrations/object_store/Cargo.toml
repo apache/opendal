@@ -25,7 +25,7 @@ homepage = "https://opendal.apache.org/"
 license = "Apache-2.0"
 repository = "https://github.com/apache/opendal"
 rust-version = "1.95"
-version = "0.61.0"
+version = "0.62.0"
 
 [features]
 default = ["reqsign-rustcrypto"]
@@ -45,7 +45,7 @@ bytes = "1"
 chrono = { version = "0.4.42", features = ["std", "clock"] }
 futures = "0.3"
 object_store = "0.14.2"
-opendal = { version = "0.60.0", path = "../../core", default-features = false, features = [
+opendal = { version = "0.61.0", path = "../../core", default-features = false, features = [
   "auto-simulate",
 ] }
 pin-project = "1.1"
@@ -55,7 +55,7 @@ tokio = { version = "1", default-features = false }
 [dev-dependencies]
 anyhow = "1.0.86"
 libtest-mimic = "0.8.1"
-opendal = { version = "0.60.0", path = "../../core", features = [
+opendal = { version = "0.61.0", path = "../../core", features = [
   "services-fs",
   "services-memory",
   "services-s3",

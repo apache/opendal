@@ -1,0 +1,386 @@
+{
+  "baseline": "v0.60.0",
+  "source": "1491b7ecec544758d71598676b99f1e602550c4d",
+  "pulls": [
+    {
+      "number": 9666,
+      "url": "https://github.com/apache/opendal/pull/9666",
+      "commit": "3982f3f959151e8e91acd9877605016ccf50c84d",
+      "breaking": null
+    },
+    {
+      "number": 9667,
+      "url": "https://github.com/apache/opendal/pull/9667",
+      "commit": "3c847325be68edc8a5aa5c980ff0e1aa8f9ea16d",
+      "breaking": null
+    },
+    {
+      "number": 8494,
+      "url": "https://github.com/apache/opendal/pull/8494",
+      "commit": "48959b7b2323cdc44972961cd689b6b04c635cf9",
+      "breaking": null
+    },
+    {
+      "number": 9685,
+      "url": "https://github.com/apache/opendal/pull/9685",
+      "commit": "23621f3a695f697cb40e495a3ee9a1ee26885023",
+      "breaking": null
+    },
+    {
+      "number": 9687,
+      "url": "https://github.com/apache/opendal/pull/9687",
+      "commit": "818f39be0d9155b636703ef3780bbf614919173c",
+      "breaking": null
+    },
+    {
+      "number": 9686,
+      "url": "https://github.com/apache/opendal/pull/9686",
+      "commit": "6ef3f75a81a8a2281f4ee6515f9d301b759e1230",
+      "breaking": null
+    },
+    {
+      "number": 9689,
+      "url": "https://github.com/apache/opendal/pull/9689",
+      "commit": "db8f29fad742567b83e4e8c3e780827d0e456a39",
+      "breaking": null
+    },
+    {
+      "number": 9690,
+      "url": "https://github.com/apache/opendal/pull/9690",
+      "commit": "e7b6d1cd1f4b996a0f621b190240b0d380fb447e",
+      "breaking": null
+    },
+    {
+      "number": 9691,
+      "url": "https://github.com/apache/opendal/pull/9691",
+      "commit": "52dc7dc99904a45b6eb914f72079f4dc14c75bb6",
+      "breaking": null
+    },
+    {
+      "number": 9693,
+      "url": "https://github.com/apache/opendal/pull/9693",
+      "commit": "7951b3c3d773545e810ab0cb4b0755a087a7e777",
+      "breaking": null
+    },
+    {
+      "number": 9692,
+      "url": "https://github.com/apache/opendal/pull/9692",
+      "commit": "a93183d9a9a6bdf075d4615729da596958562e37",
+      "breaking": {
+        "packages": [
+          "core"
+        ],
+        "migration": "- Remove any documentation or intra-doc links to `opendal::docs::rfcs` or `opendal_core::docs::rfcs`. Historical RFCs remain accessible on their original GitHub pull requests and in git history."
+      }
+    },
+    {
+      "number": 9695,
+      "url": "https://github.com/apache/opendal/pull/9695",
+      "commit": "d071ba6fd3ab727df4e24784db09346b389a6ec3",
+      "breaking": null
+    },
+    {
+      "number": 9697,
+      "url": "https://github.com/apache/opendal/pull/9697",
+      "commit": "b406c97e06ecc4fc73eac10a29619f43e58714ec",
+      "breaking": null
+    },
+    {
+      "number": 9698,
+      "url": "https://github.com/apache/opendal/pull/9698",
+      "commit": "847e6fb4531284eb675ed928cc9582cd8b64138b",
+      "breaking": null
+    },
+    {
+      "number": 9699,
+      "url": "https://github.com/apache/opendal/pull/9699",
+      "commit": "b2bc999f09ab19b4e3e3f9451c90dfcdbb634498",
+      "breaking": null
+    },
+    {
+      "number": 9700,
+      "url": "https://github.com/apache/opendal/pull/9700",
+      "commit": "0590c2fac009bac85d9062ced82a0da94b3b9788",
+      "breaking": null
+    },
+    {
+      "number": 9701,
+      "url": "https://github.com/apache/opendal/pull/9701",
+      "commit": "68bd15292c2b3ed3e44123004e7c9b09961a6a6e",
+      "breaking": null
+    },
+    {
+      "number": 9702,
+      "url": "https://github.com/apache/opendal/pull/9702",
+      "commit": "535cee24fbec21cdca012781c2df9a8ce5bb3272",
+      "breaking": null
+    },
+    {
+      "number": 9703,
+      "url": "https://github.com/apache/opendal/pull/9703",
+      "commit": "d9ffbb03157ce449dc8b43673ed032d7cf4c02ce",
+      "breaking": null
+    },
+    {
+      "number": 9705,
+      "url": "https://github.com/apache/opendal/pull/9705",
+      "commit": "ff58784105b8fdb1b87615eb8f41225ec13a9871",
+      "breaking": null
+    },
+    {
+      "number": 9706,
+      "url": "https://github.com/apache/opendal/pull/9706",
+      "commit": "b9535a26ddc209dd0d75eb984db31fa4a96b5531",
+      "breaking": null
+    },
+    {
+      "number": 9710,
+      "url": "https://github.com/apache/opendal/pull/9710",
+      "commit": "69aaa9b87db617641003c9db2898bf4f065964d1",
+      "breaking": null
+    },
+    {
+      "number": 9711,
+      "url": "https://github.com/apache/opendal/pull/9711",
+      "commit": "130e1ba7f1edc4b531413924cdc8bc115fcee24f",
+      "breaking": null
+    },
+    {
+      "number": 9712,
+      "url": "https://github.com/apache/opendal/pull/9712",
+      "commit": "3fe469a725e5e94bb99f1274f6f83f850138f02b",
+      "breaking": null
+    },
+    {
+      "number": 9714,
+      "url": "https://github.com/apache/opendal/pull/9714",
+      "commit": "6ab381034fd7071cd2019c19cc65099b51fa2de1",
+      "breaking": null
+    },
+    {
+      "number": 9588,
+      "url": "https://github.com/apache/opendal/pull/9588",
+      "commit": "c20986b1d02c6f6b4e297fb122d4dbba6c694a9f",
+      "breaking": null
+    },
+    {
+      "number": 9708,
+      "url": "https://github.com/apache/opendal/pull/9708",
+      "commit": "e322e533c3c11e9876a8dae0ac1e6456c182e7b6",
+      "breaking": null
+    },
+    {
+      "number": 9716,
+      "url": "https://github.com/apache/opendal/pull/9716",
+      "commit": "7111746be47a948b3525a0067bd2326e986a4c0c",
+      "breaking": null
+    },
+    {
+      "number": 9671,
+      "url": "https://github.com/apache/opendal/pull/9671",
+      "commit": "b96dde8fb182aad6a7833d2aacc6b8f1d0b536c0",
+      "breaking": {
+        "packages": [
+          "bindings/dotnet",
+          "core"
+        ],
+        "migration": "- `CopyOptions` has three new public fields: `content_disposition`, `content_encoding`, and `cache_control`. Code that builds `CopyOptions` with a struct literal must set them or end the literal with `..Default::default()`. Code that destructures `CopyOptions` exhaustively must bind the new fields or add `..` to the pattern.\n- .NET: Upgrade the Apache.OpenDAL NuGet package as a unit. For source builds, rebuild and deploy the managed assembly and native library together. Existing C# calls require no source changes."
+      }
+    },
+    {
+      "number": 9718,
+      "url": "https://github.com/apache/opendal/pull/9718",
+      "commit": "1fc86281ac832f80e9e643afcaab1cf8d1010b3c",
+      "breaking": null
+    },
+    {
+      "number": 9717,
+      "url": "https://github.com/apache/opendal/pull/9717",
+      "commit": "da17960d2dbb826fcd49a00d46c7ebdc17c71570",
+      "breaking": null
+    },
+    {
+      "number": 9720,
+      "url": "https://github.com/apache/opendal/pull/9720",
+      "commit": "2e01a01045731167332de2b6afee531062c7ad76",
+      "breaking": null
+    },
+    {
+      "number": 9722,
+      "url": "https://github.com/apache/opendal/pull/9722",
+      "commit": "a1460d6fe4b5503e8161a54af53ffdadf8d43cf8",
+      "breaking": null
+    },
+    {
+      "number": 9724,
+      "url": "https://github.com/apache/opendal/pull/9724",
+      "commit": "05138776c3eb3f14169250a5d7120c7b5fca2f31",
+      "breaking": null
+    },
+    {
+      "number": 9725,
+      "url": "https://github.com/apache/opendal/pull/9725",
+      "commit": "f622558ea6baa9ea4898df14039ddd8fad179afd",
+      "breaking": null
+    },
+    {
+      "number": 9723,
+      "url": "https://github.com/apache/opendal/pull/9723",
+      "commit": "90dfa1f546b0164f8bb6e953c72b08b22429e5e6",
+      "breaking": null
+    },
+    {
+      "number": 9719,
+      "url": "https://github.com/apache/opendal/pull/9719",
+      "commit": "e712921f81c74cb78c1693c36b3149cfab1abd20",
+      "breaking": null
+    },
+    {
+      "number": 9727,
+      "url": "https://github.com/apache/opendal/pull/9727",
+      "commit": "a74b838053a7a8716abc5fa08cb7a817927698c0",
+      "breaking": null
+    },
+    {
+      "number": 9729,
+      "url": "https://github.com/apache/opendal/pull/9729",
+      "commit": "4af7b61097e4ca8bb65c798d7035f954219ac9ff",
+      "breaking": null
+    },
+    {
+      "number": 9730,
+      "url": "https://github.com/apache/opendal/pull/9730",
+      "commit": "58836ab15335d067d0407af24320961e2f1be3be",
+      "breaking": null
+    },
+    {
+      "number": 9731,
+      "url": "https://github.com/apache/opendal/pull/9731",
+      "commit": "68a0b7571ee59952272a586dc0978b4356ca1016",
+      "breaking": null
+    },
+    {
+      "number": 9733,
+      "url": "https://github.com/apache/opendal/pull/9733",
+      "commit": "a7cc73f0c8042d40768bd8c5080a2654d59f8565",
+      "breaking": null
+    },
+    {
+      "number": 9735,
+      "url": "https://github.com/apache/opendal/pull/9735",
+      "commit": "1491b7ecec544758d71598676b99f1e602550c4d",
+      "breaking": {
+        "packages": [
+          "core"
+        ],
+        "migration": "- Update queries, dashboards and alerts that assume the previous HTTP label set of the five metrics layers.\n- Remove or rename any registry-wide constant label named `http_method` before upgrading.\n- A struct literal or pattern of `opendal_layer_observe_metrics_common::MetricLabels` that names every field no longer compiles. Add `http_method: None` (`http_method` in a pattern), or end it with `..Default::default()` (`..` in a pattern)."
+      }
+    }
+  ],
+  "versions": [
+    {
+      "package": "core",
+      "previous": "0.60.0",
+      "configured": "0.60.0",
+      "target": "0.61.0",
+      "breaking": true,
+      "public_dependency_reason": null
+    },
+    {
+      "package": "integrations/dav-server",
+      "previous": "0.8.0",
+      "configured": "0.8.0",
+      "target": "0.9.0",
+      "breaking": false,
+      "public_dependency_reason": "opendal-core: 0.60.0 -> 0.61.0"
+    },
+    {
+      "package": "integrations/object_store",
+      "previous": "0.61.0",
+      "configured": "0.61.0",
+      "target": "0.62.0",
+      "breaking": false,
+      "public_dependency_reason": "opendal: 0.60.0 -> 0.61.0"
+    },
+    {
+      "package": "integrations/parquet",
+      "previous": "0.11.0",
+      "configured": "0.11.0",
+      "target": "0.12.0",
+      "breaking": false,
+      "public_dependency_reason": "opendal: 0.60.0 -> 0.61.0"
+    },
+    {
+      "package": "integrations/unftp-sbe",
+      "previous": "0.5.0",
+      "configured": "0.5.0",
+      "target": "0.5.1",
+      "breaking": false,
+      "public_dependency_reason": null
+    },
+    {
+      "package": "bindings/c",
+      "previous": "0.48.0",
+      "configured": "0.48.0",
+      "target": "0.48.1",
+      "breaking": false,
+      "public_dependency_reason": null
+    },
+    {
+      "package": "bindings/cpp",
+      "previous": "0.46.0",
+      "configured": "0.46.0",
+      "target": "0.46.1",
+      "breaking": false,
+      "public_dependency_reason": null
+    },
+    {
+      "package": "bindings/java",
+      "previous": "0.51.0",
+      "configured": "0.51.0",
+      "target": "0.51.1",
+      "breaking": false,
+      "public_dependency_reason": null
+    },
+    {
+      "package": "bindings/nodejs",
+      "previous": "0.50.0",
+      "configured": "0.50.0",
+      "target": "0.50.1",
+      "breaking": false,
+      "public_dependency_reason": null
+    },
+    {
+      "package": "bindings/python",
+      "previous": "0.48.0",
+      "configured": "0.48.0",
+      "target": "0.48.1",
+      "breaking": false,
+      "public_dependency_reason": null
+    },
+    {
+      "package": "bindings/ruby",
+      "previous": "0.2.0",
+      "configured": "0.2.0",
+      "target": "0.2.1",
+      "breaking": false,
+      "public_dependency_reason": null
+    },
+    {
+      "package": "bindings/dotnet",
+      "previous": "0.4.0",
+      "configured": "0.4.0",
+      "target": "0.5.0",
+      "breaking": true,
+      "public_dependency_reason": null
+    },
+    {
+      "package": "bindings/go",
+      "previous": "0.2.0",
+      "configured": "0.2.0",
+      "target": "0.2.1",
+      "breaking": false,
+      "public_dependency_reason": null
+    }
+  ]
+}

@@ -34,7 +34,7 @@ all-features = true
 [dependencies]
 asyncband = { workspace = true, features = ["pool"] }
 etcd-client = { version = "0.21.1", features = ["tls"] }
-opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
+opendal-core = { path = "../../core", version = "0.61.0", default-features = false }
 serde = { workspace = true, features = ["derive"] }
 tokio = { workspace = true, features = ["time"] }
 tonic = { version = "0.14.5", default-features = false }

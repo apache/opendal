@@ -136,20 +136,20 @@ mio@1.2.5										X
 multiversion_no_op@1.0.0	X									X			
 num-traits@0.2.19	X									X			
 once_cell@1.21.4	X									X			
-opendal@0.60.0	X												
-opendal-core@0.60.0	X												
-opendal-executor-tokio@0.60.0	X												
-opendal-http-transport-reqwest@0.60.0	X												
-opendal-layer-concurrent-limit@0.60.0	X												
-opendal-layer-logging@0.60.0	X												
-opendal-layer-retry@0.60.0	X												
-opendal-layer-timeout@0.60.0	X												
-opendal-service-fs@0.60.0	X												
-opendal-service-goosefs@0.60.0	X												
-opendal-service-http@0.60.0	X												
-opendal-service-opfs@0.60.0	X												
-opendal-service-s3@0.60.0	X												
-opendal-testkit@0.60.0	X												
+opendal@0.61.0	X												
+opendal-core@0.61.0	X												
+opendal-executor-tokio@0.61.0	X												
+opendal-http-transport-reqwest@0.61.0	X												
+opendal-layer-concurrent-limit@0.61.0	X												
+opendal-layer-logging@0.61.0	X												
+opendal-layer-retry@0.61.0	X												
+opendal-layer-timeout@0.61.0	X												
+opendal-service-fs@0.61.0	X												
+opendal-service-goosefs@0.61.0	X												
+opendal-service-http@0.61.0	X												
+opendal-service-opfs@0.61.0	X												
+opendal-service-s3@0.61.0	X												
+opendal-testkit@0.61.0	X												
 openssl-probe@0.2.2	X									X			
 ordered-multimap@0.7.3										X			
 p256@0.14.0	X									X			

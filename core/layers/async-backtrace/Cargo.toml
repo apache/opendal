@@ -34,9 +34,9 @@ all-features = true
 [dependencies]
 async-backtrace = "0.2.6"
 http = { workspace = true }
-opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
+opendal-core = { path = "../../core", version = "0.61.0", default-features = false }
 
 [dev-dependencies]
 futures = { workspace = true }
-opendal-core = { path = "../../core", version = "0.60.0" }
-opendal-service-http = { path = "../../services/http", version = "0.60.0" }
+opendal-core = { path = "../../core", version = "0.61.0" }
+opendal-service-http = { path = "../../services/http", version = "0.61.0" }

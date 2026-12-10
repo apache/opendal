@@ -126,31 +126,31 @@ nom@7.1.3										X
 nonzero_ext@0.3.0	X													
 num-traits@0.2.19	X									X				
 once_cell@1.21.4	X									X				
-opendal@0.60.0	X													
-opendal-core@0.60.0	X													
-opendal-executor-tokio@0.60.0	X													
-opendal-http-transport-reqwest@0.60.0	X													
-opendal-layer-concurrent-limit@0.60.0	X													
-opendal-layer-logging@0.60.0	X													
-opendal-layer-retry@0.60.0	X													
-opendal-layer-throttle@0.60.0	X													
-opendal-layer-timeout@0.60.0	X													
-opendal-ruby@0.2.0	X													
-opendal-service-azblob@0.60.0	X													
-opendal-service-azdls@0.60.0	X													
-opendal-service-azfile@0.60.0	X													
-opendal-service-azure-common@0.60.0	X													
-opendal-service-cos@0.60.0	X													
-opendal-service-fs@0.60.0	X													
-opendal-service-gcs@0.60.0	X													
-opendal-service-ghac@0.60.0	X													
-opendal-service-http@0.60.0	X													
-opendal-service-ipmfs@0.60.0	X													
-opendal-service-obs@0.60.0	X													
-opendal-service-oss@0.60.0	X													
-opendal-service-s3@0.60.0	X													
-opendal-service-webdav@0.60.0	X													
-opendal-service-webhdfs@0.60.0	X													
+opendal@0.61.0	X													
+opendal-core@0.61.0	X													
+opendal-executor-tokio@0.61.0	X													
+opendal-http-transport-reqwest@0.61.0	X													
+opendal-layer-concurrent-limit@0.61.0	X													
+opendal-layer-logging@0.61.0	X													
+opendal-layer-retry@0.61.0	X													
+opendal-layer-throttle@0.61.0	X													
+opendal-layer-timeout@0.61.0	X													
+opendal-ruby@0.2.1	X													
+opendal-service-azblob@0.61.0	X													
+opendal-service-azdls@0.61.0	X													
+opendal-service-azfile@0.61.0	X													
+opendal-service-azure-common@0.61.0	X													
+opendal-service-cos@0.61.0	X													
+opendal-service-fs@0.61.0	X													
+opendal-service-gcs@0.61.0	X													
+opendal-service-ghac@0.61.0	X													
+opendal-service-http@0.61.0	X													
+opendal-service-ipmfs@0.61.0	X													
+opendal-service-obs@0.61.0	X													
+opendal-service-oss@0.61.0	X													
+opendal-service-s3@0.61.0	X													
+opendal-service-webdav@0.61.0	X													
+opendal-service-webhdfs@0.61.0	X													
 openssl-probe@0.2.2	X									X				
 ordered-multimap@0.7.3										X				
 parking_lot@0.12.5	X									X				

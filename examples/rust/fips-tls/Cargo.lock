@@ -786,7 +786,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "opendal"
-version = "0.60.0"
+version = "0.61.0"
 dependencies = [
  "opendal-core",
  "opendal-http-transport-reqwest",
@@ -795,7 +795,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-core"
-version = "0.60.0"
+version = "0.61.0"
 dependencies = [
  "anyhow",
  "asyncband",
@@ -830,7 +830,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-http-transport-reqwest"
-version = "0.60.0"
+version = "0.61.0"
 dependencies = [
  "futures",
  "http",
@@ -841,7 +841,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-http"
-version = "0.60.0"
+version = "0.61.0"
 dependencies = [
  "http",
  "log",

@@ -18,7 +18,7 @@
 [package]
 description = "Use OpenDAL as a backend to access data in various service with WebDAV protocol"
 name = "dav-server-opendalfs"
-version = "0.8.0"
+version = "0.9.0"
 
 authors = ["Apache OpenDAL <dev@opendal.apache.org>"]
 edition = "2024"
@@ -32,7 +32,7 @@ anyhow = "1"
 bytes = { version = "1.4.0" }
 dav-server = { version = "0.12.0" }
 futures = "0.3"
-opendal-core = { version = "0.60.0", path = "../../core/core", default-features = false, features = [
+opendal-core = { version = "0.61.0", path = "../../core/core", default-features = false, features = [
   "auto-simulate",
 ] }
 
@@ -41,7 +41,7 @@ http = "1.4"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
-opendal = { version = "0.60.0", path = "../../core", features = [
+opendal = { version = "0.61.0", path = "../../core", features = [
   "services-fs",
   "services-http",
 ] }

@@ -37,7 +37,7 @@ form_urlencoded = "1"
 hex = "0.4"
 http = { workspace = true }
 md-5 = "0.11"
-opendal-core = { path = "../../core", version = "0.60.0", default-features = false, features = [
+opendal-core = { path = "../../core", version = "0.61.0", default-features = false, features = [
   "reqsign",
 ] }
 reqsign-baidu-netdisk = "1.0.0"

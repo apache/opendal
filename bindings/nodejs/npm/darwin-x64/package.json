@@ -1,6 +1,6 @@
 {
   "name": "@opendal/lib-darwin-x64",
-  "version": "0.50.0",
+  "version": "0.50.1",
   "cpu": [
     "x64"
   ],

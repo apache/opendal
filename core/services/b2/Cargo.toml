@@ -36,7 +36,7 @@ asyncband = { workspace = true, features = ["rwlock"] }
 bytes = { workspace = true }
 http = { workspace = true }
 log = { workspace = true }
-opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
+opendal-core = { path = "../../core", version = "0.61.0", default-features = false }
 reqsign-b2 = { version = "1.0.0", default-features = false }
 reqsign-core = { version = "4.0.0", default-features = false }
 serde = { workspace = true, features = ["derive"] }
@@ -45,6 +45,6 @@ sha1 = "0.11.0"
 
 [dev-dependencies]
 futures = { workspace = true }
-opendal-executor-tokio = { path = "../../executors/tokio", version = "0.60.0" }
-opendal-layer-retry = { path = "../../layers/retry", version = "0.60.0" }
+opendal-executor-tokio = { path = "../../executors/tokio", version = "0.61.0" }
+opendal-layer-retry = { path = "../../layers/retry", version = "0.61.0" }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

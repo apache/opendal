@@ -21,7 +21,7 @@ futures-task@0.3.34	X		X
 futures-util@0.3.34	X		X		
 getrandom@0.4.4	X		X		
 http@1.6.0	X		X		
-hybrid-array@0.4.15	X		X		
+hybrid-array@0.4.16	X		X		
 icu_collections@2.4.0				X	
 icu_locale_core@2.4.0				X	
 icu_normalizer@2.4.0				X	
@@ -32,8 +32,8 @@ icu_provider@2.4.0				X
 idna@1.1.0	X		X		
 idna_adapter@1.2.2	X		X		
 itoa@1.0.19	X		X		
-jiff@1.1.0			X		X
-jiff-core@1.1.0			X		X
+jiff@1.1.1			X		X
+jiff-core@1.1.1			X		X
 jiff-tzdb@1.0.0			X		X
 jiff-tzdb-platform@1.0.0			X		X
 js-sys@0.3.107	X		X		
@@ -42,8 +42,8 @@ litemap@0.8.3				X
 log@0.4.35	X		X		
 md-5@0.11.0	X		X		
 memchr@2.8.4			X		X
-opendal@0.60.0	X				
-opendal-core@0.60.0	X				
+opendal@0.61.0	X				
+opendal-core@0.61.0	X				
 opendal-moonbit@0.0.0	X				
 percent-encoding@2.3.2	X		X		
 pin-project-lite@0.2.19	X		X		
@@ -55,9 +55,9 @@ quick-xml@0.42.0			X
 quote@1.0.47	X		X		
 r-efi@7.2.0	X	X	X		
 rustversion@1.0.23	X		X		
-serde@1.0.229	X		X		
-serde_core@1.0.229	X		X		
-serde_derive@1.0.229	X		X		
+serde@1.0.230	X		X		
+serde_core@1.0.230	X		X		
+serde_derive@1.0.230	X		X		
 serde_json@1.0.157	X		X		
 slab@0.4.12			X		
 smallvec@1.16.6	X		X		

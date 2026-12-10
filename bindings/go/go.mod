@@ -24,4 +24,9 @@ require (
 	github.com/klauspost/compress v1.20.5
 	golang.org/x/mod v0.43.0
 	golang.org/x/sys v0.50.0
+	opendal.apache.org/go/artifacts/darwin-arm64 v0.61.0
+	opendal.apache.org/go/artifacts/linux-amd64 v0.61.0
+	opendal.apache.org/go/artifacts/linux-arm64 v0.61.0
+	opendal.apache.org/go/artifacts/windows-amd64 v0.61.0
+	opendal.apache.org/go/artifacts/windows-arm64 v0.61.0
 )

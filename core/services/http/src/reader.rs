@@ -16,7 +16,7 @@
 // under the License.
 
 use super::backend::*;
-use super::core::{ErrorContext, parse_error};
+use super::core::{ErrorContext, check_preconditions_on_success, parse_error};
 use http::Response;
 use http::StatusCode;
 use opendal_core::raw::*;
@@ -51,15 +51,14 @@ impl oio::StreamRead for HttpReader {
         let backend = &self.backend;
         let path = self.path.as_str();
         let args = self.args.clone();
+        let error_ctx =
+            ErrorContext::new(ServiceOperation("Get")).with_caller_condition(args.is_conditional());
         let resp = backend.core.http_get(&self.ctx, path, range, &args).await?;
 
         let status = resp.status();
 
         let (rp, stream) = match status {
-            StatusCode::OK if range.is_full() => (
-                read_metadata(path, status, resp.headers())?,
-                resp.into_body(),
-            ),
+            StatusCode::OK if range.is_full() => accept_read_response(path, status, resp, &args)?,
             StatusCode::OK => {
                 // RFC 9110 section 14.2: a server that ignores Range responds
                 // with 200 OK and the complete representation starting at byte
@@ -74,21 +73,42 @@ impl oio::StreamRead for HttpReader {
                 .with_context("range", range.to_header());
                 return Err(with_error_response_context(err, part));
             }
-            StatusCode::PARTIAL_CONTENT => (
-                read_metadata(path, status, resp.headers())?,
-                resp.into_body(),
-            ),
+            StatusCode::PARTIAL_CONTENT => accept_read_response(path, status, resp, &args)?,
             _ => {
                 let (part, mut body) = resp.into_parts();
                 let buf = body.to_buffer().await?;
-                return Err(parse_error(
-                    ErrorContext::new(ServiceOperation("Get")),
-                    Response::from_parts(part, buf),
-                ));
+                return Err(parse_error(error_ctx, Response::from_parts(part, buf)));
             }
         };
 
         Ok((rp, Box::new(stream) as Box<dyn oio::ReadStreamDyn>))
+    }
+}
+
+fn accept_read_response(
+    path: &str,
+    status: StatusCode,
+    resp: Response<HttpBody>,
+    args: &OpRead,
+) -> Result<(RpRead, HttpBody)> {
+    match read_metadata(path, status, resp.headers()).and_then(|rp| {
+        check_preconditions_on_success(
+            resp.headers(),
+            args.if_match(),
+            args.if_none_match(),
+            args.if_modified_since(),
+            args.if_unmodified_since(),
+        )?;
+        Ok(rp)
+    }) {
+        Ok(rp) => Ok((rp, resp.into_body())),
+        Err(err) => {
+            let (part, _body) = resp.into_parts();
+            Err(with_error_response_context(
+                err.with_context("service_operation", "Get"),
+                part,
+            ))
+        }
     }
 }
 
@@ -477,6 +497,163 @@ mod tests {
             assert_eq!(err.kind(), ErrorKind::RangeNotSatisfied, "{range:?}");
         }
 
+        Ok(())
+    }
+
+    #[derive(Debug)]
+    struct ConditionalReadTransport {
+        status: StatusCode,
+        etag: Option<&'static str>,
+        last_modified: Option<&'static str>,
+        content_range: Option<&'static str>,
+        body_polled: Arc<AtomicBool>,
+    }
+
+    impl HttpTransport for ConditionalReadTransport {
+        async fn fetch(&self, _req: Request<Buffer>) -> Result<Response<HttpBody>> {
+            let body_polled = self.body_polled.clone();
+            let payload: &'static [u8] = if self.status == StatusCode::PARTIAL_CONTENT {
+                b"0123"
+            } else {
+                b"0123456789"
+            };
+            let stream = futures::stream::iter([Ok(Buffer::from(payload))]).inspect(move |_| {
+                body_polled.store(true, Ordering::Relaxed);
+            });
+            let mut b = Response::builder().status(self.status);
+            if matches!(self.status, StatusCode::OK | StatusCode::PARTIAL_CONTENT) {
+                b = b.header(http::header::CONTENT_LENGTH, payload.len().to_string());
+                if let Some(cr) = self.content_range {
+                    b = b.header(http::header::CONTENT_RANGE, cr);
+                }
+                if let Some(etag) = self.etag {
+                    b = b.header(http::header::ETAG, etag);
+                }
+                if let Some(lm) = self.last_modified {
+                    b = b.header(http::header::LAST_MODIFIED, lm);
+                }
+                Ok(b.body(HttpBody::new(stream, Some(payload.len() as u64)))
+                    .unwrap())
+            } else {
+                Ok(b.body(HttpBody::new(futures::stream::empty(), Some(0)))
+                    .unwrap())
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_conditional_read_conjunction_and_unsolicited_precondition_errors() -> Result<()> {
+        const LM: &str = "Thu, 01 Jan 1970 00:00:00 GMT";
+        let base = Operator::new(HttpBuilder::default().endpoint("https://example.com"))?;
+        let mk_op =
+            |status, etag, last_modified, content_range, body_polled| {
+                base.clone()
+                    .with_context(OperationContext::new().with_http_transport(
+                        HttpTransporter::new(ConditionalReadTransport {
+                            status,
+                            etag,
+                            last_modified,
+                            content_range,
+                            body_polled,
+                        }),
+                    ))
+            };
+
+        for status in [StatusCode::NOT_MODIFIED, StatusCode::PRECONDITION_FAILED] {
+            let op = mk_op(status, None, None, None, Arc::new(AtomicBool::new(false)));
+            assert_eq!(
+                op.read("f").await.unwrap_err().kind(),
+                ErrorKind::Unexpected
+            );
+            assert_eq!(
+                op.read_with("f")
+                    .if_none_match("\"e1\"")
+                    .await
+                    .unwrap_err()
+                    .kind(),
+                ErrorKind::ConditionNotMatch
+            );
+        }
+
+        for (status, range, cr, expected) in [
+            (
+                StatusCode::OK,
+                BytesRange::from(..),
+                None,
+                b"0123456789".as_slice(),
+            ),
+            (
+                StatusCode::PARTIAL_CONTENT,
+                BytesRange::from(0..4),
+                Some("bytes 0-3/10"),
+                b"0123",
+            ),
+        ] {
+            let polled = Arc::new(AtomicBool::new(false));
+            let op = mk_op(status, Some("\"e1\""), Some(LM), cr, polled.clone());
+
+            for (im, inm, ims_ms, ius_ms) in [
+                (Some("\"e1\""), None, None, Some(-1)),
+                (None, Some("\"other\""), Some(0), None),
+                (None, Some("W/\"e1\""), Some(-1000), None),
+            ] {
+                polled.store(false, Ordering::Relaxed);
+                let mut fut = op.read_with("f").range(range);
+                if let Some(im) = im {
+                    fut = fut.if_match(im);
+                }
+                if let Some(inm) = inm {
+                    fut = fut.if_none_match(inm);
+                }
+                if let Some(ms) = ims_ms {
+                    fut = fut.if_modified_since(Timestamp::from_millisecond(ms)?);
+                }
+                if let Some(ms) = ius_ms {
+                    fut = fut.if_unmodified_since(Timestamp::from_millisecond(ms)?);
+                }
+                assert_eq!(fut.await.unwrap_err().kind(), ErrorKind::ConditionNotMatch);
+                assert!(!polled.load(Ordering::Relaxed));
+            }
+
+            let ok = op
+                .read_with("f")
+                .range(range)
+                .if_match("\"e1\"")
+                .if_none_match("\"other\"")
+                .if_modified_since(Timestamp::from_millisecond(-1)?)
+                .if_unmodified_since(Timestamp::from_millisecond(999)?)
+                .await?;
+            assert_eq!(ok.to_bytes(), expected);
+        }
+
+        let op_no_lm = mk_op(
+            StatusCode::OK,
+            Some("\"e1\""),
+            None,
+            None,
+            Arc::new(AtomicBool::new(false)),
+        );
+        let epoch = Timestamp::from_second(0)?;
+        assert_eq!(
+            op_no_lm
+                .read_with("f")
+                .if_match("\"e1\"")
+                .if_unmodified_since(epoch)
+                .await
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Unsupported
+        );
+        assert_eq!(
+            op_no_lm
+                .read_with("f")
+                .if_none_match("\"other\"")
+                .if_modified_since(epoch)
+                .await
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Unsupported
+        );
         Ok(())
     }
 }

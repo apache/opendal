@@ -20,6 +20,7 @@
 #![cfg_attr(docsrs, doc(auto_cfg))]
 #![deny(missing_docs)]
 
+use std::error::Error as _;
 use std::fmt::{Debug, Formatter};
 use std::future;
 use std::mem;
@@ -276,8 +277,21 @@ fn build_client(
     #[cfg(any(target_arch = "wasm32", panic = "abort"))]
     let client = builder.build();
 
-    // Reqwest build errors can include client configuration.
-    client.map_err(|_| Error::new(ErrorKind::Unexpected, error_message))
+    // Match the platform verifier's fixed diagnostic. Reqwest build errors can
+    // include client configuration, so never attach the underlying error.
+    client.map_err(|err| {
+        let message = if err.source().is_some_and(|source| {
+            source.to_string() == "unexpected error: No CA certificates were loaded from the system"
+        }) {
+            format!(
+                "{error_message}. No system CA certificates were loaded. Install a system CA bundle \
+                 (for example, ca-certificates) or check SSL_CERT_FILE and SSL_CERT_DIR if set"
+            )
+        } else {
+            error_message.to_owned()
+        };
+        Error::new(ErrorKind::Unexpected, message)
+    })
 }
 
 #[inline]
@@ -308,6 +322,59 @@ mod tests {
             first.client().unwrap(),
             second.client().unwrap()
         ));
+    }
+
+    #[cfg(all(target_os = "linux", feature = "rustls"))]
+    #[test]
+    fn reports_missing_system_ca_certificates() {
+        const CHILD: &str = "OPENDAL_TEST_MISSING_CA_CERTIFICATES";
+        // Isolate CA overrides from the other tests that build clients.
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "tests::reports_missing_system_ca_certificates"])
+                .env(CHILD, "1")
+                .env("SSL_CERT_FILE", "/dev/null")
+                .env_remove("SSL_CERT_DIR")
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+
+        let error = build_client(
+            reqwest::Client::builder().tls_backend_rustls(),
+            "failed to build default reqwest client",
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .message()
+                .contains("No system CA certificates were loaded"),
+            "{error}"
+        );
+        assert!(error.message().contains("ca-certificates"), "{error}");
+        assert_eq!(error.kind(), ErrorKind::Unexpected);
+        assert!(!error.is_temporary());
+        assert!(std::error::Error::source(&error).is_none());
+    }
+
+    #[test]
+    fn other_client_build_errors_keep_the_generic_diagnostic() {
+        let message = "failed to build reqwest client for HTTP context";
+        let error = build_client(
+            reqwest::Client::builder().user_agent("private-test-value\n"),
+            message,
+        )
+        .unwrap_err();
+        assert_eq!(error.message(), message);
+        assert_eq!(error.kind(), ErrorKind::Unexpected);
+        assert!(!error.is_temporary());
+        assert!(std::error::Error::source(&error).is_none());
     }
 
     #[test]

@@ -201,11 +201,11 @@ A retry skips workflows already dispatched for the candidate commit;
 rerun failed downstream jobs from their own runs.
 
 After ATR upload and dispatch succeed, `Release candidate: <RC>` becomes the
-shared release entry point in General Discussions. It includes the exact commit,
-ATR revision, checks, downloads, build links, RM actions, CLI commands and the
-final announcement draft, package version decisions and breaking-change migration
-instructions. Upload and dispatch do not assert that builds or ATR
-checks passed. The RM independently verifies the candidate before opening voting.
+shared release entry point in General Discussions. The opening post records the
+exact commit, build links, package versions, migration instructions, and final
+announcement draft. The first status reply gives the current ATR revision and
+manifest, the check command, and instructions for starting the vote. The RM
+independently verifies the candidate before opening voting.
 
 ## Vote and community notification
 
@@ -214,8 +214,8 @@ ATR uses the final version, such as `0.60.0`, as the release name. Each Git RC k
 For an existing ATR draft registered as `X.Y.Z-rc.N`, continue using its full ATR name. When starting its vote in the ATR web form, set **Publish location** to `X.Y.Z`. To replace an older candidate with a new Git RC, withdraw any active vote first. Once the final-version ATR record exists, the lifecycle follows its revisions for that version.
 
 Use the [official ATR CLI](https://github.com/apache/tooling-releases-client/blob/main/RELEASE-PROCESS.md)
-or ATR's browser controls. The candidate Discussion substitutes the ATR release name and
-revision into these commands:
+or ATR's browser controls. The latest draft status reply in the candidate
+Discussion supplies the ATR release name and revision for these commands.
 
 ```bash
 atr check status opendal 0.60.0 00004
@@ -266,13 +266,15 @@ credentials belong in the CLI's hidden prompt. The CLI is an interactive RM tool
 CI reads ATR's JSON API and uses its trusted-publisher announcement endpoint.
 
 `release_lifecycle.yml` runs hourly at minute 17 (GitHub can delay scheduled runs)
-to synchronize read-only ATR status into the candidate Discussion. It keeps the
-opening post unchanged and appends status changes as comments, including one
-reminder per ATR vote round and a notice once ATR records a passing vote.
-Unchanged status does not generate another comment. Because ATR OIDC rejects
-`schedule` events, scheduled runs do not invoke `release_publish.yml`; dispatch
+to synchronize read-only ATR status into the candidate Discussion. A draft status
+reply gives the manifest and commands for the current revision. For drafts staged
+under the final version, sync matches the revision to the Git RC and commit using
+the manifest recorded by compose. When voting opens, the reply for that round
+gives the locked revision, the tally command, and participation instructions. A
+passing vote produces a publication reminder. Unchanged status does not generate
+another comment. ATR rejects OIDC tokens from scheduled runs. Dispatch
 `release_lifecycle.yml` or `release_publish.yml` manually via `workflow_dispatch`
-to run publication with a committer's OIDC identity:
+to run publication with a committer's OIDC identity.
 
 ```bash
 gh workflow run release_lifecycle.yml --repo apache/opendal --ref main

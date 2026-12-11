@@ -38,7 +38,7 @@ Dispatching `weekly_release.yml` prepares a candidate from the selected `main`
 commit at dispatch time, even if the branch advances while the run is queued.
 
 Weekly preparation reads the merged PRs between the last published source commit
-and the fixed cutoff. It validates their optional breaking change declarations,
+and the commit selected at dispatch. It validates their optional breaking change declarations,
 then calls `update-version --patch` and adds `--breaking <package>` for each
 affected package in `dev/src/release/package.rs`. Unmarked PRs require no release
 metadata and retain the normal patch policy.
@@ -268,11 +268,11 @@ A successful dispatch only confirms acceptance. Find the resulting run and follo
 it to completion. A candidate notice does not replace checking all required
 builds, registry staging and ATR checks.
 
-For a compose permission failure, correct ATR's allowed caller or actor
-configuration and rerun failed jobs on the original run when its completed
-outputs remain usable. Reuse existing signed artifacts. Rerunning preparation or
-starting a new weekly run creates a new candidate rather than recovering the old
-one.
+For an ATR compose 401, check the trigger event, allowed caller and initiating
+actor. ATR requires a fresh run for OIDC. To stage an existing candidate, use
+the [manual compose procedure](ci-signing-proposal.md) on its retained RC branch
+with the same candidate SHA and RC name. A new weekly dispatch prepares a
+new candidate.
 
 ## After the vote passes
 
@@ -305,15 +305,15 @@ passing vote. It:
    and `NOTICE` in its zip and runs a fresh Go consumer. The ASF release,
    announcement and version-sync PR can proceed independently.
 5. Reports optional distribution progress in the candidate Discussion. Retains
-   RC branches while distribution needs follow-up so hourly discovery can resume
-   it. Once complete, removes same-version RC branches; each deletion requires
+   RC branches while distribution needs follow-up so the release manager can
+   resume publication for the approved candidate. Once complete, removes same-version RC branches; each deletion requires
    its RC tag to retain the commit. The approved branch is deleted last so partial
    cleanup remains discoverable. Final branch, final tag and RC tags stay.
 
-Each hourly run checks external completion records and resumes unfinished work.
-Optional package failures remain visible in their own Actions runs and in the
-candidate notice; the source release is already published. Rerun failed package
-jobs, then wait for the next hourly pass or resume explicitly:
+A publication run can finish while downstream packages are still building. Check
+the candidate Discussion and downstream runs, recover any failed package jobs,
+then dispatch publication again for the same RC to verify distribution and
+complete cleanup.
 
 ```bash
 gh workflow run release_publish.yml --repo apache/opendal --ref main \

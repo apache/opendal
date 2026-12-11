@@ -908,14 +908,22 @@ class LifecycleTests(unittest.TestCase):
                 patch.object(
                     release.Candidate, "atr", return_value=approved_release
                 ),
-                patch.object(release, "notice") as notice,
+                patch.object(release, "version_notes", return_value=""),
+                patch.object(release, "discussion", return_value={"id": "discussion"}),
+                patch.object(release, "comment_once") as comment,
             ):
-                release.sync()
-                notice.assert_called_once()
-                self.assertIn(
-                    "gh workflow run release_publish.yml",
-                    notice.call_args.kwargs["status"],
-                )
+                for phase in ("release_preview", "release"):
+                    approved_release["phase"] = phase
+                    release.sync()
+                self.assertEqual(comment.call_count, 2)
+                before, after = comment.call_args_list
+                self.assertEqual(before.args[:2], after.args[:2])
+                for call in (before, after):
+                    self.assertIn(
+                        "gh workflow run release_publish.yml --repo apache/opendal "
+                        f"--ref main -f rc={self.candidate.rc}",
+                        call.args[2],
+                    )
                 self.assertIn(
                     f"candidates={json.dumps([self.candidate.rc])}",
                     output.read_text(),

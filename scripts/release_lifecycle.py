@@ -110,15 +110,11 @@ def request_json(url, payload=None, headers=None):
         detail = ""
         if error.fp is not None:
             try:
-                detail = error.read().decode("utf-8", errors="replace").strip()
+                detail = error.read(500).decode("utf-8", errors="replace").strip()
             except OSError:
                 detail = ""
         if detail:
-            detail = detail[:500]
-            msg = f"{error.msg}: {detail}" if error.msg else detail
-            raise urllib.error.HTTPError(
-                error.url, error.code, msg, error.hdrs, None
-            ) from None
+            error.msg = f"{error.msg}: {detail}" if error.msg else detail
         raise
 
 
@@ -412,7 +408,7 @@ check fails, inspect that task in ATR; do not repeat the start command. The CLI'
 `--auto-publish` option alone does not enable automatic resolution."""
 
 
-def notice(candidate, release, status=None):
+def notice(candidate, release, status=None, *, marker=None):
     rc = candidate.rc
     atr_version = release["version"]
     phase = release["phase"]
@@ -517,12 +513,10 @@ Download and verify the candidate. During voting, ASF committers can vote on ATR
 - {atr_status}; [current ATR status]({ATR}/vote/opendal/{atr_version}).
 - [Source branch](https://github.com/{REPO}/tree/{branch}) · [Lifecycle sync](https://github.com/{REPO}/actions/workflows/release_lifecycle.yml) · [Publish workflow](https://github.com/{REPO}/actions/workflows/release_publish.yml).
 """
-        digest = hashlib.sha256(progress.encode()).hexdigest()
-        comment_once(
-            current["id"],
-            f"<!-- opendal-status:{rc}:{release.get('current_vote_seq')}:{digest} -->",
-            progress,
-        )
+        if marker is None:
+            digest = hashlib.sha256(progress.encode()).hexdigest()
+            marker = f"<!-- opendal-status:{rc}:{release.get('current_vote_seq')}:{digest} -->"
+        comment_once(current["id"], marker, progress)
     return current
 
 
@@ -602,8 +596,9 @@ def sync():
                         status=(
                             f"ATR vote passed for {candidate.version}. Dispatch `release_publish.yml` "
                             f"(`gh workflow run release_publish.yml --repo {REPO} --ref main -f rc={rc}`) "
-                            "to finish publication and announcement."
+                            "to complete any remaining publication steps."
                         ),
+                        marker=f"<!-- opendal-publish-ready:{rc} -->",
                     )
                 except (RuntimeError, ValueError, OSError, KeyError) as error:
                     errors.append(f"{rc}: {error}")

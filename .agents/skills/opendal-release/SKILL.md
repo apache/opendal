@@ -67,9 +67,9 @@ For new `releases/<version>-rc.N` branches, hourly ATR synchronization maintains
 that Discussion through status comments. Start future ATR votes with automatic
 resolution and publication enabled, and verify both settings in the returned
 task. ATR attempts resolution at the scheduled vote end; unresolved votes need
-manual follow-up. Resolving a vote as passed starts final publication, announcement,
-version-sync PR creation and same-version RC branch cleanup. Do not duplicate
-those operations manually. Older weekly branches stay on the manual path.
+manual follow-up. After ATR records a passing vote, the release manager dispatches
+`release_publish.yml` for that candidate. The workflow handles the announcement,
+package distribution, version-sync PR and same-version RC branch cleanup. Older weekly branches stay on the manual path.
 
 Retry transient failures against the same candidate and reuse existing signed artifacts. Create a new RC when source or workflow changes must be included, or the candidate is rejected; do not regenerate an RC merely to recover a missing dispatch or a staging permission failure.
 

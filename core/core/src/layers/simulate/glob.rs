@@ -16,17 +16,12 @@
 // under the License.
 
 use std::collections::{HashSet, VecDeque};
-#[cfg(not(target_arch = "wasm32"))]
 use std::pin::pin;
 use std::sync::Arc;
-#[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(not(target_arch = "wasm32"))]
 use asyncband::semaphore::{OwnedSemaphorePermit, Semaphore};
-#[cfg(not(target_arch = "wasm32"))]
-use futures::FutureExt;
-#[cfg(not(target_arch = "wasm32"))]
 use futures::future::{Either, select};
 
 use super::{SimulateLayer, SimulateService, is_directory_permission_denied};
@@ -143,41 +138,58 @@ pub(super) fn simulate_list(
         pattern,
         args,
         base: base.to_owned(),
+        lists_key_prefixes: cap.list_with_recursive() && cap.list_with_start_after(),
+        key_prefix_denied: Arc::default(),
     });
     let mut directories = Vec::new();
     if can_match {
-        directories.push(Directory::new(directory, vec![position], false, false));
+        directories.push(Directory::new(
+            directory.clone(),
+            vec![position],
+            false,
+            false,
+        ));
     }
-    let mut probe = None;
-    if can_match
+    // The active directory has a reserved slot. Descent can always make
+    // progress even while earlier levels have outstanding sibling reads.
+    // On wasm32, background Tokio tasks would require a LocalSet.
+    #[cfg(not(target_arch = "wasm32"))]
+    let prefetch_slots = Arc::new(Semaphore::new(LIST_CONCURRENCY - 1));
+    let walk_state = WalkState {
+        directories,
+        ..WalkState::default()
+    };
+    let probe = if can_match
         && cap.list_with_recursive()
         && cap.list_with_start_after()
         && walk.pattern.walks_many_directories(position)
     {
-        let mut args = walk.args.clone();
-        args.set_recursive(true);
-        probe = srv.list(ctx, &root, args).ok();
-    }
+        Probe::start(
+            &walk,
+            &root,
+            &directory,
+            position,
+            #[cfg(not(target_arch = "wasm32"))]
+            &prefetch_slots,
+        )
+    } else {
+        None
+    };
     let phase = match probe {
-        Some(lister) => Phase::Probe {
-            lister,
+        Some(probe) => Phase::Probe {
+            probe: Some(probe),
             root,
-            directories,
+            walk: walk_state,
+            returned: HashSet::new(),
         },
-        None => Phase::Walk {
-            directories,
-            next_directory: None,
-        },
+        None => Phase::Walk(walk_state),
     };
     Ok(GlobLister::Guided(GuidedLister {
         walk,
         prefix: prefix.to_owned(),
         phase,
-        // The active directory has a reserved slot. Descent can always make
-        // progress even while earlier levels have outstanding sibling reads.
-        // On wasm32, background Tokio tasks would require a LocalSet.
         #[cfg(not(target_arch = "wasm32"))]
-        prefetch_slots: Some(Arc::new(Semaphore::new(LIST_CONCURRENCY - 1))),
+        prefetch_slots: Some(prefetch_slots),
     }))
 }
 
@@ -187,13 +199,31 @@ struct Walk {
     pattern: Arc<GlobPattern>,
     args: OpList,
     base: String,
+    /// The service lists the keys that start with a path that does not end with `/`.
+    lists_key_prefixes: bool,
+    /// An access policy denied a key prefix, so the walk lists whole directories.
+    key_prefix_denied: Arc<AtomicBool>,
 }
 
 impl Walk {
-    fn list(&self, path: &str, recursive: bool) -> Result<oio::Lister> {
+    /// List `path` for the names that can match at `positions`. Send their key
+    /// prefix if the service supports it.
+    fn open(&self, path: &str, positions: &[usize], recursive: bool) -> Result<oio::Lister> {
         let mut args = self.args.clone();
         args.set_recursive(recursive);
-        let lister = self.inner.list(&self.ctx, path, args)?;
+        let listed = self.listed_path(path, positions);
+        if listed == path {
+            return self.inner.list(&self.ctx, path, args);
+        }
+        Ok(Box::new(KeyPrefixLister {
+            lister: self.inner.list(&self.ctx, &listed, args.clone())?,
+            fallback: Fallback::Ready(self.inner.clone(), self.ctx.clone(), path.to_owned(), args),
+            denied: self.key_prefix_denied.clone(),
+        }))
+    }
+
+    fn list(&self, path: &str, positions: &[usize], recursive: bool) -> Result<oio::Lister> {
+        let lister = self.open(path, positions, recursive)?;
         if recursive {
             Ok(Box::new(FilteredLister {
                 inner: lister,
@@ -209,12 +239,118 @@ impl Walk {
         }
     }
 
+    /// The key prefix that lists the children of directory `path` that can match at `positions`.
+    fn listed_path(&self, path: &str, positions: &[usize]) -> String {
+        let prefix = self.pattern.literal_prefix(positions);
+        if prefix.is_empty()
+            || !self.lists_key_prefixes
+            || self.key_prefix_denied.load(Ordering::Acquire)
+        {
+            path.to_owned()
+        } else if path == "/" {
+            prefix
+        } else {
+            format!("{path}{prefix}")
+        }
+    }
+
     /// Whether the walk filters one recursive listing of a directory at `positions`.
     fn lists_recursively(&self, positions: &[usize]) -> bool {
         self.inner.capability().list_with_recursive()
             && positions
                 .iter()
                 .any(|&position| self.pattern.walks_whole_subtree(position))
+    }
+}
+
+/// Lists a key prefix. If an access policy denies the prefix, lists the whole directory.
+struct KeyPrefixLister {
+    lister: oio::Lister,
+    fallback: Fallback,
+    denied: Arc<AtomicBool>,
+}
+
+enum Fallback {
+    /// The directory to list if the first response denies the key prefix.
+    Ready(Servicer, OperationContext, String, OpList),
+    /// The directory replaced the key prefix, and its first response is pending.
+    Listing,
+    Done,
+}
+
+impl KeyPrefixLister {
+    /// Return whether to send the request again, to the directory. `answered`
+    /// is whether an `Ok` response comes from the service.
+    fn redirects<T>(&mut self, response: &Result<T>, answered: bool) -> Result<bool> {
+        let denied = matches!(response, Err(err) if is_directory_permission_denied(err));
+        let answered = answered && response.is_ok();
+        match std::mem::replace(&mut self.fallback, Fallback::Done) {
+            Fallback::Ready(inner, ctx, path, args) if denied => {
+                self.lister = inner.list(&ctx, &path, args)?;
+                self.fallback = Fallback::Listing;
+                return Ok(true);
+            }
+            // A policy that denies a key prefix but allows its directory denies all key prefixes.
+            Fallback::Listing if answered => self.denied.store(true, Ordering::Release),
+            Fallback::Listing if !denied => self.fallback = Fallback::Listing,
+            ready @ Fallback::Ready(..) if !answered => self.fallback = ready,
+            _ => {}
+        }
+        Ok(false)
+    }
+}
+
+impl List for KeyPrefixLister {
+    async fn next(&mut self) -> Result<Option<oio::Entry>> {
+        let response = self.lister.next().await;
+        if !self.redirects(&response, true)? {
+            return response;
+        }
+        let response = self.lister.next().await;
+        self.redirects(&response, true)?;
+        response
+    }
+
+    fn next_buffered(&mut self, buffered: oio::BufferedEntries) -> Option<oio::Entry> {
+        let entry = self.lister.next_buffered(buffered);
+        if entry.is_some() && matches!(self.fallback, Fallback::Ready(..)) {
+            self.fallback = Fallback::Done;
+        }
+        entry
+    }
+
+    fn is_done(&self, buffered: oio::BufferedEntries) -> bool {
+        self.lister.is_done(buffered)
+    }
+
+    /// A lister that does not track its pages answers without a request. A
+    /// denial shows that the lister tracks pages, so the directory answers.
+    async fn fetch_page(&mut self, _: oio::BufferedEntries) -> Result<()> {
+        let response = self.lister.fetch_page(oio::BufferedEntries).await;
+        if !self.redirects(&response, false)? {
+            return response;
+        }
+        let response = self.lister.fetch_page(oio::BufferedEntries).await;
+        self.redirects(&response, true)?;
+        response
+    }
+}
+
+/// The outer TimeoutLayer covers one call of the foreground walk. Use the
+/// executor's timer for I/O that runs across calls or before a call needs it.
+async fn within_io_timeout<T>(
+    executor: &Executor,
+    path: &str,
+    io: impl Future<Output = Result<T>>,
+) -> Result<T> {
+    match executor.timeout() {
+        Some(timeout) => match select(pin!(io), timeout).await {
+            Either::Left((output, _)) => output,
+            Either::Right(_) => Err(Error::new(ErrorKind::Unexpected, "list timeout")
+                .with_context("path", path)
+                .set_temporary()),
+        },
+        None => io.await,
     }
 }
 
@@ -298,6 +434,7 @@ impl Directory {
     fn prefetch(&mut self, walk: &Arc<Walk>, permit: OwnedSemaphorePermit) -> Result<()> {
         let walk = walk.clone();
         let path = self.path.clone();
+        let positions = self.positions.clone();
         let recursive = self.recursive;
         let started = Arc::new(AtomicBool::new(false));
         let task_started = started.clone();
@@ -307,26 +444,8 @@ impl Directory {
             if task_started.swap(true, Ordering::AcqRel) {
                 return Ok(None);
             }
-            let mut lister = walk.list(&path, recursive)?;
-            let entry = {
-                let mut next = pin!(lister.next());
-                // The outer TimeoutLayer covers the foreground walk. Use the
-                // executor's timer for I/O started before the caller needs it.
-                match next.as_mut().now_or_never() {
-                    Some(entry) => entry,
-                    None => match walk.ctx.executor().timeout() {
-                        Some(timeout) => match select(next, timeout).await {
-                            Either::Left((entry, _)) => entry,
-                            Either::Right(_) => {
-                                Err(Error::new(ErrorKind::Unexpected, "list timeout")
-                                    .with_context("path", &path)
-                                    .set_temporary())
-                            }
-                        },
-                        None => next.await,
-                    },
-                }
-            };
+            let mut lister = walk.list(&path, &positions, recursive)?;
+            let entry = within_io_timeout(walk.ctx.executor(), &path, lister.next()).await;
             Ok(Some((lister, entry)))
         })?;
         self.listing = Listing::Prefetched { task, started };
@@ -349,7 +468,7 @@ impl Directory {
             }
         }
         if matches!(self.listing, Listing::Unopened) {
-            self.listing = Listing::Open(walk.list(&self.path, self.recursive)?);
+            self.listing = Listing::Open(walk.list(&self.path, &self.positions, self.recursive)?);
         }
         let Listing::Open(lister) = &mut self.listing else {
             unreachable!("directory listing is open");
@@ -445,88 +564,114 @@ pub(super) struct GuidedLister {
 }
 
 enum Phase {
-    /// One recursive request, which replaces the walk if its page holds the whole listing.
+    /// One recursive request runs beside the walk. If its first page holds the
+    /// whole listing and arrives before the walk ends, the page replaces the walk.
     Probe {
-        lister: oio::Lister,
+        /// `None` once the page is read and does not replace the walk.
+        probe: Option<Probe>,
         root: String,
-        directories: Vec<Directory>,
+        walk: WalkState,
+        /// The paths that the walk returned while the page was pending.
+        returned: HashSet<String>,
     },
-    Page(Box<FilteredLister<BufferedPage>>),
-    Walk {
-        directories: Vec<Directory>,
-        // A matching directory must be yielded before starting its listing.
-        next_directory: Option<Directory>,
+    Page {
+        page: Box<FilteredLister<BufferedPage>>,
+        /// Paths that the walk returned already; the page skips them.
+        returned: HashSet<String>,
     },
+    Walk(WalkState),
 }
 
-impl List for GuidedLister {
-    async fn next(&mut self) -> Result<Option<oio::Entry>> {
-        if let Phase::Probe {
-            lister,
-            root,
-            directories,
-        } = &mut self.phase
-        {
-            let page = match whole_page(lister).await {
-                Ok(page) => page,
-                // A retry sends the request again.
-                Err(err) if err.is_temporary() => return Err(err),
-                // The walk sends other requests, such as delimiter listings that an access
-                // policy allows, and reports their errors.
-                Err(err) => {
-                    log::debug!("glob listing walks the directories: {err}");
-                    None
-                }
-            };
-            let (root, directories) = (std::mem::take(root), std::mem::take(directories));
-            self.phase = match page {
-                Some(entries) => Phase::Page(Box::new(FilteredLister {
-                    inner: BufferedPage(entries),
-                    pattern: self.walk.pattern.clone(),
-                    base: self.walk.base.clone(),
-                    root,
-                    start_after: None,
-                    implied: Some(ImpliedDirectories::default()),
-                    pending: None,
-                })),
-                None => Phase::Walk {
-                    directories,
-                    next_directory: None,
-                },
-            };
-        }
-        let (directories, next_directory) = match &mut self.phase {
-            Phase::Probe { .. } => unreachable!("the probe has ended"),
-            Phase::Page(page) => return page.next().await,
-            Phase::Walk {
-                directories,
-                next_directory,
-            } => (directories, next_directory),
-        };
+struct ProbePage(BoxedStaticFuture<Result<Option<VecDeque<oio::Entry>>>>);
+
+/// # Safety
+///
+/// ProbePage is only accessed by `&mut self`.
+unsafe impl Sync for ProbePage {}
+
+/// # Safety
+///
+/// On wasm targets, the future is local and only polled through `&mut self`.
+#[cfg(target_arch = "wasm32")]
+unsafe impl Send for ProbePage {}
+
+struct Probe {
+    /// Kept across calls, so that a call that returns a walk entry leaves the
+    /// request in flight.
+    page: ProbePage,
+    /// The probe holds one of the walk's list slots.
+    #[cfg(not(target_arch = "wasm32"))]
+    _slot: Option<OwnedSemaphorePermit>,
+}
+
+impl Probe {
+    /// Start one recursive listing of `root`. If `root` is the start directory,
+    /// list the key prefix of the names that can match there. A list path that
+    /// ends inside a name has no key prefix to add.
+    fn start(
+        walk: &Arc<Walk>,
+        root: &str,
+        start: &str,
+        position: usize,
+        #[cfg(not(target_arch = "wasm32"))] slots: &Arc<Semaphore>,
+    ) -> Option<Self> {
+        let positions: &[usize] = if root == start { &[position] } else { &[] };
+        let mut lister = walk.open(root, positions, true).ok()?;
+        let (executor, root) = (walk.ctx.executor().clone(), root.to_owned());
+        Some(Self {
+            page: ProbePage(Box::pin(async move {
+                within_io_timeout(&executor, &root, whole_page(&mut lister)).await
+            })),
+            #[cfg(not(target_arch = "wasm32"))]
+            _slot: slots.clone().try_acquire_owned(1),
+        })
+    }
+}
+
+/// What ends the probe phase.
+enum Race {
+    Page(VecDeque<oio::Entry>),
+    Walk(Result<Option<oio::Entry>>),
+}
+
+#[derive(Default)]
+struct WalkState {
+    directories: Vec<Directory>,
+    // A matching directory must be yielded before starting its listing.
+    next_directory: Option<Directory>,
+    /// The walk skipped a directory that it cannot read.
+    skipped: bool,
+}
+
+impl WalkState {
+    async fn next(
+        &mut self,
+        walk: &Arc<Walk>,
+        prefix: &str,
+        #[cfg(not(target_arch = "wasm32"))] prefetch_slots: &mut Option<Arc<Semaphore>>,
+    ) -> Result<Option<oio::Entry>> {
         loop {
-            let Some(directory) = directories.last_mut() else {
+            let Some(directory) = self.directories.last_mut() else {
                 return Ok(None);
             };
-            if let Some(child) = next_directory.take() {
+            if let Some(child) = self.next_directory.take() {
                 #[cfg(not(target_arch = "wasm32"))]
                 // Refill alongside a foreground request. A child with a
                 // prefetch task is already part of an earlier group.
                 if matches!(child.listing, Listing::Unopened)
-                    && let Some(slots) = &self.prefetch_slots
-                    && directory
-                        .prefetch_siblings(&self.walk, &self.prefix, slots)
-                        .is_err()
+                    && let Some(slots) = prefetch_slots
+                    && directory.prefetch_siblings(walk, prefix, slots).is_err()
                 {
                     // Without an executor, list each directory on entry.
-                    self.prefetch_slots = None;
+                    *prefetch_slots = None;
                 }
-                directories.push(child);
+                self.directories.push(child);
                 continue;
             }
-            match directory.next_step(&self.walk, &self.prefix).await {
+            match directory.next_step(walk, prefix).await {
                 Ok(Some(Step::Yield(entry))) => return Ok(Some(entry)),
                 Ok(Some(Step::Descend { child, entry })) => {
-                    *next_directory = Some(child);
+                    self.next_directory = Some(child);
                     if entry.is_some() {
                         return Ok(entry);
                     }
@@ -539,10 +684,135 @@ impl List for GuidedLister {
                 // be read. The starting directory still reports the error.
                 Err(err) if directory.discovered && is_directory_permission_denied(&err) => {
                     log::warn!("glob listing skipped directory {}: {err}", directory.path);
+                    self.skipped = true;
                 }
                 Err(err) => return Err(err),
             }
-            directories.pop();
+            self.directories.pop();
+        }
+    }
+}
+
+impl GuidedLister {
+    /// Return the next walk entry, or let a whole probe page replace the walk.
+    async fn race_probe(&mut self) -> Result<Option<oio::Entry>> {
+        let Phase::Probe {
+            probe,
+            root,
+            walk,
+            returned,
+        } = &mut self.phase
+        else {
+            unreachable!("the probe is running");
+        };
+        let race = {
+            let mut step = pin!(async {
+                let next = walk
+                    .next(
+                        &self.walk,
+                        &self.prefix,
+                        #[cfg(not(target_arch = "wasm32"))]
+                        &mut self.prefetch_slots,
+                    )
+                    .await;
+                (next, walk.skipped)
+            });
+            match probe {
+                None => Race::Walk(step.await.0),
+                Some(Probe { page, .. }) => {
+                    let page = &mut page.0;
+                    match select(page.as_mut(), step.as_mut()).await {
+                        Either::Left((Ok(Some(entries)), _)) => Race::Page(entries),
+                        // The walk sends other requests, such as delimiter listings that
+                        // an access policy allows, and reports their errors.
+                        Either::Left((page, _)) => {
+                            if let Err(err) = page {
+                                log::debug!("glob listing walks the directories: {err}");
+                            }
+                            // Free the probe and its list slot before the walk goes on.
+                            *probe = None;
+                            Race::Walk(step.await.0)
+                        }
+                        Either::Right(((Ok(Some(entry)), _), _)) => {
+                            returned.insert(entry.path().to_owned());
+                            return Ok(Some(entry));
+                        }
+                        // A whole page holds every match, also when the walk fails or
+                        // skips a directory that it cannot read.
+                        Either::Right(((last, skipped), _)) if skipped || last.is_err() => {
+                            match page.await {
+                                Ok(Some(entries)) => Race::Page(entries),
+                                page => {
+                                    if let Err(err) = page {
+                                        log::debug!("glob listing probe failed: {err}");
+                                    }
+                                    Race::Walk(last)
+                                }
+                            }
+                        }
+                        Either::Right(((last, _), _)) => Race::Walk(last),
+                    }
+                }
+            }
+        };
+        let (root, walk, returned) = (
+            std::mem::take(root),
+            std::mem::take(walk),
+            std::mem::take(returned),
+        );
+        match race {
+            Race::Walk(next) => {
+                self.phase = Phase::Walk(walk);
+                next
+            }
+            Race::Page(entries) => {
+                self.phase = Phase::Page {
+                    page: Box::new(FilteredLister {
+                        inner: BufferedPage(entries),
+                        pattern: self.walk.pattern.clone(),
+                        base: self.walk.base.clone(),
+                        root,
+                        start_after: None,
+                        implied: Some(ImpliedDirectories::default()),
+                        pending: None,
+                    }),
+                    returned,
+                };
+                let Phase::Page { page, returned } = &mut self.phase else {
+                    unreachable!("the page replaces the walk");
+                };
+                next_unreturned(page, returned).await
+            }
+        }
+    }
+}
+
+async fn next_unreturned(
+    page: &mut FilteredLister<BufferedPage>,
+    returned: &mut HashSet<String>,
+) -> Result<Option<oio::Entry>> {
+    loop {
+        match page.next().await? {
+            Some(entry) if returned.remove(entry.path()) => {}
+            entry => return Ok(entry),
+        }
+    }
+}
+
+impl List for GuidedLister {
+    async fn next(&mut self) -> Result<Option<oio::Entry>> {
+        match &mut self.phase {
+            Phase::Probe { .. } => self.race_probe().await,
+            Phase::Page { page, returned } => next_unreturned(page, returned).await,
+            Phase::Walk(walk) => {
+                walk.next(
+                    &self.walk,
+                    &self.prefix,
+                    #[cfg(not(target_arch = "wasm32"))]
+                    &mut self.prefetch_slots,
+                )
+                .await
+            }
         }
     }
 }

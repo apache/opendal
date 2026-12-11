@@ -18,7 +18,7 @@
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
-use futures::TryStreamExt;
+use futures::{FutureExt, TryStreamExt};
 
 use super::*;
 use crate::layers::SimulateLayer;
@@ -473,7 +473,7 @@ async fn walk_filters_one_recursive_listing_below_a_matched_directory() -> Resul
         .iter()
         .map(|(path, args)| (path.as_str(), args.recursive()))
         .collect();
-    assert_eq!(requests, [("/", false), ("logs/", true)]);
+    assert_eq!(requests, [("logs", false), ("logs/", true)]);
     Ok(())
 }
 

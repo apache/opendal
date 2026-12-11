@@ -17,6 +17,7 @@
 
 use std::collections::BTreeSet;
 use std::ops::Bound;
+use std::time::Duration;
 
 use super::*;
 
@@ -40,10 +41,15 @@ struct ObjectStore {
     fail: Option<Fail>,
     /// Recursive pages list their keys in reverse order.
     reversed: bool,
+    /// How often delimiter pages, then recursive pages, wait for other ready
+    /// requests before they answer.
+    yields: [usize; 2],
     requests: Arc<Mutex<Vec<Request>>>,
 }
 
-type Fail = fn(bool) -> Option<Error>;
+/// Return the error of a page request, from its listed path and whether it is
+/// recursive.
+type Fail = fn(&str, bool) -> Option<Error>;
 
 impl ObjectStore {
     /// Return a service that lists after a key and one that cannot.
@@ -61,6 +67,7 @@ impl ObjectStore {
                 empty_pages: 0,
                 fail: None,
                 reversed: false,
+                yields: [0; 2],
                 requests: Arc::default(),
             })
         })
@@ -75,6 +82,23 @@ impl ObjectStore {
             empty_pages: 0,
             fail: Some(fail),
             reversed: false,
+            yields: self.yields,
+            requests: Arc::default(),
+        })
+    }
+
+    /// Return a service whose pages wait for other ready requests before they
+    /// answer: `delimiter` times for delimiter pages, `recursive` times for
+    /// recursive pages.
+    fn slowed(self: &Arc<Self>, delimiter: usize, recursive: usize) -> Arc<Self> {
+        Arc::new(Self {
+            keys: self.keys.clone(),
+            start_after: self.start_after,
+            reports_pages: self.reports_pages,
+            empty_pages: self.empty_pages,
+            fail: self.fail,
+            reversed: self.reversed,
+            yields: [delimiter, recursive],
             requests: Arc::default(),
         })
     }
@@ -104,6 +128,7 @@ struct Pages {
     limit: Option<usize>,
     empty_pages: usize,
     reversed: bool,
+    yields: usize,
     fail: Option<Fail>,
 }
 
@@ -115,7 +140,13 @@ impl oio::PageList for Pages {
             self.start_after.clone(),
             self.limit,
         ));
-        if let Some(error) = self.fail.and_then(|fail| fail(self.recursive)) {
+        for _ in 0..self.yields {
+            tokio::task::yield_now().await;
+        }
+        if let Some(error) = self
+            .fail
+            .and_then(|fail| fail(&self.prefix, self.recursive))
+        {
             return Err(error);
         }
         let prefix = if self.prefix == "/" { "" } else { &self.prefix };
@@ -225,6 +256,7 @@ impl Service for ObjectStore {
             limit: args.limit(),
             empty_pages: self.empty_pages,
             reversed: self.reversed && args.recursive(),
+            yields: self.yields[usize::from(args.recursive())],
             fail: self.fail,
         });
         if self.reports_pages {
@@ -285,6 +317,17 @@ struct Spawn;
 
 impl Execute for Spawn {
     fn execute(&self, task: BoxedStaticFuture<()>) {
+        tokio::spawn(task);
+    }
+}
+
+/// Spawns tasks and counts them.
+#[derive(Default)]
+struct CountingSpawn(Arc<std::sync::atomic::AtomicUsize>);
+
+impl Execute for CountingSpawn {
+    fn execute(&self, task: BoxedStaticFuture<()>) {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         tokio::spawn(task);
     }
 }
@@ -375,9 +418,21 @@ async fn recursive_page_returns_the_walk_entries() {
             let requests = scan.take_requests();
             let (probe, rest) = requests.split_first().expect("the probe sends a request");
             assert!(probe.1 && probe.3 == limit, "one recursive request");
-            // Either the page holds the whole listing, or the walk runs unchanged.
+            // Either the page holds the whole listing, or the walk lists the same
+            // directories, some by a key prefix, with no more requests.
+            let same_request = |sent: &Request, walk: &Request| {
+                (sent.1, &sent.2, sent.3) == (walk.1, &walk.2, walk.3)
+                    && lists_below(&sent.0, &walk.0)
+            };
             assert!(
-                rest.is_empty() || rest == walked,
+                rest.is_empty()
+                    || (rest.len() <= walked.len()
+                        && rest
+                            .iter()
+                            .all(|sent| walked.iter().any(|walk| same_request(sent, walk)))
+                        && walked
+                            .iter()
+                            .all(|walk| rest.iter().any(|sent| same_request(sent, walk)))),
                 "{path:?} {pattern:?} limit {limit:?}"
             );
             if limit.is_none() {
@@ -388,6 +443,15 @@ async fn recursive_page_returns_the_walk_entries() {
         }
     }
     assert!(whole > 0 && walked_after > 0);
+}
+
+/// Whether `listed` is `directory` or a key prefix of one name in it.
+fn lists_below(listed: &str, directory: &str) -> bool {
+    let directory = directory.trim_start_matches('/');
+    listed
+        .trim_start_matches('/')
+        .strip_prefix(directory)
+        .is_some_and(|name| !name.contains('/'))
 }
 
 /// `s/d000/` to `s/d199/` each hold `_meta.json` and `below_each` keys below
@@ -452,6 +516,7 @@ async fn services_that_do_not_report_pages_keep_the_walk() {
         empty_pages: 0,
         fail: None,
         reversed: false,
+        yields: [0; 2],
         requests: Arc::default(),
     });
     let expected = paths(&walk.operator(), "/", "s/*/_meta.json", None).await;
@@ -459,7 +524,71 @@ async fn services_that_do_not_report_pages_keep_the_walk() {
         paths(&hidden.operator(), "/", "s/*/_meta.json", None).await,
         expected
     );
-    assert_eq!(hidden.take_requests(), walk.take_requests());
+    let mut walked = vec![("s/".to_owned(), false, None, None)];
+    walked.extend((0..200).map(|directory| (format!("s/d{directory:03}/"), false, None, None)));
+    assert_eq!(walk.take_requests(), walked);
+    let mut listed = vec![("s/".to_owned(), false, None, None)];
+    listed.extend(
+        (0..200).map(|directory| (format!("s/d{directory:03}/_meta.json"), false, None, None)),
+    );
+    assert_eq!(hidden.take_requests(), listed);
+}
+
+#[tokio::test]
+async fn walk_lists_the_literal_prefix_of_a_component() {
+    let mut keys = vec![
+        "logs/".to_owned(),
+        "logs/a/x.json".to_owned(),
+        "t/".to_owned(),
+    ];
+    keys.extend((0..10_000).map(|file| format!("wide/f{file:05}.parquet")));
+    keys.extend((0..200).map(|part| format!("p/part={part}/f.parquet")));
+    let [prefix, walk] = ObjectStore::pair(keys);
+    let mut parts: Vec<_> = [1].into_iter().chain(10..20).chain(100..200).collect();
+    parts.sort_by_key(|part| part.to_string());
+    let cases = [
+        (
+            "logs/**",
+            vec![
+                "logs/".to_owned(),
+                "logs/a/".to_owned(),
+                "logs/a/x.json".to_owned(),
+            ],
+            vec![("logs".to_owned(), false), ("logs/".to_owned(), true)],
+            2,
+        ),
+        (
+            "wide/f0001*",
+            (10..20)
+                .map(|file| format!("wide/f000{file}.parquet"))
+                .collect(),
+            vec![("wide/f0001".to_owned(), false)],
+            10,
+        ),
+        (
+            "p/part=1*/*.parquet",
+            parts
+                .iter()
+                .map(|part| format!("p/part={part}/f.parquet"))
+                .collect(),
+            vec![("p/part=1".to_owned(), true)],
+            112,
+        ),
+    ];
+    for (pattern, expected, prefix_requests, walk_requests) in cases {
+        assert_eq!(
+            paths(&prefix.operator(), "/", pattern, None).await,
+            expected
+        );
+        let sent: Vec<_> = prefix
+            .take_requests()
+            .into_iter()
+            .map(|request| (request.0, request.1))
+            .collect();
+        assert_eq!(sent, prefix_requests, "{pattern}");
+        assert_eq!(paths(&walk.operator(), "/", pattern, None).await, expected);
+        assert_eq!(walk.take_requests().len(), walk_requests, "{pattern}");
+    }
 }
 
 #[tokio::test]
@@ -472,6 +601,7 @@ async fn an_empty_first_page_leads_to_the_walk() {
         empty_pages: 3,
         fail: None,
         reversed: false,
+        yields: [0; 2],
         requests: Arc::default(),
     });
     let expected = paths(&walk.operator(), "/", "?/_meta.json", Some(1)).await;
@@ -485,33 +615,463 @@ async fn an_empty_first_page_leads_to_the_walk() {
 }
 
 #[tokio::test]
-async fn permanent_probe_errors_lead_to_the_walk() {
+async fn probe_errors_lead_to_the_walk() {
     let [scan, walk] = ObjectStore::pair(skewed(0, 0));
     let expected = paths(&walk.operator(), "/", "s/*/_meta.json", None).await;
     let walk_requests = walk.take_requests().len();
-    // An access policy that allows only delimiter listings.
+    let failures: [Fail; 2] = [
+        // An access policy that allows only delimiter listings.
+        |_, recursive| recursive.then(|| Error::new(ErrorKind::PermissionDenied, "denied")),
+        |_, recursive| {
+            recursive.then(|| Error::new(ErrorKind::Unexpected, "slow down").set_temporary())
+        },
+    ];
+    for fail in failures {
+        let failing = scan.failing(fail);
+        assert_eq!(
+            paths(&failing.operator(), "/", "s/*/_meta.json", None).await,
+            expected
+        );
+        assert_eq!(failing.take_requests().len(), walk_requests + 1);
+    }
+}
+
+#[tokio::test]
+async fn a_whole_probe_page_after_walk_entries_replaces_the_walk() {
+    let [scan, walk] = ObjectStore::pair(skewed(0, 0));
+    let mut expected = paths(&walk.operator(), "/", "s/*/_meta.json", None).await;
+    expected.sort_unstable();
+    let walked = walk.take_requests().len();
+    let slow = scan.slowed(0, 3);
+    let servicer: Servicer = slow.clone();
+    let args = OpList::new().with_glob("s/*/_meta.json");
+    let ctx = OperationContext::default();
+    let mut lister = simulate_list(&servicer, &SimulateLayer::default(), &ctx, "/", args).unwrap();
+    let mut got = Vec::new();
+    while let Some(entry) = lister.next().await.unwrap() {
+        got.push(entry.path().to_owned());
+    }
+    let requests = slow.take_requests();
+    assert!(requests[0].1, "the probe starts with the walk");
+    assert!(
+        requests[1..].iter().any(|request| !request.1),
+        "the walk returns entries before the page"
+    );
+    assert!(requests.len() < walked, "the page replaces the walk");
+    got.sort_unstable();
+    assert_eq!(got, expected, "each match once");
+}
+
+#[tokio::test]
+async fn a_whole_probe_page_after_walk_requests_replaces_the_walk() {
+    let [scan, walk] = ObjectStore::pair(skewed(0, 0));
+    let expected = paths(&walk.operator(), "/", "s/*/_meta.json", None).await;
+    let slow = scan.slowed(2, 1);
+    let mut got = paths(&slow.operator(), "/", "s/*/_meta.json", None).await;
+    got.sort_unstable();
+    let mut expected = expected;
+    expected.sort_unstable();
+    assert_eq!(got, expected);
+    let requests = slow.take_requests();
+    assert!(requests[0].1, "the probe starts with the walk");
+    assert_eq!(requests.len(), 2, "the walk stops after its first request");
+}
+
+#[tokio::test]
+async fn a_retry_after_a_cancelled_walk_keeps_every_match() {
+    // `s/` holds two pages of keys. The first probe page does not replace the walk,
+    // and a second probe page would look whole.
+    let [scan, walk] = ObjectStore::pair(skewed(0, 5));
+    let mut expected = paths(&walk.operator(), "/", "s/*/_meta.json", None).await;
+    expected.sort_unstable();
+    let slow: Servicer = scan.slowed(1, 0);
+    let args = OpList::new().with_glob("s/*/_meta.json");
+    let ctx = OperationContext::default();
+    let mut lister = simulate_list(&slow, &SimulateLayer::default(), &ctx, "/", args).unwrap();
+    // Like a timeout, drop the first call while the walk waits for a page.
+    assert!(lister.next().now_or_never().is_none());
+    let mut got = Vec::new();
+    while let Some(entry) = lister.next().await.unwrap() {
+        got.push(entry.path().to_owned());
+    }
+    got.sort_unstable();
+    assert_eq!(got, expected);
+}
+
+#[tokio::test]
+async fn a_walk_that_skips_a_directory_waits_for_the_probe_page() {
+    let [scan, _] = ObjectStore::pair(skewed(0, 0));
+    // An access policy that denies the delimiter listings of `s/d000/`. The probe
+    // page arrives after the walk ends.
     let failing = scan
-        .failing(|recursive| recursive.then(|| Error::new(ErrorKind::PermissionDenied, "denied")));
+        .failing(|prefix, recursive| {
+            (!recursive && prefix.starts_with("s/d000/"))
+                .then(|| Error::new(ErrorKind::PermissionDenied, "denied"))
+        })
+        .slowed(0, 1000);
+    let mut got = paths(&failing.operator(), "/", "s/*/_meta.json", None).await;
+    got.sort_unstable();
+    let expected: Vec<_> = (0..200)
+        .map(|directory| format!("s/d{directory:03}/_meta.json"))
+        .collect();
+    assert_eq!(got, expected);
+}
+
+#[tokio::test]
+async fn a_stalled_probe_page_ends_at_the_executor_timeout() {
+    /// Spawns each task and limits background I/O to 200 ms.
+    struct SpawnWithTimeout;
+
+    impl Execute for SpawnWithTimeout {
+        fn execute(&self, task: BoxedStaticFuture<()>) {
+            tokio::spawn(task);
+        }
+
+        fn timeout(&self) -> Option<BoxedStaticFuture<()>> {
+            Some(Box::pin(tokio::time::sleep(Duration::from_millis(200))))
+        }
+    }
+
+    let [scan, _] = ObjectStore::pair(skewed(0, 0));
+    // The walk skips `s/d000/` and then waits for a probe page that never arrives.
+    let stalled = scan
+        .failing(|prefix, recursive| {
+            (!recursive && prefix.starts_with("s/d000/"))
+                .then(|| Error::new(ErrorKind::PermissionDenied, "denied"))
+        })
+        .slowed(0, usize::MAX);
+    let op = stalled
+        .operator_with(OperationContext::default().with_executor(Executor::with(SpawnWithTimeout)));
+    let mut got = tokio::time::timeout(
+        Duration::from_secs(10),
+        paths(&op, "/", "s/*/_meta.json", None),
+    )
+    .await
+    .expect("the probe ends at the executor timeout");
+    got.sort_unstable();
+    let expected: Vec<_> = (1..200)
+        .map(|directory| format!("s/d{directory:03}/_meta.json"))
+        .collect();
+    assert_eq!(got, expected);
+}
+
+#[tokio::test]
+async fn walk_errors_before_the_probe_page_wait_for_the_page() {
+    let [scan, _] = ObjectStore::pair(skewed(0, 0));
+    // An access policy that allows only recursive listings.
+    let failing = scan
+        .failing(|_, recursive| {
+            (!recursive).then(|| Error::new(ErrorKind::PermissionDenied, "denied"))
+        })
+        .slowed(0, 1);
+    let mut got = paths(&failing.operator(), "/", "s/*/_meta.json", None).await;
+    got.sort_unstable();
+    let expected: Vec<_> = (0..200)
+        .map(|directory| format!("s/d{directory:03}/_meta.json"))
+        .collect();
+    assert_eq!(got, expected);
+}
+
+/// Keeps tasks, and the list slots they hold, but never runs them.
+struct SharedIdle(Arc<Mutex<Vec<BoxedStaticFuture<()>>>>);
+
+impl Execute for SharedIdle {
+    fn execute(&self, task: BoxedStaticFuture<()>) {
+        self.0.lock().unwrap().push(task);
+    }
+}
+
+#[tokio::test]
+async fn the_probe_holds_a_list_slot() {
+    let [scan, _] = ObjectStore::pair(skewed(0, 0));
+    let tasks = Arc::<Mutex<Vec<_>>>::default();
+    let ctx = OperationContext::default().with_executor(Executor::with(SharedIdle(tasks.clone())));
+    let mut lister = scan
+        .slowed(0, 1)
+        .operator_with(ctx)
+        .lister_with("/")
+        .glob("s/*/_meta.json")
+        .await
+        .unwrap();
+    assert!(lister.try_next().await.unwrap().is_some());
+    assert_eq!(tasks.lock().unwrap().len(), LIST_CONCURRENCY - 2);
+}
+
+#[tokio::test]
+async fn denied_key_prefixes_list_the_directory() {
+    let [_, walk] = ObjectStore::pair(skewed(0, 0));
+    let expected = paths(&walk.operator(), "/", "s/*/_meta.json", None).await;
+    let walk_requests = walk.take_requests().len();
+    // A policy that allows only `prefix` values that end with `/`.
+    let failing = Arc::new(ObjectStore {
+        keys: walk.keys.clone(),
+        start_after: true,
+        reports_pages: false,
+        empty_pages: 0,
+        fail: Some(|prefix, _| {
+            (!prefix.ends_with('/')).then(|| Error::new(ErrorKind::PermissionDenied, "denied"))
+        }),
+        reversed: false,
+        yields: [0; 2],
+        requests: Arc::default(),
+    });
     assert_eq!(
         paths(&failing.operator(), "/", "s/*/_meta.json", None).await,
         expected
     );
-    assert_eq!(failing.take_requests().len(), walk_requests + 1);
+    // After the first denial, the walk lists whole directories.
+    let requests = failing.take_requests();
+    let denied = requests
+        .iter()
+        .filter(|request| request.0.ends_with("_meta.json"));
+    assert_eq!(denied.count(), 1);
+    assert_eq!(requests.len(), walk_requests + 1);
 }
 
 #[tokio::test]
-async fn temporary_probe_errors_reach_the_caller() {
-    let [scan, _] = ObjectStore::pair(skewed(0, 0));
-    let failing = scan.failing(|recursive| {
-        recursive.then(|| Error::new(ErrorKind::Unexpected, "slow down").set_temporary())
+async fn a_denied_directory_keeps_key_prefixes() {
+    let [_, walk] = ObjectStore::pair(skewed(0, 0));
+    // A policy that denies `s/d000/` and each key prefix in it.
+    let failing = Arc::new(ObjectStore {
+        keys: walk.keys.clone(),
+        start_after: true,
+        reports_pages: false,
+        empty_pages: 0,
+        fail: Some(|prefix, _| {
+            prefix
+                .starts_with("s/d000/")
+                .then(|| Error::new(ErrorKind::PermissionDenied, "denied"))
+        }),
+        reversed: false,
+        yields: [0; 2],
+        requests: Arc::default(),
     });
-    let err = failing
-        .operator()
-        .list_with("/")
-        .glob("s/*/_meta.json")
-        .await
-        .unwrap_err();
-    assert!(err.is_temporary());
+    let expected: Vec<_> = (1..200)
+        .map(|directory| format!("s/d{directory:03}/_meta.json"))
+        .collect();
+    assert_eq!(
+        paths(&failing.operator(), "/", "s/*/_meta.json", None).await,
+        expected
+    );
+    let mut directories: Vec<_> = failing
+        .take_requests()
+        .into_iter()
+        .map(|request| request.0)
+        .filter(|listed| listed.ends_with('/'))
+        .collect();
+    directories.sort_unstable();
+    assert_eq!(directories, ["s/", "s/d000/"]);
+}
+
+/// Lists the key prefix `s/d000/_meta.json` through `lister`, and the directory
+/// `s/d000/` through `directory`.
+fn key_prefix_lister(lister: oio::Lister, directory: &Servicer) -> KeyPrefixLister {
+    let ctx = OperationContext::default();
+    KeyPrefixLister {
+        lister,
+        fallback: Fallback::Ready(directory.clone(), ctx, "s/d000/".to_owned(), OpList::new()),
+        denied: Arc::default(),
+    }
+}
+
+fn denies_key_prefixes(prefix: &str, _: bool) -> Option<Error> {
+    (!prefix.ends_with('/')).then(|| Error::new(ErrorKind::PermissionDenied, "denied"))
+}
+
+/// Answers with its responses in order, then with a denial. The entries at
+/// the front are buffered.
+struct Scripted(VecDeque<Result<Option<oio::Entry>>>);
+
+impl oio::List for Scripted {
+    async fn next(&mut self) -> Result<Option<oio::Entry>> {
+        self.0
+            .pop_front()
+            .unwrap_or_else(|| Err(Error::new(ErrorKind::PermissionDenied, "denied")))
+    }
+
+    fn next_buffered(&mut self, _: oio::BufferedEntries) -> Option<oio::Entry> {
+        match self.0.front() {
+            Some(Ok(Some(_))) => self.0.pop_front()?.ok().flatten(),
+            _ => None,
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_returned_entry_ends_the_directory_fallback() {
+    let [scan, _] = ObjectStore::pair(skewed(0, 0));
+    let scan: Servicer = scan;
+    for buffered in [true, false] {
+        let entry = oio::Entry::new("s/d000/_meta.json", MetadataBuilder::file(0).build());
+        let scripted = Scripted(VecDeque::from([Ok(Some(entry))]));
+        let mut lister = key_prefix_lister(Box::new(scripted), &scan);
+        if buffered {
+            assert!(lister.next_buffered(oio::BufferedEntries).is_some());
+        } else {
+            assert!(lister.next().await.unwrap().is_some());
+        }
+        // Listing the directory now would return the entry again.
+        let err = lister.next().await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::PermissionDenied);
+    }
+}
+
+#[tokio::test]
+async fn an_error_before_the_first_entry_keeps_the_directory_fallback() {
+    let [scan, _] = ObjectStore::pair(skewed(0, 0));
+    let scan: Servicer = scan;
+    let slow_down = Error::new(ErrorKind::Unexpected, "slow down").set_temporary();
+    let mut lister = key_prefix_lister(Box::new(Scripted(VecDeque::from([Err(slow_down)]))), &scan);
+    assert_eq!(
+        lister.next().await.unwrap_err().kind(),
+        ErrorKind::Unexpected
+    );
+    let entry = lister.next().await.unwrap().unwrap();
+    assert_eq!(entry.path(), "s/d000/_meta.json");
+    assert!(lister.denied.load(Ordering::Acquire));
+}
+
+#[tokio::test]
+async fn a_directory_error_keeps_key_prefixes() {
+    let [scan, _] = ObjectStore::pair(skewed(0, 0));
+    let failing: Servicer = scan.failing(|prefix, recursive| {
+        (prefix == "s/d000/")
+            .then(|| Error::new(ErrorKind::Unexpected, "slow down").set_temporary())
+            .or_else(|| denies_key_prefixes(prefix, recursive))
+    });
+    let ctx = OperationContext::default();
+    let key_prefix = failing
+        .list(&ctx, "s/d000/_meta.json", OpList::new())
+        .unwrap();
+    let mut lister = key_prefix_lister(key_prefix, &failing);
+    assert_eq!(
+        lister.next().await.unwrap_err().kind(),
+        ErrorKind::Unexpected
+    );
+    assert!(!lister.denied.load(Ordering::Acquire));
+}
+
+#[tokio::test]
+async fn a_cancelled_directory_fallback_still_stops_key_prefixes() {
+    let [scan, _] = ObjectStore::pair(skewed(0, 0));
+    // Each page waits for one poll before it answers.
+    let failing: Servicer = scan.failing(denies_key_prefixes).slowed(1, 0);
+    let ctx = OperationContext::default();
+    let key_prefix = failing
+        .list(&ctx, "s/d000/_meta.json", OpList::new())
+        .unwrap();
+    let mut lister = key_prefix_lister(key_prefix, &failing);
+    {
+        // Like a timeout, drop the call while the directory page is pending.
+        let mut next = pin!(lister.next());
+        assert!(next.as_mut().now_or_never().is_none());
+        assert!(next.as_mut().now_or_never().is_none());
+    }
+    let entry = lister.next().await.unwrap().unwrap();
+    assert_eq!(entry.path(), "s/d000/_meta.json");
+    assert!(lister.denied.load(Ordering::Acquire));
+}
+
+#[tokio::test]
+async fn a_page_fetch_without_a_request_keeps_the_directory_fallback() {
+    let [scan, _] = ObjectStore::pair(skewed(0, 0));
+    let hidden: Servicer = Arc::new(ObjectStore {
+        keys: scan.keys.clone(),
+        start_after: true,
+        reports_pages: false,
+        empty_pages: 0,
+        fail: Some(denies_key_prefixes),
+        reversed: false,
+        yields: [0; 2],
+        requests: Arc::default(),
+    });
+    let ctx = OperationContext::default();
+    let key_prefix = hidden
+        .list(&ctx, "s/d000/_meta.json", OpList::new())
+        .unwrap();
+    let mut lister = key_prefix_lister(key_prefix, &hidden);
+    lister.fetch_page(oio::BufferedEntries).await.unwrap();
+    let entry = lister.next().await.unwrap().unwrap();
+    assert_eq!(entry.path(), "s/d000/_meta.json");
+}
+
+#[tokio::test]
+async fn probes_below_a_name_prefix_list_no_key_prefix() {
+    let [scan, walk] =
+        ObjectStore::pair((0..20).map(|directory| format!("w/d{directory:02}/x.jpg")));
+    let expected = paths(&walk.operator(), "w/d", "d0*/*.jpg", None).await;
+    assert_eq!(expected.len(), 10);
+    // The walk waits, so the probe page arrives first.
+    let slow = scan.slowed(1000, 0);
+    assert_eq!(
+        paths(&slow.operator(), "w/d", "d0*/*.jpg", None).await,
+        expected
+    );
+    assert_eq!(slow.take_requests()[0].0, "w/d");
+}
+
+#[tokio::test]
+async fn walks_of_a_key_prefix_list_siblings_ahead() {
+    let keys = (0..1_200).map(|directory| format!("p/1{directory:04}/f.parquet"));
+    let [scan, walk] = ObjectStore::pair(keys);
+    let expected = paths(&walk.operator(), "/", "p/1*/f.parquet", None).await;
+    let executor = CountingSpawn::default();
+    let spawned = executor.0.clone();
+    let ctx = OperationContext::default().with_executor(Executor::with(executor));
+    assert_eq!(
+        paths(&scan.operator_with(ctx), "/", "p/1*/f.parquet", None).await,
+        expected
+    );
+    assert!(spawned.load(std::sync::atomic::Ordering::Relaxed) > 0);
+    assert!(
+        scan.take_requests()
+            .iter()
+            .any(|request| request.0 == "p/1" && !request.1)
+    );
+}
+
+#[tokio::test]
+async fn denied_key_prefix_probes_list_the_directory() {
+    let [scan, _] =
+        ObjectStore::pair((0..200).map(|directory| format!("s/d{directory:03}/_meta.json")));
+    // A policy that allows only `prefix` values that end with `/`.
+    let failing = scan.failing(|prefix, _| {
+        (!prefix.ends_with('/')).then(|| Error::new(ErrorKind::PermissionDenied, "denied"))
+    });
+    let expected: Vec<_> = (100..200)
+        .map(|directory| format!("s/d{directory:03}/_meta.json"))
+        .collect();
+    assert_eq!(
+        paths(&failing.operator(), "/", "s/d1*/_meta.json", None).await,
+        expected
+    );
+    let requests: Vec<_> = failing
+        .take_requests()
+        .into_iter()
+        .map(|request| (request.0, request.1))
+        .collect();
+    assert_eq!(
+        requests,
+        [("s/d1".to_owned(), true), ("s/".to_owned(), true)]
+    );
+}
+
+#[tokio::test]
+async fn denied_key_prefix_probes_stop_key_prefixes() {
+    let [scan, _] = ObjectStore::pair(skewed(0, 999));
+    let failing = scan.failing(|prefix, _| {
+        (!prefix.ends_with('/')).then(|| Error::new(ErrorKind::PermissionDenied, "denied"))
+    });
+    let expected: Vec<_> = (100..200)
+        .map(|directory| format!("s/d{directory:03}/_meta.json"))
+        .collect();
+    assert_eq!(
+        paths(&failing.operator(), "/", "s/d1*/_meta.json", None).await,
+        expected
+    );
+    let requests = failing.take_requests();
+    let denied = requests.iter().filter(|request| !request.0.ends_with('/'));
+    assert_eq!(denied.count(), 1, "{requests:?}");
 }
 
 #[tokio::test]
@@ -525,6 +1085,7 @@ async fn unordered_listings_return_every_match() {
         empty_pages: 0,
         fail: None,
         reversed: true,
+        yields: [0; 2],
         requests: Arc::default(),
     });
     for limit in [Some(2), None] {

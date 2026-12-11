@@ -86,6 +86,25 @@ impl GlobPattern {
         self.segments.len() > 1 || matches!(self.segments[0], Segment::Recursive)
     }
 
+    /// The text that starts every name that matches at `positions`, or an empty string.
+    pub(crate) fn literal_prefix(&self, positions: &[usize]) -> String {
+        let prefix = match positions {
+            [position] => match &self.segments[*position] {
+                Segment::Literal(value) => value.clone(),
+                Segment::Glob(matcher) => matcher.literal_prefix(),
+                Segment::Recursive => String::new(),
+            },
+            _ => String::new(),
+        };
+        // Backslashes and drive prefixes can have path semantics on some services.
+        // MinIO and Silo reject a last segment of `.` or `..`, also with spaces around it.
+        if prefix.contains(['\\', ':']) || matches!(prefix.trim(), "." | "..") {
+            String::new()
+        } else {
+            prefix
+        }
+    }
+
     /// Whether a guided walk from a directory at `position` can list several directories below it.
     pub(crate) fn walks_many_directories(&self, position: usize) -> bool {
         self.segments.len() > position + 1 && matches!(self.segments[position], Segment::Glob(_))
@@ -258,6 +277,16 @@ impl SegmentMatcher {
         matches!(self.tokens.as_slice(), [Token::Star])
     }
 
+    fn literal_prefix(&self) -> String {
+        self.tokens
+            .iter()
+            .map_while(|token| match token {
+                Token::Literal(ch) => Some(*ch),
+                _ => None,
+            })
+            .collect()
+    }
+
     fn literal(&self) -> Option<String> {
         self.tokens
             .iter()
@@ -356,6 +385,34 @@ fn invalid(message: &str) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn literal_prefix_starts_every_match() {
+        for (pattern, positions, expected) in [
+            ("f0001*", &[0][..], "f0001"),
+            ("part=1*/*.parquet", &[0], "part=1"),
+            ("part=1*/*.parquet", &[1], ""),
+            ("month=11/*", &[0], "month=11"),
+            ("a\\*b?", &[0], "a*b"),
+            ("ab{c,d}*", &[0], "ab"),
+            ("{a,b}*", &[0], ""),
+            ("[ab]x", &[0], ""),
+            ("**/x*", &[0], ""),
+            ("**/x*", &[0, 1], ""),
+            ("c:x*", &[0], ""),
+            ("a\\\\b*", &[0], ""),
+            (".*", &[0], ""),
+            ("..*", &[0], ""),
+            (".a*", &[0], ".a"),
+        ] {
+            let pattern_value = GlobPattern::new(pattern).unwrap();
+            assert_eq!(
+                pattern_value.literal_prefix(positions),
+                expected,
+                "{pattern} {positions:?}"
+            );
+        }
+    }
 
     #[test]
     fn matches_one_component_by_unicode_scalar() {

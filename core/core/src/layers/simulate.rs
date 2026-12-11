@@ -97,19 +97,30 @@ impl SimulateLayer {
     /// Services that advertise native [`Capability::list_with_glob`] receive
     /// glob requests unchanged. Otherwise this simulation evaluates
     /// [`options::ListOptions::glob`] client-side by pruning unrelated
-    /// directories or filtering an underlying listing. When the service
-    /// supports [`Capability::list_with_recursive`] and
-    /// [`Capability::list_with_start_after`], and the first pattern component
-    /// after the literal directories has wildcards and more components follow,
-    /// the simulation first sends one recursive listing request. If that page
-    /// holds the whole listing, the simulation filters it. Otherwise, or if the
-    /// request fails, it walks the directories, so a glob sends at most one
-    /// request more than the walk. Listers that do not report their pages,
-    /// such as those of `gcs-grpc` and `memory`, only walk. When an executor is
-    /// available, the guided walk can prefetch sibling directories already
-    /// buffered in a listing page. Each walk runs at most eight concurrent
-    /// listing reads, including the foreground read. The walk yields entries
-    /// in traversal order, and the recursive page yields them in service order.
+    /// directories or filtering an underlying listing.
+    ///
+    /// When the service supports [`Capability::list_with_recursive`] and
+    /// [`Capability::list_with_start_after`]:
+    ///
+    /// - The walk lists a key prefix in place of a directory when the next
+    ///   pattern component starts with literal text, for example `logs/2024-`
+    ///   for `logs/2024-*`. If an access policy denies a key prefix but allows
+    ///   its directory, the walk lists whole directories instead.
+    /// - If the first pattern component after the literal directories has
+    ///   wildcards and more components follow, one recursive listing request
+    ///   runs beside the walk. If its first page holds the whole listing, the
+    ///   simulation filters that page in place of the rest of the walk, and
+    ///   skips the entries that the walk returned already. The page is used if
+    ///   it arrives before the walk ends, or if the walk fails or skips a
+    ///   directory that it cannot read. Unless an access policy denies key
+    ///   prefixes, a glob sends at most one request more than the walk.
+    ///
+    /// Listers that do not report their pages, such as those of `gcs-grpc` and
+    /// `memory`, only walk. When an executor is available, the guided walk can
+    /// prefetch sibling directories already buffered in a listing page. Each
+    /// walk runs at most eight concurrent listing reads, including the
+    /// foreground read and the recursive request. The walk yields entries in
+    /// traversal order, and the recursive page yields them in service order.
     pub fn with_list_glob(mut self, enabled: bool) -> Self {
         self.list_glob = enabled;
         self

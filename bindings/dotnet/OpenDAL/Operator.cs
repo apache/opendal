@@ -48,6 +48,11 @@ public partial class Operator : SafeHandle
     /// </remarks>
     private const int DeleteManyChunkSize = 1000;
 
+    /// <summary>
+    /// Maximum number of entries fetched per native call while enumerating.
+    /// </summary>
+    private const nuint ListerBatchSize = 256;
+
     private readonly OperatorInfo info;
 
     private Operator(IntPtr nativeHandle) : base(IntPtr.Zero, true)
@@ -93,13 +98,13 @@ public partial class Operator : SafeHandle
     /// <exception cref="ArgumentException"><paramref name="scheme"/> is null, empty, or whitespace.</exception>
     /// <exception cref="ObjectDisposedException"><paramref name="executor"/> has been disposed.</exception>
     /// <exception cref="OpenDALException">Native operator construction fails.</exception>
-    public Operator(
+    public unsafe Operator(
         string scheme,
         IReadOnlyDictionary<string, string>? options = null,
         Executor? executor = null) : base(IntPtr.Zero, true)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(scheme);
-        SetHandle(Construct(scheme, options, executor));
+        SetHandle(Construct(scheme, options, executor, &NativeMethods.operator_construct));
         info = CreateOperatorInfo();
     }
 
@@ -113,17 +118,47 @@ public partial class Operator : SafeHandle
     /// <param name="config">Typed service configuration for the target backend service.</param>
     /// <exception cref="ArgumentNullException"><paramref name="config"/> is null.</exception>
     /// <exception cref="OpenDALException">Native operator construction fails.</exception>
-    public Operator(IServiceConfig config, Executor? executor = null) : base(IntPtr.Zero, true)
+    public unsafe Operator(IServiceConfig config, Executor? executor = null) : base(IntPtr.Zero, true)
     {
         ArgumentNullException.ThrowIfNull(config);
-        SetHandle(Construct(config.Scheme, config.ToOptions(), executor));
+        SetHandle(Construct(config.Scheme, config.ToOptions(), executor, &NativeMethods.operator_construct));
         info = CreateOperatorInfo();
     }
 
+    /// <summary>
+    /// Creates an operator from a URI that selects the service and may carry its root and options.
+    /// </summary>
+    /// <remarks>
+    /// The URI scheme names the service, for example <c>memory:///root</c>,
+    /// <c>fs:///tmp/data</c>, or <c>s3://bucket/path?region=us-east-1</c>.
+    /// Entries in <paramref name="options"/> add to or override the options
+    /// the URI carries.
+    /// </remarks>
+    /// <param name="uri">URI that identifies the backend service and its location.</param>
+    /// <param name="options">Additional key/value options for the selected backend service.</param>
+    /// <param name="executor">Executor that runs the operator's native work, or the shared default.</param>
+    /// <returns>A new operator for the service the URI identifies.</returns>
+    /// <exception cref="ArgumentException"><paramref name="uri"/> is null, empty, or whitespace.</exception>
+    /// <exception cref="ObjectDisposedException"><paramref name="executor"/> has been disposed.</exception>
+    /// <exception cref="OpenDALException">The URI is invalid, names an unsupported service, or construction fails.</exception>
+    public static unsafe Operator FromUri(
+        string uri,
+        IReadOnlyDictionary<string, string>? options = null,
+        Executor? executor = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(uri);
+        return new Operator(Construct(uri, options, executor, &NativeMethods.operator_construct_from_uri));
+    }
+
+    /// <summary>
+    /// Constructs a native operator through <paramref name="construct"/>,
+    /// which receives the scheme or URI in <paramref name="target"/>.
+    /// </summary>
     private static unsafe IntPtr Construct(
-        string scheme,
+        string target,
         IReadOnlyDictionary<string, string>? options,
-        Executor? executor)
+        Executor? executor,
+        delegate*<string, IntPtr*, IntPtr*, nuint, IntPtr, OpenDALOperatorResult> construct)
     {
         // Construction is rare, so the pairs always go to native memory,
         // sized by a writer that only counts.
@@ -141,8 +176,8 @@ public partial class Operator : SafeHandle
                 throw NativeOptionsWriter.Changed();
             }
             executor?.DangerousAddRef(ref executorAddRefed);
-            var result = NativeMethods.operator_construct(
-                scheme,
+            var result = construct(
+                target,
                 (IntPtr*)keys,
                 (IntPtr*)values,
                 len,
@@ -815,6 +850,127 @@ public partial class Operator : SafeHandle
                     &OnListCompleted,
                     context
                 );
+            }
+        }
+    }
+
+    /// <summary>
+    /// Lists entries under the specified path lazily.
+    /// </summary>
+    /// <remarks>
+    /// Unlike <see cref="List"/>, entries are fetched in batches while the
+    /// sequence is enumerated, so memory stays bounded for large listings.
+    /// Each enumeration starts a new listing, and errors such as a missing
+    /// path surface when enumeration starts.
+    /// </remarks>
+    /// <param name="path">Target path in the configured backend.</param>
+    /// <param name="options">Additional list options.</param>
+    /// <returns>A lazily evaluated sequence of entries.</returns>
+    public IEnumerable<Entry> EnumerateEntries(string path, ListOptions? options = null)
+    {
+        ObjectDisposedException.ThrowIf(IsInvalid, this);
+        ArgumentNullException.ThrowIfNull(path);
+
+        return EnumerateEntriesCore(path, options);
+    }
+
+    /// <summary>
+    /// Lists entries under the specified path lazily and asynchronously.
+    /// </summary>
+    /// <remarks>
+    /// Unlike <see cref="ListAsync"/>, entries are fetched in batches while
+    /// the sequence is enumerated, so memory stays bounded for large listings.
+    /// Each enumeration starts a new listing, and errors such as a missing
+    /// path surface when enumeration starts.
+    /// </remarks>
+    /// <param name="path">Target path in the configured backend.</param>
+    /// <param name="options">Additional list options.</param>
+    /// <param name="cancellationToken">Cancellation token for the enumeration.</param>
+    /// <returns>A lazily evaluated asynchronous sequence of entries.</returns>
+    public IAsyncEnumerable<Entry> EnumerateEntriesAsync(
+        string path,
+        ListOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(IsInvalid, this);
+        ArgumentNullException.ThrowIfNull(path);
+
+        return EnumerateEntriesAsyncCore(path, options, cancellationToken);
+    }
+
+    private IEnumerable<Entry> EnumerateEntriesCore(string path, ListOptions? options)
+    {
+        using var lister = CreateLister(path, options);
+        while (true)
+        {
+            var result = NativeMethods.operator_lister_next(lister, ListerBatchSize);
+            var batch = ToValueOrThrowAndRelease<IReadOnlyList<Entry>, OpenDALEntryListResult>(result);
+            if (batch.Count == 0)
+            {
+                yield break;
+            }
+
+            foreach (var entry in batch)
+            {
+                yield return entry;
+            }
+        }
+    }
+
+    private async IAsyncEnumerable<Entry> EnumerateEntriesAsyncCore(
+        string path,
+        ListOptions? options,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        // A batch abandoned by cancellation keeps the native listing alive
+        // until it completes, so releasing the handle on exit is safe.
+        using var lister = CreateLister(path, options);
+        while (true)
+        {
+            var batch = await NextListerBatchAsync(lister, cancellationToken).ConfigureAwait(false);
+            if (batch.Count == 0)
+            {
+                yield break;
+            }
+
+            foreach (var entry in batch)
+            {
+                yield return entry;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Creates a native lister. The listing itself opens on the first batch.
+    /// </summary>
+    private unsafe ListerHandle CreateLister(string path, ListOptions? options)
+    {
+        ObjectDisposedException.ThrowIf(IsInvalid, this);
+        using var nativeOptions = NativeOptionsScope.Create(options, stackalloc byte[NativeOptionsScope.StackSize]);
+        var result = NativeMethods.operator_lister_create(this, path, nativeOptions.Pointer);
+        var lister = ToValueOrThrowAndRelease<IntPtr, OpenDALOperatorResult>(result);
+        try
+        {
+            return new ListerHandle(lister);
+        }
+        catch
+        {
+            NativeMethods.operator_lister_free(lister);
+            throw;
+        }
+    }
+
+    private static Task<IReadOnlyList<Entry>> NextListerBatchAsync(
+        ListerHandle lister,
+        CancellationToken cancellationToken)
+    {
+        return SubmitAsyncOperation<IReadOnlyList<Entry>>(SubmitNextAsync, cancellationToken);
+
+        OpenDALResult SubmitNextAsync(long context)
+        {
+            unsafe
+            {
+                return NativeMethods.operator_lister_next_async(lister, ListerBatchSize, &OnListCompleted, context);
             }
         }
     }
@@ -1906,4 +2062,29 @@ public partial class Operator : SafeHandle
 
     #endregion
 
+}
+
+/// <summary>
+/// Owns a native lister, so a listing that is never enumerated to the end is
+/// still released.
+/// </summary>
+internal sealed class ListerHandle : SafeHandle
+{
+    internal ListerHandle(IntPtr nativeHandle) : base(IntPtr.Zero, true)
+    {
+        if (nativeHandle == IntPtr.Zero)
+        {
+            throw new ArgumentException("Native lister handle must not be zero.", nameof(nativeHandle));
+        }
+
+        SetHandle(nativeHandle);
+    }
+
+    public override bool IsInvalid => handle == IntPtr.Zero;
+
+    protected override bool ReleaseHandle()
+    {
+        NativeMethods.operator_lister_free(handle);
+        return true;
+    }
 }

@@ -1,0 +1,6 @@
+var searchData=
+[
+  ['panic_0',['Panic',['../opendal_8h.html#autotoc_md9',1,'Panic'],['../opendal_8h.html#autotoc_md12',1,'Panic'],['../opendal_8h.html#autotoc_md16',1,'Panic'],['../opendal_8h.html#autotoc_md18',1,'Panic'],['../opendal_8h.html#autotoc_md22',1,'Panic'],['../opendal_8h.html#autotoc_md24',1,'Panic'],['../opendal_8h.html#autotoc_md28',1,'Panic'],['../opendal_8h.html#autotoc_md33',1,'Panic'],['../opendal_8h.html#autotoc_md35',1,'Panic'],['../opendal_8h.html#autotoc_md39',1,'Panic'],['../opendal_8h.html#autotoc_md42',1,'Panic'],['../opendal_8h.html#autotoc_md45',1,'Panic'],['../opendal_8h.html#autotoc_md47',1,'Panic'],['../opendal_8h.html#autotoc_md51',1,'Panic'],['../opendal_8h.html#autotoc_md53',1,'Panic'],['../opendal_8h.html#autotoc_md57',1,'Panic'],['../opendal_8h.html#autotoc_md60',1,'Panic'],['../opendal_8h.html#autotoc_md63',1,'Panic'],['../opendal_8h.html#autotoc_md66',1,'Panic'],['../opendal_8h.html#autotoc_md69',1,'Panic'],['../opendal_8h.html#autotoc_md102',1,'Panic'],['../opendal_8h.html#autotoc_md104',1,'Panic'],['../opendal_8h.html#autotoc_md106',1,'Panic']]],
+  ['parameters_1',['Output parameters',['../index.html#autotoc_md114',1,'']]],
+  ['performance_20impact_2',['Performance Impact',['../opendal_8h.html#autotoc_md93',1,'Performance Impact'],['../opendal_8h.html#autotoc_md96',1,'Performance Impact']]]
+];

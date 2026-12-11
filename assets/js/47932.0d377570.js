@@ -1,0 +1,1 @@
+"use strict";(self.webpackChunkopendal_website=self.webpackChunkopendal_website||[]).push([["47932"],{13222(e,s,l){l.d(s,{A:()=>p});let p=l(36430)},31382(){}}]);

@@ -534,9 +534,6 @@ pub struct OpendalCopyOptions {
     pub user_metadata_len: usize,
     pub content_type: *const c_char,
     pub content_language: *const c_char,
-    pub content_disposition: *const c_char,
-    pub content_encoding: *const c_char,
-    pub cache_control: *const c_char,
     pub source_content_length_hint_has_value: u8,
     pub source_content_length_hint: u64,
     pub concurrent: usize,
@@ -567,10 +564,6 @@ impl NativeOptions for OpendalCopyOptions {
         )?;
         options.content_type = borrowed_string(self.content_type, "content_type")?;
         options.content_language = borrowed_string(self.content_language, "content_language")?;
-        options.content_disposition =
-            borrowed_string(self.content_disposition, "content_disposition")?;
-        options.content_encoding = borrowed_string(self.content_encoding, "content_encoding")?;
-        options.cache_control = borrowed_string(self.cache_control, "cache_control")?;
         options.source_content_length_hint = (self.source_content_length_hint_has_value != 0)
             .then_some(self.source_content_length_hint);
         validate_positive_integer(self.concurrent, "copy concurrent")?;
@@ -603,9 +596,6 @@ impl Default for OpendalCopyOptions {
             user_metadata_len: 0,
             content_type: std::ptr::null(),
             content_language: std::ptr::null(),
-            content_disposition: std::ptr::null(),
-            content_encoding: std::ptr::null(),
-            cache_control: std::ptr::null(),
             source_content_length_hint_has_value: 0,
             source_content_length_hint: 0,
             concurrent: 1,

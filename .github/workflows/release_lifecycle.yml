@@ -57,7 +57,8 @@ jobs:
 
   publish:
     needs: sync
-    if: always() && !cancelled() && needs.sync.outputs.candidates != '' && needs.sync.outputs.candidates != '[]'
+    # ATR Trusted Publishing OIDC only accepts workflow_dispatch/push/release, not schedule.
+    if: always() && !cancelled() && github.event_name == 'workflow_dispatch' && needs.sync.outputs.candidates != '' && needs.sync.outputs.candidates != '[]'
     strategy:
       fail-fast: false
       max-parallel: 1

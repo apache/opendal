@@ -36,9 +36,71 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Check optional breaking change declaration
-        run: python3 scripts/release_impact.py check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          base_sha=$(git rev-parse --verify HEAD^1 2>/dev/null || echo "${{ github.event.pull_request.base.sha }}")
+          echo "Checking PR head $PR_HEAD_SHA with base $base_sha"
+          python3 scripts/release_impact.py check --base-ref "$base_sha"
+
+  semver-checks:
+    name: Core SemVer check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Plan core SemVer checks
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base_sha=$(git rev-parse --verify HEAD^1 2>/dev/null || echo "${{ github.event.pull_request.base.sha }}")
+          echo "base_sha=$base_sha" >> "$GITHUB_OUTPUT"
+          python3 scripts/release_impact.py semver-targets --base-ref "$base_sha" --github-output "$GITHUB_OUTPUT"
+      - name: Report skipped check
+        if: steps.plan.outputs.should_run != 'true'
+        run: |
+          if [ -z "${{ steps.plan.outputs.packages }}" ]; then
+            echo "No changed publishable core library has a matching package at the PR base. Skipping cargo-semver-checks."
+          else
+            echo "Core breaking window is open (baseline ${{ steps.plan.outputs.baseline }}, main core ${{ steps.plan.outputs.configured }}) and this PR declares a core breaking change; skipping cargo-semver-checks."
+          fi
+      - name: Setup Rust toolchain
+        if: steps.plan.outputs.should_run == 'true'
+        uses: ./.github/actions/setup
+        with:
+          need-semver-checks: true
+          need-rocksdb: ${{ steps.plan.outputs.need_rocksdb }}
+          need-foundationdb: ${{ steps.plan.outputs.need_foundationdb }}
+          need-protoc: ${{ steps.plan.outputs.need_protoc }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Setup Java
+        if: steps.plan.outputs.should_run == 'true' && steps.plan.outputs.need_java == 'true'
+        uses: actions/setup-java@v6
+        with:
+          distribution: zulu
+          java-version: 25
+      - name: Add wasm target
+        if: steps.plan.outputs.should_run == 'true' && steps.plan.outputs.need_wasm == 'true'
+        run: rustup target add wasm32-unknown-unknown
+      - name: Run cargo-semver-checks
+        if: steps.plan.outputs.should_run == 'true'
+        run: |
+          read -r -a packages <<< "${{ steps.plan.outputs.packages }}"
+          python3 scripts/release_impact.py run-semver \
+            --base-ref "${{ steps.plan.outputs.base_sha }}" \
+            --allowed "${{ steps.plan.outputs.allowed }}" \
+            --core-declared "${{ steps.plan.outputs.core_declared }}" \
+            --packages "${packages[@]}"

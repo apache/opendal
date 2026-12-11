@@ -46,8 +46,9 @@ language staging are optional and do not block starting an ATR vote.
 
 ATR attempts automatic resolution at the scheduled end. If the vote does not
 pass then, inspect ATR and handle the unresolved vote manually; do not promise
-another automatic attempt when later ballots arrive. A `passed` resolution
-initiates publication, including public announcements. `failed` and `cancelled`
+another automatic attempt when later ballots arrive. With automatic publication enabled, ATR publishes the approved source revision
+when the vote passes. The release manager dispatches the GitHub publication
+workflow to send the announcement and finish package distribution. `failed` and `cancelled`
 do not publish. Never restart an active vote to change automation flags.
 
 Hourly GitHub synchronization posts status comments and one reminder per vote

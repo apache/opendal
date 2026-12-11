@@ -5,33 +5,40 @@ sidebar_position: 4
 
 # Weekly source releases
 
-The weekly workflow is scheduled each Thursday at 00:00 UTC. It prepares a release
-branch from the Thursday 00:00 UTC main cutoff and calls `release-compose.yml` to
-build, sign and upload the candidate to ATR. Manual dispatch runs the same flow
-from the selected branch commit at the time of dispatch.
-Preparation creates no version PR and requires no manual merge.
+The release manager or their delegate selects the source revision and dispatches
+`weekly_release.yml`, normally on Thursday. To prepare the current `main` commit, run:
+
+```bash
+gh workflow run weekly_release.yml --repo apache/opendal --ref main
+```
+
+ATR Trusted Publishing OIDC accepts `push`, `release`, and `workflow_dispatch`
+events and rejects `schedule` events, so candidate preparation and ATR
+publication are triggered via `workflow_dispatch` rather than GitHub Actions
+cron schedules. The workflow prepares a release branch from the selected `main`
+commit and calls `release-compose.yml` to build, sign and upload the candidate
+to ATR. Preparation creates no version PR and requires no manual merge.
 
 The release manager then follows the [release procedure](release.md) to verify
 the candidate and start the vote with automatic resolution and publication
-enabled in ATR. Hourly synchronization then finishes publication and opens the
-version-sync PR after ATR records a passing result.
+enabled in ATR. Hourly lifecycle synchronization tracks ATR status and notifies
+the candidate Discussion once the vote passes; a release manager or committer
+then dispatches `release_publish.yml` (or `release_lifecycle.yml`) via
+`workflow_dispatch` to finish GitHub publication, announcements, package
+distributions, and the version-sync PR.
 
 Starting preparation on Thursday leaves time for a Monday release. The 72-hour
 vote period starts when the RM opens the vote, not when preparation starts.
-Scheduled-run delays, a later vote start or insufficient votes can delay publication;
-Monday is a target, not a forced publication deadline.
+Later vote starts or insufficient votes can delay publication; Monday is a
+target, not a forced publication deadline.
 
 ## Preparation
 
-Scheduled runs select the latest recorded main push at or before the cutoff.
-Push-run timestamps record arrival on main; commit dates do not. Keep that run
-history until preparation finishes. The first week requires a recorded push before
-the cutoff. Manual dispatch starts a fresh attempt without requiring earlier push
-history. It uses the dispatch commit even if the branch advances while the run
-is queued.
+Dispatching `weekly_release.yml` prepares a candidate from the selected `main`
+commit at dispatch time, even if the branch advances while the run is queued.
 
 Weekly preparation reads the merged PRs between the last published source commit
-and the fixed cutoff. It validates their optional breaking change declarations,
+and the commit selected at dispatch. It validates their optional breaking change declarations,
 then calls `update-version --patch` and adds `--breaking <package>` for each
 affected package in `dev/src/release/package.rs`. Unmarked PRs require no release
 metadata and retain the normal patch policy.
@@ -52,8 +59,8 @@ this snapshot, not live PR descriptions. Resuming downstream jobs keeps the
 candidate unchanged; preparing another RC can collect corrected PR declarations.
 The next weekly range starts at the published plan's source SHA, independently of
 whether the version-sync PR has merged. For older releases without a plan, it
-starts at the merge base of the final tag and cutoff. Draft and prerelease GitHub
-Releases do not advance the baseline. Preparation stops on missing or ambiguous
+starts at the merge base of the final tag and the commit selected at dispatch.
+Draft and prerelease GitHub Releases do not advance the baseline. Preparation stops on missing or ambiguous
 PR associations and malformed breaking declarations. For two historical merge
 commits, preparation uses archived declarations when GitHub returns no associated
 PRs. The exact commits and supporting records are in `scripts/release_impact.py`.
@@ -84,14 +91,64 @@ Include bindings whose public behavior changes even when their source files do
 not. Explain the migration or the available alternatives for removed
 functionality.
 The **Breaking change declaration** CI check provides feedback on the label,
-package names and migration text on PR changes and label/description edits. It
-does not add a required merge check. Weekly preparation validates declarations
-before choosing versions. Compatible PRs need not list packages or declare `none`.
+package names and migration text on PR changes and label/description edits.
+Weekly preparation validates declarations before choosing versions. Compatible
+PRs need not list packages or declare `none`.
 
-Reviewers identify API, behavior, default-value and runtime requirement breaks.
-This contract does not detect unmarked breaking changes automatically. Before the
-first weekly run with this contract, review unreleased breaking PRs and add their
-missing labels and migration declarations; older published PRs need no backfill.
+### Rust `core` breaking window and SemVer checks
+
+While `core` in `dev/src/release/package.rs` on `main` stays within the Cargo
+compatibility line of the latest published final GitHub Release (for example,
+`0.60.0` against baseline `v0.60.0`), `main` is on the patch release track for
+Rust `core`:
+
+- Both **Breaking change declaration** (`ci_release_impact.yml`) and weekly
+  preparation (`weekly_release.yml`) reject `core` breaking declarations. Other
+  packages such as language bindings are not gated by this window and follow
+  their own breaking declarations.
+- **Core SemVer check** compares changed publishable Rust library crates under
+  `core/` against the PR base commit. It matches Cargo package names across
+  revisions, including when a crate moves directories. The check fails on
+  reported SemVer violations and reports tool or build errors separately.
+
+To open the next `core` breaking window, maintainers merge a PR on `main` that
+bumps `core` in `dev/src/release/package.rs` to the next incompatible version (for
+example, `0.60.0` to `0.61.0`). The open window allows `core` breaking declarations.
+**Core SemVer check** runs for PRs without a `core` declaration and asks the author
+to declare a breaking change when it detects one. The window closes when a final
+GitHub Release brings the baseline onto the same Cargo compatibility line as `main`.
+
+The check covers APIs that `cargo-semver-checks` detects in the selected crates
+and feature configurations. The `opendal` facade uses default features and
+`blocking`. Removing an optional facade re-export can go undetected even when
+its feature is enabled. Review re-exports, feature-dependent API paths, crate
+removals and Cargo package renames manually. Reviewers also check for breaks in
+behavior, defaults, runtime requirements and non-Rust APIs.
+
+### Revalidate open core breaking PRs
+
+A final GitHub Release updates the baseline for future runs. Earlier green checks
+can still appear on open PRs. Keep auto-merge off for declared `core` breaking PRs
+that will remain open when the window closes. As soon as the release closes the
+window, the release manager revalidates those PRs before merge.
+
+1. List open PRs targeting `main` with the `breaking-changes` label using
+   `gh pr list --repo apache/opendal --base main --label breaking-changes --limit 1000`.
+   Find the PRs that list `core` under **Affected packages**.
+2. Using a maintainer's GitHub account, edit each affected PR description to
+   record the new final release above the **Breaking changes** section. Preserve
+   the declaration. The saved edit starts a fresh **Release impact** run through
+   `pull_request: edited`. Rerunning an old workflow attempt reuses its event and
+   checkout commit.
+3. In the new run, confirm that **Breaking change declaration** logs the current
+   PR head, the current `main` base SHA, and the latest final release. Get the
+   current base with `gh api repos/apache/opendal/branches/main --jq .commit.sha`.
+   If the PR's test merge commit still uses an older base, use **Update branch**
+   to bring it up to date and start fresh CI. Resolve merge conflicts if needed.
+   Refresh the check if the release advances. The closed window rejects a PR
+   that still declares a `core` break. Before merging, verify that the current PR
+   passes **Release impact** after restoring compatibility or opening another
+   breaking window.
 
 ## Candidate refs
 
@@ -113,16 +170,15 @@ another vote. Abandoned branches and ATR drafts can be cleaned up separately.
 Before the first candidate using this lifecycle:
 
 - Reuse `GPG_SECRET_KEY` and `SOURCE_SIGNING_FINGERPRINT` for source archives and
-  signed final tags. Source signing accepts schedule and manual dispatch events.
+  signed final tags. Source signing accepts `workflow_dispatch` events.
 - Register `.github/workflows/weekly_release.yml` as an ATR compose caller, along
   with `.github/workflows/release-compose.yml` for direct compose runs.
 - Register `.github/workflows/release_lifecycle.yml` and
-  `.github/workflows/release_publish.yml` as ATR **finish** callers. Hourly runs
-  call the publication workflow directly, preserving the caller identity for
-  OIDC; they do not dispatch publication as `github-actions[bot]`.
-- The schedule owner and manual dispatcher must have ASF-linked GitHub accounts
-  with the required OpenDAL permissions. An RM should maintain the cron expression,
-  which determines the scheduled actor.
+  `.github/workflows/release_publish.yml` as ATR **finish** callers. Both must be
+  dispatched via `workflow_dispatch` when calling ATR OIDC (ATR rejects `schedule`
+  events).
+- The dispatcher must have an ASF-linked GitHub account with the required OpenDAL
+  permissions.
 - Existing `NEXUS_STAGE_DEPLOYER_USER` and `NEXUS_STAGE_DEPLOYER_PW` must allow
   promotion of OpenDAL's closed staging repositories, as well as staging uploads.
 - Allow GitHub Actions to create pull requests and write the release refs and
@@ -209,16 +265,14 @@ unavailable. Agents use the same CLI after the RM authorizes the voting action;
 credentials belong in the CLI's hidden prompt. The CLI is an interactive RM tool;
 CI reads ATR's JSON API and uses its trusted-publisher announcement endpoint.
 
-`release_lifecycle.yml` runs hourly at minute 17 (GitHub can delay scheduled runs).
-It keeps the candidate Discussion's opening post unchanged and appends status
-changes as comments, including one reminder per ATR vote round. Unchanged status
-does not generate another comment. Follow the latest replies and ATR for current
-progress. Failure notices link to the workflow run lists so hourly retries do not
-change the notice solely because the run ID changed. Scheduled publication runs
-appear under `release_lifecycle.yml`; manual runs appear under `release_publish.yml`.
-GitHub subscribers receive comments through their notification
-settings. The official vote remains in ATR and the dev mailing-list thread; the
-Discussion does not create another ballot. To synchronize sooner:
+`release_lifecycle.yml` runs hourly at minute 17 (GitHub can delay scheduled runs)
+to synchronize read-only ATR status into the candidate Discussion. It keeps the
+opening post unchanged and appends status changes as comments, including one
+reminder per ATR vote round and a notice once ATR records a passing vote.
+Unchanged status does not generate another comment. Because ATR OIDC rejects
+`schedule` events, scheduled runs do not invoke `release_publish.yml`; dispatch
+`release_lifecycle.yml` or `release_publish.yml` manually via `workflow_dispatch`
+to run publication with a committer's OIDC identity:
 
 ```bash
 gh workflow run release_lifecycle.yml --repo apache/opendal --ref main
@@ -264,22 +318,25 @@ A successful dispatch only confirms acceptance. Find the resulting run and follo
 it to completion. A candidate notice does not replace checking all required
 builds, registry staging and ATR checks.
 
-For a compose permission failure, correct ATR's allowed caller or actor
-configuration and rerun failed jobs on the original run when its completed
-outputs remain usable. Reuse existing signed artifacts. Rerunning preparation or
-starting a new weekly run creates a new candidate rather than recovering the old
-one.
+For an ATR compose 401, check the trigger event, allowed caller and initiating
+actor. ATR requires a fresh run for OIDC. To stage an existing candidate, use
+the [manual compose procedure](ci-signing-proposal.md) on its retained RC branch
+with the same candidate SHA and RC name. A new weekly dispatch prepares a
+new candidate.
 
 ## After the vote passes
 
-For new `releases/<version>-rc.N` candidates, the hourly workflow calls
-`release_publish.yml` once ATR reports a resolved passing vote. It:
+For new `releases/<version>-rc.N` candidates, dispatch `release_publish.yml` (or
+`release_lifecycle.yml`) via `workflow_dispatch` once ATR reports a resolved
+passing vote. It:
 
 1. Matches the vote's locked revision and its full file manifest to the compose status on the Git RC commit. The RC branch and tag must point to that commit. Creates the retained `releases/<version>` branch and signed `v<version>` tag there, or verifies existing final refs on a retry.
 2. Creates the GitHub Release and asks ATR to send the announcement to
    `announce@apache.org`. ATR checks source publication and download propagation.
    Posts the reviewed announcement in GitHub Announcements, which the repository
    mirrors to dev@opendal.apache.org.
+   When the new GitHub Release closes a Rust `core` breaking window, the release
+   manager [revalidates open breaking PRs](#revalidate-open-core-breaking-prs).
 3. Opens a draft version-sync PR from the latest main. `update-version --baseline
    v<version> --sync` takes the higher of main and released versions per package,
    preserves new packages and development changes, and regenerates dependencies,
@@ -300,15 +357,15 @@ For new `releases/<version>-rc.N` candidates, the hourly workflow calls
    and `NOTICE` in its zip and runs a fresh Go consumer. The ASF release,
    announcement and version-sync PR can proceed independently.
 5. Reports optional distribution progress in the candidate Discussion. Retains
-   RC branches while distribution needs follow-up so hourly discovery can resume
-   it. Once complete, removes same-version RC branches; each deletion requires
+   RC branches while distribution needs follow-up so the release manager can
+   resume publication for the approved candidate. Once complete, removes same-version RC branches; each deletion requires
    its RC tag to retain the commit. The approved branch is deleted last so partial
    cleanup remains discoverable. Final branch, final tag and RC tags stay.
 
-Each hourly run checks external completion records and resumes unfinished work.
-Optional package failures remain visible in their own Actions runs and in the
-candidate notice; the source release is already published. Rerun failed package
-jobs, then wait for the next hourly pass or resume explicitly:
+A publication run can finish while downstream packages are still building. Check
+the candidate Discussion and downstream runs, recover any failed package jobs,
+then dispatch publication again for the same RC to verify distribution and
+complete cleanup.
 
 ```bash
 gh workflow run release_publish.yml --repo apache/opendal --ref main \

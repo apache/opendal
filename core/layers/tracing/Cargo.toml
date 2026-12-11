@@ -34,13 +34,13 @@ all-features = true
 [dependencies]
 futures = { workspace = true }
 http = { workspace = true }
-opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
+opendal-core = { path = "../../core", version = "0.60.1", default-features = false }
 tracing = "0.1"
 
 [dev-dependencies]
 anyhow = "1.0"
 dotenvy = "0.15"
-opendal-core = { path = "../../core", version = "0.60.0" }
+opendal-core = { path = "../../core", version = "0.60.1" }
 opentelemetry = { version = "0.33.1", default-features = false, features = [
   "trace",
 ] }
@@ -57,6 +57,6 @@ tracing-subscriber = { version = "0.3", features = [
 ] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-opendal-http-transport-reqwest = { path = "../../http-transports/reqwest", version = "0.60.0", default-features = false }
+opendal-http-transport-reqwest = { path = "../../http-transports/reqwest", version = "0.60.1", default-features = false }
 reqwest = { version = "0.13.4", default-features = false }
 tokio = { workspace = true, features = ["io-util", "net", "time"] }

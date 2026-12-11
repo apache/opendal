@@ -34,13 +34,13 @@ all-features = true
 [dependencies]
 crc-fast = { workspace = true }
 md-5 = "0.11.0"
-opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
+opendal-core = { path = "../../core", version = "0.60.1", default-features = false }
 sha1 = "0.11.0"
 sha2 = { workspace = true }
 
 [dev-dependencies]
 futures = { workspace = true }
-opendal-executor-tokio = { path = "../../executors/tokio", version = "0.60.0" }
-opendal-layer-retry = { path = "../retry", version = "0.60.0" }
-opendal-layer-route = { path = "../route", version = "0.60.0" }
+opendal-executor-tokio = { path = "../../executors/tokio", version = "0.60.1" }
+opendal-layer-retry = { path = "../retry", version = "0.60.1" }
+opendal-layer-route = { path = "../route", version = "0.60.1" }
 tokio = { workspace = true, features = ["macros", "rt"] }

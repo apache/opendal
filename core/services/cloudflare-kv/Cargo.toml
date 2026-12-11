@@ -34,7 +34,7 @@ all-features = true
 [dependencies]
 bytes = { workspace = true }
 http = { workspace = true }
-opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
+opendal-core = { path = "../../core", version = "0.60.1", default-features = false }
 reqsign-cloudflare = "1.0.0"
 reqsign-core = { version = "4.0.0", default-features = false }
 serde = { workspace = true, features = ["derive"] }

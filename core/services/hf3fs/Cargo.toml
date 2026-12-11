@@ -35,13 +35,13 @@ all-features = true
 bytes = { workspace = true }
 libc = "0.2"
 libloading = "0.9"
-opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
-opendal-service-fs = { path = "../fs", version = "0.60.0", default-features = false }
+opendal-core = { path = "../../core", version = "0.60.1", default-features = false }
+opendal-service-fs = { path = "../fs", version = "0.60.1", default-features = false }
 serde = { workspace = true, features = ["derive"] }
 tokio = { workspace = true, features = ["rt", "sync"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 futures = { workspace = true }
-opendal-executor-tokio = { path = "../../executors/tokio", version = "0.60.0" }
+opendal-executor-tokio = { path = "../../executors/tokio", version = "0.60.1" }
 tempfile = "3"
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

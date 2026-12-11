@@ -13,14 +13,14 @@ bumpalo@3.20.4	X			X
 bytes@1.12.2				X				
 cc@1.13.0	X			X				
 cfg-if@1.0.5	X			X				
-chrono@0.4.45	X			X				
+chrono@0.4.46	X			X				
 const-oid@0.10.3	X			X				
 core-foundation-sys@0.8.7	X			X				
 cpufeatures@0.2.17	X			X				
 crypto-common@0.1.7	X			X				
 crypto-common@0.2.2	X			X				
 dav-server@0.12.0	X							
-dav-server-opendalfs@0.8.0	X							
+dav-server-opendalfs@0.8.1	X							
 derive-where@1.7.0	X			X				
 digest@0.10.7	X			X				
 digest@0.11.3	X			X				
@@ -51,7 +51,7 @@ http@1.6.0	X			X
 http-body@1.1.0				X				
 http-body-util@0.1.5				X				
 httpdate@1.0.3	X			X				
-hybrid-array@0.4.15	X			X				
+hybrid-array@0.4.16	X			X				
 iana-time-zone@0.1.65	X			X				
 iana-time-zone-haiku@0.1.2	X			X				
 icu_collections@2.4.0						X		
@@ -64,8 +64,8 @@ icu_provider@2.4.0						X
 idna@1.1.0	X			X				
 idna_adapter@1.2.2	X			X				
 itoa@1.0.19	X			X				
-jiff@1.1.0				X			X	
-jiff-core@1.1.0				X			X	
+jiff@1.1.1				X			X	
+jiff-core@1.1.1				X			X	
 jiff-tzdb@1.0.0				X			X	
 jiff-tzdb-platform@1.0.0				X			X	
 jobserver@0.1.35	X			X				
@@ -82,7 +82,7 @@ mime@0.3.18	X			X
 mime_guess@2.0.5				X				
 mio@1.2.5				X				
 num-traits@0.2.19	X			X				
-opendal-core@0.60.0	X							
+opendal-core@0.60.1	X							
 parking_lot@0.12.5	X			X				
 parking_lot_core@0.9.12	X			X				
 percent-encoding@2.3.2	X			X				
@@ -100,9 +100,9 @@ reqsign-core@4.0.0	X
 rustix@1.1.6	X	X		X				
 rustversion@1.0.23	X			X				
 scopeguard@1.2.0	X			X				
-serde@1.0.229	X			X				
-serde_core@1.0.229	X			X				
-serde_derive@1.0.229	X			X				
+serde@1.0.230	X			X				
+serde_core@1.0.230	X			X				
+serde_derive@1.0.230	X			X				
 serde_json@1.0.157	X			X				
 sha1@0.10.7	X			X				
 shlex@2.0.1	X			X				

@@ -35,7 +35,7 @@ all-features = true
 bytes = { workspace = true }
 crc-fast = { workspace = true }
 http = { workspace = true }
-opendal-core = { path = "../../core", version = "0.60.0", default-features = false, features = [
+opendal-core = { path = "../../core", version = "0.60.1", default-features = false, features = [
   "reqsign-service",
 ] }
 quick-xml = { workspace = true, features = ["serialize", "overlapped-lists"] }
@@ -47,7 +47,7 @@ serde_json = { workspace = true }
 
 [dev-dependencies]
 futures = { workspace = true }
-opendal-core = { path = "../../core", version = "0.60.0", default-features = false, features = [
+opendal-core = { path = "../../core", version = "0.60.1", default-features = false, features = [
   "reqsign-rustcrypto",
 ] }
 tokio = { workspace = true, features = ["macros", "rt"] }

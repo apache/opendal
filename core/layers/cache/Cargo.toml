@@ -34,7 +34,7 @@ all-features = true
 [dependencies]
 bytes = { workspace = true }
 futures = { workspace = true, features = ["alloc"] }
-opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
+opendal-core = { path = "../../core", version = "0.60.1", default-features = false }
 sha2 = { workspace = true }
 
 tokio = { workspace = true, features = ["sync"] }
@@ -46,13 +46,13 @@ tokio = { workspace = true, features = ["rt"] }
 futures = { workspace = true, features = ["executor"] }
 http = { workspace = true }
 # The FS origin tests use suffix reads provided by the default operator stack.
-opendal-core = { path = "../../core", version = "0.60.0", default-features = false, features = [
+opendal-core = { path = "../../core", version = "0.60.1", default-features = false, features = [
   "auto-simulate",
 ] }
-opendal-executor-tokio = { path = "../../executors/tokio", version = "0.60.0" }
-opendal-layer-checksum = { path = "../checksum", version = "0.60.0" }
-opendal-layer-throttle = { path = "../throttle", version = "0.60.0" }
-opendal-service-fs = { path = "../../services/fs", version = "0.60.0" }
-opendal-service-http = { path = "../../services/http", version = "0.60.0" }
+opendal-executor-tokio = { path = "../../executors/tokio", version = "0.60.1" }
+opendal-layer-checksum = { path = "../checksum", version = "0.60.1" }
+opendal-layer-throttle = { path = "../throttle", version = "0.60.1" }
+opendal-service-fs = { path = "../../services/fs", version = "0.60.1" }
+opendal-service-http = { path = "../../services/http", version = "0.60.1" }
 tempfile = "3"
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }

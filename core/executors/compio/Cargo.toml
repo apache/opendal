@@ -35,15 +35,15 @@ all-features = true
 compio = { workspace = true, features = ["dispatcher", "polling"] }
 futures-timer = "3.0"
 log = { workspace = true }
-opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
+opendal-core = { path = "../../core", version = "0.60.1", default-features = false }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 futures = { workspace = true, features = ["executor"] }
 http = { workspace = true }
-opendal-layer-retry = { path = "../../layers/retry", version = "0.60.0" }
-opendal-layer-timeout = { path = "../../layers/timeout", version = "0.60.0" }
-opendal-layer-tracing = { path = "../../layers/tracing", version = "0.60.0" }
-opendal-service-fs = { path = "../../services/fs", version = "0.60.0" }
-opendal-service-http = { path = "../../services/http", version = "0.60.0" }
+opendal-layer-retry = { path = "../../layers/retry", version = "0.60.1" }
+opendal-layer-timeout = { path = "../../layers/timeout", version = "0.60.1" }
+opendal-layer-tracing = { path = "../../layers/tracing", version = "0.60.1" }
+opendal-service-fs = { path = "../../services/fs", version = "0.60.1" }
+opendal-service-http = { path = "../../services/http", version = "0.60.1" }
 tempfile = "3"
 tokio = { workspace = true, features = ["rt"] }

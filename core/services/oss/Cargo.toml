@@ -36,7 +36,7 @@ bytes = { workspace = true }
 crc-fast = { workspace = true }
 http = { workspace = true }
 log = { workspace = true }
-opendal-core = { path = "../../core", version = "0.60.0", default-features = false, features = [
+opendal-core = { path = "../../core", version = "0.60.1", default-features = false, features = [
   "reqsign-service",
 ] }
 percent-encoding = "2"
@@ -48,7 +48,7 @@ serde = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
 futures = { workspace = true }
-opendal-core = { path = "../../core", version = "0.60.0", default-features = false, features = [
+opendal-core = { path = "../../core", version = "0.60.1", default-features = false, features = [
   "reqsign-rustcrypto",
 ] }
 pretty_assertions = "1"

@@ -44,7 +44,7 @@ compio = { version = "0.19", default-features = false, features = ["runtime"] }
 cyper = { workspace = true, features = ["stream"] }
 futures = { workspace = true, features = ["std"] }
 http = { workspace = true }
-opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
+opendal-core = { path = "../../core", version = "0.60.1", default-features = false }
 rustls = { version = "0.23", default-features = false, features = [
   "ring",
 ], optional = true }
@@ -56,4 +56,4 @@ compio = { version = "0.19", default-features = false, features = [
   "polling",
   "time",
 ] }
-opendal-service-http = { path = "../../services/http", version = "0.60.0" }
+opendal-service-http = { path = "../../services/http", version = "0.60.1" }

@@ -47,7 +47,7 @@ futures = { workspace = true }
 hadoop-native = { version = "0.1.0" }
 hdfs-native = { version = "0.15.1" }
 log = { workspace = true }
-opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
+opendal-core = { path = "../../core", version = "0.60.1", default-features = false }
 serde = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]

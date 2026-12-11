@@ -3260,7 +3260,7 @@ checksum = "269bca4c2591a28585d6bf10d9ed0332b7d76900a1b02bec41bdc3a2cdcda107"
 
 [[package]]
 name = "opendal"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "ctor",
  "opendal-core",
@@ -3339,7 +3339,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-core"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "anyhow",
  "asyncband 0.8.1",
@@ -3364,7 +3364,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-executor-tokio"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "opendal-core",
  "tokio",
@@ -3372,7 +3372,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-http-transport-reqwest"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "futures",
  "http",
@@ -3383,7 +3383,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-layer-concurrent-limit"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "asyncband 0.8.1",
  "futures",
@@ -3393,7 +3393,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-layer-logging"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "futures",
  "http",
@@ -3403,7 +3403,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-layer-retry"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "backon",
  "log",
@@ -3412,7 +3412,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-layer-timeout"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "futures",
  "opendal-core",
@@ -3421,7 +3421,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-aliyun-drive"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "asyncband 0.8.1",
  "bytes",
@@ -3436,7 +3436,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-azblob"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -3457,7 +3457,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-azdls"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "asyncband 0.8.1",
  "base64 0.23.1",
@@ -3477,7 +3477,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-azfile"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "bytes",
  "http",
@@ -3494,7 +3494,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-azure-common"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "http",
  "opendal-core",
@@ -3502,7 +3502,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-b2"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "asyncband 0.8.1",
  "bytes",
@@ -3518,7 +3518,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-baidu-netdisk"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "bytes",
  "form_urlencoded",
@@ -3533,7 +3533,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-cacache"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "bytes",
  "cacache",
@@ -3543,7 +3543,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-cos"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "bytes",
  "crc-fast",
@@ -3559,7 +3559,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-dashmap"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "dashmap 6.2.1",
  "log",
@@ -3569,7 +3569,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-dropbox"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "asyncband 0.8.1",
  "bytes",
@@ -3585,7 +3585,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-foyer"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "asyncband 0.8.1",
  "foyer",
@@ -3596,7 +3596,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-fs"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "bytes",
  "libc",
@@ -3610,7 +3610,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-ftp"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "asyncband 0.8.1",
  "bytes",
@@ -3625,7 +3625,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-gcs"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -3648,7 +3648,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-gcs-grpc"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "bytes",
  "crc-fast",
@@ -3670,7 +3670,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-gdrive"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "asyncband 0.8.1",
  "bytes",
@@ -3687,7 +3687,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-ghac"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "bytes",
  "ghac",
@@ -3705,7 +3705,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-github"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -3720,7 +3720,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-gridfs"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "asyncband 0.8.1",
  "futures",
@@ -3731,7 +3731,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-hdfs-native"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "asyncband 0.8.1",
  "bytes",
@@ -3745,7 +3745,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-hf"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "asyncband 0.8.1",
  "bytes",
@@ -3760,7 +3760,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-http"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "http",
  "log",
@@ -3770,7 +3770,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-ipfs"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "bytes",
  "http",
@@ -3782,7 +3782,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-ipmfs"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "bytes",
  "http",
@@ -3794,7 +3794,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-koofr"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "asyncband 0.8.1",
  "bytes",
@@ -3808,7 +3808,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-memcached"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "asyncband 0.8.1",
  "opendal-core",
@@ -3821,7 +3821,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-mini-moka"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "log",
  "mini-moka",
@@ -3831,7 +3831,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-moka"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "log",
  "moka",
@@ -3841,7 +3841,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-mongodb"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "asyncband 0.8.1",
  "mongodb",
@@ -3851,7 +3851,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-mysql"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "asyncband 0.8.1",
  "opendal-core",
@@ -3861,7 +3861,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-obs"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "bytes",
  "http",
@@ -3876,7 +3876,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-onedrive"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "asyncband 0.8.1",
  "bytes",
@@ -3893,7 +3893,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-oss"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "bytes",
  "crc-fast",
@@ -3910,7 +3910,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-persy"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "opendal-core",
  "persy",
@@ -3919,7 +3919,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-postgresql"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "asyncband 0.8.1",
  "opendal-core",
@@ -3929,7 +3929,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-redb"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "opendal-core",
  "redb 5.0.0",
@@ -3938,7 +3938,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-redis"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "asyncband 0.8.1",
  "bytes",
@@ -3951,7 +3951,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-remotestorage"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "http",
  "log",
@@ -3963,7 +3963,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-s3"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -3983,7 +3983,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-seafile"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "asyncband 0.8.1",
  "bytes",
@@ -3998,7 +3998,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-sftp"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "asyncband 0.8.1",
  "futures",
@@ -4016,7 +4016,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-sled"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "opendal-core",
  "serde",
@@ -4025,7 +4025,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-sqlite"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "asyncband 0.8.1",
  "opendal-core",
@@ -4035,7 +4035,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-swift"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -4056,7 +4056,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-tos"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "bytes",
  "crc-fast",
@@ -4072,7 +4072,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-upyun"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "bytes",
  "http",
@@ -4086,7 +4086,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-vercel-artifacts"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "bytes",
  "http",
@@ -4101,7 +4101,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-webdav"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "anyhow",
  "bytes",
@@ -4114,7 +4114,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-webhdfs"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "anyhow",
  "asyncband 0.8.1",
@@ -4129,7 +4129,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-service-yandex-disk"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "bytes",
  "http",

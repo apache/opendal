@@ -31,6 +31,8 @@ PLAN_PATH = ".release/plan.json"
 INVENTORY_PATH = "dev/src/release/package.rs"
 NON_STANDALONE_COMPONENTS = {"bindings/ocaml", "bindings/zig"}
 PENDING_BREAKING_ISSUE = "#9753"
+# cargo-semver-checks 0.52.0 reserves this exit code for deny-level lint violations.
+SEMVER_LINT_FAILURE_EXIT_CODE = 100
 SEMVER_FACADE_PACKAGE = "opendal"
 SEMVER_CORE_PACKAGE = "opendal-core"
 SEMVER_WASM_PACKAGE = "opendal-service-opfs"
@@ -369,57 +371,41 @@ def render_plan(plan):
     return "\n".join(lines) + "\n"
 
 
-def core_library_packages(metadata=None):
-    if metadata is None:
-        output = subprocess.check_output(
-            [
-                "cargo",
-                "metadata",
-                "--manifest-path",
-                "core/Cargo.toml",
-                "--no-deps",
-                "--format-version",
-                "1",
-            ],
-            text=True,
-        )
-        metadata = json.loads(output)
-    repo_root = Path.cwd().resolve()
-    packages = []
-    for pkg in metadata["packages"]:
-        if pkg.get("publish") == []:
-            continue
-        if not any(
-            "lib" in target.get("kind", []) or "rlib" in target.get("kind", [])
-            for target in pkg.get("targets", [])
-        ):
-            continue
-        manifest = Path(pkg["manifest_path"]).resolve().relative_to(repo_root)
-        packages.append((pkg["name"], manifest.as_posix(), manifest.parent.as_posix()))
-    # Match longest directory prefix first so subcrates win over the workspace root `core`.
-    packages.sort(key=lambda item: (-len(item[2]), item[0]))
-    return packages
-
-
-def file_exists_at_ref(ref, path):
-    result = subprocess.run(
-        ["git", "cat-file", "-e", f"{ref}:{path}"],
-        capture_output=True,
-        check=False,
-    )
-    return result.returncode == 0
-
-
-def semver_targets(base_ref, baseline=None, pull=None, changed_files=None, metadata=None):
+def core_packages(root):
     from release_lifecycle import command
 
-    if changed_files is None:
-        diff_output = command(
-            "git", "diff", "--name-only", base_ref, "HEAD", "--", "core/"
+    metadata = json.loads(
+        command(
+            "cargo",
+            "metadata",
+            "--manifest-path",
+            "core/Cargo.toml",
+            "--no-deps",
+            "--format-version",
+            "1",
+            cwd=root,
         )
-        changed_files = [line for line in diff_output.splitlines() if line]
+    )
+    owners = {}
+    publishable_libraries = set()
+    for package in metadata["packages"]:
+        directory = Path(package["manifest_path"]).resolve().parent.relative_to(root)
+        owners[directory] = package["name"]
+        if package.get("publish") != [] and any(
+            {"lib", "rlib"}.intersection(target["kind"]) for target in package["targets"]
+        ):
+            publishable_libraries.add(package["name"])
+    return owners, publishable_libraries
 
-    if not changed_files:
+
+def semver_targets(base_ref, baseline=None, pull=None):
+    from release_lifecycle import command
+
+    # Use each revision's package layout, including both sides of directory moves.
+    diff = command(
+        "git", "diff", "--name-status", "--no-renames", "-z", base_ref, "HEAD", "--", "core/"
+    )
+    if not diff:
         return {
             "baseline": baseline or "",
             "configured": "",
@@ -445,26 +431,34 @@ def semver_targets(base_ref, baseline=None, pull=None, changed_files=None, metad
             declaration = None
         core_declared = bool(declaration and "core" in declaration["packages"])
 
+    head_owners, head_libraries = core_packages(Path.cwd().resolve())
+    with tempfile.TemporaryDirectory() as directory:
+        base_root = Path(directory).resolve()
+        command("git", "worktree", "add", "--detach", base_root, base_ref)
+        try:
+            base_owners, base_libraries = core_packages(base_root)
+        finally:
+            command("git", "worktree", "remove", "--force", base_root)
+
+    fields = diff.removesuffix("\0").split("\0")
+    changes = list(zip(fields[::2], fields[1::2], strict=True))
     selected = set()
-    library_packages = core_library_packages(metadata)
-    manifests = {name: manifest for name, manifest, _ in library_packages}
-    for path in changed_files:
-        for name, _, pkg_dir in library_packages:
-            if path == pkg_dir or path.startswith(f"{pkg_dir}/"):
-                selected.add(name)
-                break
+    for owners, absent_status in ((base_owners, "A"), (head_owners, "D")):
+        for status, path in changes:
+            if status == absent_status:
+                continue
+            for directory in Path(path).parents:
+                if directory in owners:
+                    selected.add(owners[directory])
+                    break
     # Facade re-exports opendal-core; check both when core or facade changes.
     if SEMVER_CORE_PACKAGE in selected:
         selected.add(SEMVER_FACADE_PACKAGE)
     if SEMVER_FACADE_PACKAGE in selected and any(
-        p == "core/Cargo.toml" or p.startswith("core/src/") for p in changed_files
+        path == "core/Cargo.toml" or path.startswith("core/src/") for _, path in changes
     ):
         selected.add(SEMVER_CORE_PACKAGE)
-    selected = {
-        name
-        for name in selected
-        if name in manifests and file_exists_at_ref(base_ref, manifests[name])
-    }
+    selected &= base_libraries & head_libraries
 
     ordered = sorted(selected)
     should_run = bool(ordered) and not (allowed and core_declared)
@@ -507,26 +501,41 @@ def semver_command(package, base_ref):
 
 
 def run_semver(base_ref, packages, allowed=False, core_declared=False):
-    failed = []
+    incompatible = []
+    incomplete = []
     for package in packages:
         cmd = semver_command(package, base_ref)
         print(f"Running: {' '.join(cmd)}", flush=True)
         result = subprocess.run(cmd, check=False)
-        if result.returncode != 0:
-            failed.append(package)
-    if failed:
-        joined = ", ".join(failed)
+        if result.returncode == SEMVER_LINT_FAILURE_EXIT_CODE:
+            incompatible.append(package)
+        elif result.returncode:
+            incomplete.append(f"{package} (exit {result.returncode})")
+
+    errors = []
+    if incompatible:
+        message = (
+            "cargo-semver-checks detected breaking Rust API changes in: "
+            f"{', '.join(incompatible)}."
+        )
         if allowed and not core_declared:
-            raise ValueError(
-                f"cargo-semver-checks detected breaking Rust API changes in: {joined}. "
-                "The core breaking window is open, so add the breaking-changes label and declare "
+            message += (
+                " The core breaking window is open, so add the breaking-changes label and declare "
                 "`Affected packages: core` with migration instructions in the PR description."
             )
-        raise ValueError(
-            f"cargo-semver-checks detected breaking Rust API changes in: {joined}. "
-            f"Core breaking changes are closed on the current patch release line. "
-            f"Make this change backwards-compatible, or defer it to the pending breaking changes tracking issue ({PENDING_BREAKING_ISSUE})."
+        elif not allowed:
+            message += (
+                " Core breaking changes are closed on the current patch release line. "
+                f"Make this change backwards-compatible, or defer it to the pending breaking changes tracking issue ({PENDING_BREAKING_ISSUE})."
+            )
+        errors.append(message)
+    if incomplete:
+        errors.append(
+            f"cargo-semver-checks could not complete for: {', '.join(incomplete)}. "
+            "See the tool and build diagnostics above."
         )
+    if errors:
+        raise ValueError("\n".join(errors))
     print(f"cargo-semver-checks passed for: {', '.join(packages)}")
 
 
@@ -535,6 +544,10 @@ def check_pull(pull, baseline=None, base_ref=None):
     if declaration and "core" in declaration["packages"]:
         resolved_baseline = resolve_baseline(baseline)
         configured = configured_core_version(base_ref)
+        print(
+            f"Core breaking window uses final release {resolved_baseline} and configured core {configured}.",
+            flush=True,
+        )
         ensure_core_breaking_allowed(configured, resolved_baseline)
     return declaration
 

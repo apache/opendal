@@ -44,8 +44,10 @@ jobs:
       - name: Check optional breaking change declaration
         env:
           GH_TOKEN: ${{ github.token }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           base_sha=$(git rev-parse --verify HEAD^1 2>/dev/null || echo "${{ github.event.pull_request.base.sha }}")
+          echo "Checking PR head $PR_HEAD_SHA with base $base_sha"
           python3 scripts/release_impact.py check --base-ref "$base_sha"
 
   semver-checks:
@@ -71,7 +73,7 @@ jobs:
         if: steps.plan.outputs.should_run != 'true'
         run: |
           if [ -z "${{ steps.plan.outputs.packages }}" ]; then
-            echo "No existing published core library crates changed; skipping cargo-semver-checks."
+            echo "No changed publishable core library has a matching package at the PR base. Skipping cargo-semver-checks."
           else
             echo "Core breaking window is open (baseline ${{ steps.plan.outputs.baseline }}, main core ${{ steps.plan.outputs.configured }}) and this PR declares a core breaking change; skipping cargo-semver-checks."
           fi

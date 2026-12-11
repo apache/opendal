@@ -512,132 +512,106 @@ class ImpactTests(unittest.TestCase):
                 impact.prepare("v0.60.0", sha)
             update.assert_not_called()
 
-    def test_semver_targets_selects_changed_existing_core_crates_and_respects_window(
-        self,
-    ):
-        root = Path.cwd().resolve()
-        metadata = {
-            "packages": [
-                {
-                    "name": "opendal",
-                    "publish": None,
-                    "manifest_path": str(root / "core/Cargo.toml"),
-                    "targets": [{"kind": ["lib"]}],
-                },
-                {
-                    "name": "opendal-core",
-                    "publish": None,
-                    "manifest_path": str(root / "core/core/Cargo.toml"),
-                    "targets": [{"kind": ["lib"]}],
-                },
-                {
-                    "name": "opendal-layer-observe-metrics-common",
-                    "publish": None,
-                    "manifest_path": str(
-                        root / "core/layers/observe-metrics-common/Cargo.toml"
-                    ),
-                    "targets": [{"kind": ["lib"]}],
-                },
-                {
-                    "name": "opendal-service-rocksdb",
-                    "publish": None,
-                    "manifest_path": str(root / "core/services/rocksdb/Cargo.toml"),
-                    "targets": [{"kind": ["lib"]}],
-                },
-                {
-                    "name": "opendal-service-new",
-                    "publish": None,
-                    "manifest_path": str(root / "core/services/new/Cargo.toml"),
-                    "targets": [{"kind": ["lib"]}],
-                },
-                {
-                    "name": "opendal-example",
-                    "publish": [],
-                    "manifest_path": str(root / "core/examples/demo/Cargo.toml"),
-                    "targets": [{"kind": ["bin"]}],
-                },
-            ]
-        }
+    def test_semver_targets_compares_changed_published_crate_names(self):
+        script = Path(impact.__file__).resolve()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            event = root / "event.json"
 
-        # Non-core PR skips without querying baseline.
-        with patch.object(impact, "resolve_baseline") as baseline_mock:
-            plan = impact.semver_targets("base", changed_files=[], metadata=metadata)
-            self.assertFalse(plan["should_run"])
-            self.assertEqual(plan["packages"], [])
-            baseline_mock.assert_not_called()
+            def git(*args):
+                release.command("git", *args, cwd=root)
 
-        # Core + subcrate + brand-new crate (missing at base) + unpublished example.
-        existing = {
-            "core/Cargo.toml",
-            "core/core/Cargo.toml",
-            "core/layers/observe-metrics-common/Cargo.toml",
-            "core/services/rocksdb/Cargo.toml",
-        }
-        with (
-            patch.object(impact, "configured_core_version", return_value="0.60.0"),
-            patch.object(
-                impact,
-                "file_exists_at_ref",
-                side_effect=lambda _ref, path: path in existing,
-            ),
-        ):
-            plan = impact.semver_targets(
-                "base",
-                baseline="v0.60.0",
-                pull=self.pull(),
-                changed_files=[
-                    "core/core/src/types/options.rs",
-                    "core/layers/observe-metrics-common/src/lib.rs",
-                    "core/services/rocksdb/src/backend.rs",
-                    "core/services/new/src/lib.rs",
-                    "core/examples/demo/src/main.rs",
-                ],
-                metadata=metadata,
+            def write(path, content):
+                file = root / path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(content)
+
+            def library(directory, name, publish=True):
+                write(
+                    f"core/{directory}/Cargo.toml",
+                    f'[package]\nname = "{name}"\nversion = "0.1.0"\n'
+                    f"publish = {str(publish).lower()}\n",
+                )
+                write(f"core/{directory}/src/lib.rs", "")
+
+            def plan(base, baseline, pull=None):
+                event.write_text(json.dumps({"pull_request": pull}))
+                result = subprocess.run(
+                    [
+                        "python3",
+                        str(script),
+                        "semver-targets",
+                        "--base-ref",
+                        base,
+                        "--baseline",
+                        baseline,
+                    ],
+                    cwd=root,
+                    env=os.environ | {"GITHUB_EVENT_PATH": str(event)},
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                return dict(line.split("=", 1) for line in result.stdout.splitlines())
+
+            git("init", "--quiet")
+            git("config", "user.name", "Test")
+            git("config", "user.email", "test@example.com")
+            git("config", "commit.gpgsign", "false")
+            write(impact.INVENTORY_PATH, 'make_package("core", "0.60.0")\n')
+            write(
+                "core/Cargo.toml",
+                '[workspace]\nmembers = ["core", "layers/*", "services/*"]\n'
+                '[package]\nname = "opendal"\nversion = "0.60.0"\n',
             )
-            self.assertTrue(plan["should_run"])
-            self.assertFalse(plan["allowed"])
+            write("core/src/lib.rs", "")
+            library("core", "opendal-core")
+            library("layers/mime-guess", "opendal-layer-mime-guess")
+            library("layers/renamed", "opendal-layer-old-name")
+            library("layers/deleted", "opendal-layer-deleted")
+            library("layers/unchanged", "opendal-layer-unchanged")
+            library("layers/private", "opendal-layer-private", publish=False)
+            library("services/rocksdb", "opendal-service-rocksdb")
+            git("add", "core", "dev")
+            git("commit", "-qm", "Base workspace")
+            self.assertEqual(plan("HEAD", "unused")["should_run"], "false")
+
+            git("mv", "core/layers/mime-guess", "core/layers/mime-guess-moved")
+            git("rm", "-qr", "core/layers/deleted")
+            library("layers/renamed", "opendal-layer-new-name")
+            library("layers/new", "opendal-layer-new")
+            write("core/layers/private/src/lib.rs", "pub fn added() {}\n")
+            write("core/services/rocksdb/src/lib.rs", "pub fn added() {}\n")
+            git("add", "core")
+            git("commit", "-qm", "Change workspace members and libraries")
+
+            closed = plan("HEAD^", "v0.60.0")
             self.assertEqual(
-                plan["packages"],
-                [
-                    "opendal",
-                    "opendal-core",
-                    "opendal-layer-observe-metrics-common",
-                    "opendal-service-rocksdb",
-                ],
+                closed["packages"], "opendal-layer-mime-guess opendal-service-rocksdb"
             )
-            self.assertTrue(plan["need_rocksdb"])
-            self.assertFalse(plan["need_protoc"])
-            self.assertFalse(plan["need_java"])
+            self.assertEqual(closed["should_run"], "true")
+            self.assertEqual(closed["allowed"], "false")
+            self.assertEqual(closed["need_rocksdb"], "true")
+            self.assertEqual(closed["need_protoc"], "false")
+            self.assertEqual(closed["need_java"], "false")
 
-        # Open window + declared core breaking change skips cargo-semver-checks.
-        core_pull = self.pull(
-            "# Breaking changes\nAffected packages: core\nMigration:\nUpdate callers.",
-            True,
-        )
-        with (
-            patch.object(impact, "configured_core_version", return_value="0.61.0"),
-            patch.object(impact, "file_exists_at_ref", return_value=True),
-        ):
-            open_declared = impact.semver_targets(
-                "base",
-                baseline="v0.60.0",
-                pull=core_pull,
-                changed_files=["core/core/src/types/options.rs"],
-                metadata=metadata,
-            )
-            self.assertTrue(open_declared["allowed"])
-            self.assertTrue(open_declared["core_declared"])
-            self.assertFalse(open_declared["should_run"])
+            write("core/core/src/lib.rs", "pub fn added() {}\n")
+            git("add", "core")
+            git("commit", "-qm", "Change opendal-core")
 
-            # Open window + undeclared PR still runs cargo-semver-checks.
-            open_undeclared = impact.semver_targets(
-                "base",
-                baseline="v0.60.0",
-                pull=self.pull(),
-                changed_files=["core/core/src/types/options.rs"],
-                metadata=metadata,
+            open_undeclared = plan("HEAD^", "v0.59.0", self.pull())
+            self.assertEqual(open_undeclared["packages"], "opendal opendal-core")
+            self.assertEqual(open_undeclared["should_run"], "true")
+            core_pull = self.pull(
+                "# Breaking changes\nAffected packages: core\nMigration:\nUpdate callers.",
+                True,
             )
-            self.assertTrue(open_undeclared["should_run"])
+            open_declared = plan("HEAD^", "v0.59.0", core_pull)
+            self.assertEqual(open_declared["allowed"], "true")
+            self.assertEqual(open_declared["core_declared"], "true")
+            self.assertEqual(open_declared["should_run"], "false")
+            self.assertEqual(plan("HEAD^", "v0.60.0", core_pull)["should_run"], "true")
 
     def test_semver_command_and_failure_messages(self):
         self.assertIn(
@@ -667,6 +641,16 @@ class ImpactTests(unittest.TestCase):
             impact.run_semver(
                 "abc123", ["opendal-core"], allowed=True, core_declared=False
             )
+
+        build_error = subprocess.CompletedProcess(args=[], returncode=101)
+        with (
+            patch.object(impact.subprocess, "run", return_value=build_error),
+            self.assertRaisesRegex(
+                ValueError, r"could not complete for: opendal-core \(exit 101\)"
+            ) as error,
+        ):
+            impact.run_semver("abc123", ["opendal-core"], allowed=True)
+        self.assertNotIn("breaking-changes", str(error.exception))
 
 
 if __name__ == "__main__":

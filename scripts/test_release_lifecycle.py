@@ -453,7 +453,13 @@ class LifecycleTests(unittest.TestCase):
 
         with (
             tempfile.TemporaryDirectory() as directory,
-            patch.dict(os.environ, {"GITHUB_OUTPUT": f"{directory}/outputs"}),
+            patch.dict(
+                os.environ,
+                {
+                    "GITHUB_OUTPUT": f"{directory}/outputs",
+                    "GITHUB_EVENT_NAME": "workflow_dispatch",
+                },
+            ),
             patch("sys.argv", ["release_lifecycle.py", "sync"]),
             patch.object(
                 release, "candidates", return_value=[candidate.rc, approved.rc]

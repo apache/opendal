@@ -28,7 +28,20 @@ from pathlib import Path
 from release_inventory import parse_package_versions
 
 PLAN_PATH = ".release/plan.json"
+INVENTORY_PATH = "dev/src/release/package.rs"
 NON_STANDALONE_COMPONENTS = {"bindings/ocaml", "bindings/zig"}
+PENDING_BREAKING_ISSUE = "#9753"
+SEMVER_FACADE_PACKAGE = "opendal"
+SEMVER_CORE_PACKAGE = "opendal-core"
+SEMVER_WASM_PACKAGE = "opendal-service-opfs"
+SEMVER_ROCKSDB_PACKAGES = {"opendal-service-rocksdb"}
+SEMVER_FOUNDATIONDB_PACKAGES = {"opendal-service-foundationdb"}
+SEMVER_PROTOC_PACKAGES = {
+    "opendal-service-etcd",
+    "opendal-service-gcs-grpc",
+    "opendal-service-tikv",
+}
+SEMVER_JAVA_PACKAGES = {"opendal-service-hdfs"}
 
 # GitHub no longer returns these associations. The archived records identify
 # the exact main commits and support their compatible release impact.
@@ -48,8 +61,69 @@ ARCHIVED_COMPATIBLE_PULLS = {
 
 
 def package_names():
-    inventory = Path("dev/src/release/package.rs").read_text()
+    inventory = Path(INVENTORY_PATH).read_text()
     return set(parse_package_versions(inventory))
+
+
+def parse_version(value):
+    match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", value.strip())
+    if not match:
+        raise ValueError(f"unsupported version: {value}")
+    return tuple(int(part) for part in match.groups())
+
+
+def next_incompatible_version(version):
+    major, minor, patch = version
+    if major != 0:
+        return (major + 1, 0, 0)
+    if minor != 0:
+        return (0, minor + 1, 0)
+    return (0, 0, patch + 1)
+
+
+def format_version(version):
+    return ".".join(str(part) for part in version)
+
+
+def configured_core_version(ref=None):
+    if ref:
+        from release_lifecycle import command
+
+        inventory = command("git", "show", f"{ref}:{INVENTORY_PATH}")
+    else:
+        inventory = Path(INVENTORY_PATH).read_text()
+    versions = parse_package_versions(inventory)
+    if "core" not in versions:
+        raise ValueError(f"core package missing from {INVENTORY_PATH}")
+    return versions["core"]
+
+
+def core_breaking_allowed(configured, baseline):
+    return parse_version(configured) >= next_incompatible_version(
+        parse_version(baseline)
+    )
+
+
+def ensure_core_breaking_allowed(configured, baseline):
+    if core_breaking_allowed(configured, baseline):
+        return
+    base = parse_version(baseline)
+    next_breaking = format_version(next_incompatible_version(base))
+    line = f"{base[0]}.x" if base[0] != 0 else f"0.{base[1]}.x"
+    raise ValueError(
+        f"core breaking changes are closed on the {line} release line "
+        f"(baseline {baseline}, configured core {configured}). "
+        f"Make this change backwards-compatible, or defer it to the pending breaking changes tracking issue ({PENDING_BREAKING_ISSUE}). "
+        f"To open the next core breaking window, first bump core to {next_breaking} in {INVENTORY_PATH} on main."
+    )
+
+
+def resolve_baseline(baseline=None):
+    if baseline:
+        return baseline
+    from release_lifecycle import latest_final_release_tag
+
+    return latest_final_release_tag()
 
 
 def breaking_declaration(pull, packages):
@@ -209,6 +283,8 @@ def prepare(baseline, source):
             if package in packages
         }
     )
+    if "core" in breaking:
+        ensure_core_breaking_allowed(configured_core_version(), baseline)
     with tempfile.TemporaryDirectory(prefix="opendal-release-plan-") as directory:
         report = Path(directory) / "versions.json"
         args = [
@@ -293,22 +369,242 @@ def render_plan(plan):
     return "\n".join(lines) + "\n"
 
 
+def core_library_packages(metadata=None):
+    if metadata is None:
+        output = subprocess.check_output(
+            [
+                "cargo",
+                "metadata",
+                "--manifest-path",
+                "core/Cargo.toml",
+                "--no-deps",
+                "--format-version",
+                "1",
+            ],
+            text=True,
+        )
+        metadata = json.loads(output)
+    repo_root = Path.cwd().resolve()
+    packages = []
+    for pkg in metadata["packages"]:
+        if pkg.get("publish") == []:
+            continue
+        if not any(
+            "lib" in target.get("kind", []) or "rlib" in target.get("kind", [])
+            for target in pkg.get("targets", [])
+        ):
+            continue
+        manifest = Path(pkg["manifest_path"]).resolve().relative_to(repo_root)
+        packages.append((pkg["name"], manifest.as_posix(), manifest.parent.as_posix()))
+    # Match longest directory prefix first so subcrates win over the workspace root `core`.
+    packages.sort(key=lambda item: (-len(item[2]), item[0]))
+    return packages
+
+
+def file_exists_at_ref(ref, path):
+    result = subprocess.run(
+        ["git", "cat-file", "-e", f"{ref}:{path}"],
+        capture_output=True,
+        check=False,
+    )
+    return result.returncode == 0
+
+
+def semver_targets(base_ref, baseline=None, pull=None, changed_files=None, metadata=None):
+    from release_lifecycle import command
+
+    if changed_files is None:
+        diff_output = command(
+            "git", "diff", "--name-only", base_ref, "HEAD", "--", "core/"
+        )
+        changed_files = [line for line in diff_output.splitlines() if line]
+
+    if not changed_files:
+        return {
+            "baseline": baseline or "",
+            "configured": "",
+            "allowed": False,
+            "core_declared": False,
+            "packages": [],
+            "should_run": False,
+            "need_rocksdb": False,
+            "need_foundationdb": False,
+            "need_protoc": False,
+            "need_java": False,
+            "need_wasm": False,
+        }
+
+    configured = configured_core_version(base_ref)
+    resolved_baseline = resolve_baseline(baseline)
+    allowed = core_breaking_allowed(configured, resolved_baseline)
+    core_declared = False
+    if pull is not None:
+        try:
+            declaration = breaking_declaration(pull, package_names())
+        except ValueError:
+            declaration = None
+        core_declared = bool(declaration and "core" in declaration["packages"])
+
+    selected = set()
+    library_packages = core_library_packages(metadata)
+    manifests = {name: manifest for name, manifest, _ in library_packages}
+    for path in changed_files:
+        for name, _, pkg_dir in library_packages:
+            if path == pkg_dir or path.startswith(f"{pkg_dir}/"):
+                selected.add(name)
+                break
+    # Facade re-exports opendal-core; check both when core or facade changes.
+    if SEMVER_CORE_PACKAGE in selected:
+        selected.add(SEMVER_FACADE_PACKAGE)
+    if SEMVER_FACADE_PACKAGE in selected and any(
+        p == "core/Cargo.toml" or p.startswith("core/src/") for p in changed_files
+    ):
+        selected.add(SEMVER_CORE_PACKAGE)
+    selected = {
+        name
+        for name in selected
+        if name in manifests and file_exists_at_ref(base_ref, manifests[name])
+    }
+
+    ordered = sorted(selected)
+    should_run = bool(ordered) and not (allowed and core_declared)
+    return {
+        "baseline": resolved_baseline,
+        "configured": configured,
+        "allowed": allowed,
+        "core_declared": core_declared,
+        "packages": ordered,
+        "should_run": should_run,
+        "need_rocksdb": bool(selected & SEMVER_ROCKSDB_PACKAGES),
+        "need_foundationdb": bool(selected & SEMVER_FOUNDATIONDB_PACKAGES),
+        "need_protoc": bool(selected & SEMVER_PROTOC_PACKAGES),
+        "need_java": bool(selected & SEMVER_JAVA_PACKAGES),
+        "need_wasm": SEMVER_WASM_PACKAGE in selected,
+    }
+
+
+def semver_command(package, base_ref):
+    cmd = [
+        "cargo",
+        "semver-checks",
+        "--manifest-path",
+        "core/Cargo.toml",
+        "-p",
+        package,
+        "--baseline-rev",
+        base_ref,
+        "--release-type",
+        "minor",
+    ]
+    if package == SEMVER_FACADE_PACKAGE:
+        # core/Cargo.toml enables all-features for docs.rs; keep facade checks on default + blocking.
+        cmd += ["--default-features", "--features", "blocking"]
+    elif package == SEMVER_WASM_PACKAGE:
+        cmd += ["--all-features", "--target", "wasm32-unknown-unknown"]
+    else:
+        cmd += ["--all-features"]
+    return cmd
+
+
+def run_semver(base_ref, packages, allowed=False, core_declared=False):
+    failed = []
+    for package in packages:
+        cmd = semver_command(package, base_ref)
+        print(f"Running: {' '.join(cmd)}", flush=True)
+        result = subprocess.run(cmd, check=False)
+        if result.returncode != 0:
+            failed.append(package)
+    if failed:
+        joined = ", ".join(failed)
+        if allowed and not core_declared:
+            raise ValueError(
+                f"cargo-semver-checks detected breaking Rust API changes in: {joined}. "
+                "The core breaking window is open, so add the breaking-changes label and declare "
+                "`Affected packages: core` with migration instructions in the PR description."
+            )
+        raise ValueError(
+            f"cargo-semver-checks detected breaking Rust API changes in: {joined}. "
+            f"Core breaking changes are closed on the current patch release line. "
+            f"Make this change backwards-compatible, or defer it to the pending breaking changes tracking issue ({PENDING_BREAKING_ISSUE})."
+        )
+    print(f"cargo-semver-checks passed for: {', '.join(packages)}")
+
+
+def check_pull(pull, baseline=None, base_ref=None):
+    declaration = breaking_declaration(pull, package_names())
+    if declaration and "core" in declaration["packages"]:
+        resolved_baseline = resolve_baseline(baseline)
+        configured = configured_core_version(base_ref)
+        ensure_core_breaking_allowed(configured, resolved_baseline)
+    return declaration
+
+
+def write_github_outputs(values, output_path=None):
+    lines = []
+    for key, value in values.items():
+        if isinstance(value, bool):
+            formatted = "true" if value else "false"
+        elif isinstance(value, list):
+            formatted = " ".join(value)
+        else:
+            formatted = str(value)
+        lines.append(f"{key}={formatted}")
+    rendered = "\n".join(lines) + "\n"
+    if output_path:
+        with Path(output_path).open("a", encoding="utf-8") as handle:
+            handle.write(rendered)
+    else:
+        print(rendered, end="")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="action", required=True)
-    subparsers.add_parser("check")
+
+    check_parser = subparsers.add_parser("check")
+    check_parser.add_argument("--baseline")
+    check_parser.add_argument("--base-ref")
+
     prepare_parser = subparsers.add_parser("prepare")
     prepare_parser.add_argument("--baseline", required=True)
     prepare_parser.add_argument("--source", required=True)
+
+    targets_parser = subparsers.add_parser("semver-targets")
+    targets_parser.add_argument("--base-ref", required=True)
+    targets_parser.add_argument("--baseline")
+    targets_parser.add_argument("--github-output")
+
+    semver_parser = subparsers.add_parser("run-semver")
+    semver_parser.add_argument("--base-ref", required=True)
+    semver_parser.add_argument("--packages", nargs="+", required=True)
+    semver_parser.add_argument("--allowed", choices=("true", "false"), default="false")
+    semver_parser.add_argument(
+        "--core-declared", choices=("true", "false"), default="false"
+    )
+
     args = parser.parse_args()
     if args.action == "check":
         pull = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())[
             "pull_request"
         ]
-        breaking_declaration(pull, package_names())
+        check_pull(pull, baseline=args.baseline, base_ref=args.base_ref)
         print("Breaking change declaration is consistent.")
-    else:
+    elif args.action == "prepare":
         prepare(args.baseline, args.source)
+    elif args.action == "semver-targets":
+        pull = None
+        event_path = os.environ.get("GITHUB_EVENT_PATH")
+        if event_path and Path(event_path).exists():
+            pull = json.loads(Path(event_path).read_text()).get("pull_request")
+        outputs = semver_targets(args.base_ref, baseline=args.baseline, pull=pull)
+        write_github_outputs(outputs, args.github_output)
+    else:
+        run_semver(
+            args.base_ref,
+            args.packages,
+            allowed=args.allowed == "true",
+            core_declared=args.core_declared == "true",
+        )
 
 
 if __name__ == "__main__":

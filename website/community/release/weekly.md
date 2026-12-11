@@ -84,14 +84,41 @@ Include bindings whose public behavior changes even when their source files do
 not. Explain the migration or the available alternatives for removed
 functionality.
 The **Breaking change declaration** CI check provides feedback on the label,
-package names and migration text on PR changes and label/description edits. It
-does not add a required merge check. Weekly preparation validates declarations
-before choosing versions. Compatible PRs need not list packages or declare `none`.
+package names and migration text on PR changes and label/description edits.
+Weekly preparation validates declarations before choosing versions. Compatible
+PRs need not list packages or declare `none`.
+
+### Rust `core` breaking window and SemVer checks
+
+While `core` in `dev/src/release/package.rs` on `main` stays within the Cargo
+compatibility line of the latest published final GitHub Release (for example,
+`0.60.0` against baseline `v0.60.0`), `main` is on the patch release track for
+Rust `core`:
+
+- Both **Breaking change declaration** (`ci_release_impact.yml`) and weekly
+  preparation (`weekly_release.yml`) reject `core` breaking declarations. Other
+  packages such as language bindings are not gated by this window and follow
+  their own breaking declarations.
+- **Core SemVer check** runs `cargo-semver-checks` on changed published Rust
+  library crates under `core/` against the PR base commit and fails on
+  incompatible Rust API changes.
+
+When maintainers decide to open the next `core` breaking release window, merge a
+PR on `main` that bumps `core` in `dev/src/release/package.rs` to the next
+incompatible version (for example, `0.60.0` to `0.61.0`). While that window is
+open:
+
+- `core` breaking declarations are accepted.
+- **Core SemVer check** still runs when a PR does not declare a `core` breaking
+  change, so undeclared Rust API breaks are caught and directed to add the
+  `breaking-changes` label and migration instructions.
+- Once the new final GitHub Release (for example, `v0.61.0`) is published,
+  `main` aligns with the new baseline and the `core` breaking window closes
+  automatically.
 
 Reviewers identify API, behavior, default-value and runtime requirement breaks.
-This contract does not detect unmarked breaking changes automatically. Before the
-first weekly run with this contract, review unreleased breaking PRs and add their
-missing labels and migration declarations; older published PRs need no backfill.
+`cargo-semver-checks` catches Rust public API breaks mechanically, while
+behavioral and non-Rust breaking changes still rely on reviewer judgment.
 
 ## Candidate refs
 

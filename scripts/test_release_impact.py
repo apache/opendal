@@ -435,6 +435,239 @@ class ImpactTests(unittest.TestCase):
             self.assertIn(f"{affected}, `core`", body)
             self.assertIn(candidate.sha, api.call_args.args[0])
 
+    def test_core_breaking_window_follows_cargo_compatibility_line(self):
+        for configured, baseline, expected in (
+            ("0.60.0", "v0.60.0", False),
+            ("0.60.0", "v0.60.1", False),
+            ("0.60.1", "v0.60.1", False),
+            ("0.61.0", "v0.60.0", True),
+            ("0.61.0", "v0.60.1", True),
+            ("0.61.0", "v0.61.0", False),
+            ("1.0.0", "v0.60.1", True),
+            ("1.1.0", "v1.0.0", False),
+            ("2.0.0", "v1.2.3", True),
+        ):
+            with self.subTest(configured=configured, baseline=baseline):
+                self.assertEqual(
+                    impact.core_breaking_allowed(configured, baseline), expected
+                )
+
+    def test_check_gates_core_breaking_only_when_window_is_closed(self):
+        core_pull = self.pull(
+            "# Breaking changes\nAffected packages: core\nMigration:\nUse the new API.",
+            True,
+        )
+        binding_pull = self.pull(
+            "# Breaking changes\nAffected packages: bindings/dotnet\nMigration:\nUpdate callers.",
+            True,
+        )
+        with patch.object(impact, "configured_core_version", return_value="0.60.0"):
+            with self.assertRaisesRegex(
+                ValueError,
+                r"core breaking changes are closed on the 0\.60\.x release line.*bump core to 0\.61\.0",
+            ):
+                impact.check_pull(core_pull, baseline="v0.60.0", base_ref="origin/main")
+            self.assertEqual(
+                impact.check_pull(
+                    binding_pull, baseline="v0.60.0", base_ref="origin/main"
+                )["packages"],
+                ["bindings/dotnet"],
+            )
+        with patch.object(impact, "configured_core_version", return_value="0.61.0"):
+            self.assertEqual(
+                impact.check_pull(core_pull, baseline="v0.60.0", base_ref="origin/main")[
+                    "packages"
+                ],
+                ["core"],
+            )
+
+    def test_prepare_blocks_core_breaking_when_window_is_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "plan.json"
+            sha = "a" * 40
+            plan = {
+                "baseline": "v0.60.0",
+                "source": sha,
+                "pulls": [
+                    {
+                        "number": 1,
+                        "url": "url",
+                        "breaking": {
+                            "packages": ["core"],
+                            "migration": "Use replacement",
+                        },
+                    }
+                ],
+            }
+            path.write_text(json.dumps(plan))
+            with (
+                patch.object(impact, "PLAN_PATH", str(path)),
+                patch.object(release, "command", return_value=sha),
+                patch.object(impact, "configured_core_version", return_value="0.60.0"),
+                patch.object(impact.subprocess, "run") as update,
+                self.assertRaisesRegex(
+                    ValueError, "core breaking changes are closed on the 0.60.x release line"
+                ),
+            ):
+                impact.prepare("v0.60.0", sha)
+            update.assert_not_called()
+
+    def test_semver_targets_selects_changed_existing_core_crates_and_respects_window(
+        self,
+    ):
+        root = Path.cwd().resolve()
+        metadata = {
+            "packages": [
+                {
+                    "name": "opendal",
+                    "publish": None,
+                    "manifest_path": str(root / "core/Cargo.toml"),
+                    "targets": [{"kind": ["lib"]}],
+                },
+                {
+                    "name": "opendal-core",
+                    "publish": None,
+                    "manifest_path": str(root / "core/core/Cargo.toml"),
+                    "targets": [{"kind": ["lib"]}],
+                },
+                {
+                    "name": "opendal-layer-observe-metrics-common",
+                    "publish": None,
+                    "manifest_path": str(
+                        root / "core/layers/observe-metrics-common/Cargo.toml"
+                    ),
+                    "targets": [{"kind": ["lib"]}],
+                },
+                {
+                    "name": "opendal-service-rocksdb",
+                    "publish": None,
+                    "manifest_path": str(root / "core/services/rocksdb/Cargo.toml"),
+                    "targets": [{"kind": ["lib"]}],
+                },
+                {
+                    "name": "opendal-service-new",
+                    "publish": None,
+                    "manifest_path": str(root / "core/services/new/Cargo.toml"),
+                    "targets": [{"kind": ["lib"]}],
+                },
+                {
+                    "name": "opendal-example",
+                    "publish": [],
+                    "manifest_path": str(root / "core/examples/demo/Cargo.toml"),
+                    "targets": [{"kind": ["bin"]}],
+                },
+            ]
+        }
+
+        # Non-core PR skips without querying baseline.
+        with patch.object(impact, "resolve_baseline") as baseline_mock:
+            plan = impact.semver_targets("base", changed_files=[], metadata=metadata)
+            self.assertFalse(plan["should_run"])
+            self.assertEqual(plan["packages"], [])
+            baseline_mock.assert_not_called()
+
+        # Core + subcrate + brand-new crate (missing at base) + unpublished example.
+        existing = {
+            "core/Cargo.toml",
+            "core/core/Cargo.toml",
+            "core/layers/observe-metrics-common/Cargo.toml",
+            "core/services/rocksdb/Cargo.toml",
+        }
+        with (
+            patch.object(impact, "configured_core_version", return_value="0.60.0"),
+            patch.object(
+                impact,
+                "file_exists_at_ref",
+                side_effect=lambda _ref, path: path in existing,
+            ),
+        ):
+            plan = impact.semver_targets(
+                "base",
+                baseline="v0.60.0",
+                pull=self.pull(),
+                changed_files=[
+                    "core/core/src/types/options.rs",
+                    "core/layers/observe-metrics-common/src/lib.rs",
+                    "core/services/rocksdb/src/backend.rs",
+                    "core/services/new/src/lib.rs",
+                    "core/examples/demo/src/main.rs",
+                ],
+                metadata=metadata,
+            )
+            self.assertTrue(plan["should_run"])
+            self.assertFalse(plan["allowed"])
+            self.assertEqual(
+                plan["packages"],
+                [
+                    "opendal",
+                    "opendal-core",
+                    "opendal-layer-observe-metrics-common",
+                    "opendal-service-rocksdb",
+                ],
+            )
+            self.assertTrue(plan["need_rocksdb"])
+            self.assertFalse(plan["need_protoc"])
+            self.assertFalse(plan["need_java"])
+
+        # Open window + declared core breaking change skips cargo-semver-checks.
+        core_pull = self.pull(
+            "# Breaking changes\nAffected packages: core\nMigration:\nUpdate callers.",
+            True,
+        )
+        with (
+            patch.object(impact, "configured_core_version", return_value="0.61.0"),
+            patch.object(impact, "file_exists_at_ref", return_value=True),
+        ):
+            open_declared = impact.semver_targets(
+                "base",
+                baseline="v0.60.0",
+                pull=core_pull,
+                changed_files=["core/core/src/types/options.rs"],
+                metadata=metadata,
+            )
+            self.assertTrue(open_declared["allowed"])
+            self.assertTrue(open_declared["core_declared"])
+            self.assertFalse(open_declared["should_run"])
+
+            # Open window + undeclared PR still runs cargo-semver-checks.
+            open_undeclared = impact.semver_targets(
+                "base",
+                baseline="v0.60.0",
+                pull=self.pull(),
+                changed_files=["core/core/src/types/options.rs"],
+                metadata=metadata,
+            )
+            self.assertTrue(open_undeclared["should_run"])
+
+    def test_semver_command_and_failure_messages(self):
+        self.assertIn(
+            "--default-features", impact.semver_command("opendal", "abc123")
+        )
+        self.assertIn("blocking", impact.semver_command("opendal", "abc123"))
+        self.assertIn(
+            "wasm32-unknown-unknown",
+            impact.semver_command("opendal-service-opfs", "abc123"),
+        )
+        self.assertIn(
+            "--all-features", impact.semver_command("opendal-core", "abc123")
+        )
+
+        failed = subprocess.CompletedProcess(args=[], returncode=100)
+        with (
+            patch.object(impact.subprocess, "run", return_value=failed),
+            self.assertRaisesRegex(ValueError, "Core breaking changes are closed"),
+        ):
+            impact.run_semver("abc123", ["opendal-core"], allowed=False)
+        with (
+            patch.object(impact.subprocess, "run", return_value=failed),
+            self.assertRaisesRegex(
+                ValueError, "add the breaking-changes label and declare"
+            ),
+        ):
+            impact.run_semver(
+                "abc123", ["opendal-core"], allowed=True, core_declared=False
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

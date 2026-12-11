@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"struct":["AccountTokenCredentialProvider","ConfigFileCredentialProvider","Credential","DefaultCredentialProvider","DefaultCredentialProviderBuilder","RequestSigner","StaticCredentialProvider"]};

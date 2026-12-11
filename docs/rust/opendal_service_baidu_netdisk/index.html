@@ -1,0 +1,44 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Baidu Netdisk"><title>opendal_service_baidu_netdisk - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../static.files/rustdoc-203241e4.css"><meta name="rustdoc-vars" data-root-path="../" data-static-root-path="../static.files/" data-current-crate="opendal_service_baidu_netdisk" data-themes="" data-resource-suffix="" data-rustdoc-version="1.100.0-nightly (1303417c4 2026-09-21)" data-channel="nightly" data-search-js="search-b167f383.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js" ><script src="../static.files/storage-41dd4d93.js"></script><script defer src="../crates.js"></script><script defer src="../static.files/main-1814ead3.js"></script><noscript><link rel="stylesheet" href="../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../static.files/favicon-044be391.svg"></head><body class="rustdoc mod crate"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><rustdoc-topbar><h2><a href="#">Crate opendal_service_baidu_netdisk</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><h2><a href="../opendal_service_baidu_netdisk/index.html">opendal_<wbr>service_<wbr>baidu_<wbr>netdisk</a><span class="version">0.60.1</span></h2></div><div class="sidebar-elems"><ul class="block"><li><a id="all-types" href="all.html">All Items</a></li></ul><section id="rustdoc-toc"><h3><a href="#">Sections</a></h3><ul class="block top-toc"><li><a href="#baidu-netdisk" title="Baidu Netdisk">Baidu Netdisk</a></li></ul><h3><a href="#structs">Crate Items</a></h3><ul class="block"><li><a href="#structs" title="Structs">Structs</a></li><li><a href="#constants" title="Constants">Constants</a></li><li><a href="#functions" title="Functions">Functions</a></li></ul></section><div id="rustdoc-modnav"></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1>Crate <span>opendal_<wbr>service_<wbr>baidu_<wbr>netdisk</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"><a class="src" href="../src/opendal_service_baidu_netdisk/lib.rs.html#18-38">Source</a> </span></div><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><h2 id="baidu-netdisk"><a class="doc-anchor" href="#baidu-netdisk">§</a>Baidu Netdisk</h2>
+<p>Baidu Netdisk Open Platform support, using the official xpan APIs.</p>
+<p>Set <code>root</code> to <code>/apps/&lt;application name&gt;/</code> or a directory below it, and set
+<code>access_token</code> to a token authorized for <code>basic,netdisk</code>.</p>
+
+<div class="example-wrap ignore"><a href="#" class="tooltip" title="This example is not tested">ⓘ</a><pre class="rust rust-example-rendered"><code><span class="kw">use </span>opendal_core::Operator;
+<span class="kw">use </span>opendal_service_baidu_netdisk::BaiduNetdisk;
+
+<span class="kw">let </span>operator = Operator::new(BaiduNetdisk::default()
+    .root(<span class="string">"/apps/MyApp/data/"</span>)
+    .access_token(<span class="string">"access-token"</span>))<span class="question-mark">?</span>;</code></pre></div>
+<p>For URI configuration, use <code>baidu-netdisk:///apps/MyApp/data</code> with the
+<code>access_token</code> option. A URI with an authority returns <code>ConfigInvalid</code>.</p>
+<p>The service supports stat, list, ranged reads, create directory, write, copy
+and delete. Baidu requires all block hashes before it opens an upload. Each
+writer accepts one payload of up to 16 MiB, retains it until close or abort,
+and uploads it in 4 MiB blocks. Larger writes and a second write to the same
+writer return <code>Unsupported</code>. A successful write returns the stored size. Use
+stat to obtain the server modification time. Account membership affects download speed.</p>
+<p>Baidu accepts ordinary Chinese and accented Latin names. The metadata lookup
+before upload rejects the tested emoji and supplementary character <code>𠮷</code> with
+parameter error <code>31023</code>. The create API can also reject names with error <code>-7</code>
+and identify the characters in <code>illegal_chars</code>. The service preserves the path
+and returns the API error.</p>
+<p>Copy accepts file sources and rejects existing directory destinations. After
+a successful copy, the service looks up the destination metadata by path and
+checks its file ID against the copy response. Once Baidu acknowledges the copy,
+a retry of this lookup reuses the returned ID.
+Baidu’s native move rejects an existing destination, so the service omits rename.</p>
+<p>Delete targets the exact file or directory. Ordinary deletion of a named
+directory checks for children and rejects a non-empty directory. Baidu only
+provides recursive directory deletion, so the emptiness check and deletion are
+separate requests. Callers must serialize writes into the directory and
+replacements of the target when using ordinary deletion. An explicit recursive
+delete of a named directory removes it and its contents. Similarly named
+siblings are preserved.</p>
+<p>Ordinary deletion of <code>/</code> succeeds as a no-op. Recursive deletion of <code>/</code> lists
+all children of the configured root before deleting them and preserves the root
+itself. Keep the directory contents stable while this operation runs.</p>
+<p>The caller obtains and renews the access token and builds a new operator when
+the token changes. Baidu returns <code>PermissionDenied</code> for an expired token.</p>
+<p>Official documentation: <a href="https://pan.baidu.com/union/doc/">https://pan.baidu.com/union/doc/</a>.</p>
+<p>Licensed under the Apache License, Version 2.0.</p>
+</div></details><h2 id="structs" class="section-header">Structs<a href="#structs" class="anchor">§</a></h2><dl class="item-table"><dt><a class="struct" href="struct.BaiduNetdisk.html" title="struct opendal_service_baidu_netdisk::BaiduNetdisk">Baidu<wbr>Netdisk</a></dt><dd>Builds an operator for the Baidu Netdisk Open Platform.</dd><dt><a class="struct" href="struct.BaiduNetdiskConfig.html" title="struct opendal_service_baidu_netdisk::BaiduNetdiskConfig">Baidu<wbr>Netdisk<wbr>Config</a></dt><dd>Configuration for the Baidu Netdisk Open Platform.</dd></dl><h2 id="constants" class="section-header">Constants<a href="#constants" class="anchor">§</a></h2><dl class="item-table"><dt><a class="constant" href="constant.BAIDU_NETDISK_SCHEME.html" title="constant opendal_service_baidu_netdisk::BAIDU_NETDISK_SCHEME">BAIDU_<wbr>NETDISK_<wbr>SCHEME</a></dt><dd>URI scheme for Baidu Netdisk.</dd></dl><h2 id="functions" class="section-header">Functions<a href="#functions" class="anchor">§</a></h2><dl class="item-table"><dt><a class="fn" href="fn.register_baidu_netdisk_service.html" title="fn opendal_service_baidu_netdisk::register_baidu_netdisk_service">register_<wbr>baidu_<wbr>netdisk_<wbr>service</a></dt><dd>Register Baidu Netdisk for scheme-driven operator construction.</dd></dl></section></div></main></body></html>

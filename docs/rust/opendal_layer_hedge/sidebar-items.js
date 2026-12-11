@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["register_hedge_layer"],"struct":["HedgeLayer"]};

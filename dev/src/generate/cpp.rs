@@ -2329,9 +2329,6 @@ mod tests {
                 "user_metadata",
                 "content_type",
                 "content_language",
-                "content_disposition",
-                "content_encoding",
-                "cache_control",
             ]
         );
     }

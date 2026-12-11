@@ -196,9 +196,6 @@ class AsyncOperator:
         user_metadata: dict[str, str] | None = None,
         content_type: str | None = None,
         content_language: str | None = None,
-        content_disposition: str | None = None,
-        content_encoding: str | None = None,
-        cache_control: str | None = None,
         source_content_length_hint: SupportsIndex | None = None,
         concurrent: SupportsIndex | None = None,
         chunk: SupportsIndex | None = None,
@@ -240,13 +237,6 @@ class AsyncOperator:
             The requested Content-Type when replacing metadata (best effort).
         content_language : str, optional
             The requested Content-Language when replacing metadata (best effort).
-        content_disposition : str, optional
-            The requested Content-Disposition when replacing metadata (best effort).
-        content_encoding : str, optional
-            The requested Content-Encoding when replacing metadata (best effort).
-            Copy does not re-encode the bytes.
-        cache_control : str, optional
-            The requested Cache-Control when replacing metadata (best effort).
         source_content_length_hint : int, optional
             The known size of the source file. Set it only when the source
             cannot change, for example with `source_version`.
@@ -1412,9 +1402,6 @@ class Operator:
         user_metadata: dict[str, str] | None = None,
         content_type: str | None = None,
         content_language: str | None = None,
-        content_disposition: str | None = None,
-        content_encoding: str | None = None,
-        cache_control: str | None = None,
         source_content_length_hint: SupportsIndex | None = None,
         concurrent: SupportsIndex | None = None,
         chunk: SupportsIndex | None = None,
@@ -1456,13 +1443,6 @@ class Operator:
             The requested Content-Type when replacing metadata (best effort).
         content_language : str, optional
             The requested Content-Language when replacing metadata (best effort).
-        content_disposition : str, optional
-            The requested Content-Disposition when replacing metadata (best effort).
-        content_encoding : str, optional
-            The requested Content-Encoding when replacing metadata (best effort).
-            Copy does not re-encode the bytes.
-        cache_control : str, optional
-            The requested Cache-Control when replacing metadata (best effort).
         source_content_length_hint : int, optional
             The known size of the source file. Set it only when the source
             cannot change, for example with `source_version`.

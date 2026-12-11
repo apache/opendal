@@ -837,18 +837,6 @@ async fn test_copy_metadata_options_and_error_order() -> Result<()> {
             content_language: Some("en".to_owned()),
             ..Default::default()
         },
-        options::CopyOptions {
-            content_disposition: Some("attachment".to_owned()),
-            ..Default::default()
-        },
-        options::CopyOptions {
-            content_encoding: Some("gzip".to_owned()),
-            ..Default::default()
-        },
-        options::CopyOptions {
-            cache_control: Some("no-cache".to_owned()),
-            ..Default::default()
-        },
     ] {
         for to in ["same", "other"] {
             let copy = op.copy_options("/same", to, options.clone()).await;
@@ -893,9 +881,6 @@ async fn test_copy_metadata_options_and_error_order() -> Result<()> {
         .replace_metadata(true)
         .content_type("text/plain")
         .content_language("en")
-        .content_disposition("attachment")
-        .content_encoding("gzip")
-        .cache_control("no-cache")
         .await?;
     op.copier_with("same", "same")
         .replace_metadata(true)

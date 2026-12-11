@@ -40,6 +40,3 @@ opentelemetry = { version = "0.33.1", default-features = false, features = [
 
 [dev-dependencies]
 opendal-core = { path = "../../core", version = "0.60.0" }
-opentelemetry_sdk = { version = "0.33.1", default-features = false, features = [
-  "testing",
-] }

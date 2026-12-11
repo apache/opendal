@@ -520,7 +520,6 @@ impl LabelSetSchema for OperationLabels {
             observe::LABEL_ERROR,
             observe::LABEL_STATUS_CODE,
             observe::LABEL_SERVICE_OPERATION,
-            observe::LABEL_HTTP_METHOD,
         ];
         Some(NAMES)
     }
@@ -542,9 +541,6 @@ impl EncodeLabelSet for OperationLabels {
         }
         if let Some(service_operation) = self.labels.service_operation {
             encoder.encode(&(observe::LABEL_SERVICE_OPERATION, service_operation))?;
-        }
-        if let Some(http_method) = self.labels.http_method {
-            encoder.encode(&(observe::LABEL_HTTP_METHOD, http_method))?;
         }
         Ok(())
     }
@@ -624,50 +620,6 @@ mod tests {
             vec![
                 r#"opendal_operation_duration_seconds_count{scheme="memory",namespace="test",root="/a",operation="stat"} 1"#.to_string(),
                 r#"opendal_operation_duration_seconds_count{scheme="memory",namespace="test",root="/b",operation="stat"} 1"#.to_string(),
-            ]
-        );
-    }
-
-    #[test]
-    fn test_http_series_carry_http_method_and_operation_series_do_not() {
-        let mut registry = Registry::default();
-        let layer = FastmetricsLayer::builder().register(&mut registry).unwrap();
-        let http_labels = observe::MetricLabels {
-            scheme: "memory",
-            namespace: "test".into(),
-            root: "/".into(),
-            operation: "read",
-            service_operation: Some("GetObject"),
-            http_method: Some("PROPFIND"),
-            ..Default::default()
-        };
-        let operation_labels = observe::MetricLabels {
-            service_operation: None,
-            http_method: None,
-            ..http_labels.clone()
-        };
-        let duration = Duration::from_millis(1);
-        layer.interceptor.observe(
-            http_labels,
-            observe::MetricValue::HttpRequestDurationSeconds(duration),
-        );
-        layer.interceptor.observe(
-            operation_labels,
-            observe::MetricValue::OperationDurationSeconds(duration),
-        );
-
-        let mut output = String::new();
-        encode(&mut output, &registry, TextProfile::PrometheusV0_0_4).unwrap();
-        let mut series = output
-            .lines()
-            .filter(|line| line.contains("_duration_seconds_count{"))
-            .collect::<Vec<_>>();
-        series.sort();
-        assert_eq!(
-            series,
-            [
-                r#"opendal_http_request_duration_seconds_count{scheme="memory",namespace="test",root="/",operation="read",service_operation="GetObject",http_method="PROPFIND"} 1"#,
-                r#"opendal_operation_duration_seconds_count{scheme="memory",namespace="test",root="/",operation="read"} 1"#,
             ]
         );
     }

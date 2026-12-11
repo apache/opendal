@@ -18,6 +18,7 @@
 """Release lifecycle contracts at GitHub/ATR and Git boundaries."""
 
 import base64
+import io
 import json
 import os
 import tempfile
@@ -862,6 +863,63 @@ class LifecycleTests(unittest.TestCase):
                     release.command("git", "verify-tag", "v0.59.3")
                 finally:
                     os.chdir(previous)
+
+    def test_request_json_includes_http_error_body_and_preserves_status_code(self):
+        error = urllib.error.HTTPError(
+            "https://releases.apache.org/api/publisher/ssh/register",
+            401,
+            "",
+            None,
+            io.BytesIO(b'{"error":"GitHub OIDC event schedule is not accepted"}'),
+        )
+        with (
+            patch.object(release.urllib.request, "urlopen", side_effect=error),
+            self.assertRaises(urllib.error.HTTPError) as raised,
+        ):
+            release.request_json(
+                "https://releases.apache.org/api/publisher/ssh/register",
+                {"publisher": "github"},
+            )
+        self.assertEqual(raised.exception.code, 401)
+        self.assertIn("GitHub OIDC event schedule is not accepted", str(raised.exception))
+
+    def test_scheduled_sync_notifies_ready_for_manual_publish_when_vote_passes(self):
+        approved_release = {
+            "version": self.candidate.version,
+            "phase": "release",
+            "vote_resolved": "2026-12-08T00:00:00Z",
+            "voted_revision_number": "00004",
+            "current_vote_seq": 1,
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "github_output"
+            with (
+                patch.dict(
+                    os.environ,
+                    {
+                        "GITHUB_OUTPUT": str(output),
+                        "GITHUB_EVENT_NAME": "schedule",
+                    },
+                ),
+                patch.object(release, "candidates", return_value=[self.candidate.rc]),
+                patch.object(
+                    release.Candidate, "load", return_value=self.candidate
+                ),
+                patch.object(
+                    release.Candidate, "atr", return_value=approved_release
+                ),
+                patch.object(release, "notice") as notice,
+            ):
+                release.sync()
+                notice.assert_called_once()
+                self.assertIn(
+                    "gh workflow run release_publish.yml",
+                    notice.call_args.kwargs["status"],
+                )
+                self.assertIn(
+                    f"candidates={json.dumps([self.candidate.rc])}",
+                    output.read_text(),
+                )
 
 
 if __name__ == "__main__":

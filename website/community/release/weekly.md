@@ -5,30 +5,37 @@ sidebar_position: 4
 
 # Weekly source releases
 
-The weekly workflow is scheduled each Thursday at 00:00 UTC. It prepares a release
-branch from the Thursday 00:00 UTC main cutoff and calls `release-compose.yml` to
-build, sign and upload the candidate to ATR. Manual dispatch runs the same flow
-from the selected branch commit at the time of dispatch.
-Preparation creates no version PR and requires no manual merge.
+The weekly workflow (`weekly_release.yml`) is dispatched via `workflow_dispatch`
+(for example each Thursday by a release manager or maintainer automation):
+
+```bash
+gh workflow run weekly_release.yml --repo apache/opendal --ref main
+```
+
+ATR Trusted Publishing OIDC accepts `push`, `release`, and `workflow_dispatch`
+events and rejects `schedule` events, so candidate preparation and ATR
+publication are triggered via `workflow_dispatch` rather than GitHub Actions
+cron schedules. The workflow prepares a release branch from the selected `main`
+commit and calls `release-compose.yml` to build, sign and upload the candidate
+to ATR. Preparation creates no version PR and requires no manual merge.
 
 The release manager then follows the [release procedure](release.md) to verify
 the candidate and start the vote with automatic resolution and publication
-enabled in ATR. Hourly synchronization then finishes publication and opens the
-version-sync PR after ATR records a passing result.
+enabled in ATR. Hourly lifecycle synchronization tracks ATR status and notifies
+the candidate Discussion once the vote passes; a release manager or committer
+then dispatches `release_publish.yml` (or `release_lifecycle.yml`) via
+`workflow_dispatch` to finish GitHub publication, announcements, package
+distributions, and the version-sync PR.
 
 Starting preparation on Thursday leaves time for a Monday release. The 72-hour
 vote period starts when the RM opens the vote, not when preparation starts.
-Scheduled-run delays, a later vote start or insufficient votes can delay publication;
-Monday is a target, not a forced publication deadline.
+Later vote starts or insufficient votes can delay publication; Monday is a
+target, not a forced publication deadline.
 
 ## Preparation
 
-Scheduled runs select the latest recorded main push at or before the cutoff.
-Push-run timestamps record arrival on main; commit dates do not. Keep that run
-history until preparation finishes. The first week requires a recorded push before
-the cutoff. Manual dispatch starts a fresh attempt without requiring earlier push
-history. It uses the dispatch commit even if the branch advances while the run
-is queued.
+Dispatching `weekly_release.yml` prepares a candidate from the selected `main`
+commit at dispatch time, even if the branch advances while the run is queued.
 
 Weekly preparation reads the merged PRs between the last published source commit
 and the fixed cutoff. It validates their optional breaking change declarations,
@@ -113,16 +120,15 @@ another vote. Abandoned branches and ATR drafts can be cleaned up separately.
 Before the first candidate using this lifecycle:
 
 - Reuse `GPG_SECRET_KEY` and `SOURCE_SIGNING_FINGERPRINT` for source archives and
-  signed final tags. Source signing accepts schedule and manual dispatch events.
+  signed final tags. Source signing accepts `workflow_dispatch` events.
 - Register `.github/workflows/weekly_release.yml` as an ATR compose caller, along
   with `.github/workflows/release-compose.yml` for direct compose runs.
 - Register `.github/workflows/release_lifecycle.yml` and
-  `.github/workflows/release_publish.yml` as ATR **finish** callers. Hourly runs
-  call the publication workflow directly, preserving the caller identity for
-  OIDC; they do not dispatch publication as `github-actions[bot]`.
-- The schedule owner and manual dispatcher must have ASF-linked GitHub accounts
-  with the required OpenDAL permissions. An RM should maintain the cron expression,
-  which determines the scheduled actor.
+  `.github/workflows/release_publish.yml` as ATR **finish** callers. Both must be
+  dispatched via `workflow_dispatch` when calling ATR OIDC (ATR rejects `schedule`
+  events).
+- The dispatcher must have an ASF-linked GitHub account with the required OpenDAL
+  permissions.
 - Existing `NEXUS_STAGE_DEPLOYER_USER` and `NEXUS_STAGE_DEPLOYER_PW` must allow
   promotion of OpenDAL's closed staging repositories, as well as staging uploads.
 - Allow GitHub Actions to create pull requests and write the release refs and
@@ -209,16 +215,14 @@ unavailable. Agents use the same CLI after the RM authorizes the voting action;
 credentials belong in the CLI's hidden prompt. The CLI is an interactive RM tool;
 CI reads ATR's JSON API and uses its trusted-publisher announcement endpoint.
 
-`release_lifecycle.yml` runs hourly at minute 17 (GitHub can delay scheduled runs).
-It keeps the candidate Discussion's opening post unchanged and appends status
-changes as comments, including one reminder per ATR vote round. Unchanged status
-does not generate another comment. Follow the latest replies and ATR for current
-progress. Failure notices link to the workflow run lists so hourly retries do not
-change the notice solely because the run ID changed. Scheduled publication runs
-appear under `release_lifecycle.yml`; manual runs appear under `release_publish.yml`.
-GitHub subscribers receive comments through their notification
-settings. The official vote remains in ATR and the dev mailing-list thread; the
-Discussion does not create another ballot. To synchronize sooner:
+`release_lifecycle.yml` runs hourly at minute 17 (GitHub can delay scheduled runs)
+to synchronize read-only ATR status into the candidate Discussion. It keeps the
+opening post unchanged and appends status changes as comments, including one
+reminder per ATR vote round and a notice once ATR records a passing vote.
+Unchanged status does not generate another comment. Because ATR OIDC rejects
+`schedule` events, scheduled runs do not invoke `release_publish.yml`; dispatch
+`release_lifecycle.yml` or `release_publish.yml` manually via `workflow_dispatch`
+to run publication with a committer's OIDC identity:
 
 ```bash
 gh workflow run release_lifecycle.yml --repo apache/opendal --ref main
@@ -272,8 +276,9 @@ one.
 
 ## After the vote passes
 
-For new `releases/<version>-rc.N` candidates, the hourly workflow calls
-`release_publish.yml` once ATR reports a resolved passing vote. It:
+For new `releases/<version>-rc.N` candidates, dispatch `release_publish.yml` (or
+`release_lifecycle.yml`) via `workflow_dispatch` once ATR reports a resolved
+passing vote. It:
 
 1. Matches the vote's locked revision and its full file manifest to the compose status on the Git RC commit. The RC branch and tag must point to that commit. Creates the retained `releases/<version>` branch and signed `v<version>` tag there, or verifies existing final refs on a retry.
 2. Creates the GitHub Release and asks ATR to send the announcement to

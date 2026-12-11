@@ -435,6 +435,223 @@ class ImpactTests(unittest.TestCase):
             self.assertIn(f"{affected}, `core`", body)
             self.assertIn(candidate.sha, api.call_args.args[0])
 
+    def test_core_breaking_window_follows_cargo_compatibility_line(self):
+        for configured, baseline, expected in (
+            ("0.60.0", "v0.60.0", False),
+            ("0.60.0", "v0.60.1", False),
+            ("0.60.1", "v0.60.1", False),
+            ("0.61.0", "v0.60.0", True),
+            ("0.61.0", "v0.60.1", True),
+            ("0.61.0", "v0.61.0", False),
+            ("1.0.0", "v0.60.1", True),
+            ("1.1.0", "v1.0.0", False),
+            ("2.0.0", "v1.2.3", True),
+        ):
+            with self.subTest(configured=configured, baseline=baseline):
+                self.assertEqual(
+                    impact.core_breaking_allowed(configured, baseline), expected
+                )
+
+    def test_check_gates_core_breaking_only_when_window_is_closed(self):
+        core_pull = self.pull(
+            "# Breaking changes\nAffected packages: core\nMigration:\nUse the new API.",
+            True,
+        )
+        binding_pull = self.pull(
+            "# Breaking changes\nAffected packages: bindings/dotnet\nMigration:\nUpdate callers.",
+            True,
+        )
+        with patch.object(impact, "configured_core_version", return_value="0.60.0"):
+            with self.assertRaisesRegex(
+                ValueError,
+                r"core breaking changes are closed on the 0\.60\.x release line.*bump core to 0\.61\.0",
+            ):
+                impact.check_pull(core_pull, baseline="v0.60.0", base_ref="origin/main")
+            self.assertEqual(
+                impact.check_pull(
+                    binding_pull, baseline="v0.60.0", base_ref="origin/main"
+                )["packages"],
+                ["bindings/dotnet"],
+            )
+        with patch.object(impact, "configured_core_version", return_value="0.61.0"):
+            self.assertEqual(
+                impact.check_pull(core_pull, baseline="v0.60.0", base_ref="origin/main")[
+                    "packages"
+                ],
+                ["core"],
+            )
+
+    def test_prepare_blocks_core_breaking_when_window_is_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "plan.json"
+            sha = "a" * 40
+            plan = {
+                "baseline": "v0.60.0",
+                "source": sha,
+                "pulls": [
+                    {
+                        "number": 1,
+                        "url": "url",
+                        "breaking": {
+                            "packages": ["core"],
+                            "migration": "Use replacement",
+                        },
+                    }
+                ],
+            }
+            path.write_text(json.dumps(plan))
+            with (
+                patch.object(impact, "PLAN_PATH", str(path)),
+                patch.object(release, "command", return_value=sha),
+                patch.object(impact, "configured_core_version", return_value="0.60.0"),
+                patch.object(impact.subprocess, "run") as update,
+                self.assertRaisesRegex(
+                    ValueError, "core breaking changes are closed on the 0.60.x release line"
+                ),
+            ):
+                impact.prepare("v0.60.0", sha)
+            update.assert_not_called()
+
+    def test_semver_targets_compares_changed_published_crate_names(self):
+        script = Path(impact.__file__).resolve()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            event = root / "event.json"
+
+            def git(*args):
+                release.command("git", *args, cwd=root)
+
+            def write(path, content):
+                file = root / path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(content)
+
+            def library(directory, name, publish=True):
+                write(
+                    f"core/{directory}/Cargo.toml",
+                    f'[package]\nname = "{name}"\nversion = "0.1.0"\n'
+                    f"publish = {str(publish).lower()}\n",
+                )
+                write(f"core/{directory}/src/lib.rs", "")
+
+            def plan(base, baseline, pull=None):
+                event.write_text(json.dumps({"pull_request": pull}))
+                result = subprocess.run(
+                    [
+                        "python3",
+                        str(script),
+                        "semver-targets",
+                        "--base-ref",
+                        base,
+                        "--baseline",
+                        baseline,
+                    ],
+                    cwd=root,
+                    env=os.environ | {"GITHUB_EVENT_PATH": str(event)},
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                return dict(line.split("=", 1) for line in result.stdout.splitlines())
+
+            git("init", "--quiet")
+            git("config", "user.name", "Test")
+            git("config", "user.email", "test@example.com")
+            git("config", "commit.gpgsign", "false")
+            write(impact.INVENTORY_PATH, 'make_package("core", "0.60.0")\n')
+            write(
+                "core/Cargo.toml",
+                '[workspace]\nmembers = ["core", "layers/*", "services/*"]\n'
+                '[package]\nname = "opendal"\nversion = "0.60.0"\n',
+            )
+            write("core/src/lib.rs", "")
+            library("core", "opendal-core")
+            library("layers/mime-guess", "opendal-layer-mime-guess")
+            library("layers/renamed", "opendal-layer-old-name")
+            library("layers/deleted", "opendal-layer-deleted")
+            library("layers/unchanged", "opendal-layer-unchanged")
+            library("layers/private", "opendal-layer-private", publish=False)
+            library("services/rocksdb", "opendal-service-rocksdb")
+            git("add", "core", "dev")
+            git("commit", "-qm", "Base workspace")
+            self.assertEqual(plan("HEAD", "unused")["should_run"], "false")
+
+            git("mv", "core/layers/mime-guess", "core/layers/mime-guess-moved")
+            git("rm", "-qr", "core/layers/deleted")
+            library("layers/renamed", "opendal-layer-new-name")
+            library("layers/new", "opendal-layer-new")
+            write("core/layers/private/src/lib.rs", "pub fn added() {}\n")
+            write("core/services/rocksdb/src/lib.rs", "pub fn added() {}\n")
+            git("add", "core")
+            git("commit", "-qm", "Change workspace members and libraries")
+
+            closed = plan("HEAD^", "v0.60.0")
+            self.assertEqual(
+                closed["packages"], "opendal-layer-mime-guess opendal-service-rocksdb"
+            )
+            self.assertEqual(closed["should_run"], "true")
+            self.assertEqual(closed["allowed"], "false")
+            self.assertEqual(closed["need_rocksdb"], "true")
+            self.assertEqual(closed["need_protoc"], "false")
+            self.assertEqual(closed["need_java"], "false")
+
+            write("core/core/src/lib.rs", "pub fn added() {}\n")
+            git("add", "core")
+            git("commit", "-qm", "Change opendal-core")
+
+            open_undeclared = plan("HEAD^", "v0.59.0", self.pull())
+            self.assertEqual(open_undeclared["packages"], "opendal opendal-core")
+            self.assertEqual(open_undeclared["should_run"], "true")
+            core_pull = self.pull(
+                "# Breaking changes\nAffected packages: core\nMigration:\nUpdate callers.",
+                True,
+            )
+            open_declared = plan("HEAD^", "v0.59.0", core_pull)
+            self.assertEqual(open_declared["allowed"], "true")
+            self.assertEqual(open_declared["core_declared"], "true")
+            self.assertEqual(open_declared["should_run"], "false")
+            self.assertEqual(plan("HEAD^", "v0.60.0", core_pull)["should_run"], "true")
+
+    def test_semver_command_and_failure_messages(self):
+        self.assertIn(
+            "--default-features", impact.semver_command("opendal", "abc123")
+        )
+        self.assertIn("blocking", impact.semver_command("opendal", "abc123"))
+        self.assertIn(
+            "wasm32-unknown-unknown",
+            impact.semver_command("opendal-service-opfs", "abc123"),
+        )
+        self.assertIn(
+            "--all-features", impact.semver_command("opendal-core", "abc123")
+        )
+
+        failed = subprocess.CompletedProcess(args=[], returncode=100)
+        with (
+            patch.object(impact.subprocess, "run", return_value=failed),
+            self.assertRaisesRegex(ValueError, "Core breaking changes are closed"),
+        ):
+            impact.run_semver("abc123", ["opendal-core"], allowed=False)
+        with (
+            patch.object(impact.subprocess, "run", return_value=failed),
+            self.assertRaisesRegex(
+                ValueError, "add the breaking-changes label and declare"
+            ),
+        ):
+            impact.run_semver(
+                "abc123", ["opendal-core"], allowed=True, core_declared=False
+            )
+
+        build_error = subprocess.CompletedProcess(args=[], returncode=101)
+        with (
+            patch.object(impact.subprocess, "run", return_value=build_error),
+            self.assertRaisesRegex(
+                ValueError, r"could not complete for: opendal-core \(exit 101\)"
+            ) as error,
+        ):
+            impact.run_semver("abc123", ["opendal-core"], allowed=True)
+        self.assertNotIn("breaking-changes", str(error.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

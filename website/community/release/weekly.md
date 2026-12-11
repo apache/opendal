@@ -91,14 +91,64 @@ Include bindings whose public behavior changes even when their source files do
 not. Explain the migration or the available alternatives for removed
 functionality.
 The **Breaking change declaration** CI check provides feedback on the label,
-package names and migration text on PR changes and label/description edits. It
-does not add a required merge check. Weekly preparation validates declarations
-before choosing versions. Compatible PRs need not list packages or declare `none`.
+package names and migration text on PR changes and label/description edits.
+Weekly preparation validates declarations before choosing versions. Compatible
+PRs need not list packages or declare `none`.
 
-Reviewers identify API, behavior, default-value and runtime requirement breaks.
-This contract does not detect unmarked breaking changes automatically. Before the
-first weekly run with this contract, review unreleased breaking PRs and add their
-missing labels and migration declarations; older published PRs need no backfill.
+### Rust `core` breaking window and SemVer checks
+
+While `core` in `dev/src/release/package.rs` on `main` stays within the Cargo
+compatibility line of the latest published final GitHub Release (for example,
+`0.60.0` against baseline `v0.60.0`), `main` is on the patch release track for
+Rust `core`:
+
+- Both **Breaking change declaration** (`ci_release_impact.yml`) and weekly
+  preparation (`weekly_release.yml`) reject `core` breaking declarations. Other
+  packages such as language bindings are not gated by this window and follow
+  their own breaking declarations.
+- **Core SemVer check** compares changed publishable Rust library crates under
+  `core/` against the PR base commit. It matches Cargo package names across
+  revisions, including when a crate moves directories. The check fails on
+  reported SemVer violations and reports tool or build errors separately.
+
+To open the next `core` breaking window, maintainers merge a PR on `main` that
+bumps `core` in `dev/src/release/package.rs` to the next incompatible version (for
+example, `0.60.0` to `0.61.0`). The open window allows `core` breaking declarations.
+**Core SemVer check** runs for PRs without a `core` declaration and asks the author
+to declare a breaking change when it detects one. The window closes when a final
+GitHub Release brings the baseline onto the same Cargo compatibility line as `main`.
+
+The check covers APIs that `cargo-semver-checks` detects in the selected crates
+and feature configurations. The `opendal` facade uses default features and
+`blocking`. Removing an optional facade re-export can go undetected even when
+its feature is enabled. Review re-exports, feature-dependent API paths, crate
+removals and Cargo package renames manually. Reviewers also check for breaks in
+behavior, defaults, runtime requirements and non-Rust APIs.
+
+### Revalidate open core breaking PRs
+
+A final GitHub Release updates the baseline for future runs. Earlier green checks
+can still appear on open PRs. Keep auto-merge off for declared `core` breaking PRs
+that will remain open when the window closes. As soon as the release closes the
+window, the release manager revalidates those PRs before merge.
+
+1. List open PRs targeting `main` with the `breaking-changes` label using
+   `gh pr list --repo apache/opendal --base main --label breaking-changes --limit 1000`.
+   Find the PRs that list `core` under **Affected packages**.
+2. Using a maintainer's GitHub account, edit each affected PR description to
+   record the new final release above the **Breaking changes** section. Preserve
+   the declaration. The saved edit starts a fresh **Release impact** run through
+   `pull_request: edited`. Rerunning an old workflow attempt reuses its event and
+   checkout commit.
+3. In the new run, confirm that **Breaking change declaration** logs the current
+   PR head, the current `main` base SHA, and the latest final release. Get the
+   current base with `gh api repos/apache/opendal/branches/main --jq .commit.sha`.
+   If the PR's test merge commit still uses an older base, use **Update branch**
+   to bring it up to date and start fresh CI. Resolve merge conflicts if needed.
+   Refresh the check if the release advances. The closed window rejects a PR
+   that still declares a `core` break. Before merging, verify that the current PR
+   passes **Release impact** after restoring compatibility or opening another
+   breaking window.
 
 ## Candidate refs
 
@@ -285,6 +335,8 @@ passing vote. It:
    `announce@apache.org`. ATR checks source publication and download propagation.
    Posts the reviewed announcement in GitHub Announcements, which the repository
    mirrors to dev@opendal.apache.org.
+   When the new GitHub Release closes a Rust `core` breaking window, the release
+   manager [revalidates open breaking PRs](#revalidate-open-core-breaking-prs).
 3. Opens a draft version-sync PR from the latest main. `update-version --baseline
    v<version> --sync` takes the higher of main and released versions per package,
    preserves new packages and development changes, and regenerates dependencies,

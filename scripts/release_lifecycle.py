@@ -102,9 +102,20 @@ def request_json(url, payload=None, headers=None):
         data=json.dumps(payload).encode() if payload is not None else None,
         headers=headers,
     )
-    with urllib.request.urlopen(request, timeout=60) as response:
-        body = response.read()
-        return json.loads(body) if body else None
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            body = response.read()
+            return json.loads(body) if body else None
+    except urllib.error.HTTPError as error:
+        detail = ""
+        if error.fp is not None:
+            try:
+                detail = error.read(500).decode("utf-8", errors="replace").strip()
+            except OSError:
+                detail = ""
+        if detail:
+            error.msg = f"{error.msg}: {detail}" if error.msg else detail
+        raise
 
 
 def atr_jwt():
@@ -397,7 +408,7 @@ check fails, inspect that task in ATR; do not repeat the start command. The CLI'
 `--auto-publish` option alone does not enable automatic resolution."""
 
 
-def notice(candidate, release, status=None):
+def notice(candidate, release, status=None, *, marker=None):
     rc = candidate.rc
     atr_version = release["version"]
     phase = release["phase"]
@@ -434,7 +445,7 @@ vote page for current progress; this opening post contains candidate instruction
 - [ATR checks]({ATR}/checks/opendal/{atr_version}) · [Download candidate]({ATR}/download/path/opendal/{atr_version}) · [Vote]({ATR}/vote/opendal/{atr_version})
 - [Candidate branch](https://github.com/{REPO}/tree/{branch}) · [RC tag](https://github.com/{REPO}/releases/tag/v{rc})
 - Candidate commit: `{candidate.sha}`; [ATR revision `{revision}` manifest]({manifest_url(atr_version, revision)}).
-- [RC builds](https://github.com/{REPO}/actions?query=branch%3Av{rc}) · [Scheduled publication](https://github.com/{REPO}/actions/workflows/release_lifecycle.yml) · [Manual publication](https://github.com/{REPO}/actions/workflows/release_publish.yml)
+- [RC builds](https://github.com/{REPO}/actions?query=branch%3Av{rc}) · [Lifecycle sync](https://github.com/{REPO}/actions/workflows/release_lifecycle.yml) · [Publish workflow](https://github.com/{REPO}/actions/workflows/release_publish.yml)
 
 {version_notes(candidate)}
 ### Release manager: next actions
@@ -463,7 +474,7 @@ attempt. If manual resolution is needed, review the tally first:
 atr vote resolve opendal {atr_version} passed
 ```
 
-These commands change the release state; agents need the RM's authorization for voting actions. The hourly GitHub workflow follows ATR's resolved result to create the final branch and tag, publish packages, and finish announcements and cleanup. It does not tally or resolve votes.
+These commands change the release state; agents need the RM's authorization for voting actions. The hourly GitHub workflow synchronizes ATR status and notifies when a vote passes; dispatch `release_publish.yml` (or `release_lifecycle.yml`) via `workflow_dispatch` to create the final branch and tag, send the ATR announcement, publish packages, and finish cleanup. It does not tally or resolve votes.
 
 <details><summary>CLI installation and first-time authentication</summary>
 
@@ -500,14 +511,12 @@ Download and verify the candidate. During voting, ASF committers can vote on ATR
         progress = f"""**{status}**
 
 - {atr_status}; [current ATR status]({ATR}/vote/opendal/{atr_version}).
-- [Source branch](https://github.com/{REPO}/tree/{branch}) · [Scheduled publication](https://github.com/{REPO}/actions/workflows/release_lifecycle.yml) · [Manual publication](https://github.com/{REPO}/actions/workflows/release_publish.yml).
+- [Source branch](https://github.com/{REPO}/tree/{branch}) · [Lifecycle sync](https://github.com/{REPO}/actions/workflows/release_lifecycle.yml) · [Publish workflow](https://github.com/{REPO}/actions/workflows/release_publish.yml).
 """
-        digest = hashlib.sha256(progress.encode()).hexdigest()
-        comment_once(
-            current["id"],
-            f"<!-- opendal-status:{rc}:{release.get('current_vote_seq')}:{digest} -->",
-            progress,
-        )
+        if marker is None:
+            digest = hashlib.sha256(progress.encode()).hexdigest()
+            marker = f"<!-- opendal-status:{rc}:{release.get('current_vote_seq')}:{digest} -->"
+        comment_once(current["id"], marker, progress)
     return current
 
 
@@ -560,7 +569,9 @@ def sync():
             if release["version"] == candidate.version:
                 bound.add(candidate.version)
             if passed(release):
-                approved_by_version.setdefault(candidate.version, []).append(rc)
+                approved_by_version.setdefault(candidate.version, []).append(
+                    (rc, candidate, release)
+                )
             else:
                 notice(candidate, release)
         except CandidateNotStaged as pending:
@@ -575,9 +586,26 @@ def sync():
         if version in unresolved:
             continue
         if len(matches) == 1:
-            approved.extend(matches)
+            rc, candidate, release = matches[0]
+            approved.append(rc)
+            if os.environ.get("GITHUB_EVENT_NAME") == "schedule":
+                try:
+                    notice(
+                        candidate,
+                        release,
+                        status=(
+                            f"ATR vote passed for {candidate.version}. Dispatch `release_publish.yml` "
+                            f"(`gh workflow run release_publish.yml --repo {REPO} --ref main -f rc={rc}`) "
+                            "to complete any remaining publication steps."
+                        ),
+                        marker=f"<!-- opendal-publish-ready:{rc} -->",
+                    )
+                except (RuntimeError, ValueError, OSError, KeyError) as error:
+                    errors.append(f"{rc}: {error}")
         else:
-            errors.append(f"{version}: multiple approved candidates: {matches}")
+            errors.append(
+                f"{version}: multiple approved candidates: {[rc for rc, _, _ in matches]}"
+            )
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
         output.write(f"candidates={json.dumps(approved)}\n")
     if errors:

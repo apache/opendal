@@ -2,21 +2,20 @@
 
 Repository paths and shell commands are relative to the repository root.
 
-## Automatic publication for new weekly candidates
+## Publish an approved weekly candidate
 
 Read `website/community/release/weekly.md` and `scripts/release_lifecycle.py` for
 `releases/<version>-rc.N` candidates. Verify ATR reports a resolved passing vote;
-never infer it from comments or elapsed time. Hourly synchronization calls the
-publication workflow with the scheduler's identity. ATR finish permissions must
-allow both the hourly caller and manual publication workflow, with an ASF-linked
-actor. Existing Nexus credentials must allow promotion.
+never infer it from comments or elapsed time. The hourly sync posts a reminder in the candidate Discussion. An ASF-linked
+committer dispatches the publication workflow for the approved RC. ATR finish
+permissions must allow the dispatched workflow. Existing Nexus credentials must allow promotion.
 
 Final branch and signed tag use the RC branch SHA, cross-checked against its tag.
 Ignore ATR `commit_hash` as the tag target: OIDC can record the main workflow SHA.
 The workflow creates the GitHub Release, completes GitHub/ATR announcements and
 opens a draft main version-sync PR before following optional package distribution.
 Package or Nexus failures do not block the source release. It retains RC branches
-for hourly distribution retries, then removes them once follow-up completes,
+for subsequent publication dispatches, then removes them once follow-up completes,
 while retaining their tags and the final branch. Review and merge
 that PR through normal repository checks; versions must never regress. A PR
 created with `GITHUB_TOKEN` does not start CI: after review, close and reopen it

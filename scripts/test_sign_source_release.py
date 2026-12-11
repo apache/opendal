@@ -114,23 +114,25 @@ class SourceSigningTests(unittest.TestCase):
                 patch("sys.argv", argv),
                 patch.object(signing, "sign") as sign,
             ):
-                for event in ("workflow_dispatch", "schedule"):
+                with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "workflow_dispatch"}):
+                    sign.reset_mock()
+                    signing.main()
+                    sign.assert_called_once_with(
+                        self.bundle, candidate, self.rc, self.root / "signed"
+                    )
+                for event in (
+                    "schedule",
+                    "push",
+                    "pull_request",
+                    "pull_request_target",
+                    "",
+                ):
                     with (
                         self.subTest(event=event),
                         patch.dict(os.environ, {"GITHUB_EVENT_NAME": event}),
                     ):
                         sign.reset_mock()
-                        signing.main()
-                        sign.assert_called_once_with(
-                            self.bundle, candidate, self.rc, self.root / "signed"
-                        )
-                for event in ("push", "pull_request", "pull_request_target", ""):
-                    with (
-                        self.subTest(event=event),
-                        patch.dict(os.environ, {"GITHUB_EVENT_NAME": event}),
-                    ):
-                        sign.reset_mock()
-                        with self.assertRaisesRegex(ValueError, "scheduled run"):
+                        with self.assertRaisesRegex(ValueError, "manual dispatch"):
                             signing.main()
                         sign.assert_not_called()
                 # The same candidate is not reachable when dispatching from main.

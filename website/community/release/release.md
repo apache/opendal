@@ -485,11 +485,12 @@ Example: <https://lists.apache.org/thread/xk5myl10mztcfotn59oo59s4ckvojds6>
 
 ## Official Release
 
-For the new weekly lifecycle, a passing ATR resolution automatically starts final
-publication. See [After the vote passes](weekly.md#after-the-vote-passes) for final
-refs, package jobs, Nexus promotion, announcements, main synchronization and RC
-branch cleanup. Do not also execute the manual publication steps below for that
-candidate.
+For a weekly candidate, once ATR records a passing vote, the release manager
+dispatches `release_publish.yml` on `main` with `rc` set to the approved
+candidate name. The workflow creates the final refs, publishes packages and
+announcements, and handles version synchronization and RC branch cleanup.
+See [After the vote passes](weekly.md#after-the-vote-passes) for the dispatch
+command and how to resume a partially completed release.
 
 For the manual path, the release manager initiates this phase after the vote
 passes. Use the approved RC commit even if `main` has advanced.

@@ -420,8 +420,6 @@ def notice(candidate, release, status=None, *, marker=None):
             "release_preview": "Vote passed; final publication is being prepared.",
             "release": "ATR announcement sent; checking GitHub publication and follow-up.",
         }[phase]
-        if phase == "release_candidate_draft" and atr_version == rc:
-            status += f" Start voting in the ATR web form with Publish location set to `{candidate.version}`."
     branch = (
         f"releases/{candidate.version}"
         if release["phase"] == "release"
@@ -439,12 +437,12 @@ Follow the status replies below for optional package distribution and cleanup.
         if phase == "release"
         else f"""**Release candidate: {rc}**
 
-ATR is the release authority. Follow the latest status replies below and the ATR
-vote page for current progress; this opening post contains candidate instructions.
+ATR is the release authority. See the latest status reply below for the current
+ATR revision, its manifest, and commands for the candidate's phase.
 
 - [ATR checks]({ATR}/checks/opendal/{atr_version}) · [Download candidate]({ATR}/download/path/opendal/{atr_version}) · [Vote]({ATR}/vote/opendal/{atr_version})
 - [Candidate branch](https://github.com/{REPO}/tree/{branch}) · [RC tag](https://github.com/{REPO}/releases/tag/v{rc})
-- Candidate commit: `{candidate.sha}`; [ATR revision `{revision}` manifest]({manifest_url(atr_version, revision)}).
+- Candidate commit: `{candidate.sha}`.
 - [RC builds](https://github.com/{REPO}/actions?query=branch%3Av{rc}) · [Lifecycle sync](https://github.com/{REPO}/actions/workflows/release_lifecycle.yml) · [Publish workflow](https://github.com/{REPO}/actions/workflows/release_publish.yml)
 
 {version_notes(candidate)}
@@ -452,29 +450,17 @@ vote page for current progress; this opening post contains candidate instruction
 
 1. Review the candidate in ATR. Other builds and language package staging are optional and do not block starting the ATR vote.
 2. Review the source artifacts and announcement draft below.
-3. Start the vote on the selected revision with automatic resolution and publication enabled. ATR checks the tally at the scheduled end; inspect ATR if the vote remains unresolved.
-
-### CLI for release managers and agents
-
-Read-only checks:
-
-```bash
-atr check status opendal {atr_version} {revision}
-atr vote tabulate opendal {atr_version}
-```
-
-{vote_start_instructions(candidate, atr_version, revision)}
+3. While the candidate is a draft, use the latest status reply's instructions to start the vote on the selected revision with automatic resolution and publication enabled.
 
 ATR attempts automatic resolution at the scheduled vote end and publishes the
 source archives if the vote passes. Insufficient votes leave the vote open for
-manual follow-up; do not assume later ballots automatically trigger another
-attempt. If manual resolution is needed, review the tally first:
+manual follow-up. Review the tally before manually resolving a vote.
 
-```bash
-atr vote resolve opendal {atr_version} passed
-```
-
-These commands change the release state; agents need the RM's authorization for voting actions. The hourly GitHub workflow synchronizes ATR status and notifies when a vote passes; dispatch `release_publish.yml` (or `release_lifecycle.yml`) via `workflow_dispatch` to create the final branch and tag, send the ATR announcement, publish packages, and finish cleanup. It does not tally or resolve votes.
+Voting actions require the release manager's authorization. The hourly GitHub
+workflow synchronizes ATR status and notifies when a vote passes. Dispatch
+`release_publish.yml` (or `release_lifecycle.yml`) via `workflow_dispatch` to
+create the final branch and tag, send the ATR announcement, publish packages,
+and finish cleanup.
 
 <details><summary>CLI installation and first-time authentication</summary>
 
@@ -493,6 +479,8 @@ Download and verify the candidate. During voting, ASF committers can vote on ATR
 """
     )
     current = discussion(f"Release candidate: {rc}", body)
+    manifest = f"[manifest]({manifest_url(atr_version, revision)})"
+    check_status = f"atr check status opendal {atr_version} {revision}"
     if phase == "release_candidate":
         seq = release.get("current_vote_seq")
         if not isinstance(seq, int):
@@ -500,7 +488,15 @@ Download and verify the candidate. During voting, ASF committers can vote on ATR
         comment_once(
             current["id"],
             f"<!-- opendal-vote:{rc}:{seq} -->",
-            f"Voting is now open: [{rc}]({ATR}/vote/opendal/{atr_version}). The ATR page shows the deadline and participation instructions. Follow ATR and these status replies for current progress; the opening post records candidate preparation. Other builds and language package staging are optional and do not block this vote.",
+            f"""Voting is now open: [{rc}]({ATR}/vote/opendal/{atr_version}). The ATR page shows the deadline and participation instructions. Other builds and language package staging are optional and do not block this vote.
+
+- ATR revision: `{revision}`; {manifest}.
+
+```bash
+{check_status}
+atr vote tabulate opendal {atr_version}
+```
+""",
         )
     else:
         atr_status = (
@@ -508,10 +504,20 @@ Download and verify the candidate. During voting, ASF committers can vote on ATR
             if phase == "release"
             else f"ATR revision: `{revision}`"
         )
+        if phase == "release_candidate_draft":
+            atr_status += f"; {manifest}"
         progress = f"""**{status}**
 
 - {atr_status}; [current ATR status]({ATR}/vote/opendal/{atr_version}).
 - [Source branch](https://github.com/{REPO}/tree/{branch}) · [Lifecycle sync](https://github.com/{REPO}/actions/workflows/release_lifecycle.yml) · [Publish workflow](https://github.com/{REPO}/actions/workflows/release_publish.yml).
+"""
+        if phase == "release_candidate_draft":
+            progress += f"""
+```bash
+{check_status}
+```
+
+{vote_start_instructions(candidate, atr_version, revision)}
 """
         if marker is None:
             digest = hashlib.sha256(progress.encode()).hexdigest()

@@ -5,8 +5,8 @@ sidebar_position: 4
 
 # Weekly source releases
 
-The weekly workflow (`weekly_release.yml`) is dispatched via `workflow_dispatch`
-(for example each Thursday by a release manager or maintainer automation):
+The release manager or their delegate selects the source revision and dispatches
+`weekly_release.yml`, normally on Thursday. To prepare the current `main` commit, run:
 
 ```bash
 gh workflow run weekly_release.yml --repo apache/opendal --ref main
@@ -59,8 +59,8 @@ this snapshot, not live PR descriptions. Resuming downstream jobs keeps the
 candidate unchanged; preparing another RC can collect corrected PR declarations.
 The next weekly range starts at the published plan's source SHA, independently of
 whether the version-sync PR has merged. For older releases without a plan, it
-starts at the merge base of the final tag and cutoff. Draft and prerelease GitHub
-Releases do not advance the baseline. Preparation stops on missing or ambiguous
+starts at the merge base of the final tag and the commit selected at dispatch.
+Draft and prerelease GitHub Releases do not advance the baseline. Preparation stops on missing or ambiguous
 PR associations and malformed breaking declarations. For two historical merge
 commits, preparation uses archived declarations when GitHub returns no associated
 PRs. The exact commits and supporting records are in `scripts/release_impact.py`.

@@ -21,6 +21,7 @@ package org.apache.opendal.test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
@@ -39,6 +40,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 public class ExecutorShutdownTest {
+    private static final String OPERATORS_CLOSED = "OPERATORS_CLOSED";
+
     @TempDir
     Path tempDir;
 
@@ -59,19 +62,36 @@ public class ExecutorShutdownTest {
                 .redirectErrorStream(true)
                 .redirectOutput(log.toFile())
                 .start();
+        final boolean operatorsClosed;
         final boolean exited;
         try {
-            exited = process.waitFor(15, TimeUnit.SECONDS);
+            // Allow time for JVM startup and JNI library loading before timing JVM exit.
+            final long probeDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+            while (process.isAlive()
+                    && probeDeadline - System.nanoTime() > 0
+                    && !readOutput(log).contains(OPERATORS_CLOSED)) {
+                process.waitFor(100, TimeUnit.MILLISECONDS);
+            }
+            operatorsClosed = readOutput(log).contains(OPERATORS_CLOSED);
+            exited = operatorsClosed && process.waitFor(15, TimeUnit.SECONDS);
         } finally {
             if (process.isAlive()) {
                 process.destroyForcibly();
                 process.waitFor(5, TimeUnit.SECONDS);
             }
         }
-        final String output = new String(Files.readAllBytes(log), StandardCharsets.UTF_8);
-        assertThat(output).contains("OPERATORS_CLOSED");
-        assertThat(exited).as("JVM must exit after main returns: %s", output).isTrue();
+        final String output = readOutput(log);
+        assertThat(operatorsClosed)
+                .as("Child JVM must print %s after completing the %s probe%n%s", OPERATORS_CLOSED, mode, output)
+                .isTrue();
+        assertThat(exited)
+                .as("JVM must exit after closing operators in %s mode%n%s", mode, output)
+                .isTrue();
         assertThat(process.exitValue()).as(output).isZero();
+    }
+
+    private static String readOutput(Path log) throws IOException {
+        return new String(Files.readAllBytes(log), StandardCharsets.UTF_8);
     }
 
     public static class Application {
@@ -157,7 +177,7 @@ public class ExecutorShutdownTest {
             } else {
                 throw new IllegalArgumentException(args[0]);
             }
-            System.out.println("OPERATORS_CLOSED");
+            System.out.println(OPERATORS_CLOSED);
         }
     }
 }

@@ -262,7 +262,7 @@ impl SwiftCore {
             .iter()
             .map(|(path, _)| {
                 let abs = build_absolute_path(&self.root, path);
-                format!("{}/{}", self.container, percent_encode_path(&abs))
+                format!("/{}/{}", self.container, percent_encode_path(&abs))
             })
             .collect::<Vec<_>>()
             .join("\n");

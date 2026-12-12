@@ -153,6 +153,8 @@ fn bulk_delete_error(status_str: &str) -> Error {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use futures::stream;
     use http::Response;
 
@@ -280,5 +282,64 @@ mod tests {
         };
         assert_eq!(err.kind(), ErrorKind::Unexpected);
         assert!(err.is_temporary());
+    }
+
+    struct CaptureTransport {
+        body: Arc<Mutex<String>>,
+    }
+
+    impl HttpTransport for CaptureTransport {
+        async fn fetch(&self, req: http::Request<Buffer>) -> Result<Response<HttpBody>> {
+            *self.body.lock().unwrap() =
+                String::from_utf8(req.into_body().to_bytes().to_vec()).unwrap();
+            let body = Buffer::from(
+                r#"{"Number Deleted": 2, "Number Not Found": 0, "Response Status": "200 OK", "Response Body": "", "Errors": []}"#,
+            );
+            let size = body.len() as u64;
+            Response::builder()
+                .status(StatusCode::OK)
+                .header(http::header::CONTENT_TYPE, "application/json")
+                .body(HttpBody::new(stream::iter([Ok(body)]), Some(size)))
+                .map_err(new_request_build_error)
+        }
+    }
+
+    #[tokio::test]
+    async fn bulk_delete_body_lists_absolute_paths() {
+        let captured = Arc::new(Mutex::new(String::new()));
+        let core = Arc::new(SwiftCore {
+            info: ServiceInfo::new(crate::SWIFT_SCHEME, "/prefix/", "container"),
+            capability: Capability::new()
+                .with_delete(true)
+                .with_delete_max_size(Some(10000)),
+            root: "/prefix/".to_string(),
+            endpoint: Some("http://127.0.0.1:8080/v1/AUTH_test".to_string()),
+            container: "container".to_string(),
+            credential_provider: Some(Arc::new(
+                reqsign_openstack_keystone::StaticCredentialProvider::new("test-token"),
+            )),
+            signers: HttpTransportCache::new(),
+            temp_url_key: String::new(),
+            temp_url_hash_algorithm: TempUrlHashAlgorithm::Sha256,
+        });
+        let ctx = OperationContext::default().with_http_transport(HttpTransporter::new(
+            CaptureTransport {
+                body: captured.clone(),
+            },
+        ));
+        let deleter = SwiftDeleter::new(core, ctx);
+
+        deleter
+            .delete_batch(vec![
+                ("a.txt".to_string(), OpDelete::default()),
+                ("dir/b c.txt".to_string(), OpDelete::default()),
+            ])
+            .await
+            .unwrap();
+
+        assert_eq!(
+            *captured.lock().unwrap(),
+            "/container/prefix/a.txt\n/container/prefix/dir/b%20c.txt"
+        );
     }
 }

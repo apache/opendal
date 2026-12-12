@@ -637,6 +637,22 @@ async fn probe_errors_lead_to_the_walk() {
 }
 
 #[tokio::test]
+async fn a_stalled_probe_page_does_not_delay_the_walk() {
+    let [scan, walk] = ObjectStore::pair(skewed(0, 0));
+    let mut expected = paths(&walk.operator(), "/", "s/*/_meta.json", None).await;
+    expected.sort_unstable();
+    let stalled = scan.slowed(0, usize::MAX);
+    let mut got = tokio::time::timeout(
+        Duration::from_secs(10),
+        paths(&stalled.operator(), "/", "s/*/_meta.json", None),
+    )
+    .await
+    .expect("the walk ends without the probe page");
+    got.sort_unstable();
+    assert_eq!(got, expected);
+}
+
+#[tokio::test]
 async fn a_whole_probe_page_after_walk_entries_replaces_the_walk() {
     let [scan, walk] = ObjectStore::pair(skewed(0, 0));
     let mut expected = paths(&walk.operator(), "/", "s/*/_meta.json", None).await;

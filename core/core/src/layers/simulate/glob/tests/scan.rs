@@ -617,25 +617,67 @@ async fn an_empty_first_page_leads_to_the_walk() {
 }
 
 #[tokio::test]
-async fn probe_errors_lead_to_the_walk() {
+async fn permanent_probe_errors_lead_to_the_walk() {
     let [scan, walk] = ObjectStore::pair(skewed(0, 0));
     let expected = paths(&walk.operator(), "/", "s/*/_meta.json", None).await;
     let walk_requests = walk.take_requests().len();
-    let failures: [Fail; 2] = [
-        // An access policy that allows only delimiter listings.
-        |_, recursive| recursive.then(|| Error::new(ErrorKind::PermissionDenied, "denied")),
-        |_, recursive| {
-            recursive.then(|| Error::new(ErrorKind::Unexpected, "slow down").set_temporary())
-        },
-    ];
-    for fail in failures {
-        let failing = scan.failing(fail);
-        assert_eq!(
-            paths(&failing.operator(), "/", "s/*/_meta.json", None).await,
-            expected
-        );
-        assert_eq!(failing.take_requests().len(), walk_requests + 1);
+    // An access policy that allows only delimiter listings.
+    let failing = scan.failing(|_, recursive| {
+        recursive.then(|| Error::new(ErrorKind::PermissionDenied, "denied"))
+    });
+    assert_eq!(
+        paths(&failing.operator(), "/", "s/*/_meta.json", None).await,
+        expected
+    );
+    assert_eq!(failing.take_requests().len(), walk_requests + 1);
+}
+
+#[tokio::test]
+async fn temporary_probe_errors_reach_the_caller() {
+    let [scan, _] = ObjectStore::pair(skewed(0, 0));
+    let failing = scan.failing(|_, recursive| {
+        recursive.then(|| Error::new(ErrorKind::Unexpected, "slow down").set_temporary())
+    });
+    let err = failing
+        .operator()
+        .list_with("/")
+        .glob("s/*/_meta.json")
+        .await
+        .unwrap_err();
+    assert!(err.is_temporary());
+}
+
+#[tokio::test]
+async fn a_retry_after_a_temporary_probe_error_sends_the_probe_again() {
+    static PROBES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let [scan, walk] = ObjectStore::pair(skewed(0, 0));
+    let mut expected = paths(&walk.operator(), "/", "s/*/_meta.json", None).await;
+    expected.sort_unstable();
+    let walk_requests = walk.take_requests().len();
+    let store = scan.failing(|_, recursive| {
+        (recursive && PROBES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0)
+            .then(|| Error::new(ErrorKind::Unexpected, "slow down").set_temporary())
+    });
+    let failing: Servicer = store.clone();
+    let ctx = OperationContext::default();
+    let args = OpList::new().with_glob("s/*/_meta.json");
+    let mut lister = simulate_list(&failing, &SimulateLayer::default(), &ctx, "/", args).unwrap();
+    // Like `RetryLayer`, call `next` again after a temporary error.
+    let mut got = Vec::new();
+    loop {
+        match lister.next().await {
+            Ok(Some(entry)) => got.push(entry.path().to_owned()),
+            Ok(None) => break,
+            Err(err) => assert!(err.is_temporary(), "{err}"),
+        }
     }
+    got.sort_unstable();
+    assert_eq!(got, expected);
+    let requests = store.take_requests().len();
+    assert!(
+        requests < walk_requests,
+        "{requests} requests, {walk_requests} for the walk"
+    );
 }
 
 #[tokio::test]

@@ -223,7 +223,7 @@ class AzblobConfig(TypedDict):
     encryption_algorithm: NotRequired[str]
     """The encryption algorithm of Azblob service backend."""
     encryption_key: NotRequired[str]
-    """The Base64-encoded AES-256 customer-provided encryption key.  The key must decode to exactly 32 bytes. Building an operator returns `ConfigInvalid` for invalid Base64 or a different decoded length."""
+    """The Base64-encoded AES-256 customer-provided encryption key.  The key must decode to exactly 32 bytes. Building an operator raises `opendal.exceptions.ConfigInvalid` for invalid Base64 or a different decoded length."""
     encryption_key_sha256: NotRequired[str]
     """The encryption key sha256 of Azblob service backend."""
     endpoint: NotRequired[str]
@@ -582,7 +582,7 @@ class GcsConfig(TypedDict):
     token: NotRequired[str]
     """A Google Cloud OAuth2 token.  Takes precedence over `credential` and `credential_path`."""
     user_project: NotRequired[str]
-    """Project ID or number billed for requests, including Requester Pays access.  Defaults to unset. This project is independent of the credentials and bucket projects. Supplying it can also bill requests to ordinary buckets. Empty or whitespace-only values return `ConfigInvalid` when building."""
+    """Project ID or number billed for requests, including Requester Pays access.  Defaults to unset. This project is independent of the credentials and bucket projects. Supplying it can also bill requests to ordinary buckets. Empty or whitespace-only values raise `opendal.exceptions.ConfigInvalid` when building."""
 
 
 class GcsGrpcConfig(TypedDict):
@@ -715,7 +715,7 @@ class HdfsNativeConfig(TypedDict):
     scheme: Required[Literal["hdfs-native"]]
     """The service scheme; fixed to `"hdfs-native"`."""
     config_dir: NotRequired[str]
-    """Directory that contains the Hadoop configuration files.  The client reads `core-site.xml`, `hdfs-site.xml`, `yarn-site.xml`, and `mapred-site.xml` from one directory: `config_dir` when it is set, otherwise `HADOOP_CONF_DIR`, otherwise `$HADOOP_HOME/etc/hadoop`. Setting `config_dir` stops the client from reading the files in `HADOOP_CONF_DIR` and `HADOOP_HOME`. Properties in `options` override the values from these files.  Building the service fails with `ConfigInvalid` when `config_dir` is not a directory."""
+    """Directory that contains the Hadoop configuration files.  The client reads `core-site.xml`, `hdfs-site.xml`, `yarn-site.xml`, and `mapred-site.xml` from one directory: `config_dir` when it is set, otherwise `HADOOP_CONF_DIR`, otherwise `$HADOOP_HOME/etc/hadoop`. Setting `config_dir` stops the client from reading the files in `HADOOP_CONF_DIR` and `HADOOP_HOME`. Properties in `options` override the values from these files.  Building the service fails with `opendal.exceptions.ConfigInvalid` when `config_dir` is not a directory."""
     enable_append: NotRequired[bool]
     """Deprecated: HDFS Native append capability is enabled by default. [Deprecated since 0.57.0] HDFS Native append capability is enabled by default and this option is no longer needed."""
     kerberos_cache: NotRequired[str]
@@ -723,7 +723,7 @@ class HdfsNativeConfig(TypedDict):
     kerberos_keytab: NotRequired[str]
     """Path to the keytab that the client obtains Kerberos tickets from.  Requires `kerberos_principal`. The client keeps the tickets in an in-memory credential cache that belongs to this service, unless `kerberos_cache` is set."""
     kerberos_principal: NotRequired[str]
-    """Kerberos principal that the client authenticates as.  Set `hadoop.security.authentication` to `kerberos` in `options` or in the Hadoop configuration files. With any `kerberos_*` option, building the service, for example through `Operator::new`, fails with `ConfigInvalid` when the effective value is unset or exactly `simple`, because the client would ignore the Kerberos settings and connect with simple authentication. Other values pass this check, and building does not connect to the cluster, so other authentication problems surface on the first operation.  Without `kerberos_keytab` or `kerberos_cache`, the client looks up this principal's tickets in the default credential cache. When no `kerberos_*` option is set, a client with Kerberos authentication uses the default principal of the default credential cache."""
+    """Kerberos principal that the client authenticates as.  Set `hadoop.security.authentication` to `kerberos` in `options` or in the Hadoop configuration files. With any `kerberos_*` option, building the service, for example through `Operator`, fails with `opendal.exceptions.ConfigInvalid` when the effective value is unset or exactly `simple`, because the client would ignore the Kerberos settings and connect with simple authentication. Other values pass this check, and building does not connect to the cluster, so other authentication problems surface on the first operation.  Without `kerberos_keytab` or `kerberos_cache`, the client looks up this principal's tickets in the default credential cache. When no `kerberos_*` option is set, a client with Kerberos authentication uses the default principal of the default credential cache."""
     name_node: NotRequired[str]
     """NameNode or cluster that the client connects to.  - `default`: use `fs.defaultFS` from the Hadoop configuration or `options`. - `hdfs://mycluster`: use a logical nameservice configured in Hadoop. - `hdfs://127.0.0.1:9000`: connect to a single NameNode. - `hdfs://namenode1:9000,namenode2:9000`: connect to an HDFS HA cluster by its addresses. - `viewfs://mycluster`: use the ViewFS mount table `fs.viewfs.mounttable.mycluster.*` from the Hadoop configuration."""
     options: NotRequired[dict[str, str]]
@@ -769,7 +769,7 @@ class HfConfig(TypedDict):
     download_mode: NotRequired[str]
     """Download mode. Either `xet` (default) or `http`.  When unset, the mode is resolved from the `HF_HUB_DISABLE_XET` environment variable: a non-empty value forces `http`, otherwise it defaults to `xet`. An explicit value here takes precedence.  See <https://huggingface.co/docs/huggingface_hub/package_reference/environment_variables#hfhubdisablexet>."""
     enable_resolve_cache: NotRequired[bool]
-    """Enable caching of resolved HTTP download addresses and XET file metadata.  Defaults to `false`. Set to `true` to share resolve results across readers on the same backend. Changed files may remain invisible while cached results are reused. A reader retains XET metadata from its first read for its lifetime. Create a new reader to resolve the path again when this option is disabled. See [`HfBuilder::enable_resolve_cache`] for freshness semantics."""
+    """Enable caching of resolved HTTP download addresses and XET file metadata.  Defaults to `false`. Set to `true` to share resolve results across readers on the same backend. Changed files may remain invisible while cached results are reused. A reader retains XET metadata from its first read for its lifetime. Create a new reader to resolve the path again when this option is disabled."""
     endpoint: NotRequired[str]
     """Endpoint of the Hugging Face Hub.  The default is `https://huggingface.co`."""
     repo_id: NotRequired[str]
@@ -1374,7 +1374,7 @@ class RedisConfig(TypedDict):
     password: NotRequired[str]
     """the password for authentication  default is None"""
     read_from_replicas: NotRequired[bool]
-    """Route read-only commands for `read` and `stat` to Redis Cluster replicas when available.  Defaults to `false`. Enabling this option requires `cluster_endpoints`. Replication lag can cause stale results. For example, `read` or `stat` can briefly return `ErrorKind::NotFound` for a just-written key. OpenDAL returns a replica miss without retrying on the primary."""
+    """Route read-only commands for `read` and `stat` to Redis Cluster replicas when available.  Defaults to `false`. Enabling this option requires `cluster_endpoints`. Replication lag can cause stale results. For example, `read` or `stat` can briefly raise `opendal.exceptions.NotFound` for a just-written key. OpenDAL returns a replica miss without retrying on the primary."""
     root: NotRequired[str | os.PathLike[str]]
     """the working directory of the Redis service. Can be "/path/to/dir"  default is "/\""""
     username: NotRequired[str]

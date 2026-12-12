@@ -244,7 +244,7 @@ public interface ServiceConfig {
         /**
          * <p>The Base64-encoded AES-256 customer-provided encryption key.</p>
          * <p>The key must decode to exactly 32 bytes. Building an operator returns
-         * <code>ConfigInvalid</code> for invalid Base64 or a different decoded length.</p>
+         * {@link OpenDALException.Code#ConfigInvalid} for invalid Base64 or a different decoded length.</p>
          */
         public final String encryptionKey;
         /**
@@ -1703,7 +1703,7 @@ public interface ServiceConfig {
          * <p>Project ID or number billed for requests, including Requester Pays access.</p>
          * <p>Defaults to unset. This project is independent of the credentials and
          * bucket projects. Supplying it can also bill requests to ordinary buckets.
-         * Empty or whitespace-only values return <code>ConfigInvalid</code> when building.</p>
+         * Empty or whitespace-only values return {@link OpenDALException.Code#ConfigInvalid} when building.</p>
          */
         public final String userProject;
 
@@ -2171,7 +2171,7 @@ public interface ServiceConfig {
          * file carries the deployment's whole HA master list, which a single URI
          * authority cannot express. Set <code>GOOSEFS_MASTER_ADDR</code> to override a
          * deployed site file for one process.</p>
-         * <p><code>build()</code> fails with <code>ConfigInvalid</code> when <strong>none</strong> of the above
+         * <p><code>build()</code> fails with {@link OpenDALException.Code#ConfigInvalid} when <strong>none</strong> of the above
          * supplies a master address.</p>
          */
         public final String masterAddr;
@@ -2185,7 +2185,7 @@ public interface ServiceConfig {
          * <p>Default write type for new files.</p>
          * <p>Supported values: <code>&quot;must_cache&quot;</code>, <code>&quot;try_cache&quot;</code>, <code>&quot;cache_through&quot;</code>,
          * <code>&quot;through&quot;</code>, <code>&quot;async_through&quot;</code>. Matching is case-insensitive.
-         * <code>build()</code> fails with <code>ConfigInvalid</code> when the value is not one of
+         * <code>build()</code> fails with {@link OpenDALException.Code#ConfigInvalid} when the value is not one of
          * these.
          * Default: <code>&quot;must_cache&quot;</code>.</p>
          */
@@ -2294,7 +2294,7 @@ public interface ServiceConfig {
          * <code>config_dir</code> stops the client from reading the files in
          * <code>HADOOP_CONF_DIR</code> and <code>HADOOP_HOME</code>. Properties in <code>options</code> override
          * the values from these files.</p>
-         * <p>Building the service fails with <code>ConfigInvalid</code> when <code>config_dir</code> is
+         * <p>Building the service fails with {@link OpenDALException.Code#ConfigInvalid} when <code>config_dir</code> is
          * not a directory.</p>
          */
         public final String configDir;
@@ -2321,8 +2321,8 @@ public interface ServiceConfig {
          * <p>Kerberos principal that the client authenticates as.</p>
          * <p>Set <code>hadoop.security.authentication</code> to <code>kerberos</code> in <code>options</code> or in
          * the Hadoop configuration files. With any <code>kerberos_*</code> option, building
-         * the service, for example through <code>Operator::new</code>, fails with
-         * <code>ConfigInvalid</code> when the effective value is unset or exactly <code>simple</code>,
+         * the service, for example through {@link Operator}, fails with
+         * {@link OpenDALException.Code#ConfigInvalid} when the effective value is unset or exactly <code>simple</code>,
          * because the client would ignore the Kerberos settings and connect with
          * simple authentication. Other values pass this check, and building does
          * not connect to the cluster, so other authentication problems surface on
@@ -2516,8 +2516,7 @@ public interface ServiceConfig {
          * on the same backend. Changed files may remain invisible while cached
          * results are reused. A reader retains XET metadata from its first read for
          * its lifetime. Create a new reader to resolve the path again when this
-         * option is disabled.
-         * See [<code>HfBuilder::enable_resolve_cache</code>] for freshness semantics.</p>
+         * option is disabled.</p>
          */
         public final Boolean enableResolveCache;
         /**
@@ -3487,7 +3486,7 @@ public interface ServiceConfig {
         /**
          * <p>The Root of this backend.</p>
          * <p>All operations will happen under this root.</p>
-         * <p>Builder::build will return error if not set.</p>
+         * <p>Building the operator will return error if not set.</p>
          */
         public final String root;
 
@@ -4756,7 +4755,7 @@ public interface ServiceConfig {
          * <p>Route read-only commands for <code>read</code> and <code>stat</code> to Redis Cluster replicas when available.</p>
          * <p>Defaults to <code>false</code>. Enabling this option requires <code>cluster_endpoints</code>.
          * Replication lag can cause stale results. For example, <code>read</code> or <code>stat</code> can
-         * briefly return <code>ErrorKind::NotFound</code> for a just-written key. OpenDAL returns
+         * briefly return {@link OpenDALException.Code#NotFound} for a just-written key. OpenDAL returns
          * a replica miss without retrying on the primary.</p>
          */
         public final Boolean readFromReplicas;

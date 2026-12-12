@@ -634,8 +634,12 @@ impl Probe {
 enum Race {
     Page(VecDeque<oio::Entry>),
     Walk(Result<Option<oio::Entry>>),
-    /// A temporary probe error. A retry sends the probe again.
-    Retry(Error),
+    /// A temporary probe error. A retry sends the probe again, and the walk
+    /// returns its own error again.
+    Retry {
+        probe: Error,
+        walk: Option<Error>,
+    },
 }
 
 #[derive(Default)]
@@ -645,6 +649,8 @@ struct WalkState {
     next_directory: Option<Directory>,
     /// The walk skipped a directory that it cannot read.
     skipped: bool,
+    /// A walk error that the glob did not return. The next step returns it.
+    error: Option<Error>,
 }
 
 impl WalkState {
@@ -654,6 +660,9 @@ impl WalkState {
         prefix: &str,
         #[cfg(not(target_arch = "wasm32"))] prefetch_slots: &mut Option<Arc<Semaphore>>,
     ) -> Result<Option<oio::Entry>> {
+        if let Some(err) = self.error.take() {
+            return Err(err);
+        }
         loop {
             let Some(directory) = self.directories.last_mut() else {
                 return Ok(None);
@@ -728,7 +737,10 @@ impl GuidedLister {
                     let page = &mut page.0;
                     match select(page.as_mut(), step.as_mut()).await {
                         Either::Left((Ok(Some(entries)), _)) => Race::Page(entries),
-                        Either::Left((Err(err), _)) if err.is_temporary() => Race::Retry(err),
+                        Either::Left((Err(err), _)) if err.is_temporary() => Race::Retry {
+                            probe: err,
+                            walk: None,
+                        },
                         // The walk sends other requests, such as delimiter listings that
                         // an access policy allows, and reports their errors.
                         Either::Left((page, _)) => {
@@ -750,7 +762,10 @@ impl GuidedLister {
                             match within_io_timeout(executor, root, page.as_mut()).await {
                                 Ok(Some(entries)) => Race::Page(entries),
                                 Ok(None) => Race::Walk(last),
-                                Err(err) if err.is_temporary() => Race::Retry(err),
+                                Err(err) if err.is_temporary() => Race::Retry {
+                                    probe: err,
+                                    walk: last.err(),
+                                },
                                 Err(err) => {
                                     log::debug!("glob listing probe failed: {err}");
                                     Race::Walk(last)
@@ -763,7 +778,11 @@ impl GuidedLister {
             }
         };
         match race {
-            Race::Retry(err) => {
+            Race::Retry {
+                probe: err,
+                walk: walk_error,
+            } => {
+                walk.error = walk_error;
                 *probe = None;
                 *probe = Probe::start(
                     &self.walk,

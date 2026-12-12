@@ -43,7 +43,7 @@ public sealed class Metadata
     /// {{ f.doc_xml }}
     /// </summary>
     public {{ f.cs_type }} {{ f.pascal }} { get; }
-{%- if f.kind == "mode" %}
+{%- if f.is_mode %}
 
     /// <summary>
     /// Gets whether this metadata represents a file.

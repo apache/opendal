@@ -159,6 +159,14 @@ pub(super) fn simulate_list(
         directories,
         ..WalkState::default()
     };
+    // If `root` is the start directory, the probe lists the key prefix of the
+    // names that can match there. A list path that ends inside a name has no
+    // key prefix to add.
+    let probe_positions = if root == directory {
+        vec![position]
+    } else {
+        vec![]
+    };
     let probe = if can_match
         && cap.list_with_recursive()
         && cap.list_with_start_after()
@@ -167,10 +175,9 @@ pub(super) fn simulate_list(
         Probe::start(
             &walk,
             &root,
-            &directory,
-            position,
+            &probe_positions,
             #[cfg(not(target_arch = "wasm32"))]
-            &prefetch_slots,
+            Some(&prefetch_slots),
         )
     } else {
         None
@@ -179,6 +186,7 @@ pub(super) fn simulate_list(
         Some(probe) => Phase::Probe {
             probe: Some(probe),
             root,
+            positions: probe_positions,
             walk: walk_state,
             returned: HashSet::new(),
         },
@@ -570,6 +578,7 @@ enum Phase {
         /// `None` once the page is read and does not replace the walk.
         probe: Option<Probe>,
         root: String,
+        positions: Vec<usize>,
         walk: WalkState,
         /// The paths that the walk returned while the page was pending.
         returned: HashSet<String>,
@@ -605,22 +614,18 @@ struct Probe {
 }
 
 impl Probe {
-    /// Start one recursive listing of `root`. If `root` is the start directory,
-    /// list the key prefix of the names that can match there. A list path that
-    /// ends inside a name has no key prefix to add.
+    /// Start one recursive listing of `root`.
     fn start(
         walk: &Arc<Walk>,
         root: &str,
-        start: &str,
-        position: usize,
-        #[cfg(not(target_arch = "wasm32"))] slots: &Arc<Semaphore>,
+        positions: &[usize],
+        #[cfg(not(target_arch = "wasm32"))] slots: Option<&Arc<Semaphore>>,
     ) -> Option<Self> {
-        let positions: &[usize] = if root == start { &[position] } else { &[] };
         let mut lister = walk.open(root, positions, true).ok()?;
         Some(Self {
             page: ProbePage(Box::pin(async move { whole_page(&mut lister).await })),
             #[cfg(not(target_arch = "wasm32"))]
-            _slot: slots.clone().try_acquire_owned(1),
+            _slot: slots.and_then(|slots| slots.clone().try_acquire_owned(1)),
         })
     }
 }
@@ -629,6 +634,8 @@ impl Probe {
 enum Race {
     Page(VecDeque<oio::Entry>),
     Walk(Result<Option<oio::Entry>>),
+    /// A temporary probe error. A retry sends the probe again.
+    Retry(Error),
 }
 
 #[derive(Default)]
@@ -696,6 +703,7 @@ impl GuidedLister {
         let Phase::Probe {
             probe,
             root,
+            positions,
             walk,
             returned,
         } = &mut self.phase
@@ -720,6 +728,7 @@ impl GuidedLister {
                     let page = &mut page.0;
                     match select(page.as_mut(), step.as_mut()).await {
                         Either::Left((Ok(Some(entries)), _)) => Race::Page(entries),
+                        Either::Left((Err(err), _)) if err.is_temporary() => Race::Retry(err),
                         // The walk sends other requests, such as delimiter listings that
                         // an access policy allows, and reports their errors.
                         Either::Left((page, _)) => {
@@ -753,17 +762,24 @@ impl GuidedLister {
                 }
             }
         };
-        let (root, walk, returned) = (
-            std::mem::take(root),
-            std::mem::take(walk),
-            std::mem::take(returned),
-        );
         match race {
+            Race::Retry(err) => {
+                *probe = None;
+                *probe = Probe::start(
+                    &self.walk,
+                    root,
+                    positions,
+                    #[cfg(not(target_arch = "wasm32"))]
+                    self.prefetch_slots.as_ref(),
+                );
+                Err(err)
+            }
             Race::Walk(next) => {
-                self.phase = Phase::Walk(walk);
+                self.phase = Phase::Walk(std::mem::take(walk));
                 next
             }
             Race::Page(entries) => {
+                let (root, returned) = (std::mem::take(root), std::mem::take(returned));
                 self.phase = Phase::Page {
                     page: Box::new(FilteredLister {
                         inner: BufferedPage(entries),

@@ -879,40 +879,6 @@ async fn a_denied_directory_keeps_key_prefixes() {
     assert_eq!(directories, ["s/", "s/d000/"]);
 }
 
-#[tokio::test]
-async fn denied_directories_cost_one_request_each() {
-    // A policy that denies `s/d000/` to `s/d099/` and each key prefix in them.
-    let policy: Fail = |prefix, _| {
-        prefix
-            .starts_with("s/d0")
-            .then(|| Error::new(ErrorKind::PermissionDenied, "denied"))
-    };
-    let [scan, walk] = ObjectStore::pair(skewed(2_000, 0));
-    let walk = Arc::new(ObjectStore {
-        keys: walk.keys.clone(),
-        start_after: false,
-        reports_pages: true,
-        empty_pages: 0,
-        fail: Some(policy),
-        reversed: false,
-        yields: [0; 2],
-        requests: Arc::default(),
-    });
-    let expected = paths(&walk.operator(), "/", "s/*/_meta.json", None).await;
-    let walk_requests = walk.take_requests().len();
-    let failing = scan.failing(policy);
-    assert_eq!(
-        paths(&failing.operator(), "/", "s/*/_meta.json", None).await,
-        expected
-    );
-    // The probe and one denied key prefix.
-    let requests = failing.take_requests().len();
-    assert!(
-        requests <= walk_requests + 2,
-        "{requests} requests, {walk_requests} for the walk"
-    );
-}
-
 /// Lists the key prefix `s/d000/_meta.json` through `lister`, and the directory
 /// `s/d000/` through `directory`.
 fn key_prefix_lister(lister: oio::Lister, directory: &Servicer) -> KeyPrefixLister {

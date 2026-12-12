@@ -813,6 +813,38 @@ async fn a_caller_pause_does_not_end_the_probe_page() {
     );
 }
 
+/// Returns the first error of a glob. Panics if the glob ends without one.
+async fn glob_error(op: &Operator, pattern: &str) -> Error {
+    let mut lister = op.lister_with("/").glob(pattern).await.unwrap();
+    let mut entries = 0;
+    loop {
+        match lister.try_next().await {
+            Ok(Some(_)) => entries += 1,
+            Ok(None) => panic!("the glob ended without an error after {entries} entries"),
+            Err(err) => return err,
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_temporary_probe_error_after_a_walk_skip_reaches_the_caller() {
+    let [scan, _] = ObjectStore::pair(skewed(0, 0));
+    // The walk skips `s/d000/` and ends before the probe fails.
+    let failing = scan
+        .failing(|prefix, recursive| {
+            if recursive {
+                Some(Error::new(ErrorKind::Unexpected, "slow down").set_temporary())
+            } else {
+                prefix
+                    .starts_with("s/d000/")
+                    .then(|| Error::new(ErrorKind::PermissionDenied, "denied"))
+            }
+        })
+        .slowed(0, 1000);
+    let err = glob_error(&failing.operator(), "s/*/_meta.json").await;
+    assert!(err.is_temporary(), "{err}");
+}
+
 #[tokio::test]
 async fn a_stalled_probe_page_ends_at_the_executor_timeout() {
     let [scan, _] = ObjectStore::pair(skewed(0, 0));
@@ -825,17 +857,10 @@ async fn a_stalled_probe_page_ends_at_the_executor_timeout() {
         .slowed(0, usize::MAX);
     let op = stalled
         .operator_with(OperationContext::default().with_executor(Executor::with(SpawnWithTimeout)));
-    let mut got = tokio::time::timeout(
-        Duration::from_secs(10),
-        paths(&op, "/", "s/*/_meta.json", None),
-    )
-    .await
-    .expect("the probe ends at the executor timeout");
-    got.sort_unstable();
-    let expected: Vec<_> = (1..200)
-        .map(|directory| format!("s/d{directory:03}/_meta.json"))
-        .collect();
-    assert_eq!(got, expected);
+    let err = tokio::time::timeout(Duration::from_secs(10), glob_error(&op, "s/*/_meta.json"))
+        .await
+        .expect("the probe ends at the executor timeout");
+    assert!(err.is_temporary(), "{err}");
 }
 
 #[tokio::test]

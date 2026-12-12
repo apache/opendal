@@ -509,7 +509,7 @@ impl SwiftCore {
     pub fn slo_segment_path(&self, path: &str, upload_id: &str, part_number: usize) -> String {
         let abs = build_absolute_path(&self.root, path);
         format!(
-            ".segments/{}{}/{:08}",
+            ".segments/{}/{}/{:08}",
             abs.trim_end_matches('/'),
             upload_id,
             part_number
@@ -625,7 +625,7 @@ impl SwiftCore {
         // We can't use multipart-manifest=delete because we haven't created
         // the manifest yet (abort happens before complete).
         let abs = build_absolute_path(&self.root, path);
-        let prefix = format!(".segments/{}{}/", abs.trim_end_matches('/'), upload_id);
+        let prefix = format!(".segments/{}/{}/", abs.trim_end_matches('/'), upload_id);
 
         // List all segments with this prefix.
         let target = self.swift_request(ctx).await?;
@@ -1018,6 +1018,26 @@ mod tests {
             TempUrlHashAlgorithm::Sha512
         );
         assert!(TempUrlHashAlgorithm::from_str_opt("md5").is_err());
+    }
+
+    #[test]
+    fn slo_segment_path_keeps_object_path_and_upload_id_separate() {
+        let core = SwiftCore {
+            info: ServiceInfo::new(crate::SWIFT_SCHEME, "/", "container"),
+            capability: Capability::default(),
+            root: "/".to_string(),
+            endpoint: Some("https://swift.example.com/v1/AUTH_test".to_string()),
+            container: "container".to_string(),
+            credential_provider: None,
+            signers: HttpTransportCache::new(),
+            temp_url_key: "secret-key".to_string(),
+            temp_url_hash_algorithm: TempUrlHashAlgorithm::Sha256,
+        };
+
+        assert_eq!(
+            core.slo_segment_path("reports/a.txt", "550e8400-e29b-41d4-a716-446655440000", 1),
+            ".segments/reports/a.txt/550e8400-e29b-41d4-a716-446655440000/00000001"
+        );
     }
 
     #[test]

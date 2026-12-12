@@ -29,7 +29,7 @@ namespace OpenDAL.ServiceConfig
     public sealed class MonoiofsServiceConfig : IServiceConfig
     {
         /// <summary>
-        /// The Root of this backend. All operations will happen under this root. Builder::build will return error if not set.
+        /// The Root of this backend. All operations will happen under this root. Building the operator will return error if not set.
         /// </summary>
         public string? Root { get; init; }
 

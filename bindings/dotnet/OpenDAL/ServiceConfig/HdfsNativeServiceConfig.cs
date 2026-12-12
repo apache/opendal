@@ -29,7 +29,7 @@ namespace OpenDAL.ServiceConfig
     public sealed class HdfsNativeServiceConfig : IServiceConfig
     {
         /// <summary>
-        /// Directory that contains the Hadoop configuration files. The client reads `core-site.xml`, `hdfs-site.xml`, `yarn-site.xml`, and `mapred-site.xml` from one directory: `config_dir` when it is set, otherwise `HADOOP_CONF_DIR`, otherwise `$HADOOP_HOME/etc/hadoop`. Setting `config_dir` stops the client from reading the files in `HADOOP_CONF_DIR` and `HADOOP_HOME`. Properties in `options` override the values from these files. Building the service fails with `ConfigInvalid` when `config_dir` is not a directory.
+        /// Directory that contains the Hadoop configuration files. The client reads `core-site.xml`, `hdfs-site.xml`, `yarn-site.xml`, and `mapred-site.xml` from one directory: `config_dir` when it is set, otherwise `HADOOP_CONF_DIR`, otherwise `$HADOOP_HOME/etc/hadoop`. Setting `config_dir` stops the client from reading the files in `HADOOP_CONF_DIR` and `HADOOP_HOME`. Properties in `options` override the values from these files. Building the service fails with <see cref="ErrorCode.ConfigInvalid"/> when `config_dir` is not a directory.
         /// </summary>
         public string? ConfigDir { get; init; }
         /// <summary>
@@ -46,7 +46,7 @@ namespace OpenDAL.ServiceConfig
         /// </summary>
         public string? KerberosKeytab { get; init; }
         /// <summary>
-        /// Kerberos principal that the client authenticates as. Set `hadoop.security.authentication` to `kerberos` in `options` or in the Hadoop configuration files. With any `kerberos_*` option, building the service, for example through `Operator::new`, fails with `ConfigInvalid` when the effective value is unset or exactly `simple`, because the client would ignore the Kerberos settings and connect with simple authentication. Other values pass this check, and building does not connect to the cluster, so other authentication problems surface on the first operation. Without `kerberos_keytab` or `kerberos_cache`, the client looks up this principal's tickets in the default credential cache. When no `kerberos_*` option is set, a client with Kerberos authentication uses the default principal of the default credential cache.
+        /// Kerberos principal that the client authenticates as. Set `hadoop.security.authentication` to `kerberos` in `options` or in the Hadoop configuration files. With any `kerberos_*` option, building the service, for example through <see cref="Operator"/>, fails with <see cref="ErrorCode.ConfigInvalid"/> when the effective value is unset or exactly `simple`, because the client would ignore the Kerberos settings and connect with simple authentication. Other values pass this check, and building does not connect to the cluster, so other authentication problems surface on the first operation. Without `kerberos_keytab` or `kerberos_cache`, the client looks up this principal's tickets in the default credential cache. When no `kerberos_*` option is set, a client with Kerberos authentication uses the default principal of the default credential cache.
         /// </summary>
         public string? KerberosPrincipal { get; init; }
         /// <summary>

@@ -29,6 +29,9 @@ use std::sync::LazyLock;
 use super::capability;
 use super::core_options::{self, OptionField, OptionKind, OptionsStruct};
 use super::metadata::{self, MetadataKind};
+use super::rustdoc::{
+    ServiceDocTarget, error_kind_variants, resolve_service_code_span, rewrite_service_doc,
+};
 
 /// Fields present in the legacy 46-parameter public `Capability` constructor.
 const LEGACY_46_CAPABILITY_FIELDS: &[&str] = &[
@@ -277,10 +280,13 @@ pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
 }
 
 fn generate_service_config(workspace_dir: &Path, services: Services) -> Result<()> {
+    let error_kinds = error_kind_variants(&workspace_dir.join("core/core/src/types/error.rs"))?;
     let srvs = sorted_services(services, enabled_service);
     let mut env = Environment::new();
     env.add_template("java", include_str!("java.j2"))?;
-    env.add_function("make_field", make_field);
+    env.add_function("make_field", move |field: Serde<Config>| {
+        make_field(field, &error_kinds)
+    });
     env.add_function("make_populate_map", make_populate_map);
     env.add_filter("case_java_class_name", case_java_class_name);
     let tmpl = env.get_template("java")?;
@@ -1079,14 +1085,28 @@ fn case_java_field_name(s: &str) -> String {
     heck::AsLowerCamelCase(s).to_string()
 }
 
-fn make_field(field: Serde<Config>) -> Result<String, minijinja::Error> {
+fn make_field(field: Serde<Config>, error_kinds: &[String]) -> Result<String, minijinja::Error> {
     use std::fmt::Write;
 
     let mut result = String::new();
     let w = &mut result;
 
     // write comment
-    let html = markdown::to_html(&field.comments);
+    let text = field
+        .comments
+        .replace("Builder::build", "Building the operator");
+    let translated =
+        rewrite_service_doc(
+            &text,
+            str::to_string,
+            |code| match resolve_service_code_span(code, error_kinds)? {
+                ServiceDocTarget::Operator => Some("{@link Operator}".to_string()),
+                ServiceDocTarget::ErrorKind(kind) => {
+                    Some(format!("{{@link OpenDALException.Code#{kind}}}"))
+                }
+            },
+        );
+    let html = markdown::to_html(&translated);
     writeln!(w, "/**")?;
     for line in html.lines() {
         writeln!(w, " * {line}")?;
@@ -1922,5 +1942,35 @@ mod tests {
         assert!(rendered.contains(
             "\"(ILjava/lang/Boolean;ZLjava/lang/String;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/time/Instant;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;)V\""
         ));
+    }
+
+    #[test]
+    fn test_service_config_docs_translate_core_references() {
+        let service_config = fs::read_to_string(
+            crate::workspace_dir()
+                .join("bindings/java/src/main/java/org/apache/opendal/ServiceConfig.java"),
+        )
+        .unwrap();
+        for forbidden in [
+            "ErrorKind::",
+            "Operator::new",
+            "HfBuilder::",
+            "Builder::build",
+            "<code>ConfigInvalid</code>",
+        ] {
+            assert!(
+                !service_config.contains(forbidden),
+                "ServiceConfig.java still contains `{forbidden}`"
+            );
+        }
+        assert!(service_config.contains("briefly return {@link OpenDALException.Code#NotFound}"));
+        assert!(service_config.contains("through {@link Operator}, fails with"));
+        assert!(service_config.contains("{@link OpenDALException.Code#ConfigInvalid}"));
+        assert!(service_config.contains("Building the operator will return error if not set."));
+        assert!(
+            service_config.contains(
+                "<a href=\"https://docs.rs/moka/latest/moka/future/struct.CacheBuilder.html#method.max_capacity\"><code>moka::future::CacheBuilder::max_capacity</code></a>"
+            )
+        );
     }
 }

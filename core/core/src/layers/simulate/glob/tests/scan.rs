@@ -149,6 +149,8 @@ impl oio::PageList for Pages {
             .fail
             .and_then(|fail| fail(&self.prefix, self.recursive))
         {
+            // A service can mark the last page before it fails.
+            ctx.done = !self.recursive && !error.is_temporary();
             return Err(error);
         }
         let prefix = if self.prefix == "/" { "" } else { &self.prefix };
@@ -843,6 +845,36 @@ async fn a_temporary_probe_error_after_a_walk_skip_reaches_the_caller() {
         .slowed(0, 1000);
     let err = glob_error(&failing.operator(), "s/*/_meta.json").await;
     assert!(err.is_temporary(), "{err}");
+}
+
+#[tokio::test]
+async fn a_retry_after_a_failed_walk_keeps_every_match() {
+    static PROBES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let [scan, walk] = ObjectStore::pair(skewed(0, 0));
+    let mut expected = paths(&walk.operator(), "/", "s/*/_meta.json", None).await;
+    expected.sort_unstable();
+    // The walk fails before the probe, and the probe then fails once.
+    let store = scan
+        .failing(|prefix, recursive| {
+            if recursive {
+                (PROBES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0)
+                    .then(|| Error::new(ErrorKind::RateLimited, "slow down").set_temporary())
+            } else {
+                (prefix == "s/").then(|| Error::new(ErrorKind::Unexpected, "server error"))
+            }
+        })
+        .slowed(0, 1);
+    let failing: Servicer = store.clone();
+    let ctx = OperationContext::default();
+    let args = OpList::new().with_glob("s/*/_meta.json");
+    let mut lister = simulate_list(&failing, &SimulateLayer::default(), &ctx, "/", args).unwrap();
+    assert!(lister.next().await.unwrap_err().is_temporary());
+    let mut got = Vec::new();
+    while let Some(entry) = lister.next().await.unwrap() {
+        got.push(entry.path().to_owned());
+    }
+    got.sort_unstable();
+    assert_eq!(got, expected);
 }
 
 #[tokio::test]

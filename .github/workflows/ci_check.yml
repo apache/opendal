@@ -66,8 +66,8 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "24"
-      - name: Test temporary HF repository cleanup
-        run: node --test .github/actions/hf-temp-repo/cleanup.test.js
+      - name: Test temporary HF repository requests and cleanup
+        run: node --test .github/actions/hf-temp-repo/*.test.js
 
   labels:
     runs-on: ubuntu-slim

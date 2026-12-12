@@ -749,10 +749,10 @@ impl GuidedLister {
                             let executor = self.walk.ctx.executor();
                             match within_io_timeout(executor, root, page.as_mut()).await {
                                 Ok(Some(entries)) => Race::Page(entries),
-                                page => {
-                                    if let Err(err) = page {
-                                        log::debug!("glob listing probe failed: {err}");
-                                    }
+                                Ok(None) => Race::Walk(last),
+                                Err(err) if err.is_temporary() => Race::Retry(err),
+                                Err(err) => {
+                                    log::debug!("glob listing probe failed: {err}");
                                     Race::Walk(last)
                                 }
                             }

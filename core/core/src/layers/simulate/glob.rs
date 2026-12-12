@@ -617,11 +617,8 @@ impl Probe {
     ) -> Option<Self> {
         let positions: &[usize] = if root == start { &[position] } else { &[] };
         let mut lister = walk.open(root, positions, true).ok()?;
-        let (executor, root) = (walk.ctx.executor().clone(), root.to_owned());
         Some(Self {
-            page: ProbePage(Box::pin(async move {
-                within_io_timeout(&executor, &root, whole_page(&mut lister)).await
-            })),
+            page: ProbePage(Box::pin(async move { whole_page(&mut lister).await })),
             #[cfg(not(target_arch = "wasm32"))]
             _slot: slots.clone().try_acquire_owned(1),
         })
@@ -740,7 +737,8 @@ impl GuidedLister {
                         // A whole page holds every match, also when the walk fails or
                         // skips a directory that it cannot read.
                         Either::Right(((last, skipped), _)) if skipped || last.is_err() => {
-                            match page.await {
+                            let executor = self.walk.ctx.executor();
+                            match within_io_timeout(executor, root, page.as_mut()).await {
                                 Ok(Some(entries)) => Race::Page(entries),
                                 page => {
                                     if let Err(err) = page {

@@ -19,6 +19,8 @@ use std::collections::BTreeSet;
 use std::ops::Bound;
 use std::time::Duration;
 
+use futures::TryStreamExt;
+
 use super::*;
 
 /// One page request: the listed path, whether it is recursive, the start key,
@@ -733,21 +735,44 @@ async fn a_walk_that_skips_a_directory_waits_for_the_probe_page() {
     assert_eq!(got, expected);
 }
 
-#[tokio::test]
-async fn a_stalled_probe_page_ends_at_the_executor_timeout() {
-    /// Spawns each task and limits background I/O to 200 ms.
-    struct SpawnWithTimeout;
+/// Spawns each task and limits background I/O to 200 ms.
+struct SpawnWithTimeout;
 
-    impl Execute for SpawnWithTimeout {
-        fn execute(&self, task: BoxedStaticFuture<()>) {
-            tokio::spawn(task);
-        }
-
-        fn timeout(&self) -> Option<BoxedStaticFuture<()>> {
-            Some(Box::pin(tokio::time::sleep(Duration::from_millis(200))))
-        }
+impl Execute for SpawnWithTimeout {
+    fn execute(&self, task: BoxedStaticFuture<()>) {
+        tokio::spawn(task);
     }
 
+    fn timeout(&self) -> Option<BoxedStaticFuture<()>> {
+        Some(Box::pin(tokio::time::sleep(Duration::from_millis(200))))
+    }
+}
+
+#[tokio::test]
+async fn a_caller_pause_does_not_end_the_probe_page() {
+    let [scan, walk] = ObjectStore::pair(skewed(0, 0));
+    let expected = paths(&walk.operator(), "/", "s/*/_meta.json", None).await;
+    let walk_requests = walk.take_requests().len();
+    let slow = scan.slowed(0, 3);
+    let op = slow
+        .operator_with(OperationContext::default().with_executor(Executor::with(SpawnWithTimeout)));
+    let mut lister = op.lister_with("/").glob("s/*/_meta.json").await.unwrap();
+    let mut got = vec![lister.try_next().await.unwrap().unwrap().path().to_owned()];
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    while let Some(entry) = lister.try_next().await.unwrap() {
+        got.push(entry.path().to_owned());
+    }
+    got.sort_unstable();
+    assert_eq!(got, expected);
+    let requests = slow.take_requests().len();
+    assert!(
+        requests < walk_requests,
+        "{requests} requests, {walk_requests} for the walk"
+    );
+}
+
+#[tokio::test]
+async fn a_stalled_probe_page_ends_at_the_executor_timeout() {
     let [scan, _] = ObjectStore::pair(skewed(0, 0));
     // The walk skips `s/d000/` and then waits for a probe page that never arrives.
     let stalled = scan

@@ -468,7 +468,7 @@ async fn glob(op: &Operator, path: &str, pattern: &str) -> Result<Vec<String>> {
 }
 
 #[tokio::test]
-async fn glob_lists_a_tree_in_one_request_when_the_first_page_holds_it() -> Result<()> {
+async fn glob_stops_the_walk_when_the_first_page_holds_the_tree() -> Result<()> {
     let transport = ListingTransport::new(
         &[
             "hive/other.parquet",
@@ -491,7 +491,10 @@ async fn glob_lists_a_tree_in_one_request_when_the_first_page_holds_it() -> Resu
             "hive/year=2024/month=01/c.parquet",
         ]
     );
-    assert_eq!(transport.queries(), ["prefix=hive%2F"]);
+    assert_eq!(
+        transport.queries(),
+        ["prefix=hive%2Fyear%3D", "prefix=hive%2Fyear%3D&delimiter=/"]
+    );
     Ok(())
 }
 

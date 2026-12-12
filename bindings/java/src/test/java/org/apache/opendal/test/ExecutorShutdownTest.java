@@ -23,34 +23,34 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.io.Reader;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Collections;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.apache.opendal.AsyncOperator;
 import org.apache.opendal.OpenDALException;
 import org.apache.opendal.Operator;
 import org.apache.opendal.layer.RetryLayer;
-import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 public class ExecutorShutdownTest {
     private static final String OPERATORS_CLOSED = "OPERATORS_CLOSED";
-
-    @TempDir
-    Path tempDir;
+    private static final int MAX_OUTPUT_CHARS = 64 * 1024;
 
     @ParameterizedTest
     @ValueSource(strings = {"blocking", "async", "derived", "streams", "output_stream_oom", "callback", "recreate"})
     void testJvmExitsAfterClosingOperator(String mode) throws Exception {
         final String executable = System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java";
         final Path java = Paths.get(System.getProperty("java.home"), "bin", executable);
-        final Path log = tempDir.resolve(mode + ".log");
         final Process process = new ProcessBuilder(
                         java.toString(),
                         "-Xcheck:jni",
@@ -60,38 +60,85 @@ public class ExecutorShutdownTest {
                         Application.class.getName(),
                         mode)
                 .redirectErrorStream(true)
-                .redirectOutput(log.toFile())
                 .start();
+        final long probeDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+        final CompletableFuture<Long> markerObserved = new CompletableFuture<>();
+        final StringBuffer output = new StringBuffer();
+        final FutureTask<Void> readOutput = new FutureTask<>(() -> {
+            captureOutput(process.getInputStream(), output, markerObserved);
+            return null;
+        });
+        final Thread reader = new Thread(readOutput, "executor-shutdown-output");
+        reader.setDaemon(true);
+
         final boolean operatorsClosed;
         final boolean exited;
         try {
-            // Allow time for JVM startup and JNI library loading before timing JVM exit.
-            final long probeDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
-            while (process.isAlive()
-                    && probeDeadline - System.nanoTime() > 0
-                    && !readOutput(log).contains(OPERATORS_CLOSED)) {
-                process.waitFor(100, TimeUnit.MILLISECONDS);
+            process.getOutputStream().close();
+            // Drain the pipe while the child runs so its diagnostics cannot block it.
+            reader.start();
+            final Long markerTime = waitForMarker(markerObserved, probeDeadline);
+            operatorsClosed = markerTime != null && probeDeadline - markerTime >= 0;
+            if (operatorsClosed) {
+                // Start the exit budget when the reader observes the marker.
+                final long exitWait = markerTime + TimeUnit.SECONDS.toNanos(15) - System.nanoTime();
+                exited = exitWait > 0 && process.waitFor(exitWait, TimeUnit.NANOSECONDS);
+            } else {
+                exited = false;
             }
-            operatorsClosed = readOutput(log).contains(OPERATORS_CLOSED);
-            exited = operatorsClosed && process.waitFor(15, TimeUnit.SECONDS);
         } finally {
             if (process.isAlive()) {
                 process.destroyForcibly();
-                process.waitFor(5, TimeUnit.SECONDS);
+                assertThat(process.waitFor(5, TimeUnit.SECONDS))
+                        .as("Could not terminate the child JVM in %s mode%n%s", mode, output)
+                        .isTrue();
             }
         }
-        final String output = readOutput(log);
+        try {
+            readOutput.get(5, TimeUnit.SECONDS);
+        } catch (ExecutionException | TimeoutException e) {
+            throw new AssertionError(
+                    String.format("Could not collect child JVM output in %s mode%n%s", mode, output), e);
+        }
         assertThat(operatorsClosed)
                 .as("Child JVM must print %s after completing the %s probe%n%s", OPERATORS_CLOSED, mode, output)
                 .isTrue();
         assertThat(exited)
                 .as("JVM must exit after closing operators in %s mode%n%s", mode, output)
                 .isTrue();
-        assertThat(process.exitValue()).as(output).isZero();
+        assertThat(process.exitValue())
+                .as("Child JVM output in %s mode%n%s", mode, output)
+                .isZero();
     }
 
-    private static String readOutput(Path log) throws IOException {
-        return new String(Files.readAllBytes(log), StandardCharsets.UTF_8);
+    private static Long waitForMarker(CompletableFuture<Long> markerObserved, long deadline)
+            throws InterruptedException, ExecutionException {
+        try {
+            return markerObserved.get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
+        } catch (TimeoutException e) {
+            return null;
+        }
+    }
+
+    private static void captureOutput(InputStream input, StringBuffer output, CompletableFuture<Long> markerObserved)
+            throws IOException {
+        try (final Reader reader = new InputStreamReader(input, StandardCharsets.UTF_8)) {
+            final char[] chunk = new char[4096];
+            int count;
+            while ((count = reader.read(chunk)) != -1) {
+                // Include enough of the previous output to find a marker split across reads.
+                final int searchStart = Math.max(0, output.length() - OPERATORS_CLOSED.length() + 1);
+                output.append(chunk, 0, count);
+                if (!markerObserved.isDone() && output.indexOf(OPERATORS_CLOSED, searchStart) >= 0) {
+                    markerObserved.complete(System.nanoTime());
+                }
+                if (output.length() > MAX_OUTPUT_CHARS) {
+                    output.delete(0, output.length() - MAX_OUTPUT_CHARS);
+                }
+            }
+        } finally {
+            markerObserved.complete(null);
+        }
     }
 
     public static class Application {

@@ -768,6 +768,15 @@ impl AzblobCore {
         if let Some(ty) = args.content_type() {
             req = req.header(constants::X_MS_BLOB_CONTENT_TYPE, ty);
         }
+        if let Some(disposition) = args.content_disposition() {
+            req = req.header("x-ms-blob-content-disposition", disposition);
+        }
+        if let Some(encoding) = args.content_encoding() {
+            req = req.header("x-ms-blob-content-encoding", encoding);
+        }
+        if let Some(language) = args.content_language() {
+            req = req.header("x-ms-blob-content-language", language);
+        }
         if let Some(user_metadata) = args.user_metadata() {
             for (key, value) in user_metadata {
                 req = req.header(format!("{X_MS_META_PREFIX}{key}"), value);
@@ -1568,6 +1577,44 @@ mod tests {
                 .get("x-ms-meta-k")
                 .map(|v| v.to_str().unwrap()),
             Some("v")
+        );
+    }
+
+    #[test]
+    fn test_put_block_list_carries_content_disposition_encoding_and_language() {
+        let core = test_core();
+        let (args, _) = OpWrite::from_options(
+            &Capability::new(),
+            options::WriteOptions {
+                content_disposition: Some("attachment".to_owned()),
+                content_encoding: Some("gzip".to_owned()),
+                content_language: Some("en-US".to_owned()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let req = core
+            .azblob_complete_put_block_list_request("a.txt", vec![Uuid::nil()], &args)
+            .expect("must build");
+
+        assert_eq!(
+            req.headers()
+                .get("x-ms-blob-content-disposition")
+                .map(|v| v.to_str().unwrap()),
+            Some("attachment")
+        );
+        assert_eq!(
+            req.headers()
+                .get("x-ms-blob-content-encoding")
+                .map(|v| v.to_str().unwrap()),
+            Some("gzip")
+        );
+        assert_eq!(
+            req.headers()
+                .get("x-ms-blob-content-language")
+                .map(|v| v.to_str().unwrap()),
+            Some("en-US")
         );
     }
 

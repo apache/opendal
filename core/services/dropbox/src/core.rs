@@ -16,6 +16,7 @@
 // under the License.
 
 use std::fmt::Debug;
+use std::fmt::Write;
 use std::sync::LazyLock;
 
 use asyncband::mutex::Mutex;
@@ -136,11 +137,8 @@ impl DropboxCore {
         let download_args = DropboxDownloadArgs {
             path: build_rooted_absolute_path(&self.root, path),
         };
-        let request_payload =
-            serde_json::to_string(&download_args).map_err(new_json_serialize_error)?;
-
         let mut req = Request::post(&url)
-            .header("Dropbox-API-Arg", request_payload)
+            .header("Dropbox-API-Arg", serialize_api_arg(&download_args)?)
             .header(CONTENT_LENGTH, 0);
 
         if !range.is_full() {
@@ -183,10 +181,7 @@ impl DropboxCore {
             .extension(ServiceOperation("UploadFile"));
 
         let request = request_builder
-            .header(
-                "Dropbox-API-Arg",
-                serde_json::to_string(&dropbox_update_args).map_err(new_json_serialize_error)?,
-            )
+            .header("Dropbox-API-Arg", serialize_api_arg(&dropbox_update_args)?)
             .body(body)
             .map_err(new_request_build_error)?;
 
@@ -409,6 +404,27 @@ impl Default for DropboxSession {
             expires_at: Timestamp::MIN,
         }
     }
+}
+
+fn serialize_api_arg(args: &impl Serialize) -> Result<String> {
+    let json = serde_json::to_string(args).map_err(new_json_serialize_error)?;
+    // Dropbox requires JSON escapes for DEL and non-ASCII in Dropbox-API-Arg.
+    // https://docs.dropboxapi.com/dropbox-api/docs/technical-reference/json-encoding
+    if json.bytes().all(|byte| byte < 0x7f) {
+        return Ok(json);
+    }
+
+    let mut escaped = String::with_capacity(json.len());
+    for ch in json.chars() {
+        if ch < '\x7f' {
+            escaped.push(ch);
+        } else {
+            for unit in ch.encode_utf16(&mut [0; 2]) {
+                write!(&mut escaped, "\\u{unit:04x}").expect("writing to String must succeed");
+            }
+        }
+    }
+    Ok(escaped)
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -650,6 +666,10 @@ mod tests {
             let (status, body) = match req.uri().path() {
                 "/oauth2/token" => (self.token_status, self.token_body),
                 "/2/files/download" => (StatusCode::OK, "fixture-file"),
+                "/2/files/upload" => (
+                    StatusCode::OK,
+                    r#"{"size":1,"client_modified":"2026-01-01T00:00:00Z"}"#,
+                ),
                 path => panic!("unexpected Dropbox request to {path}"),
             };
             self.requests.lock().unwrap().push(req);
@@ -665,12 +685,14 @@ mod tests {
     }
 
     fn operator(
+        root: &str,
         token_status: StatusCode,
         token_body: &'static str,
     ) -> Result<(Operator, Requests)> {
         let requests = Requests::default();
         let op = Operator::new(
             Dropbox::default()
+                .root(root)
                 .refresh_token(REFRESH_TOKEN)
                 .client_id(CLIENT_ID)
                 .client_secret(CLIENT_SECRET),
@@ -686,8 +708,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn content_requests_use_header_safe_json() -> Result<()> {
+        let (op, requests) = operator("/日本/", StatusCode::OK, TOKEN_RESPONSE)?;
+        let path = "nested/Öl \"😀\"\u{7f}.txt";
+        let read = op.read(path).await;
+        let write = op.write(path, "x").await;
+        assert!(
+            read.is_ok() && write.is_ok(),
+            "read: {read:?}, write: {write:?}"
+        );
+
+        let requests = requests.lock().unwrap();
+        let [_, download, upload] = requests.as_slice() else {
+            panic!("expected a download and an upload after authentication");
+        };
+        let rooted_path = "/日本/nested/Öl \"😀\"\u{7f}.txt";
+        let download_args = serde_json::json!({"path": rooted_path});
+        let upload_args = serde_json::json!({
+            "path": rooted_path,
+            "mode": "overwrite",
+            "mute": true,
+            "autorename": false,
+            "strict_conflict": false,
+        });
+        for (request, expected) in [(download, download_args), (upload, upload_args)] {
+            let header = request.headers()["Dropbox-API-Arg"].as_bytes();
+            assert!(header.iter().all(|byte| (0x20..=0x7e).contains(byte)));
+            let args: serde_json::Value = serde_json::from_slice(header).unwrap();
+            assert_eq!(args, expected);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn refresh_form_encodes_credentials_and_caches_access_token() -> Result<()> {
-        let (op, requests) = operator(StatusCode::OK, TOKEN_RESPONSE)?;
+        let (op, requests) = operator("/", StatusCode::OK, TOKEN_RESPONSE)?;
         op.read("file.txt").await?;
         op.clone().read("other.txt").await?;
 
@@ -730,7 +785,7 @@ mod tests {
 
     #[tokio::test]
     async fn refresh_rejects_non_success_status_before_reading_token_fields() -> Result<()> {
-        let (op, requests) = operator(StatusCode::SERVICE_UNAVAILABLE, TOKEN_RESPONSE)?;
+        let (op, requests) = operator("/", StatusCode::SERVICE_UNAVAILABLE, TOKEN_RESPONSE)?;
         let err = op.read("file.txt").await.unwrap_err();
 
         assert_eq!(err.kind(), ErrorKind::Unexpected);
@@ -744,6 +799,7 @@ mod tests {
     #[tokio::test]
     async fn invalid_refresh_response_omits_credentials_from_error() -> Result<()> {
         let (op, requests) = operator(
+            "/",
             StatusCode::OK,
             r#"{"access_token":"fixture-access","expires_in":"echoed-oauth-credential"}"#,
         )?;

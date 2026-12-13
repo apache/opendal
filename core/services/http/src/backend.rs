@@ -173,7 +173,7 @@ impl Builder for HttpBuilder {
         let core = Arc::new(HttpCore {
             info: accessor_info,
             capability,
-            endpoint: endpoint.to_string(),
+            endpoint: endpoint.trim_end_matches('/').to_string(),
             root,
             authorization: auth,
         });
@@ -444,6 +444,31 @@ mod tests {
                 .expect_err(&format!("invalid endpoint `{endpoint}` must be rejected"));
             assert_eq!(err.kind(), ErrorKind::ConfigInvalid, "endpoint={endpoint}");
         }
+    }
+
+    #[tokio::test]
+    async fn trailing_slash_endpoint_does_not_duplicate_separator() -> Result<()> {
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let op = Operator::new(HttpBuilder::default().endpoint("https://example.com/prefix/"))?
+            .with_context(
+                OperationContext::new().with_http_transport(HttpTransporter::new(
+                    RecordingTransport {
+                        requests: requests.clone(),
+                    },
+                )),
+            );
+
+        op.stat("file.txt").await?;
+        let data = op.read("file.txt").await?;
+        assert_eq!(data.to_bytes(), b"hello".as_slice());
+
+        let recorded = requests.lock().expect("requests lock must not be poisoned");
+        assert_eq!(recorded.len(), 2);
+        for req in recorded.iter() {
+            assert_eq!(req.uri.to_string(), "https://example.com/prefix/file.txt");
+        }
+
+        Ok(())
     }
 
     #[tokio::test]

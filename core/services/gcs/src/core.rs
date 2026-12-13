@@ -237,6 +237,12 @@ impl GcsCore {
         range: BytesRange,
         args: &OpRead,
     ) -> Result<Request<Buffer>> {
+        if args.if_version_not_match().is_some() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "GCS XML reads do not support if_version_not_match",
+            ));
+        }
         let p = build_absolute_path(&self.root, path);
 
         let mut url = format!("{}/{}/{}", self.endpoint, self.bucket, p);
@@ -704,6 +710,12 @@ impl GcsCore {
         path: &str,
         args: &OpStat,
     ) -> Result<Request<Buffer>> {
+        if args.if_version_not_match().is_some() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "GCS XML stat does not support if_version_not_match",
+            ));
+        }
         let p = build_absolute_path(&self.root, path);
 
         let mut url = format!("{}/{}/{}", self.endpoint, self.bucket, p);
@@ -2333,6 +2345,30 @@ mod tests {
             )
             .expect("create request must build");
         assert_eq!(create.headers()["x-goog-if-generation-match"], "0");
+    }
+
+    #[test]
+    fn test_xml_read_and_stat_requests_reject_if_version_not_match() {
+        let core = test_core();
+        let read = core.gcs_get_object_xml_request(
+            "object",
+            BytesRange::default(),
+            &read_args(options::ReadOptions {
+                if_version_not_match: Some("456".to_owned()),
+                ..Default::default()
+            }),
+        );
+        assert_eq!(read.unwrap_err().kind(), ErrorKind::Unsupported);
+
+        let stat = core.gcs_head_object_xml_request(
+            "object",
+            &options::StatOptions {
+                if_version_not_match: Some("456".to_owned()),
+                ..Default::default()
+            }
+            .into(),
+        );
+        assert_eq!(stat.unwrap_err().kind(), ErrorKind::Unsupported);
     }
 
     #[test]

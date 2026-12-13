@@ -201,6 +201,10 @@ impl ObsCore {
             req = req.header(CONTENT_TYPE, mime)
         }
 
+        if let Some(pos) = args.content_disposition() {
+            req = req.header(CONTENT_DISPOSITION, pos);
+        }
+
         // Set user metadata headers.
         if let Some(user_metadata) = args.user_metadata() {
             for (key, value) in user_metadata {
@@ -642,6 +646,26 @@ mod tests {
     fn head_request(core: &ObsCore) -> Request<Buffer> {
         core.obs_head_object_request("test.txt", &OpStat::default())
             .expect("head object request must build")
+    }
+
+    #[test]
+    fn put_forwards_content_disposition() {
+        let core = test_core(true, static_credential_provider());
+        let (args, _): (OpWrite, OpWriter) = OpWrite::from_options(
+            &Capability::default(),
+            options::WriteOptions {
+                content_disposition: Some("attachment; filename=\"a.txt\"".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let req = core
+            .obs_put_object_request("a.txt", Some(4), &args, Buffer::new())
+            .unwrap();
+        assert_eq!(
+            req.headers().get(CONTENT_DISPOSITION).unwrap(),
+            "attachment; filename=\"a.txt\""
+        );
     }
 
     #[tokio::test]

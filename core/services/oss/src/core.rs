@@ -61,6 +61,7 @@ pub mod constants {
 
     pub const RESPONSE_CACHE_CONTROL: &str = "response-cache-control";
     pub const RESPONSE_CONTENT_DISPOSITION: &str = "response-content-disposition";
+    pub const RESPONSE_CONTENT_TYPE: &str = "response-content-type";
 
     pub const OSS_QUERY_VERSION_ID: &str = "versionId";
 
@@ -359,6 +360,13 @@ impl OssCore {
                 percent_encode_path(override_content_disposition)
             ))
         }
+        if let Some(override_content_type) = args.override_content_type() {
+            query_args.push(format!(
+                "{}={}",
+                constants::RESPONSE_CONTENT_TYPE,
+                percent_encode_path(override_content_type)
+            ))
+        }
         if let Some(version) = args.version() {
             query_args.push(format!(
                 "{}={}",
@@ -461,6 +469,13 @@ impl OssCore {
                 "{}={}",
                 constants::RESPONSE_CONTENT_DISPOSITION,
                 percent_encode_path(content_disposition)
+            ));
+        }
+        if let Some(content_type) = args.override_content_type() {
+            query_args.push(format!(
+                "{}={}",
+                constants::RESPONSE_CONTENT_TYPE,
+                percent_encode_path(content_type)
             ));
         }
         if let Some(version) = args.version() {

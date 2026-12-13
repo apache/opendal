@@ -1447,6 +1447,47 @@ mod tests {
     }
 
     #[test]
+    fn test_response_content_type_override_is_forwarded() {
+        let core = build_test_core(
+            OssBuilder::default()
+                .bucket("test-bucket")
+                .endpoint("https://oss-cn-hangzhou.aliyuncs.com")
+                .disable_config_load(),
+        );
+        let (range, args, _): (BytesRange, OpRead, OpReader) = options::ReadOptions {
+            override_content_type: Some("text/plain".to_owned()),
+            ..Default::default()
+        }
+        .into();
+
+        let req = core
+            .oss_get_object_request("a.txt", true, range, &args)
+            .unwrap();
+        assert!(
+            req.uri()
+                .query()
+                .unwrap_or_default()
+                .contains("response-content-type"),
+            "read URL: {}",
+            req.uri()
+        );
+
+        let stat = OpStat::from(options::StatOptions {
+            override_content_type: Some("text/plain".to_owned()),
+            ..Default::default()
+        });
+        let req = core.oss_head_object_request("a.txt", true, &stat).unwrap();
+        assert!(
+            req.uri()
+                .query()
+                .unwrap_or_default()
+                .contains("response-content-type"),
+            "stat URL: {}",
+            req.uri()
+        );
+    }
+
+    #[test]
     fn test_reqsign_aliyun_oss_is_reexported() {
         // `credential_provider` takes providers built from the
         // re-exported crate, so this only compiles while the re-export exists

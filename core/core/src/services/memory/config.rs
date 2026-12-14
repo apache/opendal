@@ -55,6 +55,16 @@ mod tests {
     use crate::types::OperatorUri;
 
     #[test]
+    fn from_iter_normalizes_case_before_deduplicating() {
+        let cfg = MemoryConfig::from_iter([
+            ("ROOT".to_string(), "/a".to_string()),
+            ("root".to_string(), "/b".to_string()),
+        ])
+        .unwrap();
+        assert_eq!(cfg.root.as_deref(), Some("/b"));
+    }
+
+    #[test]
     fn from_uri_extracts_root() {
         let uri =
             OperatorUri::new("memory:///path/to/root", Vec::<(String, String)>::new()).unwrap();

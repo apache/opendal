@@ -18,6 +18,7 @@
 """Release lifecycle contracts at GitHub/ATR and Git boundaries."""
 
 import base64
+import io
 import json
 import os
 import tempfile
@@ -452,7 +453,13 @@ class LifecycleTests(unittest.TestCase):
 
         with (
             tempfile.TemporaryDirectory() as directory,
-            patch.dict(os.environ, {"GITHUB_OUTPUT": f"{directory}/outputs"}),
+            patch.dict(
+                os.environ,
+                {
+                    "GITHUB_OUTPUT": f"{directory}/outputs",
+                    "GITHUB_EVENT_NAME": "workflow_dispatch",
+                },
+            ),
             patch("sys.argv", ["release_lifecycle.py", "sync"]),
             patch.object(
                 release, "candidates", return_value=[candidate.rc, approved.rc]
@@ -658,12 +665,13 @@ class LifecycleTests(unittest.TestCase):
             release.comment_once("discussion", marker, "Vote now")
             api.assert_not_called()
 
-    def test_sync_announces_vote_without_editing_existing_discussion(self):
+    def test_sync_preserves_legacy_discussion_and_follows_vote_phase(self):
         discussion = {
             "id": "discussion",
             "title": f"Release candidate: {self.candidate.rc}",
             "body": "Candidate uploaded; RM verification is next.",
         }
+        atr = self.atr | {"phase": "release_candidate_draft", "vote_resolved": None}
         comments = []
 
         def github_read(*args):
@@ -678,12 +686,7 @@ class LifecycleTests(unittest.TestCase):
             patch.dict(os.environ, {"GITHUB_OUTPUT": f"{directory}/outputs"}),
             patch.object(release, "candidates", return_value=[self.candidate.rc]),
             patch.object(release.Candidate, "load", return_value=self.candidate),
-            patch.object(
-                release.Candidate,
-                "atr",
-                return_value=self.atr
-                | {"phase": "release_candidate", "vote_resolved": None},
-            ),
+            patch.object(release.Candidate, "atr", return_value=atr),
             patch.object(release, "version_notes", return_value="Package versions"),
             patch.object(
                 release, "discussion_data", return_value=("repo", {}, [discussion])
@@ -692,12 +695,132 @@ class LifecycleTests(unittest.TestCase):
             patch.object(release, "api", side_effect=github_write),
         ):
             release.sync()
+            atr.update(phase="release_candidate", latest_revision_number="00009")
             release.sync()
-        self.assertEqual(len(comments), 1)
-        self.assertIn("Voting is now open", comments[0]["body"])
+            release.sync()
+
+        self.assertEqual(len(comments), 2)
+        draft, voting = (comment["body"] for comment in comments)
+        self.assertIn(f"{release.ATR}/voting/opendal/0.59.3-rc.2", draft)
+        self.assertIn("Set **Publish location** to `0.59.3`", draft)
+        self.assertIn("Voting is now open", voting)
+        self.assertIn("atr vote tabulate opendal 0.59.3-rc.2", voting)
+        self.assertNotIn("Set **Publish location**", voting)
+        for body in (draft, voting):
+            self.assertIn("/api/release/manifest/opendal/0.59.3-rc.2/00003", body)
+            self.assertIn("atr check status opendal 0.59.3-rc.2 00003", body)
+            self.assertNotIn("VoteStartArgs", body)
+        self.assertNotIn("00009", voting)
         self.assertEqual(
             discussion["body"], "Candidate uploaded; RM verification is next."
         )
+
+    def test_notify_and_scheduled_sync_report_current_bound_draft_in_replies(self):
+        candidate = release.Candidate("0.60.0-rc.1", self.candidate.sha)
+        # Both RCs can point to the same commit. The compose status also names its RC.
+        other_rc = "0.60.0-rc.2"
+        files = {"package.asc": "sha3-256:" + "b" * 64}
+        statuses = [
+            candidate.revision_status("00001", files)
+            | {"creator": {"login": "github-actions[bot]"}}
+        ]
+        atr = self.atr | {
+            "version": candidate.version,
+            "phase": "release_candidate_draft",
+            "latest_revision_number": "00001",
+            "voted_revision_number": None,
+            "vote_resolved": None,
+        }
+        discussions = []
+        comments = []
+
+        def github_read(*args):
+            return json.dumps([{"data": {"node": {"comments": {"nodes": comments}}}}])
+
+        def github_write(path, payload):
+            self.assertEqual(path, "graphql")
+            variables = payload["variables"]
+            if "createDiscussion(" in payload["query"]:
+                discussion = {
+                    "id": "discussion",
+                    "title": variables["title"],
+                    "body": variables["body"],
+                }
+                discussions.append(discussion)
+                return {"data": {"createDiscussion": {"discussion": discussion}}}
+            self.assertIn("addDiscussionComment(", payload["query"])
+            self.assertEqual(variables["id"], discussions[0]["id"])
+            comments.append({"body": variables["body"]})
+
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.dict(os.environ, {"GITHUB_OUTPUT": f"{directory}/outputs"}),
+            patch.object(release, "candidates", return_value=[candidate.rc, other_rc]),
+            patch.object(release, "ref_sha", return_value=candidate.sha),
+            patch.object(release, "atr_release", return_value=atr),
+            patch.object(release, "atr_manifest", return_value=files),
+            patch.object(release, "pages", return_value=statuses),
+            patch.object(release, "version_notes", return_value="Package versions"),
+            patch.object(
+                release,
+                "discussion_data",
+                return_value=("repo", {"General": "general"}, discussions),
+            ),
+            patch.object(release, "gh", side_effect=github_read),
+            patch.object(release, "api", side_effect=github_write),
+        ):
+            with patch(
+                "sys.argv", ["release_lifecycle.py", "notify", "--rc", candidate.rc]
+            ):
+                release.main()
+            opening = discussions[0]["body"]
+            self.assertNotIn("00001", opening)
+            self.assertNotIn("atr check status", opening)
+            self.assertNotIn("VoteStartArgs", opening)
+            self.assertIn("latest status reply", opening)
+            self.assertEqual(len(comments), 1)
+
+            with (
+                patch.dict(os.environ, {"GITHUB_EVENT_NAME": "schedule"}),
+                patch("sys.argv", ["release_lifecycle.py", "sync"]),
+            ):
+                atr["latest_revision_number"] = "00002"
+                with self.assertRaisesRegex(RuntimeError, "no Git RC matches"):
+                    release.main()
+                self.assertEqual(len(comments), 1)
+                statuses.insert(
+                    0,
+                    candidate.revision_status("00002", files)
+                    | {"creator": {"login": "github-actions[bot]"}},
+                )
+                release.main()
+                release.main()
+                self.assertEqual(len(comments), 2)
+
+                atr.update(
+                    phase="release_candidate",
+                    latest_revision_number="00009",
+                    voted_revision_number="00002",
+                )
+                release.main()
+                release.main()
+
+        self.assertEqual(len(discussions), 1)
+        self.assertEqual(discussions[0]["title"], f"Release candidate: {candidate.rc}")
+        self.assertEqual(discussions[0]["body"], opening)
+        self.assertEqual(len(comments), 3)
+        for revision, comment in zip(("00001", "00002"), comments[:2], strict=True):
+            body = comment["body"]
+            self.assertIn(f"/api/release/manifest/opendal/0.60.0/{revision}", body)
+            self.assertIn(f"atr check status opendal 0.60.0 {revision}", body)
+            self.assertIn("task = api.vote_start(VoteStartArgs(", body)
+            self.assertIn(f'revision="{revision}"', body)
+            self.assertIn("automatic_resolve_when_finished=True", body)
+            self.assertIn("automatic_publish_when_resolved=True", body)
+        voting = comments[2]["body"]
+        self.assertIn("/api/release/manifest/opendal/0.60.0/00002", voting)
+        self.assertIn("atr vote tabulate opendal 0.60.0", voting)
+        self.assertNotIn("VoteStartArgs", voting)
 
     def test_publication_status_comments_only_change_with_progress(self):
         comments = []
@@ -862,6 +985,71 @@ class LifecycleTests(unittest.TestCase):
                     release.command("git", "verify-tag", "v0.59.3")
                 finally:
                     os.chdir(previous)
+
+    def test_request_json_includes_http_error_body_and_preserves_status_code(self):
+        error = urllib.error.HTTPError(
+            "https://releases.apache.org/api/publisher/ssh/register",
+            401,
+            "",
+            None,
+            io.BytesIO(b'{"error":"GitHub OIDC event schedule is not accepted"}'),
+        )
+        with (
+            patch.object(release.urllib.request, "urlopen", side_effect=error),
+            self.assertRaises(urllib.error.HTTPError) as raised,
+        ):
+            release.request_json(
+                "https://releases.apache.org/api/publisher/ssh/register",
+                {"publisher": "github"},
+            )
+        self.assertEqual(raised.exception.code, 401)
+        self.assertIn("GitHub OIDC event schedule is not accepted", str(raised.exception))
+
+    def test_scheduled_sync_notifies_ready_for_manual_publish_when_vote_passes(self):
+        approved_release = {
+            "version": self.candidate.version,
+            "phase": "release",
+            "vote_resolved": "2026-12-08T00:00:00Z",
+            "voted_revision_number": "00004",
+            "current_vote_seq": 1,
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "github_output"
+            with (
+                patch.dict(
+                    os.environ,
+                    {
+                        "GITHUB_OUTPUT": str(output),
+                        "GITHUB_EVENT_NAME": "schedule",
+                    },
+                ),
+                patch.object(release, "candidates", return_value=[self.candidate.rc]),
+                patch.object(
+                    release.Candidate, "load", return_value=self.candidate
+                ),
+                patch.object(
+                    release.Candidate, "atr", return_value=approved_release
+                ),
+                patch.object(release, "version_notes", return_value=""),
+                patch.object(release, "discussion", return_value={"id": "discussion"}),
+                patch.object(release, "comment_once") as comment,
+            ):
+                for phase in ("release_preview", "release"):
+                    approved_release["phase"] = phase
+                    release.sync()
+                self.assertEqual(comment.call_count, 2)
+                before, after = comment.call_args_list
+                self.assertEqual(before.args[:2], after.args[:2])
+                for call in (before, after):
+                    self.assertIn(
+                        "gh workflow run release_publish.yml --repo apache/opendal "
+                        f"--ref main -f rc={self.candidate.rc}",
+                        call.args[2],
+                    )
+                self.assertIn(
+                    f"candidates={json.dumps([self.candidate.rc])}",
+                    output.read_text(),
+                )
 
 
 if __name__ == "__main__":

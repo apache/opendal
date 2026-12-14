@@ -32,6 +32,8 @@ on:
       - "core/core/src/**"
       - "!core/core/src/docs/**"
       - "core/http-transports/**"
+      - "core/services/http/Cargo.toml"
+      - "core/services/http/src/**/*.rs"
       - "core/layers/concurrent-limit/**"
       - "core/layers/logging/**"
       - "core/layers/mime-guess/**"

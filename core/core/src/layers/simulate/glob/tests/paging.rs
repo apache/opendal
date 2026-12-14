@@ -15,36 +15,18 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use std::collections::BTreeMap;
-use std::sync::atomic::AtomicUsize;
-use std::time::Duration;
+use std::pin::pin;
 
-use futures::StreamExt;
+use futures::FutureExt;
 use futures::channel::{mpsc, oneshot};
-use tokio::time::timeout;
 
 use super::*;
 
 type Request = (String, oneshot::Sender<()>);
 
-#[derive(Debug, Default)]
-struct Activity {
-    active: AtomicUsize,
-    peak: AtomicUsize,
-}
-
-struct InFlight<'a>(&'a Activity);
-
-impl Drop for InFlight<'_> {
-    fn drop(&mut self) {
-        self.0.active.fetch_sub(1, Ordering::Relaxed);
-    }
-}
-
 #[derive(Clone, Debug)]
 pub(super) struct FixturePages {
     requests: mpsc::UnboundedSender<Request>,
-    activity: Arc<Activity>,
     split: Option<(&'static str, usize)>,
     hold_children: bool,
 }
@@ -67,13 +49,6 @@ impl FixturePages {
 
 impl oio::PageList for Pages {
     async fn next_page(&self, ctx: &mut oio::PageContext) -> Result<()> {
-        let active = self.fixture.activity.active.fetch_add(1, Ordering::Relaxed) + 1;
-        let _request = InFlight(&self.fixture.activity);
-        self.fixture
-            .activity
-            .peak
-            .fetch_max(active, Ordering::Relaxed);
-
         let split = self.fixture.split.filter(|(path, _)| *path == self.path);
         if let Some((_, count)) = split
             && ctx.token.is_empty()
@@ -97,92 +72,43 @@ impl oio::PageList for Pages {
     }
 }
 
-struct TokioExecutor;
-
-impl Execute for TokioExecutor {
-    fn execute(&self, task: BoxedStaticFuture<()>) {
-        tokio::spawn(task);
-    }
-}
-
 fn operator(
     paths: &[&str],
     split: Option<(&'static str, usize)>,
     hold_children: bool,
-    executor: impl Execute,
-) -> (Operator, mpsc::UnboundedReceiver<Request>, Arc<Activity>) {
+) -> (Operator, mpsc::UnboundedReceiver<Request>) {
     let (requests, receiver) = mpsc::unbounded();
-    let activity = Arc::new(Activity::default());
     let fixture = ListFixture {
         pages: Some(FixturePages {
             requests,
-            activity: activity.clone(),
             split,
             hold_children,
         }),
         ..ListFixture::tree(paths)
     };
-    let ctx = OperationContext::default().with_executor(Executor::with(executor));
+    let ctx = OperationContext::default().with_executor(Executor::with(NoBackgroundTasks));
     let op = Operator::from_parts(ctx, Arc::new(fixture)).layer(SimulateLayer::default());
-    (op, receiver, activity)
+    (op, receiver)
 }
 
 #[tokio::test]
-async fn glob_bounds_nested_page_requests_and_progresses_with_siblings_held() -> Result<()> {
-    let paths = [
-        "a/",
-        "b/",
-        "c/",
-        "d/",
-        "e/",
-        "f/",
-        "g/",
-        "h/",
-        "a/1/",
-        "a/2/",
-        "a/3/",
-        "a/4/",
-        "a/5/",
-        "a/6/",
-        "a/7/",
-        "a/8/",
-        "a/1/file.jpg",
-        "a/8/file.jpg",
-    ];
-    let (op, mut requests, activity) = operator(&paths, None, true, TokioExecutor);
-    let list = tokio::spawn(async move { op.list_with("/").glob("*/*/*.jpg").await });
-    timeout(Duration::from_secs(10), async {
-        let mut pending = BTreeMap::new();
-        for _ in 0..8 {
-            let (path, release) = requests.next().await.unwrap();
-            assert!(pending.insert(path, release).is_none());
-        }
-        assert_eq!(
-            pending.keys().map(String::as_str).collect::<Vec<_>>(),
-            paths[..8]
-        );
-        pending.remove("a/").unwrap().send(()).unwrap();
-
-        // All seven siblings stay in flight while the foreground walk descends.
-        for expected in &paths[8..16] {
-            let (path, release) = requests.next().await.unwrap();
-            assert_eq!(path, *expected);
-            assert_eq!(activity.active.load(Ordering::Relaxed), 8);
-            release.send(()).unwrap();
-        }
-        for release in pending.into_values() {
-            release.send(()).unwrap();
-        }
-        let entries = list.await.unwrap()?;
-        assert_eq!(
-            entries.iter().map(Entry::path).collect::<Vec<_>>(),
-            ["a/1/file.jpg", "a/8/file.jpg"]
-        );
-        assert_eq!(activity.peak.load(Ordering::Relaxed), 8);
-        Ok(())
-    })
-    .await
-    .expect("glob walk must finish while sibling requests are independently held")
+async fn glob_descends_before_listing_siblings() -> Result<()> {
+    let paths = ["a/", "b/", "a/1/", "a/2/", "a/1/file.jpg", "a/2/file.jpg"];
+    let (op, mut requests) = operator(&paths, None, true);
+    let mut list = pin!(op.list_with("/").glob("*/*/*.jpg").into_future());
+    for expected in ["a/", "a/1/", "a/2/", "b/"] {
+        assert!(futures::poll!(list.as_mut()).is_pending());
+        let (path, release) = requests.try_recv().unwrap();
+        assert_eq!(path, expected);
+        assert!(requests.try_recv().is_err());
+        release.send(()).unwrap();
+    }
+    let entries = list.now_or_never().unwrap()?;
+    assert_eq!(
+        entries.iter().map(Entry::path).collect::<Vec<_>>(),
+        ["a/1/file.jpg", "a/2/file.jpg"]
+    );
+    Ok(())
 }
 
 #[tokio::test]
@@ -195,7 +121,7 @@ async fn glob_yields_first_match_before_requesting_next_page() -> Result<()> {
             "*/*.jpg",
         ),
     ] {
-        let (op, mut requests, _) = operator(paths, Some((directory, 1)), false, EagerExecutor);
+        let (op, mut requests) = operator(paths, Some((directory, 1)), false);
         let mut lister = op.lister_with("/").glob(pattern).await?;
         let first = lister
             .try_next()
@@ -220,51 +146,30 @@ async fn glob_yields_first_match_before_requesting_next_page() -> Result<()> {
 #[tokio::test]
 async fn glob_leaves_the_parent_page_unrequested_while_descending() -> Result<()> {
     for finish in [true, false] {
-        let (op, mut requests, activity) = operator(
-            &["a/", "b/", "c/", "a/file.jpg"],
-            Some(("/", 2)),
-            true,
-            TokioExecutor,
-        );
-        let first = tokio::spawn(async move {
-            let mut lister = op.lister_with("/").glob("*/*.jpg").await?;
-            let entry = lister.try_next().await?.unwrap();
-            Ok::<_, Error>((lister, entry))
-        });
-        timeout(Duration::from_secs(10), async {
-            let mut pending = BTreeMap::new();
-            for _ in 0..2 {
-                let (path, release) = requests.next().await.unwrap();
-                assert!(pending.insert(path, release).is_none());
+        let (op, mut requests) = operator(&["a/", "b/", "c/", "a/file.jpg"], Some(("/", 2)), true);
+        let mut lister = op.lister_with("/").glob("*/*.jpg").await?;
+        {
+            let mut first = pin!(lister.try_next());
+            assert!(futures::poll!(first.as_mut()).is_pending());
+            let (path, release) = requests.try_recv().unwrap();
+            assert_eq!(path, "a/");
+            release.send(()).unwrap();
+            assert_eq!(first.now_or_never().unwrap()?.unwrap().path(), "a/file.jpg");
+        }
+        assert!(requests.try_recv().is_err());
+        if finish {
+            let mut rest = pin!(lister.try_next());
+            for expected in ["b/", "/", "c/"] {
+                assert!(futures::poll!(rest.as_mut()).is_pending());
+                let (path, release) = requests.try_recv().unwrap();
+                assert_eq!(path, expected);
+                release.send(()).unwrap();
             }
-            assert_eq!(
-                pending.keys().map(String::as_str).collect::<Vec<_>>(),
-                ["a/", "b/"]
-            );
-            pending.remove("a/").unwrap().send(()).unwrap();
-            let (mut lister, entry) = first.await.unwrap()?;
-            assert_eq!(entry.path(), "a/file.jpg");
+            assert!(rest.now_or_never().unwrap()?.is_none());
+        } else {
+            drop(lister);
             assert!(requests.try_recv().is_err());
-            let mut sibling = pending.remove("b/").unwrap();
-            if finish {
-                sibling.send(()).unwrap();
-                let rest = tokio::spawn(async move { lister.try_next().await });
-                for expected in ["/", "c/"] {
-                    let (path, release) = requests.next().await.unwrap();
-                    assert_eq!(path, expected);
-                    release.send(()).unwrap();
-                }
-                assert!(rest.await.unwrap()?.is_none());
-            } else {
-                drop(lister);
-                sibling.cancellation().await;
-                assert!(requests.try_recv().is_err());
-            }
-            assert_eq!(activity.active.load(Ordering::Relaxed), 0);
-            Ok::<(), Error>(())
-        })
-        .await
-        .expect("descent must progress without starting the parent page")?;
+        }
     }
     Ok(())
 }

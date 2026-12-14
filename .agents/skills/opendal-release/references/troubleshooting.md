@@ -74,11 +74,11 @@ Count binding votes explicitly and verify the 72-hour rule. Do not move artifact
 
 Automatic discovery covers only `releases/<version>-rc.N`. Inspect
 `release_lifecycle.yml`, `release_publish.yml`, the candidate Discussion and
-actual downstream runs. The hourly scheduler can be delayed. Reuse the same
-candidate and rerun failed package jobs rather than starting new runs.
+actual downstream runs. After recovering failed package jobs, dispatch
+`release_publish.yml` again for the approved RC to resume follow-up.
 
 For ATR finish OIDC failures, check both the allowed caller workflow and ASF-linked
-actor. Register the hourly caller and manual publish workflow; do not dispatch
+actor. Register the workflow used for the manual dispatch; do not dispatch
 ATR publication as `github-actions[bot]`. For Nexus promotion permission errors,
 verify the existing staging credentials have release permission. A GitHub Release
 can exist before ATR confirms announcement; it alone does not prove completion.

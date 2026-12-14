@@ -86,7 +86,7 @@ namespace OpenDAL.ServiceConfig
         /// </summary>
         public string? Token { get; init; }
         /// <summary>
-        /// Project ID or number billed for requests, including Requester Pays access. Defaults to unset. This project is independent of the credentials and bucket projects. Supplying it can also bill requests to ordinary buckets. Empty or whitespace-only values return `ConfigInvalid` when building.
+        /// Project ID or number billed for requests, including Requester Pays access. Defaults to unset. This project is independent of the credentials and bucket projects. Supplying it can also bill requests to ordinary buckets. Empty or whitespace-only values return <see cref="ErrorCode.ConfigInvalid"/> when building.
         /// </summary>
         public string? UserProject { get; init; }
 

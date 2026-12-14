@@ -53,7 +53,7 @@ namespace OpenDAL.ServiceConfig
         /// </summary>
         public string? Password { get; init; }
         /// <summary>
-        /// Route read-only commands for `read` and `stat` to Redis Cluster replicas when available. Defaults to `false`. Enabling this option requires `cluster_endpoints`. Replication lag can cause stale results. For example, `read` or `stat` can briefly return `ErrorKind::NotFound` for a just-written key. OpenDAL returns a replica miss without retrying on the primary.
+        /// Route read-only commands for `read` and `stat` to Redis Cluster replicas when available. Defaults to `false`. Enabling this option requires `cluster_endpoints`. Replication lag can cause stale results. For example, `read` or `stat` can briefly return <see cref="ErrorCode.NotFound"/> for a just-written key. OpenDAL returns a replica miss without retrying on the primary.
         /// </summary>
         public bool? ReadFromReplicas { get; init; }
         /// <summary>

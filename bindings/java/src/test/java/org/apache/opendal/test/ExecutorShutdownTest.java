@@ -24,54 +24,22 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.Collections;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
 import org.apache.opendal.AsyncOperator;
 import org.apache.opendal.OpenDALException;
 import org.apache.opendal.Operator;
 import org.apache.opendal.layer.RetryLayer;
-import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 public class ExecutorShutdownTest {
-    @TempDir
-    Path tempDir;
+    private static final String OPERATORS_CLOSED = "OPERATORS_CLOSED";
 
     @ParameterizedTest
     @ValueSource(strings = {"blocking", "async", "derived", "streams", "output_stream_oom", "callback", "recreate"})
     void testJvmExitsAfterClosingOperator(String mode) throws Exception {
-        final String executable = System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java";
-        final Path java = Paths.get(System.getProperty("java.home"), "bin", executable);
-        final Path log = tempDir.resolve(mode + ".log");
-        final Process process = new ProcessBuilder(
-                        java.toString(),
-                        "-Xcheck:jni",
-                        "-Djava.library.path=" + System.getProperty("java.library.path"),
-                        "-cp",
-                        System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")),
-                        Application.class.getName(),
-                        mode)
-                .redirectErrorStream(true)
-                .redirectOutput(log.toFile())
-                .start();
-        final boolean exited;
-        try {
-            exited = process.waitFor(15, TimeUnit.SECONDS);
-        } finally {
-            if (process.isAlive()) {
-                process.destroyForcibly();
-                process.waitFor(5, TimeUnit.SECONDS);
-            }
-        }
-        final String output = new String(Files.readAllBytes(log), StandardCharsets.UTF_8);
-        assertThat(output).contains("OPERATORS_CLOSED");
-        assertThat(exited).as("JVM must exit after main returns: %s", output).isTrue();
-        assertThat(process.exitValue()).as(output).isZero();
+        ChildJvm.assertExits(Application.class, Collections.singletonList(mode), OPERATORS_CLOSED);
     }
 
     public static class Application {
@@ -157,7 +125,7 @@ public class ExecutorShutdownTest {
             } else {
                 throw new IllegalArgumentException(args[0]);
             }
-            System.out.println("OPERATORS_CLOSED");
+            System.out.println(OPERATORS_CLOSED);
         }
     }
 }

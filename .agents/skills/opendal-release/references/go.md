@@ -28,7 +28,7 @@ gh workflow run release_go.yml --repo apache/opendal --ref "v${release_version}"
 ## Publication and recovery
 
 After ATR publishes the voted revision and the final core GitHub Release exists,
-the hourly lifecycle dispatches `release_go_publish.yml` on `v<core_ver>`. The
+the publication workflow dispatches `release_go_publish.yml` on `v<core_ver>`. The
 build jobs check the vote and the candidate SHA and freeze the five companions,
 protocol files, cumulative version lists and `identity.json` in one Actions
 artifact. The publish job uses the existing source signing identity to sign the
@@ -45,13 +45,13 @@ empty GitHub `starter` placeholders by asset ID before retrying their upload. If
 partial upload, recover the original bytes and signatures before completing
 publication. A newly built bundle has to match the identity already published.
 
-The hourly workflow verifies the ASF origin and downloads all five companions
+The publication workflow verifies the ASF origin and downloads all five companions
 through both direct discovery and the public Go proxy with independent clean
 module caches and `sum.golang.org` enabled. It compares both Go checksums with
 `identity.json`. It then creates the signed binding tag on the voted commit or
 verifies the existing tag and signature. After the public proxy serves the root
 module zip, it checks `LICENSE` and `NOTICE` and runs a clean `CGO_ENABLED=0`
-memory consumer. The next hourly pass can retry propagation with the same tag.
+memory consumer. Dispatch the publication workflow again after the tag has propagated.
 Same-version RC branches stay discoverable through these checks.
 
 ## Migration from legacy service modules

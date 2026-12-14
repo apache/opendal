@@ -18,10 +18,6 @@
 name: Weekly source release
 
 on:
-  push:
-    branches: [main]
-  schedule:
-    - cron: '0 0 * * 4'
   workflow_dispatch:
 
 permissions:
@@ -33,7 +29,7 @@ concurrency:
 
 jobs:
   prepare:
-    if: github.repository == 'apache/opendal' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    if: github.repository == 'apache/opendal' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -56,18 +52,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha="$GITHUB_SHA"
-          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
-            cutoff=$(python3 - <<'PYTHON'
-          import datetime as d
-          now = d.datetime.now(d.timezone.utc)
-          thursday = (now - d.timedelta(days=(now.weekday() - 3) % 7)).replace(hour=0, minute=0, second=0, microsecond=0)
-          print(thursday.strftime("%Y-%m-%dT%H:%M:%SZ"))
-          PYTHON
-            )
-            # Push run timestamps record arrival on main, unlike commit dates.
-            sha=$(gh api --paginate --slurp 'repos/apache/opendal/actions/workflows/weekly_release.yml/runs?event=push&branch=main&per_page=100' |
-              jq -er --arg cutoff "$cutoff" '[.[].workflow_runs[] | select(.created_at <= $cutoff)] | max_by(.created_at, .id).head_sha // error("no push recorded before cutoff")')
-          fi
           baseline=$(python3 scripts/release_lifecycle.py baseline)
           git checkout --detach "$sha"
           {
@@ -148,7 +132,6 @@ jobs:
         run: |
           # GITHUB_TOKEN pushes do not trigger the existing tag workflows.
           for workflow in ci_bindings_{c,cpp,d,dart,dotnet,go,haskell,java,lua,moonbit,nodejs,ocaml,php,python,ruby,swift,zig}.yml release_{dart,dotnet,go,java,nodejs,python,ruby,rust}.yml docs.yml; do
-            # The scheduled cutoff can select source from before Go joined ATR.
             if [ "$workflow" = release_go.yml ] && [ "$GO_SOURCE_PACKAGE" != true ]; then continue; fi
             state=$(gh api "repos/apache/opendal/actions/workflows/$workflow" --jq .state)
             case "$state" in

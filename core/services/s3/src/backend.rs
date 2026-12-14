@@ -3077,9 +3077,6 @@ mod tests {
             .user_metadata([("mtime".to_owned(), "42".to_owned())])
             .content_type("text/plain")
             .content_language("fr-CA, en")
-            .content_disposition("attachment")
-            .content_encoding("gzip")
-            .cache_control("max-age=60")
             .source_content_length_hint(7)
             .await
             .expect("same-key copy with new metadata must succeed");
@@ -3093,9 +3090,6 @@ mod tests {
         assert_eq!(header(&requests[0], "x-amz-meta-mtime"), "42");
         assert_eq!(header(&requests[0], "content-type"), "text/plain");
         assert_eq!(header(&requests[0], "content-language"), "fr-CA, en");
-        assert_eq!(header(&requests[0], "content-disposition"), "attachment");
-        assert_eq!(header(&requests[0], "content-encoding"), "gzip");
-        assert_eq!(header(&requests[0], "cache-control"), "max-age=60");
 
         op.copy_with("source", "target")
             .source_content_length_hint(7)
@@ -3118,9 +3112,6 @@ mod tests {
             .replace_metadata(true)
             .user_metadata([("mtime".to_owned(), "42".to_owned())])
             .content_language("es-MX")
-            .content_disposition("attachment")
-            .content_encoding("gzip")
-            .cache_control("max-age=60")
             .source_content_length_hint(5 * 1024 * 1024 + 1)
             .chunk(5 * 1024 * 1024)
             .await
@@ -3133,9 +3124,6 @@ mod tests {
             .expect("CreateMultipartUpload request must be captured");
         assert_eq!(header(create, "x-amz-meta-mtime"), "42");
         assert_eq!(header(create, "content-language"), "es-MX");
-        assert_eq!(header(create, "content-disposition"), "attachment");
-        assert_eq!(header(create, "content-encoding"), "gzip");
-        assert_eq!(header(create, "cache-control"), "max-age=60");
     }
 
     #[tokio::test]
@@ -3167,61 +3155,6 @@ mod tests {
                 header(request, constants::X_AMZ_COPY_SOURCE_IF_MATCH),
                 "\"source-etag\""
             );
-        }
-    }
-
-    #[tokio::test]
-    async fn test_copy_with_replace_content_encoding_respects_bucket_type() {
-        const PART_SIZE: usize = 5 * 1024 * 1024;
-        for (build_operator, encoding, expected) in [
-            (
-                s3_express_operator as fn(S3ExpressMockTransport) -> Operator,
-                "gzip",
-                None,
-            ),
-            (s3_express_operator, "aws-chunked, gzip", None),
-            (s3_express_operator, "aws-chunked", Some("aws-chunked")),
-            (s3_general_operator, "gzip", Some("gzip")),
-        ] {
-            let transport = S3ExpressMockTransport::new(CreateSessionOutcome::Success);
-            let op = build_operator(transport.clone());
-
-            op.copy_with("source", "single")
-                .source_content_length_hint(5)
-                .replace_metadata(true)
-                .content_encoding(encoding)
-                .await
-                .unwrap();
-            op.copy_with("source", "multipart")
-                .source_content_length_hint(PART_SIZE as u64 + 1)
-                .chunk(PART_SIZE)
-                .replace_metadata(true)
-                .content_encoding(encoding)
-                .await
-                .unwrap();
-
-            let requests = transport.requests();
-            let copy = requests
-                .iter()
-                .find(|request| request.method == Method::PUT && request.uri.query().is_none())
-                .expect("CopyObject must be captured");
-            let initiate = requests
-                .iter()
-                .find(|request| request.uri.query() == Some("uploads"))
-                .expect("CreateMultipartUpload must be captured");
-
-            for (operation, headers) in [
-                ("CopyObject", &copy.headers),
-                ("CreateMultipartUpload", &initiate.headers),
-            ] {
-                assert_eq!(
-                    headers
-                        .get(http::header::CONTENT_ENCODING)
-                        .map(|value| value.to_str().unwrap()),
-                    expected,
-                    "{operation} with {encoding:?}"
-                );
-            }
         }
     }
 

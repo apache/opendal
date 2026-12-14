@@ -97,19 +97,12 @@ impl SimulateLayer {
     /// Services that advertise native [`Capability::list_with_glob`] receive
     /// glob requests unchanged. Otherwise this simulation evaluates
     /// [`options::ListOptions::glob`] client-side by pruning unrelated
-    /// directories or filtering an underlying listing. When the service
-    /// supports [`Capability::list_with_recursive`] and
-    /// [`Capability::list_with_start_after`], and the first pattern component
-    /// after the literal directories has wildcards and more components follow,
-    /// the simulation first sends one recursive listing request. If that page
-    /// holds the whole listing, the simulation filters it. Otherwise, or if the
-    /// request fails, it walks the directories, so a glob sends at most one
-    /// request more than the walk. Listers that do not report their pages,
-    /// such as those of `gcs` and `memory`, only walk. When an executor is
-    /// available, the guided walk can prefetch sibling directories already
-    /// buffered in a listing page. Each walk runs at most eight concurrent
-    /// listing reads, including the foreground read. The walk yields entries
-    /// in traversal order, and the recursive page yields them in service order.
+    /// directories or filtering an underlying listing. It skips leading literal
+    /// directories and walks matching branches one at a time. When a pattern
+    /// visits an entire subtree and the service supports recursive listing,
+    /// the layer filters one recursive listing of that subtree. Requests with
+    /// a start marker, versions, or deleted entries filter the underlying
+    /// listing directly to preserve those options.
     pub fn with_list_glob(mut self, enabled: bool) -> Self {
         self.list_glob = enabled;
         self

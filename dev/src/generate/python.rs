@@ -22,7 +22,9 @@ use crate::generate::checksum::{
 use crate::generate::core_options::{self, OptionKind, OptionsStruct};
 use crate::generate::metadata::{self, MetadataKind};
 use crate::generate::parser::{Config, ConfigType, Services, service_feature, sorted_services};
-use crate::generate::rustdoc::rewrite_code_spans;
+use crate::generate::rustdoc::{
+    ServiceDocTarget, resolve_service_code_span, rewrite_code_spans, rewrite_service_doc,
+};
 use anyhow::{Context, Result, bail};
 use minijinja::value::Serde;
 use minijinja::{Environment, context};
@@ -177,6 +179,10 @@ pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
             .copied()
             .filter(|name| features.contains(&format!("layers-{}", snake_to_kebab_case(name)))),
     );
+    let names = PyNames::parse(&workspace_dir)?;
+    let error_kinds: Vec<String> = names.exceptions.keys().cloned().collect();
+    let exceptions = names.exceptions.clone();
+
     let mut env = Environment::new();
     env.add_template("python", include_str!("python.j2"))?;
     env.add_template("python_config", include_str!("python_config.j2"))?;
@@ -187,7 +193,9 @@ pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
     env.add_function("make_pydoc_param_header", make_pydoc_param_header);
     env.add_function("make_pydoc_param", make_pydoc_param);
     env.add_function("make_config_field_type", make_config_field_type);
-    env.add_function("make_config_field_doc", make_config_field_doc);
+    env.add_function("make_config_field_doc", move |field: Serde<Config>| {
+        make_config_field_doc(field, &exceptions, &error_kinds)
+    });
     env.add_function("config_field_is_required", config_field_is_required);
 
     // Map-valued config fields per service. `from_config` converts a dict to
@@ -579,11 +587,26 @@ fn config_field_is_required(field: Serde<Config>) -> Result<bool, minijinja::Err
 /// Returns an empty string when there is nothing to document (the template then
 /// omits the docstring). Backslashes and `"""` runs are escaped, and a trailing
 /// `"` is escaped so it cannot merge with the closing delimiter.
-fn make_config_field_doc(field: Serde<Config>) -> Result<String, minijinja::Error> {
+fn make_config_field_doc(
+    field: Serde<Config>,
+    exceptions: &BTreeMap<String, String>,
+    error_kinds: &[String],
+) -> Result<String, minijinja::Error> {
     let mut parts = Vec::new();
     let comments = field.comments.trim();
     if !comments.is_empty() {
-        let normalized = comments.replace('\n', " ");
+        let translated =
+            rewrite_service_doc(
+                comments,
+                str::to_string,
+                |code| match resolve_service_code_span(code, error_kinds)? {
+                    ServiceDocTarget::Operator => Some("`Operator`".to_string()),
+                    ServiceDocTarget::ErrorKind(kind) => exceptions
+                        .get(kind)
+                        .map(|class| format!("`opendal.exceptions.{class}`")),
+                },
+            );
+        let normalized = raises(&translated.replace('\n', " "));
         if !normalized.is_empty() {
             parts.push(normalized);
         }
@@ -1302,24 +1325,6 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
                 "Option<String>",
             ),
             (
-                "content_disposition",
-                "content_disposition",
-                OptionKind::OptionString,
-                "Option<String>",
-            ),
-            (
-                "content_encoding",
-                "content_encoding",
-                OptionKind::OptionString,
-                "Option<String>",
-            ),
-            (
-                "cache_control",
-                "cache_control",
-                OptionKind::OptionString,
-                "Option<String>",
-            ),
-            (
                 "source_content_length_hint",
                 "source_content_length_hint",
                 OptionKind::OptionU64,
@@ -1556,9 +1561,6 @@ const KWARGS_ACCEPT_NONE: &[(&str, &str)] = &[
     ("CopyOptions", "user_metadata"),
     ("CopyOptions", "content_type"),
     ("CopyOptions", "content_language"),
-    ("CopyOptions", "content_disposition"),
-    ("CopyOptions", "content_encoding"),
-    ("CopyOptions", "cache_control"),
     ("CopyOptions", "source_content_length_hint"),
     ("CopyOptions", "concurrent"),
     ("CopyOptions", "chunk"),
@@ -3252,9 +3254,6 @@ print(json.dumps(docs))
                 "user_metadata: Option<std::collections::HashMap<String, String>>",
                 "content_type: Option<String>",
                 "content_language: Option<String>",
-                "content_disposition: Option<String>",
-                "content_encoding: Option<String>",
-                "cache_control: Option<String>",
                 "source_content_length_hint: Option<u64>",
                 "concurrent: Option<usize>",
                 "chunk: Option<usize>",
@@ -3295,9 +3294,6 @@ print(json.dumps(docs))
                 "user_metadata: copy_with_user_metadata / Unsupported".to_string(),
                 "content_type:  / ".to_string(),
                 "content_language:  / ".to_string(),
-                "content_disposition:  / ".to_string(),
-                "content_encoding:  / ".to_string(),
-                "cache_control:  / ".to_string(),
                 "source_content_length_hint:  / ".to_string(),
                 "concurrent:  / ".to_string(),
                 "chunk: copy_can_multi copy_multi_min_size copy_multi_max_size / ".to_string(),
@@ -4066,9 +4062,6 @@ print(json.dumps(docs))
                 "user_metadata: opts.user_metadata",
                 "content_type: opts.content_type",
                 "content_language: opts.content_language",
-                "content_disposition: opts.content_disposition",
-                "content_encoding: opts.content_encoding",
-                "cache_control: opts.cache_control",
                 "source_content_length_hint: opts.source_content_length_hint",
                 "concurrent: opts.concurrent.unwrap_or_default()",
                 "chunk: opts.chunk",
@@ -4453,9 +4446,6 @@ print(json.dumps(docs))
                 "user_metadata: dict[str, str] | None",
                 "content_type: str | None",
                 "content_language: str | None",
-                "content_disposition: str | None",
-                "content_encoding: str | None",
-                "cache_control: str | None",
                 "source_content_length_hint: int | None",
                 "concurrent: int | None",
                 "chunk: int | None",
@@ -4875,8 +4865,7 @@ print(json.dumps(docs))
         let copy = "if_not_exists=None if_match=None if_none_match=None \
                     if_version_match=None if_version_not_match=None if_not_changed=None \
                     source_version=None replace_metadata=None user_metadata=None content_type=None \
-                    content_language=None content_disposition=None content_encoding=None \
-                    cache_control=None source_content_length_hint=None concurrent=None \
+                    content_language=None source_content_length_hint=None concurrent=None \
                     chunk=None";
         for ty in ["Operator", "AsyncOperator"] {
             let key = (ty.to_string(), "copy".to_string());
@@ -7473,5 +7462,33 @@ print(json.dumps(docs))
                 "{class} is not in exceptions.pyi"
             );
         }
+    }
+
+    #[test]
+    fn test_service_config_docs_translate_core_references() {
+        let config_py = fs::read_to_string(
+            crate::workspace_dir().join("bindings/python/python/opendal/config.py"),
+        )
+        .unwrap();
+        for forbidden in [
+            "ErrorKind::",
+            "Operator::new",
+            "[`HfBuilder::",
+            "`ConfigInvalid`",
+        ] {
+            assert!(
+                !config_py.contains(forbidden),
+                "bindings/python/python/opendal/config.py still contains `{forbidden}`"
+            );
+        }
+        assert!(config_py.contains("can briefly raise `opendal.exceptions.NotFound`"));
+        assert!(
+            config_py.contains("through `Operator`, fails with `opendal.exceptions.ConfigInvalid`")
+        );
+        assert!(
+            config_py.contains(
+                "[`moka::future::CacheBuilder::max_capacity`](https://docs.rs/moka/latest/moka/future/struct.CacheBuilder.html#method.max_capacity)"
+            )
+        );
     }
 }

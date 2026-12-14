@@ -23,6 +23,11 @@ default transport can initialize its client after installation. In a
 `panic = "abort"` build, install the provider before either path builds a client
 to avoid an abort.
 
+On Linux, reqwest's Rustls backend uses the system CA certificates by default.
+If client initialization reports that no system CA certificates were loaded,
+install your distribution's CA certificate bundle (often `ca-certificates`)
+or check `SSL_CERT_FILE` and `SSL_CERT_DIR` if you set them.
+
 ### Reqwest TLS resolution
 
 Reqwest has its own TLS resolution rules. For OpenDAL users, the practical

@@ -169,11 +169,20 @@ use http::StatusCode;
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ErrorContext {
     service_operation: ServiceOperation,
+    caller_condition: bool,
 }
 
 impl ErrorContext {
     pub(crate) const fn new(service_operation: ServiceOperation) -> Self {
-        Self { service_operation }
+        Self {
+            service_operation,
+            caller_condition: false,
+        }
+    }
+
+    pub(crate) const fn with_caller_condition(mut self, caller_condition: bool) -> Self {
+        self.caller_condition = caller_condition;
+        self
     }
 }
 
@@ -185,7 +194,7 @@ pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
     let (kind, retryable) = match parts.status {
         StatusCode::NOT_FOUND => (ErrorKind::NotFound, false),
         StatusCode::FORBIDDEN => (ErrorKind::PermissionDenied, false),
-        StatusCode::PRECONDITION_FAILED | StatusCode::NOT_MODIFIED => {
+        StatusCode::PRECONDITION_FAILED | StatusCode::NOT_MODIFIED if ctx.caller_condition => {
             (ErrorKind::ConditionNotMatch, false)
         }
         StatusCode::RANGE_NOT_SATISFIABLE => (ErrorKind::RangeNotSatisfied, false),
@@ -211,6 +220,150 @@ pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
     err
 }
 
+/// Enforce OpenDAL's conjunction contract on 200 OK / 206 Partial Content
+/// responses when HTTP servers skip or relax preconditions:
+///
+/// - RFC 9110 section 13.1.4 requires origin servers (such as Caddy) to ignore
+///   `If-Unmodified-Since` when `If-Match` is present and matches.
+/// - RFC 9110 section 13.1.2 requires origin servers (such as Nginx and Caddy)
+///   to ignore `If-Modified-Since` when `If-None-Match` is present.
+/// - Nginx's default `if_modified_since exact;` returns 200/206 instead of 304
+///   when `If-Modified-Since` is later than `Last-Modified`, and skips
+///   `If-None-Match` when `If-Modified-Since` evaluates to modified.
+pub(crate) fn check_preconditions_on_success(
+    headers: &http::HeaderMap,
+    if_match: Option<&str>,
+    if_none_match: Option<&str>,
+    if_modified_since: Option<Timestamp>,
+    if_unmodified_since: Option<Timestamp>,
+) -> Result<()> {
+    if let Some(if_none_match) = if_none_match {
+        if if_none_match.trim_matches([' ', '\t']) == "*" {
+            return Err(Error::new(
+                ErrorKind::ConditionNotMatch,
+                "resource exists for If-None-Match wildcard",
+            ));
+        }
+        if let Some(etag) = parse_etag(headers)?
+            && if_none_match_matches(if_none_match, etag)
+        {
+            return Err(Error::new(
+                ErrorKind::ConditionNotMatch,
+                "resource ETag matches If-None-Match",
+            ));
+        }
+    }
+
+    if let Some(cutoff) = if_unmodified_since {
+        match parse_last_modified(headers)? {
+            Some(last_modified) if last_modified > cutoff => {
+                return Err(Error::new(
+                    ErrorKind::ConditionNotMatch,
+                    "resource was modified after If-Unmodified-Since",
+                ));
+            }
+            Some(_) => {}
+            None if if_match.is_some() => {
+                return Err(Error::new(
+                    ErrorKind::Unsupported,
+                    "cannot verify If-Unmodified-Since with If-Match without Last-Modified",
+                ));
+            }
+            None => {}
+        }
+    }
+
+    if let Some(cutoff) = if_modified_since {
+        match parse_last_modified(headers)? {
+            Some(last_modified) if last_modified <= cutoff => {
+                return Err(Error::new(
+                    ErrorKind::ConditionNotMatch,
+                    "resource was not modified after If-Modified-Since",
+                ));
+            }
+            Some(_) => {}
+            None if if_none_match.is_some() => {
+                return Err(Error::new(
+                    ErrorKind::Unsupported,
+                    "cannot verify If-Modified-Since with If-None-Match without Last-Modified",
+                ));
+            }
+            None => {}
+        }
+    }
+
+    Ok(())
+}
+
+/// Parse an RFC 9110 section 8.8.3 entity-tag (`"opaque"` or `W/"opaque"`) and
+/// return its unquoted opaque-tag bytes for weak comparison (section 8.8.3.2).
+fn parse_entity_tag_opaque(s: &str) -> Option<&[u8]> {
+    let s = s.trim_matches([' ', '\t']);
+    let quoted = s.strip_prefix("W/").unwrap_or(s);
+    let [b'"', opaque @ .., b'"'] = quoted.as_bytes() else {
+        return None;
+    };
+    opaque
+        .iter()
+        .all(|&b| matches!(b, b'!' | b'#'..=b'~' | 0x80..=0xff))
+        .then_some(opaque)
+}
+
+/// Evaluate RFC 9110 section 13.1.2 `If-None-Match` weak comparison against a
+/// response `ETag` header value.
+fn if_none_match_matches(condition: &str, response_etag: &str) -> bool {
+    let condition = condition.trim_matches([' ', '\t']);
+    if condition == "*" {
+        return true;
+    }
+
+    let Some(target_opaque) = parse_entity_tag_opaque(response_etag) else {
+        return condition == response_etag.trim_matches([' ', '\t']);
+    };
+
+    let mut rest = condition.as_bytes();
+    let mut matched = false;
+    while !rest.is_empty() {
+        while matches!(rest.first(), Some(b' ' | b'\t' | b',')) {
+            rest = &rest[1..];
+        }
+        if rest.is_empty() {
+            break;
+        }
+        if rest.starts_with(b"W/") {
+            rest = &rest[2..];
+        }
+        let Some((&b'"', after_open)) = rest.split_first() else {
+            return false;
+        };
+        let Some(close_idx) = after_open.iter().position(|&b| b == b'"') else {
+            return false;
+        };
+        let candidate = &after_open[..close_idx];
+        if !candidate
+            .iter()
+            .all(|&b| matches!(b, b'!' | b'#'..=b'~' | 0x80..=0xff))
+        {
+            return false;
+        }
+        rest = &after_open[close_idx + 1..];
+        while matches!(rest.first(), Some(b' ' | b'\t')) {
+            rest = &rest[1..];
+        }
+        if !rest.is_empty() {
+            if rest[0] != b',' {
+                return false;
+            }
+            rest = &rest[1..];
+        }
+        if candidate == target_opaque {
+            matched = true;
+        }
+    }
+
+    matched
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -234,6 +387,52 @@ mod tests {
 
         let err = parse_error(ErrorContext::new(ServiceOperation("Get")), resp);
         assert_eq!(err.kind(), ErrorKind::RangeNotSatisfied);
+    }
+
+    #[test]
+    fn test_parse_precondition_statuses_require_caller_condition() {
+        for status in [StatusCode::PRECONDITION_FAILED, StatusCode::NOT_MODIFIED] {
+            let uncond_resp = Response::builder()
+                .status(status)
+                .body(Buffer::new())
+                .expect("response must be valid");
+            let uncond_err = parse_error(ErrorContext::new(ServiceOperation("Get")), uncond_resp);
+            assert_eq!(
+                uncond_err.kind(),
+                ErrorKind::Unexpected,
+                "unsolicited {status} without caller condition must be Unexpected"
+            );
+            assert!(!uncond_err.is_temporary());
+
+            let cond_resp = Response::builder()
+                .status(status)
+                .body(Buffer::new())
+                .expect("response must be valid");
+            let cond_err = parse_error(
+                ErrorContext::new(ServiceOperation("Get")).with_caller_condition(true),
+                cond_resp,
+            );
+            assert_eq!(
+                cond_err.kind(),
+                ErrorKind::ConditionNotMatch,
+                "{status} with caller condition must be ConditionNotMatch"
+            );
+            assert!(!cond_err.is_temporary());
+        }
+    }
+
+    #[test]
+    fn test_if_none_match_weak_and_list_matching() {
+        assert!(if_none_match_matches("*", "\"e1\""));
+        assert!(if_none_match_matches(" * ", "W/\"e1\""));
+        assert!(if_none_match_matches("\"e1\"", "\"e1\""));
+        assert!(if_none_match_matches("W/\"e1\"", "\"e1\""));
+        assert!(if_none_match_matches("\"e1\"", "W/\"e1\""));
+        assert!(if_none_match_matches("W/\"a,1\", \"e1\"", "\"e1\""));
+        assert!(!if_none_match_matches("\"other\"", "\"e1\""));
+        assert!(!if_none_match_matches("invalid_etag", "\"e1\""));
+        assert!(!if_none_match_matches("\"e1\" garbage", "\"e1\""));
+        assert!(!if_none_match_matches("\"e1\", garbage", "\"e1\""));
     }
 
     #[test]

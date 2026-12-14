@@ -1,8 +1,5 @@
 # Unreleased
 
-This guide covers the upgrade from OpenDAL core 0.59.5 to 0.60.0. Bindings and
-integrations have their own package versions.
-
 ## Removed `docs::rfcs` module
 
 OpenDAL removes the doc-only `opendal::docs::rfcs` (`opendal_core::docs::rfcs`)
@@ -11,6 +8,11 @@ carries only living documentation (`DESIGN.md`, [`crate::docs::specs`], and API
 documentation). Historical RFCs remain available on their original GitHub pull
 requests and in git history; new design proposals live in
 [GitHub Discussions (Proposals)](https://github.com/apache/opendal/discussions/categories/proposals).
+
+# Upgrade to v0.60
+
+This guide covers the upgrade from OpenDAL core 0.59.5 to 0.60.0. Bindings and
+integrations have their own package versions.
 
 ## Capability accessors and storage hints
 

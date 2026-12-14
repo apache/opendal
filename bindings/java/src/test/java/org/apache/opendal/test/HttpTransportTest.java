@@ -95,6 +95,8 @@ public class HttpTransportTest {
                 if (!"HEAD".equals(exchange.getRequestMethod())) {
                     exchange.sendResponseHeaders(405, -1);
                 } else if (attempts.incrementAndGet() == 1) {
+                    // HttpServer can close the connection after sending the HEAD response.
+                    exchange.getResponseHeaders().set("Connection", "close");
                     exchange.sendResponseHeaders(503, -1);
                 } else {
                     exchange.getResponseHeaders().set("Content-Length", "8");

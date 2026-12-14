@@ -25,56 +25,44 @@ use super::core::*;
 use opendal_core::raw::*;
 use opendal_core::*;
 
-pub struct GcsLister {
+pub type GcsListers = TwoWays<oio::PageLister<GcsListPage>, GcsDeletedLister>;
+
+/// Lists live objects, then soft-deleted objects.
+pub struct GcsDeletedLister {
     ordinary: oio::PageLister<GcsListPage>,
-    soft_deleted: Option<oio::PageLister<GcsListPage>>,
+    soft_deleted: oio::PageLister<GcsListPage>,
     seen_prefixes: HashSet<String>,
 }
 
-impl GcsLister {
+impl GcsDeletedLister {
     pub fn new(core: Arc<GcsCore>, ctx: OperationContext, path: &str, args: OpList) -> Self {
-        let soft_deleted = args.deleted().then(|| {
-            oio::PageLister::new(GcsListPage {
-                core: core.clone(),
-                ctx: ctx.clone(),
-                path: path.to_string(),
-                args: args.clone(),
-                soft_deleted: true,
-            })
-        });
-        let ordinary = oio::PageLister::new(GcsListPage {
-            core,
-            ctx,
-            path: path.to_string(),
-            args,
-            soft_deleted: false,
-        });
+        let ordinary = GcsListPage::new(core.clone(), ctx.clone(), path, args.clone());
+        let soft_deleted = GcsListPage {
+            soft_deleted: true,
+            ..GcsListPage::new(core, ctx, path, args)
+        };
         Self {
-            ordinary,
-            soft_deleted,
+            ordinary: oio::PageLister::new(ordinary),
+            soft_deleted: oio::PageLister::new(soft_deleted),
             seen_prefixes: HashSet::new(),
         }
     }
 }
 
-impl oio::List for GcsLister {
+impl oio::List for GcsDeletedLister {
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         loop {
-            let entry = if let Some(entry) = self.ordinary.next().await? {
-                entry
-            } else if let Some(soft_deleted) = &mut self.soft_deleted {
-                let Some(entry) = soft_deleted.next().await? else {
-                    return Ok(None);
-                };
-                entry
-            } else {
-                return Ok(None);
+            let entry = match self.ordinary.next().await? {
+                Some(entry) => entry,
+                None => match self.soft_deleted.next().await? {
+                    Some(entry) => entry,
+                    None => return Ok(None),
+                },
             };
 
             // A delimiter prefix can appear in both streams. Directory objects
             // with generation IDs are entries in their own right.
-            if self.soft_deleted.is_some()
-                && entry.metadata().is_dir()
+            if entry.metadata().is_dir()
                 && entry.metadata().version().is_none()
                 && !entry.metadata().is_deleted()
                 && !self.seen_prefixes.insert(entry.path().to_string())
@@ -86,12 +74,24 @@ impl oio::List for GcsLister {
     }
 }
 
-struct GcsListPage {
+pub struct GcsListPage {
     core: Arc<GcsCore>,
     ctx: OperationContext,
     path: String,
     args: OpList,
     soft_deleted: bool,
+}
+
+impl GcsListPage {
+    pub fn new(core: Arc<GcsCore>, ctx: OperationContext, path: &str, args: OpList) -> Self {
+        Self {
+            core,
+            ctx,
+            path: path.to_string(),
+            args,
+            soft_deleted: false,
+        }
+    }
 }
 
 impl oio::PageList for GcsListPage {

@@ -65,16 +65,14 @@ whole metadata set. The copy applies the supplied user metadata and supported
 presentation values. It resets omitted fields to service defaults or leaves
 those fields unset. Leave all metadata options unset to clear the copied
 metadata. To change one field, also pass any representable fields you want to
-carry forward. Copy accepts user metadata, Content-Type, Content-Language,
-Content-Disposition, Content-Encoding, and Cache-Control.
+carry forward. Copy accepts user metadata, Content-Type, and Content-Language.
 
 Replacement requires `copy_with_replace_metadata`. A supplied `user_metadata`
 map, including an empty map, also requires `copy_with_user_metadata`. OpenDAL
 returns `Unsupported` before dispatch when the effective capability for a
-requested option is absent. Content-Type, Content-Language, Content-Disposition,
-Content-Encoding, and Cache-Control have no field-level persistence guarantee.
-Use `stat` on the destination after a successful copy to verify any presentation
-headers your application needs.
+requested option is absent. Content-Type and Content-Language have no
+field-level persistence guarantee. Use `stat` on the destination after a
+successful copy to verify any presentation headers your application needs.
 
 The default `replace_metadata = false` uses the service's ordinary copy
 behavior. For example, a single S3 `CopyObject` ordinarily copies the source

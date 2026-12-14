@@ -1155,25 +1155,6 @@ pub struct CopyOptions {
     /// Requires `replace_metadata`. The service applies this field on
     /// a best-effort basis. Stat the destination to verify the stored value.
     pub content_language: Option<String>,
-    /// Request the destination's Content-Disposition when replacing metadata.
-    ///
-    /// Use a value such as `inline` or `attachment; filename="report.pdf"`.
-    /// Requires `replace_metadata`. The service applies this field on
-    /// a best-effort basis. Stat the destination to verify the stored value.
-    pub content_disposition: Option<String>,
-    /// Request the destination's Content-Encoding when replacing metadata.
-    ///
-    /// Use a value such as `gzip` or `br`. OpenDAL does not encode the copied
-    /// bytes; the value describes the encoding the source content already has.
-    /// Requires `replace_metadata`. The service applies this field on
-    /// a best-effort basis. Stat the destination to verify the stored value.
-    pub content_encoding: Option<String>,
-    /// Request the destination's Cache-Control when replacing metadata.
-    ///
-    /// Use a value such as `max-age=3600` or `no-store`.
-    /// Requires `replace_metadata`. The service applies this field on
-    /// a best-effort basis. Stat the destination to verify the stored value.
-    pub cache_control: Option<String>,
     /// Asserted complete content length of the source object.
     ///
     /// OpenDAL may trust this value without reading source metadata. It can use
@@ -1224,9 +1205,6 @@ impl From<CopyOptions> for ocore::options::CopyOptions {
             user_metadata: opts.user_metadata,
             content_type: opts.content_type,
             content_language: opts.content_language,
-            content_disposition: opts.content_disposition,
-            content_encoding: opts.content_encoding,
-            cache_control: opts.cache_control,
             source_content_length_hint: opts.source_content_length_hint,
             concurrent: opts.concurrent.unwrap_or_default(),
             chunk: opts.chunk,

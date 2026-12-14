@@ -1771,6 +1771,7 @@
         "list": true,
         "list_with_glob": true,
         "read": true,
+        "read_with_suffix": true,
         "shared": true,
         "stat": true
       }

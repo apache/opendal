@@ -28,6 +28,8 @@ inputs:
     description: "This setup needs protoc or not"
   need-deny:
     description: "This setup needs cargo-deny or not"
+  need-semver-checks:
+    description: "This setup needs cargo-semver-checks or not"
   github-token:
     description: "Github Token"
     default: ""
@@ -150,6 +152,12 @@ runs:
       uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
       with:
         tool: cargo-deny@0.20.2
+
+    - name: Install cargo-semver-checks
+      if: inputs.need-semver-checks == 'true'
+      uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
+      with:
+        tool: cargo-semver-checks@0.52.0
 
     - name: Setup rocksdb on linux
       if: runner.os == 'Linux' && inputs.need-rocksdb == 'true'

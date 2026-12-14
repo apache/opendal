@@ -135,152 +135,95 @@ async fn guided_listing_skips_unreadable_discovered_directories() -> Result<()> 
     Ok(())
 }
 
-struct EagerExecutor;
+struct NoBackgroundTasks;
 
-impl Execute for EagerExecutor {
-    fn execute(&self, f: BoxedStaticFuture<()>) {
-        assert!(f.now_or_never().is_some());
+impl Execute for NoBackgroundTasks {
+    fn execute(&self, _: BoxedStaticFuture<()>) {
+        panic!("simulated glob must not spawn background work");
     }
 }
 
-/// Accepts tasks but never runs them, like a current-thread runtime that no
-/// thread drives.
-struct IdleExecutor(Mutex<Vec<BoxedStaticFuture<()>>>);
-
-impl Execute for IdleExecutor {
-    fn execute(&self, f: BoxedStaticFuture<()>) {
-        self.0.lock().unwrap().push(f);
-    }
-}
-
-/// List `pattern` without an executor, with an eager one, and with an idle one.
-/// Return the listed paths, or the error kind, and the listed directories.
-async fn list_with_executors(
-    fixture: impl Fn() -> ListFixture,
-    pattern: &str,
-) -> [(Result<Vec<String>, ErrorKind>, Vec<String>); 3] {
-    let executors = [
-        Executor::with(()),
-        Executor::with(EagerExecutor),
-        Executor::with(IdleExecutor(Mutex::default())),
+#[tokio::test]
+async fn guided_listing_visits_siblings_in_service_order() -> Result<()> {
+    let paths = [
+        "b/",
+        "b/2/",
+        "b/2/x.jpg",
+        "b/1/",
+        "b/1/x.jpg",
+        "a/",
+        "a/x.png",
+        "a/3/",
+        "a/3/x.jpg",
+        "a/1/",
+        "a/1/x.jpg",
+        "c.jpg",
     ];
-    let mut results = Vec::new();
-    for executor in executors {
-        let inner = Arc::new(fixture());
-        let ctx = OperationContext::default().with_executor(executor);
+    for (recursive, pattern, expected) in [
+        (
+            false,
+            "*/*/*.jpg",
+            &["/", "b/", "b/2/", "b/1/", "a/", "a/3/", "a/1/"][..],
+        ),
+        (true, "?/**/*.jpg", &["/", "b/", "a/"][..]),
+    ] {
+        let inner = Arc::new(ListFixture {
+            recursive,
+            ..ListFixture::tree(&paths)
+        });
+        let ctx = OperationContext::default().with_executor(Executor::with(NoBackgroundTasks));
         let op = Operator::from_parts(ctx, inner.clone()).layer(SimulateLayer::default());
-        let paths = match op.list_with("/").glob(pattern).await {
-            Ok(entries) => Ok(entries.iter().map(|e| e.path().to_owned()).collect()),
-            Err(err) => Err(err.kind()),
-        };
+        let entries = op.list_with("/").glob(pattern).await?;
+        assert_eq!(
+            entries.iter().map(Entry::path).collect::<Vec<_>>(),
+            ["b/2/x.jpg", "b/1/x.jpg", "a/3/x.jpg", "a/1/x.jpg"]
+        );
         let requests = inner.requests.lock().unwrap();
-        results.push((paths, requests.iter().map(|(p, _)| p.clone()).collect()));
+        assert_eq!(
+            requests
+                .iter()
+                .map(|(path, _)| path.as_str())
+                .collect::<Vec<_>>(),
+            expected
+        );
     }
-    results.try_into().unwrap()
-}
-
-#[tokio::test]
-async fn background_listing_keeps_entries_order_and_requests() {
-    let fixture = || {
-        ListFixture::tree(&[
-            "b/",
-            "b/2/",
-            "b/2/x.jpg",
-            "b/1/",
-            "b/1/x.jpg",
-            "a/",
-            "a/x.png",
-            "a/3/",
-            "a/3/x.jpg",
-            "a/1/",
-            "a/1/x.jpg",
-            "c.jpg",
-        ])
-    };
-    let [sequential, eager, idle] = list_with_executors(fixture, "*/*/*.jpg").await;
-    let paths = ["b/2/x.jpg", "b/1/x.jpg", "a/3/x.jpg", "a/1/x.jpg"];
-    assert_eq!(sequential.0, Ok(paths.map(String::from).to_vec()));
-    assert_eq!(
-        sequential.1,
-        ["/", "b/", "b/2/", "b/1/", "a/", "a/3/", "a/1/"]
-    );
-    assert_eq!(eager.0, sequential.0);
-    let mut eager_requests = eager.1.clone();
-    let mut sequential_requests = sequential.1.clone();
-    eager_requests.sort_unstable();
-    sequential_requests.sort_unstable();
-    assert_eq!(eager_requests, sequential_requests);
-    // The walk lists each directory itself if a background listing does not start.
-    assert_eq!(idle, sequential);
-
-    // Below each top directory, a recursive service without `start_after` filters one
-    // recursive listing.
-    let recursive = || ListFixture {
-        recursive: true,
-        start_after: false,
-        ..fixture()
-    };
-    let [sequential, eager, idle] = list_with_executors(recursive, "?/**/*.jpg").await;
-    assert_eq!(sequential.0, Ok(paths.map(String::from).to_vec()));
-    assert_eq!(sequential.1, ["/", "b/", "a/"]);
-    assert_eq!(eager.0, sequential.0);
-    assert_eq!(eager.1, ["/", "a/", "b/"]);
-    assert_eq!(idle, sequential);
-}
-
-#[tokio::test]
-async fn background_listing_returns_entries_before_an_error() -> Result<()> {
-    let fixture = || ListFixture {
-        fail_after: Some(("b/", 1)),
-        ..ListFixture::tree(&["a/", "a/1.jpg", "b/", "b/1.jpg", "b/2.jpg"])
-    };
-    for (paths, _) in list_with_executors(fixture, "*/*.jpg").await {
-        assert_eq!(paths, Err(ErrorKind::Unexpected));
-    }
-    let ctx = OperationContext::default().with_executor(Executor::with(EagerExecutor));
-    let op = Operator::from_parts(ctx, Arc::new(fixture())).layer(SimulateLayer::default());
-    let mut lister = op.lister_with("/").glob("*/*.jpg").await?;
-    assert_eq!(lister.try_next().await?.unwrap().path(), "a/1.jpg");
-    assert_eq!(lister.try_next().await?.unwrap().path(), "b/1.jpg");
-    assert!(lister.try_next().await.is_err());
     Ok(())
 }
 
 #[tokio::test]
-async fn background_listing_skips_unreadable_discovered_directories() {
-    let fixture = || ListFixture {
-        denied: Some("b/"),
-        ..ListFixture::tree(&["a/", "a/1.jpg", "b/"])
+async fn guided_listing_returns_entries_before_an_error() -> Result<()> {
+    let fixture = ListFixture {
+        fail_after: Some(("b/", 1)),
+        ..ListFixture::tree(&["a/", "a/1.jpg", "b/", "b/1.jpg", "b/2.jpg"])
     };
-    for (paths, _) in list_with_executors(fixture, "*/*.jpg").await {
-        assert_eq!(paths, Ok(vec!["a/1.jpg".to_owned()]));
-    }
+    let op = Operator::from_parts(OperationContext::default(), Arc::new(fixture))
+        .layer(SimulateLayer::default());
+    let err = op.list_with("/").glob("*/*.jpg").await.unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Unexpected);
+    let mut lister = op.lister_with("/").glob("*/*.jpg").await?;
+    assert_eq!(lister.try_next().await?.unwrap().path(), "a/1.jpg");
+    assert_eq!(lister.try_next().await?.unwrap().path(), "b/1.jpg");
+    assert_eq!(
+        lister.try_next().await.unwrap_err().kind(),
+        ErrorKind::Unexpected
+    );
+    Ok(())
 }
 
 #[tokio::test]
-async fn background_listing_uses_the_executor_timeout() {
-    /// Runs each task at submit and times it out at once.
-    struct TimeoutExecutor;
-
-    impl Execute for TimeoutExecutor {
-        fn execute(&self, f: BoxedStaticFuture<()>) {
-            assert!(f.now_or_never().is_some());
-        }
-
-        fn timeout(&self) -> Option<BoxedStaticFuture<()>> {
-            Some(Box::pin(std::future::ready(())))
-        }
-    }
-
-    let inner = Arc::new(ListFixture {
-        stalled: Some("b/"),
-        ..ListFixture::tree(&["a/", "a/1.jpg", "b/", "b/1.jpg"])
-    });
-    let ctx = OperationContext::default().with_executor(Executor::with(TimeoutExecutor));
-    let op = Operator::from_parts(ctx, inner).layer(SimulateLayer::default());
-    let err = op.list_with("/").glob("*/*.jpg").await.unwrap_err();
-    assert_eq!(err.kind(), ErrorKind::Unexpected);
-    assert!(err.is_temporary());
+async fn guided_listing_skips_an_unreadable_sibling_after_a_match() -> Result<()> {
+    let fixture = ListFixture {
+        denied: Some("b/"),
+        ..ListFixture::tree(&["a/", "a/1.jpg", "b/"])
+    };
+    let op = Operator::from_parts(OperationContext::default(), Arc::new(fixture))
+        .layer(SimulateLayer::default());
+    let entries = op.list_with("/").glob("*/*.jpg").await?;
+    assert_eq!(
+        entries.iter().map(Entry::path).collect::<Vec<_>>(),
+        ["a/1.jpg"]
+    );
+    Ok(())
 }
 
 #[tokio::test]
@@ -752,7 +695,6 @@ struct ListFixture {
     start_after: bool,
     tree: bool,
     fail_after: Option<(&'static str, usize)>,
-    stalled: Option<&'static str>,
     pages: Option<paging::FixturePages>,
 }
 
@@ -770,7 +712,6 @@ impl ListFixture {
             start_after: true,
             tree: false,
             fail_after: None,
-            stalled: None,
             pages: None,
         }
     }
@@ -842,7 +783,6 @@ impl Service for ListFixture {
         Ok(Box::new(TestLister {
             entries: entries.cloned().collect(),
             fail_after: failure,
-            stalled: self.stalled == Some(path),
         }))
     }
 
@@ -893,28 +833,17 @@ impl Service for ListFixture {
 struct TestLister {
     entries: VecDeque<oio::Entry>,
     fail_after: Option<usize>,
-    stalled: bool,
 }
 
 impl List for TestLister {
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
-        if self.stalled {
-            return std::future::pending().await;
-        }
         if self.fail_after == Some(0) {
             return Err(Error::new(ErrorKind::Unexpected, "list failed"));
         }
-        Ok(self.next_buffered(oio::BufferedEntries))
-    }
-
-    fn next_buffered(&mut self, _: oio::BufferedEntries) -> Option<oio::Entry> {
-        if self.stalled || self.fail_after == Some(0) {
-            return None;
-        }
-        let entry = self.entries.pop_front()?;
+        let entry = self.entries.pop_front();
         if let Some(remaining) = &mut self.fail_after {
             *remaining -= 1;
         }
-        Some(entry)
+        Ok(entry)
     }
 }

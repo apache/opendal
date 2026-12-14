@@ -8041,6 +8041,7 @@ dependencies = [
  "http 1.5.0",
  "log",
  "opendal-core",
+ "opendal-executor-tokio",
  "percent-encoding",
  "quick-xml",
  "reqsign-command-execute-tokio",

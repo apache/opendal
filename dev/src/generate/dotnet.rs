@@ -50,6 +50,9 @@ use super::capability;
 use super::core_options::{self, OptionField, OptionKind, OptionsStruct};
 use super::metadata::{self, MetadataKind};
 use super::parser::{Config, ConfigType, Services, sorted_services};
+use super::rustdoc::{
+    ServiceDocTarget, error_kind_variants, resolve_service_code_span, rewrite_service_doc,
+};
 
 /// Render model handed to the capability templates, with every casing
 /// precomputed so the templates stay purely structural.
@@ -952,6 +955,7 @@ fn service_identity(srv: &str) -> (String, String) {
 }
 
 fn generate_service_configs(workspace_dir: &Path, services: Services) -> Result<()> {
+    let error_kinds = error_kind_variants(&workspace_dir.join("core/core/src/types/error.rs"))?;
     let srvs = sorted_services(services, enabled_service);
 
     let mut env = Environment::new();
@@ -965,7 +969,7 @@ fn generate_service_configs(workspace_dir: &Path, services: Services) -> Result<
         let fields = srvs[name]
             .config
             .iter()
-            .map(config_field)
+            .map(|config| config_field(config, &error_kinds))
             .collect::<Vec<ConfigField>>();
 
         let rendered = tmpl.render(context! {
@@ -983,7 +987,7 @@ fn generate_service_configs(workspace_dir: &Path, services: Services) -> Result<
     Ok(())
 }
 
-fn config_field(config: &Config) -> ConfigField {
+fn config_field(config: &Config, error_kinds: &[String]) -> ConfigField {
     let pascal = heck::AsUpperCamelCase(&config.name).to_string();
 
     // Strings and durations stay nullable even when core requires them, so a
@@ -1032,8 +1036,18 @@ fn config_field(config: &Config) -> ConfigField {
         check_null,
         value_expr,
         deprecated,
-        doc: xml_escape(&single_line(&config.comments)),
+        doc: service_config_doc(&config.comments, error_kinds),
     }
+}
+
+fn service_config_doc(comments: &str, error_kinds: &[String]) -> String {
+    let text = single_line(comments).replace("Builder::build", "Building the operator");
+    rewrite_service_doc(&text, xml_escape, |code| {
+        match resolve_service_code_span(code, error_kinds)? {
+            ServiceDocTarget::Operator => Some("<see cref=\"Operator\"/>".to_string()),
+            ServiceDocTarget::ErrorKind(kind) => Some(format!("<see cref=\"ErrorCode.{kind}\"/>")),
+        }
+    })
 }
 
 fn to_option_string(pascal: &str) -> String {
@@ -1164,6 +1178,39 @@ mod tests {
         assert_eq!(
             capability_refs(&lines),
             ["Capability.CopyCanMulti", "Capability.CopyMultiMinSize"]
+        );
+    }
+
+    #[test]
+    fn test_service_config_docs_translate_core_references() {
+        let service_config_dir =
+            crate::workspace_dir().join("bindings/dotnet/OpenDAL/ServiceConfig");
+        let redis = fs::read_to_string(service_config_dir.join("RedisServiceConfig.cs")).unwrap();
+        assert!(redis.contains("can briefly return <see cref=\"ErrorCode.NotFound\"/>"));
+        assert!(!redis.contains("ErrorKind::"));
+
+        let hdfs =
+            fs::read_to_string(service_config_dir.join("HdfsNativeServiceConfig.cs")).unwrap();
+        assert!(hdfs.contains(
+            "through <see cref=\"Operator\"/>, fails with <see cref=\"ErrorCode.ConfigInvalid\"/>"
+        ));
+        assert!(!hdfs.contains("Operator::new"));
+        assert!(!hdfs.contains("`ConfigInvalid`"));
+
+        let hf =
+            fs::read_to_string(service_config_dir.join("HuggingfaceServiceConfig.cs")).unwrap();
+        assert!(!hf.contains("HfBuilder::"));
+
+        let monoiofs =
+            fs::read_to_string(service_config_dir.join("MonoiofsServiceConfig.cs")).unwrap();
+        assert!(monoiofs.contains("Building the operator will return error if not set."));
+        assert!(!monoiofs.contains("Builder::build"));
+
+        let moka = fs::read_to_string(service_config_dir.join("MokaServiceConfig.cs")).unwrap();
+        assert!(
+            moka.contains(
+                "[`moka::future::CacheBuilder::max_capacity`](https://docs.rs/moka/latest/moka/future/struct.CacheBuilder.html#method.max_capacity)"
+            )
         );
     }
 }

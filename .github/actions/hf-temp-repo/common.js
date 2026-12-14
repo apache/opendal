@@ -19,8 +19,54 @@
 
 const fs = require("fs");
 const https = require("https");
+const timers = require("node:timers/promises");
 
-function hfRequest(method, path, token, body) {
+const API_QUOTA_WINDOW_SECONDS = 5 * 60;
+
+async function hfRequest(method, path, token, body) {
+  let response = await hfRequestOnce(method, path, token, body);
+  // A transport error or 5xx can leave the outcome of a create unknown.
+  if (response.statusCode === 429) {
+    const delay = rateLimitDelaySeconds(response.headers, response.result);
+    if (delay !== undefined) {
+      console.log(`Hugging Face API quota exhausted. Retrying in ${delay}s.`);
+      await timers.setTimeout(delay * 1000);
+      response = await hfRequestOnce(method, path, token, body);
+    }
+  }
+
+  const { statusCode, headers, result } = response;
+  if (statusCode >= 200 && statusCode < 300) {
+    return result;
+  }
+
+  // Prefer the structured error header to avoid logging large HTML pages.
+  const message =
+    headers["x-error-message"] || result.slice(0, 200) || "unknown error";
+  throw new Error(`HTTP ${statusCode}: ${message}`);
+}
+
+function rateLimitDelaySeconds(headers, result) {
+  const apiReset = /(?:^|,)\s*"api"\s*;\s*r=0\s*;\s*t=(\d+)\s*(?:,|$)/.exec(
+    headers.ratelimit
+  )?.[1];
+  const message = headers["x-error-message"] || result;
+  const shortQuota = /\b\d[\d,]* api requests per 5 minutes\b/i.test(message);
+  if (apiReset === undefined && !shortQuota) {
+    return;
+  }
+
+  const reset =
+    headers["retry-after"] ?? apiReset ?? String(API_QUOTA_WINDOW_SECONDS);
+  const seconds = Number(reset);
+  if (!/^\d+$/.test(reset) || seconds > API_QUOTA_WINDOW_SECONDS) {
+    return;
+  }
+  // Allow for a reset time rounded to a whole second.
+  return seconds + 1;
+}
+
+function hfRequestOnce(method, path, token, body) {
   return new Promise((resolve, reject) => {
     const data = body ? JSON.stringify(body) : null;
     const req = https.request(
@@ -40,16 +86,7 @@ function hfRequest(method, path, token, body) {
         let result = "";
         res.on("data", (chunk) => (result += chunk));
         res.on("end", () => {
-          if (res.statusCode >= 200 && res.statusCode < 300) {
-            resolve(result);
-          } else {
-            // Prefer the structured error header to avoid logging large HTML pages.
-            const msg =
-              res.headers["x-error-message"] ||
-              result.slice(0, 200) ||
-              "unknown error";
-            reject(new Error(`HTTP ${res.statusCode}: ${msg}`));
-          }
+          resolve({ statusCode: res.statusCode, headers: res.headers, result });
         });
       }
     );

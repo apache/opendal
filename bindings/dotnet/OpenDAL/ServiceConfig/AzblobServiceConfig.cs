@@ -62,7 +62,7 @@ namespace OpenDAL.ServiceConfig
         /// </summary>
         public string? EncryptionAlgorithm { get; init; }
         /// <summary>
-        /// The Base64-encoded AES-256 customer-provided encryption key. The key must decode to exactly 32 bytes. Building an operator returns `ConfigInvalid` for invalid Base64 or a different decoded length.
+        /// The Base64-encoded AES-256 customer-provided encryption key. The key must decode to exactly 32 bytes. Building an operator returns <see cref="ErrorCode.ConfigInvalid"/> for invalid Base64 or a different decoded length.
         /// </summary>
         public string? EncryptionKey { get; init; }
         /// <summary>

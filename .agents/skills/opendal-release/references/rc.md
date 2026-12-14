@@ -5,13 +5,11 @@ Repository paths and shell commands are relative to the repository root.
 ## Weekly ATR Preparation
 
 Read `website/community/release/weekly.md` and the selected revision of
-`.github/workflows/weekly_release.yml` before operating this path. Scheduled
-preparation runs on Thursday at 00:00 UTC and uses that cutoff; manual dispatch
-pins the selected commit.
+`.github/workflows/weekly_release.yml` before preparing a candidate. An ASF-linked committer dispatches the weekly
+workflow on main. The run pins the commit selected at dispatch.
 The workflow prepares package versions, pushes `releases/<version>-rc.N` and its lightweight
 RC tag with the first unused `rc.N` number for its version, and calls
-`release-compose.yml` to build, sign and upload source archives. Signing accepts
-both schedule and manual dispatch events. Disabled downstream workflows are
+`release-compose.yml` to build, sign and upload source archives. Source signing requires a manual dispatch. Disabled downstream workflows are
 skipped and listed in the run summary.
 Do not add a manual version PR or rebuild an already staged candidate by default.
 
@@ -20,16 +18,16 @@ Merging a workflow fix does not change earlier runs or backfill their downstream
 jobs. The weekly `builds` job dispatches the existing workflows automatically;
 no human needs to trigger each build in a normal run. The `notify` job waits for
 compose and dispatch, then posts a preparation notice. It does not wait for all
-downstream results. `release_lifecycle.yml` separately observes ATR hourly and
-calls `release_publish.yml` after a resolved passing vote. The notice includes the
+downstream results. `release_lifecycle.yml` observes ATR hourly and
+posts a reminder to dispatch `release_publish.yml` after a resolved passing vote. The notice includes the
 verified revision's CLI commands and the announcement draft for RM review.
 
 For ATR OIDC, register `.github/workflows/weekly_release.yml` as an allowed compose
 caller alongside `.github/workflows/release-compose.yml`. Inspect the actual ATR
 permission error and initiating actor before changing artifacts or source code.
-After correcting external configuration, rerun failed jobs on the original run
-when its candidate and completed outputs remain usable. Rerunning all jobs can
-run preparation again and create another candidate.
+To resume an ATR upload after correcting its cause, dispatch `release-compose.yml`
+for the existing RC branch, candidate SHA and RC name. ATR requires a fresh run
+for OIDC. A new weekly dispatch prepares another candidate.
 
 ## Manual RC Tagging
 

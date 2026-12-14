@@ -1105,7 +1105,10 @@ impl Operator {
         Ok(BlockingLister(l))
     }
 
-    /// Get a presigned request for read.
+    /// Get a presigned read request. On services that support response
+    /// header overrides, `contentDisposition` can set the download filename.
+    /// A bounded range must have a positive `size` and a last byte offset
+    /// no greater than `2^64 - 1`.
     ///
     /// Unit of `expires` is seconds. The value must be an integer between 1 and
     /// 4294967295.
@@ -1113,11 +1116,9 @@ impl Operator {
     /// ### Example
     ///
     /// ```javascript
-    /// const req = await op.presignRead(path, parseInt(expires));
-    ///
-    /// console.log("method: ", req.method);
-    /// console.log("url: ", req.url);
-    /// console.log("headers: ", req.headers);
+    /// const req = await op.presignRead(path, 3600, {
+    ///   contentDisposition: 'attachment; filename="report.csv"',
+    /// });
     /// ```
     #[napi(ts_return_type = "Promise<PresignedRequest>")]
     pub fn presign_read<'env>(
@@ -1125,19 +1126,31 @@ impl Operator {
         env: &'env Env,
         path: String,
         expires: f64,
+        #[napi(
+            ts_arg_type = "Omit<ReadOptions, 'chunk' | 'concurrent' | 'gap' | 'contentLengthHint' | 'limit'> | undefined | null"
+        )]
+        options: Option<options::ReadOptions>,
     ) -> Result<PromiseRaw<'env, PresignedRequest>> {
         let op = self.async_op.clone();
         let env_shutdown = subscribe_env_shutdown(env)?;
         env.spawn_future(until_env_shutdown(env_shutdown, async move {
+            let options = ReadOptions::try_from(options.unwrap_or_default())?;
+            if options.range.size().is_some() && options.range.to_header().is_empty() {
+                return Err(Error::new(
+                    Status::InvalidArg,
+                    "offset and size must form a valid HTTP byte range",
+                ));
+            }
             let res = op
-                .presign_read(&path, parse_expires_secs(expires)?)
+                .presign_read_options(&path, parse_expires_secs(expires)?, options)
                 .await
                 .map_err(format_napi_error)?;
             Ok(PresignedRequest::new(res))
         }))
     }
 
-    /// Get a presigned request for `write`.
+    /// Get a presigned write request. Send the returned headers with the upload.
+    /// If you supply a checksum, pass the precomputed digest of the full file.
     ///
     /// Unit of `expires` is seconds. The value must be an integer between 1 and
     /// 4294967295.
@@ -1145,11 +1158,8 @@ impl Operator {
     /// ### Example
     ///
     /// ```javascript
-    /// const req = await op.presignWrite(path, parseInt(expires));
-    ///
-    /// console.log("method: ", req.method);
-    /// console.log("url: ", req.url);
-    /// console.log("headers: ", req.headers);
+    /// const req = await op.presignWrite(path, 3600, { contentType: "text/csv" });
+    /// await fetch(req.url, { method: req.method, headers: req.headers, body: data });
     /// ```
     #[napi(ts_return_type = "Promise<PresignedRequest>")]
     pub fn presign_write<'env>(
@@ -1157,19 +1167,24 @@ impl Operator {
         env: &'env Env,
         path: String,
         expires: f64,
+        #[napi(
+            ts_arg_type = "(Omit<WriteOptions, 'chunk' | 'concurrent' | 'append' | 'expires' | 'checksum'> & { checksum?: Checksum }) | undefined | null"
+        )]
+        options: Option<options::WriteOptions>,
     ) -> Result<PromiseRaw<'env, PresignedRequest>> {
         let op = self.async_op.clone();
         let env_shutdown = subscribe_env_shutdown(env)?;
         env.spawn_future(until_env_shutdown(env_shutdown, async move {
+            let options = WriteOptions::try_from(options.unwrap_or_default())?;
             let res = op
-                .presign_write(&path, parse_expires_secs(expires)?)
+                .presign_write_options(&path, parse_expires_secs(expires)?, options)
                 .await
                 .map_err(format_napi_error)?;
             Ok(PresignedRequest::new(res))
         }))
     }
 
-    /// Get a presigned request for stat.
+    /// Get a presigned stat request.
     ///
     /// Unit of `expires` is seconds. The value must be an integer between 1 and
     /// 4294967295.
@@ -1177,11 +1192,7 @@ impl Operator {
     /// ### Example
     ///
     /// ```javascript
-    /// const req = await op.presignStat(path, parseInt(expires));
-    ///
-    /// console.log("method: ", req.method);
-    /// console.log("url: ", req.url);
-    /// console.log("headers: ", req.headers);
+    /// const req = await op.presignStat(path, 3600, { ifMatch: etag });
     /// ```
     #[napi(ts_return_type = "Promise<PresignedRequest>")]
     pub fn presign_stat<'env>(
@@ -1189,19 +1200,26 @@ impl Operator {
         env: &'env Env,
         path: String,
         expires: f64,
+        #[napi(ts_arg_type = "Omit<StatOptions, 'checksum'> | undefined | null")] options: Option<
+            options::StatOptions,
+        >,
     ) -> Result<PromiseRaw<'env, PresignedRequest>> {
         let op = self.async_op.clone();
         let env_shutdown = subscribe_env_shutdown(env)?;
         env.spawn_future(until_env_shutdown(env_shutdown, async move {
+            let options = match options {
+                Some(options) => StatOptions::try_from(options)?,
+                None => StatOptions::default(),
+            };
             let res = op
-                .presign_stat(&path, parse_expires_secs(expires)?)
+                .presign_stat_options(&path, parse_expires_secs(expires)?, options)
                 .await
                 .map_err(format_napi_error)?;
             Ok(PresignedRequest::new(res))
         }))
     }
 
-    /// Get a presigned request for delete.
+    /// Get a presigned delete request.
     ///
     /// Unit of `expires` is seconds. The value must be an integer between 1 and
     /// 4294967295.
@@ -1209,11 +1227,7 @@ impl Operator {
     /// ### Example
     ///
     /// ```javascript
-    /// const req = await op.presignDelete(path, parseInt(expires));
-    ///
-    /// console.log("method: ", req.method);
-    /// console.log("url: ", req.url);
-    /// console.log("headers: ", req.headers);
+    /// const req = await op.presignDelete(path, 3600, { version });
     /// ```
     #[napi(ts_return_type = "Promise<PresignedRequest>")]
     pub fn presign_delete<'env>(
@@ -1221,12 +1235,15 @@ impl Operator {
         env: &'env Env,
         path: String,
         expires: f64,
+        #[napi(ts_arg_type = "Omit<DeleteOptions, 'recursive'> | undefined | null")]
+        options: Option<options::DeleteOptions>,
     ) -> Result<PromiseRaw<'env, PresignedRequest>> {
         let op = self.async_op.clone();
         let env_shutdown = subscribe_env_shutdown(env)?;
         env.spawn_future(until_env_shutdown(env_shutdown, async move {
+            let options = options.map_or_else(DeleteOptions::default, DeleteOptions::from);
             let res = op
-                .presign_delete(&path, parse_expires_secs(expires)?)
+                .presign_delete_options(&path, parse_expires_secs(expires)?, options)
                 .await
                 .map_err(format_napi_error)?;
             Ok(PresignedRequest::new(res))

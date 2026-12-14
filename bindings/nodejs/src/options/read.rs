@@ -146,15 +146,15 @@ pub struct ReadOptions {
     pub if_unmodified_since: Option<String>,
 
     /// Request a `content-type` response header override from services that
-    /// support it. `presignRead(path, expires)` takes no options, so presigned reads cannot request one.
+    /// support it, including for presigned read requests.
     pub content_type: Option<String>,
 
     /// Request a `cache-control` response header override from services that
-    /// support it. `presignRead(path, expires)` takes no options, so presigned reads cannot request one.
+    /// support it, including for presigned read requests.
     pub cache_control: Option<String>,
 
     /// Request a `content-disposition` response header override from services
-    /// that support it. `presignRead(path, expires)` takes no options, so presigned reads cannot request one.
+    /// that support it, including for presigned read requests.
     pub content_disposition: Option<String>,
 
     /// Return at most this many bytes from the start of the selected range,
@@ -166,8 +166,8 @@ pub struct ReadOptions {
     /// accessing storage. Without a `limit`, a read with a `size` requires the
     /// full requested length.
     ///
-    /// Setting a `limit` with a positive `chunk` or with `concurrent` greater
-    /// than one produces an error whose message includes `ConfigInvalid`.
+    /// Setting a `limit` with a positive `chunk`, with `concurrent` greater
+    /// than one, or when presigning a read produces an error whose message includes `ConfigInvalid`.
     ///
     /// A negative value, or one above `2^64 - 1`, fails the operation.
     pub limit: Option<napi::bindgen_prelude::BigInt>,

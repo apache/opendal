@@ -70,9 +70,19 @@ impl oio::PageList for AzfileLister {
             ));
         }
 
+        // Entry paths must be built from a directory prefix, even when the
+        // requested path has no trailing slash.
+        let prefix = if self.path.is_empty() {
+            String::new()
+        } else if self.path.ends_with('/') {
+            self.path.clone()
+        } else {
+            format!("{}/", self.path)
+        };
+
         // Return self at the first page.
         if ctx.token.is_empty() && !ctx.done {
-            let e = oio::Entry::new(&self.path, MetadataBuilder::dir().build());
+            let e = oio::Entry::new(&prefix, MetadataBuilder::dir().build());
             ctx.entries.push_back(e);
         }
 
@@ -97,7 +107,7 @@ impl oio::PageList for AzfileLister {
             let mut meta = MetadataBuilder::file(content_length);
             meta.etag(file.properties.etag)
                 .last_modified(Timestamp::parse_rfc2822(&file.properties.last_modified)?);
-            let path = self.path.clone().trim_start_matches('/').to_string() + &file.name;
+            let path = prefix.trim_start_matches('/').to_string() + &file.name;
             ctx.entries.push_back(oio::Entry::new(&path, meta.build()));
         }
 
@@ -105,7 +115,7 @@ impl oio::PageList for AzfileLister {
             let mut meta = MetadataBuilder::dir();
             meta.etag(dir.properties.etag)
                 .last_modified(Timestamp::parse_rfc2822(&dir.properties.last_modified)?);
-            let path = self.path.clone().trim_start_matches('/').to_string() + &dir.name + "/";
+            let path = prefix.trim_start_matches('/').to_string() + &dir.name + "/";
             ctx.entries.push_back(oio::Entry::new(&path, meta.build()));
         }
 
@@ -175,6 +185,8 @@ struct Properties {
 mod tests {
     use quick_xml::de::from_str;
 
+    use crate::{backend::AzfileBuilder, config::AzfileConfig};
+
     use super::*;
 
     #[test]
@@ -232,5 +244,83 @@ mod tests {
             results.entries.directory[0].properties.etag,
             "\\\"0x8DBCD76C58C3E96\\\""
         );
+    }
+
+    #[tokio::test]
+    async fn list_entries_keep_directory_prefix() {
+        struct ScriptedTransport;
+
+        impl HttpTransport for ScriptedTransport {
+            async fn fetch(&self, _req: http::Request<Buffer>) -> Result<http::Response<HttpBody>> {
+                let body = r#"<?xml version="1.0" encoding="utf-8"?>
+<EnumerationResults>
+  <Entries>
+    <File>
+      <Name>a.txt</Name><FileId>1</FileId>
+      <Properties>
+        <Content-Length>5</Content-Length>
+        <CreationTime>2023-09-25T12:43:05.8483527Z</CreationTime>
+        <LastAccessTime>2023-09-25T12:43:05.8483527Z</LastAccessTime>
+        <LastWriteTime>2023-09-25T12:43:08.6337775Z</LastWriteTime>
+        <ChangeTime>2023-09-25T12:43:08.6337775Z</ChangeTime>
+        <Last-Modified>Mon, 25 Sep 2023 12:43:08 GMT</Last-Modified>
+        <Etag>0xETAG</Etag>
+      </Properties>
+    </File>
+    <Directory>
+      <Name>sub</Name><FileId>2</FileId>
+      <Properties>
+        <CreationTime>2023-09-25T12:43:05.8483527Z</CreationTime>
+        <LastAccessTime>2023-09-25T12:43:05.8483527Z</LastAccessTime>
+        <LastWriteTime>2023-09-25T12:43:08.6337775Z</LastWriteTime>
+        <ChangeTime>2023-09-25T12:43:08.6337775Z</ChangeTime>
+        <Last-Modified>Mon, 25 Sep 2023 12:43:08 GMT</Last-Modified>
+        <Etag>0xETAG</Etag>
+      </Properties>
+    </Directory>
+  </Entries>
+  <NextMarker />
+</EnumerationResults>"#;
+                let buf = Buffer::from(body.to_string());
+                let len = buf.len() as u64;
+                Ok(http::Response::builder()
+                    .status(StatusCode::OK)
+                    .body(HttpBody::new(
+                        futures::stream::iter(vec![Ok(buf)]),
+                        Some(len),
+                    ))
+                    .expect("response must build"))
+            }
+        }
+
+        for (path, expected) in [
+            ("", vec!["/", "a.txt", "sub/"]),
+            ("dir", vec!["dir/", "dir/a.txt", "dir/sub/"]),
+            ("dir/", vec!["dir/", "dir/a.txt", "dir/sub/"]),
+            (
+                "nested/dir",
+                vec!["nested/dir/", "nested/dir/a.txt", "nested/dir/sub/"],
+            ),
+        ] {
+            let op = Operator::new(AzfileBuilder {
+                config: AzfileConfig {
+                    endpoint: Some("https://account.file.core.windows.net".to_string()),
+                    share_name: "share".to_string(),
+                    account_name: Some("account".to_string()),
+                    account_key: Some("a2V5".to_string()),
+                    ..Default::default()
+                },
+                credential_provider: None,
+            })
+            .unwrap()
+            .with_context(
+                OperationContext::new()
+                    .with_http_transport(HttpTransporter::new(ScriptedTransport)),
+            );
+
+            let entries = op.list(path).await.unwrap();
+            let paths: Vec<String> = entries.iter().map(|e| e.path().to_string()).collect();
+            assert_eq!(paths, expected, "path={path}");
+        }
     }
 }

@@ -7787,6 +7787,7 @@ name = "opendal-service-azfile"
 version = "0.60.0"
 dependencies = [
  "bytes",
+ "futures",
  "http 1.5.0",
  "log",
  "opendal-core",

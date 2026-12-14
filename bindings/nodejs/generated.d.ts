@@ -1070,7 +1070,10 @@ export declare class Operator {
    */
   listerSync(path: string, options?: ListOptions | undefined | null): BlockingLister
   /**
-   * Get a presigned request for read.
+   * Get a presigned read request. On services that support response
+   * header overrides, `contentDisposition` can set the download filename.
+   * A bounded range must have a positive `size` and a last byte offset
+   * no greater than `2^64 - 1`.
    *
    * Unit of `expires` is seconds. The value must be an integer between 1 and
    * 4294967295.
@@ -1078,16 +1081,15 @@ export declare class Operator {
    * ### Example
    *
    * ```javascript
-   * const req = await op.presignRead(path, parseInt(expires));
-   *
-   * console.log("method: ", req.method);
-   * console.log("url: ", req.url);
-   * console.log("headers: ", req.headers);
+   * const req = await op.presignRead(path, 3600, {
+   *   contentDisposition: 'attachment; filename="report.csv"',
+   * });
    * ```
    */
-  presignRead(path: string, expires: number): Promise<PresignedRequest>
+  presignRead(path: string, expires: number, options?: Omit<ReadOptions, 'chunk' | 'concurrent' | 'gap' | 'contentLengthHint' | 'limit'> | undefined | null): Promise<PresignedRequest>
   /**
-   * Get a presigned request for `write`.
+   * Get a presigned write request. Send the returned headers with the upload.
+   * If you supply a checksum, pass the precomputed digest of the full file.
    *
    * Unit of `expires` is seconds. The value must be an integer between 1 and
    * 4294967295.
@@ -1095,16 +1097,13 @@ export declare class Operator {
    * ### Example
    *
    * ```javascript
-   * const req = await op.presignWrite(path, parseInt(expires));
-   *
-   * console.log("method: ", req.method);
-   * console.log("url: ", req.url);
-   * console.log("headers: ", req.headers);
+   * const req = await op.presignWrite(path, 3600, { contentType: "text/csv" });
+   * await fetch(req.url, { method: req.method, headers: req.headers, body: data });
    * ```
    */
-  presignWrite(path: string, expires: number): Promise<PresignedRequest>
+  presignWrite(path: string, expires: number, options?: (Omit<WriteOptions, 'chunk' | 'concurrent' | 'append' | 'expires' | 'checksum'> & { checksum?: Checksum }) | undefined | null): Promise<PresignedRequest>
   /**
-   * Get a presigned request for stat.
+   * Get a presigned stat request.
    *
    * Unit of `expires` is seconds. The value must be an integer between 1 and
    * 4294967295.
@@ -1112,16 +1111,12 @@ export declare class Operator {
    * ### Example
    *
    * ```javascript
-   * const req = await op.presignStat(path, parseInt(expires));
-   *
-   * console.log("method: ", req.method);
-   * console.log("url: ", req.url);
-   * console.log("headers: ", req.headers);
+   * const req = await op.presignStat(path, 3600, { ifMatch: etag });
    * ```
    */
-  presignStat(path: string, expires: number): Promise<PresignedRequest>
+  presignStat(path: string, expires: number, options?: Omit<StatOptions, 'checksum'> | undefined | null): Promise<PresignedRequest>
   /**
-   * Get a presigned request for delete.
+   * Get a presigned delete request.
    *
    * Unit of `expires` is seconds. The value must be an integer between 1 and
    * 4294967295.
@@ -1129,14 +1124,10 @@ export declare class Operator {
    * ### Example
    *
    * ```javascript
-   * const req = await op.presignDelete(path, parseInt(expires));
-   *
-   * console.log("method: ", req.method);
-   * console.log("url: ", req.url);
-   * console.log("headers: ", req.headers);
+   * const req = await op.presignDelete(path, 3600, { version });
    * ```
    */
-  presignDelete(path: string, expires: number): Promise<PresignedRequest>
+  presignDelete(path: string, expires: number, options?: Omit<DeleteOptions, 'recursive'> | undefined | null): Promise<PresignedRequest>
   /** Add a layer to this operator. */
   layer(layer: ExternalObject<Layer>): Operator
 }
@@ -2236,17 +2227,17 @@ export interface ReadOptions {
   ifUnmodifiedSince?: string
   /**
    * Request a `content-type` response header override from services that
-   * support it. `presignRead(path, expires)` takes no options, so presigned reads cannot request one.
+   * support it, including for presigned read requests.
    */
   contentType?: string
   /**
    * Request a `cache-control` response header override from services that
-   * support it. `presignRead(path, expires)` takes no options, so presigned reads cannot request one.
+   * support it, including for presigned read requests.
    */
   cacheControl?: string
   /**
    * Request a `content-disposition` response header override from services
-   * that support it. `presignRead(path, expires)` takes no options, so presigned reads cannot request one.
+   * that support it, including for presigned read requests.
    */
   contentDisposition?: string
   /**
@@ -2259,8 +2250,8 @@ export interface ReadOptions {
    * accessing storage. Without a `limit`, a read with a `size` requires the
    * full requested length.
    *
-   * Setting a `limit` with a positive `chunk` or with `concurrent` greater
-   * than one produces an error whose message includes `ConfigInvalid`.
+   * Setting a `limit` with a positive `chunk`, with `concurrent` greater
+   * than one, or when presigning a read produces an error whose message includes `ConfigInvalid`.
    *
    * A negative value, or one above `2^64 - 1`, fails the operation.
    */

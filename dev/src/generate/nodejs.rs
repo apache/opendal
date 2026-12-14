@@ -530,9 +530,8 @@ const READ_OPTIONS: JsOptions = JsOptions {
             ],
         ),
     ],
-    // JS reads take an `offset` and a `size` but no suffix range, JS has no
-    // `Writer::copy_from_options`, and `presignRead(path, expires)` takes no
-    // options.
+    // JS reads take an `offset` and a `size` but no suffix range, and JS has
+    // no `Writer::copy_from_options`.
     rewrites: &[
         (
             "A read with a zero limit or an empty range validates",
@@ -546,23 +545,13 @@ const READ_OPTIONS: JsOptions = JsOptions {
             "Without a limit, bounded forward ranges require the\nfull requested length.",
             "Without a `limit`, a read with a `size` requires the\nfull requested length.",
         ),
-        (
-            concat!(
-                "Setting a limit with a positive `chunk`, with `concurrent` greater\n",
-                "than one, or when presigning a read produces",
-            ),
-            "Setting a `limit` with a positive `chunk` or with `concurrent` greater\nthan one produces",
-        ),
+        ("Setting a limit", "Setting a `limit`"),
         (
             concat!(
                 "\n\n`crate::Writer::copy_from_options` copies at most the same number of\n",
                 "bytes from the start of the selected range.",
             ),
             "",
-        ),
-        (
-            ", including for presigned read requests.",
-            ". `presignRead(path, expires)` takes no options, so presigned reads cannot request one.",
         ),
     ],
     path: None,
@@ -2051,15 +2040,10 @@ mod tests {
         ] {
             assert!(chunk.contains(expected), "{chunk}");
         }
-        // `presignRead(path, expires)` takes no options, so the overrides
-        // apply to `read()` and `readSync()` only.
         for member in ["content_type", "cache_control", "content_disposition"] {
             let doc = field_doc(&rendered, member).join(" ");
             assert!(
-                doc.ends_with(
-                    "support it. `presignRead(path, expires)` takes no options, so presigned reads \
-                     cannot request one."
-                ),
+                doc.ends_with("support it, including for presigned read requests."),
                 "{member}: {doc}"
             );
         }
@@ -2068,20 +2052,18 @@ mod tests {
             .filter(|line| line.trim_start().starts_with("///"))
             .collect();
         // JS reads select a forward range with `offset` and `size`, and JS has
-        // no `Writer::copy_from_options` or presigned read options.
+        // no `Writer::copy_from_options`.
         let limit = field_doc(&rendered, "limit").join(" ");
         for expected in [
             "A non-zero `limit` with an `offset` at or beyond the end of the file produces an \
              error whose message includes `RangeNotSatisfied`.",
             "Without a `limit`, a read with a `size` requires the full requested length.",
-            "Setting a `limit` with a positive `chunk` or with `concurrent` greater than one \
-             produces an error whose message includes `ConfigInvalid`.",
+            "Setting a `limit` with a positive `chunk`, with `concurrent` greater than one, \
+             or when presigning a read produces an error whose message includes `ConfigInvalid`.",
         ] {
             assert!(limit.contains(expected), "{limit}");
         }
         for rust in [
-            "presigned read requests",
-            "presigning",
             "copy_from_options",
             "forward",
             "suffix",

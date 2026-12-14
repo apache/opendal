@@ -155,15 +155,34 @@ Both require a service that supports them; see
 
 ## Generate a presigned URL
 
-Hand a time-limited URL to a third party so they can access an object without
-your credentials. The `expires` argument is in seconds:
+Give a third party temporary access to an object without sharing your
+credentials. Pass the lifetime in seconds. On services that support response
+header overrides, you can suggest a download filename without changing the
+stored object:
 
 ```javascript
-const req = await op.presignRead("path/to/file", 3600);  // expires in 3600s
-console.log(req.method, req.url);
-console.log(req.headers);
+const req = await op.presignRead("reports/latest", 3600, {
+  contentDisposition: 'attachment; filename="report.csv"',
+});
 ```
 
-`presignWrite`, `presignStat`, and `presignDelete` are available too, on
-services that support presigning.
+`presignRead`, `presignWrite`, `presignStat`, and `presignDelete` accept an
+optional third argument with the corresponding operation's request options.
+Support varies by service. Local transfer settings such as `chunk` and
+`concurrent` do not apply. Presigned requests cannot use a read `limit`,
+append data, set the object's expiration, or delete recursively.
+
+Send the returned method and headers along with the URL. For example, to
+upload a CSV file:
+
+```javascript
+const upload = await op.presignWrite("reports/latest", 3600, {
+  contentType: "text/csv",
+});
+await fetch(upload.url, {
+  method: upload.method,
+  headers: upload.headers,
+  body: csv,
+});
+```
 </content>

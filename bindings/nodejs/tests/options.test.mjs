@@ -19,6 +19,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { Operator } from '../index.mjs'
+import { CHECK_DIGESTS } from './utils.mjs'
 
 const path = 'options-bigint'
 const content = Buffer.from('0123456789abcdef')
@@ -317,6 +318,80 @@ describe('numeric options', () => {
       await op.write(path, 'sequential', { concurrent: 0 })
       expect((await op.read(path)).toString()).toBe('sequential')
     })
+  })
+})
+
+describe('presign options', () => {
+  // Sign locally without loading credentials or sending requests.
+  const op = new Operator('s3', {
+    bucket: 'presign-test',
+    region: 'us-east-1',
+    access_key_id: 'test',
+    secret_access_key: 'test',
+    disable_config_load: 'true',
+    disable_ec2_metadata: 'true',
+  })
+
+  it('accepts two arguments without options', async () => {
+    expect((await op.presignRead(path, 3600)).method).toBe('GET')
+    expect((await op.presignWrite(path, 3600)).method).toBe('PUT')
+    expect((await op.presignStat(path, 3600)).method).toBe('HEAD')
+    expect((await op.presignDelete(path, 3600)).method).toBe('DELETE')
+  })
+
+  it('presignRead includes response overrides and the selected range', async () => {
+    const contentDisposition = 'attachment; filename="report.csv"'
+    const req = await op.presignRead(path, 3600, {
+      contentDisposition,
+      contentType: 'text/csv',
+      cacheControl: 'no-store',
+      offset: 2n,
+      size: 3n,
+    })
+    const params = new URL(req.url).searchParams
+    expect(params.get('response-content-disposition')).toBe(contentDisposition)
+    expect(params.get('response-content-type')).toBe('text/csv')
+    expect(params.get('response-cache-control')).toBe('no-store')
+    expect(req.headers.range).toBe('bytes=2-4')
+  })
+
+  it('presignRead requires a representable HTTP byte range', async () => {
+    const offset = (1n << 64n) - 1n
+    for (const options of [{ size: 0n }, { offset, size: 2n }]) {
+      await expect(op.presignRead(path, 3600, options)).rejects.toMatchObject({ code: 'InvalidArg' })
+    }
+    const req = await op.presignRead(path, 3600, { offset, size: 1n })
+    expect(req.headers.range).toBe(`bytes=${offset}-${offset}`)
+  })
+
+  it('presignWrite includes upload headers and a precomputed checksum', async () => {
+    const value = Buffer.from(CHECK_DIGESTS.crc32c, 'hex')
+    const req = await op.presignWrite(path, 3600, {
+      contentType: 'text/csv',
+      cacheControl: 'no-store',
+      checksum: { algorithm: 'crc32c', value },
+    })
+    expect(req.headers).toMatchObject({
+      'content-type': 'text/csv',
+      'cache-control': 'no-store',
+      'x-amz-checksum-crc32c': value.toString('base64'),
+    })
+  })
+
+  it('presignStat includes the ETag condition', async () => {
+    const req = await op.presignStat(path, 3600, { ifMatch: '"etag"' })
+    expect(req.headers['if-match']).toBe('"etag"')
+  })
+
+  it('presignDelete selects a version', async () => {
+    const req = await op.presignDelete(path, 3600, { version: 'v1' })
+    expect(new URL(req.url).searchParams.get('versionId')).toBe('v1')
+  })
+
+  it('preserves core restrictions on presigned requests', async () => {
+    await expect(op.presignRead(path, 3600, { limit: 1n })).rejects.toThrowError(/ConfigInvalid.*limit/)
+    await expect(op.presignWrite(path, 3600, { append: true })).rejects.toThrowError(/Unsupported.*append/)
+    await expect(op.presignDelete(path, 3600, { recursive: true })).rejects.toThrowError(/Unsupported.*recursive/)
   })
 })
 

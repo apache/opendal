@@ -49,6 +49,7 @@ serde = { workspace = true, features = ["derive"] }
 reqsign-command-execute-tokio = { version = "4.0.0", default-features = false }
 
 [dev-dependencies]
+futures = { workspace = true }
 opendal-core = { path = "../../core", version = "0.60.0", default-features = false, features = [
   "reqsign-rustcrypto",
 ] }

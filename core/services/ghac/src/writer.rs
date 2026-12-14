@@ -105,7 +105,7 @@ impl GhacWriter {
                     sign_ctx: opendal_core::raw::reqsign_context(),
                     credential_provider: Arc::new(StaticCredentialProvider::new_sas_token(query)),
                     request_signer: Arc::new(RequestSigner::new()),
-                    user_delegation_account: None,
+                    user_delegation: None,
                     signers: HttpTransportCache::new(),
                     user_delegation_granters: HttpTransportCache::new(),
                 });

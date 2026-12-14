@@ -29,6 +29,8 @@ namespace OpenDAL;
 /// </remarks>
 public sealed class Metadata
 {
+    private readonly (string Algorithm, byte[] Value)? _checksum;
+
     internal Metadata(
         EntryMode mode,
         bool? isCurrent,
@@ -60,7 +62,7 @@ public sealed class Metadata
         ContentDisposition = contentDisposition;
         Version = version;
         UserMetadata = userMetadata;
-        Checksum = checksum;
+        _checksum = checksum;
     }
 
     /// <summary>
@@ -144,7 +146,9 @@ public sealed class Metadata
     public IReadOnlyDictionary<string, string>? UserMetadata { get; }
 
     /// <summary>
-    /// Gets the full-file checksum algorithm and raw digest bytes, or <see langword="null"/> when the service did not report one. Algorithm names are crc32c, crc64nvme, crc64ecma, md5, sha1, and sha256. The digest is not a hex or base64 string; CRC bytes are big-endian.
+    /// Gets the full-file checksum algorithm and raw digest bytes, or <see langword="null"/> when the service did not report one. Algorithm names are crc32c, crc64nvme, crc64ecma, md5, sha1, sha256. Each read returns a copy of the digest. The digest is not a hex or base64 string; CRC bytes are big-endian.
     /// </summary>
-    public (string Algorithm, byte[] Value)? Checksum { get; }
+    public (string Algorithm, byte[] Value)? Checksum => _checksum is { } checksum
+        ? (checksum.Algorithm, (byte[])checksum.Value.Clone())
+        : null;
 }

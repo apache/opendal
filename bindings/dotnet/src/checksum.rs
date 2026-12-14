@@ -37,10 +37,12 @@ pub(crate) fn into_parts(value: Option<Checksum>) -> (u8, *mut c_char, *mut u8, 
     let Some(value) = value else {
         return (0, std::ptr::null_mut(), std::ptr::null_mut(), 0);
     };
-    let name = ALGORITHMS
+    let Some(name) = ALGORITHMS
         .iter()
         .find_map(|&(name, algo)| (algo == value.algo).then_some(name))
-        .expect("the generator maps every core checksum algorithm");
+    else {
+        return (0, std::ptr::null_mut(), std::ptr::null_mut(), 0);
+    };
     let len = value.value.len();
     let bytes = if len == 0 {
         std::ptr::null_mut()

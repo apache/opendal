@@ -72,6 +72,7 @@ public sealed class ChecksumMetadataTest
             var native = OpenDALMetadata.From(metadata, ref writer);
             Assert.False(writer.Overflowed);
             checksum.Value[0] = 255;
+            Assert.Equal(expected, Assert.IsType<(string Algorithm, byte[] Value)>(metadata.Checksum).Value);
             roundtrip = native.ToMetadata();
         }
         finally

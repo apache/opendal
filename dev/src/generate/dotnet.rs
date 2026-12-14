@@ -80,6 +80,8 @@ struct MetadataField {
     camel: String,
     /// Whether the public template derives `IsFile`/`IsDir` from this field.
     is_mode: bool,
+    /// Whether the public checksum getter copies its owned digest.
+    is_checksum: bool,
     /// Accessor doc from core, used verbatim in Rust doc comments.
     doc: String,
     /// The same doc, XML-escaped for C# doc comments.
@@ -326,8 +328,12 @@ fn metadata_accessor(accessor: metadata::MetadataAccessor) -> Result<MetadataFie
         pascal: "Checksum".to_string(),
         camel: "checksum".to_string(),
         is_mode: false,
+        is_checksum: true,
         doc: accessor.doc,
-        doc_xml: "Gets the full-file checksum algorithm and raw digest bytes, or <see langword=\"null\"/> when the service did not report one. Algorithm names are crc32c, crc64nvme, crc64ecma, md5, sha1, and sha256. The digest is not a hex or base64 string; CRC bytes are big-endian.".to_string(),
+        doc_xml: format!(
+            "Gets the full-file checksum algorithm and raw digest bytes, or <see langword=\"null\"/> when the service did not report one. Algorithm names are {}. Each read returns a copy of the digest. The digest is not a hex or base64 string; CRC bytes are big-endian.",
+            xml_escape(&checksum::CHECKSUM_ALGORITHMS.iter().map(|&(name, _)| name).collect::<Vec<_>>().join(", ")),
+        ),
         parts: [
             ("has_value", "HasValue", "u8", "byte"),
             ("algorithm", "Algorithm", "*mut c_char", "IntPtr"),
@@ -541,6 +547,7 @@ fn metadata_field(f: metadata::MetadataField) -> MetadataField {
 
     MetadataField {
         is_mode: f.kind == MetadataKind::Mode,
+        is_checksum: false,
         doc_xml: xml_escape(&f.doc),
         parts,
         rs_bind,

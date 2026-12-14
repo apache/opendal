@@ -326,19 +326,12 @@ async fn presigned_requests_sign_and_return_billing_header() -> Result<()> {
     Ok(())
 }
 
-#[derive(Default)]
-struct ListingState {
-    queries: Vec<String>,
-    in_flight: usize,
-    peak_in_flight: usize,
-}
-
 #[derive(Clone)]
 struct ListingTransport {
     objects: &'static [&'static str],
     soft_deleted: &'static [&'static str],
     page_size: usize,
-    state: Arc<Mutex<ListingState>>,
+    queries: Arc<Mutex<Vec<String>>>,
 }
 
 impl ListingTransport {
@@ -347,16 +340,12 @@ impl ListingTransport {
             objects,
             soft_deleted: &[],
             page_size,
-            state: Arc::default(),
+            queries: Arc::default(),
         }
     }
 
     fn queries(&self) -> Vec<String> {
-        self.state.lock().unwrap().queries.clone()
-    }
-
-    fn peak_in_flight(&self) -> usize {
-        self.state.lock().unwrap().peak_in_flight
+        self.queries.lock().unwrap().clone()
     }
 
     fn page(&self, query: &str) -> String {
@@ -430,14 +419,7 @@ impl HttpTransport for ListingTransport {
     async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
         assert_eq!(req.uri().path(), "/storage/v1/b/test-bucket/o");
         let query = req.uri().query().unwrap_or_default().to_string();
-        {
-            let mut state = self.state.lock().unwrap();
-            state.queries.push(query.clone());
-            state.in_flight += 1;
-            state.peak_in_flight = state.peak_in_flight.max(state.in_flight);
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        self.state.lock().unwrap().in_flight -= 1;
+        self.queries.lock().unwrap().push(query.clone());
         response(StatusCode::OK, &self.page(&query))
     }
 }
@@ -468,7 +450,7 @@ async fn glob(op: &Operator, path: &str, pattern: &str) -> Result<Vec<String>> {
 }
 
 #[tokio::test]
-async fn glob_lists_a_tree_in_one_request_when_the_first_page_holds_it() -> Result<()> {
+async fn glob_matches_files_in_nested_partitions() -> Result<()> {
     let transport = ListingTransport::new(
         &[
             "hive/other.parquet",
@@ -491,12 +473,11 @@ async fn glob_lists_a_tree_in_one_request_when_the_first_page_holds_it() -> Resu
             "hive/year=2024/month=01/c.parquet",
         ]
     );
-    assert_eq!(transport.queries(), ["prefix=hive%2F"]);
     Ok(())
 }
 
 #[tokio::test]
-async fn glob_walk_lists_sibling_directories_concurrently_after_a_partial_page() -> Result<()> {
+async fn glob_matches_siblings_across_pages() -> Result<()> {
     let transport = ListingTransport::new(
         &[
             "wide/t0/_meta.json",
@@ -524,13 +505,7 @@ async fn glob_walk_lists_sibling_directories_concurrently_after_a_partial_page()
         ]
     );
     let queries = transport.queries();
-    assert_eq!(queries[0], "prefix=wide%2F");
-    assert!(
-        queries[1..]
-            .iter()
-            .all(|query| query.contains("delimiter="))
-    );
-    assert!(transport.peak_in_flight() > 1, "{queries:?}");
+    assert!(queries.iter().all(|query| query.contains("delimiter=")));
     Ok(())
 }
 

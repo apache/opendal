@@ -16,7 +16,7 @@
 // under the License.
 
 use std::future::Future;
-use std::ops::{Deref, DerefMut};
+use std::ops::DerefMut;
 
 use crate::raw::oio::Entry;
 use crate::raw::*;
@@ -24,9 +24,6 @@ use crate::*;
 
 /// Lister is the type-erased [`List`].
 pub type Lister = Box<dyn ListDyn>;
-
-// Only core can request a buffered entry through these traits.
-pub struct BufferedEntries;
 
 /// List is returned by [`Service`] to stream entries for a `list` operation.
 pub trait List: Unpin + Send + Sync {
@@ -36,25 +33,6 @@ pub trait List: Unpin + Send + Sync {
     /// `Ok(None)` means the list operation has completed. Further calls must
     /// keep returning `Ok(None)`.
     fn next(&mut self) -> impl Future<Output = Result<Option<Entry>>> + MaybeSend;
-
-    /// Take the next entry if it is buffered. This must never start I/O.
-    #[doc(hidden)]
-    fn next_buffered(&mut self, _: BufferedEntries) -> Option<Entry> {
-        None
-    }
-
-    /// Whether `next` returns `None` without I/O. This must never start I/O.
-    #[doc(hidden)]
-    fn is_done(&self, _: BufferedEntries) -> bool {
-        false
-    }
-
-    /// Send one page request and buffer its entries if no entry is buffered.
-    /// A lister that does not track its pages sends nothing.
-    #[doc(hidden)]
-    fn fetch_page(&mut self, _: BufferedEntries) -> impl Future<Output = Result<()>> + MaybeSend {
-        std::future::ready(Ok(()))
-    }
 }
 
 impl List for () {
@@ -76,55 +54,16 @@ impl<P: List> List for Option<P> {
 pub trait ListDyn: Unpin + Send + Sync {
     /// The dyn version of [`List::next`].
     fn next_dyn(&mut self) -> BoxedFuture<'_, Result<Option<Entry>>>;
-
-    #[doc(hidden)]
-    fn next_buffered_dyn(&mut self, _: BufferedEntries) -> Option<Entry> {
-        None
-    }
-
-    #[doc(hidden)]
-    fn is_done_dyn(&self, _: BufferedEntries) -> bool {
-        false
-    }
-
-    #[doc(hidden)]
-    fn fetch_page_dyn(&mut self, _: BufferedEntries) -> BoxedFuture<'_, Result<()>> {
-        Box::pin(std::future::ready(Ok(())))
-    }
 }
 
 impl<T: List + ?Sized> ListDyn for T {
     fn next_dyn(&mut self) -> BoxedFuture<'_, Result<Option<Entry>>> {
         Box::pin(self.next())
     }
-
-    fn next_buffered_dyn(&mut self, buffered: BufferedEntries) -> Option<Entry> {
-        self.next_buffered(buffered)
-    }
-
-    fn is_done_dyn(&self, buffered: BufferedEntries) -> bool {
-        self.is_done(buffered)
-    }
-
-    fn fetch_page_dyn(&mut self, buffered: BufferedEntries) -> BoxedFuture<'_, Result<()>> {
-        Box::pin(self.fetch_page(buffered))
-    }
 }
 
 impl<T: ListDyn + ?Sized> List for Box<T> {
     async fn next(&mut self) -> Result<Option<Entry>> {
         self.deref_mut().next_dyn().await
-    }
-
-    fn next_buffered(&mut self, buffered: BufferedEntries) -> Option<Entry> {
-        self.deref_mut().next_buffered_dyn(buffered)
-    }
-
-    fn is_done(&self, buffered: BufferedEntries) -> bool {
-        self.deref().is_done_dyn(buffered)
-    }
-
-    async fn fetch_page(&mut self, buffered: BufferedEntries) -> Result<()> {
-        self.deref_mut().fetch_page_dyn(buffered).await
     }
 }

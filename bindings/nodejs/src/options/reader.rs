@@ -22,11 +22,11 @@
 /// Each condition checks the file being read, and every condition must hold
 /// for the reader to produce data. Once the option and capability checks
 /// pass, a read that reaches storage fails with
-/// an error whose message includes `NotFound` for a missing file, no matter which
+/// an error of kind `NotFound` for a missing file, no matter which
 /// conditions are set. An existing file that fails a condition produces
-/// an error whose message includes `ConditionNotMatch`, and a condition the service does
+/// an error of kind `ConditionNotMatch`, and a condition the service does
 /// not advertise through its capability returns
-/// an error whose message includes `Unsupported`; OpenDAL never silently drops a
+/// an error of kind `Unsupported`; OpenDAL never silently drops a
 /// condition. Without a positive `chunk`, `reader()` and `readerSync()` check the
 /// options and capabilities without accessing storage, so a missing file or a
 /// failed condition surfaces when reading from the returned reader. With a
@@ -42,7 +42,7 @@ pub struct ReaderOptions {
     ///
     /// This selects which stored version the reader returns; it is not a
     /// condition on the file. A version that does not exist produces
-    /// an error whose message includes `NotFound`.
+    /// an error of kind `NotFound`.
     ///
     /// Check `Capability.readWithVersion` before using this
     /// option.
@@ -66,7 +66,7 @@ pub struct ReaderOptions {
     /// `reader()` and `readerSync()` with a positive `chunk` first stat the file to learn
     /// its length, unless `contentLengthHint` is set. That stat carries the version and
     /// conditions. Missing stat support for any of them fails reader creation with an
-    /// error whose message includes `Unsupported`. For example, `ifModifiedSince`
+    /// error of kind `Unsupported`. For example, `ifModifiedSince`
     /// requires `Capability.statWithIfModifiedSince`.
     pub chunk: Option<u32>,
 
@@ -92,11 +92,11 @@ pub struct ReaderOptions {
     ///
     /// The condition succeeds when the file exists and its ETag equals this
     /// value. A file with a different ETag produces
-    /// an error whose message includes `ConditionNotMatch`; a missing file produces
-    /// an error whose message includes `NotFound`. Only concrete ETag values are
+    /// an error of kind `ConditionNotMatch`; a missing file produces
+    /// an error of kind `NotFound`. Only concrete ETag values are
     /// portable; a wildcard such as `"*"` has no portable meaning here.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not advertise `Capability.readWithIfMatch`.
     pub if_match: Option<String>,
 
@@ -104,11 +104,11 @@ pub struct ReaderOptions {
     ///
     /// With a concrete ETag value, the condition succeeds when the file
     /// exists with a different ETag. A file whose ETag equals this value
-    /// produces an error whose message includes `ConditionNotMatch`; a missing file
-    /// produces an error whose message includes `NotFound`. Only concrete ETag values
+    /// produces an error of kind `ConditionNotMatch`; a missing file
+    /// produces an error of kind `NotFound`. Only concrete ETag values
     /// are portable; a wildcard such as `"*"` has no portable meaning here.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not advertise
     /// `Capability.readWithIfNoneMatch`.
     pub if_none_match: Option<String>,
@@ -117,10 +117,10 @@ pub struct ReaderOptions {
     ///
     /// The condition succeeds when the file exists and was modified after
     /// this time. A file not modified since this time produces
-    /// an error whose message includes `ConditionNotMatch`; a missing file produces
-    /// an error whose message includes `NotFound`.
+    /// an error of kind `ConditionNotMatch`; a missing file produces
+    /// an error of kind `NotFound`.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not advertise
     /// `Capability.readWithIfModifiedSince`.
     ///
@@ -133,10 +133,10 @@ pub struct ReaderOptions {
     ///
     /// The condition succeeds when the file exists and was not modified
     /// after this time. A file modified after this time produces
-    /// an error whose message includes `ConditionNotMatch`; a missing file produces
-    /// an error whose message includes `NotFound`.
+    /// an error of kind `ConditionNotMatch`; a missing file produces
+    /// an error of kind `NotFound`.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not advertise
     /// `Capability.readWithIfUnmodifiedSince`.
     ///
@@ -149,10 +149,10 @@ pub struct ReaderOptions {
     ///
     /// The condition succeeds when the file exists and its version equals
     /// this value. A file with a different version produces
-    /// an error whose message includes `ConditionNotMatch`; a missing file produces
-    /// an error whose message includes `NotFound`.
+    /// an error of kind `ConditionNotMatch`; a missing file produces
+    /// an error of kind `NotFound`.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not advertise
     /// `Capability.readWithIfVersionMatch`.
     pub if_version_match: Option<String>,
@@ -161,10 +161,10 @@ pub struct ReaderOptions {
     ///
     /// The condition succeeds when the file exists with a different version.
     /// A file whose version equals this value produces
-    /// an error whose message includes `ConditionNotMatch`; a missing file produces
-    /// an error whose message includes `NotFound`.
+    /// an error of kind `ConditionNotMatch`; a missing file produces
+    /// an error of kind `NotFound`.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not advertise
     /// `Capability.readWithIfVersionNotMatch`.
     pub if_version_not_match: Option<String>,

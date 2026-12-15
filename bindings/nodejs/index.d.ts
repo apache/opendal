@@ -18,6 +18,19 @@
  */
 
 import { Readable, ReadableOptions, Writable, WritableOptions } from 'node:stream'
+import type { ErrorKind } from './generated'
+
+export type RetryStatus = 'Permanent' | 'Temporary' | 'Persistent'
+
+/** A storage error thrown by OpenDAL or reported by a reader or writer stream. */
+export interface OpenDALError extends Error {
+  readonly code: 'GenericFailure'
+  readonly kind: ErrorKind
+  readonly retryStatus: RetryStatus
+}
+
+/** Check whether a caught value is an Error with OpenDAL metadata. */
+export function isOpenDALError(value: unknown): value is OpenDALError
 
 declare module './generated' {
   interface BlockingReader {

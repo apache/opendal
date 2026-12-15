@@ -20,7 +20,6 @@ extern crate napi_derive;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::fmt::Display;
 use std::io::Read;
 use std::pin::pin;
 use std::sync::Arc;
@@ -35,12 +34,15 @@ use opendal::options::{
 use tokio::sync::Mutex;
 use tokio::sync::watch;
 
+use crate::error::{CallError, format_napi_error};
 use crate::layer::Layer;
 use crate::metadata::Metadata;
 use crate::validate::parse_expires_secs;
 
 mod capability;
 mod checksum;
+mod error;
+mod error_kind;
 mod layer;
 mod metadata;
 mod options;
@@ -61,13 +63,18 @@ impl Operator {
     /// please refer to the documentation of the corresponding service for the corresponding parameters.
     /// Note that the current options key is snake_case.
     #[napi(constructor, async_runtime)]
-    pub fn new(scheme: String, options: Option<HashMap<String, String>>) -> Result<Self> {
+    pub fn new(
+        env: &Env,
+        scheme: String,
+        options: Option<HashMap<String, String>>,
+    ) -> Result<Self> {
         let options = options.unwrap_or_default();
 
-        let async_op = opendal::Operator::via_iter(scheme, options).map_err(format_napi_error)?;
+        let async_op =
+            opendal::Operator::via_iter(scheme, options).map_err(format_napi_error(env))?;
 
         let blocking_op =
-            opendal::blocking::Operator::new(async_op.clone()).map_err(format_napi_error)?;
+            opendal::blocking::Operator::new(async_op.clone()).map_err(format_napi_error(env))?;
 
         Ok(Operator {
             async_op,
@@ -90,16 +97,20 @@ impl Operator {
     /// const op2 = Operator.fromUri("s3://my-bucket/", { region: "us-east-1" });
     /// ```
     #[napi(factory, async_runtime)]
-    pub fn from_uri(uri: String, options: Option<HashMap<String, String>>) -> Result<Self> {
+    pub fn from_uri(
+        env: &Env,
+        uri: String,
+        options: Option<HashMap<String, String>>,
+    ) -> Result<Self> {
         let options = options.unwrap_or_default();
         let async_op = if options.is_empty() {
-            opendal::Operator::from_uri(uri).map_err(format_napi_error)?
+            opendal::Operator::from_uri(uri).map_err(format_napi_error(env))?
         } else {
-            opendal::Operator::from_uri((uri.as_str(), options)).map_err(format_napi_error)?
+            opendal::Operator::from_uri((uri.as_str(), options)).map_err(format_napi_error(env))?
         };
 
         let blocking_op =
-            opendal::blocking::Operator::new(async_op.clone()).map_err(format_napi_error)?;
+            opendal::blocking::Operator::new(async_op.clone()).map_err(format_napi_error(env))?;
 
         Ok(Operator {
             async_op,
@@ -146,19 +157,15 @@ impl Operator {
         options: Option<options::StatOptions>,
     ) -> Result<PromiseRaw<'env, Metadata>> {
         let op = self.async_op.clone();
-        let env_shutdown = subscribe_env_shutdown(env)?;
-        env.spawn_future(until_env_shutdown(env_shutdown, async move {
+        spawn(env, async move {
             let options = match options {
                 Some(options) => StatOptions::try_from(options)?,
                 None => StatOptions::default(),
             };
-            let meta = op
-                .stat_options(&path, options)
-                .await
-                .map_err(format_napi_error)?;
+            let meta = op.stat_options(&path, options).await?;
 
             Ok(Metadata::new(meta))
-        }))
+        })
     }
 
     /// Get current path's metadata **without cache** directly and synchronously.
@@ -173,6 +180,7 @@ impl Operator {
     #[napi]
     pub fn stat_sync(
         &self,
+        env: &Env,
         path: String,
         options: Option<options::StatOptions>,
     ) -> Result<Metadata> {
@@ -183,7 +191,7 @@ impl Operator {
         let meta = self
             .blocking_op
             .stat_options(&path, options)
-            .map_err(format_napi_error)?;
+            .map_err(format_napi_error(env))?;
 
         Ok(Metadata::new(meta))
     }
@@ -199,10 +207,7 @@ impl Operator {
     #[napi(ts_return_type = "Promise<void>")]
     pub fn check<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, ()>> {
         let op = self.async_op.clone();
-        let env_shutdown = subscribe_env_shutdown(env)?;
-        env.spawn_future(until_env_shutdown(env_shutdown, async move {
-            op.check().await.map_err(format_napi_error)
-        }))
+        spawn(env, async move { op.check().await.map_err(Into::into) })
     }
 
     /// Check the op synchronously.
@@ -212,8 +217,8 @@ impl Operator {
     /// op.checkSync();
     /// ```
     #[napi]
-    pub fn check_sync(&self) -> Result<()> {
-        self.blocking_op.check().map_err(format_napi_error)
+    pub fn check_sync(&self, env: &Env) -> Result<()> {
+        self.blocking_op.check().map_err(format_napi_error(env))
     }
 
     /// Check if this path exists or not.
@@ -225,10 +230,10 @@ impl Operator {
     #[napi(ts_return_type = "Promise<boolean>")]
     pub fn exists<'env>(&self, env: &'env Env, path: String) -> Result<PromiseRaw<'env, bool>> {
         let op = self.async_op.clone();
-        let env_shutdown = subscribe_env_shutdown(env)?;
-        env.spawn_future(until_env_shutdown(env_shutdown, async move {
-            op.exists(&path).await.map_err(format_napi_error)
-        }))
+        spawn(
+            env,
+            async move { op.exists(&path).await.map_err(Into::into) },
+        )
     }
 
     /// Check if this path exists or not synchronously.
@@ -238,8 +243,10 @@ impl Operator {
     /// op.isExistSync("test");
     /// ```
     #[napi]
-    pub fn exists_sync(&self, path: String) -> Result<bool> {
-        self.blocking_op.exists(&path).map_err(format_napi_error)
+    pub fn exists_sync(&self, env: &Env, path: String) -> Result<bool> {
+        self.blocking_op
+            .exists(&path)
+            .map_err(format_napi_error(env))
     }
 
     /// Create dir with a given path.
@@ -251,10 +258,9 @@ impl Operator {
     #[napi(ts_return_type = "Promise<void>")]
     pub fn create_dir<'env>(&self, env: &'env Env, path: String) -> Result<PromiseRaw<'env, ()>> {
         let op = self.async_op.clone();
-        let env_shutdown = subscribe_env_shutdown(env)?;
-        env.spawn_future(until_env_shutdown(env_shutdown, async move {
-            op.create_dir(&path).await.map_err(format_napi_error)
-        }))
+        spawn(env, async move {
+            op.create_dir(&path).await.map_err(Into::into)
+        })
     }
 
     /// Create dir with a given path synchronously.
@@ -264,10 +270,10 @@ impl Operator {
     /// op.createDirSync("path/to/dir/");
     /// ```
     #[napi]
-    pub fn create_dir_sync(&self, path: String) -> Result<()> {
+    pub fn create_dir_sync(&self, env: &Env, path: String) -> Result<()> {
         self.blocking_op
             .create_dir(&path)
-            .map_err(format_napi_error)
+            .map_err(format_napi_error(env))
     }
 
     /// Read the whole path into a buffer.
@@ -284,16 +290,11 @@ impl Operator {
         options: Option<options::ReadOptions>,
     ) -> Result<PromiseRaw<'env, Buffer>> {
         let op = self.async_op.clone();
-        let env_shutdown = subscribe_env_shutdown(env)?;
-        env.spawn_future(until_env_shutdown(env_shutdown, async move {
+        spawn(env, async move {
             let options = ReadOptions::try_from(options.unwrap_or_default())?;
-            let res = op
-                .read_options(&path, options)
-                .await
-                .map_err(format_napi_error)?
-                .to_vec();
+            let res = op.read_options(&path, options).await?.to_vec();
             Ok(res.into())
-        }))
+        })
     }
 
     /// Create a reader to read the given path.
@@ -307,21 +308,14 @@ impl Operator {
         options: Option<options::ReaderOptions>,
     ) -> Result<PromiseRaw<'env, Reader>> {
         let op = self.async_op.clone();
-        let env_shutdown = subscribe_env_shutdown(env)?;
-        env.spawn_future(until_env_shutdown(env_shutdown, async move {
+        spawn(env, async move {
             let options = ReaderOptions::try_from(options.unwrap_or_default())?;
-            let r = op
-                .reader_options(&path, options)
-                .await
-                .map_err(format_napi_error)?;
-            let inner = r
-                .into_futures_async_read(std::ops::RangeFull)
-                .await
-                .map_err(format_napi_error)?;
+            let r = op.reader_options(&path, options).await?;
+            let inner = r.into_futures_async_read(std::ops::RangeFull).await?;
             Ok(Reader {
                 inner: Arc::new(Mutex::new(inner)),
             })
-        }))
+        })
     }
 
     /// Read the whole path into a buffer synchronously.
@@ -331,12 +325,17 @@ impl Operator {
     /// const buf = op.readSync("path/to/file");
     /// ```
     #[napi]
-    pub fn read_sync(&self, path: String, options: Option<options::ReadOptions>) -> Result<Buffer> {
+    pub fn read_sync(
+        &self,
+        env: &Env,
+        path: String,
+        options: Option<options::ReadOptions>,
+    ) -> Result<Buffer> {
         let options = ReadOptions::try_from(options.unwrap_or_default())?;
         let res = self
             .blocking_op
             .read_options(&path, options)
-            .map_err(format_napi_error)?
+            .map_err(format_napi_error(env))?
             .to_vec();
         Ok(res.into())
     }
@@ -347,6 +346,7 @@ impl Operator {
     #[napi]
     pub fn reader_sync(
         &self,
+        env: &Env,
         path: String,
         options: Option<options::ReaderOptions>,
     ) -> Result<BlockingReader> {
@@ -354,9 +354,9 @@ impl Operator {
         let r = self
             .blocking_op
             .reader_options(&path, options)
-            .map_err(format_napi_error)?;
+            .map_err(format_napi_error(env))?;
         Ok(BlockingReader {
-            inner: r.into_std_read(..).map_err(format_napi_error)?,
+            inner: r.into_std_read(..).map_err(format_napi_error(env))?,
         })
     }
 
@@ -385,19 +385,15 @@ impl Operator {
         options: Option<options::WriteOptions>,
     ) -> Result<PromiseRaw<'env, Metadata>> {
         let op = self.async_op.clone();
-        let env_shutdown = subscribe_env_shutdown(env)?;
-        env.spawn_future(until_env_shutdown(env_shutdown, async move {
+        spawn(env, async move {
             let c = match content {
                 Either::A(buf) => buf.0,
                 Either::B(s) => s.into_bytes(),
             };
             let options = WriteOptions::try_from(options.unwrap_or_default())?;
-            let metadata = op
-                .write_options(&path, c, options)
-                .await
-                .map_err(format_napi_error)?;
+            let metadata = op.write_options(&path, c, options).await?;
             Ok(Metadata::new(metadata))
-        }))
+        })
     }
 
     //noinspection DuplicatedCode
@@ -412,17 +408,13 @@ impl Operator {
         options: Option<options::WriteOptions>,
     ) -> Result<PromiseRaw<'env, Writer>> {
         let op = self.async_op.clone();
-        let env_shutdown = subscribe_env_shutdown(env)?;
-        env.spawn_future(until_env_shutdown(env_shutdown, async move {
+        spawn(env, async move {
             let options = WriteOptions::try_from(options.unwrap_or_default())?;
-            let writer = op
-                .writer_options(&path, options)
-                .await
-                .map_err(format_napi_error)?;
+            let writer = op.writer_options(&path, options).await?;
             Ok(Writer {
                 inner: Arc::new(Mutex::new(writer)),
             })
-        }))
+        })
     }
 
     /// Write multiple bytes into a path synchronously.
@@ -431,6 +423,7 @@ impl Operator {
     #[napi]
     pub fn writer_sync(
         &self,
+        env: &Env,
         path: String,
         options: Option<options::WriteOptions>,
     ) -> Result<BlockingWriter> {
@@ -438,7 +431,7 @@ impl Operator {
         let writer = self
             .blocking_op
             .writer_options(&path, options)
-            .map_err(format_napi_error)?;
+            .map_err(format_napi_error(env))?;
         Ok(BlockingWriter(writer))
     }
 
@@ -461,6 +454,7 @@ impl Operator {
     #[napi]
     pub fn write_sync(
         &self,
+        env: &Env,
         path: String,
         content: Either<Buffer, String>,
         options: Option<options::WriteOptions>,
@@ -473,7 +467,7 @@ impl Operator {
         let metadata = self
             .blocking_op
             .write_options(&path, c, options)
-            .map_err(format_napi_error)?;
+            .map_err(format_napi_error(env))?;
         Ok(Metadata::new(metadata))
     }
 
@@ -493,14 +487,11 @@ impl Operator {
         options: Option<options::CopyOptions>,
     ) -> Result<PromiseRaw<'env, ()>> {
         let op = self.async_op.clone();
-        let env_shutdown = subscribe_env_shutdown(env)?;
-        env.spawn_future(until_env_shutdown(env_shutdown, async move {
+        spawn(env, async move {
             let options = CopyOptions::try_from(options.unwrap_or_default())?;
-            op.copy_options(&from, &to, options)
-                .await
-                .map(|_| ())
-                .map_err(format_napi_error)
-        }))
+            op.copy_options(&from, &to, options).await?;
+            Ok(())
+        })
     }
 
     /// Copy file according to given `from` and `to` path synchronously.
@@ -513,6 +504,7 @@ impl Operator {
     #[napi]
     pub fn copy_sync(
         &self,
+        env: &Env,
         from: String,
         to: String,
         options: Option<options::CopyOptions>,
@@ -521,7 +513,7 @@ impl Operator {
         self.blocking_op
             .copy_options(&from, &to, options)
             .map(|_| ())
-            .map_err(format_napi_error)
+            .map_err(format_napi_error(env))
     }
 
     /// Compose complete source objects into `to` in array order, and return the
@@ -530,11 +522,10 @@ impl Operator {
     /// Composition preserves every source object. It does not read source bytes
     /// through the client when the service supports native composition. The
     /// service must advertise `Capability.compose`, as `gcs` does. Otherwise
-    /// the operation fails with an error whose message includes `Unsupported`.
+    /// the operation fails with an error of kind `Unsupported`.
     ///
-    /// An empty `sources` fails with an error whose message includes
-    /// `ConfigInvalid`. A `to` that is also a source fails with an error whose
-    /// message includes `IsSameFile`.
+    /// An empty `sources` fails with an error of kind `ConfigInvalid`.
+    /// A `to` that is also a source fails with an error of kind `IsSameFile`.
     ///
     /// ### Example
     /// ```javascript
@@ -576,15 +567,13 @@ impl Operator {
         options: Option<options::ComposeOptions>,
     ) -> Result<PromiseRaw<'env, Metadata>> {
         let op = self.async_op.clone();
-        let env_shutdown = subscribe_env_shutdown(env)?;
-        env.spawn_future(until_env_shutdown(env_shutdown, async move {
+        spawn(env, async move {
             let options = ComposeOptions::try_from(options.unwrap_or_default())?;
             let metadata = op
                 .compose_options(sources.into_iter().map(compose_source), &to, options)
-                .await
-                .map_err(format_napi_error)?;
+                .await?;
             Ok(Metadata::new(metadata))
-        }))
+        })
     }
 
     /// Compose complete source objects into `to` in array order synchronously,
@@ -593,11 +582,10 @@ impl Operator {
     /// Composition preserves every source object. It does not read source bytes
     /// through the client when the service supports native composition. The
     /// service must advertise `Capability.compose`, as `gcs` does. Otherwise
-    /// the operation fails with an error whose message includes `Unsupported`.
+    /// the operation fails with an error of kind `Unsupported`.
     ///
-    /// An empty `sources` fails with an error whose message includes
-    /// `ConfigInvalid`. A `to` that is also a source fails with an error whose
-    /// message includes `IsSameFile`.
+    /// An empty `sources` fails with an error of kind `ConfigInvalid`.
+    /// A `to` that is also a source fails with an error of kind `IsSameFile`.
     ///
     /// ### Example
     /// ```javascript
@@ -630,6 +618,7 @@ impl Operator {
     #[napi]
     pub fn compose_sync(
         &self,
+        env: &Env,
         sources: Vec<Either<String, options::ComposeSource>>,
         to: String,
         options: Option<options::ComposeOptions>,
@@ -638,7 +627,7 @@ impl Operator {
         let metadata = self
             .blocking_op
             .compose_options(sources.into_iter().map(compose_source), &to, options)
-            .map_err(format_napi_error)?;
+            .map_err(format_napi_error(env))?;
         Ok(Metadata::new(metadata))
     }
 
@@ -660,13 +649,12 @@ impl Operator {
         options: Option<options::RenameOptions>,
     ) -> Result<PromiseRaw<'env, ()>> {
         let op = self.async_op.clone();
-        let env_shutdown = subscribe_env_shutdown(env)?;
-        env.spawn_future(until_env_shutdown(env_shutdown, async move {
+        spawn(env, async move {
             let options = options.map_or_else(RenameOptions::default, RenameOptions::from);
             op.rename_options(&from, &to, options)
                 .await
-                .map_err(format_napi_error)
-        }))
+                .map_err(Into::into)
+        })
     }
 
     /// Rename file according to given `from` and `to` path synchronously.
@@ -681,6 +669,7 @@ impl Operator {
     #[napi]
     pub fn rename_sync(
         &self,
+        env: &Env,
         from: String,
         to: String,
         options: Option<options::RenameOptions>,
@@ -688,7 +677,7 @@ impl Operator {
         let options = options.map_or_else(RenameOptions::default, RenameOptions::from);
         self.blocking_op
             .rename_options(&from, &to, options)
-            .map_err(format_napi_error)
+            .map_err(format_napi_error(env))
     }
 
     /// Restore the given path from its latest deleted state.
@@ -696,7 +685,7 @@ impl Operator {
     /// With `version`, restore that historical version as the current version
     /// instead. Without it, restoring a live path succeeds, and restoring a path
     /// with no live file and no recoverable deletion state fails with an error
-    /// whose message includes `NotFound`.
+    /// of kind `NotFound`.
     ///
     /// ### Example
     /// ```javascript
@@ -723,13 +712,10 @@ impl Operator {
         options: Option<options::RestoreOptions>,
     ) -> Result<PromiseRaw<'env, ()>> {
         let op = self.async_op.clone();
-        let env_shutdown = subscribe_env_shutdown(env)?;
-        env.spawn_future(until_env_shutdown(env_shutdown, async move {
+        spawn(env, async move {
             let options = options.map_or_else(RestoreOptions::default, RestoreOptions::from);
-            op.restore_options(&path, options)
-                .await
-                .map_err(format_napi_error)
-        }))
+            op.restore_options(&path, options).await.map_err(Into::into)
+        })
     }
 
     /// Restore the given path from its latest deleted state synchronously.
@@ -737,7 +723,7 @@ impl Operator {
     /// With `version`, restore that historical version as the current version
     /// instead. Without it, restoring a live path succeeds, and restoring a path
     /// with no live file and no recoverable deletion state fails with an error
-    /// whose message includes `NotFound`.
+    /// of kind `NotFound`.
     ///
     /// ### Example
     /// ```javascript
@@ -759,13 +745,14 @@ impl Operator {
     #[napi]
     pub fn restore_sync(
         &self,
+        env: &Env,
         path: String,
         options: Option<options::RestoreOptions>,
     ) -> Result<()> {
         let options = options.map_or_else(RestoreOptions::default, RestoreOptions::from);
         self.blocking_op
             .restore_options(&path, options)
-            .map_err(format_napi_error)
+            .map_err(format_napi_error(env))
     }
 
     /// Delete the given path.
@@ -785,13 +772,10 @@ impl Operator {
         options: Option<options::DeleteOptions>,
     ) -> Result<PromiseRaw<'env, ()>> {
         let op = self.async_op.clone();
-        let env_shutdown = subscribe_env_shutdown(env)?;
-        env.spawn_future(until_env_shutdown(env_shutdown, async move {
+        spawn(env, async move {
             let options = options.map_or_else(DeleteOptions::default, DeleteOptions::from);
-            op.delete_options(&path, options)
-                .await
-                .map_err(format_napi_error)
-        }))
+            op.delete_options(&path, options).await.map_err(Into::into)
+        })
     }
 
     /// Delete the given path synchronously.
@@ -801,11 +785,16 @@ impl Operator {
     /// op.deleteSync("test");
     /// ```
     #[napi]
-    pub fn delete_sync(&self, path: String, options: Option<options::DeleteOptions>) -> Result<()> {
+    pub fn delete_sync(
+        &self,
+        env: &Env,
+        path: String,
+        options: Option<options::DeleteOptions>,
+    ) -> Result<()> {
         let options = options.map_or_else(DeleteOptions::default, DeleteOptions::from);
         self.blocking_op
             .delete_options(&path, options)
-            .map_err(format_napi_error)
+            .map_err(format_napi_error(env))
     }
 
     /// Remove given paths.
@@ -826,19 +815,12 @@ impl Operator {
         options: Option<options::DeleterOptions>,
     ) -> Result<PromiseRaw<'env, ()>> {
         let op = self.async_op.clone();
-        let env_shutdown = subscribe_env_shutdown(env)?;
-        env.spawn_future(until_env_shutdown(env_shutdown, async move {
+        spawn(env, async move {
             let options = DeleterOptions::try_from(options.unwrap_or_default())?;
-            let mut deleter = op
-                .deleter_options(options)
-                .await
-                .map_err(format_napi_error)?;
-            deleter
-                .delete_iter(paths)
-                .await
-                .map_err(format_napi_error)?;
-            deleter.close().await.map_err(format_napi_error)
-        }))
+            let mut deleter = op.deleter_options(options).await?;
+            deleter.delete_iter(paths).await?;
+            deleter.close().await.map_err(Into::into)
+        })
     }
 
     /// Remove given paths.
@@ -854,6 +836,7 @@ impl Operator {
     #[napi]
     pub fn remove_sync(
         &self,
+        env: &Env,
         paths: Vec<String>,
         options: Option<options::DeleterOptions>,
     ) -> Result<()> {
@@ -861,9 +844,9 @@ impl Operator {
         let mut deleter = self
             .blocking_op
             .deleter_options(options)
-            .map_err(format_napi_error)?;
-        deleter.delete_iter(paths).map_err(format_napi_error)?;
-        deleter.close().map_err(format_napi_error)
+            .map_err(format_napi_error(env))?;
+        deleter.delete_iter(paths).map_err(format_napi_error(env))?;
+        deleter.close().map_err(format_napi_error(env))
     }
 
     /// Remove the path and all nested dirs and files recursively.
@@ -878,13 +861,12 @@ impl Operator {
     #[napi(ts_return_type = "Promise<void>")]
     pub fn remove_all<'env>(&self, env: &'env Env, path: String) -> Result<PromiseRaw<'env, ()>> {
         let op = self.async_op.clone();
-        let env_shutdown = subscribe_env_shutdown(env)?;
-        env.spawn_future(until_env_shutdown(env_shutdown, async move {
+        spawn(env, async move {
             op.delete_with(&path)
                 .recursive(true)
                 .await
-                .map_err(format_napi_error)
-        }))
+                .map_err(Into::into)
+        })
     }
 
     /// Remove the path and all nested dirs and files recursively.
@@ -897,7 +879,7 @@ impl Operator {
     /// op.removeAllSync("path/to/dir/");
     /// ```
     #[napi]
-    pub fn remove_all_sync(&self, path: String) -> Result<()> {
+    pub fn remove_all_sync(&self, env: &Env, path: String) -> Result<()> {
         use opendal::options::DeleteOptions;
         self.blocking_op
             .delete_options(
@@ -907,7 +889,7 @@ impl Operator {
                     ..Default::default()
                 },
             )
-            .map_err(format_napi_error)
+            .map_err(format_napi_error(env))
     }
 
     /// List the given path.
@@ -950,16 +932,12 @@ impl Operator {
         options: Option<options::ListOptions>,
     ) -> Result<PromiseRaw<'env, Vec<Entry>>> {
         let op = self.async_op.clone();
-        let env_shutdown = subscribe_env_shutdown(env)?;
-        env.spawn_future(until_env_shutdown(env_shutdown, async move {
+        spawn(env, async move {
             let options = options.map_or(ListOptions::default(), ListOptions::from);
-            let l = op
-                .list_options(&path, options)
-                .await
-                .map_err(format_napi_error)?;
+            let l = op.list_options(&path, options).await?;
 
             Ok(l.into_iter().map(Entry).collect())
-        }))
+        })
     }
 
     /// List the given path synchronously.
@@ -998,6 +976,7 @@ impl Operator {
     #[napi]
     pub fn list_sync(
         &self,
+        env: &Env,
         path: String,
         options: Option<options::ListOptions>,
     ) -> Result<Vec<Entry>> {
@@ -1005,7 +984,7 @@ impl Operator {
         let l = self
             .blocking_op
             .list_options(&path, options)
-            .map_err(format_napi_error)?;
+            .map_err(format_napi_error(env))?;
 
         Ok(l.into_iter().map(Entry).collect())
     }
@@ -1047,18 +1026,14 @@ impl Operator {
         options: Option<options::ListOptions>,
     ) -> Result<PromiseRaw<'env, Lister>> {
         let op = self.async_op.clone();
-        let env_shutdown = subscribe_env_shutdown(env)?;
-        env.spawn_future(until_env_shutdown(env_shutdown, async move {
+        spawn(env, async move {
             let options = options.map_or(ListOptions::default(), ListOptions::from);
-            let l = op
-                .lister_options(&path, options)
-                .await
-                .map_err(format_napi_error)?;
+            let l = op.lister_options(&path, options).await?;
 
             Ok(Lister {
                 inner: Arc::new(Mutex::new(l)),
             })
-        }))
+        })
     }
 
     /// Create a lister to list entries at given path synchronously.
@@ -1093,6 +1068,7 @@ impl Operator {
     #[napi]
     pub fn lister_sync(
         &self,
+        env: &Env,
         path: String,
         options: Option<options::ListOptions>,
     ) -> Result<BlockingLister> {
@@ -1100,7 +1076,7 @@ impl Operator {
         let l = self
             .blocking_op
             .lister_options(&path, options)
-            .map_err(format_napi_error)?;
+            .map_err(format_napi_error(env))?;
 
         Ok(BlockingLister(l))
     }
@@ -1132,21 +1108,20 @@ impl Operator {
         options: Option<options::ReadOptions>,
     ) -> Result<PromiseRaw<'env, PresignedRequest>> {
         let op = self.async_op.clone();
-        let env_shutdown = subscribe_env_shutdown(env)?;
-        env.spawn_future(until_env_shutdown(env_shutdown, async move {
+        spawn(env, async move {
             let options = ReadOptions::try_from(options.unwrap_or_default())?;
             if options.range.size().is_some() && options.range.to_header().is_empty() {
                 return Err(Error::new(
                     Status::InvalidArg,
                     "offset and size must form a valid HTTP byte range",
-                ));
+                )
+                .into());
             }
             let res = op
                 .presign_read_options(&path, parse_expires_secs(expires)?, options)
-                .await
-                .map_err(format_napi_error)?;
+                .await?;
             Ok(PresignedRequest::new(res))
-        }))
+        })
     }
 
     /// Get a presigned write request. Send the returned headers with the upload.
@@ -1173,15 +1148,13 @@ impl Operator {
         options: Option<options::WriteOptions>,
     ) -> Result<PromiseRaw<'env, PresignedRequest>> {
         let op = self.async_op.clone();
-        let env_shutdown = subscribe_env_shutdown(env)?;
-        env.spawn_future(until_env_shutdown(env_shutdown, async move {
+        spawn(env, async move {
             let options = WriteOptions::try_from(options.unwrap_or_default())?;
             let res = op
                 .presign_write_options(&path, parse_expires_secs(expires)?, options)
-                .await
-                .map_err(format_napi_error)?;
+                .await?;
             Ok(PresignedRequest::new(res))
-        }))
+        })
     }
 
     /// Get a presigned stat request.
@@ -1205,18 +1178,16 @@ impl Operator {
         >,
     ) -> Result<PromiseRaw<'env, PresignedRequest>> {
         let op = self.async_op.clone();
-        let env_shutdown = subscribe_env_shutdown(env)?;
-        env.spawn_future(until_env_shutdown(env_shutdown, async move {
+        spawn(env, async move {
             let options = match options {
                 Some(options) => StatOptions::try_from(options)?,
                 None => StatOptions::default(),
             };
             let res = op
                 .presign_stat_options(&path, parse_expires_secs(expires)?, options)
-                .await
-                .map_err(format_napi_error)?;
+                .await?;
             Ok(PresignedRequest::new(res))
-        }))
+        })
     }
 
     /// Get a presigned delete request.
@@ -1239,15 +1210,13 @@ impl Operator {
         options: Option<options::DeleteOptions>,
     ) -> Result<PromiseRaw<'env, PresignedRequest>> {
         let op = self.async_op.clone();
-        let env_shutdown = subscribe_env_shutdown(env)?;
-        env.spawn_future(until_env_shutdown(env_shutdown, async move {
+        spawn(env, async move {
             let options = options.map_or_else(DeleteOptions::default, DeleteOptions::from);
             let res = op
                 .presign_delete_options(&path, parse_expires_secs(expires)?, options)
-                .await
-                .map_err(format_napi_error)?;
+                .await?;
             Ok(PresignedRequest::new(res))
-        }))
+        })
     }
 }
 
@@ -1306,9 +1275,9 @@ pub struct BlockingReader {
 #[napi]
 impl BlockingReader {
     #[napi]
-    pub fn read(&mut self, mut buf: Buffer) -> Result<usize> {
+    pub fn read(&mut self, env: &Env, mut buf: Buffer) -> Result<usize> {
         let buf = buf.as_mut();
-        let n = self.inner.read(buf).map_err(format_napi_error)?;
+        let n = self.inner.read(buf).map_err(format_napi_error(env))?;
         Ok(n)
     }
 }
@@ -1334,16 +1303,10 @@ impl Reader {
         #[napi(ts_arg_type = "Buffer")] buf: ReadTarget,
     ) -> Result<PromiseRaw<'env, ReadIntoBuffer>> {
         let inner = self.inner.clone();
-        let env_shutdown = subscribe_env_shutdown(env)?;
-        env.spawn_future(until_env_shutdown(env_shutdown, async move {
-            let chunk = inner
-                .lock()
-                .await
-                .read_buffer(buf.requested_len)
-                .await
-                .map_err(format_napi_error)?;
+        spawn(env, async move {
+            let chunk = inner.lock().await.read_buffer(buf.requested_len).await?;
             Ok(ReadIntoBuffer { target: buf, chunk })
-        }))
+        })
     }
 
     /// Read up to `maxBytes` bytes from the same cursor as `read`.
@@ -1357,24 +1320,19 @@ impl Reader {
         max_bytes: f64,
     ) -> Result<PromiseRaw<'env, Option<ReadChunk>>> {
         let inner = self.inner.clone();
-        let env_shutdown = subscribe_env_shutdown(env)?;
-        env.spawn_future(until_env_shutdown(env_shutdown, async move {
+        spawn(env, async move {
             // N-API's uint32 conversion truncates and wraps JavaScript numbers.
             if !(1.0..=f64::from(u32::MAX)).contains(&max_bytes) || max_bytes.fract() != 0.0 {
                 return Err(Error::new(
                     Status::InvalidArg,
                     "maxBytes must be an integer between 1 and 4294967295",
-                ));
+                )
+                .into());
             }
 
-            let chunk = inner
-                .lock()
-                .await
-                .read_buffer(max_bytes as usize)
-                .await
-                .map_err(format_napi_error)?;
+            let chunk = inner.lock().await.read_buffer(max_bytes as usize).await?;
             Ok((!chunk.is_empty()).then_some(ReadChunk(chunk)))
-        }))
+        })
     }
 }
 
@@ -1401,22 +1359,24 @@ fn subscribe_env_shutdown(env: &Env) -> Result<watch::Receiver<()>> {
     })
 }
 
-/// Cancels `fut` when the Node.js environment that started it shuts down.
-///
-/// Without this, a call pending when its worker terminates would keep its
-/// native state, and any request that state has open, alive.
-async fn until_env_shutdown<T>(
-    env_shutdown: watch::Receiver<()>,
-    fut: impl Future<Output = Result<T>>,
-) -> Result<T> {
-    unless_env_shutdown(env_shutdown, fut)
-        .await
-        .unwrap_or_else(|| {
-            Err(Error::new(
-                Status::Cancelled,
-                "Node.js environment shut down before the call completed",
-            ))
-        })
+/// Keep storage errors intact on the worker. Only the JS thread can create
+/// the Error object that rejects the promise.
+fn spawn<T: Send + ToNapiValue + 'static>(
+    env: &Env,
+    fut: impl Future<Output = std::result::Result<T, CallError>> + Send + 'static,
+) -> Result<PromiseRaw<'_, T>> {
+    let shutdown = subscribe_env_shutdown(env)?;
+    env.spawn_future_with_callback(
+        async move {
+            unless_env_shutdown(shutdown, fut).await.ok_or_else(|| {
+                Error::new(
+                    Status::Cancelled,
+                    "Node.js environment shut down before the call completed",
+                )
+            })
+        },
+        |env, result| result.map_err(format_napi_error(env)),
+    )
 }
 
 /// Polls `fut` to completion, or returns `None` once its environment shuts
@@ -1645,12 +1605,12 @@ impl BlockingWriter {
     /// await writer.close();
     /// ```
     #[napi]
-    pub unsafe fn write(&mut self, content: Either<Buffer, String>) -> Result<()> {
+    pub unsafe fn write(&mut self, env: &Env, content: Either<Buffer, String>) -> Result<()> {
         let c = match content {
             Either::A(buf) => buf.as_ref().to_owned(),
             Either::B(s) => s.into_bytes(),
         };
-        self.0.write(c).map_err(format_napi_error)
+        self.0.write(c).map_err(format_napi_error(env))
     }
 
     /// # Safety
@@ -1670,8 +1630,8 @@ impl BlockingWriter {
     /// writer.close();
     /// ```
     #[napi]
-    pub unsafe fn close(&mut self) -> Result<()> {
-        self.0.close().map(|_| ()).map_err(format_napi_error)
+    pub unsafe fn close(&mut self, env: &Env) -> Result<()> {
+        self.0.close().map(|_| ()).map_err(format_napi_error(env))
     }
 
     /// Abort an unfinished write and release resources held by the service.
@@ -1693,8 +1653,8 @@ impl BlockingWriter {
     /// }
     /// ```
     #[napi]
-    pub fn abort(&mut self) -> Result<()> {
-        self.0.abort().map_err(format_napi_error)
+    pub fn abort(&mut self, env: &Env) -> Result<()> {
+        self.0.abort().map_err(format_napi_error(env))
     }
 }
 
@@ -1726,15 +1686,14 @@ impl Writer {
         #[napi(ts_arg_type = "Buffer | string")] content: Either<OwnedBuffer, String>,
     ) -> Result<PromiseRaw<'env, ()>> {
         let inner = self.inner.clone();
-        let env_shutdown = subscribe_env_shutdown(env)?;
-        env.spawn_future(until_env_shutdown(env_shutdown, async move {
+        spawn(env, async move {
             let c = match content {
                 Either::A(buf) => buf.0,
                 Either::B(s) => s.into_bytes(),
             };
             let mut inner = inner.lock().await;
-            inner.write(c).await.map_err(format_napi_error)
-        }))
+            inner.write(c).await.map_err(Into::into)
+        })
     }
 
     /// Close this writer.
@@ -1751,11 +1710,11 @@ impl Writer {
     #[napi(ts_return_type = "Promise<void>")]
     pub fn close<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, ()>> {
         let inner = self.inner.clone();
-        let env_shutdown = subscribe_env_shutdown(env)?;
-        env.spawn_future(until_env_shutdown(env_shutdown, async move {
+        spawn(env, async move {
             let mut inner = inner.lock().await;
-            inner.close().await.map(|_| ()).map_err(format_napi_error)
-        }))
+            inner.close().await?;
+            Ok(())
+        })
     }
 
     /// Abort an unfinished write and release resources held by the service.
@@ -1766,11 +1725,10 @@ impl Writer {
     #[napi(ts_return_type = "Promise<void>")]
     pub fn abort<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, ()>> {
         let inner = self.inner.clone();
-        let env_shutdown = subscribe_env_shutdown(env)?;
-        env.spawn_future(until_env_shutdown(env_shutdown, async move {
+        spawn(env, async move {
             let mut inner = inner.lock().await;
-            inner.abort().await.map_err(format_napi_error)
-        }))
+            inner.abort().await.map_err(Into::into)
+        })
     }
 }
 
@@ -1791,15 +1749,10 @@ impl Lister {
     #[napi(ts_return_type = "Promise<Entry | null>")]
     pub fn next<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, Option<Entry>>> {
         let inner = self.inner.clone();
-        let env_shutdown = subscribe_env_shutdown(env)?;
-        env.spawn_future(until_env_shutdown(env_shutdown, async move {
+        spawn(env, async move {
             let mut inner = inner.lock().await;
-            Ok(inner
-                .try_next()
-                .await
-                .map_err(format_napi_error)?
-                .map(Entry))
-        }))
+            Ok(inner.try_next().await?.map(Entry))
+        })
     }
 }
 
@@ -1817,12 +1770,13 @@ pub struct BlockingLister(opendal::blocking::Lister);
 #[allow(clippy::should_implement_trait)]
 impl BlockingLister {
     #[napi]
-    pub fn next(&mut self) -> Result<Option<Entry>> {
-        match self.0.next() {
-            Some(Ok(entry)) => Ok(Some(Entry(entry))),
-            Some(Err(e)) => Err(format_napi_error(e)),
-            None => Ok(None),
-        }
+    pub fn next(&mut self, env: &Env) -> Result<Option<Entry>> {
+        Ok(self
+            .0
+            .next()
+            .transpose()
+            .map_err(format_napi_error(env))?
+            .map(Entry))
     }
 }
 
@@ -1865,11 +1819,11 @@ impl PresignedRequest {
 impl Operator {
     /// Add a layer to this operator.
     #[napi(async_runtime)]
-    pub fn layer(&self, layer: &External<Layer>) -> Result<Self> {
+    pub fn layer(&self, env: &Env, layer: &External<Layer>) -> Result<Self> {
         let async_op = layer.inner.layer(self.async_op.clone());
 
         let blocking_op =
-            opendal::blocking::Operator::new(async_op.clone()).map_err(format_napi_error)?;
+            opendal::blocking::Operator::new(async_op.clone()).map_err(format_napi_error(env))?;
 
         Ok(Self {
             async_op,
@@ -1885,13 +1839,6 @@ fn compose_source(
         Either::A(path) => (path, ComposeSourceOptions::default()),
         Either::B(source) => source.into(),
     }
-}
-
-/// Format opendal error to napi error.
-///
-/// FIXME: handle error correctly.
-fn format_napi_error(err: impl Display) -> Error {
-    Error::from_reason(format!("{err}"))
 }
 
 #[cfg(test)]

@@ -24,7 +24,7 @@
 /// - Pagination: `limit`, `startAfter`.
 /// - Versioning: `versions`, `deleted`.
 ///
-/// The operation fails with an error whose message includes `Unsupported` when an option
+/// The operation fails with an error of kind `Unsupported` when an option
 /// requires a capability that the operator lacks.
 #[napi(object)]
 #[derive(Debug, Default)]
@@ -75,7 +75,7 @@ pub struct ListOptions {
     /// patterns client-side. Combining a multi-directory pattern with
     /// `startAfter`, `versions`, or `deleted` during client-side simulation
     /// also requires `Capability.listWithRecursive`.
-    /// Empty or malformed patterns fail with an error whose message includes `ConfigInvalid`.
+    /// Empty or malformed patterns fail with an error of kind `ConfigInvalid`.
     ///
     /// OpenDAL can infer parent directories from object keys and track which
     /// implied directories it has already returned within a listing. A new

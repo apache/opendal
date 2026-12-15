@@ -23,13 +23,13 @@
 /// every condition must hold for the delete to proceed:
 ///
 /// - A false condition fails the delete with
-/// an error whose message includes `ConditionNotMatch`.
+/// an error of kind `ConditionNotMatch`.
 /// - A condition the service does not advertise through its capability fails
-/// the delete with an error whose message includes `Unsupported`; OpenDAL never
+/// the delete with an error of kind `Unsupported`; OpenDAL never
 /// silently drops a condition. A service that cannot preserve a
 /// combination of conditions also returns `Unsupported`.
 /// - A service-side conflict unrelated to these conditions surfaces as
-/// an error whose message includes `Conflict`.
+/// an error of kind `Conflict`.
 ///
 /// With valid, supported options, deleting a missing file remains a
 /// successful no-op once every condition holds.
@@ -56,7 +56,7 @@ pub struct DeleteOptions {
     /// trailing slash is service-specific. On prefix-based services such as
     /// `memory`, `"a"` also matches entries under `"ab/"`.
     ///
-    /// With `true`, the operation returns an error whose message includes `Unsupported`
+    /// With `true`, the operation returns an error of kind `Unsupported`
     /// when the service does not advertise
     /// `Capability.deleteWithRecursive`.
     pub recursive: Option<bool>,
@@ -65,11 +65,11 @@ pub struct DeleteOptions {
     ///
     /// The condition succeeds when the file exists and its ETag equals this
     /// value. A file with a different ETag, or a missing file, fails the
-    /// delete with an error whose message includes `ConditionNotMatch`. Only concrete
+    /// delete with an error of kind `ConditionNotMatch`. Only concrete
     /// ETag values are portable; a wildcard such as `"*"` has no portable
     /// meaning here.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not advertise `Capability.deleteWithIfMatch`.
     pub if_match: Option<String>,
 
@@ -78,11 +78,11 @@ pub struct DeleteOptions {
     /// With a concrete ETag value, the condition succeeds when the file has
     /// a different ETag or does not exist; deleting a missing file is then a
     /// successful no-op. A file whose ETag equals this value fails the
-    /// delete with an error whose message includes `ConditionNotMatch`. Only concrete
+    /// delete with an error of kind `ConditionNotMatch`. Only concrete
     /// ETag values are portable; a wildcard such as `"*"` has no portable
     /// meaning here.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not advertise
     /// `Capability.deleteWithIfNoneMatch`.
     pub if_none_match: Option<String>,
@@ -91,9 +91,9 @@ pub struct DeleteOptions {
     ///
     /// The condition succeeds when the file exists and its version equals
     /// this value. A file with a different version, or a missing file, fails
-    /// the delete with an error whose message includes `ConditionNotMatch`.
+    /// the delete with an error of kind `ConditionNotMatch`.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not advertise
     /// `Capability.deleteWithIfVersionMatch`.
     pub if_version_match: Option<String>,
@@ -103,10 +103,10 @@ pub struct DeleteOptions {
     ///
     /// The condition succeeds when the file exists with a different version.
     /// A file whose version equals this value fails the delete with
-    /// an error whose message includes `ConditionNotMatch`. When no file exists at the
+    /// an error of kind `ConditionNotMatch`. When no file exists at the
     /// delete path, no portable behavior is defined.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not advertise
     /// `Capability.deleteWithIfVersionNotMatch`.
     pub if_version_not_match: Option<String>,
@@ -119,12 +119,12 @@ pub struct DeleteOptions {
     /// OpenDAL derives a version match when the service supports version
     /// conditions and the metadata contains a version. Otherwise it uses a
     /// non-weak ETag if present. A changed or missing file fails the delete
-    /// with an error whose message includes `ConditionNotMatch`, as does combining this
+    /// with an error of kind `ConditionNotMatch`, as does combining this
     /// option with a conflicting `ifMatch` or `ifVersionMatch` value.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not support the derived primitive condition, and
-    /// an error whose message includes `ConfigInvalid` when the metadata contains neither
+    /// an error of kind `ConfigInvalid` when the metadata contains neither
     /// a version nor a non-weak ETag.
     ///
     /// Pass a `Metadata` that this binding returned, such as the result of

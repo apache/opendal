@@ -23,7 +23,7 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, test } from 'vitest'
 
-import * as esm from 'opendal'
+import defaultExport, * as esm from 'opendal'
 
 const require = createRequire(import.meta.url)
 const cjs = require('opendal')
@@ -33,7 +33,7 @@ const generatedDtsPath = fileURLToPath(new URL('../generated.d.ts', import.meta.
 function parseRuntimeExportsFromDts() {
   const source = readFileSync(generatedDtsPath, 'utf8')
   const names = []
-  for (const match of source.matchAll(/^export declare (?:class|const enum) (\w+)/gm)) {
+  for (const match of source.matchAll(/^export declare (?:class|(?:const )?enum) (\w+)/gm)) {
     const name = match[1]
     // ExternalObject is a type-only wrapper emitted by napi-rs.
     if (name !== 'ExternalObject') {
@@ -59,7 +59,36 @@ describe('entrypoint exports parity', () => {
       .sort()
     const cjsKeys = Object.keys(cjs).sort()
     expect(cjsKeys).toEqual(esmKeys)
-    expect(cjsKeys).toEqual([...declaredExports, 'layers'].sort())
+    expect(cjsKeys).toEqual([...declaredExports, 'isOpenDALError', 'layers'].sort())
+    expect(cjs.isOpenDALError).toBeTypeOf('function')
+    expect(esm.isOpenDALError).toBeTypeOf('function')
+    expect(Object.keys(defaultExport).sort()).toEqual(cjsKeys)
+    expect(defaultExport.isOpenDALError).toBe(esm.isOpenDALError)
+    expect(defaultExport.layers).toBe(esm.layers)
+  })
+
+  test('ESM default export exposes isOpenDALError in Node.js', () => {
+    const script = `
+      import assert from 'node:assert/strict'
+      import od, { ErrorKind, isOpenDALError, Operator } from 'opendal'
+
+      assert.equal(od.isOpenDALError, isOpenDALError)
+      const op = new Operator('memory')
+      try {
+        await op.read('missing')
+        assert.fail('expected read to reject')
+      } catch (err) {
+        assert.equal(od.isOpenDALError(err), true)
+        assert.equal(err.kind, ErrorKind.NotFound)
+        assert.equal(err.retryStatus, 'Permanent')
+        err.status = 500
+        assert.equal(od.isOpenDALError(err), true)
+        assert.equal(err.kind, ErrorKind.NotFound)
+        assert.equal(err.retryStatus, 'Permanent')
+      }
+    `
+
+    execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: packageDirectory, stdio: 'inherit' })
   })
 
   test('ESM and CJS layers namespace expose every layer class', () => {
@@ -103,7 +132,13 @@ describe('entrypoint exports parity', () => {
         rs.on('close', () => { closed = true })
         const ended = finished(rs)
         rs.resume()
-        await assert.rejects(ended, /NotFound/)
+        await assert.rejects(ended, (err) => {
+          assert.match(err.message, /NotFound/)
+          assert.ok(od.isOpenDALError(err))
+          assert.equal(err.kind, od.ErrorKind.NotFound)
+          assert.equal(err.retryStatus, 'Permanent')
+          return true
+        })
         assert.equal(rs.destroyed, true)
         assert.equal(closed, true)
         assert.equal(rs.reader, null)

@@ -104,7 +104,11 @@ pub trait Configurator: Serialize + DeserializeOwned + Debug + 'static {
     ///
     /// OpenDAL provides this method; service developers should not need to override it.
     fn from_iter(iter: impl IntoIterator<Item = (String, String)>) -> Result<Self> {
-        let cfg = ConfigDeserializer::new(iter.into_iter().collect());
+        let cfg = ConfigDeserializer::new(
+            iter.into_iter()
+                .map(|(k, v)| (k.to_ascii_lowercase(), v))
+                .collect(),
+        );
 
         Self::deserialize(cfg).map_err(|err| {
             Error::new(ErrorKind::ConfigInvalid, "failed to deserialize config").set_source(err)

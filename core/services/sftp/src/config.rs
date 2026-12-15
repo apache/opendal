@@ -95,11 +95,12 @@ impl opendal_core::Configurator for SftpConfig {
     }
 
     fn from_iter(iter: impl IntoIterator<Item = (String, String)>) -> opendal_core::Result<Self> {
-        let options: HashMap<_, _> = iter.into_iter().collect();
+        let options: HashMap<_, _> = iter
+            .into_iter()
+            .map(|(k, v)| (k.to_ascii_lowercase(), v))
+            .collect();
         // The shared deserializer treats empty optional strings as unset.
-        let has_empty_password = options
-            .iter()
-            .any(|(key, value)| key.eq_ignore_ascii_case("password") && value.is_empty());
+        let has_empty_password = options.get("password").is_some_and(String::is_empty);
         let mut config = Self::deserialize(ConfigDeserializer::new(options)).map_err(|err| {
             Error::new(ErrorKind::ConfigInvalid, "failed to deserialize config").set_source(err)
         })?;
@@ -282,6 +283,23 @@ mod tests {
             assert_eq!(config.password.as_deref(), password);
             assert_eq!(config.root, None);
         }
+
+        let overridden = SftpConfig::from_iter([
+            ("PASSWORD".to_owned(), String::new()),
+            ("password".to_owned(), "non-empty-test-marker".to_owned()),
+        ])
+        .unwrap();
+        assert_eq!(
+            overridden.password.as_deref(),
+            Some("non-empty-test-marker")
+        );
+
+        let cleared = SftpConfig::from_iter([
+            ("PASSWORD".to_owned(), "non-empty-test-marker".to_owned()),
+            ("password".to_owned(), String::new()),
+        ])
+        .unwrap();
+        assert_eq!(cleared.password.as_deref(), Some(""));
     }
 
     #[test]

@@ -47,6 +47,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::capability;
+use super::checksum;
 use super::core_options::{self, OptionField, OptionKind, OptionsStruct};
 use super::metadata::{self, MetadataKind};
 use super::parser::{Config, ConfigType, Services, sorted_services};
@@ -80,8 +81,10 @@ struct MetadataField {
     pascal: String,
     /// camelCase, used for constructor parameters.
     camel: String,
-    /// The FFI shape; the public template derives `IsFile`/`IsDir` from `mode`.
-    kind: MetadataKind,
+    /// Whether the public template derives `IsFile`/`IsDir` from this field.
+    is_mode: bool,
+    /// Whether the public checksum getter copies its owned digest.
+    is_checksum: bool,
     /// Accessor doc from core, used verbatim in Rust doc comments.
     doc: String,
     /// The same doc, XML-escaped for C# doc comments.
@@ -269,10 +272,13 @@ fn generate_capability(workspace_dir: &Path) -> Result<()> {
 
 fn generate_metadata(workspace_dir: &Path) -> Result<()> {
     let source = workspace_dir.join("core/core/src/types/metadata.rs");
-    let fields: Vec<MetadataField> = metadata::parse(&source)?
+    let checksum_source =
+        fs::read_to_string(workspace_dir.join("core/core/src/types/checksum.rs"))?;
+    checksum::check_checksum_variants(&checksum_source)?;
+    let fields: Vec<MetadataField> = metadata::parse_accessors(&source)?
         .into_iter()
-        .map(metadata_field)
-        .collect();
+        .map(metadata_accessor)
+        .collect::<Result<_>>()?;
     validate_metadata_rebuild(&fields, &metadata::parse_builder_setters(&source)?)?;
 
     let mut env = Environment::new();
@@ -300,7 +306,59 @@ fn generate_metadata(workspace_dir: &Path) -> Result<()> {
         write_rendered(&workspace_dir.join(relative), rendered)?;
     }
 
+    env.add_template("checksum_rs", include_str!("dotnet/checksum_rs.j2"))?;
+    let rendered = env.get_template("checksum_rs")?.render(context! {
+        algorithms => Serde(checksum::CHECKSUM_ALGORITHMS),
+    })?;
+    write_rendered(
+        &workspace_dir.join("bindings/dotnet/src/checksum.rs"),
+        rendered,
+    )?;
+
     Ok(())
+}
+
+fn metadata_accessor(accessor: metadata::MetadataAccessor) -> Result<MetadataField> {
+    if accessor.name != "checksum" {
+        return Ok(metadata_field(accessor.into_field()?));
+    }
+    if accessor.output != syn::parse_quote!(-> Option<Checksum>) {
+        bail!("core Metadata::checksum changed its return type; update the .NET mapping");
+    }
+
+    Ok(MetadataField {
+        name: accessor.name,
+        pascal: "Checksum".to_string(),
+        camel: "checksum".to_string(),
+        is_mode: false,
+        is_checksum: true,
+        doc: accessor.doc,
+        doc_xml: format!(
+            "Gets the full-file checksum algorithm and raw digest bytes, or <see langword=\"null\"/> when the service did not report one. Algorithm names are {}. Each read returns a copy of the digest. The digest is not a hex or base64 string; CRC bytes are big-endian.",
+            xml_escape(&checksum::CHECKSUM_ALGORITHMS.iter().map(|&(name, _)| name).collect::<Vec<_>>().join(", ")),
+        ),
+        parts: [
+            ("has_value", "HasValue", "u8", "byte"),
+            ("algorithm", "Algorithm", "*mut c_char", "IntPtr"),
+            ("value", "Value", "*mut u8", "IntPtr"),
+            ("len", "Len", "usize", "nuint"),
+        ]
+        .into_iter()
+        .map(|(name, pascal, rs_type, interop_type)| MetadataPart {
+            name: format!("checksum_{name}"),
+            pascal: format!("Checksum{pascal}"),
+            rs_type: rs_type.to_string(),
+            interop_type: interop_type.to_string(),
+        })
+        .collect(),
+        rs_bind: "(checksum_has_value, checksum_algorithm, checksum_value, checksum_len)".to_string(),
+        rs_from: "crate::checksum::into_parts(metadata.checksum())".to_string(),
+        rs_release: "crate::checksum::release_parts(&mut metadata.checksum_algorithm, &mut metadata.checksum_value, &mut metadata.checksum_len);".to_string(),
+        cs_type: "(string Algorithm, byte[] Value)?".to_string(),
+        cs_read: "ChecksumHasValue != 0 ? (Utilities.ReadUtf8(ChecksumAlgorithm), Utilities.ReadBytes(ChecksumValue, ChecksumLen)) : null".to_string(),
+        rs_rebuild: "if let Some(value) = unsafe { crate::checksum::borrowed_parts(\n            self.checksum_has_value,\n            self.checksum_algorithm,\n            self.checksum_value,\n            self.checksum_len,\n        ) }? {\n            builder.checksum(value);\n        }".to_string(),
+        cs_write: "if (metadata.Checksum is { } checksum)\n        {\n            native.ChecksumHasValue = 1;\n            native.ChecksumAlgorithm = writer.String(checksum.Algorithm);\n            (native.ChecksumValue, native.ChecksumLen) = writer.Bytes(checksum.Value);\n        }".to_string(),
+    })
 }
 
 /// Check that native code can rebuild every metadata accessor.
@@ -491,7 +549,8 @@ fn metadata_field(f: metadata::MetadataField) -> MetadataField {
     };
 
     MetadataField {
-        kind: f.kind,
+        is_mode: f.kind == MetadataKind::Mode,
+        is_checksum: false,
         doc_xml: xml_escape(&f.doc),
         parts,
         rs_bind,

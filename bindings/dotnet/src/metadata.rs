@@ -66,6 +66,11 @@ pub struct OpendalMetadata {
     pub user_metadata_keys: *mut *mut c_char,
     pub user_metadata_values: *mut *mut c_char,
     pub user_metadata_len: usize,
+    /// Return this entry's full-file checksum, if available.
+    pub checksum_has_value: u8,
+    pub checksum_algorithm: *mut c_char,
+    pub checksum_value: *mut u8,
+    pub checksum_len: usize,
 }
 
 impl OpendalMetadata {
@@ -86,6 +91,8 @@ impl OpendalMetadata {
         let version = crate::utils::optional_c_string(metadata.version());
         let (user_metadata_has_value, user_metadata_keys, user_metadata_values, user_metadata_len) =
             crate::utils::string_pairs(metadata.user_metadata());
+        let (checksum_has_value, checksum_algorithm, checksum_value, checksum_len) =
+            crate::checksum::into_parts(metadata.checksum());
 
         Self {
             mode,
@@ -108,6 +115,10 @@ impl OpendalMetadata {
             user_metadata_keys,
             user_metadata_values,
             user_metadata_len,
+            checksum_has_value,
+            checksum_algorithm,
+            checksum_value,
+            checksum_len,
         }
     }
 }
@@ -134,6 +145,11 @@ pub(crate) unsafe fn metadata_release_fields(metadata: &mut OpendalMetadata) {
             &mut metadata.user_metadata_keys,
             &mut metadata.user_metadata_values,
             &mut metadata.user_metadata_len,
+        );
+        crate::checksum::release_parts(
+            &mut metadata.checksum_algorithm,
+            &mut metadata.checksum_value,
+            &mut metadata.checksum_len,
         );
     }
 }
@@ -200,6 +216,16 @@ impl OpendalMetadata {
             "user_metadata",
         )? {
             builder.user_metadata(values);
+        }
+        if let Some(value) = unsafe {
+            crate::checksum::borrowed_parts(
+                self.checksum_has_value,
+                self.checksum_algorithm,
+                self.checksum_value,
+                self.checksum_len,
+            )
+        }? {
+            builder.checksum(value);
         }
 
         Ok(builder.build())

@@ -58,6 +58,29 @@ public static class Utilities
 	}
 
 	/// <summary>
+	/// Copies a native byte buffer into managed memory.
+	/// </summary>
+	internal static byte[] ReadBytes(IntPtr value, nuint length)
+	{
+		if (length > int.MaxValue)
+		{
+			throw new InvalidOperationException("Native byte buffer exceeds supported size");
+		}
+		if (length == 0)
+		{
+			return Array.Empty<byte>();
+		}
+		if (value == IntPtr.Zero)
+		{
+			throw new InvalidOperationException("Native byte buffer is null while length is nonzero");
+		}
+
+		var result = new byte[(int)length];
+		Marshal.Copy(value, result, 0, result.Length);
+		return result;
+	}
+
+	/// <summary>
 	/// Maps the native entry mode discriminant to <see cref="EntryMode"/>.
 	/// </summary>
 	/// <param name="code">Discriminant produced by the native side.</param>

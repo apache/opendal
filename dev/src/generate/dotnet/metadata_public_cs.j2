@@ -29,21 +29,32 @@ namespace OpenDAL;
 /// </remarks>
 public sealed class Metadata
 {
+{%- for f in fields %}
+{%- if f.is_checksum %}
+    private readonly {{ f.cs_type }} _{{ f.camel }};
+{% endif %}
+{%- endfor %}
     internal Metadata(
 {%- for f in fields %}
         {{ f.cs_type }} {{ f.camel }}{% if loop.last %}){% else %},{% endif %}
 {%- endfor %}
     {
 {%- for f in fields %}
-        {{ f.pascal }} = {{ f.camel }};
+        {% if f.is_checksum %}_{{ f.camel }}{% else %}{{ f.pascal }}{% endif %} = {{ f.camel }};
 {%- endfor %}
     }
 {% for f in fields %}
     /// <summary>
     /// {{ f.doc_xml }}
     /// </summary>
+{%- if f.is_checksum %}
+    public {{ f.cs_type }} {{ f.pascal }} => _{{ f.camel }} is { } {{ f.camel }}
+        ? ({{ f.camel }}.Algorithm, (byte[]){{ f.camel }}.Value.Clone())
+        : null;
+{%- else %}
     public {{ f.cs_type }} {{ f.pascal }} { get; }
-{%- if f.kind == "mode" %}
+{%- endif %}
+{%- if f.is_mode %}
 
     /// <summary>
     /// Gets whether this metadata represents a file.

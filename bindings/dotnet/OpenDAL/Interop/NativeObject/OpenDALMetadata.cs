@@ -52,6 +52,10 @@ internal struct OpenDALMetadata
     public IntPtr UserMetadataKeys;
     public IntPtr UserMetadataValues;
     public nuint UserMetadataLen;
+    public byte ChecksumHasValue;
+    public IntPtr ChecksumAlgorithm;
+    public IntPtr ChecksumValue;
+    public nuint ChecksumLen;
 
     /// <summary>
     /// Converts this native payload into managed metadata.
@@ -72,7 +76,8 @@ internal struct OpenDALMetadata
             Utilities.ReadNullableUtf8(ETag),
             Utilities.ReadNullableUtf8(ContentDisposition),
             Utilities.ReadNullableUtf8(Version),
-            UserMetadataHasValue != 0 ? Utilities.ReadStringPairs(UserMetadataKeys, UserMetadataValues, UserMetadataLen, StringComparer.Ordinal) : null
+            UserMetadataHasValue != 0 ? Utilities.ReadStringPairs(UserMetadataKeys, UserMetadataValues, UserMetadataLen, StringComparer.Ordinal) : null,
+            ChecksumHasValue != 0 ? (Utilities.ReadUtf8(ChecksumAlgorithm), Utilities.ReadBytes(ChecksumValue, ChecksumLen)) : null
         );
     }
 
@@ -105,6 +110,12 @@ internal struct OpenDALMetadata
         native.ContentDisposition = writer.String(metadata.ContentDisposition);
         native.Version = writer.String(metadata.Version);
         (native.UserMetadataHasValue, native.UserMetadataKeys, native.UserMetadataValues, native.UserMetadataLen) = writer.Pairs(metadata.UserMetadata);
+        if (metadata.Checksum is { } checksum)
+        {
+            native.ChecksumHasValue = 1;
+            native.ChecksumAlgorithm = writer.String(checksum.Algorithm);
+            (native.ChecksumValue, native.ChecksumLen) = writer.Bytes(checksum.Value);
+        }
         return native;
     }
 }

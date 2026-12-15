@@ -1153,66 +1153,42 @@ export declare class Reader {
 }
 
 /**
- * Retry layer
+ * Retries operations that OpenDAL identifies as having failed temporarily.
  *
- * Add retry for temporary failed operations.
+ * For `write()` and `writeSync()`, retries happen at individual steps such as
+ * opening the writer, writing data, and closing the writer.
  *
- * # Notes
- *
- * This layer will retry failed operations when [`Error::is_temporary`]
- * returns true.
- * If the operation still failed, this layer will set error to
- * `Persistent` which means error has been retried.
- *
- * `write` and `blocking_write` don't support retry so far,
- * visit [this issue](https://github.com/apache/opendal/issues/1223) for more details.
+ * When retries run out, the operation fails with a JavaScript `Error`.
  *
  * # Examples
  *
  * ```javascript
- * const op = new Operator("fs", { root: "/tmp" })
+ * import { Operator, RetryLayer } from 'opendal'
  *
- * const retry = new RetryLayer();
- * retry.max_times = 3;
- * retry.jitter = true;
+ * const op = new Operator('memory')
+ * const retry = new RetryLayer()
+ * retry.maxTimes = 3
+ * retry.jitter = true
  *
- * op.layer(retry.build());
+ * const retryingOp = op.layer(retry.build())
+ * await retryingOp.write('hello.txt', 'Hello, World!')
+ * console.log((await retryingOp.read('hello.txt')).toString())
  * ```
  */
 export declare class RetryLayer {
   constructor()
   /**
-   * Set jitter of current backoff.
-   *
-   * If jitter is enabled, ExponentialBackoff will add a random jitter in `[0, min_delay)`
-   * to current delay.
+   * Add a random amount between zero and the current base delay to each retry's delay.
+   * This can make the total delay exceed `maxDelay`.
    */
   set jitter(v: boolean)
-  /**
-   * Set max_times of current backoff.
-   *
-   * Backoff will return `None` if max times are reached.
-   */
+  /** Set the maximum number of retries after the first attempt. Use `0` to disable retries. */
   set maxTimes(v: number)
   /** Set the multiplier between retry delays. */
   set factor(v: number)
-  /**
-   * Set max_delay of current backoff.
-   *
-   * Delay will not increase if the current delay is larger than max_delay.
-   *
-   * # Notes
-   *
-   * - The unit of max_delay is millisecond.
-   */
+  /** Set the exponential backoff cap in milliseconds, before jitter. */
   set maxDelay(v: number)
-  /**
-   * Set min_delay of current backoff.
-   *
-   * # Notes
-   *
-   * - The unit of min_delay is millisecond.
-   */
+  /** Set the starting delay for exponential backoff in milliseconds. */
   set minDelay(v: number)
   build(): ExternalObject<Layer>
 }

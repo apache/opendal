@@ -288,6 +288,7 @@ pub fn parse_hdfs_error(hdfs_error: HdfsError) -> Error {
             }
         }
         HdfsError::FileNotFound(msg) => (ErrorKind::NotFound, false, msg.clone()),
+        HdfsError::PermissionDenied(msg) => (ErrorKind::PermissionDenied, false, msg.clone()),
         HdfsError::BlocksNotFound(msg) => (ErrorKind::NotFound, false, msg.clone()),
         HdfsError::IsADirectoryError(msg) => (ErrorKind::IsADirectory, false, msg.clone()),
         _ => (
@@ -312,17 +313,21 @@ mod tests {
 
     #[test]
     fn parse_hdfs_error_maps_access_control_exception_to_permission_denied() {
-        // Class and message as a MiniDFS NameNode returns them for a denied read.
-        let err = parse_hdfs_error(HdfsError::RPCError(
-            "org.apache.hadoop.security.AccessControlException".to_string(),
-            "Permission denied: user=bob, access=READ, inode=\"/od9038/alice-secret.txt\":alice:supergroup:-rw-------".to_string(),
-        ));
+        // Message as a MiniDFS NameNode returns it for a denied read.
+        let msg = "Permission denied: user=bob, access=READ, inode=\"/od9038/alice-secret.txt\":alice:supergroup:-rw-------";
+        // hdfs-native returns `PermissionDenied` for a denied request and `RPCError` for an error before the request.
+        for hdfs_error in [
+            HdfsError::PermissionDenied(msg.to_string()),
+            HdfsError::RPCError(
+                "org.apache.hadoop.security.AccessControlException".to_string(),
+                msg.to_string(),
+            ),
+        ] {
+            let err = parse_hdfs_error(hdfs_error);
 
-        assert_eq!(err.kind(), ErrorKind::PermissionDenied);
-        assert_eq!(
-            err.message(),
-            "Permission denied: user=bob, access=READ, inode=\"/od9038/alice-secret.txt\":alice:supergroup:-rw-------"
-        );
-        assert!(!err.is_temporary());
+            assert_eq!(err.kind(), ErrorKind::PermissionDenied);
+            assert_eq!(err.message(), msg);
+            assert!(!err.is_temporary());
+        }
     }
 }

@@ -44,8 +44,8 @@ bytes = { workspace = true }
 futures = { workspace = true }
 # Keep `hadoop-native` on the version that `hdfs-native` uses. The service
 # reads the effective Hadoop configuration with it to validate Kerberos settings.
-hadoop-native = { version = "0.1.0" }
-hdfs-native = { version = "0.15.1" }
+hadoop-native = { version = "0.2.0" }
+hdfs-native = { version = "0.16.0" }
 log = { workspace = true }
 opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
 serde = { workspace = true, features = ["derive"] }

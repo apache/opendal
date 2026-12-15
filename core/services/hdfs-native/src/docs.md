@@ -33,7 +33,8 @@ accepted values, defaults, and environment interaction.
 
 Each built service owns one `hdfs-native` client. The service creates the
 client when it is built and reuses it for every operation. The client opens
-NameNode connections, and authenticates them, on first use.
+NameNode connections, and authenticates them, on first use. DataNode
+connections also belong to the client, and the client closes idle ones.
 
 ### Hadoop configuration
 
@@ -76,7 +77,9 @@ one process do not share tickets.
 
 The Kerberos library reads `KRB5_CONFIG` and `KRB5CCNAME` for the whole
 process. Services without `kerberos_*` settings can also authenticate with the
-delegation tokens in `HADOOP_TOKEN_FILE_LOCATION`.
+delegation tokens in `HADOOP_TOKEN_FILE_LOCATION`. When that file holds a token
+for the NameNode, the client uses the token instead of the Kerberos ticket
+cache.
 
 ```rust,no_run
 use opendal_core::Operator;
@@ -92,6 +95,20 @@ let op = Operator::new(builder)?;
 # Ok(())
 # }
 ```
+
+### New files and directories
+
+The client applies the umask from `fs.permissions.umask-mode`, or else
+`dfs.umaskmode`, to new files and directories. The default umask is `022`.
+`create_dir` requests mode `0777` and `write` requests mode `0666`, so with the
+default umask, directories get `0755` and files get `0644`.
+
+A new file takes its block size from `dfs.blocksize`, or else `dfs.block.size`,
+and its replication from `dfs.replication`. When the Hadoop configuration does
+not set them, the NameNode's defaults apply.
+
+Building the service fails when the umask, block size or replication property
+holds a value that the client cannot parse.
 
 ## Encryption zones
 
@@ -113,4 +130,5 @@ cargo add opendal-service-hdfs-native --features kms-rustls-tls
 ```
 
 The KMS endpoint comes from `hadoop.security.key.provider.path`, set in
-`core-site.xml` or in `options`.
+`core-site.xml` or in `options`. When the client configuration does not set
+it, the client uses the KMS URI that the NameNode reports.

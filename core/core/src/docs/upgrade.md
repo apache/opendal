@@ -9,6 +9,17 @@ documentation). Historical RFCs remain available on their original GitHub pull
 requests and in git history; new design proposals live in
 [GitHub Discussions (Proposals)](https://github.com/apache/opendal/discussions/categories/proposals).
 
+## HDFS Native applies the client umask
+
+`services-hdfs-native` uses `hdfs-native` 0.16, which applies the client umask
+(`fs.permissions.umask-mode`, default `022`) to new files and directories.
+`create_dir` now gives mode `0755` instead of `0777`. Files keep mode `0644`.
+
+New files now take `dfs.blocksize` and `dfs.replication` from the Hadoop
+configuration instead of always using the NameNode's defaults. A umask, block
+size or replication value that the client cannot parse makes building the
+service fail.
+
 # Upgrade to v0.60
 
 This guide covers the upgrade from OpenDAL core 0.59.5 to 0.60.0. Bindings and

@@ -29,7 +29,7 @@ import { fileURLToPath } from 'node:url'
 import { Worker } from 'node:worker_threads'
 import { expect, test } from 'vitest'
 
-import opendal, { Operator } from 'opendal'
+import opendal, { ErrorKind, Operator, isOpenDALError } from 'opendal'
 
 const require = createRequire(import.meta.url)
 const packageDirectory = fileURLToPath(new URL('../', import.meta.url))
@@ -171,10 +171,14 @@ test('a live signal preserves filesystem operations and their options', async ({
   expect(getEventListeners(signal, 'abort')).toHaveLength(0)
 })
 
-test('successful and failed calls release their abort listeners', async () => {
+test('successful and failed calls release their abort listeners and preserve error metadata', async () => {
   const op = new Operator('memory')
   const { signal } = new AbortController()
   await op.write('file', 'data', { signal })
+  const missingError = await op.read('missing', { signal }).catch((err) => err)
+  expect(isOpenDALError(missingError)).toBe(true)
+  expect(missingError.kind).toBe(ErrorKind.NotFound)
+  expect(missingError.retryStatus).toBe('Permanent')
   for (let i = 0; i < 500; i++) {
     await op.read('file', { signal })
     await expect(op.read('missing', { signal })).rejects.toThrow(/NotFound/)
@@ -216,6 +220,7 @@ test('invalid signals reject with TypeError and native argument errors still thr
 })
 
 test('ESM named and default exports preserve abort reasons and CommonJS works in isolation', async () => {
+  expect(opendal.isOpenDALError).toBe(isOpenDALError)
   for (const Constructor of [Operator, opendal.Operator]) {
     const signal = AbortSignal.abort(new Error('cancelled'))
     await expect(new Constructor('memory').read('file', { signal })).rejects.toBe(signal.reason)

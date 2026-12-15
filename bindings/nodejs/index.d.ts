@@ -20,19 +20,13 @@
 import { Readable, ReadableOptions, Writable, WritableOptions } from 'node:stream'
 import type { ErrorKind } from './generated'
 
-export type ErrorStatus = 'Permanent' | 'Temporary' | 'Persistent'
+export type RetryStatus = 'Permanent' | 'Temporary' | 'Persistent'
 
 /** A storage error thrown by OpenDAL or reported by a reader or writer stream. */
 export interface OpenDALError extends Error {
   readonly code: 'GenericFailure'
   readonly kind: ErrorKind
-  readonly status: ErrorStatus
-  /** The operation may succeed on retry. */
-  readonly isTemporary: boolean
-  /** The operation needs an external change before it can succeed. */
-  readonly isPermanent: boolean
-  /** The failure persisted after retries. */
-  readonly isPersistent: boolean
+  readonly retryStatus: RetryStatus
 }
 
 /** Check whether a caught value is an Error with OpenDAL metadata. */

@@ -168,7 +168,7 @@ class BlockingWriteStream extends Writable {
   }
 }
 
-import * as generated from './generated.js'
+import generated from './generated.js'
 const {
   CapabilityOverrideLayer,
   ConcurrentLimitLayer,
@@ -207,6 +207,8 @@ export const layers = {
   TimeoutLayer,
 }
 
-export { default as isOpenDALError } from './errors.cjs'
+import isOpenDALError from './errors.cjs'
+
+export { isOpenDALError }
 export * from './generated.js'
-export default generated
+export default { ...generated, layers, isOpenDALError }

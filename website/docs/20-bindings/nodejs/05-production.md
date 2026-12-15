@@ -104,11 +104,11 @@ Argument validation errors such as `InvalidArg` have no OpenDAL metadata.
 `ErrorKind` values are strings, so `ErrorKind.NotFound` equals `"NotFound"`.
 Deleting a missing path still succeeds.
 
-Check `status` or the corresponding boolean property before retrying.
+Check `retryStatus` before retrying.
 
-- `Permanent` (`isPermanent`) means the operation needs an external change to succeed.
-- `Temporary` (`isTemporary`) means a retry may succeed. Only retry operations that are safe to repeat.
-- `Persistent` (`isPersistent`) means the failure continued after retries. Avoid retrying again immediately.
+- `Permanent` means the operation needs an external change to succeed.
+- `Temporary` means a retry may succeed. Only retry operations that are safe to repeat.
+- `Persistent` means the failure continued after retries. Avoid retrying again immediately.
 
 ## Capability checks {#capability-checks}
 

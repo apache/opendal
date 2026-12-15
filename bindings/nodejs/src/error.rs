@@ -76,7 +76,7 @@ fn data_property(name: &'static CStr, value: sys::napi_value) -> sys::napi_prope
 
 fn create_error(env: &Env, message: &str, err: &opendal::Error) -> Result<Error> {
     let error = env.create_error(Error::from_reason(message))?;
-    let status = if err.is_temporary() {
+    let retry_status = if err.is_temporary() {
         "Temporary"
     } else if err.is_persistent() {
         "Persistent"
@@ -91,17 +91,8 @@ fn create_error(env: &Env, message: &str, err: &opendal::Error) -> Result<Error>
         data_property(c"kind", unsafe {
             ToNapiValue::to_napi_value(raw_env, err.kind().into_static())?
         }),
-        data_property(c"status", unsafe {
-            ToNapiValue::to_napi_value(raw_env, status)?
-        }),
-        data_property(c"isTemporary", unsafe {
-            ToNapiValue::to_napi_value(raw_env, err.is_temporary())?
-        }),
-        data_property(c"isPersistent", unsafe {
-            ToNapiValue::to_napi_value(raw_env, err.is_persistent())?
-        }),
-        data_property(c"isPermanent", unsafe {
-            ToNapiValue::to_napi_value(raw_env, err.is_permanent())?
+        data_property(c"retryStatus", unsafe {
+            ToNapiValue::to_napi_value(raw_env, retry_status)?
         }),
     ];
     // SAFETY: `error.raw()` is a live JS Error object in `raw_env` and `descriptors` is valid for

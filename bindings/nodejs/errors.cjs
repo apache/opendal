@@ -21,15 +21,13 @@ const { types } = require('util')
 const { ErrorKind } = require('./generated.js')
 
 const kinds = new Set(Object.values(ErrorKind))
+const retryStatuses = new Set(['Permanent', 'Temporary', 'Persistent'])
 
 module.exports = function isOpenDALError(value) {
   return (
     types.isNativeError(value) &&
     value.code === 'GenericFailure' &&
     kinds.has(value.kind) &&
-    ['Permanent', 'Temporary', 'Persistent'].includes(value.status) &&
-    value.isPermanent === (value.status === 'Permanent') &&
-    value.isTemporary === (value.status === 'Temporary') &&
-    value.isPersistent === (value.status === 'Persistent')
+    retryStatuses.has(value.retryStatus)
   )
 }

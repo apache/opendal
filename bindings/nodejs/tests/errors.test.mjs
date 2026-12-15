@@ -24,17 +24,18 @@ import { describe, test } from 'vitest'
 
 import { CapabilityOverrideLayer, ErrorKind, isOpenDALError, Operator, RetryLayer } from '../index.mjs'
 
-function storageError(kind, status = 'Permanent') {
+function storageError(kind, retryStatus = 'Permanent') {
   return (err) => {
     assert.ok(err instanceof Error)
     assert.equal(err.code, 'GenericFailure')
-    assert.ok(err.message.startsWith(`${kind} (${status.toLowerCase()})`), err.message)
+    assert.ok(err.message.startsWith(`${kind} (${retryStatus.toLowerCase()})`), err.message)
     assert.equal(err.kind, kind)
-    assert.equal(err.status, status)
-    assert.equal(err.isPermanent, status === 'Permanent')
-    assert.equal(err.isTemporary, status === 'Temporary')
-    assert.equal(err.isPersistent, status === 'Persistent')
-    for (const key of ['kind', 'status', 'isPermanent', 'isTemporary', 'isPersistent']) {
+    assert.equal(err.retryStatus, retryStatus)
+    assert.equal('status' in err, false)
+    assert.equal('isPermanent' in err, false)
+    assert.equal('isTemporary' in err, false)
+    assert.equal('isPersistent' in err, false)
+    for (const key of ['kind', 'retryStatus']) {
       const descriptor = Object.getOwnPropertyDescriptor(err, key)
       assert.equal(descriptor?.writable, true)
       assert.equal(descriptor?.enumerable, true)
@@ -87,10 +88,7 @@ describe('OpenDAL errors', () => {
       isOpenDALError({
         code: 'GenericFailure',
         kind: ErrorKind.NotFound,
-        status: 'Permanent',
-        isPermanent: true,
-        isTemporary: false,
-        isPersistent: false,
+        retryStatus: 'Permanent',
       }),
       false,
     )
@@ -163,8 +161,9 @@ describe('OpenDAL errors', () => {
     await assert.rejects(memory.read('missing'), cjs.isOpenDALError)
   })
 
-  test('remains compatible with strict property assignment and avoids JS coercion hazards', async () => {
-    // Frameworks such as Koa and http-errors assign `err.status = 500` in strict mode.
+  test('remains compatible with HTTP status assignment and avoids JS coercion hazards', async () => {
+    // Frameworks such as Koa and http-errors assign `err.status = 500` in strict mode;
+    // the guard, kind, and retryStatus must survive the assignment intact.
     try {
       await op.read('missing')
       assert.fail('expected read to reject')
@@ -172,6 +171,9 @@ describe('OpenDAL errors', () => {
       assert.ok(isOpenDALError(err))
       err.status = 500
       assert.equal(err.status, 500)
+      assert.ok(isOpenDALError(err))
+      assert.equal(err.kind, ErrorKind.NotFound)
+      assert.equal(err.retryStatus, 'Permanent')
     }
 
     // Defining own data properties must not trigger setters on Object.prototype.

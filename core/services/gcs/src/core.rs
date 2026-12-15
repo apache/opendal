@@ -348,6 +348,7 @@ impl GcsCore {
             cache_control: op.cache_control(),
             content_type: op.content_type(),
             content_encoding: op.content_encoding(),
+            content_disposition: op.content_disposition(),
             metadata: op.user_metadata(),
         };
 
@@ -482,6 +483,7 @@ impl GcsCore {
             cache_control: op.cache_control(),
             content_type: op.content_type(),
             content_encoding: op.content_encoding(),
+            content_disposition: op.content_disposition(),
             metadata: op.user_metadata(),
         };
         let body = serde_json::to_vec(&metadata).map_err(new_json_serialize_error)?;
@@ -1301,6 +1303,8 @@ pub struct InsertRequestMetadata<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     content_encoding: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    content_disposition: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     storage_class: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     cache_control: Option<&'a str>,
@@ -1312,6 +1316,7 @@ impl InsertRequestMetadata<'_> {
     pub fn is_empty(&self) -> bool {
         self.content_type.is_none()
             && self.content_encoding.is_none()
+            && self.content_disposition.is_none()
             && self.storage_class.is_none()
             && self.cache_control.is_none()
             && self.metadata.is_none()
@@ -2259,6 +2264,42 @@ mod tests {
                 assert_eq!(conditions, expected, "{}", request.uri());
             }
         }
+    }
+
+    #[test]
+    fn test_insert_requests_carry_content_disposition() {
+        let core = test_core();
+        let args = write_args(options::WriteOptions {
+            content_disposition: Some("attachment".to_owned()),
+            ..Default::default()
+        });
+
+        let insert = core
+            .gcs_insert_object_request("object", Some(0), &args, Buffer::new(), None, None)
+            .unwrap();
+        assert!(
+            insert
+                .uri()
+                .query()
+                .unwrap()
+                .contains("uploadType=multipart"),
+            "{}",
+            insert.uri()
+        );
+        let body = String::from_utf8(insert.body().to_bytes().to_vec()).unwrap();
+        assert!(
+            body.contains(r#""contentDisposition":"attachment""#),
+            "{body}"
+        );
+
+        let resumable = core
+            .gcs_initiate_resumable_upload_request("object", &args, "token")
+            .unwrap();
+        let body = String::from_utf8(resumable.body().to_bytes().to_vec()).unwrap();
+        assert!(
+            body.contains(r#""contentDisposition":"attachment""#),
+            "{body}"
+        );
     }
 
     #[test]

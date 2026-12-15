@@ -33,7 +33,7 @@ import { declared } from './declarations.mjs'
 const FROZEN_MEMBERS = ['ifNotExists?: boolean']
 
 const FROZEN_SIGNATURES = [
-  'rename(from: string, to: string, options?: RenameOptions | undefined | null): Promise<void>',
+  'rename(from: string, to: string, options?: RenameOptions & { signal?: AbortSignal } | undefined | null): Promise<void>',
   'renameSync(from: string, to: string, options?: RenameOptions | undefined | null): void',
 ]
 

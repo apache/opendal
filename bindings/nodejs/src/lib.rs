@@ -149,15 +149,19 @@ impl Operator {
     ///   // do something
     /// }
     /// ```
-    #[napi(ts_return_type = "Promise<Metadata>")]
+    #[napi(
+        ts_args_type = "path: string, options?: StatOptions & { signal?: AbortSignal } | undefined | null",
+        ts_return_type = "Promise<Metadata>"
+    )]
     pub fn stat<'env>(
         &self,
         env: &'env Env,
         path: String,
         options: Option<options::StatOptions>,
+        register: Option<RegisterAbort<'env>>,
     ) -> Result<PromiseRaw<'env, Metadata>> {
         let op = self.async_op.clone();
-        spawn(env, async move {
+        spawn_operation(env, register, async move {
             let options = match options {
                 Some(options) => StatOptions::try_from(options)?,
                 None => StatOptions::default(),
@@ -204,10 +208,19 @@ impl Operator {
     /// ```javascript
     /// await op.check();
     /// ```
-    #[napi(ts_return_type = "Promise<void>")]
-    pub fn check<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, ()>> {
+    #[napi(
+        ts_args_type = "options?: { signal?: AbortSignal } | undefined | null",
+        ts_return_type = "Promise<void>"
+    )]
+    pub fn check<'env>(
+        &self,
+        env: &'env Env,
+        register: Option<RegisterAbort<'env>>,
+    ) -> Result<PromiseRaw<'env, ()>> {
         let op = self.async_op.clone();
-        spawn(env, async move { op.check().await.map_err(Into::into) })
+        spawn_operation(env, register, async move {
+            op.check().await.map_err(Into::into)
+        })
     }
 
     /// Check the op synchronously.
@@ -227,13 +240,20 @@ impl Operator {
     /// ```javascript
     /// await op.isExist("test");
     /// ```
-    #[napi(ts_return_type = "Promise<boolean>")]
-    pub fn exists<'env>(&self, env: &'env Env, path: String) -> Result<PromiseRaw<'env, bool>> {
+    #[napi(
+        ts_args_type = "path: string, options?: { signal?: AbortSignal } | undefined | null",
+        ts_return_type = "Promise<boolean>"
+    )]
+    pub fn exists<'env>(
+        &self,
+        env: &'env Env,
+        path: String,
+        register: Option<RegisterAbort<'env>>,
+    ) -> Result<PromiseRaw<'env, bool>> {
         let op = self.async_op.clone();
-        spawn(
-            env,
-            async move { op.exists(&path).await.map_err(Into::into) },
-        )
+        spawn_operation(env, register, async move {
+            op.exists(&path).await.map_err(Into::into)
+        })
     }
 
     /// Check if this path exists or not synchronously.
@@ -255,10 +275,18 @@ impl Operator {
     /// ```javascript
     /// await op.createDir("path/to/dir/");
     /// ```
-    #[napi(ts_return_type = "Promise<void>")]
-    pub fn create_dir<'env>(&self, env: &'env Env, path: String) -> Result<PromiseRaw<'env, ()>> {
+    #[napi(
+        ts_args_type = "path: string, options?: { signal?: AbortSignal } | undefined | null",
+        ts_return_type = "Promise<void>"
+    )]
+    pub fn create_dir<'env>(
+        &self,
+        env: &'env Env,
+        path: String,
+        register: Option<RegisterAbort<'env>>,
+    ) -> Result<PromiseRaw<'env, ()>> {
         let op = self.async_op.clone();
-        spawn(env, async move {
+        spawn_operation(env, register, async move {
             op.create_dir(&path).await.map_err(Into::into)
         })
     }
@@ -282,15 +310,19 @@ impl Operator {
     /// ```javascript
     /// const buf = await op.read("path/to/file");
     /// ```
-    #[napi(ts_return_type = "Promise<Buffer>")]
+    #[napi(
+        ts_args_type = "path: string, options?: ReadOptions & { signal?: AbortSignal } | undefined | null",
+        ts_return_type = "Promise<Buffer>"
+    )]
     pub fn read<'env>(
         &self,
         env: &'env Env,
         path: String,
         options: Option<options::ReadOptions>,
+        register: Option<RegisterAbort<'env>>,
     ) -> Result<PromiseRaw<'env, Buffer>> {
         let op = self.async_op.clone();
-        spawn(env, async move {
+        spawn_operation(env, register, async move {
             let options = ReadOptions::try_from(options.unwrap_or_default())?;
             let res = op.read_options(&path, options).await?.to_vec();
             Ok(res.into())
@@ -300,15 +332,19 @@ impl Operator {
     /// Create a reader to read the given path.
     ///
     /// It could be used to read large file in a streaming way.
-    #[napi(ts_return_type = "Promise<Reader>")]
+    #[napi(
+        ts_args_type = "path: string, options?: ReaderOptions & { signal?: AbortSignal } | undefined | null",
+        ts_return_type = "Promise<Reader>"
+    )]
     pub fn reader<'env>(
         &self,
         env: &'env Env,
         path: String,
         options: Option<options::ReaderOptions>,
+        register: Option<RegisterAbort<'env>>,
     ) -> Result<PromiseRaw<'env, Reader>> {
         let op = self.async_op.clone();
-        spawn(env, async move {
+        spawn_operation(env, register, async move {
             let options = ReaderOptions::try_from(options.unwrap_or_default())?;
             let r = op.reader_options(&path, options).await?;
             let inner = r.into_futures_async_read(std::ops::RangeFull).await?;
@@ -376,16 +412,20 @@ impl Operator {
     ///   checksum: { algorithm: "crc32c", value: Buffer.from("e3069283", "hex") },
     /// });
     /// ```
-    #[napi(ts_return_type = "Promise<Metadata>")]
+    #[napi(
+        ts_args_type = "path: string, content: Buffer | string, options?: WriteOptions & { signal?: AbortSignal } | undefined | null",
+        ts_return_type = "Promise<Metadata>"
+    )]
     pub fn write<'env>(
         &self,
         env: &'env Env,
         path: String,
-        #[napi(ts_arg_type = "Buffer | string")] content: Either<OwnedBuffer, String>,
+        content: Either<OwnedBuffer, String>,
         options: Option<options::WriteOptions>,
+        register: Option<RegisterAbort<'env>>,
     ) -> Result<PromiseRaw<'env, Metadata>> {
         let op = self.async_op.clone();
-        spawn(env, async move {
+        spawn_operation(env, register, async move {
             let c = match content {
                 Either::A(buf) => buf.0,
                 Either::B(s) => s.into_bytes(),
@@ -400,15 +440,19 @@ impl Operator {
     /// Write multiple bytes into a path.
     ///
     /// It could be used to write large file in a streaming way.
-    #[napi(ts_return_type = "Promise<Writer>")]
+    #[napi(
+        ts_args_type = "path: string, options?: WriteOptions & { signal?: AbortSignal } | undefined | null",
+        ts_return_type = "Promise<Writer>"
+    )]
     pub fn writer<'env>(
         &self,
         env: &'env Env,
         path: String,
         options: Option<options::WriteOptions>,
+        register: Option<RegisterAbort<'env>>,
     ) -> Result<PromiseRaw<'env, Writer>> {
         let op = self.async_op.clone();
-        spawn(env, async move {
+        spawn_operation(env, register, async move {
             let options = WriteOptions::try_from(options.unwrap_or_default())?;
             let writer = op.writer_options(&path, options).await?;
             Ok(Writer {
@@ -478,16 +522,20 @@ impl Operator {
     /// await op.copy("path/to/file", "path/to/dest");
     /// await op.copy("path/to/file", "path/to/new", { ifNotExists: true });
     /// ```
-    #[napi(ts_return_type = "Promise<void>")]
+    #[napi(
+        ts_args_type = "from: string, to: string, options?: CopyOptions & { signal?: AbortSignal } | undefined | null",
+        ts_return_type = "Promise<void>"
+    )]
     pub fn copy<'env>(
         &self,
         env: &'env Env,
         from: String,
         to: String,
         options: Option<options::CopyOptions>,
+        register: Option<RegisterAbort<'env>>,
     ) -> Result<PromiseRaw<'env, ()>> {
         let op = self.async_op.clone();
-        spawn(env, async move {
+        spawn_operation(env, register, async move {
             let options = CopyOptions::try_from(options.unwrap_or_default())?;
             op.copy_options(&from, &to, options).await?;
             Ok(())
@@ -558,16 +606,20 @@ impl Operator {
     ///   ifNotExists: true,
     /// });
     /// ```
-    #[napi(ts_return_type = "Promise<Metadata>")]
+    #[napi(
+        ts_args_type = "sources: Array<string | ComposeSource>, to: string, options?: ComposeOptions & { signal?: AbortSignal } | undefined | null",
+        ts_return_type = "Promise<Metadata>"
+    )]
     pub fn compose<'env>(
         &self,
         env: &'env Env,
         sources: Vec<Either<String, options::ComposeSource>>,
         to: String,
         options: Option<options::ComposeOptions>,
+        register: Option<RegisterAbort<'env>>,
     ) -> Result<PromiseRaw<'env, Metadata>> {
         let op = self.async_op.clone();
-        spawn(env, async move {
+        spawn_operation(env, register, async move {
             let options = ComposeOptions::try_from(options.unwrap_or_default())?;
             let metadata = op
                 .compose_options(sources.into_iter().map(compose_source), &to, options)
@@ -640,16 +692,20 @@ impl Operator {
     /// await op.rename("path/to/file", "path/to/dest");
     /// await op.rename("path/to/other", "path/to/new", { ifNotExists: true });
     /// ```
-    #[napi(ts_return_type = "Promise<void>")]
+    #[napi(
+        ts_args_type = "from: string, to: string, options?: RenameOptions & { signal?: AbortSignal } | undefined | null",
+        ts_return_type = "Promise<void>"
+    )]
     pub fn rename<'env>(
         &self,
         env: &'env Env,
         from: String,
         to: String,
         options: Option<options::RenameOptions>,
+        register: Option<RegisterAbort<'env>>,
     ) -> Result<PromiseRaw<'env, ()>> {
         let op = self.async_op.clone();
-        spawn(env, async move {
+        spawn_operation(env, register, async move {
             let options = options.map_or_else(RenameOptions::default, RenameOptions::from);
             op.rename_options(&from, &to, options)
                 .await
@@ -704,15 +760,19 @@ impl Operator {
     /// await op.write("path/to/file", "new content");
     /// await op.restore("path/to/file", { version });
     /// ```
-    #[napi(ts_return_type = "Promise<void>")]
+    #[napi(
+        ts_args_type = "path: string, options?: RestoreOptions & { signal?: AbortSignal } | undefined | null",
+        ts_return_type = "Promise<void>"
+    )]
     pub fn restore<'env>(
         &self,
         env: &'env Env,
         path: String,
         options: Option<options::RestoreOptions>,
+        register: Option<RegisterAbort<'env>>,
     ) -> Result<PromiseRaw<'env, ()>> {
         let op = self.async_op.clone();
-        spawn(env, async move {
+        spawn_operation(env, register, async move {
             let options = options.map_or_else(RestoreOptions::default, RestoreOptions::from);
             op.restore_options(&path, options).await.map_err(Into::into)
         })
@@ -764,15 +824,19 @@ impl Operator {
     /// ```javascript
     /// await op.delete("test");
     /// ```
-    #[napi(ts_return_type = "Promise<void>")]
+    #[napi(
+        ts_args_type = "path: string, options?: DeleteOptions & { signal?: AbortSignal } | undefined | null",
+        ts_return_type = "Promise<void>"
+    )]
     pub fn delete<'env>(
         &self,
         env: &'env Env,
         path: String,
         options: Option<options::DeleteOptions>,
+        register: Option<RegisterAbort<'env>>,
     ) -> Result<PromiseRaw<'env, ()>> {
         let op = self.async_op.clone();
-        spawn(env, async move {
+        spawn_operation(env, register, async move {
             let options = options.map_or_else(DeleteOptions::default, DeleteOptions::from);
             op.delete_options(&path, options).await.map_err(Into::into)
         })
@@ -807,15 +871,19 @@ impl Operator {
     /// await op.remove(["abc", "def"]);
     /// await op.remove(["abc", "def"], { concurrent: 4 });
     /// ```
-    #[napi(ts_return_type = "Promise<void>")]
+    #[napi(
+        ts_args_type = "paths: Array<string>, options?: DeleterOptions & { signal?: AbortSignal } | undefined | null",
+        ts_return_type = "Promise<void>"
+    )]
     pub fn remove<'env>(
         &self,
         env: &'env Env,
         paths: Vec<String>,
         options: Option<options::DeleterOptions>,
+        register: Option<RegisterAbort<'env>>,
     ) -> Result<PromiseRaw<'env, ()>> {
         let op = self.async_op.clone();
-        spawn(env, async move {
+        spawn_operation(env, register, async move {
             let options = DeleterOptions::try_from(options.unwrap_or_default())?;
             let mut deleter = op.deleter_options(options).await?;
             deleter.delete_iter(paths).await?;
@@ -858,10 +926,18 @@ impl Operator {
     /// ```javascript
     /// await op.removeAll("path/to/dir/");
     /// ```
-    #[napi(ts_return_type = "Promise<void>")]
-    pub fn remove_all<'env>(&self, env: &'env Env, path: String) -> Result<PromiseRaw<'env, ()>> {
+    #[napi(
+        ts_args_type = "path: string, options?: { signal?: AbortSignal } | undefined | null",
+        ts_return_type = "Promise<void>"
+    )]
+    pub fn remove_all<'env>(
+        &self,
+        env: &'env Env,
+        path: String,
+        register: Option<RegisterAbort<'env>>,
+    ) -> Result<PromiseRaw<'env, ()>> {
         let op = self.async_op.clone();
-        spawn(env, async move {
+        spawn_operation(env, register, async move {
             op.delete_with(&path)
                 .recursive(true)
                 .await
@@ -924,15 +1000,19 @@ impl Operator {
     ///   }
     /// }
     /// ```
-    #[napi(ts_return_type = "Promise<Array<Entry>>")]
+    #[napi(
+        ts_args_type = "path: string, options?: ListOptions & { signal?: AbortSignal } | undefined | null",
+        ts_return_type = "Promise<Array<Entry>>"
+    )]
     pub fn list<'env>(
         &self,
         env: &'env Env,
         path: String,
         options: Option<options::ListOptions>,
+        register: Option<RegisterAbort<'env>>,
     ) -> Result<PromiseRaw<'env, Vec<Entry>>> {
         let op = self.async_op.clone();
-        spawn(env, async move {
+        spawn_operation(env, register, async move {
             let options = options.map_or(ListOptions::default(), ListOptions::from);
             let l = op.list_options(&path, options).await?;
 
@@ -1018,15 +1098,19 @@ impl Operator {
     ///   console.log(entry.path());
     /// }
     /// ```
-    #[napi(ts_return_type = "Promise<Lister>")]
+    #[napi(
+        ts_args_type = "path: string, options?: ListOptions & { signal?: AbortSignal } | undefined | null",
+        ts_return_type = "Promise<Lister>"
+    )]
     pub fn lister<'env>(
         &self,
         env: &'env Env,
         path: String,
         options: Option<options::ListOptions>,
+        register: Option<RegisterAbort<'env>>,
     ) -> Result<PromiseRaw<'env, Lister>> {
         let op = self.async_op.clone();
-        spawn(env, async move {
+        spawn_operation(env, register, async move {
             let options = options.map_or(ListOptions::default(), ListOptions::from);
             let l = op.lister_options(&path, options).await?;
 
@@ -1096,19 +1180,20 @@ impl Operator {
     ///   contentDisposition: 'attachment; filename="report.csv"',
     /// });
     /// ```
-    #[napi(ts_return_type = "Promise<PresignedRequest>")]
+    #[napi(
+        ts_args_type = "path: string, expires: number, options?: Omit<ReadOptions, 'chunk' | 'concurrent' | 'gap' | 'contentLengthHint' | 'limit'> & { signal?: AbortSignal } | undefined | null",
+        ts_return_type = "Promise<PresignedRequest>"
+    )]
     pub fn presign_read<'env>(
         &self,
         env: &'env Env,
         path: String,
         expires: f64,
-        #[napi(
-            ts_arg_type = "Omit<ReadOptions, 'chunk' | 'concurrent' | 'gap' | 'contentLengthHint' | 'limit'> | undefined | null"
-        )]
         options: Option<options::ReadOptions>,
+        register: Option<RegisterAbort<'env>>,
     ) -> Result<PromiseRaw<'env, PresignedRequest>> {
         let op = self.async_op.clone();
-        spawn(env, async move {
+        spawn_operation(env, register, async move {
             let options = ReadOptions::try_from(options.unwrap_or_default())?;
             if options.range.size().is_some() && options.range.to_header().is_empty() {
                 return Err(Error::new(
@@ -1136,19 +1221,20 @@ impl Operator {
     /// const req = await op.presignWrite(path, 3600, { contentType: "text/csv" });
     /// await fetch(req.url, { method: req.method, headers: req.headers, body: data });
     /// ```
-    #[napi(ts_return_type = "Promise<PresignedRequest>")]
+    #[napi(
+        ts_args_type = "path: string, expires: number, options?: (Omit<WriteOptions, 'chunk' | 'concurrent' | 'append' | 'expires' | 'checksum'> & { checksum?: Checksum }) & { signal?: AbortSignal } | undefined | null",
+        ts_return_type = "Promise<PresignedRequest>"
+    )]
     pub fn presign_write<'env>(
         &self,
         env: &'env Env,
         path: String,
         expires: f64,
-        #[napi(
-            ts_arg_type = "(Omit<WriteOptions, 'chunk' | 'concurrent' | 'append' | 'expires' | 'checksum'> & { checksum?: Checksum }) | undefined | null"
-        )]
         options: Option<options::WriteOptions>,
+        register: Option<RegisterAbort<'env>>,
     ) -> Result<PromiseRaw<'env, PresignedRequest>> {
         let op = self.async_op.clone();
-        spawn(env, async move {
+        spawn_operation(env, register, async move {
             let options = WriteOptions::try_from(options.unwrap_or_default())?;
             let res = op
                 .presign_write_options(&path, parse_expires_secs(expires)?, options)
@@ -1167,18 +1253,20 @@ impl Operator {
     /// ```javascript
     /// const req = await op.presignStat(path, 3600, { ifMatch: etag });
     /// ```
-    #[napi(ts_return_type = "Promise<PresignedRequest>")]
+    #[napi(
+        ts_args_type = "path: string, expires: number, options?: Omit<StatOptions, 'checksum'> & { signal?: AbortSignal } | undefined | null",
+        ts_return_type = "Promise<PresignedRequest>"
+    )]
     pub fn presign_stat<'env>(
         &self,
         env: &'env Env,
         path: String,
         expires: f64,
-        #[napi(ts_arg_type = "Omit<StatOptions, 'checksum'> | undefined | null")] options: Option<
-            options::StatOptions,
-        >,
+        options: Option<options::StatOptions>,
+        register: Option<RegisterAbort<'env>>,
     ) -> Result<PromiseRaw<'env, PresignedRequest>> {
         let op = self.async_op.clone();
-        spawn(env, async move {
+        spawn_operation(env, register, async move {
             let options = match options {
                 Some(options) => StatOptions::try_from(options)?,
                 None => StatOptions::default(),
@@ -1200,17 +1288,20 @@ impl Operator {
     /// ```javascript
     /// const req = await op.presignDelete(path, 3600, { version });
     /// ```
-    #[napi(ts_return_type = "Promise<PresignedRequest>")]
+    #[napi(
+        ts_args_type = "path: string, expires: number, options?: Omit<DeleteOptions, 'recursive'> & { signal?: AbortSignal } | undefined | null",
+        ts_return_type = "Promise<PresignedRequest>"
+    )]
     pub fn presign_delete<'env>(
         &self,
         env: &'env Env,
         path: String,
         expires: f64,
-        #[napi(ts_arg_type = "Omit<DeleteOptions, 'recursive'> | undefined | null")]
         options: Option<options::DeleteOptions>,
+        register: Option<RegisterAbort<'env>>,
     ) -> Result<PromiseRaw<'env, PresignedRequest>> {
         let op = self.async_op.clone();
-        spawn(env, async move {
+        spawn_operation(env, register, async move {
             let options = options.map_or_else(DeleteOptions::default, DeleteOptions::from);
             let res = op
                 .presign_delete_options(&path, parse_expires_secs(expires)?, options)
@@ -1334,6 +1425,30 @@ impl Reader {
             Ok((!chunk.is_empty()).then_some(ReadChunk(chunk)))
         })
     }
+}
+
+// The JS entrypoints register this operation's cancel function synchronously.
+// Only Rust state crosses into Tokio. The signal and its reason stay in JS.
+type RegisterAbort<'env> = Function<'env, Function<'env, (), ()>, ()>;
+
+fn spawn_operation<'env, T: ToNapiValue + Send + 'static>(
+    env: &'env Env,
+    register: Option<RegisterAbort<'env>>,
+    fut: impl Future<Output = std::result::Result<T, CallError>> + Send + 'static,
+) -> Result<PromiseRaw<'env, T>> {
+    let Some(register) = register else {
+        return spawn(env, fut);
+    };
+
+    let (fut, handle) = future::abortable(fut);
+    register.call(env.create_function_from_closure("abort", move |_| {
+        handle.abort();
+        Ok(())
+    })?)?;
+    spawn(env, async move {
+        fut.await
+            .map_err(|_| CallError::Napi(Error::new(Status::Cancelled, "Operation aborted")))?
+    })
 }
 
 thread_local! {

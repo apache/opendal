@@ -29,7 +29,7 @@ import { declared } from './declarations.mjs'
 const FROZEN_MEMBERS = ['version?: string', 'ifNotExists?: boolean']
 
 const FROZEN_SIGNATURES = [
-  'restore(path: string, options?: RestoreOptions | undefined | null): Promise<void>',
+  'restore(path: string, options?: RestoreOptions & { signal?: AbortSignal } | undefined | null): Promise<void>',
   'restoreSync(path: string, options?: RestoreOptions | undefined | null): void',
 ]
 

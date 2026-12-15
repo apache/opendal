@@ -43,6 +43,7 @@
   ],
   "files": [
     "index.d.ts",
+    "abort.cjs",
     "index.cjs",
     "errors.cjs",
     "index.mjs",

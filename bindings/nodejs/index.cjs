@@ -168,6 +168,7 @@ class BlockingWriteStream extends Writable {
   }
 }
 
+require('./abort.cjs')
 const generated = require('./generated.js')
 const {
   CapabilityOverrideLayer,

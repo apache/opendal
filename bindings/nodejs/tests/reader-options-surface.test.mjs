@@ -49,7 +49,7 @@ const FROZEN_MEMBERS = [
 ]
 
 const FROZEN_SIGNATURES = [
-  'reader(path: string, options?: ReaderOptions | undefined | null): Promise<Reader>',
+  'reader(path: string, options?: ReaderOptions & { signal?: AbortSignal } | undefined | null): Promise<Reader>',
   'readerSync(path: string, options?: ReaderOptions | undefined | null): BlockingReader',
 ]
 

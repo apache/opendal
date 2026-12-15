@@ -36,9 +36,9 @@ const FROZEN_MEMBERS = [
 ]
 
 const FROZEN_SIGNATURES = [
-  'list(path: string, options?: ListOptions | undefined | null): Promise<Array<Entry>>',
+  'list(path: string, options?: ListOptions & { signal?: AbortSignal } | undefined | null): Promise<Array<Entry>>',
   'listSync(path: string, options?: ListOptions | undefined | null): Array<Entry>',
-  'lister(path: string, options?: ListOptions | undefined | null): Promise<Lister>',
+  'lister(path: string, options?: ListOptions & { signal?: AbortSignal } | undefined | null): Promise<Lister>',
   'listerSync(path: string, options?: ListOptions | undefined | null): BlockingLister',
 ]
 

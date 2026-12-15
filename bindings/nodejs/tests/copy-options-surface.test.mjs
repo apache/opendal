@@ -57,7 +57,7 @@ const FROZEN_MEMBERS = [
 ]
 
 const FROZEN_SIGNATURES = [
-  'copy(from: string, to: string, options?: CopyOptions | undefined | null): Promise<void>',
+  'copy(from: string, to: string, options?: CopyOptions & { signal?: AbortSignal } | undefined | null): Promise<void>',
   'copySync(from: string, to: string, options?: CopyOptions | undefined | null): void',
 ]
 

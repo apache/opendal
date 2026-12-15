@@ -46,7 +46,7 @@ const FROZEN_MEMBERS = [
 ]
 
 const FROZEN_SIGNATURES = [
-  'stat(path: string, options?: StatOptions | undefined | null): Promise<Metadata>',
+  'stat(path: string, options?: StatOptions & { signal?: AbortSignal } | undefined | null): Promise<Metadata>',
   'statSync(path: string, options?: StatOptions | undefined | null): Metadata',
 ]
 

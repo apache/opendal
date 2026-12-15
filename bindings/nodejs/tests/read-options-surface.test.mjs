@@ -54,9 +54,9 @@ const FROZEN_MEMBERS = [
 ]
 
 const FROZEN_SIGNATURES = [
-  'read(path: string, options?: ReadOptions | undefined | null): Promise<Buffer>',
+  'read(path: string, options?: ReadOptions & { signal?: AbortSignal } | undefined | null): Promise<Buffer>',
   'readSync(path: string, options?: ReadOptions | undefined | null): Buffer',
-  "presignRead(path: string, expires: number, options?: Omit<ReadOptions, 'chunk' | 'concurrent' | 'gap' | 'contentLengthHint' | 'limit'> | undefined | null): Promise<PresignedRequest>",
+  "presignRead(path: string, expires: number, options?: Omit<ReadOptions, 'chunk' | 'concurrent' | 'gap' | 'contentLengthHint' | 'limit'> & { signal?: AbortSignal } | undefined | null): Promise<PresignedRequest>",
 ]
 
 const READS = [

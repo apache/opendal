@@ -42,7 +42,7 @@ const FROZEN_MEMBERS = [
 ]
 
 const FROZEN_SIGNATURES = [
-  'delete(path: string, options?: DeleteOptions | undefined | null): Promise<void>',
+  'delete(path: string, options?: DeleteOptions & { signal?: AbortSignal } | undefined | null): Promise<void>',
   'deleteSync(path: string, options?: DeleteOptions | undefined | null): void',
 ]
 

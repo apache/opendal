@@ -529,7 +529,7 @@ export declare class Operator {
    * }
    * ```
    */
-  stat(path: string, options?: StatOptions | undefined | null): Promise<Metadata>
+  stat(path: string, options?: StatOptions & { signal?: AbortSignal } | undefined | null): Promise<Metadata>
   /**
    * Get current path's metadata **without cache** directly and synchronously.
    *
@@ -552,7 +552,7 @@ export declare class Operator {
    * await op.check();
    * ```
    */
-  check(): Promise<void>
+  check(options?: { signal?: AbortSignal } | undefined | null): Promise<void>
   /**
    * Check the op synchronously.
    *
@@ -570,7 +570,7 @@ export declare class Operator {
    * await op.isExist("test");
    * ```
    */
-  exists(path: string): Promise<boolean>
+  exists(path: string, options?: { signal?: AbortSignal } | undefined | null): Promise<boolean>
   /**
    * Check if this path exists or not synchronously.
    *
@@ -588,7 +588,7 @@ export declare class Operator {
    * await op.createDir("path/to/dir/");
    * ```
    */
-  createDir(path: string): Promise<void>
+  createDir(path: string, options?: { signal?: AbortSignal } | undefined | null): Promise<void>
   /**
    * Create dir with a given path synchronously.
    *
@@ -606,13 +606,13 @@ export declare class Operator {
    * const buf = await op.read("path/to/file");
    * ```
    */
-  read(path: string, options?: ReadOptions | undefined | null): Promise<Buffer>
+  read(path: string, options?: ReadOptions & { signal?: AbortSignal } | undefined | null): Promise<Buffer>
   /**
    * Create a reader to read the given path.
    *
    * It could be used to read large file in a streaming way.
    */
-  reader(path: string, options?: ReaderOptions | undefined | null): Promise<Reader>
+  reader(path: string, options?: ReaderOptions & { signal?: AbortSignal } | undefined | null): Promise<Reader>
   /**
    * Read the whole path into a buffer synchronously.
    *
@@ -645,13 +645,13 @@ export declare class Operator {
    * });
    * ```
    */
-  write(path: string, content: Buffer | string, options?: WriteOptions | undefined | null): Promise<Metadata>
+  write(path: string, content: Buffer | string, options?: WriteOptions & { signal?: AbortSignal } | undefined | null): Promise<Metadata>
   /**
    * Write multiple bytes into a path.
    *
    * It could be used to write large file in a streaming way.
    */
-  writer(path: string, options?: WriteOptions | undefined | null): Promise<Writer>
+  writer(path: string, options?: WriteOptions & { signal?: AbortSignal } | undefined | null): Promise<Writer>
   /**
    * Write multiple bytes into a path synchronously.
    *
@@ -685,7 +685,7 @@ export declare class Operator {
    * await op.copy("path/to/file", "path/to/new", { ifNotExists: true });
    * ```
    */
-  copy(from: string, to: string, options?: CopyOptions | undefined | null): Promise<void>
+  copy(from: string, to: string, options?: CopyOptions & { signal?: AbortSignal } | undefined | null): Promise<void>
   /**
    * Copy file according to given `from` and `to` path synchronously.
    *
@@ -740,7 +740,7 @@ export declare class Operator {
    * });
    * ```
    */
-  compose(sources: Array<string | ComposeSource>, to: string, options?: ComposeOptions | undefined | null): Promise<Metadata>
+  compose(sources: Array<string | ComposeSource>, to: string, options?: ComposeOptions & { signal?: AbortSignal } | undefined | null): Promise<Metadata>
   /**
    * Compose complete source objects into `to` in array order synchronously,
    * and return the metadata of `to`.
@@ -794,7 +794,7 @@ export declare class Operator {
    * await op.rename("path/to/other", "path/to/new", { ifNotExists: true });
    * ```
    */
-  rename(from: string, to: string, options?: RenameOptions | undefined | null): Promise<void>
+  rename(from: string, to: string, options?: RenameOptions & { signal?: AbortSignal } | undefined | null): Promise<void>
   /**
    * Rename file according to given `from` and `to` path synchronously.
    *
@@ -833,7 +833,7 @@ export declare class Operator {
    * await op.restore("path/to/file", { version });
    * ```
    */
-  restore(path: string, options?: RestoreOptions | undefined | null): Promise<void>
+  restore(path: string, options?: RestoreOptions & { signal?: AbortSignal } | undefined | null): Promise<void>
   /**
    * Restore the given path from its latest deleted state synchronously.
    *
@@ -872,7 +872,7 @@ export declare class Operator {
    * await op.delete("test");
    * ```
    */
-  delete(path: string, options?: DeleteOptions | undefined | null): Promise<void>
+  delete(path: string, options?: DeleteOptions & { signal?: AbortSignal } | undefined | null): Promise<void>
   /**
    * Delete the given path synchronously.
    *
@@ -894,7 +894,7 @@ export declare class Operator {
    * await op.remove(["abc", "def"], { concurrent: 4 });
    * ```
    */
-  remove(paths: Array<string>, options?: DeleterOptions | undefined | null): Promise<void>
+  remove(paths: Array<string>, options?: DeleterOptions & { signal?: AbortSignal } | undefined | null): Promise<void>
   /**
    * Remove given paths.
    *
@@ -919,7 +919,7 @@ export declare class Operator {
    * await op.removeAll("path/to/dir/");
    * ```
    */
-  removeAll(path: string): Promise<void>
+  removeAll(path: string, options?: { signal?: AbortSignal } | undefined | null): Promise<void>
   /**
    * Remove the path and all nested dirs and files recursively.
    *
@@ -966,7 +966,7 @@ export declare class Operator {
    * }
    * ```
    */
-  list(path: string, options?: ListOptions | undefined | null): Promise<Array<Entry>>
+  list(path: string, options?: ListOptions & { signal?: AbortSignal } | undefined | null): Promise<Array<Entry>>
   /**
    * List the given path synchronously.
    *
@@ -1034,7 +1034,7 @@ export declare class Operator {
    * }
    * ```
    */
-  lister(path: string, options?: ListOptions | undefined | null): Promise<Lister>
+  lister(path: string, options?: ListOptions & { signal?: AbortSignal } | undefined | null): Promise<Lister>
   /**
    * Create a lister to list entries at given path synchronously.
    *
@@ -1084,7 +1084,7 @@ export declare class Operator {
    * });
    * ```
    */
-  presignRead(path: string, expires: number, options?: Omit<ReadOptions, 'chunk' | 'concurrent' | 'gap' | 'contentLengthHint' | 'limit'> | undefined | null): Promise<PresignedRequest>
+  presignRead(path: string, expires: number, options?: Omit<ReadOptions, 'chunk' | 'concurrent' | 'gap' | 'contentLengthHint' | 'limit'> & { signal?: AbortSignal } | undefined | null): Promise<PresignedRequest>
   /**
    * Get a presigned write request. Send the returned headers with the upload.
    * If you supply a checksum, pass the precomputed digest of the full file.
@@ -1099,7 +1099,7 @@ export declare class Operator {
    * await fetch(req.url, { method: req.method, headers: req.headers, body: data });
    * ```
    */
-  presignWrite(path: string, expires: number, options?: (Omit<WriteOptions, 'chunk' | 'concurrent' | 'append' | 'expires' | 'checksum'> & { checksum?: Checksum }) | undefined | null): Promise<PresignedRequest>
+  presignWrite(path: string, expires: number, options?: (Omit<WriteOptions, 'chunk' | 'concurrent' | 'append' | 'expires' | 'checksum'> & { checksum?: Checksum }) & { signal?: AbortSignal } | undefined | null): Promise<PresignedRequest>
   /**
    * Get a presigned stat request.
    *
@@ -1112,7 +1112,7 @@ export declare class Operator {
    * const req = await op.presignStat(path, 3600, { ifMatch: etag });
    * ```
    */
-  presignStat(path: string, expires: number, options?: Omit<StatOptions, 'checksum'> | undefined | null): Promise<PresignedRequest>
+  presignStat(path: string, expires: number, options?: Omit<StatOptions, 'checksum'> & { signal?: AbortSignal } | undefined | null): Promise<PresignedRequest>
   /**
    * Get a presigned delete request.
    *
@@ -1125,7 +1125,7 @@ export declare class Operator {
    * const req = await op.presignDelete(path, 3600, { version });
    * ```
    */
-  presignDelete(path: string, expires: number, options?: Omit<DeleteOptions, 'recursive'> | undefined | null): Promise<PresignedRequest>
+  presignDelete(path: string, expires: number, options?: Omit<DeleteOptions, 'recursive'> & { signal?: AbortSignal } | undefined | null): Promise<PresignedRequest>
   /** Add a layer to this operator. */
   layer(layer: ExternalObject<Layer>): Operator
 }

@@ -48,7 +48,7 @@ const FROZEN_OPTIONS = [
 const FROZEN_SOURCE = ['path: string', 'version?: string', 'ifMatch?: string', 'ifNotChanged?: Metadata']
 
 const FROZEN_SIGNATURES = [
-  'compose(sources: Array<string | ComposeSource>, to: string, options?: ComposeOptions | undefined | null): Promise<Metadata>',
+  'compose(sources: Array<string | ComposeSource>, to: string, options?: ComposeOptions & { signal?: AbortSignal } | undefined | null): Promise<Metadata>',
   'composeSync(sources: Array<string | ComposeSource>, to: string, options?: ComposeOptions | undefined | null): Metadata',
 ]
 

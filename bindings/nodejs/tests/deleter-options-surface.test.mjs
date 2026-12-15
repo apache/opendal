@@ -29,7 +29,7 @@ import { declared } from './declarations.mjs'
 const FROZEN_MEMBERS = ['concurrent?: number']
 
 const FROZEN_SIGNATURES = [
-  'remove(paths: Array<string>, options?: DeleterOptions | undefined | null): Promise<void>',
+  'remove(paths: Array<string>, options?: DeleterOptions & { signal?: AbortSignal } | undefined | null): Promise<void>',
   'removeSync(paths: Array<string>, options?: DeleterOptions | undefined | null): void',
 ]
 

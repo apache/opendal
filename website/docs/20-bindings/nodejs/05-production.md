@@ -65,6 +65,34 @@ const op = new Operator("s3", { bucket: "my-bucket", region: "us-east-1" })
   .layer(logging.build());
 ```
 
+## Cancel an operation with AbortSignal
+
+Pass a `signal` in the options of any asynchronous `Operator` method. For
+example, cancel a read when the caller no longer needs the data:
+
+```javascript
+const controller = new AbortController();
+const pending = op.read("large.bin", { signal: controller.signal });
+controller.abort();
+
+try {
+  await pending;
+} catch (error) {
+  if (error !== controller.signal.reason) throw error;
+}
+```
+
+An already aborted signal prevents the operation from starting. Aborting a
+pending call drops the underlying future and rejects the promise with
+`signal.reason` (an `AbortError` by default). Blocking backends such as local
+filesystem I/O may still finish an in-flight call after rejection, an aborted
+multipart write can leave an incomplete upload, and cancellation cannot undo
+changes the service has already made. Synchronous `*Sync` methods do not accept
+`signal`.
+
+For `reader()`, `writer()`, and `lister()`, the signal only covers opening
+the handle. It does not affect later calls on that handle.
+
 ## Observability
 
 `LoggingLayer` emits structured logs through Rust's `log` facade. Enable output

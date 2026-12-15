@@ -80,6 +80,10 @@ impl opendal_core::Configurator for GcsGrpcConfig {
     fn from_uri(uri: &opendal_core::OperatorUri) -> opendal_core::Result<Self> {
         let mut map = uri.options().clone();
         if let Some(name) = uri.name() {
+            // The URI host wins over the legacy aliases accepted by `GcsGrpcConfig`.
+            for alias in ["google_bucket", "google_bucket_name", "bucket_name"] {
+                map.remove(alias);
+            }
             map.insert("bucket".to_string(), name.to_string());
         }
         if let Some(root) = uri.root() {
@@ -112,5 +116,18 @@ mod tests {
         let cfg = GcsGrpcConfig::from_uri(&uri).unwrap();
         assert_eq!(cfg.bucket, "example-bucket");
         assert_eq!(cfg.root.as_deref(), Some("path/to/root"));
+    }
+
+    #[test]
+    fn from_uri_bucket_alias_does_not_clash_with_host() {
+        for key in ["google_bucket", "google_bucket_name", "bucket_name"] {
+            let uri = OperatorUri::new(
+                "gcs-grpc://example-bucket/root",
+                vec![(key.to_string(), "legacy".to_string())],
+            )
+            .unwrap();
+            let cfg = GcsGrpcConfig::from_uri(&uri).unwrap();
+            assert_eq!(cfg.bucket, "example-bucket", "{key}");
+        }
     }
 }

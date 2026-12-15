@@ -120,6 +120,10 @@ impl opendal_core::Configurator for AzblobConfig {
         let mut map = uri.options().clone();
 
         if let Some(container) = uri.name() {
+            // The URI host wins over the legacy aliases accepted by `AzblobConfig`.
+            for alias in ["azure_container_name", "container_name"] {
+                map.remove(alias);
+            }
             map.insert("container".to_string(), container.to_string());
         }
 
@@ -251,6 +255,19 @@ mod tests {
         let cfg = AzblobConfig::from_uri(&uri).unwrap();
         assert_eq!(cfg.container, "my-container");
         assert_eq!(cfg.root.as_deref(), Some("path/to/root"));
+    }
+
+    #[test]
+    fn from_uri_container_alias_does_not_clash_with_host() {
+        for key in ["azure_container_name", "container_name"] {
+            let uri = OperatorUri::new(
+                "azblob://example-container/root",
+                vec![(key.to_string(), "legacy".to_string())],
+            )
+            .unwrap();
+            let cfg = AzblobConfig::from_uri(&uri).unwrap();
+            assert_eq!(cfg.container, "example-container", "{key}");
+        }
     }
 
     #[test]

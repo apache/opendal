@@ -411,6 +411,10 @@ impl Configurator for S3Config {
         let mut map = uri.options().clone();
 
         if let Some(name) = uri.name() {
+            // The URI host wins over the legacy aliases accepted by `S3Config`.
+            for alias in ["aws_bucket", "aws_bucket_name", "bucket_name"] {
+                map.remove(alias);
+            }
             map.insert("bucket".to_string(), name.to_string());
         }
 
@@ -538,6 +542,19 @@ mod tests {
         let cfg = S3Config::from_uri(&uri).unwrap();
         assert_eq!(cfg.bucket, "example-bucket");
         assert_eq!(cfg.root.as_deref(), Some("path/to/root"));
+    }
+
+    #[test]
+    fn from_uri_bucket_alias_does_not_clash_with_host() {
+        for key in ["aws_bucket", "aws_bucket_name", "bucket_name"] {
+            let uri = OperatorUri::new(
+                "s3://example-bucket/root",
+                vec![(key.to_string(), "legacy".to_string())],
+            )
+            .unwrap();
+            let cfg = S3Config::from_uri(&uri).unwrap();
+            assert_eq!(cfg.bucket, "example-bucket", "{key}");
+        }
     }
 
     #[test]

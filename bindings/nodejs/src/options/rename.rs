@@ -20,7 +20,7 @@
 /// Options for rename operations.
 ///
 /// The condition checks the destination file, never the source. A missing
-/// source fails the rename with an error whose message includes `NotFound`; when a
+/// source fails the rename with an error of kind `NotFound`; when a
 /// condition error applies at the same time, which error the rename returns
 /// is unspecified.
 ///
@@ -33,9 +33,9 @@ pub struct RenameOptions {
     ///
     /// The condition succeeds when the destination path is empty. An
     /// existing destination file fails the rename with
-    /// an error whose message includes `ConditionNotMatch`.
+    /// an error of kind `ConditionNotMatch`.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not advertise
     /// `Capability.renameWithIfNotExists`.
     pub if_not_exists: Option<bool>,

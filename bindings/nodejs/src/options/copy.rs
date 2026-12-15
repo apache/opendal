@@ -23,15 +23,15 @@
 /// condition must hold for the copy to proceed:
 ///
 /// - A false condition fails the copy with
-/// an error whose message includes `ConditionNotMatch`.
+/// an error of kind `ConditionNotMatch`.
 /// - A condition the service does not advertise through its capability fails
-/// the copy with an error whose message includes `Unsupported`; OpenDAL never silently
+/// the copy with an error of kind `Unsupported`; OpenDAL never silently
 /// drops a condition.
-/// - A missing source fails the copy with an error whose message includes `NotFound`;
+/// - A missing source fails the copy with an error of kind `NotFound`;
 /// when a condition error applies at the same time, which error the copy
 /// returns is unspecified.
 /// - A service-side conflict unrelated to these conditions surfaces as
-/// an error whose message includes `Conflict`.
+/// an error of kind `Conflict`.
 ///
 /// See the [conditional operation specification](https://opendal.apache.org/docs/specifications/conditional-operations/)
 /// for the complete cross-operation contract.
@@ -42,9 +42,9 @@ pub struct CopyOptions {
     ///
     /// The condition succeeds when the destination path is empty, so the
     /// copy creates the destination file. An existing destination file fails
-    /// the copy with an error whose message includes `ConditionNotMatch`.
+    /// the copy with an error of kind `ConditionNotMatch`.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not advertise
     /// `Capability.copyWithIfNotExists`.
     pub if_not_exists: Option<bool>,
@@ -54,10 +54,10 @@ pub struct CopyOptions {
     /// The condition succeeds when the destination file exists and its ETag
     /// equals this value. A destination file with a different ETag, or a
     /// missing destination file, fails the copy with
-    /// an error whose message includes `ConditionNotMatch`. Only concrete ETag values
+    /// an error of kind `ConditionNotMatch`. Only concrete ETag values
     /// are portable; a wildcard such as `"*"` has no portable meaning here.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not advertise `Capability.copyWithIfMatch`.
     pub if_match: Option<String>,
 
@@ -67,10 +67,10 @@ pub struct CopyOptions {
     /// destination file has a different ETag or does not exist; the copy
     /// then replaces or creates the destination file. A destination file
     /// whose ETag equals this value fails the copy with
-    /// an error whose message includes `ConditionNotMatch`. Only concrete ETag values
+    /// an error of kind `ConditionNotMatch`. Only concrete ETag values
     /// are portable; a wildcard such as `"*"` has no portable meaning here.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not advertise
     /// `Capability.copyWithIfNoneMatch`.
     pub if_none_match: Option<String>,
@@ -80,9 +80,9 @@ pub struct CopyOptions {
     /// The condition succeeds when the destination file exists and its
     /// version equals this value. A destination file with a different
     /// version, or a missing destination file, fails the copy with
-    /// an error whose message includes `ConditionNotMatch`.
+    /// an error of kind `ConditionNotMatch`.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not advertise
     /// `Capability.copyWithIfVersionMatch`.
     pub if_version_match: Option<String>,
@@ -91,10 +91,10 @@ pub struct CopyOptions {
     ///
     /// The condition succeeds when the destination file exists with a
     /// different version. A destination file whose version equals this value
-    /// fails the copy with an error whose message includes `ConditionNotMatch`. When no
+    /// fails the copy with an error of kind `ConditionNotMatch`. When no
     /// destination file exists, no portable behavior is defined.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not advertise
     /// `Capability.copyWithIfVersionNotMatch`.
     pub if_version_not_match: Option<String>,
@@ -107,13 +107,13 @@ pub struct CopyOptions {
     /// path. OpenDAL derives a version match when the service supports version
     /// conditions and the metadata contains a version. Otherwise it uses a
     /// non-weak ETag if present. A changed or missing destination file
-    /// fails the copy with an error whose message includes `ConditionNotMatch`, as does
+    /// fails the copy with an error of kind `ConditionNotMatch`, as does
     /// combining this option with a conflicting `ifMatch` or
     /// `ifVersionMatch` value.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not support the derived primitive condition, and
-    /// an error whose message includes `ConfigInvalid` when the metadata contains neither
+    /// an error of kind `ConfigInvalid` when the metadata contains neither
     /// a version nor a non-weak ETag.
     ///
     /// Pass a `Metadata` that this binding returned, such as the result of
@@ -137,16 +137,16 @@ pub struct CopyOptions {
     /// options unset to clear the copied metadata. Same-path copy is allowed
     /// and keeps the copied version's content.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when enabled
+    /// The operation returns an error of kind `Unsupported` when enabled
     /// without `Capability.copyWithReplaceMetadata`. It produces
-    /// an error whose message includes `ConfigInvalid` if any metadata option is supplied
+    /// an error of kind `ConfigInvalid` if any metadata option is supplied
     /// while this flag is `false`.
     pub replace_metadata: Option<bool>,
 
     /// Store these entries as the destination's complete user metadata.
     ///
     /// Requires `replaceMetadata`. The operation returns
-    /// an error whose message includes `Unsupported` without
+    /// an error of kind `Unsupported` without
     /// `Capability.copyWithUserMetadata`, even for an empty map.
     pub user_metadata: Option<std::collections::HashMap<String, String>>,
 

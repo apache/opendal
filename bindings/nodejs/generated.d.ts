@@ -703,11 +703,10 @@ export declare class Operator {
    * Composition preserves every source object. It does not read source bytes
    * through the client when the service supports native composition. The
    * service must advertise `Capability.compose`, as `gcs` does. Otherwise
-   * the operation fails with an error whose message includes `Unsupported`.
+   * the operation fails with an error of kind `Unsupported`.
    *
-   * An empty `sources` fails with an error whose message includes
-   * `ConfigInvalid`. A `to` that is also a source fails with an error whose
-   * message includes `IsSameFile`.
+   * An empty `sources` fails with an error of kind `ConfigInvalid`.
+   * A `to` that is also a source fails with an error of kind `IsSameFile`.
    *
    * ### Example
    * ```javascript
@@ -749,11 +748,10 @@ export declare class Operator {
    * Composition preserves every source object. It does not read source bytes
    * through the client when the service supports native composition. The
    * service must advertise `Capability.compose`, as `gcs` does. Otherwise
-   * the operation fails with an error whose message includes `Unsupported`.
+   * the operation fails with an error of kind `Unsupported`.
    *
-   * An empty `sources` fails with an error whose message includes
-   * `ConfigInvalid`. A `to` that is also a source fails with an error whose
-   * message includes `IsSameFile`.
+   * An empty `sources` fails with an error of kind `ConfigInvalid`.
+   * A `to` that is also a source fails with an error of kind `IsSameFile`.
    *
    * ### Example
    * ```javascript
@@ -815,7 +813,7 @@ export declare class Operator {
    * With `version`, restore that historical version as the current version
    * instead. Without it, restoring a live path succeeds, and restoring a path
    * with no live file and no recoverable deletion state fails with an error
-   * whose message includes `NotFound`.
+   * of kind `NotFound`.
    *
    * ### Example
    * ```javascript
@@ -842,7 +840,7 @@ export declare class Operator {
    * With `version`, restore that historical version as the current version
    * instead. Without it, restoring a live path succeeds, and restoring a path
    * with no live file and no recoverable deletion state fails with an error
-   * whose message includes `NotFound`.
+   * of kind `NotFound`.
    *
    * ### Example
    * ```javascript
@@ -1406,8 +1404,8 @@ export interface ComposeOptions {
    * OpenDAL derives a version match when the service supports version
    * conditions and the metadata contains a version. Otherwise it uses a
    * non-weak ETag if present. The operation returns
-   * an error whose message includes `Unsupported` when the service does not support the
-   * derived primitive condition, and an error whose message includes `ConfigInvalid`
+   * an error of kind `Unsupported` when the service does not support the
+   * derived primitive condition, and an error of kind `ConfigInvalid`
    * when the metadata contains neither a version nor a non-weak ETag.
    *
    * Pass a `Metadata` that this binding returned, such as the result of
@@ -1453,7 +1451,7 @@ export interface ComposeSource {
   /**
    * Compose only when the selected source has this exact ETag.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not advertise
    * `Capability.composeWithSourceIfMatch`.
    */
@@ -1463,9 +1461,9 @@ export interface ComposeSource {
    *
    * OpenDAL selects the metadata version when the service supports source
    * versions. Otherwise it uses a non-weak ETag if present. The operation
-   * returns an error whose message includes `Unsupported` when the service does not
+   * returns an error of kind `Unsupported` when the service does not
    * support the derived source option, and
-   * an error whose message includes `ConfigInvalid` when the metadata contains neither
+   * an error of kind `ConfigInvalid` when the metadata contains neither
    * a version nor a non-weak ETag.
    *
    * Pass a `Metadata` that this binding returned, such as the result of
@@ -1481,15 +1479,15 @@ export interface ComposeSource {
  * condition must hold for the copy to proceed:
  *
  * - A false condition fails the copy with
- * an error whose message includes `ConditionNotMatch`.
+ * an error of kind `ConditionNotMatch`.
  * - A condition the service does not advertise through its capability fails
- * the copy with an error whose message includes `Unsupported`; OpenDAL never silently
+ * the copy with an error of kind `Unsupported`; OpenDAL never silently
  * drops a condition.
- * - A missing source fails the copy with an error whose message includes `NotFound`;
+ * - A missing source fails the copy with an error of kind `NotFound`;
  * when a condition error applies at the same time, which error the copy
  * returns is unspecified.
  * - A service-side conflict unrelated to these conditions surfaces as
- * an error whose message includes `Conflict`.
+ * an error of kind `Conflict`.
  *
  * See the [conditional operation specification](https://opendal.apache.org/docs/specifications/conditional-operations/)
  * for the complete cross-operation contract.
@@ -1500,9 +1498,9 @@ export interface CopyOptions {
    *
    * The condition succeeds when the destination path is empty, so the
    * copy creates the destination file. An existing destination file fails
-   * the copy with an error whose message includes `ConditionNotMatch`.
+   * the copy with an error of kind `ConditionNotMatch`.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not advertise
    * `Capability.copyWithIfNotExists`.
    */
@@ -1513,10 +1511,10 @@ export interface CopyOptions {
    * The condition succeeds when the destination file exists and its ETag
    * equals this value. A destination file with a different ETag, or a
    * missing destination file, fails the copy with
-   * an error whose message includes `ConditionNotMatch`. Only concrete ETag values
+   * an error of kind `ConditionNotMatch`. Only concrete ETag values
    * are portable; a wildcard such as `"*"` has no portable meaning here.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not advertise `Capability.copyWithIfMatch`.
    */
   ifMatch?: string
@@ -1527,10 +1525,10 @@ export interface CopyOptions {
    * destination file has a different ETag or does not exist; the copy
    * then replaces or creates the destination file. A destination file
    * whose ETag equals this value fails the copy with
-   * an error whose message includes `ConditionNotMatch`. Only concrete ETag values
+   * an error of kind `ConditionNotMatch`. Only concrete ETag values
    * are portable; a wildcard such as `"*"` has no portable meaning here.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not advertise
    * `Capability.copyWithIfNoneMatch`.
    */
@@ -1541,9 +1539,9 @@ export interface CopyOptions {
    * The condition succeeds when the destination file exists and its
    * version equals this value. A destination file with a different
    * version, or a missing destination file, fails the copy with
-   * an error whose message includes `ConditionNotMatch`.
+   * an error of kind `ConditionNotMatch`.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not advertise
    * `Capability.copyWithIfVersionMatch`.
    */
@@ -1553,10 +1551,10 @@ export interface CopyOptions {
    *
    * The condition succeeds when the destination file exists with a
    * different version. A destination file whose version equals this value
-   * fails the copy with an error whose message includes `ConditionNotMatch`. When no
+   * fails the copy with an error of kind `ConditionNotMatch`. When no
    * destination file exists, no portable behavior is defined.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not advertise
    * `Capability.copyWithIfVersionNotMatch`.
    */
@@ -1569,13 +1567,13 @@ export interface CopyOptions {
    * path. OpenDAL derives a version match when the service supports version
    * conditions and the metadata contains a version. Otherwise it uses a
    * non-weak ETag if present. A changed or missing destination file
-   * fails the copy with an error whose message includes `ConditionNotMatch`, as does
+   * fails the copy with an error of kind `ConditionNotMatch`, as does
    * combining this option with a conflicting `ifMatch` or
    * `ifVersionMatch` value.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not support the derived primitive condition, and
-   * an error whose message includes `ConfigInvalid` when the metadata contains neither
+   * an error of kind `ConfigInvalid` when the metadata contains neither
    * a version nor a non-weak ETag.
    *
    * Pass a `Metadata` that this binding returned, such as the result of
@@ -1601,9 +1599,9 @@ export interface CopyOptions {
    * options unset to clear the copied metadata. Same-path copy is allowed
    * and keeps the copied version's content.
    *
-   * The operation returns an error whose message includes `Unsupported` when enabled
+   * The operation returns an error of kind `Unsupported` when enabled
    * without `Capability.copyWithReplaceMetadata`. It produces
-   * an error whose message includes `ConfigInvalid` if any metadata option is supplied
+   * an error of kind `ConfigInvalid` if any metadata option is supplied
    * while this flag is `false`.
    */
   replaceMetadata?: boolean
@@ -1611,7 +1609,7 @@ export interface CopyOptions {
    * Store these entries as the destination's complete user metadata.
    *
    * Requires `replaceMetadata`. The operation returns
-   * an error whose message includes `Unsupported` without
+   * an error of kind `Unsupported` without
    * `Capability.copyWithUserMetadata`, even for an empty map.
    */
   userMetadata?: Record<string, string>
@@ -1685,13 +1683,13 @@ export interface CopyOptions {
  * every condition must hold for the delete to proceed:
  *
  * - A false condition fails the delete with
- * an error whose message includes `ConditionNotMatch`.
+ * an error of kind `ConditionNotMatch`.
  * - A condition the service does not advertise through its capability fails
- * the delete with an error whose message includes `Unsupported`; OpenDAL never
+ * the delete with an error of kind `Unsupported`; OpenDAL never
  * silently drops a condition. A service that cannot preserve a
  * combination of conditions also returns `Unsupported`.
  * - A service-side conflict unrelated to these conditions surfaces as
- * an error whose message includes `Conflict`.
+ * an error of kind `Conflict`.
  *
  * With valid, supported options, deleting a missing file remains a
  * successful no-op once every condition holds.
@@ -1719,7 +1717,7 @@ export interface DeleteOptions {
    * trailing slash is service-specific. On prefix-based services such as
    * `memory`, `"a"` also matches entries under `"ab/"`.
    *
-   * With `true`, the operation returns an error whose message includes `Unsupported`
+   * With `true`, the operation returns an error of kind `Unsupported`
    * when the service does not advertise
    * `Capability.deleteWithRecursive`.
    */
@@ -1729,11 +1727,11 @@ export interface DeleteOptions {
    *
    * The condition succeeds when the file exists and its ETag equals this
    * value. A file with a different ETag, or a missing file, fails the
-   * delete with an error whose message includes `ConditionNotMatch`. Only concrete
+   * delete with an error of kind `ConditionNotMatch`. Only concrete
    * ETag values are portable; a wildcard such as `"*"` has no portable
    * meaning here.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not advertise `Capability.deleteWithIfMatch`.
    */
   ifMatch?: string
@@ -1743,11 +1741,11 @@ export interface DeleteOptions {
    * With a concrete ETag value, the condition succeeds when the file has
    * a different ETag or does not exist; deleting a missing file is then a
    * successful no-op. A file whose ETag equals this value fails the
-   * delete with an error whose message includes `ConditionNotMatch`. Only concrete
+   * delete with an error of kind `ConditionNotMatch`. Only concrete
    * ETag values are portable; a wildcard such as `"*"` has no portable
    * meaning here.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not advertise
    * `Capability.deleteWithIfNoneMatch`.
    */
@@ -1757,9 +1755,9 @@ export interface DeleteOptions {
    *
    * The condition succeeds when the file exists and its version equals
    * this value. A file with a different version, or a missing file, fails
-   * the delete with an error whose message includes `ConditionNotMatch`.
+   * the delete with an error of kind `ConditionNotMatch`.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not advertise
    * `Capability.deleteWithIfVersionMatch`.
    */
@@ -1770,10 +1768,10 @@ export interface DeleteOptions {
    *
    * The condition succeeds when the file exists with a different version.
    * A file whose version equals this value fails the delete with
-   * an error whose message includes `ConditionNotMatch`. When no file exists at the
+   * an error of kind `ConditionNotMatch`. When no file exists at the
    * delete path, no portable behavior is defined.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not advertise
    * `Capability.deleteWithIfVersionNotMatch`.
    */
@@ -1786,12 +1784,12 @@ export interface DeleteOptions {
    * OpenDAL derives a version match when the service supports version
    * conditions and the metadata contains a version. Otherwise it uses a
    * non-weak ETag if present. A changed or missing file fails the delete
-   * with an error whose message includes `ConditionNotMatch`, as does combining this
+   * with an error of kind `ConditionNotMatch`, as does combining this
    * option with a conflicting `ifMatch` or `ifVersionMatch` value.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not support the derived primitive condition, and
-   * an error whose message includes `ConfigInvalid` when the metadata contains neither
+   * an error of kind `ConfigInvalid` when the metadata contains neither
    * a version nor a non-weak ETag.
    *
    * Pass a `Metadata` that this binding returned, such as the result of
@@ -1829,6 +1827,24 @@ export declare const enum EntryMode {
   Unknown = 2
 }
 
+/** The kind of failure reported by an OpenDAL error. */
+export declare enum ErrorKind {
+  Unexpected = 'Unexpected',
+  Unsupported = 'Unsupported',
+  ConfigInvalid = 'ConfigInvalid',
+  NotFound = 'NotFound',
+  PermissionDenied = 'PermissionDenied',
+  IsADirectory = 'IsADirectory',
+  NotADirectory = 'NotADirectory',
+  AlreadyExists = 'AlreadyExists',
+  RateLimited = 'RateLimited',
+  IsSameFile = 'IsSameFile',
+  ConditionNotMatch = 'ConditionNotMatch',
+  RangeNotSatisfied = 'RangeNotSatisfied',
+  Conflict = 'Conflict',
+  ChecksumMismatch = 'ChecksumMismatch'
+}
+
 /**
  * Options for list operations.
  *
@@ -1837,7 +1853,7 @@ export declare const enum EntryMode {
  * - Pagination: `limit`, `startAfter`.
  * - Versioning: `versions`, `deleted`.
  *
- * The operation fails with an error whose message includes `Unsupported` when an option
+ * The operation fails with an error of kind `Unsupported` when an option
  * requires a capability that the operator lacks.
  */
 export interface ListOptions {
@@ -1891,7 +1907,7 @@ export interface ListOptions {
    * patterns client-side. Combining a multi-directory pattern with
    * `startAfter`, `versions`, or `deleted` during client-side simulation
    * also requires `Capability.listWithRecursive`.
-   * Empty or malformed patterns fail with an error whose message includes `ConfigInvalid`.
+   * Empty or malformed patterns fail with an error of kind `ConfigInvalid`.
    *
    * OpenDAL can infer parent directories from object keys and track which
    * implied directories it has already returned within a listing. A new
@@ -1918,11 +1934,11 @@ export interface PresignedRequest {
  * Each condition checks the file being read, and every condition must hold
  * for the reader to produce data. Once the option and capability checks
  * pass, a read that reaches storage fails with
- * an error whose message includes `NotFound` for a missing file, no matter which
+ * an error of kind `NotFound` for a missing file, no matter which
  * conditions are set. An existing file that fails a condition produces
- * an error whose message includes `ConditionNotMatch`, and a condition the service does
+ * an error of kind `ConditionNotMatch`, and a condition the service does
  * not advertise through its capability returns
- * an error whose message includes `Unsupported`; OpenDAL never silently drops a
+ * an error of kind `Unsupported`; OpenDAL never silently drops a
  * condition. Without a positive `chunk`, `reader()` and `readerSync()` check the
  * options and capabilities without accessing storage, so a missing file or a
  * failed condition surfaces when reading from the returned reader. With a
@@ -1938,7 +1954,7 @@ export interface ReaderOptions {
    *
    * This selects which stored version the reader returns; it is not a
    * condition on the file. A version that does not exist produces
-   * an error whose message includes `NotFound`.
+   * an error of kind `NotFound`.
    *
    * Check `Capability.readWithVersion` before using this
    * option.
@@ -1964,7 +1980,7 @@ export interface ReaderOptions {
    * `reader()` and `readerSync()` with a positive `chunk` first stat the file to learn
    * its length, unless `contentLengthHint` is set. That stat carries the version and
    * conditions. Missing stat support for any of them fails reader creation with an
-   * error whose message includes `Unsupported`. For example, `ifModifiedSince`
+   * error of kind `Unsupported`. For example, `ifModifiedSince`
    * requires `Capability.statWithIfModifiedSince`.
    */
   chunk?: number
@@ -1993,11 +2009,11 @@ export interface ReaderOptions {
    *
    * The condition succeeds when the file exists and its ETag equals this
    * value. A file with a different ETag produces
-   * an error whose message includes `ConditionNotMatch`; a missing file produces
-   * an error whose message includes `NotFound`. Only concrete ETag values are
+   * an error of kind `ConditionNotMatch`; a missing file produces
+   * an error of kind `NotFound`. Only concrete ETag values are
    * portable; a wildcard such as `"*"` has no portable meaning here.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not advertise `Capability.readWithIfMatch`.
    */
   ifMatch?: string
@@ -2006,11 +2022,11 @@ export interface ReaderOptions {
    *
    * With a concrete ETag value, the condition succeeds when the file
    * exists with a different ETag. A file whose ETag equals this value
-   * produces an error whose message includes `ConditionNotMatch`; a missing file
-   * produces an error whose message includes `NotFound`. Only concrete ETag values
+   * produces an error of kind `ConditionNotMatch`; a missing file
+   * produces an error of kind `NotFound`. Only concrete ETag values
    * are portable; a wildcard such as `"*"` has no portable meaning here.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not advertise
    * `Capability.readWithIfNoneMatch`.
    */
@@ -2020,10 +2036,10 @@ export interface ReaderOptions {
    *
    * The condition succeeds when the file exists and was modified after
    * this time. A file not modified since this time produces
-   * an error whose message includes `ConditionNotMatch`; a missing file produces
-   * an error whose message includes `NotFound`.
+   * an error of kind `ConditionNotMatch`; a missing file produces
+   * an error of kind `NotFound`.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not advertise
    * `Capability.readWithIfModifiedSince`.
    *
@@ -2037,10 +2053,10 @@ export interface ReaderOptions {
    *
    * The condition succeeds when the file exists and was not modified
    * after this time. A file modified after this time produces
-   * an error whose message includes `ConditionNotMatch`; a missing file produces
-   * an error whose message includes `NotFound`.
+   * an error of kind `ConditionNotMatch`; a missing file produces
+   * an error of kind `NotFound`.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not advertise
    * `Capability.readWithIfUnmodifiedSince`.
    *
@@ -2054,10 +2070,10 @@ export interface ReaderOptions {
    *
    * The condition succeeds when the file exists and its version equals
    * this value. A file with a different version produces
-   * an error whose message includes `ConditionNotMatch`; a missing file produces
-   * an error whose message includes `NotFound`.
+   * an error of kind `ConditionNotMatch`; a missing file produces
+   * an error of kind `NotFound`.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not advertise
    * `Capability.readWithIfVersionMatch`.
    */
@@ -2067,10 +2083,10 @@ export interface ReaderOptions {
    *
    * The condition succeeds when the file exists with a different version.
    * A file whose version equals this value produces
-   * an error whose message includes `ConditionNotMatch`; a missing file produces
-   * an error whose message includes `NotFound`.
+   * an error of kind `ConditionNotMatch`; a missing file produces
+   * an error of kind `NotFound`.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not advertise
    * `Capability.readWithIfVersionNotMatch`.
    */
@@ -2092,11 +2108,11 @@ export interface ReaderOptions {
  *
  * Each condition checks the file being read, and every condition must hold
  * for the read to proceed. Once the option and capability checks pass, a
- * read that reaches storage fails with an error whose message includes `NotFound` for a
+ * read that reaches storage fails with an error of kind `NotFound` for a
  * missing file, no matter which conditions are set. An existing file that
- * fails a condition produces an error whose message includes `ConditionNotMatch`, and a
+ * fails a condition produces an error of kind `ConditionNotMatch`, and a
  * condition the service does not advertise through its capability returns
- * an error whose message includes `Unsupported`; OpenDAL never silently drops a
+ * an error of kind `Unsupported`; OpenDAL never silently drops a
  * condition. A read with `{ limit: 0n }` or `{ size: 0n }` validates the read
  * options and capabilities, then returns an empty buffer without accessing
  * storage or evaluating conditions against the file.
@@ -2110,7 +2126,7 @@ export interface ReadOptions {
    *
    * This selects which stored version the read returns; it is not a
    * condition on the file. A version that does not exist produces
-   * an error whose message includes `NotFound`.
+   * an error of kind `NotFound`.
    *
    * Check `Capability.readWithVersion` before using this
    * option.
@@ -2137,7 +2153,7 @@ export interface ReadOptions {
    * length, unless `contentLengthHint` is set. That stat carries the read's version
    * and conditions, and needs their stat capabilities, such as
    * `Capability.statWithIfModifiedSince` for `ifModifiedSince`. Missing stat support
-   * fails the read with an error whose message includes `Unsupported`.
+   * fails the read with an error of kind `Unsupported`.
    */
   chunk?: number
   /**
@@ -2169,11 +2185,11 @@ export interface ReadOptions {
    *
    * The condition succeeds when the file exists and its ETag equals this
    * value. A file with a different ETag produces
-   * an error whose message includes `ConditionNotMatch`; a missing file produces
-   * an error whose message includes `NotFound`. Only concrete ETag values are
+   * an error of kind `ConditionNotMatch`; a missing file produces
+   * an error of kind `NotFound`. Only concrete ETag values are
    * portable; a wildcard such as `"*"` has no portable meaning here.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not advertise `Capability.readWithIfMatch`.
    */
   ifMatch?: string
@@ -2182,11 +2198,11 @@ export interface ReadOptions {
    *
    * With a concrete ETag value, the condition succeeds when the file
    * exists with a different ETag. A file whose ETag equals this value
-   * produces an error whose message includes `ConditionNotMatch`; a missing file
-   * produces an error whose message includes `NotFound`. Only concrete ETag values
+   * produces an error of kind `ConditionNotMatch`; a missing file
+   * produces an error of kind `NotFound`. Only concrete ETag values
    * are portable; a wildcard such as `"*"` has no portable meaning here.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not advertise
    * `Capability.readWithIfNoneMatch`.
    */
@@ -2196,10 +2212,10 @@ export interface ReadOptions {
    *
    * The condition succeeds when the file exists and was modified after
    * this time. A file not modified since this time produces
-   * an error whose message includes `ConditionNotMatch`; a missing file produces
-   * an error whose message includes `NotFound`.
+   * an error of kind `ConditionNotMatch`; a missing file produces
+   * an error of kind `NotFound`.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not advertise
    * `Capability.readWithIfModifiedSince`.
    *
@@ -2213,10 +2229,10 @@ export interface ReadOptions {
    *
    * The condition succeeds when the file exists and was not modified
    * after this time. A file modified after this time produces
-   * an error whose message includes `ConditionNotMatch`; a missing file produces
-   * an error whose message includes `NotFound`.
+   * an error of kind `ConditionNotMatch`; a missing file produces
+   * an error of kind `NotFound`.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not advertise
    * `Capability.readWithIfUnmodifiedSince`.
    *
@@ -2245,13 +2261,13 @@ export interface ReadOptions {
    * accepting EOF after a valid starting byte.
    *
    * A non-zero `limit` with an `offset` at or beyond the end of the file
-   * produces an error whose message includes `RangeNotSatisfied`. A zero limit returns
+   * produces an error of kind `RangeNotSatisfied`. A zero limit returns
    * an empty buffer after option and capability validation, without
    * accessing storage. Without a `limit`, a read with a `size` requires the
    * full requested length.
    *
    * Setting a `limit` with a positive `chunk`, with `concurrent` greater
-   * than one, or when presigning a read produces an error whose message includes `ConfigInvalid`.
+   * than one, or when presigning a read produces an error of kind `ConfigInvalid`.
    *
    * A negative value, or one above `2^64 - 1`, fails the operation.
    */
@@ -2261,10 +2277,10 @@ export interface ReadOptions {
    *
    * The condition succeeds when the file exists and its version equals
    * this value. A file with a different version produces
-   * an error whose message includes `ConditionNotMatch`; a missing file produces
-   * an error whose message includes `NotFound`.
+   * an error of kind `ConditionNotMatch`; a missing file produces
+   * an error of kind `NotFound`.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not advertise
    * `Capability.readWithIfVersionMatch`.
    */
@@ -2274,10 +2290,10 @@ export interface ReadOptions {
    *
    * The condition succeeds when the file exists with a different version.
    * A file whose version equals this value produces
-   * an error whose message includes `ConditionNotMatch`; a missing file produces
-   * an error whose message includes `NotFound`.
+   * an error of kind `ConditionNotMatch`; a missing file produces
+   * an error of kind `NotFound`.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not advertise
    * `Capability.readWithIfVersionNotMatch`.
    */
@@ -2298,7 +2314,7 @@ export interface ReadOptions {
  * Options for rename operations.
  *
  * The condition checks the destination file, never the source. A missing
- * source fails the rename with an error whose message includes `NotFound`; when a
+ * source fails the rename with an error of kind `NotFound`; when a
  * condition error applies at the same time, which error the rename returns
  * is unspecified.
  *
@@ -2311,9 +2327,9 @@ export interface RenameOptions {
    *
    * The condition succeeds when the destination path is empty. An
    * existing destination file fails the rename with
-   * an error whose message includes `ConditionNotMatch`.
+   * an error of kind `ConditionNotMatch`.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not advertise
    * `Capability.renameWithIfNotExists`.
    */
@@ -2346,13 +2362,13 @@ export interface RestoreOptions {
    * the restore path.
    *
    * The condition succeeds when the restore path is empty. An existing
-   * file fails the restore with an error whose message includes `ConditionNotMatch`,
+   * file fails the restore with an error of kind `ConditionNotMatch`,
    * which protects recovery workflows from overwriting a file recreated
    * after the version to restore was selected.
    *
    * This option requires `version`; setting it without
-   * a version produces an error whose message includes `ConfigInvalid`. The operation
-   * returns an error whose message includes `Unsupported` when the service does not
+   * a version produces an error of kind `ConfigInvalid`. The operation
+   * returns an error of kind `Unsupported` when the service does not
    * advertise `Capability.restoreWithIfNotExists`.
    */
   ifNotExists?: boolean
@@ -2363,11 +2379,11 @@ export interface RestoreOptions {
  *
  * Each condition checks the file being observed, and every condition must
  * hold for the stat to return metadata. With valid, supported options, stat
- * produces an error whose message includes `NotFound` for a missing file. An existing
+ * produces an error of kind `NotFound` for a missing file. An existing
  * file that fails a condition produces
- * an error whose message includes `ConditionNotMatch`, and a condition the service does
+ * an error of kind `ConditionNotMatch`, and a condition the service does
  * not advertise through its capability returns
- * an error whose message includes `Unsupported`; OpenDAL never silently drops a
+ * an error of kind `Unsupported`; OpenDAL never silently drops a
  * condition.
  *
  * See the [conditional operation specification](https://opendal.apache.org/docs/specifications/conditional-operations/)
@@ -2379,7 +2395,7 @@ export interface StatOptions {
    *
    * This selects which stored version the stat describes; it is not a
    * condition on the file. A version that does not exist produces
-   * an error whose message includes `NotFound`.
+   * an error of kind `NotFound`.
    *
    * Check `Capability.statWithVersion` before using this
    * option.
@@ -2390,11 +2406,11 @@ export interface StatOptions {
    *
    * The condition succeeds when the file exists and its ETag equals this
    * value. A file with a different ETag produces
-   * an error whose message includes `ConditionNotMatch`; a missing file produces
-   * an error whose message includes `NotFound`. Only concrete ETag values are
+   * an error of kind `ConditionNotMatch`; a missing file produces
+   * an error of kind `NotFound`. Only concrete ETag values are
    * portable; a wildcard such as `"*"` has no portable meaning here.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not advertise `Capability.statWithIfMatch`.
    */
   ifMatch?: string
@@ -2403,11 +2419,11 @@ export interface StatOptions {
    *
    * With a concrete ETag value, the condition succeeds when the file
    * exists with a different ETag. A file whose ETag equals this value
-   * produces an error whose message includes `ConditionNotMatch`; a missing file
-   * produces an error whose message includes `NotFound`. Only concrete ETag values
+   * produces an error of kind `ConditionNotMatch`; a missing file
+   * produces an error of kind `NotFound`. Only concrete ETag values
    * are portable; a wildcard such as `"*"` has no portable meaning here.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not advertise
    * `Capability.statWithIfNoneMatch`.
    */
@@ -2417,10 +2433,10 @@ export interface StatOptions {
    *
    * The condition succeeds when the file exists and was modified after
    * this time. A file not modified since this time produces
-   * an error whose message includes `ConditionNotMatch`; a missing file produces
-   * an error whose message includes `NotFound`.
+   * an error of kind `ConditionNotMatch`; a missing file produces
+   * an error of kind `NotFound`.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not advertise
    * `Capability.statWithIfModifiedSince`.
    *
@@ -2434,10 +2450,10 @@ export interface StatOptions {
    *
    * The condition succeeds when the file exists and was not modified
    * after this time. A file modified after this time produces
-   * an error whose message includes `ConditionNotMatch`; a missing file produces
-   * an error whose message includes `NotFound`.
+   * an error of kind `ConditionNotMatch`; a missing file produces
+   * an error of kind `NotFound`.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not advertise
    * `Capability.statWithIfUnmodifiedSince`.
    *
@@ -2466,10 +2482,10 @@ export interface StatOptions {
    *
    * The condition succeeds when the file exists and its version equals
    * this value. A file with a different version produces
-   * an error whose message includes `ConditionNotMatch`; a missing file produces
-   * an error whose message includes `NotFound`.
+   * an error of kind `ConditionNotMatch`; a missing file produces
+   * an error of kind `NotFound`.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not advertise
    * `Capability.statWithIfVersionMatch`.
    */
@@ -2479,10 +2495,10 @@ export interface StatOptions {
    *
    * The condition succeeds when the file exists with a different version.
    * A file whose version equals this value produces
-   * an error whose message includes `ConditionNotMatch`; a missing file produces
-   * an error whose message includes `NotFound`.
+   * an error of kind `ConditionNotMatch`; a missing file produces
+   * an error of kind `NotFound`.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not advertise
    * `Capability.statWithIfVersionNotMatch`.
    */
@@ -2505,18 +2521,18 @@ export interface StatOptions {
  * the service evaluates it atomically with the write's visible commit:
  *
  * - A false condition fails the write with
- * an error whose message includes `ConditionNotMatch` and leaves the previously
+ * an error of kind `ConditionNotMatch` and leaves the previously
  * visible file unchanged. `writer()` and `writerSync()` do not access storage, so depending on
  * the service, a check against the stored file fails the returned
  * writer's `write()` or `close()`. Combining `ifNotChanged` with a
  * conflicting `ifMatch` or `ifVersionMatch` fails `writer()` and
  * `writerSync()` before a writer exists, without accessing storage.
  * - A condition the service does not advertise through its capability fails
- * the write with an error whose message includes `Unsupported`; OpenDAL never
+ * the write with an error of kind `Unsupported`; OpenDAL never
  * silently drops a condition. A service that cannot preserve a
  * combination of conditions also returns `Unsupported`.
  * - A service-side conflict unrelated to these conditions surfaces as
- * an error whose message includes `Conflict`.
+ * an error of kind `Conflict`.
  *
  * See the [conditional operation specification](https://opendal.apache.org/docs/specifications/conditional-operations/)
  * for the complete cross-operation contract.
@@ -2655,7 +2671,7 @@ export interface WriteOptions {
    *
    * Supplying a map, including an empty one, requires
    * `Capability.writeWithUserMetadata`. The write returns
-   * an error whose message includes `Unsupported` when the operator lacks this capability.
+   * an error of kind `Unsupported` when the operator lacks this capability.
    *
    * Keys and values are strings. Services may limit their sizes or restrict
    * which characters keys can contain. Some services, such as `s3`, return
@@ -2670,11 +2686,11 @@ export interface WriteOptions {
    *
    * The condition succeeds when the file exists and its ETag equals this
    * value. A file with a different ETag, or a missing file, fails the
-   * write with an error whose message includes `ConditionNotMatch`. Only concrete
+   * write with an error of kind `ConditionNotMatch`. Only concrete
    * ETag values are portable; a wildcard such as `"*"` has no portable
    * meaning here.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not advertise `Capability.writeWithIfMatch`.
    */
   ifMatch?: string
@@ -2684,11 +2700,11 @@ export interface WriteOptions {
    * With a concrete ETag value, the condition succeeds when the file has
    * a different ETag or does not exist; the write then replaces or
    * creates the file. A file whose ETag equals this value fails the write
-   * with an error whose message includes `ConditionNotMatch`. Only concrete ETag
+   * with an error of kind `ConditionNotMatch`. Only concrete ETag
    * values are portable; a wildcard such as `"*"` has no portable meaning
    * here.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not advertise
    * `Capability.writeWithIfNoneMatch`. Some services, such
    * as `s3`, support `ifNotExists` but not `ifNoneMatch`; use
@@ -2701,9 +2717,9 @@ export interface WriteOptions {
    *
    * The condition succeeds when the path is empty, so the write creates
    * the file. An existing file fails the write with
-   * an error whose message includes `ConditionNotMatch`.
+   * an error of kind `ConditionNotMatch`.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not advertise
    * `Capability.writeWithIfNotExists`.
    */
@@ -2758,10 +2774,10 @@ export interface WriteOptions {
    * the service uses its usual expiration policy. Services round positive
    * durations up to their supported precision.
    *
-   * Returns an error whose message includes `Unsupported` when the service does not
+   * Returns an error of kind `Unsupported` when the service does not
    * advertise `Capability.writeWithExpires`.
-   * A duration that the service cannot represent produces an error whose message
-   * includes `ConfigInvalid` during the write or when closing a writer.
+   * A duration that the service cannot represent produces an error of kind
+   * `ConfigInvalid` during the write or when closing a writer.
    *
    * Invalid values such as `0` fail with `InvalidArg` during argument validation,
    * before OpenDAL checks service capabilities.
@@ -2774,9 +2790,9 @@ export interface WriteOptions {
    *
    * The condition succeeds when the file exists and its version equals
    * this value. A file with a different version, or a missing file, fails
-   * the write with an error whose message includes `ConditionNotMatch`.
+   * the write with an error of kind `ConditionNotMatch`.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not advertise
    * `Capability.writeWithIfVersionMatch`.
    */
@@ -2787,10 +2803,10 @@ export interface WriteOptions {
    *
    * The condition succeeds when the file exists with a different version.
    * A file whose version equals this value fails the write with
-   * an error whose message includes `ConditionNotMatch`. When no file exists at the
+   * an error of kind `ConditionNotMatch`. When no file exists at the
    * write path, no portable behavior is defined.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not advertise
    * `Capability.writeWithIfVersionNotMatch`.
    */
@@ -2803,12 +2819,12 @@ export interface WriteOptions {
    * OpenDAL derives a version match when the service supports version
    * conditions and the metadata contains a version. Otherwise it uses a
    * non-weak ETag if present. A changed or missing file fails the write
-   * with an error whose message includes `ConditionNotMatch`, as does combining this
+   * with an error of kind `ConditionNotMatch`, as does combining this
    * option with a conflicting `ifMatch` or `ifVersionMatch` value.
    *
-   * The operation returns an error whose message includes `Unsupported` when the
+   * The operation returns an error of kind `Unsupported` when the
    * service does not support the derived primitive condition, and
-   * an error whose message includes `ConfigInvalid` when the metadata contains neither
+   * an error of kind `ConfigInvalid` when the metadata contains neither
    * a version nor a non-weak ETag.
    *
    * Pass a `Metadata` that this binding returned, such as the result of
@@ -2823,22 +2839,22 @@ export interface WriteOptions {
    * `write()` and `writeSync()` return a `Metadata` whose `checksum`
    * carries a verified full-file checksum when the service produces one.
    *
-   * Returns an error whose message includes `Unsupported` before I/O if the service
+   * Returns an error of kind `Unsupported` before I/O if the service
    * lacks `Capability.writeWithChecksum` or cannot fulfill the
    * requested intent, algorithm, or write mode. Append always rejects
    * an algorithm name and a `Checksum`. An expected digest of the wrong length produces
-   * an error whose message includes `ConfigInvalid`.
+   * an error of kind `ConfigInvalid`.
    *
    * A checksum rejection before commit leaves previously committed data
    * intact, including earlier successful append blocks. A rejected
    * whole-file creation leaves the key absent. OpenDAL produces
-   * an error whose message includes `ChecksumMismatch` for a recognized pre-commit
+   * an error of kind `ChecksumMismatch` for a recognized pre-commit
    * checksum rejection. If OpenDAL cannot identify the rejection in the
    * service response, it propagates the service error, which may be
-   * a non-temporary error whose message includes `Unexpected`.
+   * a non-temporary error of kind `Unexpected`.
    *
    * Failure to confirm a required checksum after commit produces a
-   * non-temporary error whose message includes `Unexpected`, and new data may already
+   * non-temporary error of kind `Unexpected`, and new data may already
    * be visible. `Unexpected` alone leaves the commit status unknown.
    *
    * See the [checksum specification](https://opendal.apache.org/docs/specifications/checksum/).

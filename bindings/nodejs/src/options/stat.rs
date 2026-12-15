@@ -21,11 +21,11 @@
 ///
 /// Each condition checks the file being observed, and every condition must
 /// hold for the stat to return metadata. With valid, supported options, stat
-/// produces an error whose message includes `NotFound` for a missing file. An existing
+/// produces an error of kind `NotFound` for a missing file. An existing
 /// file that fails a condition produces
-/// an error whose message includes `ConditionNotMatch`, and a condition the service does
+/// an error of kind `ConditionNotMatch`, and a condition the service does
 /// not advertise through its capability returns
-/// an error whose message includes `Unsupported`; OpenDAL never silently drops a
+/// an error of kind `Unsupported`; OpenDAL never silently drops a
 /// condition.
 ///
 /// See the [conditional operation specification](https://opendal.apache.org/docs/specifications/conditional-operations/)
@@ -37,7 +37,7 @@ pub struct StatOptions {
     ///
     /// This selects which stored version the stat describes; it is not a
     /// condition on the file. A version that does not exist produces
-    /// an error whose message includes `NotFound`.
+    /// an error of kind `NotFound`.
     ///
     /// Check `Capability.statWithVersion` before using this
     /// option.
@@ -47,11 +47,11 @@ pub struct StatOptions {
     ///
     /// The condition succeeds when the file exists and its ETag equals this
     /// value. A file with a different ETag produces
-    /// an error whose message includes `ConditionNotMatch`; a missing file produces
-    /// an error whose message includes `NotFound`. Only concrete ETag values are
+    /// an error of kind `ConditionNotMatch`; a missing file produces
+    /// an error of kind `NotFound`. Only concrete ETag values are
     /// portable; a wildcard such as `"*"` has no portable meaning here.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not advertise `Capability.statWithIfMatch`.
     pub if_match: Option<String>,
 
@@ -59,11 +59,11 @@ pub struct StatOptions {
     ///
     /// With a concrete ETag value, the condition succeeds when the file
     /// exists with a different ETag. A file whose ETag equals this value
-    /// produces an error whose message includes `ConditionNotMatch`; a missing file
-    /// produces an error whose message includes `NotFound`. Only concrete ETag values
+    /// produces an error of kind `ConditionNotMatch`; a missing file
+    /// produces an error of kind `NotFound`. Only concrete ETag values
     /// are portable; a wildcard such as `"*"` has no portable meaning here.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not advertise
     /// `Capability.statWithIfNoneMatch`.
     pub if_none_match: Option<String>,
@@ -72,10 +72,10 @@ pub struct StatOptions {
     ///
     /// The condition succeeds when the file exists and was modified after
     /// this time. A file not modified since this time produces
-    /// an error whose message includes `ConditionNotMatch`; a missing file produces
-    /// an error whose message includes `NotFound`.
+    /// an error of kind `ConditionNotMatch`; a missing file produces
+    /// an error of kind `NotFound`.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not advertise
     /// `Capability.statWithIfModifiedSince`.
     ///
@@ -88,10 +88,10 @@ pub struct StatOptions {
     ///
     /// The condition succeeds when the file exists and was not modified
     /// after this time. A file modified after this time produces
-    /// an error whose message includes `ConditionNotMatch`; a missing file produces
-    /// an error whose message includes `NotFound`.
+    /// an error of kind `ConditionNotMatch`; a missing file produces
+    /// an error of kind `NotFound`.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not advertise
     /// `Capability.statWithIfUnmodifiedSince`.
     ///
@@ -116,10 +116,10 @@ pub struct StatOptions {
     ///
     /// The condition succeeds when the file exists and its version equals
     /// this value. A file with a different version produces
-    /// an error whose message includes `ConditionNotMatch`; a missing file produces
-    /// an error whose message includes `NotFound`.
+    /// an error of kind `ConditionNotMatch`; a missing file produces
+    /// an error of kind `NotFound`.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not advertise
     /// `Capability.statWithIfVersionMatch`.
     pub if_version_match: Option<String>,
@@ -128,10 +128,10 @@ pub struct StatOptions {
     ///
     /// The condition succeeds when the file exists with a different version.
     /// A file whose version equals this value produces
-    /// an error whose message includes `ConditionNotMatch`; a missing file produces
-    /// an error whose message includes `NotFound`.
+    /// an error of kind `ConditionNotMatch`; a missing file produces
+    /// an error of kind `NotFound`.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not advertise
     /// `Capability.statWithIfVersionNotMatch`.
     pub if_version_not_match: Option<String>,

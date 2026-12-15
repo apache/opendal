@@ -41,13 +41,13 @@ pub struct RestoreOptions {
     /// the restore path.
     ///
     /// The condition succeeds when the restore path is empty. An existing
-    /// file fails the restore with an error whose message includes `ConditionNotMatch`,
+    /// file fails the restore with an error of kind `ConditionNotMatch`,
     /// which protects recovery workflows from overwriting a file recreated
     /// after the version to restore was selected.
     ///
     /// This option requires `version`; setting it without
-    /// a version produces an error whose message includes `ConfigInvalid`. The operation
-    /// returns an error whose message includes `Unsupported` when the service does not
+    /// a version produces an error of kind `ConfigInvalid`. The operation
+    /// returns an error of kind `Unsupported` when the service does not
     /// advertise `Capability.restoreWithIfNotExists`.
     pub if_not_exists: Option<bool>,
 }

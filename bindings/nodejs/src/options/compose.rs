@@ -60,8 +60,8 @@ pub struct ComposeOptions {
     /// OpenDAL derives a version match when the service supports version
     /// conditions and the metadata contains a version. Otherwise it uses a
     /// non-weak ETag if present. The operation returns
-    /// an error whose message includes `Unsupported` when the service does not support the
-    /// derived primitive condition, and an error whose message includes `ConfigInvalid`
+    /// an error of kind `Unsupported` when the service does not support the
+    /// derived primitive condition, and an error of kind `ConfigInvalid`
     /// when the metadata contains neither a version nor a non-weak ETag.
     ///
     /// Pass a `Metadata` that this binding returned, such as the result of

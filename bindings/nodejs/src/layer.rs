@@ -17,6 +17,7 @@
 
 use std::time::Duration;
 
+use napi::bindgen_prelude::Env;
 use napi::bindgen_prelude::Error;
 use napi::bindgen_prelude::External;
 use napi::bindgen_prelude::Result;
@@ -64,9 +65,9 @@ impl CapabilityOverrideLayer {
     }
 
     #[napi]
-    pub fn build(&self) -> Result<External<Layer>> {
+    pub fn build(&self, env: &Env) -> Result<External<Layer>> {
         let l = opendal::layers::CapabilityOverrideLayer::from_overrides(&self.overrides)
-            .map_err(|err| napi::Error::from_reason(format!("{err}")))?;
+            .map_err(crate::error::format_napi_error(env))?;
 
         Ok(External::new(Layer { inner: Box::new(l) }))
     }

@@ -207,5 +207,6 @@ export const layers = {
   TimeoutLayer,
 }
 
+export { default as isOpenDALError } from './errors.cjs'
 export * from './generated.js'
 export default generated

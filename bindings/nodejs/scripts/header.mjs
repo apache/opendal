@@ -22,7 +22,11 @@ import fs from 'fs'
 const files = ['generated.js', 'generated.d.ts']
 
 for (const path of files) {
-  const data = fs.readFileSync(path, 'utf8')
+  let data = fs.readFileSync(path, 'utf8')
+  if (path === 'generated.d.ts') {
+    // ErrorKind exists at runtime. TypeScript with isolatedModules cannot use an ambient const enum.
+    data = data.replace('export declare const enum ErrorKind {', 'export declare enum ErrorKind {')
+  }
   fs.writeFileSync(
     path,
     `/*

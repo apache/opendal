@@ -23,18 +23,18 @@
 /// the service evaluates it atomically with the write's visible commit:
 ///
 /// - A false condition fails the write with
-/// an error whose message includes `ConditionNotMatch` and leaves the previously
+/// an error of kind `ConditionNotMatch` and leaves the previously
 /// visible file unchanged. `writer()` and `writerSync()` do not access storage, so depending on
 /// the service, a check against the stored file fails the returned
 /// writer's `write()` or `close()`. Combining `ifNotChanged` with a
 /// conflicting `ifMatch` or `ifVersionMatch` fails `writer()` and
 /// `writerSync()` before a writer exists, without accessing storage.
 /// - A condition the service does not advertise through its capability fails
-/// the write with an error whose message includes `Unsupported`; OpenDAL never
+/// the write with an error of kind `Unsupported`; OpenDAL never
 /// silently drops a condition. A service that cannot preserve a
 /// combination of conditions also returns `Unsupported`.
 /// - A service-side conflict unrelated to these conditions surfaces as
-/// an error whose message includes `Conflict`.
+/// an error of kind `Conflict`.
 ///
 /// See the [conditional operation specification](https://opendal.apache.org/docs/specifications/conditional-operations/)
 /// for the complete cross-operation contract.
@@ -167,7 +167,7 @@ pub struct WriteOptions {
     ///
     /// Supplying a map, including an empty one, requires
     /// `Capability.writeWithUserMetadata`. The write returns
-    /// an error whose message includes `Unsupported` when the operator lacks this capability.
+    /// an error of kind `Unsupported` when the operator lacks this capability.
     ///
     /// Keys and values are strings. Services may limit their sizes or restrict
     /// which characters keys can contain. Some services, such as `s3`, return
@@ -181,11 +181,11 @@ pub struct WriteOptions {
     ///
     /// The condition succeeds when the file exists and its ETag equals this
     /// value. A file with a different ETag, or a missing file, fails the
-    /// write with an error whose message includes `ConditionNotMatch`. Only concrete
+    /// write with an error of kind `ConditionNotMatch`. Only concrete
     /// ETag values are portable; a wildcard such as `"*"` has no portable
     /// meaning here.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not advertise `Capability.writeWithIfMatch`.
     pub if_match: Option<String>,
 
@@ -194,11 +194,11 @@ pub struct WriteOptions {
     /// With a concrete ETag value, the condition succeeds when the file has
     /// a different ETag or does not exist; the write then replaces or
     /// creates the file. A file whose ETag equals this value fails the write
-    /// with an error whose message includes `ConditionNotMatch`. Only concrete ETag
+    /// with an error of kind `ConditionNotMatch`. Only concrete ETag
     /// values are portable; a wildcard such as `"*"` has no portable meaning
     /// here.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not advertise
     /// `Capability.writeWithIfNoneMatch`. Some services, such
     /// as `s3`, support `ifNotExists` but not `ifNoneMatch`; use
@@ -210,9 +210,9 @@ pub struct WriteOptions {
     ///
     /// The condition succeeds when the path is empty, so the write creates
     /// the file. An existing file fails the write with
-    /// an error whose message includes `ConditionNotMatch`.
+    /// an error of kind `ConditionNotMatch`.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not advertise
     /// `Capability.writeWithIfNotExists`.
     pub if_not_exists: Option<bool>,
@@ -264,10 +264,10 @@ pub struct WriteOptions {
     /// the service uses its usual expiration policy. Services round positive
     /// durations up to their supported precision.
     ///
-    /// Returns an error whose message includes `Unsupported` when the service does not
+    /// Returns an error of kind `Unsupported` when the service does not
     /// advertise `Capability.writeWithExpires`.
-    /// A duration that the service cannot represent produces an error whose message
-    /// includes `ConfigInvalid` during the write or when closing a writer.
+    /// A duration that the service cannot represent produces an error of kind
+    /// `ConfigInvalid` during the write or when closing a writer.
     ///
     /// Invalid values such as `0` fail with `InvalidArg` during argument validation,
     /// before OpenDAL checks service capabilities.
@@ -279,9 +279,9 @@ pub struct WriteOptions {
     ///
     /// The condition succeeds when the file exists and its version equals
     /// this value. A file with a different version, or a missing file, fails
-    /// the write with an error whose message includes `ConditionNotMatch`.
+    /// the write with an error of kind `ConditionNotMatch`.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not advertise
     /// `Capability.writeWithIfVersionMatch`.
     pub if_version_match: Option<String>,
@@ -291,10 +291,10 @@ pub struct WriteOptions {
     ///
     /// The condition succeeds when the file exists with a different version.
     /// A file whose version equals this value fails the write with
-    /// an error whose message includes `ConditionNotMatch`. When no file exists at the
+    /// an error of kind `ConditionNotMatch`. When no file exists at the
     /// write path, no portable behavior is defined.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not advertise
     /// `Capability.writeWithIfVersionNotMatch`.
     pub if_version_not_match: Option<String>,
@@ -307,12 +307,12 @@ pub struct WriteOptions {
     /// OpenDAL derives a version match when the service supports version
     /// conditions and the metadata contains a version. Otherwise it uses a
     /// non-weak ETag if present. A changed or missing file fails the write
-    /// with an error whose message includes `ConditionNotMatch`, as does combining this
+    /// with an error of kind `ConditionNotMatch`, as does combining this
     /// option with a conflicting `ifMatch` or `ifVersionMatch` value.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not support the derived primitive condition, and
-    /// an error whose message includes `ConfigInvalid` when the metadata contains neither
+    /// an error of kind `ConfigInvalid` when the metadata contains neither
     /// a version nor a non-weak ETag.
     ///
     /// Pass a `Metadata` that this binding returned, such as the result of
@@ -327,22 +327,22 @@ pub struct WriteOptions {
     /// `write()` and `writeSync()` return a `Metadata` whose `checksum`
     /// carries a verified full-file checksum when the service produces one.
     ///
-    /// Returns an error whose message includes `Unsupported` before I/O if the service
+    /// Returns an error of kind `Unsupported` before I/O if the service
     /// lacks `Capability.writeWithChecksum` or cannot fulfill the
     /// requested intent, algorithm, or write mode. Append always rejects
     /// an algorithm name and a `Checksum`. An expected digest of the wrong length produces
-    /// an error whose message includes `ConfigInvalid`.
+    /// an error of kind `ConfigInvalid`.
     ///
     /// A checksum rejection before commit leaves previously committed data
     /// intact, including earlier successful append blocks. A rejected
     /// whole-file creation leaves the key absent. OpenDAL produces
-    /// an error whose message includes `ChecksumMismatch` for a recognized pre-commit
+    /// an error of kind `ChecksumMismatch` for a recognized pre-commit
     /// checksum rejection. If OpenDAL cannot identify the rejection in the
     /// service response, it propagates the service error, which may be
-    /// a non-temporary error whose message includes `Unexpected`.
+    /// a non-temporary error of kind `Unexpected`.
     ///
     /// Failure to confirm a required checksum after commit produces a
-    /// non-temporary error whose message includes `Unexpected`, and new data may already
+    /// non-temporary error of kind `Unexpected`, and new data may already
     /// be visible. `Unexpected` alone leaves the commit status unknown.
     ///
     /// See the [checksum specification](https://opendal.apache.org/docs/specifications/checksum/).

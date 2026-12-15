@@ -21,11 +21,11 @@
 ///
 /// Each condition checks the file being read, and every condition must hold
 /// for the read to proceed. Once the option and capability checks pass, a
-/// read that reaches storage fails with an error whose message includes `NotFound` for a
+/// read that reaches storage fails with an error of kind `NotFound` for a
 /// missing file, no matter which conditions are set. An existing file that
-/// fails a condition produces an error whose message includes `ConditionNotMatch`, and a
+/// fails a condition produces an error of kind `ConditionNotMatch`, and a
 /// condition the service does not advertise through its capability returns
-/// an error whose message includes `Unsupported`; OpenDAL never silently drops a
+/// an error of kind `Unsupported`; OpenDAL never silently drops a
 /// condition. A read with `{ limit: 0n }` or `{ size: 0n }` validates the read
 /// options and capabilities, then returns an empty buffer without accessing
 /// storage or evaluating conditions against the file.
@@ -39,7 +39,7 @@ pub struct ReadOptions {
     ///
     /// This selects which stored version the read returns; it is not a
     /// condition on the file. A version that does not exist produces
-    /// an error whose message includes `NotFound`.
+    /// an error of kind `NotFound`.
     ///
     /// Check `Capability.readWithVersion` before using this
     /// option.
@@ -64,7 +64,7 @@ pub struct ReadOptions {
     /// length, unless `contentLengthHint` is set. That stat carries the read's version
     /// and conditions, and needs their stat capabilities, such as
     /// `Capability.statWithIfModifiedSince` for `ifModifiedSince`. Missing stat support
-    /// fails the read with an error whose message includes `Unsupported`.
+    /// fails the read with an error of kind `Unsupported`.
     pub chunk: Option<u32>,
 
     /// Each call to `read()` or `readSync()` reads a single byte range, so `gap` has no effect.
@@ -92,11 +92,11 @@ pub struct ReadOptions {
     ///
     /// The condition succeeds when the file exists and its ETag equals this
     /// value. A file with a different ETag produces
-    /// an error whose message includes `ConditionNotMatch`; a missing file produces
-    /// an error whose message includes `NotFound`. Only concrete ETag values are
+    /// an error of kind `ConditionNotMatch`; a missing file produces
+    /// an error of kind `NotFound`. Only concrete ETag values are
     /// portable; a wildcard such as `"*"` has no portable meaning here.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not advertise `Capability.readWithIfMatch`.
     pub if_match: Option<String>,
 
@@ -104,11 +104,11 @@ pub struct ReadOptions {
     ///
     /// With a concrete ETag value, the condition succeeds when the file
     /// exists with a different ETag. A file whose ETag equals this value
-    /// produces an error whose message includes `ConditionNotMatch`; a missing file
-    /// produces an error whose message includes `NotFound`. Only concrete ETag values
+    /// produces an error of kind `ConditionNotMatch`; a missing file
+    /// produces an error of kind `NotFound`. Only concrete ETag values
     /// are portable; a wildcard such as `"*"` has no portable meaning here.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not advertise
     /// `Capability.readWithIfNoneMatch`.
     pub if_none_match: Option<String>,
@@ -117,10 +117,10 @@ pub struct ReadOptions {
     ///
     /// The condition succeeds when the file exists and was modified after
     /// this time. A file not modified since this time produces
-    /// an error whose message includes `ConditionNotMatch`; a missing file produces
-    /// an error whose message includes `NotFound`.
+    /// an error of kind `ConditionNotMatch`; a missing file produces
+    /// an error of kind `NotFound`.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not advertise
     /// `Capability.readWithIfModifiedSince`.
     ///
@@ -133,10 +133,10 @@ pub struct ReadOptions {
     ///
     /// The condition succeeds when the file exists and was not modified
     /// after this time. A file modified after this time produces
-    /// an error whose message includes `ConditionNotMatch`; a missing file produces
-    /// an error whose message includes `NotFound`.
+    /// an error of kind `ConditionNotMatch`; a missing file produces
+    /// an error of kind `NotFound`.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not advertise
     /// `Capability.readWithIfUnmodifiedSince`.
     ///
@@ -161,13 +161,13 @@ pub struct ReadOptions {
     /// accepting EOF after a valid starting byte.
     ///
     /// A non-zero `limit` with an `offset` at or beyond the end of the file
-    /// produces an error whose message includes `RangeNotSatisfied`. A zero limit returns
+    /// produces an error of kind `RangeNotSatisfied`. A zero limit returns
     /// an empty buffer after option and capability validation, without
     /// accessing storage. Without a `limit`, a read with a `size` requires the
     /// full requested length.
     ///
     /// Setting a `limit` with a positive `chunk`, with `concurrent` greater
-    /// than one, or when presigning a read produces an error whose message includes `ConfigInvalid`.
+    /// than one, or when presigning a read produces an error of kind `ConfigInvalid`.
     ///
     /// A negative value, or one above `2^64 - 1`, fails the operation.
     pub limit: Option<napi::bindgen_prelude::BigInt>,
@@ -176,10 +176,10 @@ pub struct ReadOptions {
     ///
     /// The condition succeeds when the file exists and its version equals
     /// this value. A file with a different version produces
-    /// an error whose message includes `ConditionNotMatch`; a missing file produces
-    /// an error whose message includes `NotFound`.
+    /// an error of kind `ConditionNotMatch`; a missing file produces
+    /// an error of kind `NotFound`.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not advertise
     /// `Capability.readWithIfVersionMatch`.
     pub if_version_match: Option<String>,
@@ -188,10 +188,10 @@ pub struct ReadOptions {
     ///
     /// The condition succeeds when the file exists with a different version.
     /// A file whose version equals this value produces
-    /// an error whose message includes `ConditionNotMatch`; a missing file produces
-    /// an error whose message includes `NotFound`.
+    /// an error of kind `ConditionNotMatch`; a missing file produces
+    /// an error of kind `NotFound`.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not advertise
     /// `Capability.readWithIfVersionNotMatch`.
     pub if_version_not_match: Option<String>,

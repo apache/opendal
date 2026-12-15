@@ -80,26 +80,35 @@ RUST_LOG=opendal::services=debug node app.js
 
 ## Error handling
 
-Operations reject (async) or throw (sync) with a standard `Error`. The OpenDAL
-error kind appears in `error.message` — branch on it instead of assuming a call
-succeeded:
+OpenDAL reports storage failures as standard JavaScript `Error` objects. Async
+calls reject, synchronous calls throw, and reader and writer streams emit
+`error`. The error keeps its full `message` and `code` (`GenericFailure`).
+Use `kind` to decide how to handle the failure.
 
 ```javascript
+import { ErrorKind, isOpenDALError, Operator } from "opendal";
+
+const op = new Operator("memory");
 try {
-  const bs = await op.read("maybe-missing.txt");
-  // ...
+  await op.read("maybe-missing.txt");
 } catch (err) {
-  if (err.message.includes("NotFound")) {
-    // handle absence
-  } else {
+  if (!isOpenDALError(err) || err.kind !== ErrorKind.NotFound) {
     throw err;
   }
+  console.log("The file is missing.");
 }
 ```
 
-Common kinds that appear in messages include `NotFound`, `PermissionDenied`,
-`AlreadyExists`, `ConditionNotMatch`, `RateLimited`, and `Unsupported`. Note that
-`delete` is idempotent — deleting a missing path succeeds rather than failing.
+`isOpenDALError` narrows a caught value to `OpenDALError` in TypeScript.
+Argument validation errors such as `InvalidArg` have no OpenDAL metadata.
+`ErrorKind` values are strings, so `ErrorKind.NotFound` equals `"NotFound"`.
+Deleting a missing path still succeeds.
+
+Check `status` or the corresponding boolean property before retrying.
+
+- `Permanent` (`isPermanent`) means the operation needs an external change to succeed.
+- `Temporary` (`isTemporary`) means a retry may succeed. Only retry operations that are safe to repeat.
+- `Persistent` (`isPersistent`) means the failure continued after retries. Avoid retrying again immediately.
 
 ## Capability checks {#capability-checks}
 

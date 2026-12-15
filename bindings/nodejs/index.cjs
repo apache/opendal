@@ -198,7 +198,7 @@ Writer.prototype.createWriteStream = function (options) {
   return new WriteStream(this, options)
 }
 
-module.exports = { ...generated }
+module.exports = { ...generated, isOpenDALError: require('./errors.cjs') }
 module.exports.layers = {
   CapabilityOverrideLayer,
   ConcurrentLimitLayer,

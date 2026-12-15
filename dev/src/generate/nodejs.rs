@@ -21,7 +21,7 @@ use super::capability::{self, CapabilityField};
 use super::checksum::{self, WriteChecksumForm};
 use super::core_options::{self, OptionKind, OptionsStruct};
 use super::metadata::{self, MetadataKind};
-use super::rustdoc::rewrite_code_spans;
+use super::rustdoc::{error_kind_variants, rewrite_code_spans};
 use anyhow::{Result, bail};
 use minijinja::value::Serde;
 use minijinja::{Environment, context};
@@ -32,8 +32,23 @@ use std::path::Path;
 pub fn generate(workspace_dir: &Path) -> Result<()> {
     generate_capability(workspace_dir)?;
     generate_checksum(workspace_dir)?;
+    generate_error_kind(workspace_dir)?;
     generate_metadata(workspace_dir)?;
     generate_options(workspace_dir)
+}
+
+fn generate_error_kind(workspace_dir: &Path) -> Result<()> {
+    let kinds = error_kind_variants(&workspace_dir.join("core/core/src/types/error.rs"))?;
+    let mut env = Environment::new();
+    env.add_template("error_kind_rs", include_str!("nodejs/error_kind_rs.j2"))?;
+    let rendered = env
+        .get_template("error_kind_rs")?
+        .render(context! { kinds })?;
+    fs::write(
+        workspace_dir.join("bindings/nodejs/src/error_kind.rs"),
+        format!("{rendered}\n"),
+    )?;
+    Ok(())
 }
 
 /// Render `bindings/nodejs/src/capability.rs` from
@@ -498,7 +513,7 @@ const READ_OPTIONS: JsOptions = JsOptions {
                 "length, unless `contentLengthHint` is set. That stat carries the read's version",
                 "and conditions, and needs their stat capabilities, such as",
                 "`Capability.statWithIfModifiedSince` for `ifModifiedSince`. Missing stat support",
-                "fails the read with an error whose message includes `Unsupported`.",
+                "fails the read with an error of kind `Unsupported`.",
             ],
         ),
         (
@@ -586,7 +601,7 @@ const READER_OPTIONS: JsOptions = JsOptions {
                 "`reader()` and `readerSync()` with a positive `chunk` first stat the file to learn",
                 "its length, unless `contentLengthHint` is set. That stat carries the version and",
                 "conditions. Missing stat support for any of them fails reader creation with an",
-                "error whose message includes `Unsupported`. For example, `ifModifiedSince`",
+                "error of kind `Unsupported`. For example, `ifModifiedSince`",
                 "requires `Capability.statWithIfModifiedSince`.",
             ],
         ),
@@ -692,13 +707,13 @@ const WRITE_OPTIONS: JsOptions = JsOptions {
         (
             concat!(
                 ". With that capability,\n",
-                "a zero duration produces an error whose message includes `ConfigInvalid` before the\n",
+                "a zero duration produces an error of kind `ConfigInvalid` before the\n",
                 "writer opens. Durations outside the service's supported range return\n",
                 "the same error during the write.",
             ),
             concat!(
-                ".\nA duration that the service cannot represent produces an error whose message\n",
-                "includes `ConfigInvalid` during the write or when closing a writer.\n\n",
+                ".\nA duration that the service cannot represent produces an error of kind\n",
+                "`ConfigInvalid` during the write or when closing a writer.\n\n",
                 "Invalid values such as `0` fail with `InvalidArg` during argument validation,\n",
                 "before OpenDAL checks service capabilities.",
             ),
@@ -731,12 +746,12 @@ const WRITE_OPTIONS: JsOptions = JsOptions {
             "Append always rejects\nan algorithm name and a `Checksum`.",
         ),
         (
-            "which may be\na non-temporary an error whose message includes `Unexpected`.",
-            "which may be\na non-temporary error whose message includes `Unexpected`.",
+            "which may be\na non-temporary an error of kind `Unexpected`.",
+            "which may be\na non-temporary error of kind `Unexpected`.",
         ),
         (
-            "returns a\nnon-temporary an error whose message includes `Unexpected` and",
-            "produces a\nnon-temporary error whose message includes `Unexpected`, and",
+            "returns a\nnon-temporary an error of kind `Unexpected` and",
+            "produces a\nnon-temporary error of kind `Unexpected`, and",
         ),
     ],
     path: None,
@@ -1227,7 +1242,7 @@ fn js_type(name: &str, form: Js) -> JsType {
 /// reference links keep their label.
 ///
 /// Code spans that name a JS property use its JS name (see [`js_code_span`]).
-/// OpenDAL error kinds appear in the JS error message. JS has no `Option`, so
+/// OpenDAL errors expose their `kind`. JS has no `Option`, so
 /// "`Some(0)` has the same behavior as `None`" reads "`0` has the same
 /// behavior as omitting it".
 ///
@@ -1261,7 +1276,7 @@ fn js_doc(lines: &[String], options: &JsOptions, capabilities: &[CapabilityField
                 &line
                     .replace(
                         "`crate::ErrorKind::Unsupported`",
-                        "an error whose message includes `Unsupported`",
+                        "an error of kind `Unsupported`",
                     )
                     .replace(
                         "`Some(0)` has the same behavior as `None`",
@@ -1282,7 +1297,7 @@ fn js_doc(lines: &[String], options: &JsOptions, capabilities: &[CapabilityField
         "Unexpected",
     ] {
         let reference = format!("`crate::ErrorKind::{kind}`");
-        let error = format!("an error whose message includes `{kind}`");
+        let error = format!("an error of kind `{kind}`");
         doc = doc
             .replace(
                 &format!("returns {reference}"),
@@ -1807,7 +1822,7 @@ mod tests {
         // access storage; with one, they stat the file first.
         for expected in [
             "Once the option and capability checks pass, a read that reaches storage fails with \
-             an error whose message includes `NotFound` for a missing file",
+             an error of kind `NotFound` for a missing file",
             "condition. Without a positive `chunk`, `reader()` and `readerSync()` check the \
              options and capabilities without accessing storage, so a missing file or a failed \
              condition surfaces when reading from the returned reader. With a positive `chunk` \
@@ -1828,8 +1843,7 @@ mod tests {
         for expected in [
             "`reader()` and `readerSync()` with a positive `chunk` first stat the file to learn \
              its length, unless `contentLengthHint` is set.",
-            "Missing stat support for any of them fails reader creation with an error whose \
-             message includes `Unsupported`.",
+            "Missing stat support for any of them fails reader creation with an error of kind `Unsupported`.",
             "`ifModifiedSince` requires `Capability.statWithIfModifiedSince`.",
         ] {
             assert!(chunk.contains(expected), "{chunk}");
@@ -2025,7 +2039,7 @@ mod tests {
             .join(" ");
         for expected in [
             "Once the option and capability checks pass, a read that reaches storage fails with \
-             an error whose message includes `NotFound` for a missing file",
+             an error of kind `NotFound` for a missing file",
             "condition. A read with `{ limit: 0n }` or `{ size: 0n }` validates the read options \
              and capabilities, then returns an empty buffer without accessing storage",
         ] {
@@ -2036,7 +2050,7 @@ mod tests {
             "A read with a positive `chunk` and no `size` first stats the file to learn its \
              length, unless `contentLengthHint` is set.",
             "`Capability.statWithIfModifiedSince` for `ifModifiedSince`. Missing stat support \
-             fails the read with an error whose message includes `Unsupported`.",
+             fails the read with an error of kind `Unsupported`.",
         ] {
             assert!(chunk.contains(expected), "{chunk}");
         }
@@ -2056,10 +2070,10 @@ mod tests {
         let limit = field_doc(&rendered, "limit").join(" ");
         for expected in [
             "A non-zero `limit` with an `offset` at or beyond the end of the file produces an \
-             error whose message includes `RangeNotSatisfied`.",
+             error of kind `RangeNotSatisfied`.",
             "Without a `limit`, a read with a `size` requires the full requested length.",
             "Setting a `limit` with a positive `chunk`, with `concurrent` greater than one, \
-             or when presigning a read produces an error whose message includes `ConfigInvalid`.",
+             or when presigning a read produces an error of kind `ConfigInvalid`.",
         ] {
             assert!(limit.contains(expected), "{limit}");
         }
@@ -2678,7 +2692,7 @@ mod tests {
     }
 
     #[test]
-    fn test_js_doc_describes_errors_by_message() {
+    fn test_js_doc_describes_errors_by_kind() {
         let lines = [
             "Fails with [`crate::ErrorKind::Unsupported`] when unsupported.",
             "The operation returns [`crate::ErrorKind::Unsupported`] when the",
@@ -2694,13 +2708,13 @@ mod tests {
             assert_eq!(
                 js_doc(&lines, options, &core_capabilities()),
                 [
-                    "Fails with an error whose message includes `Unsupported` when unsupported.",
-                    "The operation returns an error whose message includes `Unsupported` when the",
-                    "A missing file produces an error whose message includes `NotFound`. A failed condition produces",
-                    "an error whose message includes `ConditionNotMatch`. Some calls also return `Unsupported`.",
-                    "A service conflict surfaces as an error whose message includes `Conflict`.",
-                    "A bad pattern produces an error whose message includes `ConfigInvalid`.",
-                    "A read past the end produces an error whose message includes `RangeNotSatisfied`.",
+                    "Fails with an error of kind `Unsupported` when unsupported.",
+                    "The operation returns an error of kind `Unsupported` when the",
+                    "A missing file produces an error of kind `NotFound`. A failed condition produces",
+                    "an error of kind `ConditionNotMatch`. Some calls also return `Unsupported`.",
+                    "A service conflict surfaces as an error of kind `Conflict`.",
+                    "A bad pattern produces an error of kind `ConfigInvalid`.",
+                    "A read past the end produces an error of kind `RangeNotSatisfied`.",
                     "An unrelated `crate::ErrorKind::PermissionDenied` stays.",
                 ],
                 "{}",
@@ -2710,13 +2724,13 @@ mod tests {
     }
 
     #[test]
-    fn test_options_docs_describe_errors_by_message() {
+    fn test_options_docs_describe_errors_by_kind() {
         // Core's struct and field docs, as rendered for JS, for each struct.
         for (options, expected) in [
             (
                 &LIST_OPTIONS,
                 &[concat!(
-                    "/// The operation fails with an error whose message includes `Unsupported` when an option\n",
+                    "/// The operation fails with an error of kind `Unsupported` when an option\n",
                     "/// requires a capability that the operator lacks.\n",
                     "#[napi(object)]",
                 )][..],
@@ -2724,23 +2738,23 @@ mod tests {
             (
                 &STAT_OPTIONS,
                 &[
-                    "/// produces an error whose message includes `NotFound` for a missing file.",
-                    "/// an error whose message includes `ConditionNotMatch`, and a condition the service does\n",
+                    "/// produces an error of kind `NotFound` for a missing file.",
+                    "/// an error of kind `ConditionNotMatch`, and a condition the service does\n",
                     concat!(
-                        "    /// an error whose message includes `ConditionNotMatch`; a missing file produces\n",
-                        "    /// an error whose message includes `NotFound`. Only concrete ETag values are\n",
+                        "    /// an error of kind `ConditionNotMatch`; a missing file produces\n",
+                        "    /// an error of kind `NotFound`. Only concrete ETag values are\n",
                     ),
                     concat!(
                         "/// not advertise through its capability returns\n",
-                        "/// an error whose message includes `Unsupported`; OpenDAL never silently drops a\n",
+                        "/// an error of kind `Unsupported`; OpenDAL never silently drops a\n",
                     ),
                     concat!(
-                        "    /// The operation returns an error whose message includes `Unsupported` when the\n",
+                        "    /// The operation returns an error of kind `Unsupported` when the\n",
                         "    /// service does not advertise `Capability.statWithIfMatch`.\n",
                         "    pub if_match: Option<String>,",
                     ),
                     concat!(
-                        "    /// The operation returns an error whose message includes `Unsupported` when the\n",
+                        "    /// The operation returns an error of kind `Unsupported` when the\n",
                         "    /// service does not advertise\n",
                         "    /// `Capability.statWithIfUnmodifiedSince`.\n",
                     ),
@@ -2749,15 +2763,15 @@ mod tests {
             (
                 &DELETE_OPTIONS,
                 &[
-                    "/// an error whose message includes `Conflict`.\n",
+                    "/// an error of kind `Conflict`.\n",
                     "/// combination of conditions also returns `Unsupported`.\n",
-                    "    /// delete with an error whose message includes `ConditionNotMatch`. Only concrete\n",
+                    "    /// delete with an error of kind `ConditionNotMatch`. Only concrete\n",
                     concat!(
                         "/// - A condition the service does not advertise through its capability fails\n",
-                        "/// the delete with an error whose message includes `Unsupported`; OpenDAL never\n",
+                        "/// the delete with an error of kind `Unsupported`; OpenDAL never\n",
                     ),
                     concat!(
-                        "    /// The operation returns an error whose message includes `Unsupported` when the\n",
+                        "    /// The operation returns an error of kind `Unsupported` when the\n",
                         "    /// service does not advertise `Capability.deleteWithIfMatch`.\n",
                         "    pub if_match: Option<String>,",
                     ),
@@ -2944,7 +2958,7 @@ mod tests {
             (
                 &WRITE_OPTIONS,
                 "checksum",
-                "a non-temporary error whose message includes `Unexpected`",
+                "a non-temporary error of kind `Unexpected`",
             ),
             (
                 &COPY_OPTIONS,

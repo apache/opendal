@@ -42,7 +42,7 @@ pub struct ComposeSource {
 
     /// Compose only when the selected source has this exact ETag.
     ///
-    /// The operation returns an error whose message includes `Unsupported` when the
+    /// The operation returns an error of kind `Unsupported` when the
     /// service does not advertise
     /// `Capability.composeWithSourceIfMatch`.
     pub if_match: Option<String>,
@@ -52,9 +52,9 @@ pub struct ComposeSource {
     ///
     /// OpenDAL selects the metadata version when the service supports source
     /// versions. Otherwise it uses a non-weak ETag if present. The operation
-    /// returns an error whose message includes `Unsupported` when the service does not
+    /// returns an error of kind `Unsupported` when the service does not
     /// support the derived source option, and
-    /// an error whose message includes `ConfigInvalid` when the metadata contains neither
+    /// an error of kind `ConfigInvalid` when the metadata contains neither
     /// a version nor a non-weak ETag.
     ///
     /// Pass a `Metadata` that this binding returned, such as the result of

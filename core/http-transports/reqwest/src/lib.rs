@@ -46,12 +46,26 @@ mod config;
 
 pub use config::register_http_context;
 
-static DEFAULT_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+struct DefaultClient {
+    client: reqwest::Client,
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        any(
+            feature = "rustls",
+            feature = "rustls-no-provider",
+            feature = "native-tls"
+        )
+    ))]
+    extra_roots: Vec<reqwest::Certificate>,
+}
+
+static DEFAULT_CLIENT: OnceLock<DefaultClient> = OnceLock::new();
 static DEFAULT_CLIENT_INIT: Mutex<()> = Mutex::new(());
 
 /// An HTTP transport backed by [`reqwest::Client`].
 ///
-/// The default transport shares a client initialized on the first request.
+/// The default transport shares a client initialized on the first request
+/// unless the application installs additional CA certificates at startup.
 /// Install a process-wide Rustls crypto provider before the first request if
 /// reqwest requires one. With panic unwinding enabled, the configured panic
 /// hook runs before OpenDAL converts the missing-provider panic to
@@ -84,8 +98,11 @@ impl ReqwestTransport {
     }
 
     fn client(&self) -> Result<&reqwest::Client> {
-        if let Some(client) = self.client.as_ref().or_else(|| DEFAULT_CLIENT.get()) {
+        if let Some(client) = &self.client {
             return Ok(client);
+        }
+        if let Some(default) = DEFAULT_CLIENT.get() {
+            return Ok(&default.client);
         }
 
         // Serialize fallible initialization without caching errors or taking
@@ -93,14 +110,26 @@ impl ReqwestTransport {
         let _initializing = DEFAULT_CLIENT_INIT
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if let Some(client) = DEFAULT_CLIENT.get() {
-            return Ok(client);
+        if let Some(default) = DEFAULT_CLIENT.get() {
+            return Ok(&default.client);
         }
         let client = build_client(
             reqwest::Client::builder(),
             "failed to build default reqwest client",
         )?;
-        Ok(DEFAULT_CLIENT.get_or_init(|| client))
+        let default = DEFAULT_CLIENT.get_or_init(|| DefaultClient {
+            client,
+            #[cfg(all(
+                not(target_arch = "wasm32"),
+                any(
+                    feature = "rustls",
+                    feature = "rustls-no-provider",
+                    feature = "native-tls"
+                )
+            ))]
+            extra_roots: Vec::new(),
+        });
+        Ok(&default.client)
     }
 }
 
@@ -237,8 +266,8 @@ impl HttpTransport for ReqwestTransport {
 
 /// Install the process-wide default reqwest transport.
 ///
-/// The reqwest client is initialized when the transport handles its first
-/// request.
+/// The first request initializes the client unless the application has
+/// already installed additional CA certificates.
 #[doc(hidden)]
 pub fn install_default() {
     HttpTransporter::install_default(ReqwestTransport::default());
@@ -277,20 +306,30 @@ fn build_client(
     #[cfg(any(target_arch = "wasm32", panic = "abort"))]
     let client = builder.build();
 
-    // Match the platform verifier's fixed diagnostic. Reqwest build errors can
-    // include client configuration, so never attach the underlying error.
+    // Only match fixed diagnostics. The underlying error may include client configuration.
     client.map_err(|err| {
-        let message = if err.source().is_some_and(|source| {
-            source.to_string() == "unexpected error: No CA certificates were loaded from the system"
-        }) {
-            format!(
-                "{error_message}. No system CA certificates were loaded. Install a system CA bundle \
-                 (for example, ca-certificates) or check SSL_CERT_FILE and SSL_CERT_DIR if set"
+        let source = err.source().map(ToString::to_string);
+        match source.as_deref() {
+            Some("rustls-platform-verifier could not load extra certs") => Error::new(
+                ErrorKind::Unsupported,
+                "additional HTTP CA certificates are unavailable on this target",
             )
-        } else {
-            error_message.to_owned()
-        };
-        Error::new(ErrorKind::Unexpected, message)
+            .with_context("option", "ca_path"),
+            // Rustls defers DER decoding until the verifier is built.
+            Some(reason) if reason.starts_with("invalid peer certificate:") => Error::new(
+                ErrorKind::ConfigInvalid,
+                "invalid HTTP CA bundle",
+            )
+            .with_context("option", "ca_path"),
+            Some("unexpected error: No CA certificates were loaded from the system") => Error::new(
+                ErrorKind::Unexpected,
+                format!(
+                    "{error_message}. No system CA certificates were loaded. Install a system CA bundle \
+                     (for example, ca-certificates) or check SSL_CERT_FILE and SSL_CERT_DIR if set"
+                ),
+            ),
+            _ => Error::new(ErrorKind::Unexpected, error_message),
+        }
     })
 }
 

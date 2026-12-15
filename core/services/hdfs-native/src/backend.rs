@@ -19,6 +19,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use hdfs_native::HdfsError;
 use log::debug;
 
 use super::HDFS_NATIVE_SCHEME;
@@ -276,7 +277,12 @@ impl Builder for HdfsNativeBuilder {
         let client = client_builder
             .with_config(hdfs_config)
             .build()
-            .map_err(parse_hdfs_error)?;
+            .map_err(|err| match &err {
+                HdfsError::InvalidArgument(msg) => Error::new(ErrorKind::ConfigInvalid, msg)
+                    .with_context("service", HDFS_NATIVE_SCHEME)
+                    .set_source(err),
+                _ => parse_hdfs_error(err),
+            })?;
 
         // need to check if root dir exists, create if not
         Ok(HdfsNativeBackend {
@@ -468,6 +474,21 @@ mod tests {
             builder.config.kerberos_cache.as_deref(),
             Some("FILE:/tmp/krb5cc_alice")
         );
+    }
+
+    #[test]
+    fn build_rejects_unparsable_umask() {
+        let err = build_error(
+            HdfsNativeBuilder::default()
+                .name_node("hdfs://127.0.0.1:9000")
+                .options(HashMap::from([(
+                    "fs.permissions.umask-mode".to_string(),
+                    "abc".to_string(),
+                )])),
+        );
+
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        assert!(err.message().contains("fs.permissions.umask-mode"), "{err}");
     }
 
     #[test]

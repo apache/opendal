@@ -11,14 +11,24 @@ requests and in git history; new design proposals live in
 
 ## HDFS Native applies the client umask
 
-`services-hdfs-native` uses `hdfs-native` 0.16, which applies the client umask
-(`fs.permissions.umask-mode`, default `022`) to new files and directories.
-`create_dir` now gives mode `0755` instead of `0777`. Files keep mode `0644`.
+`services-hdfs-native` uses `hdfs-native` 0.16. These changes affect existing
+users:
 
-New files now take `dfs.blocksize` and `dfs.replication` from the Hadoop
-configuration instead of always using the NameNode's defaults. A umask, block
-size or replication value that the client cannot parse makes building the
-service fail.
+- The client applies its umask to new files and directories, including the
+  parent directories that `rename` creates. With the default umask `022`,
+  directories get mode `0755` instead of `0777`, and files keep `0644`. With
+  another umask, file modes change too: umask `002` gives `0664` files. To keep
+  `0777` directories, set `fs.permissions.umask-mode` to `000`. Files then get
+  `0666`.
+- New files take `dfs.blocksize` and `dfs.replication` from the client's Hadoop
+  configuration. To keep the NameNode's defaults, remove these keys from
+  `options` and from the client's configuration files.
+- Building the service fails with `ConfigInvalid` when the umask, block size or
+  replication value cannot be parsed.
+
+The
+[`HdfsNative` documentation](https://docs.rs/opendal-service-hdfs-native/latest/opendal_service_hdfs_native/struct.HdfsNative.html)
+describes these rules.
 
 # Upgrade to v0.60
 

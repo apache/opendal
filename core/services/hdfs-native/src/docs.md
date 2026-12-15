@@ -100,15 +100,16 @@ let op = Operator::new(builder)?;
 
 The client applies the umask from `fs.permissions.umask-mode`, or else
 `dfs.umaskmode`, to new files and directories. The default umask is `022`.
-`create_dir` requests mode `0777` and `write` requests mode `0666`, so with the
-default umask, directories get `0755` and files get `0644`.
+Directories, from `create_dir` or the missing parents that `rename` creates,
+request mode `0777`. Files from `write` request mode `0666`. With the default
+umask, directories get `0755` and files get `0644`.
 
 A new file takes its block size from `dfs.blocksize`, or else `dfs.block.size`,
 and its replication from `dfs.replication`. When the Hadoop configuration does
 not set them, the NameNode's defaults apply.
 
-Building the service fails when the umask, block size or replication property
-holds a value that the client cannot parse.
+Building the service fails with [`ErrorKind::ConfigInvalid`] when the umask,
+block size or replication property holds a value that the client cannot parse.
 
 ## Encryption zones
 

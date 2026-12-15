@@ -9,7 +9,7 @@ documentation). Historical RFCs remain available on their original GitHub pull
 requests and in git history; new design proposals live in
 [GitHub Discussions (Proposals)](https://github.com/apache/opendal/discussions/categories/proposals).
 
-## HDFS Native applies the client umask
+## HDFS Native uses hdfs-native 0.16
 
 `services-hdfs-native` uses `hdfs-native` 0.16. These changes affect existing
 users:
@@ -25,6 +25,20 @@ users:
   `options` and from the client's configuration files.
 - Building the service fails with `ConfigInvalid` when the umask, block size or
   replication value cannot be parsed.
+- A matching token in `HADOOP_TOKEN_FILE_LOCATION` takes precedence over the
+  Kerberos ticket cache for a service without `kerberos_*` settings.
+- When `dfs.namenode.kerberos.principal` is set, the NameNode must have that
+  principal. Correct a wrong value, or remove it. With `_HOST` and a NameNode IP
+  address that has no reverse DNS name, set the exact principal.
+- With `kerberos` authentication, the client no longer falls back to simple
+  authentication. Set `ipc.client.fallback-to-simple-auth-allowed` to `true` to
+  allow it.
+- The client enforces `hadoop.rpc.protection`. Include the level that the
+  NameNode requires, or remove the property. With simple authentication, the
+  list must include `authentication`.
+- An `AccessControlException` that ends the NameNode connection, for example
+  when the NameNode rejects simple authentication, now fails with
+  `PermissionDenied` instead of `Unexpected`.
 
 The
 [`HdfsNative` documentation](https://docs.rs/opendal-service-hdfs-native/latest/opendal_service_hdfs_native/struct.HdfsNative.html)

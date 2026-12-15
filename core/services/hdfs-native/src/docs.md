@@ -81,6 +81,15 @@ delegation tokens in `HADOOP_TOKEN_FILE_LOCATION`. When that file holds a token
 for the NameNode, the client uses the token instead of the Kerberos ticket
 cache.
 
+These Hadoop properties control how the client authenticates the NameNode
+connection:
+
+| Property | Effect |
+| --- | --- |
+| `dfs.namenode.kerberos.principal` | The principal that the NameNode must have. `_HOST` becomes the NameNode's hostname: the reverse DNS name of its address when a forward lookup confirms it, else the hostname in the address. When the property is unset, the client accepts the principal that the NameNode advertises if it matches `dfs.namenode.kerberos.principal.pattern` (default `*`). |
+| `ipc.client.fallback-to-simple-auth-allowed` | With `kerberos` authentication, `true` lets the client connect to a NameNode that offers only simple authentication. The default is `false`. |
+| `hadoop.rpc.protection` | The comma-separated protection levels that the client accepts: `authentication`, `integrity` and `privacy`. When the property is unset, the client accepts all three and prefers the strongest. Simple authentication requires `authentication` in this list. An unknown value makes every operation fail. |
+
 ```rust,no_run
 use opendal_core::Operator;
 use opendal_service_hdfs_native::HdfsNative;

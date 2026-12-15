@@ -278,7 +278,7 @@ pub fn parse_hdfs_error(hdfs_error: HdfsError) -> Error {
         HdfsError::UrlParseError(err) => (ErrorKind::Unexpected, false, err.to_string()),
         HdfsError::AlreadyExists(msg) => (ErrorKind::AlreadyExists, false, msg.clone()),
         HdfsError::OperationFailed(msg) => (ErrorKind::Unexpected, false, msg.clone()),
-        HdfsError::RPCError(msg0, msg1) => {
+        HdfsError::RPCError(msg0, msg1) | HdfsError::FatalRPCError(msg0, msg1) => {
             if msg0.contains("java.io.FileNotFoundException") {
                 (ErrorKind::NotFound, false, msg1.clone())
             } else if msg0.contains("org.apache.hadoop.security.AccessControlException") {
@@ -313,14 +313,28 @@ mod tests {
 
     #[test]
     fn parse_hdfs_error_maps_access_control_exception_to_permission_denied() {
-        // Message as a MiniDFS NameNode returns it for a denied read.
-        let msg = "Permission denied: user=bob, access=READ, inode=\"/od9038/alice-secret.txt\":alice:supergroup:-rw-------";
-        // hdfs-native returns `PermissionDenied` for a denied request and `RPCError` for an error before the request.
-        for hdfs_error in [
-            HdfsError::PermissionDenied(msg.to_string()),
-            HdfsError::RPCError(
-                "org.apache.hadoop.security.AccessControlException".to_string(),
-                msg.to_string(),
+        const ACCESS_CONTROL_EXCEPTION: &str = "org.apache.hadoop.security.AccessControlException";
+        let denied_read = "Permission denied: user=bob, access=READ, inode=\"/od9038/alice-secret.txt\":alice:supergroup:-rw-------";
+        let simple_refused = "SIMPLE authentication is not enabled.  Available:[TOKEN, KERBEROS]";
+
+        for (hdfs_error, msg) in [
+            (
+                HdfsError::PermissionDenied(denied_read.to_string()),
+                denied_read,
+            ),
+            (
+                HdfsError::RPCError(
+                    ACCESS_CONTROL_EXCEPTION.to_string(),
+                    denied_read.to_string(),
+                ),
+                denied_read,
+            ),
+            (
+                HdfsError::FatalRPCError(
+                    ACCESS_CONTROL_EXCEPTION.to_string(),
+                    simple_refused.to_string(),
+                ),
+                simple_refused,
             ),
         ] {
             let err = parse_hdfs_error(hdfs_error);

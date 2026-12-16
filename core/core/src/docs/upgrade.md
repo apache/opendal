@@ -27,8 +27,8 @@ users:
   replication value cannot be parsed.
 - For a service without `kerberos_*` settings, a token for the NameNode in
   `HADOOP_TOKEN_FILE_LOCATION` now takes precedence over the Kerberos ticket
-  cache, and over `user` with simple authentication. The token's owner is then
-  the caller.
+  cache, and over `user` with simple authentication. The NameNode then treats
+  the token's owner as the caller.
 - When `dfs.namenode.kerberos.principal` is set, the NameNode must have that
   principal. Correct a wrong value, or remove it. With `_HOST` and a NameNode IP
   address that has no reverse DNS name, set the exact principal.

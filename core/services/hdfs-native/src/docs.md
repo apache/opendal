@@ -59,7 +59,7 @@ The client reads files from only one directory, so `config_dir` replaces
 | --- | --- |
 | `simple` or unset | `user`, then `HADOOP_USER_NAME`, then the operating system user. |
 | `kerberos` | The principal from `kerberos_principal`, or the default principal of the default credential cache. With `user`, or else `HADOOP_PROXY_USER`, the principal impersonates that user. |
-| Either, with a token for the NameNode in `HADOOP_TOKEN_FILE_LOCATION` and no `kerberos_*` settings | The token's owner. The client authenticates with the token when the NameNode accepts tokens, and ignores `user`, `HADOOP_USER_NAME` and `HADOOP_PROXY_USER`. |
+| Either, with a token for the NameNode in `HADOOP_TOKEN_FILE_LOCATION` and no `kerberos_*` settings | The token's owner, when the NameNode accepts tokens. `user`, `HADOOP_USER_NAME` and `HADOOP_PROXY_USER` do not change the NameNode caller. With the `kms` features, the KMS still receives the user from the rows above. |
 
 To use Kerberos, set `hadoop.security.authentication` to `kerberos`.
 `kerberos_keytab` and `kerberos_cache` require `kerberos_principal`. With any

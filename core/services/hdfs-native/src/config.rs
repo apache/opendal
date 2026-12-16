@@ -90,8 +90,9 @@ pub struct HdfsNativeConfig {
     /// when that is also unset, it acts as the principal.
     ///
     /// Without `kerberos_*` options, a token for the NameNode in
-    /// `HADOOP_TOKEN_FILE_LOCATION` takes precedence. The token's owner is then
-    /// the caller, and the client ignores `user`.
+    /// `HADOOP_TOKEN_FILE_LOCATION` takes precedence when the NameNode accepts
+    /// tokens. The NameNode then treats the token's owner as the caller, and
+    /// `user` does not change it.
     ///
     /// <!-- @group Credentials -->
     /// <!-- @example alice -->
@@ -110,7 +111,8 @@ pub struct HdfsNativeConfig {
     /// Without `kerberos_keytab` or `kerberos_cache`, the client looks up this
     /// principal's tickets in the default credential cache. When no
     /// `kerberos_*` option is set, a client with Kerberos authentication uses
-    /// the default principal of the default credential cache.
+    /// the default principal of the default credential cache, unless a token
+    /// for the NameNode in `HADOOP_TOKEN_FILE_LOCATION` takes precedence.
     ///
     /// <!-- @group Credentials -->
     /// <!-- @example alice@EXAMPLE.COM -->

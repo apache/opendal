@@ -2364,6 +2364,9 @@ public interface ServiceConfig {
          * cluster must allow the impersonation through its <code>hadoop.proxyuser.*</code>
          * settings. When <code>user</code> is unset, the client uses <code>HADOOP_PROXY_USER</code>;
          * when that is also unset, it acts as the principal.</p>
+         * <p>Without <code>kerberos_*</code> options, a token for the NameNode in
+         * <code>HADOOP_TOKEN_FILE_LOCATION</code> takes precedence. The token's owner is then
+         * the caller, and the client ignores <code>user</code>.</p>
          */
         public final String user;
 

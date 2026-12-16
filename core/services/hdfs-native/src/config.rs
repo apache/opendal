@@ -89,6 +89,10 @@ pub struct HdfsNativeConfig {
     /// settings. When `user` is unset, the client uses `HADOOP_PROXY_USER`;
     /// when that is also unset, it acts as the principal.
     ///
+    /// Without `kerberos_*` options, a token for the NameNode in
+    /// `HADOOP_TOKEN_FILE_LOCATION` takes precedence. The token's owner is then
+    /// the caller, and the client ignores `user`.
+    ///
     /// <!-- @group Credentials -->
     /// <!-- @example alice -->
     pub user: Option<String>,

@@ -118,6 +118,10 @@ impl HdfsNativeBuilder {
     /// which the cluster must allow through its `hadoop.proxyuser.*` settings.
     /// When unset, the client uses `HADOOP_PROXY_USER`, if set.
     ///
+    /// Without `kerberos_*` settings, a token for the NameNode in
+    /// `HADOOP_TOKEN_FILE_LOCATION` takes precedence. The token's owner is then
+    /// the caller, and the client ignores `user`.
+    ///
     /// An empty value leaves the setting unchanged.
     pub fn user(mut self, user: &str) -> Self {
         if !user.is_empty() {

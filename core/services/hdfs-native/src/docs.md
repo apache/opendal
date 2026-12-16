@@ -59,6 +59,7 @@ The client reads files from only one directory, so `config_dir` replaces
 | --- | --- |
 | `simple` or unset | `user`, then `HADOOP_USER_NAME`, then the operating system user. |
 | `kerberos` | The principal from `kerberos_principal`, or the default principal of the default credential cache. With `user`, or else `HADOOP_PROXY_USER`, the principal impersonates that user. |
+| Either, with a token for the NameNode in `HADOOP_TOKEN_FILE_LOCATION` and no `kerberos_*` settings | The token's owner. The client authenticates with the token when the NameNode accepts tokens, and ignores `user`, `HADOOP_USER_NAME` and `HADOOP_PROXY_USER`. |
 
 To use Kerberos, set `hadoop.security.authentication` to `kerberos`.
 `kerberos_keytab` and `kerberos_cache` require `kerberos_principal`. With any
@@ -76,17 +77,14 @@ cache that belongs to this service, so services with different principals in
 one process do not share tickets.
 
 The Kerberos library reads `KRB5_CONFIG` and `KRB5CCNAME` for the whole
-process. Services without `kerberos_*` settings can also authenticate with the
-delegation tokens in `HADOOP_TOKEN_FILE_LOCATION`. When that file holds a token
-for the NameNode, the client uses the token instead of the Kerberos ticket
-cache.
+process.
 
 These Hadoop properties control how the client authenticates the NameNode
 connection:
 
 | Property | Effect |
 | --- | --- |
-| `dfs.namenode.kerberos.principal` | The principal that the NameNode must have. `_HOST` becomes the NameNode's hostname: the reverse DNS name of its address when a forward lookup confirms it, else the hostname in the address. When the property is unset, the client accepts the principal that the NameNode advertises if it matches `dfs.namenode.kerberos.principal.pattern` (default `*`). |
+| `dfs.namenode.kerberos.principal` | With Kerberos, the principal that the NameNode must have. `_HOST` becomes the NameNode's hostname: the reverse DNS name of its address when a forward lookup confirms it, else the hostname in the address. When the property is unset, the client accepts the principal that the NameNode advertises if it matches `dfs.namenode.kerberos.principal.pattern` (default `*`). |
 | `ipc.client.fallback-to-simple-auth-allowed` | With `kerberos` authentication, `true` lets the client connect to a NameNode that offers only simple authentication. The default is `false`. |
 | `hadoop.rpc.protection` | The comma-separated protection levels that the client accepts: `authentication`, `integrity` and `privacy`. When the property is unset, the client accepts all three and prefers the strongest. Simple authentication requires `authentication` in this list. An unknown value makes every operation fail. |
 

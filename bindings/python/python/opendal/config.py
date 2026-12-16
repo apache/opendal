@@ -731,7 +731,7 @@ class HdfsNativeConfig(TypedDict):
     root: NotRequired[str | os.PathLike[str]]
     """work dir of this backend"""
     user: NotRequired[str]
-    """HDFS user that the client acts as.  Without Kerberos, the NameNode accepts this name as the caller. When `user` is unset, the client uses `HADOOP_USER_NAME`, then the operating system user.  With Kerberos, the authenticated principal impersonates this user. The cluster must allow the impersonation through its `hadoop.proxyuser.*` settings. When `user` is unset, the client uses `HADOOP_PROXY_USER`; when that is also unset, it acts as the principal."""
+    """HDFS user that the client acts as.  Without Kerberos, the NameNode accepts this name as the caller. When `user` is unset, the client uses `HADOOP_USER_NAME`, then the operating system user.  With Kerberos, the authenticated principal impersonates this user. The cluster must allow the impersonation through its `hadoop.proxyuser.*` settings. When `user` is unset, the client uses `HADOOP_PROXY_USER`; when that is also unset, it acts as the principal.  Without `kerberos_*` options, a token for the NameNode in `HADOOP_TOKEN_FILE_LOCATION` takes precedence. The token's owner is then the caller, and the client ignores `user`."""
 
 
 class HetznerConfig(TypedDict):

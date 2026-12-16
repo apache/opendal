@@ -1,5 +1,14 @@
 # Unreleased
 
+## `monoiofs` deprecation
+
+OpenDAL now marks `monoiofs` as deprecated in the documentation. For ordinary
+local file I/O, enable `services-fs` and use `opendal::services::Fs`. The `fs`
+service does not reproduce the `monoio` runtime's I/O behavior.
+
+The `services-monoiofs` feature and the existing API remain available.
+No removal version has been set.
+
 ## Removed `docs::rfcs` module
 
 OpenDAL removes the doc-only `opendal::docs::rfcs` (`opendal_core::docs::rfcs`)

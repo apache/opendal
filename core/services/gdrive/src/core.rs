@@ -346,7 +346,7 @@ impl GdriveCore {
             "nextPageToken,files(id,name,mimeType,size,modifiedTime,parents)",
         );
         if !next_page_token.is_empty() {
-            url = url.push("pageToken", next_page_token);
+            url = url.push("pageToken", &percent_encode_path(next_page_token));
         };
         url = url.push("supportsAllDrives", "true");
         url = url.push("includeItemsFromAllDrives", "true");
@@ -400,7 +400,7 @@ impl GdriveCore {
             "nextPageToken,files(id,name,mimeType,size,modifiedTime,parents)",
         );
         if !next_page_token.is_empty() {
-            url = url.push("pageToken", next_page_token);
+            url = url.push("pageToken", &percent_encode_path(next_page_token));
         };
         url = url.push("supportsAllDrives", "true");
         url = url.push("includeItemsFromAllDrives", "true");
@@ -1075,6 +1075,35 @@ mod tests {
         let err = parse_error(ErrorContext::new(ServiceOperation("DownloadFile")), resp);
         assert_eq!(err.kind(), ErrorKind::RangeNotSatisfied);
         assert!(!err.is_temporary());
+    }
+
+    #[derive(Clone, Default)]
+    struct RecordingTransport {
+        uris: Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    impl HttpTransport for RecordingTransport {
+        async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
+            self.uris.lock().unwrap().push(req.uri().to_string());
+            Err(Error::new(
+                ErrorKind::Unexpected,
+                "request recorded by test transport",
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn test_list_encodes_page_token() {
+        let transport = RecordingTransport::default();
+        let ctx =
+            OperationContext::new().with_http_transport(HttpTransporter::new(transport.clone()));
+        let core = mock_gdrive_core();
+
+        let _ = core.gdrive_list(&ctx, "root", 100, "a&b").await;
+
+        let uris = transport.uris.lock().unwrap();
+        assert_eq!(uris.len(), 1);
+        assert!(uris[0].contains("pageToken=a%26b"), "{}", uris[0]);
     }
 
     fn mock_gdrive_core() -> GdriveCore {

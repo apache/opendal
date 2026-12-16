@@ -27,6 +27,7 @@ use opendal_core::*;
 use opendal_executor_tokio::TokioExecutor;
 use opendal_layer_cache::{CacheDecision, CacheLayer, CacheReadRequest};
 use opendal_layer_checksum::ChecksumLayer;
+use opendal_layer_concurrent_limit::ConcurrentLimitLayer;
 use opendal_layer_throttle::ThrottleLayer;
 use opendal_service_fs::Fs;
 use tokio::sync::Semaphore;
@@ -653,6 +654,56 @@ async fn throttled_disk_cache_reuses_persisted_metadata_and_chunks() -> Result<(
         probe.observed.reads.load(Ordering::Relaxed),
         1,
         "the persisted pointer must let the reopened cache serve the read without contacting the source"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn single_permit_fs_origin_supports_cold_full_read() -> Result<()> {
+    let directory = tempfile::tempdir().unwrap();
+    let origin = Operator::new(Fs::default().root(directory.path().to_str().unwrap()))?;
+    origin.write("file", "abcdefghij").await?;
+    let op = origin
+        .clone()
+        .layer(ConcurrentLimitLayer::new(1))
+        .layer(CacheLayer::new(memory()?)?.with_chunk_size(4));
+
+    let data = tokio::time::timeout(Duration::from_secs(5), op.read("file"))
+        .await
+        .expect("cold full read must complete with one origin permit")?;
+    assert_eq!(data.to_vec(), b"abcdefghij");
+
+    // Verify the cold read populated the cache rather than bypassing to origin.
+    origin.delete("file").await?;
+    assert_eq!(op.read("file").await?.to_vec(), b"abcdefghij");
+    Ok(())
+}
+
+#[tokio::test]
+async fn single_permit_fs_origin_supports_cold_suffix_read() -> Result<()> {
+    let directory = tempfile::tempdir().unwrap();
+    let origin = Operator::new(Fs::default().root(directory.path().to_str().unwrap()))?;
+    origin.write("file", "abcdefghij").await?;
+    let op = origin
+        .clone()
+        .layer(ConcurrentLimitLayer::new(1))
+        .layer(CacheLayer::new(memory()?)?.with_chunk_size(4));
+
+    let data = tokio::time::timeout(Duration::from_secs(5), async {
+        op.read_with("file").range(BytesRange::suffix(2)).await
+    })
+    .await
+    .expect("cold suffix read must complete with one origin permit")?;
+    assert_eq!(data.to_vec(), b"ij");
+
+    // Verify the cold suffix read populated the cache rather than bypassing to origin.
+    origin.delete("file").await?;
+    assert_eq!(
+        op.read_with("file")
+            .range(BytesRange::suffix(2))
+            .await?
+            .to_vec(),
+        b"ij"
     );
     Ok(())
 }

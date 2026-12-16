@@ -1,12 +1,15 @@
 # Apache OpenDAL™ Monoio Filesystem Service
 
-`opendal-service-monoiofs` provides local filesystem access powered by `monoio` for
-applications built with Apache OpenDAL™.
+**The `monoiofs` service is deprecated.** For ordinary local file I/O, use the
+[`fs` service](https://opendal.apache.org/services/fs). `fs` does not reproduce
+the `monoio` runtime's I/O behavior.
+
+The `services-monoiofs` feature and the existing API remain available.
+No removal version has been set.
 
 ## Use through `opendal`
 
-Applications should normally enable this service through the `opendal` facade with the
-`services-monoiofs` feature:
+To keep using `monoiofs` through `opendal`, enable `services-monoiofs`.
 
 ```shell
 cargo add opendal --features services-monoiofs
@@ -44,8 +47,6 @@ fn register_for_uri() {
 Services that send HTTP requests also require an HTTP transport in
 `OperationContext`. See the
 [`opendal-core` composition example](https://crates.io/crates/opendal-core).
-
-This service is useful when an application wants `monoio`-based filesystem I/O.
 
 ## Documentation
 

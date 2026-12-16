@@ -1,3 +1,11 @@
+
+**The `monoiofs` service is deprecated.** For ordinary local file I/O, use the
+[`fs` service](https://opendal.apache.org/services/fs). `fs` does not reproduce
+the `monoio` runtime's I/O behavior.
+
+The `services-monoiofs` feature and the existing API remain available.
+No removal version has been set.
+
 ## Capabilities
 
 Depending on its configuration and the backing system, this service can expose:

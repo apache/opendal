@@ -35,7 +35,10 @@ use crate::*;
 /// - `collect`: Collect all buffer in the queue as a new [`Buffer`]
 /// - `advance`: Advance the queue by `cnt` bytes.
 #[derive(Clone, Default)]
-pub struct QueueBuf(VecDeque<Buffer>);
+pub struct QueueBuf {
+    buffers: VecDeque<Buffer>,
+    size: usize,
+}
 
 impl QueueBuf {
     /// Create a new buffer queue.
@@ -45,19 +48,29 @@ impl QueueBuf {
     }
 
     /// Push new [`Buffer`] into the queue.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the total length would exceed `usize::MAX`.
     #[inline]
     pub fn push(&mut self, buf: Buffer) {
-        if buf.is_empty() {
+        let len = buf.len();
+        if len == 0 {
             return;
         }
 
-        self.0.push_back(buf);
+        let size = self
+            .size
+            .checked_add(len)
+            .expect("buffer queue length overflow");
+        self.buffers.push_back(buf);
+        self.size = size;
     }
 
     /// Total bytes size inside the buffer queue.
     #[inline]
     pub fn len(&self) -> usize {
-        self.0.iter().map(|b| b.len()).sum()
+        self.size
     }
 
     /// Is the buffer queue empty.
@@ -84,12 +97,12 @@ impl QueueBuf {
     /// than 4k.
     #[inline]
     pub fn collect(mut self) -> Buffer {
-        if self.0.is_empty() {
+        if self.buffers.is_empty() {
             Buffer::new()
-        } else if self.0.len() == 1 {
-            self.0.pop_front().unwrap()
+        } else if self.buffers.len() == 1 {
+            self.buffers.pop_front().unwrap()
         } else {
-            self.0.into_iter().flatten().collect()
+            self.buffers.into_iter().flatten().collect()
         }
     }
 
@@ -100,13 +113,17 @@ impl QueueBuf {
 
         let mut new_cnt = cnt;
         while new_cnt > 0 {
-            let buf = self.0.front_mut().expect("buffer must be valid");
-            if new_cnt < buf.remaining() {
+            let buf = self.buffers.front_mut().expect("buffer must be valid");
+            let len = buf.remaining();
+            if new_cnt < len {
                 buf.advance(new_cnt);
+                self.size -= new_cnt;
                 break;
             } else {
-                new_cnt -= buf.remaining();
-                self.0.pop_front();
+                new_cnt -= len;
+                // A buffer's owner can panic when the buffer is dropped.
+                self.size -= len;
+                self.buffers.pop_front();
             }
         }
     }
@@ -114,6 +131,137 @@ impl QueueBuf {
     /// Clear the buffer queue.
     #[inline]
     pub fn clear(&mut self) {
-        self.0.clear()
+        // VecDeque removes all entries before running their destructors.
+        self.size = 0;
+        self.buffers.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::panic::AssertUnwindSafe;
+    use std::panic::catch_unwind;
+
+    use bytes::Bytes;
+
+    use super::*;
+
+    #[test]
+    fn test_advance_across_buffers() {
+        let mut queue = QueueBuf::new();
+        queue.push(Buffer::new());
+        assert!(queue.is_empty());
+        assert!(queue.clone().collect().is_empty());
+
+        let mut segmented =
+            Buffer::from(vec![Bytes::from_static(b"cd"), Bytes::from_static(b"efg")]);
+        segmented.advance(1);
+        segmented.truncate(3);
+        queue.push(Buffer::from("ab"));
+        queue.push(segmented);
+        queue.push(Buffer::from("hij"));
+        queue.advance(0);
+        assert_eq!(queue.len(), 8);
+        assert_eq!(queue.clone().collect().to_vec(), b"abdefhij");
+
+        queue.advance(1);
+        assert_eq!(queue.len(), 7);
+        queue.advance(3);
+        assert_eq!(queue.len(), 4);
+        assert_eq!(queue.clone().collect().to_vec(), b"fhij");
+
+        queue.advance(1);
+        assert_eq!(queue.len(), 3);
+        assert_eq!(queue.clone().collect().to_vec(), b"hij");
+
+        queue.advance(3);
+        assert!(queue.is_empty());
+        assert!(queue.collect().is_empty());
+    }
+
+    #[test]
+    fn test_take_and_clear_allow_reuse() {
+        let mut queue = QueueBuf::new();
+        queue.push(Buffer::from("abc"));
+        queue.advance(1);
+
+        let taken = queue.take();
+        assert!(queue.is_empty());
+        assert_eq!(taken.len(), 2);
+        assert_eq!(taken.collect().to_vec(), b"bc");
+
+        queue.push(Buffer::from("def"));
+        queue.clear();
+        assert!(queue.is_empty());
+        assert!(queue.clone().collect().is_empty());
+
+        queue.push(Buffer::from("g"));
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue.collect().to_vec(), b"g");
+    }
+
+    #[test]
+    fn test_advance_past_end_preserves_queue() {
+        let mut queue = QueueBuf::new();
+        queue.push(Buffer::from("ab"));
+        queue.push(Buffer::from("cd"));
+
+        assert!(catch_unwind(AssertUnwindSafe(|| queue.advance(5))).is_err());
+        assert_eq!(queue.len(), 4);
+        assert_eq!(queue.collect().to_vec(), b"abcd");
+    }
+
+    struct PanickingOwner;
+
+    impl AsRef<[u8]> for PanickingOwner {
+        fn as_ref(&self) -> &[u8] {
+            b"ab"
+        }
+    }
+
+    impl Drop for PanickingOwner {
+        fn drop(&mut self) {
+            panic!("buffer owner drop");
+        }
+    }
+
+    #[test]
+    fn test_advance_with_panicking_buffer_owner() {
+        let mut queue = QueueBuf::new();
+        queue.push(Buffer::from(Bytes::from_owner(PanickingOwner)));
+        queue.push(Buffer::from("cd"));
+
+        assert!(catch_unwind(AssertUnwindSafe(|| queue.advance(3))).is_err());
+        assert_eq!(queue.len(), 2);
+        assert_eq!(queue.collect().to_vec(), b"cd");
+    }
+
+    #[test]
+    fn test_clear_with_panicking_buffer_owner() {
+        let mut queue = QueueBuf::new();
+        queue.push(Buffer::from(Bytes::from_owner(PanickingOwner)));
+        queue.push(Buffer::from("cd"));
+
+        assert!(catch_unwind(AssertUnwindSafe(|| queue.clear())).is_err());
+        assert!(queue.is_empty());
+        assert!(queue.collect().is_empty());
+    }
+
+    #[cfg(target_pointer_width = "32")]
+    #[test]
+    fn test_push_overflow_preserves_queue() {
+        let mut queue = QueueBuf::new();
+        let mut chunk = Buffer::from(vec![0; 1 << 20]);
+        for _ in 0..usize::MAX / chunk.len() {
+            queue.push(chunk.clone());
+        }
+        chunk.truncate(chunk.len() - 1);
+        queue.push(chunk);
+        assert_eq!(queue.len(), usize::MAX);
+
+        assert!(catch_unwind(AssertUnwindSafe(|| queue.push(Buffer::from("x")))).is_err());
+        assert_eq!(queue.len(), usize::MAX);
+        queue.advance(usize::MAX);
+        assert!(queue.collect().is_empty());
     }
 }

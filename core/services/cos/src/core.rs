@@ -148,7 +148,7 @@ impl CosCore {
             query_args.push(format!(
                 "{}={}",
                 constants::COS_QUERY_VERSION_ID,
-                percent_decode_path(version)
+                percent_encode_path(version)
             ))
         }
         if let Some(cache_control) = args.override_cache_control() {
@@ -292,7 +292,7 @@ impl CosCore {
             query_args.push(format!(
                 "{}={}",
                 constants::COS_QUERY_VERSION_ID,
-                percent_decode_path(version)
+                percent_encode_path(version)
             ))
         }
         if !query_args.is_empty() {
@@ -341,7 +341,7 @@ impl CosCore {
             query_args.push(format!(
                 "{}={}",
                 constants::COS_QUERY_VERSION_ID,
-                percent_decode_path(version)
+                percent_encode_path(version)
             ))
         }
         if !query_args.is_empty() {
@@ -883,6 +883,39 @@ mod tests {
     use bytes::Buf;
 
     use super::*;
+
+    fn test_cos_core() -> CosCore {
+        CosCore {
+            info: ServiceInfo::new(crate::COS_SCHEME, "/", "test"),
+            capability: Capability::default(),
+            bucket: "test".to_owned(),
+            root: "/".to_owned(),
+            endpoint: "https://cos.example.com".to_owned(),
+            sign_ctx: opendal_core::raw::reqsign_context(),
+            credential_provider: Arc::new(reqsign_tencent_cos::StaticCredentialProvider::new(
+                "test", "test",
+            )),
+            request_signer: Arc::new(reqsign_tencent_cos::RequestSigner::new()),
+            signers: HttpTransportCache::new(),
+        }
+    }
+
+    #[test]
+    fn test_get_object_request_encodes_version_id() {
+        let core = test_cos_core();
+        let capability = Capability::default().with_read_with_version(true);
+        let (range, args, _) = OpRead::from_options(
+            &capability,
+            options::ReadOptions {
+                version: Some("a&b".to_owned()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let req = core.cos_get_object_request("file", range, &args).unwrap();
+        assert_eq!(req.uri().query(), Some("versionId=a%26b"));
+    }
 
     #[test]
     fn test_parse_xml() {

@@ -43,8 +43,6 @@ settings and `layers=` for a sequence of `LayerConfig` dictionaries applied
 in the given order.
 """
 
-from __future__ import annotations
-
 import os
 from datetime import timedelta
 from typing import Literal, NotRequired, Required, TypedDict

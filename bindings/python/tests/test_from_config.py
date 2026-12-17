@@ -380,3 +380,4 @@ def test_config_type_hints_are_resolvable_at_runtime():
 
     assert typing.get_origin(hints["bucket"]) is typing.Required
     assert typing.get_origin(hints["allow_anonymous"]) is typing.NotRequired
+    assert S3Config.__required_keys__ == {"scheme", "bucket"}

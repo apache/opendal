@@ -13,7 +13,7 @@ version.
 ## Useful Links
 
 - **User guide**: https://opendal.apache.org/docs/bindings/lua
-- **Services & configuration**: https://opendal.apache.org/docs/category/services/
+- **Services & configuration**: https://opendal.apache.org/services/
 - **Source**: https://github.com/apache/opendal/tree/main/bindings/lua
 
 ## Build and install

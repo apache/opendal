@@ -18,7 +18,7 @@ This crate re-exports `dav_server` so downstream code can use the same version a
 
 ## Useful Links
 
-- Documentation: [release](https://docs.rs/dav-server-opendalfs/) | [dev](https://opendal.apache.org/docs/dav-server-opendalfs/dav_server_opendalfs/)
+- Documentation: [release](https://docs.rs/dav-server-opendalfs/) | [dev](https://opendal.apache.org/docs/integrations/dav-server/target/doc/dav_server_opendalfs/)
 
 ## Examples
 

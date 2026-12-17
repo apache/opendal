@@ -17,7 +17,7 @@ This crate can help you to access 30 more storage services with the same object_
 
 ## Useful Links
 
-- Documentation: [release](https://docs.rs/object_store_opendal/) | [dev](https://opendal.apache.org/docs/object-store-opendal/object_store_opendal/)
+- Documentation: [release](https://docs.rs/object_store_opendal/) | [dev](https://opendal.apache.org/docs/integrations/object_store/target/doc/object_store_opendal/)
 
 ## Examples
 

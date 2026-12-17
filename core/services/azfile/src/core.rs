@@ -292,6 +292,7 @@ impl AzfileCore {
         ctx: &OperationContext,
         path: &str,
         new_path: &str,
+        if_not_exists: bool,
     ) -> Result<Request<Buffer>> {
         let p = build_absolute_path(&self.root, path)
             .trim_start_matches('/')
@@ -353,7 +354,12 @@ impl AzfileCore {
 
         req = req.header(X_MS_FILE_RENAME_SOURCE, source);
 
-        req = req.header(X_MS_FILE_RENAME_REPLACE_IF_EXISTS, "true");
+        // Azure Files replaces an existing destination by default. Disabling
+        // replacement makes a conflicting destination fail with ResourceAlreadyExists.
+        req = req.header(
+            X_MS_FILE_RENAME_REPLACE_IF_EXISTS,
+            if if_not_exists { "false" } else { "true" },
+        );
 
         req.extension(Operation::Rename)
             .extension(ServiceOperation("Rename"))
@@ -366,8 +372,11 @@ impl AzfileCore {
         ctx: &OperationContext,
         path: &str,
         new_path: &str,
+        if_not_exists: bool,
     ) -> Result<Response<Buffer>> {
-        let req = self.azfile_rename_request(ctx, path, new_path).await?;
+        let req = self
+            .azfile_rename_request(ctx, path, new_path, if_not_exists)
+            .await?;
         let req = self.sign(ctx, req).await?;
         self.send(ctx, req).await
     }
@@ -585,11 +594,20 @@ impl Debug for AzfileError {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ErrorContext {
     service_operation: ServiceOperation,
+    conditional: bool,
 }
 
 impl ErrorContext {
     pub(crate) const fn new(service_operation: ServiceOperation) -> Self {
-        Self { service_operation }
+        Self {
+            service_operation,
+            conditional: false,
+        }
+    }
+
+    pub(crate) const fn with_conditional(mut self, conditional: bool) -> Self {
+        self.conditional = conditional;
+        self
     }
 }
 
@@ -624,6 +642,9 @@ pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
         match azfile_error.code.as_str() {
             "ParentNotFound" => {
                 (kind, retryable) = (ErrorKind::NotFound, false);
+            }
+            "ResourceAlreadyExists" if ctx.conditional => {
+                (kind, retryable) = (ErrorKind::ConditionNotMatch, false);
             }
             "ResourceAlreadyExists" => {
                 (kind, retryable) = (ErrorKind::AlreadyExists, false);
@@ -716,7 +737,7 @@ mod tests {
                 signers: HttpTransportCache::new(),
             };
             let req = core
-                .azfile_rename_request(&OperationContext::default(), "a", "b")
+                .azfile_rename_request(&OperationContext::default(), "a", "b", false)
                 .await
                 .expect("must build");
             let source = &req.headers()[X_MS_FILE_RENAME_SOURCE];
@@ -732,6 +753,53 @@ mod tests {
             (format!("{url}?sv=x&sig=y"), true)
         );
         assert_eq!(rename_source(sas(), true).await, (url.to_string(), false));
+    }
+
+    #[tokio::test]
+    async fn test_rename_replace_if_exists_header_for_file_and_directory() {
+        let credential = StaticCredentialProvider::new_shared_key("acc", "a2V5");
+        let core = AzfileCore {
+            info: ServiceInfo::new("azfile", "/", ""),
+            capability: Capability::default(),
+            root: "/".to_string(),
+            endpoint: "https://acc.file.core.windows.net".to_string(),
+            share_name: "share".to_string(),
+            skip_signature: true,
+            sign_ctx: opendal_core::raw::reqsign_context(),
+            credential_provider: Arc::new(credential),
+            request_signer: Arc::new(RequestSigner::new()),
+            signers: HttpTransportCache::new(),
+        };
+        let ctx = OperationContext::default();
+
+        for (from, to, expected_url) in [
+            (
+                "a",
+                "b",
+                "https://acc.file.core.windows.net/share/b?comp=rename",
+            ),
+            (
+                "dir/",
+                "new_dir/",
+                "https://acc.file.core.windows.net/share/new_dir/?restype=directory&comp=rename",
+            ),
+        ] {
+            for (if_not_exists, expected) in [(false, "true"), (true, "false")] {
+                let req = core
+                    .azfile_rename_request(&ctx, from, to, if_not_exists)
+                    .await
+                    .expect("must build");
+
+                assert_eq!(req.uri().to_string(), expected_url);
+                assert_eq!(
+                    req.headers()[X_MS_FILE_RENAME_REPLACE_IF_EXISTS]
+                        .to_str()
+                        .unwrap(),
+                    expected,
+                    "if_not_exists={if_not_exists}, path={from}"
+                );
+            }
+        }
     }
 
     fn parse_native_error(operation: &'static str, status: StatusCode, code: &str) -> Error {
@@ -810,5 +878,36 @@ mod tests {
             .kind(),
             ErrorKind::Unexpected
         );
+    }
+
+    #[test]
+    fn test_parse_resource_already_exists_for_conditional_rename() {
+        let xml_body = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\
+             <Error><Code>ResourceAlreadyExists</Code>\
+             <Message>The specified resource already exists.</Message>\
+             </Error>";
+
+        for (body, header_code) in [(xml_body, None), ("", Some("ResourceAlreadyExists"))] {
+            let resp = || {
+                let mut builder = Response::builder().status(StatusCode::CONFLICT);
+                if let Some(code) = header_code {
+                    builder = builder.header("x-ms-error-code", code);
+                }
+                builder
+                    .body(Buffer::from(body.to_string()))
+                    .expect("response must build")
+            };
+
+            let err = parse_error(
+                ErrorContext::new(ServiceOperation("Rename")).with_conditional(true),
+                resp(),
+            );
+            assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
+            assert!(!err.is_temporary());
+
+            let err = parse_error(ErrorContext::new(ServiceOperation("Rename")), resp());
+            assert_eq!(err.kind(), ErrorKind::AlreadyExists);
+            assert!(!err.is_temporary());
+        }
     }
 }

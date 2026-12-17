@@ -78,6 +78,11 @@ impl oio::PositionRead for FsReader {
                     return Error::new(ErrorKind::IsADirectory, "read path is a directory")
                         .set_source(err);
                 }
+                #[cfg(windows)]
+                if err.kind() == std::io::ErrorKind::NotFound && has_file_ancestor_blocking(&path) {
+                    return Error::new(ErrorKind::NotADirectory, "parent is not a directory")
+                        .set_source(err);
+                }
                 new_std_io_error(err)
             })?;
 
@@ -194,6 +199,41 @@ mod tests {
         let reader = op.reader("dir").await.unwrap();
         let err = reader.read(..).await.unwrap_err();
         assert_eq!(err.kind(), ErrorKind::IsADirectory, "{err:?}");
+        assert!(!err.is_temporary(), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn test_read_file_ancestor_returns_not_a_directory() {
+        let temp_dir = tempfile::TempDir::new().unwrap();
+        std::fs::write(temp_dir.path().join("file"), b"data").unwrap();
+
+        let op =
+            Operator::new(crate::Fs::default().root(temp_dir.path().to_str().unwrap())).unwrap();
+
+        let err = op.read("file/child").await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::NotADirectory, "{err:?}");
+        assert!(!err.is_temporary(), "{err:?}");
+        #[cfg(windows)]
+        {
+            use std::error::Error as _;
+            let source = err
+                .source()
+                .and_then(|s| s.downcast_ref::<std::io::Error>())
+                .expect("original OS error should be preserved as direct source");
+            assert!(source.raw_os_error().is_some(), "{source:?}");
+        }
+
+        let err = op.read_with("file/child").range(0..1).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::NotADirectory, "{err:?}");
+        assert!(!err.is_temporary(), "{err:?}");
+
+        let reader = op.reader("file/child").await.unwrap();
+        let err = reader.read(..).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::NotADirectory, "{err:?}");
+        assert!(!err.is_temporary(), "{err:?}");
+
+        let err = op.read("missing/child").await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::NotFound, "{err:?}");
         assert!(!err.is_temporary(), "{err:?}");
     }
 }

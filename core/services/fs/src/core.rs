@@ -79,15 +79,38 @@ impl FsCore {
 
     pub async fn fs_create_dir(&self, path: &str) -> Result<()> {
         let p = self.root_join(path)?;
-        tokio::fs::create_dir_all(&p)
-            .await
-            .map_err(new_std_io_error)?;
+        if let Err(err) = tokio::fs::create_dir_all(&p).await {
+            #[cfg(windows)]
+            if matches!(
+                err.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::AlreadyExists
+            ) && has_file_ancestor(&p).await
+            {
+                return Err(
+                    Error::new(ErrorKind::NotADirectory, "parent is not a directory")
+                        .set_source(err),
+                );
+            }
+            return Err(new_std_io_error(err));
+        }
         Ok(())
     }
 
     pub async fn fs_stat(&self, path: &str) -> Result<Metadata> {
         let p = self.root_join(path)?;
-        let meta = tokio::fs::metadata(&p).await.map_err(new_std_io_error)?;
+        let meta = match tokio::fs::metadata(&p).await {
+            Ok(meta) => meta,
+            Err(err) => {
+                #[cfg(windows)]
+                if err.kind() == std::io::ErrorKind::NotFound && has_file_ancestor(&p).await {
+                    return Err(
+                        Error::new(ErrorKind::NotADirectory, "parent is not a directory")
+                            .set_source(err),
+                    );
+                }
+                return Err(new_std_io_error(err));
+            }
+        };
         let mode = if meta.is_dir() {
             EntryMode::DIR
         } else if meta.is_file() {
@@ -520,6 +543,18 @@ pub(crate) async fn refine_path_error(err: std::io::Error, path: &Path) -> std::
 async fn has_file_ancestor(path: &Path) -> bool {
     for ancestor in path.ancestors().skip(1) {
         if let Ok(meta) = tokio::fs::metadata(ancestor).await {
+            return !meta.is_dir();
+        }
+    }
+    false
+}
+
+/// Blocking counterpart to [`has_file_ancestor`] for callers already running
+/// inside `spawn_blocking`.
+#[cfg(windows)]
+pub(crate) fn has_file_ancestor_blocking(path: &Path) -> bool {
+    for ancestor in path.ancestors().skip(1) {
+        if let Ok(meta) = std::fs::metadata(ancestor) {
             return !meta.is_dir();
         }
     }
@@ -1091,6 +1126,47 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(err.kind(), ErrorKind::ConditionNotMatch, "{err:?}");
+
+        for dir in ["file/sub/", "file/a/b/"] {
+            let err = op.create_dir(dir).await.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::NotADirectory, "{dir}: {err:?}");
+            assert!(!err.is_temporary(), "{dir}: {err:?}");
+            #[cfg(windows)]
+            {
+                use std::error::Error as _;
+                let source = err
+                    .source()
+                    .and_then(|s| s.downcast_ref::<std::io::Error>())
+                    .expect("original OS error should be preserved as direct source");
+                assert!(source.raw_os_error().is_some(), "{dir}: {source:?}");
+            }
+        }
+
+        let err = op.create_dir("file/").await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::AlreadyExists, "{err:?}");
+        assert!(!err.is_temporary(), "{err:?}");
+
+        let err = op.stat("file/child").await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::NotADirectory, "{err:?}");
+        assert!(!err.is_temporary(), "{err:?}");
+        #[cfg(windows)]
+        {
+            use std::error::Error as _;
+            let source = err
+                .source()
+                .and_then(|s| s.downcast_ref::<std::io::Error>())
+                .expect("original OS error should be preserved as direct source");
+            assert!(source.raw_os_error().is_some(), "{source:?}");
+        }
+
+        let err = op.exists("file/child").await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::NotADirectory, "{err:?}");
+        assert!(!err.is_temporary(), "{err:?}");
+
+        let err = op.stat("missing/child").await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::NotFound, "{err:?}");
+        assert!(!err.is_temporary(), "{err:?}");
+        assert!(!op.exists("missing/child").await.unwrap());
     }
 
     #[tokio::test]

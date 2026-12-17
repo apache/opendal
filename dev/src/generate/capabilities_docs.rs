@@ -573,6 +573,9 @@ fn describe_bool_condition(expr: &Expr, rel_path: &str) -> Result<String> {
             {
                 "unix" => Ok("Unix only".to_string()),
                 r#"target_os="linux""# => Ok("Linux only".to_string()),
+                r#"any(target_os="linux",target_os="macos")"# => {
+                    Ok("Linux and macOS only".to_string())
+                }
                 _ => bail!(
                     "{}: unsupported `cfg!({})` in capability boolean field",
                     loc(rel_path, mac.span()),
@@ -1059,7 +1062,9 @@ mod tests {
         );
         assert_eq!(
             fs_srv.native.get("rename_with_if_not_exists"),
-            Some(&NativeBoolDoc::Conditional("Linux only".to_string()))
+            Some(&NativeBoolDoc::Conditional(
+                "Linux and macOS only".to_string()
+            ))
         );
 
         let gcs = out.services.iter().find(|s| s.scheme == "gcs").unwrap();

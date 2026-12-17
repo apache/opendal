@@ -197,16 +197,16 @@ impl FsCore {
     }
 
     pub async fn fs_rename(&self, from: &str, to: &str, if_not_exists: bool) -> Result<()> {
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         if if_not_exists {
             return Err(Error::new(
                 ErrorKind::Unsupported,
-                "Conditional rename is only supported on Linux",
+                "Conditional rename is only supported on Linux and macOS",
             ));
         }
 
         let map_path_error = |err| {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             if if_not_exists {
                 return parse_conditional_rename_directory_error(err, new_std_io_error);
             }
@@ -222,7 +222,7 @@ impl FsCore {
             .ensure_write_abs_path_with(&self.root, to.trim_end_matches('/'), map_path_error)
             .await?;
 
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         if if_not_exists {
             return tokio::task::spawn_blocking(move || rename_noreplace(&from, &to))
                 .await
@@ -404,14 +404,14 @@ fn is_xattr_not_found(err: &std::io::Error) -> bool {
 ///
 /// Returns `ConditionNotMatch` when the destination already exists.
 pub(super) fn publish_staged_file(from: &Path, to: &Path) -> Result<()> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         rename_noreplace(from, to)
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
-        // Non-Linux systems lack a rename that fails on an existing
+        // Other platforms lack a rename that fails on an existing
         // destination. Linking the staged file to `to` creates the destination
         // atomically and fails with `AlreadyExists` when it is already
         // present, on both POSIX and Windows. Hard links require both paths on
@@ -461,16 +461,57 @@ pub(super) fn rename_noreplace(from: &Path, to: &Path) -> Result<()> {
     })
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(target_os = "macos")]
+pub(super) fn rename_noreplace(from: &Path, to: &Path) -> Result<()> {
+    let from = path_to_cstring(from)?;
+    let to = path_to_cstring(to)?;
+
+    // SAFETY: `from` and `to` are valid NUL-terminated C strings that remain
+    // alive for the duration of the `renamex_np` call.
+    let ret = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
+    if ret == 0 {
+        Ok(())
+    } else {
+        Err(parse_macos_rename_noreplace_error(
+            std::io::Error::last_os_error(),
+        ))
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn path_to_cstring(path: &Path) -> Result<std::ffi::CString> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    CString::new(path.as_os_str().as_bytes()).map_err(|err| {
+        Error::new(ErrorKind::Unexpected, "path contains interior NUL byte")
+            .set_source(err)
+            .with_context("service_operation", "Rename")
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn parse_macos_rename_noreplace_error(err: std::io::Error) -> Error {
+    match err.raw_os_error() {
+        Some(libc::EINVAL | libc::ENOSYS | libc::ENOTSUP | libc::EOPNOTSUPP) => Error::new(
+            ErrorKind::Unsupported,
+            "The kernel or filesystem does not support conditional rename",
+        )
+        .set_source(err),
+        _ => parse_conditional_rename_directory_error(err, |err| {
+            parse_error(ErrorContext::new(ServiceOperation("Rename")), err)
+        }),
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn parse_conditional_rename_directory_error(
     err: std::io::Error,
     fallback: impl FnOnce(std::io::Error) -> Error,
 ) -> Error {
-    use rustix::io::Errno;
-
-    let kind = match err.raw_os_error().map(Errno::from_raw_os_error) {
-        Some(Errno::ISDIR) => ErrorKind::IsADirectory,
-        Some(Errno::NOTDIR) => ErrorKind::NotADirectory,
+    let kind = match err.raw_os_error() {
+        Some(libc::EISDIR) => ErrorKind::IsADirectory,
+        Some(libc::ENOTDIR) => ErrorKind::NotADirectory,
         _ => return fallback(err),
     };
 
@@ -766,17 +807,19 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn test_conditional_rename_directory_errno_mapping() {
-        use rustix::io::Errno;
         use std::error::Error as _;
 
         for (errno, kind) in [
-            (Errno::ISDIR, ErrorKind::IsADirectory),
-            (Errno::NOTDIR, ErrorKind::NotADirectory),
+            (libc::EISDIR, ErrorKind::IsADirectory),
+            (libc::ENOTDIR, ErrorKind::NotADirectory),
         ] {
-            let err = parse_conditional_rename_directory_error(errno.into(), new_std_io_error);
+            let err = parse_conditional_rename_directory_error(
+                std::io::Error::from_raw_os_error(errno),
+                new_std_io_error,
+            );
             assert_eq!(err.kind(), kind);
             assert!(!err.is_temporary());
             let source = err
@@ -784,11 +827,51 @@ mod tests {
                 .unwrap()
                 .downcast_ref::<std::io::Error>()
                 .unwrap();
-            assert_eq!(source.raw_os_error(), Some(errno.raw_os_error()));
+            assert_eq!(source.raw_os_error(), Some(errno));
         }
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn test_macos_rename_noreplace_error_mapping() {
+        use std::error::Error as _;
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        for (errno, kind, temporary) in [
+            (libc::EEXIST, ErrorKind::ConditionNotMatch, false),
+            (libc::ENOTSUP, ErrorKind::Unsupported, false),
+            (libc::EOPNOTSUPP, ErrorKind::Unsupported, false),
+            (libc::EINVAL, ErrorKind::Unsupported, false),
+            (libc::ENOSYS, ErrorKind::Unsupported, false),
+            (libc::EISDIR, ErrorKind::IsADirectory, false),
+            (libc::ENOTDIR, ErrorKind::NotADirectory, false),
+            (libc::ENOENT, ErrorKind::NotFound, false),
+            (libc::EACCES, ErrorKind::PermissionDenied, false),
+            (libc::EXDEV, ErrorKind::Unexpected, false),
+            (libc::EINTR, ErrorKind::Unexpected, true),
+        ] {
+            let err = parse_macos_rename_noreplace_error(std::io::Error::from_raw_os_error(errno));
+            assert_eq!(err.kind(), kind, "errno={errno}: {err:?}");
+            assert_eq!(err.is_temporary(), temporary, "errno={errno}: {err:?}");
+            let source = err
+                .source()
+                .unwrap()
+                .downcast_ref::<std::io::Error>()
+                .unwrap();
+            assert_eq!(source.raw_os_error(), Some(errno));
+        }
+
+        let valid = Path::new("/tmp/valid");
+        let nul_path = Path::new(OsStr::from_bytes(b"/tmp/bad\0name"));
+        for (from, to) in [(nul_path, valid), (valid, nul_path)] {
+            let err = rename_noreplace(from, to).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Unexpected, "{err:?}");
+            assert!(!err.is_temporary(), "{err:?}");
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[tokio::test]
     async fn test_conditional_rename_rejects_non_directory_path_components() {
         let temp_dir = tempfile::TempDir::new().unwrap();

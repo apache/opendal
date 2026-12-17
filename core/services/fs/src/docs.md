@@ -31,12 +31,13 @@ staged file. If the destination exists, the write returns
 [`opendal_core::ErrorKind::ConditionNotMatch`] and preserves the existing file.
 This also applies when `append(true)` is set alongside `if_not_exists(true)`.
 
-On Linux, the conditional commit uses `RENAME_NOREPLACE` and returns
-[`opendal_core::ErrorKind::Unsupported`] when the kernel or filesystem lacks
-it. Other platforms publish the staged file through a hard link that
-atomically fails on an existing destination. The staging directory and the
-destination must be on the same filesystem. Without `atomic_write_dir`,
-conditional writes use exclusive file creation on all supported platforms.
+On Linux and macOS, the conditional commit uses `RENAME_NOREPLACE` (Linux) or
+`RENAME_EXCL` (macOS) and returns [`opendal_core::ErrorKind::Unsupported`] when
+the kernel or filesystem lacks it. Other platforms publish the staged file
+through a hard link that atomically fails on an existing destination. The
+staging directory and the destination must be on the same filesystem. Without
+`atomic_write_dir`, conditional writes use exclusive file creation on all
+supported platforms.
 
 ## List
 
@@ -101,11 +102,12 @@ link in place.
 
 ## Rename
 
-On Linux, `rename_with(...).if_not_exists(true)` atomically moves the source
-only when the destination is absent. If the destination exists, the operation
-returns [`opendal_core::ErrorKind::ConditionNotMatch`] and preserves both files.
-The option requires kernel and filesystem support for `RENAME_NOREPLACE`.
-Otherwise, the operation returns [`opendal_core::ErrorKind::Unsupported`].
+On Linux and macOS, `rename_with(...).if_not_exists(true)` atomically moves the
+source only when the destination is absent. If the destination exists, the
+operation returns [`opendal_core::ErrorKind::ConditionNotMatch`] and preserves
+both files. The option requires kernel and filesystem support for
+`RENAME_NOREPLACE` on Linux or `RENAME_EXCL` on macOS. Otherwise, the operation
+returns [`opendal_core::ErrorKind::Unsupported`].
 
 ## Configuration
 

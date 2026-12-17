@@ -217,3 +217,65 @@ async fn atomic_append_abort_behavior() {
     assert!(!root.path().join("conditional").exists());
     assert!(staging_is_empty(&staging));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn staged_conditional_write_concurrent_race_has_single_winner() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const RACERS: usize = 8;
+
+    for append in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let staging = tempfile::tempdir().unwrap();
+        let op = atomic_fs_operator(&root, &staging);
+
+        // Open and stage all writers before closing so every racer exercises
+        // the atomic conditional publish path concurrently.
+        let mut writers = Vec::with_capacity(RACERS);
+        let mut payloads = Vec::with_capacity(RACERS);
+        for i in 0..RACERS {
+            let payload = format!("staged-{append}-{i}").into_bytes();
+            let mut writer = op
+                .writer_with("target")
+                .if_not_exists(true)
+                .append(append)
+                .await
+                .unwrap();
+            writer.write(payload.clone()).await.unwrap();
+            writers.push(writer);
+            payloads.push(payload);
+        }
+
+        let ready = Arc::new(AtomicUsize::new(0));
+        let mut handles = Vec::with_capacity(RACERS);
+        for mut writer in writers {
+            let ready = ready.clone();
+            handles.push(tokio::spawn(async move {
+                ready.fetch_add(1, Ordering::AcqRel);
+                while ready.load(Ordering::Acquire) < RACERS {
+                    tokio::task::yield_now().await;
+                }
+                writer.close().await
+            }));
+        }
+
+        let mut winners = Vec::new();
+        for (i, handle) in handles.into_iter().enumerate() {
+            match handle.await.unwrap() {
+                Ok(_) => winners.push(i),
+                Err(err) => {
+                    assert_eq!(err.kind(), ErrorKind::ConditionNotMatch, "{err:?}");
+                    assert!(!err.is_temporary(), "{err:?}");
+                }
+            }
+        }
+
+        assert_eq!(winners.len(), 1, "expected exactly one winner: {winners:?}");
+        assert_eq!(
+            op.read("target").await.unwrap().to_vec(),
+            payloads[winners[0]]
+        );
+        assert!(staging_is_empty(&staging));
+    }
+}

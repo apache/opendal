@@ -33,6 +33,10 @@
 #include <unordered_map>
 #include <utility>
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "opendal.hpp"
@@ -1472,8 +1476,9 @@ TEST(OptionsTest, RenameOptionsIfNotExistsOnFs) {
   opendal::RenameOptions if_not_exists;
   if_not_exists.if_not_exists = true;
 
-#if defined(__linux__) && !defined(__ANDROID__)
-  // `fs` renames with `RENAME_NOREPLACE` on Linux.
+#if (defined(__linux__) && !defined(__ANDROID__)) || \
+    (defined(__APPLE__) && TARGET_OS_OSX)
+  // `fs` renames with `RENAME_NOREPLACE` on Linux and `RENAME_EXCL` on macOS.
   ASSERT_TRUE(op.Info().rename_with_if_not_exists);
   EXPECT_THAT([&] { op.Rename("source", "destination", if_not_exists); },
               ThrowsMessage<std::exception>(StartsWith("ConditionNotMatch")));

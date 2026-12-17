@@ -57,9 +57,9 @@ impl FsBuilder {
     /// - Unconditional append writes directly to the target file without
     ///   staging.
     /// - Staged writes with `if_not_exists` publish without replacing an
-    ///   existing destination, through `RENAME_NOREPLACE` on Linux and through
-    ///   a hard link elsewhere. Both need the staging directory and the
-    ///   destination on the same filesystem.
+    ///   existing destination, through `RENAME_NOREPLACE` on Linux,
+    ///   `RENAME_EXCL` on macOS, and a hard link elsewhere. All need the
+    ///   staging directory and the destination on the same filesystem.
     pub fn atomic_write_dir(mut self, dir: &str) -> Self {
         if !dir.is_empty() {
             self.config.atomic_write_dir = Some(dir.to_string());
@@ -174,7 +174,10 @@ impl Builder for FsBuilder {
                     .with_list_with_glob(true)
                     .with_copy(true)
                     .with_rename(true)
-                    .with_rename_with_if_not_exists(cfg!(target_os = "linux")),
+                    .with_rename_with_if_not_exists(cfg!(any(
+                        target_os = "linux",
+                        target_os = "macos"
+                    ))),
                 root,
                 atomic_write_dir,
                 direct_io,

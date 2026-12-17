@@ -27,5 +27,7 @@ mod list_start_after;
 mod path_normalization;
 #[path = "cases/read_conditions.rs"]
 mod read_conditions;
+#[path = "cases/rename_conditions.rs"]
+mod rename_conditions;
 #[path = "cases/write_conditions.rs"]
 mod write_conditions;

@@ -418,6 +418,45 @@ class NightlyReportTests(unittest.TestCase):
             {43, 44},
         )
 
+    def test_broad_failure_ignores_only_tier_a_tag_only_package_skip(self):
+        package = "binding_haskell / package"
+        passed = {"name": "core / unit", "status": "completed", "conclusion": "success"}
+        skipped = {"name": package, "status": "completed", "conclusion": "skipped"}
+        for tier, jobs, closed in [
+            ("tier-a", [passed, skipped], [42]),
+            ("tier-a", [skipped], []),
+            ("tier-a", [{**passed, "name": package}], [42, 43]),
+            ("tier-a", [passed, {**skipped, "name": "binding_haskell / test"}], []),
+            ("tier-a", [passed, {**skipped, "status": "in_progress"}], []),
+            ("tier-a", [passed, {**skipped, "conclusion": "cancelled"}], []),
+            ("tier-a", [passed, {**skipped, "conclusion": "failure"}], []),
+            ("tier-b", [passed, skipped], []),
+        ]:
+            with self.subTest(tier=tier, jobs=jobs):
+                gh = FakeGitHub(
+                    jobs_by_run={20: jobs},
+                    open_issues=[
+                        {
+                            "number": 42,
+                            "body": f"<!-- opendal-nightly-key: {tier}::__broad_failure__ -->",
+                        },
+                        {
+                            "number": 43,
+                            "body": f"<!-- opendal-nightly-key: {tier}::{package} -->",
+                        },
+                    ],
+                )
+                report.reconcile(
+                    gh,
+                    tier=tier,
+                    workflow_file=f"nightly_{tier.replace('-', '_')}.yml",
+                    run_id=20,
+                    head_sha="head1234",
+                    self_job_name="Report Nightly Status",
+                    apply=True,
+                )
+                self.assertEqual([number for number, _ in gh.closed], closed)
+
     def test_broad_failure_rolls_up_into_single_issue(self):
         jobs = [
             {

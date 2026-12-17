@@ -239,12 +239,20 @@ def extract_outcomes(
         if not job_name or job_name == self_job_name:
             continue
 
+        status = job.get("status")
+        conclusion = job.get("conclusion")
+        # ci_bindings_haskell.yml packages only on tags, never on scheduled main.
+        if (
+            tier == "tier-a"
+            and job_name == "binding_haskell / package"
+            and status == "completed"
+            and conclusion == "skipped"
+        ):
+            continue
+
         os_label = _job_os_label(job)
         job_url = str(job.get("html_url") or "")
         steps = job.get("steps") or []
-
-        status = job.get("status")
-        conclusion = job.get("conclusion")
         first_step = next(
             (
                 s

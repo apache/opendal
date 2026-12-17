@@ -17,6 +17,7 @@
 
 import json
 import pickle
+import typing
 from collections import UserDict
 from datetime import timedelta
 from pathlib import PurePosixPath
@@ -372,3 +373,10 @@ def test_from_config_validates_layer_options():
     retry = RetryLayerConfig(name="retry")
     with pytest.raises(ConfigInvalid, match="duplicate name in layers list"):
         opendal.Operator.from_config({"scheme": "memory"}, layers=[retry, retry])
+
+
+def test_config_type_hints_are_resolvable_at_runtime():
+    hints = typing.get_type_hints(S3Config, include_extras=True)
+
+    assert typing.get_origin(hints["bucket"]) is typing.Required
+    assert typing.get_origin(hints["allow_anonymous"]) is typing.NotRequired

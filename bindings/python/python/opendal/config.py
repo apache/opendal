@@ -47,10 +47,7 @@ from __future__ import annotations
 
 import os
 from datetime import timedelta
-from typing import TYPE_CHECKING, Literal, TypedDict
-
-if TYPE_CHECKING:
-    from typing import NotRequired, Required
+from typing import Literal, NotRequired, Required, TypedDict
 
 
 class HttpContextConfig(TypedDict, total=False):

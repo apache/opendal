@@ -368,6 +368,7 @@ impl AzfileBuilder {
             .with_create_dir(true)
             .with_delete(true)
             .with_rename(true)
+            .with_rename_with_if_not_exists(true)
             .with_list(true);
 
         Ok(AzfileBackend {
@@ -537,15 +538,19 @@ impl Service for AzfileBackend {
         ctx: &OperationContext,
         from: &str,
         to: &str,
-        _: OpRename,
+        args: OpRename,
     ) -> Result<RpRename> {
         self.core.ensure_parent_dir_exists(ctx, to).await?;
-        let resp = self.core.azfile_rename(ctx, from, to).await?;
+        let resp = self
+            .core
+            .azfile_rename(ctx, from, to, args.if_not_exists())
+            .await?;
         let status = resp.status();
         match status {
             StatusCode::OK => Ok(RpRename::default()),
             _ => Err(parse_error(
-                ErrorContext::new(ServiceOperation("Rename")),
+                ErrorContext::new(ServiceOperation("Rename"))
+                    .with_conditional(args.if_not_exists()),
                 resp,
             )),
         }
@@ -588,6 +593,18 @@ mod tests {
                 ))
                 .unwrap())
         }
+    }
+
+    #[test]
+    fn build_backend_reports_conditional_rename_capability() {
+        let backend = AzfileBuilder::default()
+            .endpoint("http://127.0.0.1:10002")
+            .share_name("share")
+            .build_backend()
+            .unwrap();
+
+        assert!(backend.capability().rename());
+        assert!(backend.capability().rename_with_if_not_exists());
     }
 
     #[tokio::test]

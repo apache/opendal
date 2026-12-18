@@ -285,69 +285,40 @@ export declare class CapabilityOverrideLayer {
 }
 
 /**
- * Concurrent limit layer
+ * Limits concurrent storage operations and, optionally, concurrent HTTP requests.
  *
- * Add concurrent request limit.
- *
- * # Notes
- *
- * Users can control how many concurrent connections could be established
- * between OpenDAL and underlying storage services.
- *
- * All operators wrapped by this layer will share a common semaphore.
+ * Passing the same built layer to multiple `Operator.layer()` calls shares its
+ * limits across those operators. Calling `build()` again creates independent
+ * limits.
  *
  * # Examples
  *
  * ```javascript
- * const op = new Operator("fs", { root: "/tmp" })
+ * import { Operator, ConcurrentLimitLayer } from 'opendal'
  *
- * // Create a concurrent limit layer with 1024 permits
- * const limit = new ConcurrentLimitLayer(1024);
- * op.layer(limit.build());
- * ```
+ * const op = new Operator('memory')
+ * const limit = new ConcurrentLimitLayer(1024)
+ * limit.httpPermits = 512
  *
- * With HTTP concurrent limit:
- *
- * ```javascript
- * const limit = new ConcurrentLimitLayer(1024);
- * limit.httpPermits = 512;
- * op.layer(limit.build());
+ * const limitedOp = op.layer(limit.build())
+ * await limitedOp.write('hello.txt', 'Hello, World!')
+ * console.log((await limitedOp.read('hello.txt')).toString())
  * ```
  */
 export declare class ConcurrentLimitLayer {
   /**
-   * Create a new ConcurrentLimitLayer with specified permits.
+   * Create a `ConcurrentLimitLayer` with the maximum number of concurrent storage operations.
    *
-   * This permits will be applied to all operations.
-   *
-   * # Arguments
-   *
-   * * `permits` - The maximum number of concurrent operations allowed.
-   *
-   * # Errors
-   *
-   * Returns an error if the permit count is zero or outside the semaphore's range.
+   * Throws an error if `permits` is less than `1` or exceeds the supported permit limit.
    */
   constructor(permits: number)
   /**
-   * Set a concurrent limit for HTTP requests.
+   * Set the maximum number of concurrent HTTP requests, independent of `permits`.
    *
-   * This will limit the number of concurrent HTTP requests made by the operator.
-   *
-   * # Arguments
-   *
-   * * `v` - The maximum number of concurrent HTTP requests allowed.
-   *
-   * # Errors
-   *
-   * Returns an error if the permit count is zero or outside the semaphore's range.
+   * Throws an error if `v` is less than `1` or exceeds the supported permit limit.
    */
   set httpPermits(v: number)
-  /**
-   * Build the layer.
-   *
-   * Returns an `External<Layer>` that can be used with `Operator.layer()`.
-   */
+  /** Build a layer for `Operator.layer()`. */
   build(): ExternalObject<Layer>
 }
 
@@ -1192,46 +1163,38 @@ export declare class RetryLayer {
 }
 
 /**
- * Throttle layer
- *
- * Add a bandwidth rate limiter to the underlying services.
- *
- * # Throttle
- *
- * There are several algorithms when it come to rate limiting techniques.
- * This throttle layer uses Generic Cell Rate Algorithm (GCRA) provided by Governor.
- * By setting the `bandwidth` and `burst`, we can control the byte flow rate of underlying services.
- *
- * # Note
+ * Limits read and write bandwidth using the Generic Cell Rate Algorithm (GCRA).
  *
  * Streaming reads acquire quota as they deliver bytes. The underlying request
  * can start before that quota is available. An exact range request from a
  * chunked read or a write buffer fails with a rate limit error if it exceeds
- * the burst.
+ * `burst`.
+ *
+ * Passing the same built layer to multiple `Operator.layer()` calls shares its
+ * rate limiter across those operators. Calling `build()` again creates an
+ * independent rate limiter.
  *
  * # Examples
  *
  * This example limits bandwidth to 10 KiB/s and burst size to 10 MiB.
  *
  * ```javascript
- * const op = new Operator("fs", { root: "/tmp" })
+ * import { Operator, ThrottleLayer } from 'opendal'
  *
- * const throttle = new ThrottleLayer(10 * 1024, 10000 * 1024);
- * op.layer(throttle.build());
+ * const op = new Operator('memory')
+ * const throttle = new ThrottleLayer(10 * 1024, 10 * 1024 * 1024)
+ *
+ * const throttledOp = op.layer(throttle.build())
+ * await throttledOp.write('hello.txt', 'Hello, World!')
+ * console.log((await throttledOp.read('hello.txt')).toString())
  * ```
  */
 export declare class ThrottleLayer {
   /**
-   * Create a new `ThrottleLayer` with given bandwidth and burst.
+   * Create a `ThrottleLayer` with `bandwidth` in bytes per second and `burst` in bytes.
    *
-   * # Arguments
-   *
-   * - `bandwidth`: the maximum number of bytes allowed to pass through per second.
-   * - `burst`: the maximum number of bytes allowed to pass through at once.
-   *
-   * # Notes
-   *
-   * Both converted arguments must be greater than zero.
+   * `burst` is the maximum number of bytes for a single quota acquisition.
+   * Throws an error if `bandwidth` or `burst` converts to `0` as an unsigned 32-bit integer.
    */
   constructor(bandwidth: number, burst: number)
   build(): ExternalObject<Layer>

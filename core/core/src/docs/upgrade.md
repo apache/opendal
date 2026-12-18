@@ -1,5 +1,20 @@
 # Unreleased
 
+## S3 custom endpoints in path-style mode
+
+`services::S3` no longer strips a leading `<bucket>.` label from non-AWS custom
+endpoint hostnames when using the default path-style addressing (`build_endpoint`
+and the fallback `HEAD` request in `S3::detect_region`). Host, port, and base
+path are preserved as configured so endpoints whose leading DNS label matches
+the bucket name (for example `https://probe.store.test:9100` with bucket
+`probe`) are addressed as given.
+
+Users who previously passed a bucket-prefixed non-AWS custom endpoint in
+path-style mode and relied on prefix stripping should set `endpoint` directly to
+the parent host (for example `https://store.test:9100`). Virtual-hosted-style
+mode, standard AWS S3 endpoint normalization, and region detection for AWS, R2,
+OSS, and Neon are unchanged.
+
 ## `monoiofs` deprecation
 
 OpenDAL now marks `monoiofs` as deprecated in the documentation. For ordinary

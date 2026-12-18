@@ -626,6 +626,32 @@ impl S3Builder {
         }
     }
 
+    fn strip_bucket_host_prefix(endpoint: &str, bucket: &str) -> Option<String> {
+        let mut url = Url::parse(endpoint).ok()?;
+        let host = url.host_str()?;
+        let stripped = host
+            .strip_prefix(bucket)
+            .and_then(|rest| rest.strip_prefix('.'))?;
+        if stripped.is_empty() {
+            return None;
+        }
+        let stripped = stripped.to_owned();
+        url.set_host(Some(&stripped)).ok()?;
+        Some(url.to_string().trim_end_matches('/').to_string())
+    }
+
+    fn has_aws_bucket_host(endpoint: &str, bucket: &str) -> bool {
+        let Ok(url) = Url::parse(endpoint) else {
+            return false;
+        };
+        let Some(host) = url.host_str() else {
+            return false;
+        };
+        host.strip_prefix(bucket)
+            .and_then(|rest| rest.strip_prefix('.'))
+            .is_some_and(Self::is_aws_host)
+    }
+
     /// Build endpoint with given region.
     fn build_endpoint(config: &S3Config, region: &str) -> String {
         let bucket = {
@@ -639,13 +665,19 @@ impl S3Builder {
             None => "https://s3.amazonaws.com".to_string(),
         };
 
-        // If endpoint contains bucket name, we should trim them.
-        endpoint = endpoint.replace(&format!("//{bucket}."), "//");
-
         // Omit default ports if specified.
         if let Ok(url) = Url::parse(&endpoint) {
             // Remove the trailing `/` of root path.
             endpoint = url.to_string().trim_end_matches('/').to_string();
+        }
+
+        // Trim a leading `{bucket}.` host label only for virtual-host mode or
+        // AWS endpoints; preserve non-AWS custom endpoints as given in default
+        // path-style mode.
+        if (config.enable_virtual_host_style || Self::has_aws_bucket_host(&endpoint, bucket))
+            && let Some(stripped) = Self::strip_bucket_host_prefix(&endpoint, bucket)
+        {
+            endpoint = stripped;
         }
 
         // Update with endpoint templates.
@@ -870,20 +902,11 @@ impl S3Builder {
     ///
     /// - [Amazon S3 HeadBucket API](https://docs.aws.amazon.com/zh_cn/AmazonS3/latest/API/API_HeadBucket.html)
     pub async fn detect_region(endpoint: &str, bucket: &str) -> Option<String> {
-        // Remove the possible trailing `/` in endpoint.
-        let endpoint = endpoint.trim_end_matches('/');
+        let client = HttpTransporter::default();
+        Self::detect_region_with_client(endpoint, bucket, &client).await
+    }
 
-        // Make sure the endpoint contains the scheme.
-        let mut endpoint = Self::normalize_endpoint_scheme(endpoint);
-
-        // Remove bucket name from endpoint.
-        endpoint = endpoint.replace(&format!("//{bucket}."), "//");
-        let url = format!("{endpoint}/{bucket}");
-
-        debug!("detect region with url: {url}");
-
-        // Try to detect region by endpoint.
-
+    fn detect_region_by_endpoint(endpoint: &str) -> Option<String> {
         // If this bucket is R2, we can return auto directly.
         //
         // Reference: <https://developers.cloudflare.com/r2/api/s3/api/>
@@ -908,10 +931,14 @@ impl S3Builder {
         // - `oss-ap-southeast-1.aliyuncs.com` => `oss-ap-southeast-1`
         // - `oss-cn-hangzhou-internal.aliyuncs.com` => `oss-cn-hangzhou`
         if let Some(v) = endpoint.strip_prefix("https://") {
-            if let Some(region) = v.strip_suffix("-internal.aliyuncs.com") {
+            if let Some(region) = v.strip_suffix("-internal.aliyuncs.com")
+                && !region.contains('.')
+            {
                 return Some(region.to_string());
             }
-            if let Some(region) = v.strip_suffix(".aliyuncs.com") {
+            if let Some(region) = v.strip_suffix(".aliyuncs.com")
+                && !region.contains('.')
+            {
                 return Some(region.to_string());
             }
         }
@@ -929,10 +956,51 @@ impl S3Builder {
             return Some(region.to_string());
         }
 
+        None
+    }
+
+    async fn detect_region_with_client(
+        endpoint: &str,
+        bucket: &str,
+        client: &HttpTransporter,
+    ) -> Option<String> {
+        // Remove the possible trailing `/` in endpoint.
+        let endpoint = endpoint.trim_end_matches('/');
+
+        // Make sure the endpoint contains the scheme.
+        let mut endpoint = Self::normalize_endpoint_scheme(endpoint);
+
+        if let Ok(url) = Url::parse(&endpoint) {
+            endpoint = url.to_string().trim_end_matches('/').to_string();
+        }
+
+        let stripped = Self::strip_bucket_host_prefix(&endpoint, bucket);
+
+        // Try to detect region by endpoint, supporting both base endpoints and
+        // virtual-hosted endpoints for known providers.
+        if let Some(region) = Self::detect_region_by_endpoint(&endpoint) {
+            return Some(region);
+        }
+        if let Some(ref stripped) = stripped
+            && let Some(region) = Self::detect_region_by_endpoint(stripped)
+        {
+            return Some(region);
+        }
+
+        // Preserve host, port, and base path for non-AWS custom endpoints in
+        // path-style HeadBucket requests; only trim `{bucket}.` for AWS hosts.
+        let head_endpoint = if Self::has_aws_bucket_host(&endpoint, bucket) {
+            stripped.as_deref().unwrap_or(&endpoint)
+        } else {
+            &endpoint
+        };
+        let url = format!("{head_endpoint}/{bucket}");
+
+        debug!("detect region with url: {url}");
+
         // Try to detect region by HeadBucket.
         let req = http::Request::head(&url).body(Buffer::new()).ok()?;
 
-        let client = HttpTransporter::default();
         let res = client
             .send(req)
             .await
@@ -4624,6 +4692,197 @@ mod tests {
         }
     }
 
+    #[test]
+    fn test_build_endpoint_preserves_custom_bucket_host_in_path_style() {
+        let path_style_cases = [
+            (
+                "https://probe.store.test:9100",
+                "probe",
+                "https://probe.store.test:9100/probe",
+            ),
+            (
+                "http://probe.store.test:9100/base/",
+                "probe",
+                "http://probe.store.test:9100/base/probe",
+            ),
+            (
+                "probe.store.test:9100/s3",
+                "probe",
+                "https://probe.store.test:9100/s3/probe",
+            ),
+            (
+                "https://probe.s3.amazonaws.com",
+                "probe",
+                "https://s3.us-east-2.amazonaws.com/probe",
+            ),
+            (
+                "https://probe.s3.us-east-2.amazonaws.com",
+                "probe",
+                "https://s3.us-east-2.amazonaws.com/probe",
+            ),
+            (
+                "https://s3.amazonaws.com",
+                "s3",
+                "https://s3.us-east-2.amazonaws.com/s3",
+            ),
+        ];
+
+        for (input, bucket, expected) in path_style_cases {
+            let builder = S3Builder::default().bucket(bucket).endpoint(input);
+            assert_eq!(
+                S3Builder::build_endpoint(&builder.config, "us-east-2"),
+                expected,
+                "path-style endpoint={input}, bucket={bucket}"
+            );
+        }
+
+        let virtual_host_cases = [
+            (
+                "https://probe.store.test:9100",
+                "probe",
+                "https://probe.store.test:9100",
+            ),
+            (
+                "https://store.test:9100",
+                "probe",
+                "https://probe.store.test:9100",
+            ),
+            (
+                "https://probe.s3.amazonaws.com",
+                "probe",
+                "https://probe.s3.us-east-2.amazonaws.com",
+            ),
+        ];
+
+        for (input, bucket, expected) in virtual_host_cases {
+            let builder = S3Builder::default()
+                .bucket(bucket)
+                .endpoint(input)
+                .enable_virtual_host_style();
+            assert_eq!(
+                S3Builder::build_endpoint(&builder.config, "us-east-2"),
+                expected,
+                "virtual-host endpoint={input}, bucket={bucket}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_custom_bucket_host_signed_stat_and_detect_region() -> Result<()> {
+        struct CapturedRequest {
+            method: Method,
+            uri: http::Uri,
+            authorization: Option<String>,
+        }
+
+        #[derive(Clone, Default)]
+        struct CaptureHeadTransport {
+            requests: Arc<Mutex<Vec<CapturedRequest>>>,
+        }
+
+        impl HttpTransport for CaptureHeadTransport {
+            async fn fetch(&self, request: Request<Buffer>) -> Result<Response<HttpBody>> {
+                let authorization = request
+                    .headers()
+                    .get(http::header::AUTHORIZATION)
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_owned);
+                self.requests.lock().unwrap().push(CapturedRequest {
+                    method: request.method().clone(),
+                    uri: request.uri().clone(),
+                    authorization,
+                });
+
+                Ok(Response::builder()
+                    .status(StatusCode::OK)
+                    .header(http::header::CONTENT_LENGTH, "0")
+                    .header("x-amz-bucket-region", "us-west-2")
+                    .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                    .unwrap())
+            }
+        }
+
+        // Signed stat preserves host, port, and base path on custom endpoints.
+        for (endpoint, expected_uri) in [
+            (
+                "https://probe.store.test:9100",
+                "https://probe.store.test:9100/probe/object",
+            ),
+            (
+                "https://probe.store.test:9100/base",
+                "https://probe.store.test:9100/base/probe/object",
+            ),
+        ] {
+            let transport = CaptureHeadTransport::default();
+            let op = Operator::new(
+                S3Builder::default()
+                    .bucket("probe")
+                    .endpoint(endpoint)
+                    .region("us-west-2")
+                    .access_key_id("test-ak")
+                    .secret_access_key("test-sk")
+                    .disable_config_load()
+                    .disable_ec2_metadata(),
+            )?
+            .with_context(
+                OperationContext::new()
+                    .with_http_transport(HttpTransporter::new(transport.clone())),
+            );
+
+            op.stat("object").await?;
+
+            let requests = transport.requests.lock().unwrap();
+            assert_eq!(requests.len(), 1);
+            assert_eq!(requests[0].method, Method::HEAD);
+            assert_eq!(requests[0].uri.to_string(), expected_uri);
+            assert_eq!(
+                requests[0].uri.authority().map(|a| a.as_str()),
+                Some("probe.store.test:9100")
+            );
+            assert!(
+                requests[0]
+                    .authorization
+                    .as_deref()
+                    .is_some_and(|auth| auth.contains("SignedHeaders=host;")),
+                "stat request must sign the host header: {:?}",
+                requests[0].authorization
+            );
+        }
+
+        // Fallback HEAD in detect_region preserves host, port, and base path on custom endpoints,
+        // while AWS hosts still strip the leading `{bucket}.` label.
+        for (endpoint, expected_uri) in [
+            (
+                "https://probe.store.test:9100",
+                "https://probe.store.test:9100/probe",
+            ),
+            (
+                "https://probe.store.test:9100/base/",
+                "https://probe.store.test:9100/base/probe",
+            ),
+            (
+                "https://probe.s3.cn-north-1.amazonaws.com.cn",
+                "https://s3.cn-north-1.amazonaws.com.cn/probe",
+            ),
+        ] {
+            let transport = CaptureHeadTransport::default();
+            let client = HttpTransporter::new(transport.clone());
+            let region = S3Builder::detect_region_with_client(endpoint, "probe", &client).await;
+            assert_eq!(region.as_deref(), Some("us-west-2"), "endpoint={endpoint}");
+
+            let requests = transport.requests.lock().unwrap();
+            assert_eq!(requests.len(), 1, "endpoint={endpoint}");
+            assert_eq!(requests[0].method, Method::HEAD);
+            assert_eq!(
+                requests[0].uri.to_string(),
+                expected_uri,
+                "endpoint={endpoint}"
+            );
+        }
+
+        Ok(())
+    }
+
     #[tokio::test]
     async fn test_detect_region() {
         let cases = vec![
@@ -4634,8 +4893,26 @@ mod tests {
                 Some("us-east-1"),
             ),
             (
+                "aws s3 with bucket named s3",
+                "https://s3.amazonaws.com",
+                "s3",
+                Some("us-east-1"),
+            ),
+            (
+                "aws s3 with virtual-hosted bucket prefix",
+                "https://example.s3.amazonaws.com",
+                "example",
+                Some("us-east-1"),
+            ),
+            (
                 "aws s3 with region in endpoint",
                 "https://s3.us-east-1.amazonaws.com",
+                "example",
+                Some("us-east-1"),
+            ),
+            (
+                "aws s3 with region and virtual-hosted bucket prefix",
+                "https://example.s3.us-east-1.amazonaws.com",
                 "example",
                 Some("us-east-1"),
             ),
@@ -4646,8 +4923,20 @@ mod tests {
                 Some("oss-ap-southeast-1"),
             ),
             (
+                "oss with virtual-hosted public endpoint",
+                "https://example.oss-ap-southeast-1.aliyuncs.com",
+                "example",
+                Some("oss-ap-southeast-1"),
+            ),
+            (
                 "oss with internal endpoint",
                 "https://oss-cn-hangzhou-internal.aliyuncs.com",
+                "example",
+                Some("oss-cn-hangzhou"),
+            ),
+            (
+                "oss with virtual-hosted internal endpoint",
+                "https://example.oss-cn-hangzhou-internal.aliyuncs.com",
                 "example",
                 Some("oss-cn-hangzhou"),
             ),
@@ -4658,8 +4947,20 @@ mod tests {
                 Some("auto"),
             ),
             (
+                "r2 with bucket prefix",
+                "https://example.abc.xxxxx.r2.cloudflarestorage.com",
+                "example",
+                Some("auto"),
+            ),
+            (
                 "neon",
                 "https://br-example-a1b2c3d4.storage.c-6.us-east-2.aws.neon.tech",
+                "example",
+                Some("us-east-2"),
+            ),
+            (
+                "neon with bucket prefix",
+                "https://example.br-example-a1b2c3d4.storage.c-6.us-east-2.aws.neon.tech",
                 "example",
                 Some("us-east-2"),
             ),

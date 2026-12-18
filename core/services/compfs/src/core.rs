@@ -67,18 +67,26 @@ impl CompfsCore {
         confined_join(&self.root, path)
     }
 
-    pub async fn exec<Fn, Fut, R>(&self, f: Fn) -> opendal_core::Result<R>
+    pub async fn dispatch<Fn, Fut, R>(&self, f: Fn) -> opendal_core::Result<R>
     where
         Fn: FnOnce() -> Fut + Send + 'static,
-        Fut: Future<Output = std::io::Result<R>> + 'static,
+        Fut: Future<Output = R> + 'static,
         R: Send + 'static,
     {
         self.dispatcher
             .dispatch(f)
             .map_err(|_| Error::new(ErrorKind::Unexpected, "compio spawn io task failed"))?
             .await
-            .map_err(|_| Error::new(ErrorKind::Unexpected, "compio task cancelled"))?
-            .map_err(new_std_io_error)
+            .map_err(|_| Error::new(ErrorKind::Unexpected, "compio task cancelled"))
+    }
+
+    pub async fn exec<Fn, Fut, R>(&self, f: Fn) -> opendal_core::Result<R>
+    where
+        Fn: FnOnce() -> Fut + Send + 'static,
+        Fut: Future<Output = std::io::Result<R>> + 'static,
+        R: Send + 'static,
+    {
+        self.dispatch(f).await?.map_err(new_std_io_error)
     }
 
     pub async fn exec_blocking<Fn, R>(&self, f: Fn) -> Result<R>
@@ -132,7 +140,7 @@ pub(crate) async fn refine_path_error(err: std::io::Error, path: &Path) -> std::
 
 /// Returns whether the nearest existing ancestor of `path` is not a directory.
 #[cfg(windows)]
-async fn has_file_ancestor(path: &Path) -> bool {
+pub(crate) async fn has_file_ancestor(path: &Path) -> bool {
     for ancestor in path.ancestors().skip(1) {
         if let Ok(meta) = compio::fs::metadata(ancestor).await {
             return !meta.is_dir();

@@ -336,9 +336,12 @@ impl<I: RetryInterceptor> RetryLayer<I> {
         self
     }
 
-    /// Set max_times of current backoff.
+    /// Set the maximum number of retries per wrapped I/O method call,
+    /// excluding the first attempt. Zero disables retries by this layer.
     ///
-    /// Backoff will return `None` if max times is reaching.
+    /// When a multipart writer collects errors from several parts in one
+    /// `close()` call, they share this limit. Successfully retrying one
+    /// part does not reset the count.
     pub fn with_max_times(mut self, max_times: usize) -> Self {
         self.policy.builder = self.policy.builder.with_max_times(max_times);
         self
@@ -1852,6 +1855,85 @@ mod tests {
                 w.abort().await?;
             }
         };
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn multipart_retries_are_limited_per_writer_call() -> Result<()> {
+        use opendal_core::raw::oio::Write;
+
+        #[derive(Clone, Default)]
+        struct FailOncePerPart {
+            attempts: Arc<Mutex<[usize; 2]>>,
+        }
+
+        impl oio::MultipartWrite for FailOncePerPart {
+            async fn write_once(&self, _: u64, _: Buffer) -> Result<Metadata> {
+                unreachable!("two writes must start a multipart upload")
+            }
+
+            async fn initiate_part(&self) -> Result<String> {
+                Ok("upload".into())
+            }
+
+            async fn write_part(
+                &self,
+                _: &str,
+                part_number: usize,
+                size: u64,
+                _: Buffer,
+            ) -> Result<oio::MultipartPart> {
+                let mut attempts = self.attempts.lock().unwrap();
+                attempts[part_number] += 1;
+                if attempts[part_number] == 1 {
+                    return Err(Error::new(ErrorKind::RateLimited, "retry part").set_temporary());
+                }
+                Ok(oio::MultipartPart {
+                    part_number,
+                    etag: part_number.to_string(),
+                    checksum: None,
+                    size: Some(size),
+                })
+            }
+
+            async fn complete_part(
+                &self,
+                _: &str,
+                parts: &[oio::MultipartPart],
+            ) -> Result<Metadata> {
+                assert_eq!(parts.len(), 2);
+                Ok(MetadataBuilder::file(2).build())
+            }
+
+            async fn abort_part(&self, _: &str) -> Result<()> {
+                Ok(())
+            }
+        }
+
+        for concurrent in [1, 2] {
+            let upload = FailOncePerPart::default();
+            let inner = oio::MultipartWriter::new(test_executor(), upload.clone(), concurrent);
+            let layer = RetryLayer::new()
+                .with_min_delay(Duration::ZERO)
+                .with_max_times(1);
+            let mut writer = RetryWrapper::new(inner, layer.policy, test_executor());
+            writer.write(Buffer::from("a")).await?;
+            writer.write(Buffer::from("b")).await?;
+
+            if concurrent == 1 {
+                // The second write and close each get one retry.
+                assert_eq!(*upload.attempts.lock().unwrap(), [2, 0]);
+                writer.close().await?;
+                assert_eq!(*upload.attempts.lock().unwrap(), [2, 2]);
+            } else {
+                // The first part uses the only retry available to close.
+                let err = writer.close().await.unwrap_err();
+                assert_eq!(err.kind(), ErrorKind::RateLimited);
+                assert!(err.is_persistent());
+                assert_eq!(*upload.attempts.lock().unwrap(), [2, 1]);
+                writer.abort().await?;
+            }
+        }
         Ok(())
     }
 

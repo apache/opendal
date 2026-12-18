@@ -1238,55 +1238,34 @@ export declare class ThrottleLayer {
 }
 
 /**
- * Timeout layer
+ * Sets deadlines for control operations and individual I/O steps.
  *
- * Add timeout for every operation to avoid slow or unexpected hang operations.
- *
- * # Notes
- *
- * `TimeoutLayer` treats all operations in two kinds:
- *
- * - Non IO Operation like `stat`, `delete` they operate on a single file. We control
- *   them by setting `timeout`.
- * - IO Operation like `read`, `Reader::read` and `Writer::write`, they operate on data directly, we
- *   control them by setting `io_timeout`.
- *
- * # Default
- *
- * - timeout: 60 seconds
- * - io_timeout: 10 seconds
+ * `timeout` applies to control operations such as `stat()` and `rename()`.
+ * `ioTimeout` applies to each I/O step in operations such as `read()`, `write()`
+ * and `delete()`. For example, writing data and closing the writer each get
+ * their own deadline.
  *
  * # Examples
  *
  * ```javascript
- * const op = new Operator("fs", { root: "/tmp" })
+ * import { Operator, TimeoutLayer } from 'opendal'
  *
- * const timeout = new TimeoutLayer();
- * timeout.timeout = 10000;      // 10 seconds for non-IO ops (in milliseconds)
- * timeout.ioTimeout = 3000;     // 3 seconds for IO ops (in milliseconds)
+ * const op = new Operator('memory')
+ * const timeout = new TimeoutLayer()
+ * timeout.timeout = 10000
+ * timeout.ioTimeout = 3000
  *
- * op.layer(timeout.build());
+ * const timedOp = op.layer(timeout.build())
+ * await timedOp.write('hello.txt', 'Hello, World!')
+ * await timedOp.stat('hello.txt')
+ * await timedOp.delete('hello.txt')
  * ```
  */
 export declare class TimeoutLayer {
   constructor()
-  /**
-   * Set timeout for non-IO operations (stat, delete, etc.)
-   *
-   * # Notes
-   *
-   * - The unit is millisecond.
-   * - Default is 60000ms (60 seconds).
-   */
+  /** Set the timeout for control operations in milliseconds. Defaults to 60000. */
   set timeout(v: number)
-  /**
-   * Set timeout for IO operations (read, write, etc.)
-   *
-   * # Notes
-   *
-   * - The unit is millisecond.
-   * - Default is 10000ms (10 seconds).
-   */
+  /** Set the timeout for each I/O step in milliseconds. Defaults to 10000. */
   set ioTimeout(v: number)
   build(): ExternalObject<Layer>
 }

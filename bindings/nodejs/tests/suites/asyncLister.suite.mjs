@@ -18,7 +18,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import path from 'node:path'
+import path from 'node:path/posix'
 import { test, describe, expect } from 'vitest'
 
 /**

@@ -101,11 +101,14 @@ link in place.
 
 ## Rename
 
-On Linux, `rename_with(...).if_not_exists(true)` atomically moves the source
-only when the destination is absent. If the destination exists, the operation
-returns [`opendal_core::ErrorKind::ConditionNotMatch`] and preserves both files.
-The option requires kernel and filesystem support for `RENAME_NOREPLACE`.
-Otherwise, the operation returns [`opendal_core::ErrorKind::Unsupported`].
+On Linux and Windows, `rename_with(...).if_not_exists(true)` atomically moves
+the source only when the destination is absent. If the destination exists, the
+operation returns [`opendal_core::ErrorKind::ConditionNotMatch`] and preserves
+both files. On Linux, the option requires kernel and filesystem support for
+`RENAME_NOREPLACE`. On Windows, it requires kernel and filesystem support for
+`FileRenameInfoEx` with `FILE_RENAME_FLAG_POSIX_SEMANTICS`. When the kernel or
+filesystem lacks support, the operation returns
+[`opendal_core::ErrorKind::Unsupported`].
 
 ## Configuration
 

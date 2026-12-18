@@ -220,12 +220,25 @@ impl FsCore {
     }
 
     pub async fn fs_rename(&self, from: &str, to: &str, if_not_exists: bool) -> Result<()> {
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", windows)))]
         if if_not_exists {
             return Err(Error::new(
                 ErrorKind::Unsupported,
-                "Conditional rename is only supported on Linux",
+                "Conditional rename is only supported on Linux and Windows",
             ));
+        }
+
+        #[cfg(windows)]
+        if if_not_exists && (from.contains('\0') || to.contains('\0')) {
+            let err = std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "path contains interior NUL byte",
+            );
+            return Err(
+                Error::new(ErrorKind::Unexpected, "path contains interior NUL byte")
+                    .set_source(err)
+                    .with_context("service_operation", "Rename"),
+            );
         }
 
         let map_path_error = |err| {
@@ -245,7 +258,7 @@ impl FsCore {
             .ensure_write_abs_path_with(&self.root, to.trim_end_matches('/'), map_path_error)
             .await?;
 
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         if if_not_exists {
             return tokio::task::spawn_blocking(move || rename_noreplace(&from, &to))
                 .await
@@ -482,6 +495,197 @@ pub(super) fn rename_noreplace(from: &Path, to: &Path) -> Result<()> {
             parse_error(ErrorContext::new(ServiceOperation("Rename")), err)
         }),
     })
+}
+
+#[cfg(windows)]
+fn encode_wide_path(path: &Path) -> std::io::Result<Vec<u16>> {
+    use std::os::windows::ffi::OsStrExt;
+
+    let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    if wide.contains(&0) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "path contains interior NUL byte",
+        ));
+    }
+    wide.push(0);
+    Ok(wide)
+}
+
+#[cfg(windows)]
+fn rename_noreplace(from: &Path, to: &Path) -> Result<()> {
+    use std::ffi::c_void;
+    use std::mem::{offset_of, size_of};
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+
+    const DELETE: u32 = 0x0001_0000;
+    const FILE_SHARE_READ: u32 = 0x0000_0001;
+    const FILE_SHARE_WRITE: u32 = 0x0000_0002;
+    const FILE_SHARE_DELETE: u32 = 0x0000_0004;
+    const OPEN_EXISTING: u32 = 3;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const FILE_RENAME_INFO_EX_CLASS: i32 = 22;
+    const FILE_RENAME_FLAG_POSIX_SEMANTICS: u32 = 0x0000_0002;
+    const INVALID_HANDLE_VALUE: *mut c_void = -1isize as *mut c_void;
+
+    const ERROR_INVALID_FUNCTION: i32 = 1;
+    const ERROR_NOT_SUPPORTED: i32 = 50;
+    const ERROR_INVALID_PARAMETER: i32 = 87;
+    const ERROR_INVALID_LEVEL: i32 = 124;
+
+    #[repr(C)]
+    struct FileRenameInfo {
+        flags: u32,
+        root_directory: *mut c_void,
+        file_name_length: u32,
+        file_name: [u16; 1],
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateFileW(
+            lp_file_name: *const u16,
+            dw_desired_access: u32,
+            dw_share_mode: u32,
+            lp_security_attributes: *const c_void,
+            dw_creation_disposition: u32,
+            dw_flags_and_attributes: u32,
+            h_template_file: *mut c_void,
+        ) -> *mut c_void;
+
+        fn SetFileInformationByHandle(
+            h_file: *mut c_void,
+            file_information_class: i32,
+            lp_file_information: *const c_void,
+            dw_buffer_size: u32,
+        ) -> i32;
+    }
+
+    let invalid_path_err = |err: std::io::Error| {
+        Error::new(ErrorKind::Unexpected, "path contains interior NUL byte")
+            .set_source(err)
+            .with_context("service_operation", "Rename")
+    };
+
+    let from_wide = encode_wide_path(from).map_err(invalid_path_err)?;
+    let to_wide = encode_wide_path(to).map_err(invalid_path_err)?;
+    let name_bytes_usize = (to_wide.len() - 1) * size_of::<u16>();
+    let name_bytes = u32::try_from(name_bytes_usize).map_err(|_| {
+        Error::new(ErrorKind::Unexpected, "destination path is too long")
+            .with_context("service_operation", "Rename")
+    })?;
+
+    // SAFETY: `from_wide` is a valid NUL-terminated UTF-16 path and remains
+    // alive for the duration of the call. `OPEN_EXISTING` opens only an
+    // existing entry with `DELETE` access required for `FileRenameInfoEx`.
+    let raw_handle = unsafe {
+        CreateFileW(
+            from_wide.as_ptr(),
+            DELETE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+            std::ptr::null_mut(),
+        )
+    };
+    if raw_handle == INVALID_HANDLE_VALUE {
+        let err = std::io::Error::last_os_error();
+        if err.kind() == std::io::ErrorKind::NotFound && has_file_ancestor_blocking(from) {
+            return Err(
+                Error::new(ErrorKind::NotADirectory, "parent is not a directory")
+                    .set_source(err)
+                    .with_context("service_operation", "Rename"),
+            );
+        }
+        return Err(parse_error(
+            ErrorContext::new(ServiceOperation("Rename")),
+            err,
+        ));
+    }
+    // SAFETY: `CreateFileW` succeeded and returned an owned handle that
+    // `OwnedHandle` closes on drop.
+    let handle = unsafe { OwnedHandle::from_raw_handle(raw_handle) };
+
+    let name_offset = offset_of!(FileRenameInfo, file_name);
+    let payload_bytes = name_offset
+        .checked_add(to_wide.len() * size_of::<u16>())
+        .ok_or_else(|| {
+            Error::new(ErrorKind::Unexpected, "destination path is too long")
+                .with_context("service_operation", "Rename")
+        })?;
+    let buffer_bytes = payload_bytes.max(size_of::<FileRenameInfo>());
+    let buffer_size = u32::try_from(buffer_bytes).map_err(|_| {
+        Error::new(ErrorKind::Unexpected, "destination path is too long")
+            .with_context("service_operation", "Rename")
+    })?;
+
+    // Backing storage uses `usize` elements so the buffer meets
+    // `align_of::<FileRenameInfo>()` on both 32-bit and 64-bit Windows.
+    let mut storage = vec![0usize; buffer_bytes.div_ceil(size_of::<usize>())];
+    let base_ptr = storage.as_mut_ptr().cast::<u8>();
+    let info_ptr = base_ptr.cast::<FileRenameInfo>();
+    // SAFETY: `storage` is zero-initialized, properly aligned for
+    // `FileRenameInfo`, and at least `buffer_bytes` bytes long, which covers
+    // both the fixed header and `to_wide` starting at `name_offset`.
+    unsafe {
+        std::ptr::addr_of_mut!((*info_ptr).flags).write(FILE_RENAME_FLAG_POSIX_SEMANTICS);
+        std::ptr::addr_of_mut!((*info_ptr).root_directory).write(std::ptr::null_mut());
+        std::ptr::addr_of_mut!((*info_ptr).file_name_length).write(name_bytes);
+        std::ptr::copy_nonoverlapping(
+            to_wide.as_ptr(),
+            base_ptr.add(name_offset).cast::<u16>(),
+            to_wide.len(),
+        );
+    }
+
+    // SAFETY: `handle` is an open handle with `DELETE` access, `storage`
+    // holds a valid `FILE_RENAME_INFO` buffer of `buffer_size` bytes, and
+    // `FILE_RENAME_FLAG_POSIX_SEMANTICS` without
+    // `FILE_RENAME_FLAG_REPLACE_IF_EXISTS` atomically fails with
+    // `ERROR_ALREADY_EXISTS` whenever `to` exists (including hard links and
+    // case-only aliases).
+    let ok = unsafe {
+        SetFileInformationByHandle(
+            handle.as_raw_handle(),
+            FILE_RENAME_INFO_EX_CLASS,
+            storage.as_ptr().cast(),
+            buffer_size,
+        )
+    };
+    if ok != 0 {
+        return Ok(());
+    }
+
+    let err = std::io::Error::last_os_error();
+    if matches!(
+        err.raw_os_error(),
+        Some(
+            ERROR_INVALID_FUNCTION
+                | ERROR_NOT_SUPPORTED
+                | ERROR_INVALID_PARAMETER
+                | ERROR_INVALID_LEVEL
+        )
+    ) {
+        return Err(Error::new(
+            ErrorKind::Unsupported,
+            "The kernel or filesystem does not support conditional rename",
+        )
+        .set_source(err)
+        .with_context("service_operation", "Rename"));
+    }
+    if err.kind() == std::io::ErrorKind::NotFound && has_file_ancestor_blocking(to) {
+        return Err(
+            Error::new(ErrorKind::NotADirectory, "parent is not a directory")
+                .set_source(err)
+                .with_context("service_operation", "Rename"),
+        );
+    }
+    Err(parse_error(
+        ErrorContext::new(ServiceOperation("Rename")),
+        err,
+    ))
 }
 
 #[cfg(target_os = "linux")]
@@ -1329,5 +1533,150 @@ mod tests {
 
         assert_eq!(real_id, hard_id);
         assert_ne!(real_id, other_id);
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[tokio::test]
+    async fn test_conditional_rename_semantics() {
+        let temp_dir = tempfile::TempDir::new().unwrap();
+        let root = temp_dir.path();
+        std::fs::write(root.join("src"), b"source").unwrap();
+        std::fs::write(root.join("existing"), b"target").unwrap();
+        std::fs::write(root.join("file"), b"file").unwrap();
+        std::fs::create_dir(root.join("existing_dir")).unwrap();
+        std::fs::write(root.join("existing_dir/child"), b"keep").unwrap();
+        std::fs::hard_link(root.join("src"), root.join("src_hard")).unwrap();
+
+        let op = Operator::new(crate::Fs::default().root(root.to_str().unwrap())).unwrap();
+        assert!(op.info().capability().rename_with_if_not_exists());
+
+        // Missing source must fail before creating destination parent directories.
+        let err = op
+            .rename_with("missing", "ghost/dir/dst")
+            .if_not_exists(true)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::NotFound, "{err:?}");
+        assert!(!root.join("ghost").exists());
+
+        // File ancestors in source or destination remain permanent NotADirectory errors.
+        for (from, to) in [("file/child", "dst"), ("src", "file/dir/dst")] {
+            let err = op
+                .rename_with(from, to)
+                .if_not_exists(true)
+                .await
+                .unwrap_err();
+            assert_eq!(
+                err.kind(),
+                ErrorKind::NotADirectory,
+                "{from} -> {to}: {err:?}"
+            );
+            assert!(!err.is_temporary(), "{from} -> {to}: {err:?}");
+        }
+
+        // Existing destination file fails with ConditionNotMatch and preserves both files.
+        let err = op
+            .rename_with("src", "existing")
+            .if_not_exists(true)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConditionNotMatch, "{err:?}");
+        assert!(!err.is_temporary(), "{err:?}");
+        #[cfg(windows)]
+        {
+            use std::error::Error as _;
+            let source = err
+                .source()
+                .and_then(|s| s.downcast_ref::<std::io::Error>())
+                .expect("original OS error should be preserved as direct source");
+            assert!(source.raw_os_error().is_some(), "{source:?}");
+        }
+        assert_eq!(std::fs::read(root.join("src")).unwrap(), b"source");
+        assert_eq!(std::fs::read(root.join("existing")).unwrap(), b"target");
+
+        // Existing destination directory fails with ConditionNotMatch and preserves both.
+        let err = op
+            .rename_with("src", "existing_dir")
+            .if_not_exists(true)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConditionNotMatch, "{err:?}");
+        assert!(!err.is_temporary(), "{err:?}");
+        assert_eq!(std::fs::read(root.join("src")).unwrap(), b"source");
+        assert_eq!(
+            std::fs::read(root.join("existing_dir/child")).unwrap(),
+            b"keep"
+        );
+
+        // Hard-link alias of the same file fails with ConditionNotMatch and preserves both links.
+        let err = op
+            .rename_with("src", "src_hard")
+            .if_not_exists(true)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConditionNotMatch, "{err:?}");
+        assert!(!err.is_temporary(), "{err:?}");
+        #[cfg(windows)]
+        {
+            use std::error::Error as _;
+            let source = err
+                .source()
+                .and_then(|s| s.downcast_ref::<std::io::Error>())
+                .expect("original OS error should be preserved as direct source");
+            assert!(source.raw_os_error().is_some(), "{source:?}");
+        }
+        assert_eq!(std::fs::read(root.join("src")).unwrap(), b"source");
+        assert_eq!(std::fs::read(root.join("src_hard")).unwrap(), b"source");
+
+        #[cfg(windows)]
+        {
+            std::fs::write(root.join("CaseFile.txt"), b"case").unwrap();
+            if root.join("casefile.txt").exists() {
+                let err = op
+                    .rename_with("CaseFile.txt", "casefile.txt")
+                    .if_not_exists(true)
+                    .await
+                    .unwrap_err();
+                assert_eq!(err.kind(), ErrorKind::ConditionNotMatch, "{err:?}");
+                assert!(!err.is_temporary(), "{err:?}");
+                use std::error::Error as _;
+                let source = err
+                    .source()
+                    .and_then(|s| s.downcast_ref::<std::io::Error>())
+                    .expect("original OS error should be preserved as direct source");
+                assert!(source.raw_os_error().is_some(), "{source:?}");
+                assert_eq!(std::fs::read(root.join("CaseFile.txt")).unwrap(), b"case");
+            } else {
+                op.rename_with("CaseFile.txt", "casefile.txt")
+                    .if_not_exists(true)
+                    .await
+                    .unwrap();
+                assert!(!root.join("CaseFile.txt").exists());
+                assert_eq!(std::fs::read(root.join("casefile.txt")).unwrap(), b"case");
+            }
+
+            // Interior NUL in source, parent, or destination path must fail permanently
+            // with InvalidInput source preserved.
+            for (from, to) in [
+                ("bad\0src", "dst"),
+                ("src", "bad\0dir/dst"),
+                ("src", "bad\0dst"),
+            ] {
+                let err = op
+                    .rename_with(from, to)
+                    .if_not_exists(true)
+                    .await
+                    .unwrap_err();
+                assert_eq!(err.kind(), ErrorKind::Unexpected, "{from} -> {to}: {err:?}");
+                assert!(!err.is_temporary(), "{from} -> {to}: {err:?}");
+                use std::error::Error as _;
+                let source = err
+                    .source()
+                    .and_then(|s| s.downcast_ref::<std::io::Error>())
+                    .expect("InvalidInput source should be preserved");
+                assert_eq!(source.kind(), std::io::ErrorKind::InvalidInput);
+            }
+            assert_eq!(std::fs::read(root.join("src")).unwrap(), b"source");
+        }
     }
 }

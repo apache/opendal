@@ -174,7 +174,7 @@ impl Builder for FsBuilder {
                     .with_list_with_glob(true)
                     .with_copy(true)
                     .with_rename(true)
-                    .with_rename_with_if_not_exists(cfg!(target_os = "linux")),
+                    .with_rename_with_if_not_exists(cfg!(any(target_os = "linux", windows))),
                 root,
                 atomic_write_dir,
                 direct_io,

@@ -922,6 +922,7 @@ impl S3Builder {
         if let Some(region) = endpoint
             .strip_prefix("https://s3.")
             .and_then(|v| v.strip_suffix(".amazonaws.com"))
+            && !region.contains('.')
         {
             return Some(region.to_string());
         }
@@ -976,14 +977,15 @@ impl S3Builder {
 
         let stripped = Self::strip_bucket_host_prefix(&endpoint, bucket);
 
-        // Try to detect region by endpoint, supporting both base endpoints and
-        // virtual-hosted endpoints for known providers.
-        if let Some(region) = Self::detect_region_by_endpoint(&endpoint) {
-            return Some(region);
-        }
+        // Try to detect region by endpoint, preferring the bucket-stripped host
+        // so dotted buckets (e.g. `s3.logs`) on virtual-hosted AWS endpoints
+        // resolve cleanly before falling back to the unstripped endpoint.
         if let Some(ref stripped) = stripped
             && let Some(region) = Self::detect_region_by_endpoint(stripped)
         {
+            return Some(region);
+        }
+        if let Some(region) = Self::detect_region_by_endpoint(&endpoint) {
             return Some(region);
         }
 
@@ -4911,10 +4913,28 @@ mod tests {
                 Some("us-east-1"),
             ),
             (
+                "aws s3 with bucket named s3 and regional endpoint",
+                "https://s3.us-west-2.amazonaws.com",
+                "s3",
+                Some("us-west-2"),
+            ),
+            (
                 "aws s3 with region and virtual-hosted bucket prefix",
                 "https://example.s3.us-east-1.amazonaws.com",
                 "example",
                 Some("us-east-1"),
+            ),
+            (
+                "aws s3 with dotted bucket prefix",
+                "https://prod.logs.s3.us-west-2.amazonaws.com",
+                "prod.logs",
+                Some("us-west-2"),
+            ),
+            (
+                "aws s3 with s3-prefixed dotted bucket",
+                "https://s3.logs.s3.us-west-2.amazonaws.com",
+                "s3.logs",
+                Some("us-west-2"),
             ),
             (
                 "oss with public endpoint",

@@ -24,6 +24,8 @@ use compio::fs::OpenOptions;
 
 use super::COMPFS_SCHEME;
 use super::config::CompfsConfig;
+#[cfg(windows)]
+use super::core::has_file_ancestor;
 use super::core::{CompfsCore, refine_path_error};
 use super::deleter::CompfsDeleter;
 use super::reader::*;
@@ -137,8 +139,25 @@ impl Service for CompfsBackend {
         let path = self.core.prepare_path(path)?;
 
         self.core
-            .exec(move || async move { compio::fs::create_dir_all(path).await })
-            .await?;
+            .dispatch(move || async move {
+                if let Err(err) = compio::fs::create_dir_all(&path).await {
+                    #[cfg(windows)]
+                    if matches!(
+                        err.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::AlreadyExists
+                    ) && has_file_ancestor(&path).await
+                    {
+                        return Err(Error::new(
+                            ErrorKind::NotADirectory,
+                            "parent is not a directory",
+                        )
+                        .set_source(err));
+                    }
+                    return Err(new_std_io_error(err));
+                }
+                Ok(())
+            })
+            .await??;
 
         Ok(RpCreateDir::default())
     }
@@ -147,8 +166,25 @@ impl Service for CompfsBackend {
         let path = self.core.prepare_path(path)?;
         let meta = self
             .core
-            .exec(move || async move { compio::fs::metadata(path).await })
-            .await?;
+            .dispatch(move || async move {
+                match compio::fs::metadata(&path).await {
+                    Ok(meta) => Ok(meta),
+                    Err(err) => {
+                        #[cfg(windows)]
+                        if err.kind() == std::io::ErrorKind::NotFound
+                            && has_file_ancestor(&path).await
+                        {
+                            return Err(Error::new(
+                                ErrorKind::NotADirectory,
+                                "parent is not a directory",
+                            )
+                            .set_source(err));
+                        }
+                        Err(new_std_io_error(err))
+                    }
+                }
+            })
+            .await??;
         let ty = meta.file_type();
         let mode = if ty.is_dir() {
             EntryMode::DIR
@@ -764,6 +800,57 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(err.kind(), ErrorKind::NotFound, "{err:?}");
+        assert_eq!(std::fs::read(root.join("file")).unwrap(), b"file contents");
+    }
+
+    #[tokio::test]
+    async fn test_create_dir_and_stat_file_ancestor_errors() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let root = temp_dir.path();
+        std::fs::write(root.join("file"), b"file contents").unwrap();
+        let op = Operator::new(CompfsBuilder::default().root(root.to_str().unwrap())).unwrap();
+
+        for dir in ["file/sub/", "file/a/b/"] {
+            let err = op.create_dir(dir).await.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::NotADirectory, "{dir}: {err:?}");
+            assert!(!err.is_temporary(), "{dir}: {err:?}");
+            #[cfg(windows)]
+            {
+                use std::error::Error as _;
+                let source = err
+                    .source()
+                    .and_then(|s| s.downcast_ref::<std::io::Error>())
+                    .expect("original OS error should be preserved as direct source");
+                assert!(source.raw_os_error().is_some(), "{dir}: {source:?}");
+            }
+        }
+
+        let err = op.create_dir("file/").await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::AlreadyExists, "{err:?}");
+        assert!(!err.is_temporary(), "{err:?}");
+
+        let err = op.stat("file/child").await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::NotADirectory, "{err:?}");
+        assert!(!err.is_temporary(), "{err:?}");
+        #[cfg(windows)]
+        {
+            use std::error::Error as _;
+            let source = err
+                .source()
+                .and_then(|s| s.downcast_ref::<std::io::Error>())
+                .expect("original OS error should be preserved as direct source");
+            assert!(source.raw_os_error().is_some(), "{source:?}");
+        }
+
+        let err = op.exists("file/child").await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::NotADirectory, "{err:?}");
+        assert!(!err.is_temporary(), "{err:?}");
+
+        let err = op.stat("missing/child").await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::NotFound, "{err:?}");
+        assert!(!err.is_temporary(), "{err:?}");
+        assert!(!op.exists("missing/child").await.unwrap());
+
         assert_eq!(std::fs::read(root.join("file")).unwrap(), b"file contents");
     }
 }

@@ -24,15 +24,17 @@ use opendal::Operator;
 
 /// A layer that retries operations that fail with temporary errors.
 ///
-/// Operations are retried if they fail with an error for which
-/// `Error.is_temporary` returns `True`. If all retries are exhausted,
-/// the error is marked as persistent and then returned.
+/// OpenDAL decides whether to retry before raising a Python exception.
+/// If retries run out, the call raises an exception for the last failure.
+///
+/// For example, if you apply ``TimeoutLayer`` first and then ``RetryLayer``,
+/// each ``stat()`` attempt gets its own timeout. If every attempt times
+/// out, ``stat()`` raises ``opendal.exceptions.Unexpected``.
 ///
 /// Notes
 /// -----
-/// After an operation on a `Reader` or `Writer` has failed through
-/// all retries, the object is in an undefined state. Reusing it
-/// can lead to exceptions.
+/// Retrying a timed-out streaming or append write can replay data that
+/// the service has already stored.
 #[pyclass(module = "opendal.layers", extends=Layer)]
 #[derive(Clone)]
 pub struct RetryLayer(ocore::layers::RetryLayer);
@@ -49,7 +51,8 @@ impl RetryLayer {
     /// Parameters
     /// ----------
     /// max_times : Optional[int]
-    ///     Maximum number of retry attempts. Defaults to ``3``.
+    ///     Maximum retries after the first attempt of each wrapped I/O call.
+    ///     Set to ``0`` to disable retries by this layer. Defaults to ``3``.
     /// factor : Optional[float]
     ///     Backoff factor applied between retries. Must be a finite value
     ///     ``>= 1.0``. Defaults to ``2.0``.

@@ -126,15 +126,17 @@ class RetryLayer(Layer):
     """
     A layer that retries operations that fail with temporary errors.
 
-    Operations are retried if they fail with an error for which
-    `Error.is_temporary` returns `True`. If all retries are exhausted,
-    the error is marked as persistent and then returned.
+    OpenDAL decides whether to retry before raising a Python exception.
+    If retries run out, the call raises an exception for the last failure.
+
+    For example, if you apply ``TimeoutLayer`` first and then ``RetryLayer``,
+    each ``stat()`` attempt gets its own timeout. If every attempt times
+    out, ``stat()`` raises ``opendal.exceptions.Unexpected``.
 
     Notes
     -----
-    After an operation on a `Reader` or `Writer` has failed through
-    all retries, the object is in an undefined state. Reusing it
-    can lead to exceptions.
+    Retrying a timed-out streaming or append write can replay data that
+    the service has already stored.
     """
 
     def __new__(
@@ -152,7 +154,8 @@ class RetryLayer(Layer):
         Parameters
         ----------
         max_times : Optional[int]
-            Maximum number of retry attempts. Defaults to ``3``.
+            Maximum retries after the first attempt of each wrapped I/O call.
+            Set to ``0`` to disable retries by this layer. Defaults to ``3``.
         factor : Optional[float]
             Backoff factor applied between retries. Must be a finite value
             ``>= 1.0``. Defaults to ``2.0``.
@@ -181,9 +184,10 @@ class TimeoutLayer(Layer):
     A layer that adds timeouts to operations.
 
     Timeouts prevent slow or stalled work from hanging indefinitely, for
-    example when a TCP connection stops emitting IO events. Control
-    operations (such as `stat` and `delete`) and IO operations (such as
-    `read` and `write`) are bounded by separate timeouts.
+    example when a TCP connection stops emitting IO events. ``timeout``
+    applies to control operations such as ``stat`` and ``rename``.
+    ``io_timeout`` applies to each I/O step in operations such as ``read``,
+    ``write`` and ``delete``.
 
     Notes
     -----
@@ -204,10 +208,11 @@ class TimeoutLayer(Layer):
         ----------
         timeout : Optional[float]
             Timeout (in seconds) for control operations like ``stat`` and
-            ``delete``. Must be a positive, finite number. Defaults to ``60.0``.
+            ``rename``. Must be a positive, finite number. Defaults to ``60.0``.
         io_timeout : Optional[float]
-            Timeout (in seconds) for IO operations like ``read`` and
-            ``write``. Must be a positive, finite number. Defaults to ``10.0``.
+            Timeout (in seconds) for each I/O step in operations like ``read``,
+            ``write`` and ``delete``. Must be a positive, finite number.
+            Defaults to ``10.0``.
 
         Returns
         -------

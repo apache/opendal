@@ -433,7 +433,7 @@ impl CachedReader {
             self.args.clone().with_checksum(false)
         };
         let origin = self.source.read(&self.context, &self.path, args)?;
-        let (response, mut stream) = match origin
+        let (response, stream) = match origin
             .open(BytesRange::new(
                 aligned.start,
                 Some(aligned.end - aligned.start),
@@ -445,12 +445,14 @@ impl CachedReader {
             Err(error) => return Err(error.into()),
         };
         let response = response.into_metadata().filter(Metadata::is_file);
-        let (mut pointer, use_body) = if let Some(pointer) = response
+        let (mut pointer, stream) = if let Some(pointer) = response
             .as_ref()
             .and_then(|meta| Pointer::from_metadata(meta.clone(), observed_at))
         {
-            (pointer, true)
+            (pointer, Some(stream))
         } else if self.source.capability().stat() {
+            // Drop the stream so underlying read resources and permits are released before stat.
+            drop(stream);
             match self.stat(self.args.version(), checksum).await {
                 Ok(metadata) if metadata.is_file() => {
                     if response.as_ref().is_some_and(|response| {
@@ -463,7 +465,7 @@ impl CachedReader {
                     };
                     // `open` lacked a verifiable identity, so only publish the
                     // verified metadata and fetch chunks under identity checks.
-                    (pointer, false)
+                    (pointer, None)
                 }
                 Ok(_) => return Ok(None),
                 Err(error) if error.kind() == ErrorKind::NotFound => {
@@ -483,9 +485,9 @@ impl CachedReader {
         if aligned.start >= length {
             return Ok(None);
         }
-        let unit = if use_body {
+        let unit = if let Some(stream) = stream {
             let end = aligned.end.min(length);
-            let data = read_unit(&mut stream, end - aligned.start)
+            let data = read_unit(stream, end - aligned.start)
                 .await
                 .map_err(fill_open_error)?;
             if data.len() as u64 != end - aligned.start {
@@ -636,9 +638,9 @@ impl CachedReader {
             self.args.clone().with_checksum(false)
         };
         let origin = self.source.read(&self.context, &self.path, args)?;
-        let (response, mut stream) = origin.open(range).await.map_err(fill_open_error)?;
+        let (response, stream) = origin.open(range).await.map_err(fill_open_error)?;
         let verified = verify_response(&pointer, response.metadata(), version, etag)?;
-        let data = read_unit(&mut stream, end - start)
+        let data = read_unit(stream, end - start)
             .await
             .map_err(fill_open_error)?;
         if !verified {
@@ -721,7 +723,8 @@ fn verify_response(
     })
 }
 
-async fn read_unit(stream: &mut Box<dyn ReadStreamDyn>, expected: u64) -> Result<Buffer> {
+// Consume the stream so its resources (such as concurrency permits) are released before follow-up origin calls.
+async fn read_unit(mut stream: Box<dyn ReadStreamDyn>, expected: u64) -> Result<Buffer> {
     let mut bytes = 0_u64;
     let mut parts = Vec::new();
     loop {

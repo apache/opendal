@@ -7419,6 +7419,7 @@ dependencies = [
  "opendal-core",
  "opendal-executor-tokio",
  "opendal-layer-checksum",
+ "opendal-layer-concurrent-limit",
  "opendal-layer-throttle",
  "opendal-service-fs",
  "opendal-service-http",

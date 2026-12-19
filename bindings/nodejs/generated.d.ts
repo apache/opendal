@@ -361,36 +361,30 @@ export declare class Lister {
 }
 
 /**
- * Logging layer
+ * Records storage operations and outbound HTTP requests through Rust's `log` facade.
  *
- * Add log for every operation.
+ * The Node.js binding does not install a backend for Rust's `log` facade, so
+ * setting `RUST_LOG` alone does not enable `LoggingLayer` output.
  *
  * # Logging
  *
- * - OpenDAL will log in structural way.
- * - Every operation will start with a `started` log entry.
- * - Every operation will finish with the following status:
- *   - `succeeded`: the operation is successful, but might have more to take.
- *   - `finished`: the whole operation is finished.
- *   - `failed`: the operation returns an unexpected error.
- * - The default log level while expected error happened is `Warn`.
- * - The default log level while unexpected failure happened is `Error`.
+ * - OpenDAL emits structured logs through `opendal::services` and `opendal::services::http`.
+ * - Operations log `started` on entry and record lifecycle and outcome events
+ *   (such as `finished`, `succeeded`, or `failed`).
+ * - Normal operation events log at `Debug`, expected errors log at `Warn`,
+ *   and unexpected errors log at `Error`.
  *
  * # Examples
  *
  * ```javascript
- * const op = new Operator("fs", { root: "/tmp" })
+ * import { Operator, LoggingLayer } from 'opendal'
  *
- * const logging = new LoggingLayer();
- * op.layer(logging.build());
- * ```
+ * const op = new Operator('memory')
+ * const logging = new LoggingLayer()
  *
- * # Output
- *
- * To enable logging output, set the `RUST_LOG` environment variable:
- *
- * ```shell
- * RUST_LOG=debug node app.js
+ * const loggedOp = op.layer(logging.build())
+ * await loggedOp.write('hello.txt', 'Hello, World!')
+ * console.log((await loggedOp.read('hello.txt')).toString())
  * ```
  */
 export declare class LoggingLayer {

@@ -20,7 +20,7 @@
 import { readFileSync } from 'node:fs'
 import { assert } from 'vitest'
 
-const declarations = readFileSync(new URL('../generated.d.ts', import.meta.url), 'utf8')
+const declarations = readFileSync(new URL('../generated.d.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 
 export function declared(kind, name) {
   const body = declarations.match(new RegExp(`^export ${kind} ${name} \\{\\n([\\s\\S]*?)^\\}`, 'm'))

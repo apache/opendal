@@ -20,7 +20,9 @@
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import ts from 'typescript'
 import { describe, expect, test } from 'vitest'
 
 import defaultExport, * as esm from 'opendal'
@@ -41,6 +43,34 @@ function parseRuntimeExportsFromDts() {
     }
   }
   return names.sort()
+}
+
+function typeCheckModule(fileName, source) {
+  const virtualFile = path.join(packageDirectory, fileName)
+  const options = {
+    module: ts.ModuleKind.NodeNext,
+    moduleResolution: ts.ModuleResolutionKind.NodeNext,
+    target: ts.ScriptTarget.ES2022,
+    strict: true,
+    noEmit: true,
+    types: ['node'],
+  }
+  const baseHost = ts.createCompilerHost(options)
+  const canonicalVirtualFile = baseHost.getCanonicalFileName(path.resolve(virtualFile))
+  const isVirtual = (candidate) => baseHost.getCanonicalFileName(path.resolve(candidate)) === canonicalVirtualFile
+  const host = {
+    ...baseHost,
+    getCurrentDirectory: () => packageDirectory,
+    fileExists: (candidate) => (isVirtual(candidate) ? true : baseHost.fileExists(candidate)),
+    readFile: (candidate) => (isVirtual(candidate) ? source : baseHost.readFile(candidate)),
+    getSourceFile: (candidate, languageVersion, onError, shouldCreateNewSourceFile) =>
+      isVirtual(candidate)
+        ? ts.createSourceFile(candidate, source, languageVersion)
+        : baseHost.getSourceFile(candidate, languageVersion, onError, shouldCreateNewSourceFile),
+    writeFile: () => {},
+  }
+  const program = ts.createProgram([virtualFile], options, host)
+  return ts.getPreEmitDiagnostics(program)
 }
 
 describe('entrypoint exports parity', () => {
@@ -106,6 +136,37 @@ describe('entrypoint exports parity', () => {
     expect(new cjs.layers.RetryLayer().build()).toBeTruthy()
     expect(new cjs.layers.ThrottleLayer(1024, 2048).build()).toBeTruthy()
     expect(new cjs.layers.TimeoutLayer().build()).toBeTruthy()
+  })
+
+  test('index.d.ts declares layers namespace with every layer constructor', () => {
+    const constructorChecks = declaredLayers
+      .map((name) => `const check${name}: typeof ${name} = layers.${name}; void check${name}`)
+      .join('\n')
+    const validSource = `
+      import {
+        ${declaredLayers.join(',\n        ')},
+        layers,
+        Operator,
+      } from 'opendal'
+
+      ${constructorChecks}
+
+      const op = new Operator('memory')
+      op.layer(new layers.CapabilityOverrideLayer('read=false').build())
+        .layer(new layers.ConcurrentLimitLayer(4).build())
+        .layer(new layers.LoggingLayer().build())
+        .layer(new layers.RetryLayer().build())
+        .layer(new layers.ThrottleLayer(1024, 2048).build())
+        .layer(new layers.TimeoutLayer().build())
+    `
+    const diagnostics = typeCheckModule('__entrypoint_layers_typecheck__.mts', validSource)
+    expect(diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'))).toEqual([])
+
+    const invalidDiagnostics = typeCheckModule(
+      '__entrypoint_layers_invalid_typecheck__.mts',
+      `import { layers } from 'opendal'\nvoid new layers.NonExistentLayer()\n`,
+    )
+    expect(invalidDiagnostics.some((d) => d.code === 2339)).toBe(true)
   })
 
   test('CJS stream wrappers handle errors, string encodings, and destroy in isolation', () => {

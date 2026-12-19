@@ -57,9 +57,19 @@ runs:
       run: echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
 
     - name: Cache contributor data
+      # Pull requests only restore: an entry saved from a PR ref is not visible to other PRs.
+      if: github.event_name != 'pull_request'
       uses: actions/cache@v6
       with:
         path: website/.cache/contributors/
         # One entry a day. Each run starts from the newest and fetches only what changed.
+        key: website-contributors-${{ steps.contributors-day.outputs.day }}
+        restore-keys: website-contributors-
+
+    - name: Restore contributor data
+      if: github.event_name == 'pull_request'
+      uses: actions/cache/restore@v6
+      with:
+        path: website/.cache/contributors/
         key: website-contributors-${{ steps.contributors-day.outputs.day }}
         restore-keys: website-contributors-

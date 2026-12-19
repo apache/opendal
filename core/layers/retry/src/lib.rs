@@ -838,7 +838,7 @@ impl<R: oio::Read + 'static, I: RetryInterceptor> oio::Read for RetryReader<R, I
                 read: 0,
                 has_progress: false,
                 identity,
-                terminal_conflict: None,
+                terminal_error: None,
                 policy: self.policy.clone(),
                 executor: self.executor.clone(),
                 deposited: self.deposited.clone(),
@@ -1005,6 +1005,39 @@ impl ReadStreamIdentity {
     }
 }
 
+struct TerminalReadError {
+    kind: ErrorKind,
+    message: String,
+    persistent: bool,
+}
+
+impl TerminalReadError {
+    fn conflict(message: &'static str) -> Self {
+        Self {
+            kind: ErrorKind::Conflict,
+            message: message.to_string(),
+            persistent: true,
+        }
+    }
+
+    fn from_error(err: &Error) -> Self {
+        Self {
+            kind: err.kind(),
+            message: err.message().to_string(),
+            persistent: err.is_persistent(),
+        }
+    }
+
+    fn to_error(&self) -> Error {
+        let mut err =
+            Error::new(self.kind, self.message.clone()).with_operation("RetryReadStream::read");
+        if self.persistent {
+            err = err.set_persistent();
+        }
+        err
+    }
+}
+
 struct RetryReadStream<R, I> {
     reader: Arc<R>,
     stream: Option<Box<dyn oio::ReadStreamDyn>>,
@@ -1012,7 +1045,7 @@ struct RetryReadStream<R, I> {
     read: u64,
     has_progress: bool,
     identity: Option<ReadStreamIdentity>,
-    terminal_conflict: Option<&'static str>,
+    terminal_error: Option<TerminalReadError>,
     policy: RetryPolicy<I>,
     executor: Executor,
     deposited: Option<Arc<AtomicBool>>,
@@ -1020,10 +1053,8 @@ struct RetryReadStream<R, I> {
 
 impl<R: oio::Read, I: RetryInterceptor> oio::ReadStream for RetryReadStream<R, I> {
     async fn read(&mut self) -> Result<Buffer> {
-        if let Some(message) = self.terminal_conflict {
-            return Err(Error::new(ErrorKind::Conflict, message)
-                .with_operation("RetryReadStream::read")
-                .set_persistent());
+        if let Some(failure) = &self.terminal_error {
+            return Err(failure.to_error());
         }
         let mut stream = self.stream.take();
         if stream.is_none() && self.policy.budget.is_some() && self.range.size() != Some(self.read)
@@ -1048,12 +1079,16 @@ impl<R: oio::Read, I: RetryInterceptor> oio::ReadStream for RetryReadStream<R, I
                         // Without the object size, the actual suffix length is
                         // unknown, so advancing it can duplicate bytes that the
                         // caller has already received.
-                        return Err(Error::new(
-                            ErrorKind::Unexpected,
-                            "cannot resume a suffix range after progress without the object size",
-                        )
-                        .with_operation("RetryReadStream::read")
-                        .set_persistent());
+                        let failure = TerminalReadError {
+                            kind: ErrorKind::Unexpected,
+                            message:
+                                "cannot resume a suffix range after progress without the object size"
+                                    .to_string(),
+                            persistent: true,
+                        };
+                        let err = failure.to_error();
+                        self.terminal_error = Some(failure);
+                        return Err(err);
                     }
                     if self.has_progress
                         && self
@@ -1061,11 +1096,11 @@ impl<R: oio::Read, I: RetryInterceptor> oio::ReadStream for RetryReadStream<R, I
                             .as_ref()
                             .is_some_and(ReadStreamIdentity::has_unverified_weak_etag)
                     {
-                        let message = "cannot resume read stream with weak etag";
-                        self.terminal_conflict = Some(message);
-                        return Err(Error::new(ErrorKind::Conflict, message)
-                            .with_operation("RetryReadStream::read")
-                            .set_persistent());
+                        let failure =
+                            TerminalReadError::conflict("cannot resume read stream with weak etag");
+                        let err = failure.to_error();
+                        self.terminal_error = Some(failure);
+                        return Err(err);
                     }
                     if !self.range.is_suffix() {
                         self.range.advance(self.read);
@@ -1078,28 +1113,30 @@ impl<R: oio::Read, I: RetryInterceptor> oio::ReadStream for RetryReadStream<R, I
                                 (Some(expected), Some(actual))
                                     if !expected.matches(actual, self.has_progress) =>
                                 {
-                                    let message = "object changed during read stream retry";
-                                    self.terminal_conflict = Some(message);
-                                    return Err(Error::new(ErrorKind::Conflict, message)
-                                        .with_operation("RetryReadStream::read")
-                                        .set_persistent());
+                                    let failure = TerminalReadError::conflict(
+                                        "object changed during read stream retry",
+                                    );
+                                    let err = failure.to_error();
+                                    self.terminal_error = Some(failure);
+                                    return Err(err);
                                 }
                                 (Some(_), None) => {
-                                    let message =
-                                        "object identity missing during read stream retry";
-                                    self.terminal_conflict = Some(message);
-                                    return Err(Error::new(ErrorKind::Conflict, message)
-                                        .with_operation("RetryReadStream::read")
-                                        .set_persistent());
+                                    let failure = TerminalReadError::conflict(
+                                        "object identity missing during read stream retry",
+                                    );
+                                    let err = failure.to_error();
+                                    self.terminal_error = Some(failure);
+                                    return Err(err);
                                 }
                                 (None, Some(actual))
                                     if self.has_progress && actual.has_unverified_weak_etag() =>
                                 {
-                                    let message = "cannot resume read stream with weak etag";
-                                    self.terminal_conflict = Some(message);
-                                    return Err(Error::new(ErrorKind::Conflict, message)
-                                        .with_operation("RetryReadStream::read")
-                                        .set_persistent());
+                                    let failure = TerminalReadError::conflict(
+                                        "cannot resume read stream with weak etag",
+                                    );
+                                    let err = failure.to_error();
+                                    self.terminal_error = Some(failure);
+                                    return Err(err);
                                 }
                                 (None, _) => {
                                     self.identity = reopened_identity;
@@ -1110,7 +1147,10 @@ impl<R: oio::Read, I: RetryInterceptor> oio::ReadStream for RetryReadStream<R, I
                             reopened
                         }
                         Err(err) => {
-                            retry.sleep_or_fail(&self.executor, err).await?;
+                            if let Err(err) = retry.sleep_or_fail(&self.executor, err).await {
+                                self.terminal_error = Some(TerminalReadError::from_error(&err));
+                                return Err(err);
+                            }
                             continue;
                         }
                     }
@@ -1133,11 +1173,16 @@ impl<R: oio::Read, I: RetryInterceptor> oio::ReadStream for RetryReadStream<R, I
                 // An unresolved suffix range cannot be advanced safely after
                 // progress. Preserve the original error and stop retrying.
                 Err(err) if err.is_temporary() && self.range.is_suffix() && self.read > 0 => {
-                    return Err(err.set_persistent());
+                    let err = err.set_persistent();
+                    self.terminal_error = Some(TerminalReadError::from_error(&err));
+                    return Err(err);
                 }
                 Err(err) => {
                     drop(active);
-                    retry.sleep_or_fail(&self.executor, err).await?;
+                    if let Err(err) = retry.sleep_or_fail(&self.executor, err).await {
+                        self.terminal_error = Some(TerminalReadError::from_error(&err));
+                        return Err(err);
+                    }
                 }
             }
         };

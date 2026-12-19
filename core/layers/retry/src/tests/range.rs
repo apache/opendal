@@ -381,3 +381,208 @@ async fn resolved_suffix_range_resumes_across_multiple_failures() -> Result<()> 
     );
     Ok(())
 }
+
+#[derive(Clone)]
+struct PermanentFailReader {
+    opens: Arc<AtomicUsize>,
+}
+
+impl oio::StreamRead for PermanentFailReader {
+    async fn open(&self, _: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
+        self.opens.fetch_add(1, Ordering::SeqCst);
+        Ok((RpRead::default(), Box::new(PermanentFailStream)))
+    }
+}
+
+struct PermanentFailStream;
+
+impl oio::ReadStream for PermanentFailStream {
+    async fn read(&mut self) -> Result<Buffer> {
+        Err(Error::new(ErrorKind::PermissionDenied, "access denied"))
+    }
+}
+
+#[derive(Clone)]
+struct ReopenPermanentFailReader {
+    opens: Arc<AtomicUsize>,
+}
+
+impl oio::StreamRead for ReopenPermanentFailReader {
+    async fn open(&self, _: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
+        let open = self.opens.fetch_add(1, Ordering::SeqCst);
+        if open == 0 {
+            return Ok((
+                RpRead::new(MetadataBuilder::file(5).build()),
+                Box::new(MockRangeStream {
+                    buf: Buffer::from(Bytes::from_static(b"01")),
+                    fail_after: true,
+                }),
+            ));
+        }
+        Err(Error::new(ErrorKind::PermissionDenied, "reopen denied"))
+    }
+}
+
+#[tokio::test]
+async fn terminal_read_failure_poisons_stream_without_reopening() -> Result<()> {
+    // 1. Permanent error poisons the stream so a second read does not reopen.
+    let opens = Arc::new(AtomicUsize::new(0));
+    let reader = RetryReader::new(
+        oio::StreamReader::new(PermanentFailReader {
+            opens: opens.clone(),
+        }),
+        RetryLayer::new()
+            .with_min_delay(Duration::ZERO)
+            .with_max_delay(Duration::ZERO)
+            .policy,
+        test_executor(),
+    );
+    let (_, mut stream) = oio::Read::open(&reader, BytesRange::default()).await?;
+    let err1 = oio::ReadStream::read(&mut stream)
+        .await
+        .expect_err("permanent read error must fail");
+    assert_eq!(err1.kind(), ErrorKind::PermissionDenied);
+    assert!(err1.is_permanent());
+    assert_eq!(opens.load(Ordering::SeqCst), 1);
+
+    let err2 = oio::ReadStream::read(&mut stream)
+        .await
+        .expect_err("poisoned stream must stay failed");
+    assert_eq!(err2.kind(), ErrorKind::PermissionDenied);
+    assert!(err2.is_permanent());
+    assert_eq!(err2.message(), err1.message());
+    assert!(err2.to_string().contains("at RetryReadStream::read"));
+    assert_eq!(opens.load(Ordering::SeqCst), 1);
+
+    // 2. Exhausting max_times poisons the stream instead of starting a fresh retry loop.
+    let inner = MockRangeReader::new(b"01234", Some(5), vec![1, 0, 0]);
+    let reader = RetryReader::new(
+        oio::StreamReader::new(inner.clone()),
+        RetryLayer::new()
+            .with_max_times(1)
+            .with_min_delay(Duration::ZERO)
+            .with_max_delay(Duration::ZERO)
+            .policy,
+        test_executor(),
+    );
+    let (_, mut stream) = oio::Read::open(&reader, BytesRange::from(0..5)).await?;
+    assert_eq!(
+        oio::ReadStream::read(&mut stream).await?.to_bytes(),
+        Bytes::from_static(b"0")
+    );
+    let err1 = oio::ReadStream::read(&mut stream)
+        .await
+        .expect_err("exhausting max_times must fail");
+    assert_eq!(err1.kind(), ErrorKind::RateLimited);
+    assert!(err1.is_persistent());
+    assert_eq!(inner.ranges().len(), 2);
+
+    let err2 = oio::ReadStream::read(&mut stream)
+        .await
+        .expect_err("exhausted stream must stay failed without reopening");
+    assert_eq!(err2.kind(), ErrorKind::RateLimited);
+    assert!(err2.is_persistent());
+    assert_eq!(err2.message(), err1.message());
+    assert_eq!(inner.ranges().len(), 2);
+
+    // 3. Unresolved suffix failure after progress preserves the original error with and without budget.
+    for with_budget in [false, true] {
+        let inner = MockRangeReader::new(b"abcd", None, vec![2]);
+        let mut layer = RetryLayer::new()
+            .with_min_delay(Duration::ZERO)
+            .with_max_delay(Duration::ZERO);
+        if with_budget {
+            layer = layer.with_budget(RecordingBudget::default());
+        }
+        let reader = RetryReader::new(
+            oio::StreamReader::new(inner.clone()),
+            layer.policy,
+            test_executor(),
+        );
+        let (_, mut stream) = oio::Read::open(&reader, BytesRange::suffix(6)).await?;
+        assert_eq!(
+            oio::ReadStream::read(&mut stream).await?.to_bytes(),
+            Bytes::from_static(b"ab")
+        );
+        let err1 = oio::ReadStream::read(&mut stream)
+            .await
+            .expect_err("unresolved suffix error after progress must fail");
+        assert_eq!(err1.kind(), ErrorKind::RateLimited);
+        assert!(err1.is_persistent());
+
+        let err2 = oio::ReadStream::read(&mut stream)
+            .await
+            .expect_err("second read after suffix failure must preserve original error");
+        assert_eq!(err2.kind(), ErrorKind::RateLimited);
+        assert!(err2.is_persistent());
+        assert_eq!(err2.message(), err1.message());
+        assert!(err2.to_string().contains("at RetryReadStream::read"));
+        assert_eq!(inner.ranges(), vec![BytesRange::suffix(6)]);
+    }
+
+    // 4. Terminal failure while reopening after progress poisons the stream without a third open.
+    let opens = Arc::new(AtomicUsize::new(0));
+    let reader = RetryReader::new(
+        oio::StreamReader::new(ReopenPermanentFailReader {
+            opens: opens.clone(),
+        }),
+        RetryLayer::new()
+            .with_min_delay(Duration::ZERO)
+            .with_max_delay(Duration::ZERO)
+            .policy,
+        test_executor(),
+    );
+    let (_, mut stream) = oio::Read::open(&reader, BytesRange::from(0..5)).await?;
+    assert_eq!(
+        oio::ReadStream::read(&mut stream).await?.to_bytes(),
+        Bytes::from_static(b"01")
+    );
+    let err1 = oio::ReadStream::read(&mut stream)
+        .await
+        .expect_err("permanent reopen failure must fail");
+    assert_eq!(err1.kind(), ErrorKind::PermissionDenied);
+    assert!(err1.is_permanent());
+    assert_eq!(opens.load(Ordering::SeqCst), 2);
+
+    let err2 = oio::ReadStream::read(&mut stream)
+        .await
+        .expect_err("reopen failure must poison the stream");
+    assert_eq!(err2.kind(), ErrorKind::PermissionDenied);
+    assert!(err2.is_permanent());
+    assert_eq!(err2.message(), err1.message());
+    assert!(err2.to_string().contains("at RetryReadStream::read"));
+    assert_eq!(opens.load(Ordering::SeqCst), 2);
+
+    // 5. Missing executor timer on a temporary error poisons the stream with ConfigInvalid.
+    let inner = MockRangeReader::new(b"01234", Some(5), vec![1]);
+    let reader = RetryReader::new(
+        oio::StreamReader::new(inner.clone()),
+        RetryLayer::new()
+            .with_min_delay(Duration::ZERO)
+            .with_max_delay(Duration::ZERO)
+            .policy,
+        Executor::with(()),
+    );
+    let (_, mut stream) = oio::Read::open(&reader, BytesRange::from(0..5)).await?;
+    assert_eq!(
+        oio::ReadStream::read(&mut stream).await?.to_bytes(),
+        Bytes::from_static(b"0")
+    );
+    let err1 = oio::ReadStream::read(&mut stream)
+        .await
+        .expect_err("missing timer must fail with ConfigInvalid");
+    assert_eq!(err1.kind(), ErrorKind::ConfigInvalid);
+    assert!(err1.is_permanent());
+    assert_eq!(inner.ranges().len(), 1);
+
+    let err2 = oio::ReadStream::read(&mut stream)
+        .await
+        .expect_err("missing timer failure must poison the stream");
+    assert_eq!(err2.kind(), ErrorKind::ConfigInvalid);
+    assert!(err2.is_permanent());
+    assert_eq!(err2.message(), err1.message());
+    assert!(err2.to_string().contains("at RetryReadStream::read"));
+    assert_eq!(inner.ranges().len(), 1);
+
+    Ok(())
+}

@@ -56,6 +56,8 @@ impl oio::StreamRead for S3Reader {
         let args = self.args.clone();
         let error_ctx = ErrorContext::new(ServiceOperation("GetObject"))
             .with_caller_condition(args.is_conditional());
+        // S3 can return 200 when If-Match passes and If-Unmodified-Since fails.
+        let if_unmodified_since = args.if_match().and_then(|_| args.if_unmodified_since());
         let resp = backend
             .core
             .s3_get_object(&self.ctx, path, range, &args)
@@ -67,10 +69,26 @@ impl oio::StreamRead for S3Reader {
             && (status == StatusCode::OK
                 || resp.headers().contains_key(http::header::CONTENT_RANGE));
         let (rp, stream) = match status {
-            StatusCode::OK | StatusCode::PARTIAL_CONTENT => (
-                RpRead::new(parse_into_s3_metadata(path, resp.headers(), checksum)?),
-                resp.into_body(),
-            ),
+            StatusCode::OK | StatusCode::PARTIAL_CONTENT => {
+                let metadata = parse_into_s3_metadata(path, resp.headers(), checksum)?;
+                if let Some(cutoff) = if_unmodified_since {
+                    let last_modified = metadata.last_modified().ok_or_else(|| {
+                        Error::new(
+                            ErrorKind::Unsupported,
+                            "cannot verify If-Unmodified-Since with If-Match without Last-Modified",
+                        )
+                    })?;
+                    // Last-Modified has whole-second precision, so comparing it to the
+                    // cutoff is equivalent to comparing with the sent HTTP-date.
+                    if last_modified > cutoff {
+                        return Err(Error::new(
+                            ErrorKind::ConditionNotMatch,
+                            "object was modified after If-Unmodified-Since",
+                        ));
+                    }
+                }
+                (RpRead::new(metadata), resp.into_body())
+            }
             _ => {
                 let (part, mut body) = resp.into_parts();
                 let buf = body.to_buffer().await?;

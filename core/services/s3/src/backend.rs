@@ -1829,6 +1829,60 @@ mod tests {
         Ok(())
     }
 
+    struct ReadConditionResponse(Option<&'static str>);
+
+    impl HttpTransport for ReadConditionResponse {
+        async fn fetch(&self, request: Request<Buffer>) -> Result<Response<HttpBody>> {
+            assert_eq!(request.method(), Method::GET);
+            let mut response = Response::builder().header(http::header::CONTENT_LENGTH, "9");
+            if let Some(last_modified) = self.0 {
+                response = response.header(http::header::LAST_MODIFIED, last_modified);
+            }
+            let body = Buffer::from(Bytes::from_static(b"123456789"));
+            Ok(response
+                .body(HttpBody::new(futures::stream::iter([Ok(body)]), Some(9)))
+                .unwrap())
+        }
+    }
+
+    #[tokio::test]
+    async fn test_read_with_if_match_and_if_unmodified_since() -> Result<()> {
+        const LAST_MODIFIED: &str = "Thu, 01 Jan 1970 00:00:00 GMT";
+        let op = Operator::new(
+            S3Builder::default()
+                .bucket("example")
+                .region("us-east-1")
+                .skip_signature(),
+        )?;
+        let with_response = |last_modified| {
+            let transport = HttpTransporter::new(ReadConditionResponse(last_modified));
+            op.clone()
+                .with_context(OperationContext::new().with_http_transport(transport))
+        };
+
+        for (last_modified, cutoff_millis, expected_error) in [
+            (Some(LAST_MODIFIED), 0, None),
+            (Some(LAST_MODIFIED), 999, None),
+            (Some(LAST_MODIFIED), -1, Some(ErrorKind::ConditionNotMatch)),
+            (None, 0, Some(ErrorKind::Unsupported)),
+        ] {
+            let result = with_response(last_modified)
+                .read_with("file")
+                .if_match("\"etag\"")
+                .if_unmodified_since(Timestamp::from_millisecond(cutoff_millis)?)
+                .await;
+            assert_eq!(
+                result.as_ref().err().map(Error::kind),
+                expected_error,
+                "cutoff {cutoff_millis} ms and Last-Modified {last_modified:?}"
+            );
+            if let Ok(buffer) = result {
+                assert_eq!(buffer.to_bytes(), Bytes::from_static(b"123456789"));
+            }
+        }
+        Ok(())
+    }
+
     struct ReadChecksumTransport {
         requests: Arc<Mutex<Vec<(Method, bool)>>>,
     }
@@ -3133,6 +3187,46 @@ mod tests {
                     request.uri,
                 );
             }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_s3_copy_paths_honor_default_acl() -> Result<()> {
+        const PART_SIZE: usize = 5 * 1024 * 1024;
+        let transport = S3ExpressMockTransport::new(CreateSessionOutcome::Success)
+            .with_source_content_length(2 * PART_SIZE as u64);
+        let builder = S3Builder::default()
+            .bucket("example")
+            .region("us-west-2")
+            .skip_signature()
+            .default_acl("public-read");
+        let ctx =
+            OperationContext::new().with_http_transport(HttpTransporter::new(transport.clone()));
+        let op = Operator::new(builder)?.with_context(ctx);
+
+        op.copy("source", "single").await?;
+        op.copy_with("source", "multipart").chunk(PART_SIZE).await?;
+
+        let requests = transport.requests();
+        let single = requests
+            .iter()
+            .find(|req| {
+                req.uri.query().is_none() && req.headers.contains_key(constants::X_AMZ_COPY_SOURCE)
+            })
+            .expect("CopyObject request must be captured");
+        let multipart = requests
+            .iter()
+            .find(|req| req.uri.query() == Some("uploads"))
+            .expect("CreateMultipartUpload request must be captured");
+        for request in [single, multipart] {
+            assert_eq!(
+                header(request, constants::X_AMZ_ACL),
+                "public-read",
+                "{} {}",
+                request.method,
+                request.uri,
+            );
         }
         Ok(())
     }

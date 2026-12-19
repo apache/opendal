@@ -369,9 +369,10 @@ export declare class Lister {
  * # Logging
  *
  * - OpenDAL emits structured logs through `opendal::services` and `opendal::services::http`.
- * - Operations log `started` on entry and record status events such as
- *   `succeeded` (more work remains), `finished`, or `failed` (an error occurred).
- * - Expected errors log at `Warn`, and unexpected errors log at `Error`.
+ * - Operations log `started` on entry and record lifecycle and outcome events
+ *   (such as `finished`, `succeeded`, or `failed`).
+ * - Normal operation events log at `Debug`, expected errors log at `Warn`,
+ *   and unexpected errors log at `Error`.
  *
  * # Examples
  *

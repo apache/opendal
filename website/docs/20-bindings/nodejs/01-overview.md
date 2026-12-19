@@ -55,5 +55,3 @@ npm install opendal
 2. [Connecting to your storage](./03-connecting.md) — build an operator for any service.
 3. [Common tasks](./04-tasks.md) — read, write, stream, list, copy, and presign.
 4. [Going to production](./05-production.md) — retry, timeouts, errors, observability.
-</content>
-</invoke>

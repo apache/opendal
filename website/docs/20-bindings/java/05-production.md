@@ -85,4 +85,3 @@ if (op.info.capability.copy) {
 Calling an unsupported operation throws an `OpenDALException` with code
 `Unsupported`, so capability checks are an optimization, not a requirement for
 safety.
-</content>

@@ -113,5 +113,3 @@ On musl-based Linux distributions such as Alpine, use the `linux-x86_64-musl` or
 
 [`Operator`]: https://opendal.apache.org/docs/java/org/apache/opendal/Operator.html
 [`AsyncOperator`]: https://opendal.apache.org/docs/java/org/apache/opendal/AsyncOperator.html
-</content>
-</invoke>

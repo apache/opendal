@@ -128,4 +128,3 @@ if (cap.copy) {
 `Capability` exposes boolean getters such as `read`, `write`, `copy`, `rename`,
 `list`, and `presign`. Calling an unsupported operation throws an error, so
 capability checks are an optimization, not a requirement for safety.
-</content>

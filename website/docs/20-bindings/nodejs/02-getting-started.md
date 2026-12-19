@@ -81,4 +81,3 @@ console.log(bs.toString());
 The sync variants cover the same operations (`statSync`, `listSync`,
 `deleteSync`, …). Use the async API in servers and request handlers; reach for
 the sync variants only in scripts and startup code where blocking is acceptable.
-</content>

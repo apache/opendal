@@ -88,4 +88,3 @@ An operator maps to one service and one root path. To work with two buckets or
 two roots, build two operators. Each operator owns a native resource, so close
 it when you are done — a try-with-resources block does this for you, or call
 `close()` explicitly.
-</content>

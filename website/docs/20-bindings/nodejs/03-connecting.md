@@ -79,4 +79,3 @@ const op = new Operator("s3", {
 
 An operator maps to one service and one root path. To work with two buckets or
 two roots, build two operators — they are lightweight handles.
-</content>

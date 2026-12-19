@@ -88,6 +88,11 @@ fn format_crc64(body: &Buffer) -> String {
     BASE64_STANDARD.encode(digest.finalize().to_le_bytes())
 }
 
+pub struct UserDelegation {
+    pub account: String,
+    pub provider: Arc<dyn ProvideCredentialDyn<Credential = Credential>>,
+}
+
 pub struct AzblobCore {
     pub info: ServiceInfo,
     pub capability: Capability,
@@ -101,7 +106,7 @@ pub struct AzblobCore {
     pub sign_ctx: Context,
     pub credential_provider: Arc<dyn ProvideCredentialDyn<Credential = Credential>>,
     pub request_signer: Arc<RequestSigner>,
-    pub user_delegation_account: Option<String>,
+    pub user_delegation: Option<UserDelegation>,
     pub signers: HttpTransportCache<Signer<Credential>>,
     pub user_delegation_granters:
         HttpTransportCache<(Granter<Credential>, UserDelegationSasGranter)>,
@@ -161,7 +166,7 @@ impl AzblobCore {
         &self,
         ctx: &OperationContext,
         req: Request<Buffer>,
-        account: &str,
+        delegation: &UserDelegation,
         path: &str,
         duration: Duration,
     ) -> Result<Request<Buffer>> {
@@ -181,11 +186,12 @@ impl AzblobCore {
         let (granter, operation) =
             self.user_delegation_granters
                 .get_or_init(ctx.http_transport(), |transport| {
-                    let operation = UserDelegationSasGranter::new(account, grant.clone())
-                        .with_trusted_endpoint(&self.endpoint);
+                    let operation =
+                        UserDelegationSasGranter::new(&delegation.account, grant.clone())
+                            .with_trusted_endpoint(&self.endpoint);
                     let granter = Granter::new(
                         self.sign_ctx.clone().with_http_send(transport),
-                        self.credential_provider.clone(),
+                        delegation.provider.clone(),
                         operation.clone(),
                     );
                     (granter, operation)
@@ -1179,7 +1185,7 @@ mod tests {
             sign_ctx: opendal_core::raw::reqsign_context(),
             credential_provider: Arc::new(StaticCredentialProvider::new_shared_key("acc", "a2V5")),
             request_signer: Arc::new(RequestSigner::new()),
-            user_delegation_account: None,
+            user_delegation: None,
             signers: HttpTransportCache::new(),
             user_delegation_granters: HttpTransportCache::new(),
         }

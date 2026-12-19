@@ -243,7 +243,7 @@ impl GcsCore {
                 "GCS XML reads do not support if_version_not_match",
             ));
         }
-        let p = build_absolute_path(&self.root, path);
+        let p = percent_encode_path(&build_absolute_path(&self.root, path));
 
         let mut url = format!("{}/{}/{}", self.endpoint, self.bucket, p);
 
@@ -599,7 +599,7 @@ impl GcsCore {
             ));
         }
 
-        let p = build_absolute_path(&self.root, path);
+        let p = percent_encode_path(&build_absolute_path(&self.root, path));
 
         let url = format!("{}/{}/{}", self.endpoint, self.bucket, p);
 
@@ -718,7 +718,7 @@ impl GcsCore {
                 "GCS XML stat does not support if_version_not_match",
             ));
         }
-        let p = build_absolute_path(&self.root, path);
+        let p = percent_encode_path(&build_absolute_path(&self.root, path));
 
         let mut url = format!("{}/{}/{}", self.endpoint, self.bucket, p);
 
@@ -1959,6 +1959,25 @@ mod tests {
         let query = rewrite.uri().query().unwrap();
         assert!(query.contains("ifGenerationMatch=123"));
         assert_eq!(query.matches("ifGenerationMatch=").count(), 1);
+    }
+
+    #[test]
+    fn test_xml_requests_encode_object_path() {
+        let mut core = test_core();
+        core.root = "/finance/archive/".to_string();
+        let path = "reports/monthly report.txt";
+        let expected = format!(
+            "/{}/finance/archive/reports/monthly%20report.txt",
+            core.bucket
+        );
+
+        for request in [
+            core.gcs_get_object_xml_request(path, BytesRange::default(), &OpRead::new()),
+            core.gcs_head_object_xml_request(path, &OpStat::new()),
+            core.gcs_insert_object_xml_request(path, &OpWrite::new(), Buffer::new()),
+        ] {
+            assert_eq!(request.unwrap().uri().path(), expected);
+        }
     }
 
     #[test]

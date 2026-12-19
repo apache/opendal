@@ -22,6 +22,12 @@ Use [`crate::GcsConfig`] for serializable configuration and this builder's
 methods for direct construction. The field and method documentation defines
 accepted values, defaults, and environment interaction.
 
+## Presigned requests
+
+Pass literal object names such as `reports/monthly report.txt` to
+`presign_read`, `presign_stat`, and `presign_write`. OpenDAL percent-encodes the
+object path before signing the GCS XML API request.
+
 ## Requester Pays
 
 Set `user_project` to the project ID or number to bill for requests to Requester

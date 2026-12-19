@@ -2330,7 +2330,8 @@ public interface ServiceConfig {
          * <p>Without <code>kerberos_keytab</code> or <code>kerberos_cache</code>, the client looks up this
          * principal's tickets in the default credential cache. When no
          * <code>kerberos_*</code> option is set, a client with Kerberos authentication uses
-         * the default principal of the default credential cache.</p>
+         * the default principal of the default credential cache, unless a token
+         * for the NameNode in <code>HADOOP_TOKEN_FILE_LOCATION</code> takes precedence.</p>
          */
         public final String kerberosPrincipal;
         /**
@@ -2364,6 +2365,10 @@ public interface ServiceConfig {
          * cluster must allow the impersonation through its <code>hadoop.proxyuser.*</code>
          * settings. When <code>user</code> is unset, the client uses <code>HADOOP_PROXY_USER</code>;
          * when that is also unset, it acts as the principal.</p>
+         * <p>Without <code>kerberos_*</code> options, a token for the NameNode in
+         * <code>HADOOP_TOKEN_FILE_LOCATION</code> takes precedence when the NameNode accepts
+         * tokens. The NameNode then treats the token's owner as the caller, and
+         * <code>user</code> does not change it.</p>
          */
         public final String user;
 

@@ -1891,17 +1891,17 @@ dependencies = [
 
 [[package]]
 name = "hadoop-native"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a5efbb02ecd9d527240824f7007d58727a272b0253a84eef9356cb06e49715fb"
+checksum = "57a3a6c7b9d629417768ead7a528b6ed5ff05530593a01ff37314942341547ba"
 dependencies = [
  "base64 0.23.1",
  "bumpalo",
  "bytes",
  "cbc",
- "chrono",
  "cipher",
  "des",
+ "dns-lookup",
  "hex",
  "hmac",
  "libloading",
@@ -1913,6 +1913,7 @@ dependencies = [
  "regex",
  "roxmltree",
  "socket2",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "uuid",
@@ -1958,14 +1959,13 @@ dependencies = [
 
 [[package]]
 name = "hdfs-native"
-version = "0.15.1"
+version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "89a1f466ea97a0d46da199e0fcb1683c4bed13b3972e7b19fcad98bc2bd54f90"
+checksum = "7d8ea9b9b6096d0ea4517616b156aac736a01adcfa2a5c824389c627eef78d3e"
 dependencies = [
  "aes",
  "base64 0.23.1",
  "bytes",
- "chrono",
  "cipher",
  "crc",
  "crc32c",
@@ -1976,7 +1976,6 @@ dependencies = [
  "hadoop-native",
  "log",
  "num-traits",
- "once_cell",
  "prost",
  "rand 0.10.4",
  "regex",
@@ -5321,9 +5320,9 @@ dependencies = [
 
 [[package]]
 name = "roxmltree"
-version = "0.21.2"
+version = "0.21.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9da7f59328b09405b181fee1018925fad50f157afb43c0c0f5c522c256dd5907"
+checksum = "4a9cd7b33b8883867a277a43930e18c9ba8a6e0c4950fddc95e4bab50609787a"
 dependencies = [
  "memchr",
 ]

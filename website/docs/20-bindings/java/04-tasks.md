@@ -292,4 +292,3 @@ try (AsyncOperator op = AsyncOperator.of("s3", conf)) {
 The overloads without options retain their existing behavior. Support for each
 option depends on the storage service. Send the returned method and headers
 along with the URI when using the presigned request.
-</content>

@@ -89,4 +89,3 @@ Call `op.blocking()` on an `AsyncOperator` to get a synchronous `Operator`
 backed by the same configuration.
 
 [`AsyncOperator`]: https://opendal.apache.org/docs/java/org/apache/opendal/AsyncOperator.html
-</content>

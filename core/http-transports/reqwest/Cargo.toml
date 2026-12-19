@@ -61,7 +61,11 @@ serde = { workspace = true, features = ["derive"] }
 bytes = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-rustls = { version = "0.23", default-features = false, features = ["ring"] }
+rustls = { version = "0.23", default-features = false, features = [
+  "ring",
+  "std",
+  "tls12",
+] }
 tokio = { workspace = true, features = [
   "io-util",
   "macros",

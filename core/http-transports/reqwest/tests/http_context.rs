@@ -30,6 +30,9 @@ use opendal_http_transport_reqwest::register_http_context;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 
+#[cfg(any(feature = "rustls", feature = "native-tls"))]
+mod fixtures;
+
 const TEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn load<const N: usize>(options: [(&str, &str); N]) -> Result<Operator> {
@@ -189,6 +192,29 @@ async fn read_and_total_timeouts_apply_to_the_response_body() -> Result<()> {
             .unwrap_err();
         assert_timeout(&error, "read data from http response");
     }
+    Ok(())
+}
+
+#[cfg(any(feature = "rustls", feature = "native-tls"))]
+#[tokio::test]
+async fn ca_path_extends_trust_only_for_the_configured_operator() -> Result<()> {
+    let op = load([("context.http.ca_path", fixtures::CA_PATH)])?;
+    let default = HttpTransporter::new(opendal_http_transport_reqwest::ReqwestTransport::default());
+    fixtures::assert_https(&default, fixtures::LOOPBACK, false).await;
+    fixtures::assert_https(op.context().http_transport(), fixtures::LOOPBACK, true).await;
+    Ok(())
+}
+
+#[cfg(any(feature = "rustls", feature = "native-tls"))]
+#[tokio::test]
+async fn ca_path_preserves_hostname_verification() -> Result<()> {
+    let op = load([("context.http.ca_path", fixtures::CA_PATH)])?;
+    fixtures::assert_https(
+        op.context().http_transport(),
+        include_bytes!("fixtures/wrong-host.pem"),
+        false,
+    )
+    .await;
     Ok(())
 }
 

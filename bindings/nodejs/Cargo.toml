@@ -229,7 +229,11 @@ opendal = { version = ">=0", path = "../../core", features = [
   "blocking",
   "layers-throttle",
 ] }
+opendal-http-transport-reqwest = { path = "../../core/http-transports/reqwest", default-features = false }
 tokio = { version = "1", features = ["sync"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [build-dependencies]
 napi-build = "2"

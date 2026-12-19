@@ -72,6 +72,8 @@ class HttpContextConfig(TypedDict, total=False):
     Supply positive durations for the timeouts.
     """
 
+    ca_path: str
+    """Path to a PEM file of additional trusted CA certificates for this operator."""
     proxy: str
     """The HTTP or HTTPS proxy URL."""
     no_proxy: list[str]

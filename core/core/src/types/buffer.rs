@@ -462,8 +462,6 @@ impl Buffer {
         BufferChunks {
             buffer: self.clone(),
             chunk_size,
-            position: 0,
-            len: self.len(),
         }
     }
 }
@@ -792,27 +790,26 @@ impl BufRead for Buffer {
 pub struct BufferChunks {
     buffer: Buffer,
     chunk_size: usize,
-    position: usize,
-    len: usize,
 }
 
 impl Iterator for BufferChunks {
     type Item = Buffer;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.position >= self.len {
+        let remaining = self.buffer.len();
+        if remaining == 0 {
             return None;
         }
 
-        let end = (self.position + self.chunk_size).min(self.len);
-        let chunk = self.buffer.slice(self.position..end);
-        self.position = end;
-        Some(chunk)
+        if remaining <= self.chunk_size {
+            Some(mem::take(&mut self.buffer))
+        } else {
+            Some(self.buffer.split_to(self.chunk_size))
+        }
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let remaining = self.len.saturating_sub(self.position);
-        let chunks = remaining.div_ceil(self.chunk_size);
+        let chunks = self.buffer.len().div_ceil(self.chunk_size);
         (chunks, Some(chunks))
     }
 }
@@ -1280,6 +1277,33 @@ mod tests {
     fn test_buffer_chunks_zero_panics() {
         let buf = Buffer::from(Bytes::from("abc"));
         let _ = buf.chunks(0);
+    }
+
+    #[test]
+    fn test_buffer_chunks_sliced_and_size_hint() {
+        let buf = Buffer::from(vec![
+            Bytes::from("ab"),
+            Bytes::from("cde"),
+            Bytes::from("f"),
+            Bytes::from("ghij"),
+        ]);
+
+        let mut iter = buf.slice(1..8).chunks(3);
+        assert_eq!(iter.len(), 3);
+        assert_eq!(iter.size_hint(), (3, Some(3)));
+        assert_eq!(iter.next().unwrap().to_bytes(), Bytes::from("bcd"));
+        assert_eq!(iter.len(), 2);
+        assert_eq!(iter.next().unwrap().to_bytes(), Bytes::from("efg"));
+        assert_eq!(iter.len(), 1);
+        assert_eq!(iter.next().unwrap().to_bytes(), Bytes::from("h"));
+        assert_eq!(iter.len(), 0);
+        assert!(iter.next().is_none());
+
+        let mut single = buf.chunks(100);
+        assert_eq!(single.len(), 1);
+        assert_eq!(single.next().unwrap().to_bytes(), Bytes::from("abcdefghij"));
+        assert_eq!(single.len(), 0);
+        assert!(single.next().is_none());
     }
 
     /// This setup will return

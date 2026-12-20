@@ -120,10 +120,14 @@ class GoReleaseTests(unittest.TestCase):
             zip_bytes = f"module-zip-{target}".encode()
             prefix.with_suffix(prefix.suffix + ".zip").write_bytes(zip_bytes)
             prefix.with_suffix(prefix.suffix + ".mod").write_text(
-                f"module {go.COMPANIONS}/{target}\n"
+                f"module {go.COMPANIONS}/{target}\n",
+                encoding="utf-8",
+                newline="\n",
             )
             prefix.with_suffix(prefix.suffix + ".info").write_text(
-                '{"Version":"v0.59.6"}'
+                '{"Version":"v0.59.6"}',
+                encoding="utf-8",
+                newline="\n",
             )
             (folder / go.IDENTITY).write_text(
                 json.dumps(
@@ -135,7 +139,9 @@ class GoReleaseTests(unittest.TestCase):
                         "Sum": "h1:" + "x" * 43 + "=",
                         "GoModSum": "h1:" + "y" * 43 + "=",
                     }
-                )
+                ),
+                encoding="utf-8",
+                newline="\n",
             )
         bundle = root / "bundle"
         go.freeze(self.release, proxy, bundle, previous)
@@ -150,10 +156,14 @@ class GoReleaseTests(unittest.TestCase):
             for target in go.TARGETS:
                 name = go.asset_name(target, self.release.core_tag, "zip")
                 (signatures / f"{name}.asc").write_text(
-                    f"frozen fixture signature for {target}"
+                    f"frozen fixture signature for {target}",
+                    encoding="utf-8",
+                    newline="\n",
                 )
                 (signatures / f"{name}.sha256").write_text(
-                    f"{go.file_hash(bundle / name)}  {name}\n"
+                    f"{go.file_hash(bundle / name)}  {name}\n",
+                    encoding="utf-8",
+                    newline="\n",
                 )
             remote = root / "github-release"
             remote.mkdir()
@@ -288,6 +298,42 @@ class GoReleaseTests(unittest.TestCase):
                     go.upload(self.release, bundle, signatures)
                 self.assertEqual(deleted, [failed_id])
 
+    def test_upload_rejects_crlf_checksum_before_touching_github(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bundle = self.make_bundle(root)
+            signatures = root / "signatures"
+            signatures.mkdir()
+            for target in go.TARGETS:
+                name = go.asset_name(target, self.release.core_tag, "zip")
+                (signatures / f"{name}.asc").write_text(
+                    f"frozen fixture signature for {target}",
+                    encoding="utf-8",
+                    newline="\n",
+                )
+                (signatures / f"{name}.sha256").write_text(
+                    f"{go.file_hash(bundle / name)}  {name}\n",
+                    encoding="utf-8",
+                    newline="\n",
+                )
+            crlf_name = go.asset_name(go.TARGETS[0], self.release.core_tag, "zip")
+            (signatures / f"{crlf_name}.sha256").write_bytes(
+                f"{go.file_hash(bundle / crlf_name)}  {crlf_name}\r\n".encode()
+            )
+            with (
+                patch.object(go, "release_assets") as assets,
+                patch.object(lifecycle, "gh") as gh,
+                patch.object(lifecycle, "api") as api,
+            ):
+                with self.assertRaisesRegex(
+                    ValueError,
+                    f"frozen Go checksum differs from identity: {crlf_name}",
+                ):
+                    go.upload(self.release, bundle, signatures)
+                assets.assert_not_called()
+                gh.assert_not_called()
+                api.assert_not_called()
+
     def test_a_published_prior_family_must_finish_its_go_lists_before_the_next(self):
         later = go.GoRelease("b" * 40, "0.59.7", "0.2.1")
         published = {
@@ -379,7 +425,9 @@ class GoReleaseTests(unittest.TestCase):
                     go.verify_public_companions(identity)
 
     def test_lifecycle_retries_the_signed_tag_until_the_root_proxy_serves_it(self):
-        with tempfile.TemporaryDirectory(prefix="od-go-test-", dir="/tmp") as tmp:
+        with tempfile.TemporaryDirectory(
+            prefix="od-go-test-", dir="/tmp" if Path("/tmp").is_dir() else None
+        ) as tmp:
             root = Path(tmp)
             repo, remote = root / "repo", root / "remote.git"
             command = lifecycle.command

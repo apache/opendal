@@ -178,7 +178,9 @@ def freeze(release, proxy, output, previous=()):
     versions = sorted({*previous, release.core_tag}, key=version_key)
     for target in TARGETS:
         directory = proxy / proxy_path(target)
-        identity["modules"][target] = json.loads((directory / IDENTITY).read_text())
+        identity["modules"][target] = json.loads(
+            (directory / IDENTITY).read_text(encoding="utf-8")
+        )
         for extension in (*EXTENSIONS, "list"):
             asset = output / asset_name(target, release.core_tag, extension)
             if extension == "list":
@@ -287,7 +289,9 @@ def sign(release, bundle, output):
     identity = validate_bundle(release, bundle)
     fingerprint = signing_fingerprint()
     output.mkdir(parents=True)
-    with tempfile.TemporaryDirectory(prefix="od-go-sign-", dir="/tmp") as home:
+    with tempfile.TemporaryDirectory(
+        prefix="od-go-sign-", dir="/tmp" if Path("/tmp").is_dir() else None
+    ) as home:
         gpg = ["gpg", "--homedir", home, "--batch"]
         try:
             lifecycle.command(*gpg, "--import", data=os.environ["GPG_SECRET_KEY"])
@@ -343,7 +347,7 @@ def upload(release, bundle, signatures):
     for target in TARGETS:
         name = asset_name(target, release.core_tag, "zip")
         checksum = signatures / f"{name}.sha256"
-        if checksum.read_text() != f"{identity['sha256'][name]}  {name}\n":
+        if checksum.read_bytes() != f"{identity['sha256'][name]}  {name}\n".encode():
             raise ValueError(f"frozen Go checksum differs from identity: {name}")
         for extension in EXTENSIONS:
             asset = asset_name(target, release.core_tag, extension)
@@ -566,7 +570,9 @@ def ensure_tag(release):
     ref = f"refs/tags/{tag}"
     remote = lifecycle.command("git", "ls-remote", "--refs", "origin", ref)
     fingerprint = signing_fingerprint()
-    with tempfile.TemporaryDirectory(prefix="od-go-tag-", dir="/tmp") as home:
+    with tempfile.TemporaryDirectory(
+        prefix="od-go-tag-", dir="/tmp" if Path("/tmp").is_dir() else None
+    ) as home:
         gpg = ["gpg", "--homedir", home, "--batch"]
         git_env = os.environ | {"GNUPGHOME": home}
         git = ["git", "-c", "gpg.format=openpgp", "-c", "gpg.program=gpg"]

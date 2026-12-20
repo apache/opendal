@@ -932,7 +932,9 @@ class LifecycleTests(unittest.TestCase):
             )
 
     def test_real_git_signed_final_refs(self):
-        with tempfile.TemporaryDirectory(prefix="od-ref-test-", dir="/tmp") as tmp:
+        with tempfile.TemporaryDirectory(
+            prefix="od-ref-test-", dir="/tmp" if Path("/tmp").is_dir() else None
+        ) as tmp:
             root = Path(tmp)
             remote, checkout = root / "remote.git", root / "checkout"
             with local_signing_identity(root) as identity:

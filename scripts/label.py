@@ -50,7 +50,9 @@ SIZES = {"XS": 10, "S": 30, "M": 100, "L": 500, "XL": 1000, "XXL": float("inf")}
 
 
 def component_labels(root=ROOT):
-    services = json.loads((root / "website/data/services.json").read_text())["services"]
+    services = json.loads(
+        (root / "website/data/services.json").read_text(encoding="utf-8")
+    )["services"]
     labels = {
         "core": "Rust core, layers and HTTP transports.",
         "website": "Project website.",
@@ -463,7 +465,9 @@ def main():
         sync_labels(github)
         return
 
-    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+    event = json.loads(
+        Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8")
+    )
     if args.command == "event":
         label_event(github, event, apply=args.apply)
         return

@@ -50,7 +50,9 @@ def signed_archive(downloads, package, identity):
 
 class VerifySourceTests(unittest.TestCase):
     def test_verified_go_archive_is_built_from_fresh_extraction(self):
-        with tempfile.TemporaryDirectory(prefix="od-verify-test-", dir="/tmp") as tmp:
+        with tempfile.TemporaryDirectory(
+            prefix="od-verify-test-", dir="/tmp" if Path("/tmp").is_dir() else None
+        ) as tmp:
             downloads = Path(tmp)
             with local_signing_identity(downloads) as identity:
                 archive, _, _ = signed_archive(downloads, "bindings-go", identity)
@@ -70,7 +72,9 @@ class VerifySourceTests(unittest.TestCase):
                     go.assert_called_once()
 
     def test_missing_or_invalid_sidecars_stop_before_any_extraction_or_build(self):
-        with tempfile.TemporaryDirectory(prefix="od-verify-test-", dir="/tmp") as tmp:
+        with tempfile.TemporaryDirectory(
+            prefix="od-verify-test-", dir="/tmp" if Path("/tmp").is_dir() else None
+        ) as tmp:
             root = Path(tmp)
             with local_signing_identity(root) as identity:
                 for case, error, expected in (

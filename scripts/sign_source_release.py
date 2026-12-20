@@ -126,7 +126,9 @@ def sign(bundle, candidate, rc, output):
         raise ValueError("configure the full primary signing fingerprint")
     output.mkdir(parents=True, exist_ok=False)
     # GPG agent socket paths must fit the Unix socket limit, including on macOS.
-    with tempfile.TemporaryDirectory(prefix="od-sign-", dir="/tmp") as tmp:
+    with tempfile.TemporaryDirectory(
+        prefix="od-sign-", dir="/tmp" if Path("/tmp").is_dir() else None
+    ) as tmp:
         root = Path(tmp)
         home = root / "gnupg"
         home.mkdir(mode=0o700)

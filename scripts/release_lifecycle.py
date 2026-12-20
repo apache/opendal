@@ -627,7 +627,9 @@ def final_refs(candidate):
     if existing_branch and existing_tag:
         return
     command("git", "fetch", "origin", candidate.sha)
-    with tempfile.TemporaryDirectory(prefix="od-tag-", dir="/tmp") as temporary:
+    with tempfile.TemporaryDirectory(
+        prefix="od-tag-", dir="/tmp" if Path("/tmp").is_dir() else None
+    ) as temporary:
         home = Path(temporary)
         home.chmod(0o700)
         command(

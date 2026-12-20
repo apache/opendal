@@ -28,16 +28,34 @@ export const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matc
 // smooth scrolling, unless the reader asked for less motion or no one is looking
 export const behavior = () => (reduced() || document.hidden ? "auto" : "smooth");
 
+const pulses = new WeakMap();
+
 // restart a one-shot CSS animation on an element
-export function pulse(el, cls, ms) {
+export function pulse(el, cls, ms, signal) {
+  pulses.get(el)?.get(cls)?.();
   el.classList.remove(cls);
   void el.offsetWidth;
+  if (signal?.aborted) return;
   el.classList.add(cls);
-  setTimeout(() => el.classList.remove(cls), ms);
+  const stop = () => {
+    clearTimeout(id);
+    signal?.removeEventListener("abort", stop);
+    const map = pulses.get(el);
+    if (map?.get(cls) === stop) {
+      map.delete(cls);
+      if (!map.size) pulses.delete(el);
+    }
+    el.classList.remove(cls);
+  };
+  const id = setTimeout(stop, ms);
+  let map = pulses.get(el);
+  if (!map) pulses.set(el, map = new Map());
+  map.set(cls, stop);
+  signal?.addEventListener("abort", stop, { once: true });
 }
 
 // a label over whatever the pointer or focus is on, inside `host`
-export function tooltip(host, text) {
+export function tooltip(host, text, signal) {
   const tip = document.createElement("div");
   tip.className = "tip";
   host.appendChild(tip);
@@ -52,10 +70,11 @@ export function tooltip(host, text) {
     tip.classList.add("on");
   };
   const hide = () => tip.classList.remove("on");
-  host.addEventListener("pointerover", show);
-  host.addEventListener("focusin", show);
-  host.addEventListener("pointerleave", hide);
-  host.addEventListener("focusout", hide);
+  host.addEventListener("pointerover", show, { signal });
+  host.addEventListener("focusin", show, { signal });
+  host.addEventListener("pointerleave", hide, { signal });
+  host.addEventListener("focusout", hide, { signal });
+  signal?.addEventListener("abort", () => tip.remove(), { once: true });
 }
 
 // The way back. `leave(from)` records a jump made from `from` ({ el, label,
@@ -69,9 +88,10 @@ export function backbar(root, showAfter, signal) {
   bar.innerHTML = `<button type="button" class="float-btn float-back" hidden><span aria-hidden="true">↑</span><span></span></button><button type="button" class="float-btn float-top"><span aria-hidden="true">↑</span><span>Top</span></button>`;
   root.appendChild(bar);
   const back = bar.querySelector(".float-back"), top = bar.querySelector(".float-top");
-  let from = null, ticking = false;
+  let from = null, raf = 0;
   const place = () => {
-    ticking = false;
+    if (raf) { cancelAnimationFrame(raf); raf = 0; }
+    if (signal?.aborted) return;
     bar.classList.toggle("on", !!from || window.scrollY > showAfter());
   };
   back.addEventListener("click", () => {
@@ -84,11 +104,15 @@ export function backbar(root, showAfter, signal) {
     window.scrollTo({ top: f.y, behavior: behavior() });
     if (f.el.isConnected) {
       f.el.focus({ preventScroll: true });
-      pulse(f.el, "here", 1600);
+      pulse(f.el, "here", 1600, signal);
     }
-  });
-  top.addEventListener("click", () => window.scrollTo({ top: 0, behavior: behavior() }));
-  window.addEventListener("scroll", () => { if (!ticking) { ticking = true; requestAnimationFrame(place); } }, { passive: true, signal });
+  }, { signal });
+  top.addEventListener("click", () => window.scrollTo({ top: 0, behavior: behavior() }), { signal });
+  window.addEventListener("scroll", () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; place(); }); }, { passive: true, signal });
+  signal?.addEventListener("abort", () => {
+    if (raf) { cancelAnimationFrame(raf); raf = 0; }
+    bar.remove();
+  }, { once: true });
   place();
   return {
     leave(f) {
@@ -117,7 +141,7 @@ export function fragment() {
 // on one item, the arrow keys move between them, Home and End jump to the
 // ends. `pos(el)` gives [row, column] for a grid; without it the items form
 // one row in document order. `start` picks the first stop.
-export function rove(host, selector, { pos, start } = {}) {
+export function rove(host, selector, { pos, start, signal } = {}) {
   const items = () => [...host.querySelectorAll(selector)];
   let current = null;
   const choose = (el, focus) => {
@@ -129,7 +153,7 @@ export function rove(host, selector, { pos, start } = {}) {
   const all = items();
   for (const el of all) el.tabIndex = -1;
   if (all.length) choose(start ? start(all) : all[0]);
-  host.addEventListener("focusin", (e) => { const el = e.target.closest(selector); if (el && el !== current) choose(el); });
+  host.addEventListener("focusin", (e) => { const el = e.target.closest(selector); if (el && el !== current) choose(el); }, { signal });
   host.addEventListener("keydown", (e) => {
     const el = e.target.closest(selector);
     if (!el || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) return;
@@ -154,7 +178,7 @@ export function rove(host, selector, { pos, start } = {}) {
       }
     }
     if (next) { e.preventDefault(); choose(next, true); }
-  });
+  }, { signal });
 }
 
 // after a jump, take keyboard focus along without scrolling again

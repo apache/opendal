@@ -34,7 +34,7 @@
 // the pointer, and the terrain layer, set a little deeper than the ink,
 // drifts against it (CSS, from --px/--py).
 
-import { W, H, R, composite, render, rrect } from "./card";
+import { W, H, R, composite, render, rrect } from "./card.js";
 
 const DEG = Math.PI / 180;
 const unit = (x, y, z) => { const l = Math.hypot(x, y, z); return { x: x / l, y: y / l, z: z / l }; };

@@ -56,13 +56,30 @@ impl oio::OneShotDelete for CompfsDeleter {
                     .core
                     .exec_blocking({
                         let path = path.clone();
-                        move || std::fs::symlink_metadata(path)
+                        move || match std::fs::symlink_metadata(&path) {
+                            Ok(meta) => Ok(Some(meta)),
+                            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                                for ancestor in path.ancestors().skip(1) {
+                                    if let Ok(meta) = std::fs::metadata(ancestor) {
+                                        if !meta.is_dir() {
+                                            return Err(Error::new(
+                                                ErrorKind::NotADirectory,
+                                                "parent is not a directory",
+                                            )
+                                            .set_source(err));
+                                        }
+                                        break;
+                                    }
+                                }
+                                Ok(None)
+                            }
+                            Err(err) => Err(new_std_io_error(err)),
+                        }
                     })
-                    .await?
+                    .await??
                 {
-                    Ok(meta) => meta,
-                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-                    Err(err) => return Err(new_std_io_error(err)),
+                    Some(meta) => meta,
+                    None => return Ok(()),
                 };
                 let file_type = meta.file_type();
                 let is_dir = file_type.is_dir();
@@ -150,6 +167,8 @@ mod tests {
 
         op.delete("missing").await.unwrap();
         op.delete("missing/").await.unwrap();
+        op.delete("missing/child").await.unwrap();
+        op.delete("missing/child/").await.unwrap();
     }
 
     #[tokio::test]
@@ -162,6 +181,20 @@ mod tests {
         let err = op.delete("file.txt/").await.unwrap_err();
         assert_eq!(err.kind(), ErrorKind::NotADirectory, "{err:?}");
         assert!(!err.is_temporary(), "{err:?}");
+        for path in ["file.txt/child", "file.txt/child/", "file.txt/a/b"] {
+            let err = op.delete(path).await.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::NotADirectory, "{path}: {err:?}");
+            assert!(!err.is_temporary(), "{path}: {err:?}");
+            #[cfg(windows)]
+            {
+                use std::error::Error as _;
+                let source = err
+                    .source()
+                    .and_then(|s| s.downcast_ref::<std::io::Error>())
+                    .expect("original OS error should be preserved as direct source");
+                assert!(source.raw_os_error().is_some(), "{path}: {source:?}");
+            }
+        }
         // The file must survive: a directory path must never remove a file.
         assert!(op.stat("file.txt").await.is_ok());
 

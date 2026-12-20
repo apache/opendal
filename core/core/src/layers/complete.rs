@@ -219,32 +219,24 @@ struct CompleteLister {
     inner: oio::Lister,
     ctx: OperationContext,
     srv: Servicer,
+    // Keep the entry being completed until stat finishes so retries and
+    // cancelled polls do not drop an already-pulled listing entry.
+    pending: Option<oio::Entry>,
 }
 
 impl CompleteLister {
     fn new(ctx: OperationContext, srv: Servicer, inner: oio::Lister) -> Self {
-        Self { inner, ctx, srv }
+        Self {
+            inner,
+            ctx,
+            srv,
+            pending: None,
+        }
     }
 
-    async fn complete_unknown_entry_mode(&self, entry: oio::Entry) -> Result<oio::Entry> {
-        let path = entry.path().to_string();
-        let op = options::StatOptions {
-            version: entry.metadata().version().map(str::to_owned),
-            ..Default::default()
-        }
-        .into();
-
-        let stat_metadata = match self.srv.stat(&self.ctx, &path, op).await {
-            Ok(rp) => rp.into_metadata(),
-            // The entry comes from the service's own listing, so a stat that
-            // cannot see its target — a dangling symlink in fs, whose stat
-            // follows the link — cannot refine the mode, but it does not mean
-            // the entry is gone. Keep the entry as listed.
-            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(entry),
-            Err(err) => return Err(err),
-        };
+    fn apply_stat_metadata(entry: oio::Entry, stat_metadata: Metadata) -> oio::Entry {
         if stat_metadata.mode() == EntryMode::Unknown {
-            return Ok(entry);
+            return entry;
         }
 
         let (mut path, metadata) = entry.into_parts();
@@ -257,21 +249,57 @@ impl CompleteLister {
                 path.push('/');
             }
         }
-        Ok(oio::Entry::with(path, builder.build()))
+        oio::Entry::with(path, builder.build())
     }
 }
 
 impl oio::List for CompleteLister {
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
-        let Some(entry) = self.inner.next().await? else {
-            return Ok(None);
+        let entry = match self.pending.as_ref() {
+            Some(entry) => entry,
+            None => {
+                let Some(entry) = self.inner.next().await? else {
+                    return Ok(None);
+                };
+
+                if entry.mode() != EntryMode::Unknown || entry.metadata().is_deleted() {
+                    return Ok(Some(entry));
+                }
+
+                self.pending.insert(entry)
+            }
         };
 
-        if entry.mode() != EntryMode::Unknown || entry.metadata().is_deleted() {
-            return Ok(Some(entry));
+        let path = entry.path().to_string();
+        let op = options::StatOptions {
+            version: entry.metadata().version().map(str::to_owned),
+            ..Default::default()
         }
+        .into();
 
-        Ok(Some(self.complete_unknown_entry_mode(entry).await?))
+        let stat_metadata = match self.srv.stat(&self.ctx, &path, op).await {
+            Ok(rp) => Some(rp.into_metadata()),
+            // The entry comes from the service's own listing, so a stat that
+            // cannot see its target — a dangling symlink in fs, whose stat
+            // follows the link — cannot refine the mode, but it does not mean
+            // the entry is gone. Keep the entry as listed.
+            Err(err) if err.kind() == ErrorKind::NotFound => None,
+            Err(err) => {
+                if !err.is_temporary() {
+                    self.pending = None;
+                }
+                return Err(err);
+            }
+        };
+
+        let entry = self
+            .pending
+            .take()
+            .expect("pending entry must be present during completion");
+        Ok(Some(match stat_metadata {
+            Some(meta) => Self::apply_stat_metadata(entry, meta),
+            None => entry,
+        }))
     }
 }
 
@@ -973,124 +1001,129 @@ mod tests {
         assert_eq!(err.kind(), ErrorKind::Unexpected);
     }
 
+    enum UnknownStatAction {
+        Return(Result<Metadata>),
+        Pending,
+    }
+
+    impl std::fmt::Debug for UnknownStatAction {
+        fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+            match self {
+                Self::Return(res) => f.debug_tuple("Return").field(res).finish(),
+                Self::Pending => f.write_str("Pending"),
+            }
+        }
+    }
+
+    type ObservedUnknownStats = std::sync::Arc<std::sync::Mutex<Vec<(String, Option<String>)>>>;
+
+    #[derive(Debug)]
+    struct UnknownEntryService {
+        capability: Capability,
+        entries: Vec<oio::Entry>,
+        stat_actions: std::sync::Arc<std::sync::Mutex<VecDeque<UnknownStatAction>>>,
+        observed_stats: ObservedUnknownStats,
+    }
+
+    struct VecLister(VecDeque<oio::Entry>);
+
+    impl oio::List for VecLister {
+        async fn next(&mut self) -> Result<Option<oio::Entry>> {
+            Ok(self.0.pop_front())
+        }
+    }
+
+    impl Service for UnknownEntryService {
+        type Reader = ();
+        type Writer = ();
+        type Lister = VecLister;
+        type Deleter = ();
+        type Copier = ();
+        type Composer = ();
+
+        fn info(&self) -> ServiceInfo {
+            ServiceInfo::with_scheme("mock")
+        }
+
+        fn capability(&self) -> Capability {
+            self.capability
+        }
+
+        fn hints(&self) -> Hints {
+            Hints::new()
+        }
+
+        fn list(&self, _: &OperationContext, _: &str, _: OpList) -> Result<Self::Lister> {
+            Ok(VecLister(self.entries.clone().into()))
+        }
+
+        async fn stat(&self, _: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {
+            self.observed_stats
+                .lock()
+                .expect("mutex must not poison")
+                .push((path.to_string(), args.version().map(str::to_owned)));
+            let action = self
+                .stat_actions
+                .lock()
+                .expect("mutex must not poison")
+                .pop_front()
+                .expect("unexpected extra stat call");
+            match action {
+                UnknownStatAction::Return(Ok(meta)) => Ok(RpStat::new(meta)),
+                UnknownStatAction::Return(Err(err)) => Err(err),
+                UnknownStatAction::Pending => std::future::pending().await,
+            }
+        }
+
+        async fn create_dir(
+            &self,
+            _: &OperationContext,
+            _: &str,
+            _: OpCreateDir,
+        ) -> Result<RpCreateDir> {
+            Err(Error::new(ErrorKind::Unsupported, "unsupported"))
+        }
+
+        fn read(&self, _: &OperationContext, _: &str, _: OpRead) -> Result<Self::Reader> {
+            Err(Error::new(ErrorKind::Unsupported, "unsupported"))
+        }
+
+        fn write(&self, _: &OperationContext, _: &str, _: OpWrite) -> Result<Self::Writer> {
+            Err(Error::new(ErrorKind::Unsupported, "unsupported"))
+        }
+
+        fn delete(&self, _: &OperationContext) -> Result<Self::Deleter> {
+            Err(Error::new(ErrorKind::Unsupported, "unsupported"))
+        }
+
+        fn copy(&self, _: &OperationContext, _: &str, _: &str, _: OpCopy) -> Result<Self::Copier> {
+            Err(Error::new(ErrorKind::Unsupported, "unsupported"))
+        }
+
+        async fn rename(
+            &self,
+            _: &OperationContext,
+            _: &str,
+            _: &str,
+            _: OpRename,
+        ) -> Result<RpRename> {
+            Err(Error::new(ErrorKind::Unsupported, "unsupported"))
+        }
+
+        async fn presign(&self, _: &OperationContext, _: &str, _: OpPresign) -> Result<RpPresign> {
+            Err(Error::new(ErrorKind::Unsupported, "unsupported"))
+        }
+    }
+
     #[tokio::test]
     async fn test_complete_lister_stats_the_listed_version() -> Result<()> {
-        use std::sync::Mutex;
-        use std::sync::atomic::{AtomicUsize, Ordering};
-
-        #[derive(Debug)]
-        struct UnknownEntryService {
-            capability: Capability,
-            entries: Vec<oio::Entry>,
-            stat_result: Option<Result<Metadata>>,
-            stat_calls: Arc<AtomicUsize>,
-            observed_stat_versions: Arc<Mutex<Vec<Option<String>>>>,
-        }
-
-        struct VecLister(VecDeque<oio::Entry>);
-
-        impl oio::List for VecLister {
-            async fn next(&mut self) -> Result<Option<oio::Entry>> {
-                Ok(self.0.pop_front())
-            }
-        }
-
-        impl Service for UnknownEntryService {
-            type Reader = ();
-            type Writer = ();
-            type Lister = VecLister;
-            type Deleter = ();
-            type Copier = ();
-            type Composer = ();
-
-            fn info(&self) -> ServiceInfo {
-                ServiceInfo::with_scheme("mock")
-            }
-
-            fn capability(&self) -> Capability {
-                self.capability
-            }
-
-            fn hints(&self) -> Hints {
-                Hints::new()
-            }
-
-            fn list(&self, _: &OperationContext, _: &str, _: OpList) -> Result<Self::Lister> {
-                Ok(VecLister(self.entries.clone().into()))
-            }
-
-            async fn stat(&self, _: &OperationContext, _: &str, args: OpStat) -> Result<RpStat> {
-                self.stat_calls.fetch_add(1, Ordering::SeqCst);
-                self.observed_stat_versions
-                    .lock()
-                    .expect("mutex must not poison")
-                    .push(args.version().map(str::to_owned));
-                match &self.stat_result {
-                    Some(Ok(meta)) => Ok(RpStat::new(meta.clone())),
-                    Some(Err(err)) => Err(Error::new(err.kind(), err.to_string())),
-                    None => Ok(RpStat::new(MetadataBuilder::file(999).build())),
-                }
-            }
-
-            async fn create_dir(
-                &self,
-                _: &OperationContext,
-                _: &str,
-                _: OpCreateDir,
-            ) -> Result<RpCreateDir> {
-                Err(Error::new(ErrorKind::Unsupported, "unsupported"))
-            }
-
-            fn read(&self, _: &OperationContext, _: &str, _: OpRead) -> Result<Self::Reader> {
-                Err(Error::new(ErrorKind::Unsupported, "unsupported"))
-            }
-
-            fn write(&self, _: &OperationContext, _: &str, _: OpWrite) -> Result<Self::Writer> {
-                Err(Error::new(ErrorKind::Unsupported, "unsupported"))
-            }
-
-            fn delete(&self, _: &OperationContext) -> Result<Self::Deleter> {
-                Err(Error::new(ErrorKind::Unsupported, "unsupported"))
-            }
-
-            fn copy(
-                &self,
-                _: &OperationContext,
-                _: &str,
-                _: &str,
-                _: OpCopy,
-            ) -> Result<Self::Copier> {
-                Err(Error::new(ErrorKind::Unsupported, "unsupported"))
-            }
-
-            async fn rename(
-                &self,
-                _: &OperationContext,
-                _: &str,
-                _: &str,
-                _: OpRename,
-            ) -> Result<RpRename> {
-                Err(Error::new(ErrorKind::Unsupported, "unsupported"))
-            }
-
-            async fn presign(
-                &self,
-                _: &OperationContext,
-                _: &str,
-                _: OpPresign,
-            ) -> Result<RpPresign> {
-                Err(Error::new(ErrorKind::Unsupported, "unsupported"))
-            }
-        }
-
         let ctx = OperationContext::new();
 
         let mut versioned_unknown = MetadataBuilder::unknown();
         versioned_unknown.version("v1");
         let versioned_entry = oio::Entry::new("a", versioned_unknown.build());
 
-        let stat_calls = Arc::new(AtomicUsize::new(0));
-        let observed_versions = Arc::new(Mutex::new(Vec::new()));
+        let observed_stats = Arc::new(std::sync::Mutex::new(Vec::new()));
         let srv = Arc::new(UnknownEntryService {
             capability: Capability::new()
                 .with_list(true)
@@ -1098,9 +1131,10 @@ mod tests {
                 .with_stat(true)
                 .with_stat_with_version(true),
             entries: vec![versioned_entry],
-            stat_result: Some(Ok(MetadataBuilder::file(42).build())),
-            stat_calls: stat_calls.clone(),
-            observed_stat_versions: observed_versions.clone(),
+            stat_actions: Arc::new(std::sync::Mutex::new(VecDeque::from([
+                UnknownStatAction::Return(Ok(MetadataBuilder::file(42).build())),
+            ]))),
+            observed_stats: observed_stats.clone(),
         }) as Servicer;
         let completed = CompleteLayer.apply_service(srv);
         let mut lister = completed.list_dyn(&ctx, "/", OpList::new())?;
@@ -1110,10 +1144,108 @@ mod tests {
         assert_eq!(entry.mode(), EntryMode::FILE);
         assert_eq!(entry.metadata().content_length(), 42);
         assert_eq!(entry.metadata().version(), Some("v1"));
-        assert_eq!(stat_calls.load(Ordering::SeqCst), 1);
         assert_eq!(
-            *observed_versions.lock().expect("mutex must not poison"),
-            vec![Some("v1".to_string())]
+            *observed_stats.lock().expect("mutex must not poison"),
+            vec![("a".to_string(), Some("v1".to_string()))]
+        );
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_complete_lister_preserves_pending_entry_across_retry_and_cancel() -> Result<()> {
+        let ctx = OperationContext::new();
+
+        let mut meta_a = MetadataBuilder::unknown();
+        meta_a.version("v1");
+        let entries = vec![
+            oio::Entry::new("a", meta_a.build()),
+            oio::Entry::new("b", MetadataBuilder::unknown().build()),
+            oio::Entry::new("c", MetadataBuilder::unknown().build()),
+            oio::Entry::new("d", MetadataBuilder::unknown().build()),
+        ];
+
+        let stat_actions = Arc::new(std::sync::Mutex::new(VecDeque::from([
+            // "a": temporary stat failure, then succeeds as file
+            UnknownStatAction::Return(Err(
+                Error::new(ErrorKind::Unexpected, "transient").set_temporary()
+            )),
+            UnknownStatAction::Return(Ok(MetadataBuilder::file(42).build())),
+            // "b": cancelled in flight, then succeeds as dir
+            UnknownStatAction::Pending,
+            UnknownStatAction::Return(Ok(MetadataBuilder::dir().build())),
+            // "c": permanent failure must not block advancing to "d"
+            UnknownStatAction::Return(Err(Error::new(ErrorKind::PermissionDenied, "denied"))),
+            // "d": succeeds as file
+            UnknownStatAction::Return(Ok(MetadataBuilder::file(7).build())),
+        ])));
+        let observed_stats = Arc::new(std::sync::Mutex::new(Vec::new()));
+
+        let srv = Arc::new(UnknownEntryService {
+            capability: Capability::new()
+                .with_list(true)
+                .with_list_with_versions(true)
+                .with_stat(true)
+                .with_stat_with_version(true),
+            entries,
+            stat_actions,
+            observed_stats: observed_stats.clone(),
+        }) as Servicer;
+        let completed = CompleteLayer.apply_service(srv);
+        let mut lister = completed.list_dyn(&ctx, "/", OpList::new())?;
+
+        // 1. Temporary failure keeps "a" pending for the next call.
+        let err = oio::List::next(&mut lister)
+            .await
+            .expect_err("first stat for a must fail temporarily");
+        assert!(err.is_temporary());
+
+        let entry_a = oio::List::next(&mut lister)
+            .await?
+            .expect("a must be retried instead of dropped");
+        assert_eq!(entry_a.path(), "a");
+        assert_eq!(entry_a.mode(), EntryMode::FILE);
+        assert_eq!(entry_a.metadata().content_length(), 42);
+        assert_eq!(entry_a.metadata().version(), Some("v1"));
+
+        // 2. Dropping an in-flight next() future keeps "b" pending for retry.
+        {
+            let fut = oio::List::next(&mut lister);
+            futures::pin_mut!(fut);
+            assert!(futures::FutureExt::now_or_never(fut).is_none());
+        }
+
+        let entry_b = oio::List::next(&mut lister)
+            .await?
+            .expect("b must survive in-flight cancellation");
+        assert_eq!(entry_b.path(), "b/");
+        assert_eq!(entry_b.mode(), EntryMode::DIR);
+
+        // 3. Permanent error clears the pending entry so later calls advance to "d".
+        let err = oio::List::next(&mut lister)
+            .await
+            .expect_err("c must report permanent stat error");
+        assert_eq!(err.kind(), ErrorKind::PermissionDenied);
+        assert!(!err.is_temporary());
+
+        let entry_d = oio::List::next(&mut lister)
+            .await?
+            .expect("lister must advance to d after permanent error");
+        assert_eq!(entry_d.path(), "d");
+        assert_eq!(entry_d.mode(), EntryMode::FILE);
+        assert_eq!(entry_d.metadata().content_length(), 7);
+
+        assert!(oio::List::next(&mut lister).await?.is_none());
+        assert_eq!(
+            *observed_stats.lock().expect("mutex must not poison"),
+            vec![
+                ("a".to_string(), Some("v1".to_string())),
+                ("a".to_string(), Some("v1".to_string())),
+                ("b".to_string(), None),
+                ("b".to_string(), None),
+                ("c".to_string(), None),
+                ("d".to_string(), None),
+            ]
         );
 
         Ok(())

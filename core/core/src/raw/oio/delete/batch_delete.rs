@@ -307,20 +307,48 @@ mod tests {
     async fn test_batch_delete_retry_buffered_entry_flushes_once() {
         for deferred in [false, true] {
             let inner = MockBatchDelete::new();
+            let mut args = OpDelete::new();
+            if deferred {
+                args.defer_batch_flush();
+            } else {
+                inner.push_response(split(
+                    vec![],
+                    vec![
+                        ("a", ErrorKind::RateLimited, true),
+                        ("b", ErrorKind::RateLimited, true),
+                    ],
+                ));
+            }
             inner.push_response(split(vec!["a", "b"], vec![]));
             let mut deleter = BatchDeleter::new(inner, Some(2));
-            let mut args = OpDelete::new();
-            args.defer_batch_flush();
-            deleter.delete("a", args.clone()).await.unwrap();
-            deleter.delete("b", args.clone()).await.unwrap();
 
-            let retry = if deferred { args } else { OpDelete::new() };
-            deleter.delete("b", retry).await.unwrap();
+            deleter.delete("a", args.clone()).await.unwrap();
+            let first = deleter.delete("b", args.clone()).await;
+            let expected: &[[&str; 2]] = if deferred {
+                first.unwrap();
+                assert!(deleter.inner.delete_batch_calls.lock().unwrap().is_empty());
+                &[["a", "b"]]
+            } else {
+                let err = first.unwrap_err();
+                assert_eq!(err.kind(), ErrorKind::RateLimited);
+                assert!(err.is_temporary());
+                assert_eq!(
+                    deleter.inner.delete_batch_calls.lock().unwrap().as_slice(),
+                    &[["a", "b"]]
+                );
+                &[["a", "b"], ["a", "b"]]
+            };
+
+            deleter.delete("b", args).await.unwrap();
             assert_eq!(
                 deleter.inner.delete_batch_calls.lock().unwrap().as_slice(),
-                &[["a", "b"]]
+                expected
             );
             deleter.close().await.unwrap();
+            assert_eq!(
+                deleter.inner.delete_batch_calls.lock().unwrap().len(),
+                expected.len()
+            );
             assert!(deleter.inner.delete_once_paths.lock().unwrap().is_empty());
         }
     }

@@ -1571,9 +1571,11 @@ mod tests {
             Ok(MockWriter {})
         }
 
-        fn list(&self, _ctx: &OperationContext, _: &str, _: OpList) -> Result<Self::Lister> {
-            let lister = MockLister::default();
-            Ok(lister)
+        fn list(&self, _ctx: &OperationContext, path: &str, _: OpList) -> Result<Self::Lister> {
+            Ok(MockLister {
+                attempt: 0,
+                unknown_entries: path == "unknown_entry/",
+            })
         }
 
         fn copy(&self, _: &OperationContext, _: &str, _: &str, _: OpCopy) -> Result<Self::Copier> {
@@ -1657,11 +1659,26 @@ mod tests {
     #[derive(Debug, Clone, Default)]
     struct MockLister {
         attempt: usize,
+        unknown_entries: bool,
     }
 
     impl oio::List for MockLister {
         async fn next(&mut self) -> Result<Option<oio::Entry>> {
             self.attempt += 1;
+            if self.unknown_entries {
+                return match self.attempt {
+                    1 => Ok(Some(oio::Entry::new(
+                        "unknown_entry/a",
+                        MetadataBuilder::unknown().build(),
+                    ))),
+                    2 => Ok(Some(oio::Entry::new(
+                        "unknown_entry/b",
+                        MetadataBuilder::unknown().build(),
+                    ))),
+                    3 => Ok(None),
+                    _ => unreachable!(),
+                };
+            }
             match self.attempt {
                 1 => Err(Error::new(
                     ErrorKind::RateLimited,
@@ -1956,6 +1973,20 @@ mod tests {
         }
 
         assert_eq!(actual, expected);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_retry_list_preserves_unknown_entry_after_temporary_stat_error() -> Result<()> {
+        let builder = MockBuilder::with_operation_failures(1);
+        let op =
+            test_operator(builder.clone())?.layer(RetryLayer::new().with_min_delay(Duration::ZERO));
+
+        let entries = op.list("unknown_entry/").await?;
+        let paths: Vec<_> = entries.iter().map(|e| e.path()).collect();
+        assert_eq!(paths, vec!["unknown_entry/a", "unknown_entry/b"]);
+        assert!(entries.iter().all(|e| e.metadata().is_file()));
+        assert_eq!(*builder.attempt.lock().unwrap(), 3);
         Ok(())
     }
 

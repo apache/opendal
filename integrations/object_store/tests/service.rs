@@ -124,6 +124,57 @@ async fn test_read_and_stat_with_oversized_attributes() -> anyhow::Result<()> {
 }
 
 #[tokio::test]
+async fn test_write_content_headers() -> anyhow::Result<()> {
+    let store = Arc::new(InMemory::new());
+    let op = Operator::new(ObjectStoreBuilder::new(store.clone()))?;
+    op.write_with("single", "data")
+        .content_encoding("identity")
+        .content_language("fr-CA, en")
+        .await?;
+
+    let mut writer = op
+        .writer_with("multipart")
+        .content_encoding("identity")
+        .content_language("fr-CA, en")
+        .await?;
+    writer.write("first").await?;
+    writer.write("second").await?;
+    writer.close().await?;
+
+    let expected = Attributes::from_iter([
+        (Attribute::ContentEncoding, "identity"),
+        (Attribute::ContentLanguage, "fr-CA, en"),
+    ]);
+    for path in ["multipart", "single"] {
+        let sdk = store.get_opts(&Path::from(path), GetOptions::new()).await?;
+        assert_eq!(sdk.attributes, expected, "{path}");
+        let stat = op.stat(path).await?;
+        assert_eq!(stat.content_encoding(), Some("identity"), "{path}");
+        assert_eq!(stat.content_language(), Some("fr-CA, en"), "{path}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_local_rejects_write_content_headers() -> anyhow::Result<()> {
+    let root = TempDir::new()?;
+    let store = LocalFileSystem::new_with_prefix(root.path())?;
+    let op = Operator::new(ObjectStoreBuilder::new(Arc::new(store)))?;
+    for write in [
+        op.write_with("file", "data").content_language("fr-CA, en"),
+        op.write_with("file", "data").content_encoding("identity"),
+    ] {
+        let error = write.await.unwrap_err();
+        assert!(matches!(
+            std::error::Error::source(&error).and_then(|e| e.downcast_ref::<object_store::Error>()),
+            Some(object_store::Error::NotImplemented { .. })
+        ));
+        assert!(!op.exists("file").await?);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn test_empty_and_serial_multipart_writes() -> anyhow::Result<()> {
     let root = TempDir::new()?;
     for store in object_stores(&root) {

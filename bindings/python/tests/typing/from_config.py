@@ -35,7 +35,6 @@ from opendal.config import (
     S3Config,
     TimeoutLayerConfig,
 )
-from opendal.options import ComposeKwargs, ComposeSource, WriteChecksum, WriteKwargs
 
 service = S3Config(scheme="s3", bucket="bucket")
 context = ContextConfig(
@@ -122,13 +121,16 @@ async def async_call_with_optional_new_options(
 def compose_sources(
     op: Operator, meta: opendal.types.Metadata | None, version: str | None
 ) -> None:
-    source: ComposeSource = {
+    source: opendal.options.ComposeSource = {
         "path": PurePosixPath("b"),
         "version": version,
         "if_match": None,
         "if_not_changed": meta,
     }
-    kwargs: ComposeKwargs = {"content_type": "text/plain", "if_version_match": version}
+    kwargs: opendal.options.ComposeKwargs = {
+        "content_type": "text/plain",
+        "if_version_match": version,
+    }
     assert_type(
         op.compose(["a", PurePosixPath("a"), source], "t", **kwargs),
         opendal.types.Metadata,
@@ -152,7 +154,7 @@ def write_with_checksum(op: Operator, stored: opendal.types.Metadata) -> None:
     op.write("page", b"x", checksum="crc32c")
     op.write("page", b"x", checksum=("sha256", bytes(32)))
     op.write("page", b"x", checksum=stored.checksum)
-    kwargs: WriteKwargs = {"checksum": ("crc32c", bytes(4))}
+    kwargs: opendal.options.WriteKwargs = {"checksum": ("crc32c", bytes(4))}
     op.write("page", b"x", **kwargs)
     op.open("page", "wb", checksum=("crc64nvme", bytes(8))).close()
     op.write("page", b"x", checksum="fast")  # type: ignore
@@ -162,8 +164,15 @@ def write_with_checksum(op: Operator, stored: opendal.types.Metadata) -> None:
 
 
 async def async_write_with_checksum(
-    op: AsyncOperator, checksum: WriteChecksum | None
+    op: AsyncOperator, checksum: opendal.options.WriteChecksum | None
 ) -> None:
     await op.write("page", b"x", checksum=checksum)
     await (await op.open("page", "wb", checksum=checksum)).close()
     await op.write("page", b"x", checksum=("CRC32C", bytes(4)))  # type: ignore
+
+
+def read_and_list_with_top_level_options(op: Operator) -> None:
+    read_opts: opendal.options.ReadKwargs = {"offset": 0, "size": 16}
+    assert_type(op.read("page", **read_opts), bytes)
+    list_opts: opendal.options.ListKwargs = {"recursive": True, "limit": 10}
+    op.list("", **list_opts)

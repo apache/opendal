@@ -75,7 +75,7 @@ impl<D: BatchDelete> BatchDeleter<D> {
         Self {
             inner,
             buffer: HashSet::default(),
-            max_batch_size,
+            max_batch_size: max_batch_size.max(1),
         }
     }
 
@@ -145,11 +145,17 @@ impl<D: BatchDelete> oio::Delete for BatchDeleter<D> {
         // A concurrent task fills its own handle, then lets close own the flush
         // and any layer-level retries of that flush.
         let deferred = args.take_deferred_batch_flush();
-        if deferred && self.buffer.len() >= self.max_batch_size {
-            // An outer layer may advertise a larger batch than this backend accepts.
+        let entry = (path.to_string(), args);
+        if self.buffer.len() >= self.max_batch_size {
+            // A deferred or failed flush can leave a full batch. A retry of
+            // an existing entry is already covered by this flush.
+            let already_buffered = self.buffer.contains(&entry);
             self.flush_buffer().await?;
+            if already_buffered {
+                return Ok(());
+            }
         }
-        self.buffer.insert((path.to_string(), args));
+        self.buffer.insert(entry);
         if !deferred && self.buffer.len() >= self.max_batch_size {
             self.flush_buffer().await?;
         }
@@ -192,6 +198,7 @@ mod tests {
     struct MockBatchDelete {
         delete_batch_calls: Mutex<Vec<Vec<String>>>,
         delete_once_paths: Mutex<Vec<String>>,
+        delete_once_error: Mutex<Option<Error>>,
         responses: Mutex<VecDeque<BatchResponse>>,
     }
 
@@ -200,6 +207,7 @@ mod tests {
             Self {
                 delete_batch_calls: Mutex::new(Vec::new()),
                 delete_once_paths: Mutex::new(Vec::new()),
+                delete_once_error: Mutex::new(None),
                 responses: Mutex::new(VecDeque::new()),
             }
         }
@@ -215,6 +223,9 @@ mod tests {
     impl BatchDelete for MockBatchDelete {
         async fn delete_once(&self, path: String, _: OpDelete) -> Result<()> {
             self.delete_once_paths.lock().unwrap().push(path);
+            if let Some(err) = self.delete_once_error.lock().unwrap().take() {
+                return Err(err);
+            }
             Ok(())
         }
 
@@ -256,6 +267,81 @@ mod tests {
             }
             result
         }
+    }
+
+    #[tokio::test]
+    async fn test_batch_delete_new_path_after_failed_flush() {
+        let inner = MockBatchDelete::new();
+        for (kind, temporary) in [
+            (ErrorKind::RateLimited, true),
+            (ErrorKind::PermissionDenied, false),
+        ] {
+            inner.push_response(split(
+                vec![],
+                vec![("a", kind, temporary), ("b", kind, temporary)],
+            ));
+        }
+        inner.push_response(split(vec!["a", "b"], vec![]));
+        let mut deleter = BatchDeleter::new(inner, Some(2));
+
+        deleter.delete("a", OpDelete::new()).await.unwrap();
+        let err = deleter.delete("b", OpDelete::new()).await.unwrap_err();
+        assert!(err.is_temporary());
+
+        let err = deleter.delete("c", OpDelete::new()).await.unwrap_err();
+        assert_eq!(
+            deleter.inner.delete_batch_calls.lock().unwrap().as_slice(),
+            &[["a", "b"], ["a", "b"]]
+        );
+        assert_eq!(err.kind(), ErrorKind::PermissionDenied);
+
+        deleter.delete("d", OpDelete::new()).await.unwrap();
+        deleter.close().await.unwrap();
+        assert_eq!(
+            deleter.inner.delete_once_paths.lock().unwrap().as_slice(),
+            &["d"]
+        );
+    }
+
+    #[tokio::test]
+    async fn test_batch_delete_retry_buffered_entry_flushes_once() {
+        for deferred in [false, true] {
+            let inner = MockBatchDelete::new();
+            inner.push_response(split(vec!["a", "b"], vec![]));
+            let mut deleter = BatchDeleter::new(inner, Some(2));
+            let mut args = OpDelete::new();
+            args.defer_batch_flush();
+            deleter.delete("a", args.clone()).await.unwrap();
+            deleter.delete("b", args.clone()).await.unwrap();
+
+            let retry = if deferred { args } else { OpDelete::new() };
+            deleter.delete("b", retry).await.unwrap();
+            assert_eq!(
+                deleter.inner.delete_batch_calls.lock().unwrap().as_slice(),
+                &[["a", "b"]]
+            );
+            deleter.close().await.unwrap();
+            assert!(deleter.inner.delete_once_paths.lock().unwrap().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn test_batch_delete_single_path_after_failed_flush() {
+        let inner = MockBatchDelete::new();
+        *inner.delete_once_error.lock().unwrap() =
+            Some(Error::new(ErrorKind::PermissionDenied, "delete failed"));
+        let mut deleter = BatchDeleter::new(inner, Some(1));
+
+        let err = deleter.delete("a", OpDelete::new()).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::PermissionDenied);
+        deleter.delete("b", OpDelete::new()).await.unwrap();
+        deleter.close().await.unwrap();
+
+        assert_eq!(
+            deleter.inner.delete_once_paths.lock().unwrap().as_slice(),
+            &["a", "a", "b"]
+        );
+        assert!(deleter.inner.delete_batch_calls.lock().unwrap().is_empty());
     }
 
     /// A batch where every item fails permanently must surface the real

@@ -59,7 +59,9 @@ def signed_manifest(directory, version):
 
 
 def upload(candidate, directory):
-    with tempfile.TemporaryDirectory(prefix="od-atr-", dir="/tmp") as temporary:
+    with tempfile.TemporaryDirectory(
+        prefix="od-atr-", dir="/tmp" if Path("/tmp").is_dir() else None
+    ) as temporary:
         key = Path(temporary) / "key"
         subprocess.run(
             ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key], check=True

@@ -236,12 +236,18 @@ fn generate_capability(workspace_dir: &Path) -> Result<()> {
     let hints: Vec<_> = manifest.hints.into_iter().map(dotnet_field).collect();
 
     let mut env = Environment::new();
-    env.add_template("capability_rs", include_str!("dotnet/capability_rs.j2"))?;
-    env.add_template(
-        "interop_cs",
-        include_str!("dotnet/capability_interop_cs.j2"),
+    env.add_template_owned(
+        "capability_rs",
+        include_str!("dotnet/capability_rs.j2").replace("\r\n", "\n"),
     )?;
-    env.add_template("public_cs", include_str!("dotnet/capability_public_cs.j2"))?;
+    env.add_template_owned(
+        "interop_cs",
+        include_str!("dotnet/capability_interop_cs.j2").replace("\r\n", "\n"),
+    )?;
+    env.add_template_owned(
+        "public_cs",
+        include_str!("dotnet/capability_public_cs.j2").replace("\r\n", "\n"),
+    )?;
 
     let rendered = env.get_template("capability_rs")?.render(context! {
         fields => Serde(&fields), hints => Serde(&hints),
@@ -282,14 +288,17 @@ fn generate_metadata(workspace_dir: &Path) -> Result<()> {
     validate_metadata_rebuild(&fields, &metadata::parse_builder_setters(&source)?)?;
 
     let mut env = Environment::new();
-    env.add_template("metadata_rs", include_str!("dotnet/metadata_rs.j2"))?;
-    env.add_template(
-        "metadata_interop_cs",
-        include_str!("dotnet/metadata_interop_cs.j2"),
+    env.add_template_owned(
+        "metadata_rs",
+        include_str!("dotnet/metadata_rs.j2").replace("\r\n", "\n"),
     )?;
-    env.add_template(
+    env.add_template_owned(
+        "metadata_interop_cs",
+        include_str!("dotnet/metadata_interop_cs.j2").replace("\r\n", "\n"),
+    )?;
+    env.add_template_owned(
         "metadata_public_cs",
-        include_str!("dotnet/metadata_public_cs.j2"),
+        include_str!("dotnet/metadata_public_cs.j2").replace("\r\n", "\n"),
     )?;
 
     let outputs = [
@@ -306,7 +315,10 @@ fn generate_metadata(workspace_dir: &Path) -> Result<()> {
         write_rendered(&workspace_dir.join(relative), rendered)?;
     }
 
-    env.add_template("checksum_rs", include_str!("dotnet/checksum_rs.j2"))?;
+    env.add_template_owned(
+        "checksum_rs",
+        include_str!("dotnet/checksum_rs.j2").replace("\r\n", "\n"),
+    )?;
     let rendered = env.get_template("checksum_rs")?.render(context! {
         algorithms => Serde(checksum::CHECKSUM_ALGORITHMS),
     })?;
@@ -580,8 +592,14 @@ fn generate_options(workspace_dir: &Path) -> Result<()> {
     }
 
     let mut env = Environment::new();
-    env.add_template("options_rs", include_str!("dotnet/options_rs.j2"))?;
-    env.add_template("options_cs", include_str!("dotnet/options_cs.j2"))?;
+    env.add_template_owned(
+        "options_rs",
+        include_str!("dotnet/options_rs.j2").replace("\r\n", "\n"),
+    )?;
+    env.add_template_owned(
+        "options_cs",
+        include_str!("dotnet/options_cs.j2").replace("\r\n", "\n"),
+    )?;
 
     let rendered = env
         .get_template("options_rs")?
@@ -1018,7 +1036,10 @@ fn generate_service_configs(workspace_dir: &Path, services: Services) -> Result<
     let srvs = sorted_services(services, enabled_service);
 
     let mut env = Environment::new();
-    env.add_template("service_config", include_str!("dotnet/service_config.j2"))?;
+    env.add_template_owned(
+        "service_config",
+        include_str!("dotnet/service_config.j2").replace("\r\n", "\n"),
+    )?;
     let tmpl = env.get_template("service_config")?;
 
     let mut names: Vec<&String> = srvs.keys().collect();

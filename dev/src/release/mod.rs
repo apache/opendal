@@ -297,9 +297,12 @@ mod tests {
         std::fs::write(&file, b"#!/bin/sh\necho reproducible\n")?;
         let entries = archive_entries(b"100755 abc 0\tscript\0")?;
         for (name, seconds) in [("a.tar.gz", 1_700_000_000), ("b.tar.gz", 1_800_000_000)] {
-            std::fs::File::open(&file)?.set_times(
-                FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_secs(seconds)),
-            )?;
+            std::fs::File::options()
+                .write(true)
+                .open(&file)?
+                .set_times(
+                    FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_secs(seconds)),
+                )?;
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;

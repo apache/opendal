@@ -40,7 +40,10 @@ pub fn generate(workspace_dir: &Path) -> Result<()> {
 fn generate_error_kind(workspace_dir: &Path) -> Result<()> {
     let kinds = error_kind_variants(&workspace_dir.join("core/core/src/types/error.rs"))?;
     let mut env = Environment::new();
-    env.add_template("error_kind_rs", include_str!("nodejs/error_kind_rs.j2"))?;
+    env.add_template_owned(
+        "error_kind_rs",
+        include_str!("nodejs/error_kind_rs.j2").replace("\r\n", "\n"),
+    )?;
     let rendered = env
         .get_template("error_kind_rs")?
         .render(context! { kinds })?;
@@ -66,7 +69,10 @@ fn generate_capability(workspace_dir: &Path) -> Result<()> {
         .collect();
 
     let mut env = Environment::new();
-    env.add_template("capability_rs", include_str!("nodejs/capability_rs.j2"))?;
+    env.add_template_owned(
+        "capability_rs",
+        include_str!("nodejs/capability_rs.j2").replace("\r\n", "\n"),
+    )?;
     let rendered = env
         .get_template("capability_rs")?
         .render(context! { fields => Serde(&fields), hints => Serde(&manifest.hints) })?;
@@ -113,7 +119,10 @@ fn generate_metadata(workspace_dir: &Path) -> Result<()> {
         .collect::<Result<_>>()?;
 
     let mut env = Environment::new();
-    env.add_template("metadata_rs", include_str!("nodejs/metadata_rs.j2"))?;
+    env.add_template_owned(
+        "metadata_rs",
+        include_str!("nodejs/metadata_rs.j2").replace("\r\n", "\n"),
+    )?;
     let rendered = env
         .get_template("metadata_rs")?
         .render(context! { fields => Serde(&fields) })?;
@@ -263,7 +272,10 @@ fn render_checksum(core: &checksum::CoreChecksum) -> Result<String> {
         .collect();
 
     let mut env = Environment::new();
-    env.add_template("checksum_rs", include_str!("nodejs/checksum_rs.j2"))?;
+    env.add_template_owned(
+        "checksum_rs",
+        include_str!("nodejs/checksum_rs.j2").replace("\r\n", "\n"),
+    )?;
     Ok(env.get_template("checksum_rs")?.render(context! {
         doc => Serde(&core.doc),
         fields => Serde(&fields),
@@ -1067,7 +1079,10 @@ fn render_options(
     }
 
     let mut env = Environment::new();
-    env.add_template("options_rs", include_str!("nodejs/options_rs.j2"))?;
+    env.add_template_owned(
+        "options_rs",
+        include_str!("nodejs/options_rs.j2").replace("\r\n", "\n"),
+    )?;
     Ok(env.get_template("options_rs")?.render(context! {
         name => struct_name,
         js_name => options.path.as_ref().map_or(struct_name, |path| path.name),
@@ -1410,8 +1425,11 @@ mod tests {
             .collect();
 
         let mut env = Environment::new();
-        env.add_template("metadata_rs", include_str!("nodejs/metadata_rs.j2"))
-            .unwrap();
+        env.add_template_owned(
+            "metadata_rs",
+            include_str!("nodejs/metadata_rs.j2").replace("\r\n", "\n"),
+        )
+        .unwrap();
         let rendered = env
             .get_template("metadata_rs")
             .unwrap()

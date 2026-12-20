@@ -157,7 +157,12 @@ fn render_capability(workspace_dir: &Path) -> Result<Vec<(&'static str, String)>
     };
     outputs
         .into_iter()
-        .map(|(path, template)| Ok((path, env.render_str(template, &context)?)))
+        .map(|(path, template)| {
+            Ok((
+                path,
+                env.render_str(&template.replace("\r\n", "\n"), &context)?,
+            ))
+        })
         .collect()
 }
 
@@ -200,8 +205,14 @@ fn generate_metadata(workspace_dir: &Path) -> Result<()> {
         .collect();
 
     let mut env = Environment::new();
-    env.add_template("metadata_rs", include_str!("c/metadata_rs.j2"))?;
-    env.add_template("metadata_go", include_str!("c/metadata_go.j2"))?;
+    env.add_template_owned(
+        "metadata_rs",
+        include_str!("c/metadata_rs.j2").replace("\r\n", "\n"),
+    )?;
+    env.add_template_owned(
+        "metadata_go",
+        include_str!("c/metadata_go.j2").replace("\r\n", "\n"),
+    )?;
 
     let go_ffi_width = accessors
         .iter()
@@ -272,7 +283,9 @@ mod tests {
         let workspace = crate::workspace_dir();
         for (path, rendered) in render_capability(&workspace).expect("render capability snapshots")
         {
-            let actual = fs::read_to_string(workspace.join(path)).expect("read generated snapshot");
+            let actual = fs::read_to_string(workspace.join(path))
+                .expect("read generated snapshot")
+                .replace("\r\n", "\n");
             assert_eq!(
                 actual,
                 format!("{rendered}\n"),

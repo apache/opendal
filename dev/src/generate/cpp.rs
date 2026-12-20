@@ -252,9 +252,18 @@ fn render_capability(workspace_dir: &Path) -> Result<Vec<(&'static str, String)>
         .collect();
 
     let mut env = Environment::new();
-    env.add_template("capability_rs", include_str!("cpp/capability_rs.j2"))?;
-    env.add_template("capability_hpp", include_str!("cpp/capability_hpp.j2"))?;
-    env.add_template("capability_cpp", include_str!("cpp/capability_cpp.j2"))?;
+    env.add_template_owned(
+        "capability_rs",
+        include_str!("cpp/capability_rs.j2").replace("\r\n", "\n"),
+    )?;
+    env.add_template_owned(
+        "capability_hpp",
+        include_str!("cpp/capability_hpp.j2").replace("\r\n", "\n"),
+    )?;
+    env.add_template_owned(
+        "capability_cpp",
+        include_str!("cpp/capability_cpp.j2").replace("\r\n", "\n"),
+    )?;
 
     let outputs = [
         ("capability_rs", "bindings/cpp/src/capability.rs"),
@@ -494,9 +503,18 @@ fn render_metadata(workspace_dir: &Path) -> Result<Vec<(&'static str, String)>> 
     .collect();
 
     let mut env = Environment::new();
-    env.add_template("metadata_rs", include_str!("cpp/metadata_rs.j2"))?;
-    env.add_template("metadata_hpp", include_str!("cpp/metadata_hpp.j2"))?;
-    env.add_template("metadata_cpp", include_str!("cpp/metadata_cpp.j2"))?;
+    env.add_template_owned(
+        "metadata_rs",
+        include_str!("cpp/metadata_rs.j2").replace("\r\n", "\n"),
+    )?;
+    env.add_template_owned(
+        "metadata_hpp",
+        include_str!("cpp/metadata_hpp.j2").replace("\r\n", "\n"),
+    )?;
+    env.add_template_owned(
+        "metadata_cpp",
+        include_str!("cpp/metadata_cpp.j2").replace("\r\n", "\n"),
+    )?;
 
     let outputs = [
         ("metadata_rs", "bindings/cpp/src/metadata.rs"),
@@ -1423,15 +1441,21 @@ fn render_options(workspace_dir: &Path) -> Result<Vec<(&'static str, String)>> {
     let options = options_models(&parsed, OPTIONS, &names)?;
 
     let mut env = Environment::new();
-    env.add_template("options_hpp", include_str!("cpp/options_hpp.j2"))?;
-    env.add_template("options_rs", include_str!("cpp/options_rs.j2"))?;
-    env.add_template(
-        "options_converter_hpp",
-        include_str!("cpp/options_converter_hpp.j2"),
+    env.add_template_owned(
+        "options_hpp",
+        include_str!("cpp/options_hpp.j2").replace("\r\n", "\n"),
     )?;
-    env.add_template(
+    env.add_template_owned(
+        "options_rs",
+        include_str!("cpp/options_rs.j2").replace("\r\n", "\n"),
+    )?;
+    env.add_template_owned(
+        "options_converter_hpp",
+        include_str!("cpp/options_converter_hpp.j2").replace("\r\n", "\n"),
+    )?;
+    env.add_template_owned(
         "options_converter_cpp",
-        include_str!("cpp/options_converter_cpp.j2"),
+        include_str!("cpp/options_converter_cpp.j2").replace("\r\n", "\n"),
     )?;
 
     let outputs = [
@@ -1743,7 +1767,7 @@ mod tests {
         let models = options_models(&parsed, OPTIONS, &core_names()).unwrap();
         let header = Environment::new()
             .render_str(
-                include_str!("cpp/options_hpp.j2"),
+                &include_str!("cpp/options_hpp.j2").replace("\r\n", "\n"),
                 context! { options => Serde(&models) },
             )
             .unwrap();
@@ -1946,7 +1970,8 @@ mod tests {
             );
         }
         let operator = fs::read_to_string(workspace_dir().join("bindings/cpp/include/opendal.hpp"))
-            .expect("read opendal.hpp");
+            .expect("read opendal.hpp")
+            .replace("\r\n", "\n");
         for declaration in [
             "  std::string Read(std::string_view path, const ReadOptions &options);\n",
             "  Reader GetReader(std::string_view path, const ReaderOptions &options);\n",

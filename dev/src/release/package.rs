@@ -562,10 +562,14 @@ impl Package {
 
 fn update_go_version(path: &Path, core_version: &Version) -> bool {
     let manifest_path = path.join("go.mod");
-    let previous = std::fs::read_to_string(&manifest_path).unwrap();
+    let previous = std::fs::read_to_string(&manifest_path)
+        .unwrap()
+        .replace("\r\n", "\n");
     let mut manifest = previous.clone();
     let bundled = path.join("internal/bundled");
-    let template = std::fs::read_to_string(bundled.join("companion.go.tmpl")).unwrap();
+    let template = std::fs::read_to_string(bundled.join("companion.go.tmpl"))
+        .unwrap()
+        .replace("\r\n", "\n");
     let mut environment = minijinja::Environment::new();
     environment.add_template("companion", &template).unwrap();
     let template = environment.get_template("companion").unwrap();
@@ -596,7 +600,12 @@ fn update_go_version(path: &Path, core_version: &Version) -> bool {
             .render(minijinja::context!(goos, goarch, extra_constraint, module))
             .unwrap()
             + "\n";
-        if std::fs::read_to_string(&wrapper_path).ok().as_deref() != Some(&wrapper) {
+        if std::fs::read_to_string(&wrapper_path)
+            .ok()
+            .map(|s| s.replace("\r\n", "\n"))
+            .as_deref()
+            != Some(&wrapper)
+        {
             std::fs::write(wrapper_path, wrapper).unwrap();
             updated = true;
         }
@@ -870,13 +879,25 @@ mod tests {
             );
         }
         assert!(update_go_version(&root, &Version::new(0, 60, 0)));
-        assert_eq!(
-            std::fs::read_to_string(manifest_path)
-                .unwrap()
-                .matches(" v0.60.0")
-                .count(),
-            5
-        );
+        let manifest_060 = std::fs::read_to_string(&manifest_path).unwrap();
+        assert_eq!(manifest_060.matches(" v0.60.0").count(), 5);
+
+        // CRLF checkouts of go.mod, companion.go.tmpl, and generated wrappers
+        // stay idempotent and update cleanly with LF output.
+        std::fs::write(&manifest_path, manifest_060.replace('\n', "\r\n")).unwrap();
+        let tmpl_path = bundled.join("companion.go.tmpl");
+        let tmpl_lf = std::fs::read_to_string(&tmpl_path)
+            .unwrap()
+            .replace("\r\n", "\n");
+        std::fs::write(&tmpl_path, tmpl_lf.replace('\n', "\r\n")).unwrap();
+        let wrapper_path = bundled.join("companion_darwin_arm64.go");
+        let wrapper_lf = std::fs::read_to_string(&wrapper_path).unwrap();
+        std::fs::write(&wrapper_path, wrapper_lf.replace('\n', "\r\n")).unwrap();
+        assert!(!update_go_version(&root, &Version::new(0, 60, 0)));
+        assert!(update_go_version(&root, &Version::new(0, 60, 1)));
+        let manifest_0601 = std::fs::read_to_string(&manifest_path).unwrap();
+        assert_eq!(manifest_0601.matches(" v0.60.1").count(), 5);
+        assert!(!manifest_0601.contains('\r'));
         std::fs::remove_dir_all(root).unwrap();
     }
 

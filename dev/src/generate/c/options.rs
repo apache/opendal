@@ -603,8 +603,14 @@ pub(super) fn generate(workspace_dir: &Path) -> Result<()> {
     let models = build(&core_options::parse(&source)?, &names)?;
 
     let mut env = Environment::new();
-    env.add_template("options_rs", include_str!("options_rs.j2"))?;
-    env.add_template("options_go", include_str!("options_go.j2"))?;
+    env.add_template_owned(
+        "options_rs",
+        include_str!("options_rs.j2").replace("\r\n", "\n"),
+    )?;
+    env.add_template_owned(
+        "options_go",
+        include_str!("options_go.j2").replace("\r\n", "\n"),
+    )?;
     let context = render_context(&models);
     let outputs = [
         ("options_rs", "bindings/c/src/options.rs"),
@@ -1333,10 +1339,16 @@ mod tests {
         let context = render_context(&models);
         let env = Environment::new();
         let c = env
-            .render_str(include_str!("options_rs.j2"), context.clone())
+            .render_str(
+                &include_str!("options_rs.j2").replace("\r\n", "\n"),
+                context.clone(),
+            )
             .unwrap();
         let go = env
-            .render_str(include_str!("options_go.j2"), context)
+            .render_str(
+                &include_str!("options_go.j2").replace("\r\n", "\n"),
+                context,
+            )
             .unwrap();
         (c, go)
     }
@@ -1853,8 +1865,12 @@ mod tests {
         // Every option, capability, or error code that the docs name exists in
         // the generated C header, Go capability, or Go errors.
         let workspace = crate::workspace_dir();
-        let header =
-            std::fs::read_to_string(workspace.join("bindings/c/include/opendal.h")).unwrap();
+        let read = |path: &str| {
+            std::fs::read_to_string(workspace.join(path))
+                .unwrap()
+                .replace("\r\n", "\n")
+        };
+        let header = read("bindings/c/include/opendal.h");
         let capability_members = header_names(&header, "struct", "opendal_capability");
         let codes = header_names(&header, "enum", "opendal_code");
         assert!(codes.iter().any(|code| code == "OPENDAL_CONFIG_INVALID"));
@@ -1880,16 +1896,14 @@ mod tests {
             }
         }
 
-        let capability_go =
-            std::fs::read_to_string(workspace.join("bindings/go/capability.go")).unwrap();
-        let error_go = std::fs::read_to_string(workspace.join("bindings/go/error.go")).unwrap();
-        let reader_go = std::fs::read_to_string(workspace.join("bindings/go/reader.go")).unwrap();
-        let writer_go = std::fs::read_to_string(workspace.join("bindings/go/writer.go")).unwrap();
-        let stat_go = std::fs::read_to_string(workspace.join("bindings/go/stat.go")).unwrap();
-        let metadata_go =
-            std::fs::read_to_string(workspace.join("bindings/go/metadata.go")).unwrap();
-        let copy_go = std::fs::read_to_string(workspace.join("bindings/go/copy.go")).unwrap();
-        let copier_go = std::fs::read_to_string(workspace.join("bindings/go/copier.go")).unwrap();
+        let capability_go = read("bindings/go/capability.go");
+        let error_go = read("bindings/go/error.go");
+        let reader_go = read("bindings/go/reader.go");
+        let writer_go = read("bindings/go/writer.go");
+        let stat_go = read("bindings/go/stat.go");
+        let metadata_go = read("bindings/go/metadata.go");
+        let copy_go = read("bindings/go/copy.go");
+        let copier_go = read("bindings/go/copier.go");
         for code in doc_code_spans(&go, "//") {
             assert!(!code.contains("::"), "{code}");
             assert!(!released.contains(&code), "{code} must use its Go name");
@@ -2318,7 +2332,10 @@ mod tests {
         };
         let model = options_model(core, &spec, &names()).unwrap();
         let go = Environment::new()
-            .render_str(include_str!("options_go.j2"), render_context(&[model]))
+            .render_str(
+                &include_str!("options_go.j2").replace("\r\n", "\n"),
+                render_context(&[model]),
+            )
             .unwrap();
         assert_eq!(
             go.matches("cWriteOptionsFree(cOpts)\n\t\t\treturn nil, err")

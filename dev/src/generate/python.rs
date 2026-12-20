@@ -184,8 +184,11 @@ pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
     let exceptions = names.exceptions.clone();
 
     let mut env = Environment::new();
-    env.add_template("python", include_str!("python.j2"))?;
-    env.add_template("python_config", include_str!("python_config.j2"))?;
+    env.add_template_owned("python", include_str!("python.j2").replace("\r\n", "\n"))?;
+    env.add_template_owned(
+        "python_config",
+        include_str!("python_config.j2").replace("\r\n", "\n"),
+    )?;
     env.add_function("snake_to_kebab_case", snake_to_kebab_case);
     env.add_function("service_to_feature", service_feature);
     env.add_function("service_to_pascal", service_to_pascal);
@@ -265,7 +268,10 @@ fn generate_capability(workspace_dir: &Path) -> Result<()> {
         .collect();
 
     let mut env = Environment::new();
-    env.add_template("capability_rs", include_str!("python/capability_rs.j2"))?;
+    env.add_template_owned(
+        "capability_rs",
+        include_str!("python/capability_rs.j2").replace("\r\n", "\n"),
+    )?;
     let rendered = env
         .get_template("capability_rs")?
         .render(context! { fields => Serde(&fields), hints => Serde(&manifest.hints) })?;
@@ -361,7 +367,10 @@ fn generate_metadata(workspace_dir: &Path) -> Result<()> {
         .collect::<Result<_>>()?;
 
     let mut env = Environment::new();
-    env.add_template("metadata_rs", include_str!("python/metadata_rs.j2"))?;
+    env.add_template_owned(
+        "metadata_rs",
+        include_str!("python/metadata_rs.j2").replace("\r\n", "\n"),
+    )?;
     let rendered = env
         .get_template("metadata_rs")?
         .render(context! { fields => Serde(&fields) })?;
@@ -2174,7 +2183,10 @@ fn render_options_rs(classes: &[PyClass]) -> Result<String> {
         })
         .collect();
     let mut env = Environment::new();
-    env.add_template("options_rs", include_str!("python/options_rs.j2"))?;
+    env.add_template_owned(
+        "options_rs",
+        include_str!("python/options_rs.j2").replace("\r\n", "\n"),
+    )?;
     let rendered = env.get_template("options_rs")?.render(context! {
         classes => Serde(classes),
         checksum_algorithms => Serde(CHECKSUM_ALGORITHMS),
@@ -7061,8 +7073,12 @@ print(json.dumps(docs))
     #[test]
     fn test_read_docstrings_agree_with_read_options() {
         let root = crate::workspace_dir().join("bindings/python/src");
-        let operator = fs::read_to_string(root.join("operator.rs")).unwrap();
-        let options = fs::read_to_string(root.join("options.rs")).unwrap();
+        let operator = fs::read_to_string(root.join("operator.rs"))
+            .unwrap()
+            .replace("\r\n", "\n");
+        let options = fs::read_to_string(root.join("options.rs"))
+            .unwrap()
+            .replace("\r\n", "\n");
         let class = generated_class(&core_options(), "ReadOptions");
         let doc = |name: &str| {
             class
@@ -7148,7 +7164,7 @@ print(json.dumps(docs))
     #[test]
     fn test_write_docstrings_agree_with_write_options() {
         let path = crate::workspace_dir().join("bindings/python/src/operator.rs");
-        let operator = fs::read_to_string(path).unwrap();
+        let operator = fs::read_to_string(path).unwrap().replace("\r\n", "\n");
         let class = generated_class(&core_options(), "WriteOptions");
         let conditions: Vec<String> = class
             .fields
@@ -7224,7 +7240,7 @@ print(json.dumps(docs))
     #[test]
     fn test_copy_docstrings_agree_with_copy_options() {
         let path = crate::workspace_dir().join("bindings/python/src/operator.rs");
-        let operator = fs::read_to_string(path).unwrap();
+        let operator = fs::read_to_string(path).unwrap().replace("\r\n", "\n");
         let class = generated_class(&core_options(), "CopyOptions");
         let doc = &class.fields[0].doc;
         let capability = spans(doc, "op.capability().");
@@ -7250,7 +7266,7 @@ print(json.dumps(docs))
     #[test]
     fn test_rename_docstrings_agree_with_rename_options() {
         let path = crate::workspace_dir().join("bindings/python/src/operator.rs");
-        let operator = fs::read_to_string(path).unwrap();
+        let operator = fs::read_to_string(path).unwrap().replace("\r\n", "\n");
         let class = generated_class(&core_options(), "RenameOptions");
         let doc = &class.fields[0].doc;
         let capability = spans(doc, "op.capability().");

@@ -756,7 +756,9 @@ impl Operator {
         args.check_range(&capability, range)
             .map_err(|err| err.with_context("service", srv.info().scheme()))?;
         let reader = srv.read(&ctx, &path, args.clone())?;
+        let read_context = ReadContext::new(ctx, srv, path, args, opts, reader);
         if limit == Some(0) || range.size() == Some(0) {
+            read_context.check_range(range)?;
             return Ok(Buffer::new());
         }
 
@@ -773,7 +775,6 @@ impl Operator {
             let size = size.unwrap_or(limit).min(limit).min(available);
             range = BytesRange::new(offset, Some(size));
         }
-        let read_context = ReadContext::new(ctx, srv, path, args, opts, reader);
         Reader::new(read_context)
             .read_with_limit(range, limit)
             .await

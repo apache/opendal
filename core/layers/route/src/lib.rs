@@ -904,6 +904,22 @@ mod tests {
                 .build()?,
         );
         let range = BytesRange::suffix(4);
+        for empty in [
+            BytesRange::from(0..0),
+            (..0).into(),
+            BytesRange::new(7, Some(0)),
+            BytesRange::suffix(0),
+        ] {
+            assert!(op.read_with("blocked/file").range(empty).await?.is_empty());
+        }
+        let err = op
+            .read_with("blocked/file")
+            .range(range)
+            .limit(0)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unsupported);
+
         for path in ["blocked/file", "native/file"] {
             let read = op.read_with(path).range(range).chunk(2).await;
             let reader = op.reader_with(path).chunk(2).await?;
@@ -926,6 +942,22 @@ mod tests {
         assert_eq!(default_calls.load(SeqCst), 0);
         assert_eq!(blocked_calls.load(SeqCst), 0);
         assert_eq!(suffix_calls.load(SeqCst), 3);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn routed_copy_from_checks_suffix_before_stat() -> Result<()> {
+        let (blocked, calls) =
+            build_cap_operator("blocked", Capability::new().with_read(true).with_stat(true));
+        let op = build_memory_operator()?
+            .layer(RouteLayer::builder().route("blocked/**", blocked).build()?);
+        let mut writer = op.writer("target").await?;
+        let result = writer
+            .copy_from("blocked/file", BytesRange::suffix(4))
+            .await;
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::Unsupported);
+        writer.abort().await?;
         Ok(())
     }
 

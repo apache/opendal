@@ -113,16 +113,16 @@ impl WriteContext {
         (chunk_size, exact)
     }
 
-    fn reader(&self, path: &str, args: OpRead, options: OpReader) -> Result<Reader> {
+    fn read_context(&self, path: &str, args: OpRead, options: OpReader) -> Result<ReadContext> {
         let reader = self.service().read(self.context(), path, args.clone())?;
-        Ok(Reader::new(ReadContext::new(
+        Ok(ReadContext::new(
             self.context().clone(),
             self.service().clone(),
             path.to_string(),
             args,
             options,
             reader,
-        )))
+        ))
     }
 }
 
@@ -341,10 +341,12 @@ impl WriteState {
         range: BytesRange,
         limit: Option<u64>,
     ) -> Result<()> {
-        let reader = ctx
-            .reader(path, args, options)
+        let read_context = ctx
+            .read_context(path, args, options)
             .map_err(|err| self.copy_source_error(err))?;
-        let mut stream = reader.into_stream_with_limit(range, limit).await?;
+        let mut stream = Reader::new(read_context)
+            .into_stream_with_limit(range, limit)
+            .await?;
         while let Some(mut bs) = stream
             .try_next()
             .await
@@ -417,9 +419,8 @@ impl WriteState {
                 .set_persistent());
             }
         } else {
-            let reader = ctx.reader(path, args.clone(), options.clone())?;
-            // A zero limit reads nothing. Opening the reader still validates
-            // the read options and capabilities, matching `read_options`.
+            let read_context = ctx.read_context(path, args.clone(), options.clone())?;
+            read_context.check_range(range)?;
             if limit == Some(0) || range.size() == Some(0) {
                 return Ok(());
             }
@@ -471,7 +472,7 @@ impl WriteState {
                 (_, range) => range,
             };
 
-            let absolute = reader.parse_into_range(planned_range).await?;
+            let absolute = read_context.parse_into_range(planned_range).await?;
             let end = match limit {
                 // A limit bounds the bytes copied from the start of the
                 // selected range. Suffix and open-ended ranges were already
@@ -1588,6 +1589,45 @@ mod tests {
             writer.close().await?;
             assert!(op.read(&target).await?.is_empty(), "case {idx}");
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_copy_from_checks_suffix_before_resolving_range() -> Result<()> {
+        let op = Operator::new(services::Memory::default())?.layer(
+            crate::layers::CapabilityOverrideLayer::from_overrides("read_with_suffix=false")?,
+        );
+        op.write("source", "0123456789").await?;
+        let range = BytesRange::suffix(4);
+        let mut writer = op.writer("target").await?;
+        let err = writer.copy_from("source", range).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unsupported);
+        let err = writer
+            .copy_from_options(
+                "source",
+                crate::options::ReadOptions {
+                    range,
+                    limit: Some(0),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unsupported);
+
+        writer.copy_from("missing", BytesRange::suffix(0)).await?;
+        writer
+            .copy_from_options(
+                "source",
+                crate::options::ReadOptions {
+                    range,
+                    content_length_hint: Some(10),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        writer.close().await?;
+        assert_eq!(op.read("target").await?.to_bytes(), "6789");
         Ok(())
     }
 

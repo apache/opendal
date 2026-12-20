@@ -98,7 +98,7 @@ impl MemoryBackend {
 impl Service for MemoryBackend {
     type Reader = oio::StreamReader<MemoryReader>;
     type Writer = MemoryWriter;
-    type Lister = oio::HierarchyLister<MemoryLister>;
+    type Lister = MemoryLister;
     type Deleter = oio::OneShotDeleter<MemoryDeleter>;
     type Copier = ();
     type Composer = ();
@@ -163,23 +163,13 @@ impl Service for MemoryBackend {
     fn list(&self, _ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
         let root_key = &self.root[1..];
         let p = build_absolute_path(&self.root, path);
-        let mut keys = self.core.scan(root_key, &p, args.start_after())?;
+        let keys = if args.recursive() {
+            self.core.scan(root_key, &p, args.start_after())?
+        } else {
+            self.core.scan_shallow(root_key, &p, args.start_after())?
+        };
 
-        // Non-recursive lists fold `d/x` and `d/y` into `d/`. If the marker is `d/` or `d/x`,
-        // `d/y` would still yield `d/`, which sorts at or before the marker, so drop all of `d/`.
-        if !args.recursive()
-            && let Some(marker) = args.start_after()
-            && let Some(rest) = marker.strip_prefix(&p[root_key.len()..])
-            && let Some(idx) = rest.find('/')
-        {
-            let dir = format!("{p}{}", &rest[..=idx]);
-            keys.retain(|key| !key.starts_with(&dir));
-        }
-
-        let lister = MemoryLister::new(&self.root, keys);
-        let lister = oio::HierarchyLister::new(lister, path, args.recursive());
-
-        Ok(lister)
+        Ok(MemoryLister::new(&self.root, keys))
     }
 
     fn copy(&self, _: &OperationContext, _: &str, _: &str, _: OpCopy) -> Result<Self::Copier> {
@@ -567,6 +557,196 @@ mod tests {
         let op = Operator::from_parts(OperationContext::default(), srv);
         op.create_dir("a/").await?;
         assert_eq!(op.stat("a/").await?.mode(), EntryMode::DIR);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_non_recursive_list_matches_reference_hierarchy_lister() -> Result<()> {
+        use super::{MemoryBackend, MemoryCore, MemoryLister};
+        use crate::raw::oio::List as _;
+        use crate::raw::{build_absolute_path, normalize_root, oio};
+
+        let prefixes = [
+            "/", "a/", "a/d", "a/d/", "deep/", "missing/", "目录/", "目录",
+        ];
+        let markers: &[Option<&str>] = &[
+            None,
+            Some(""),
+            Some("-dir/"),
+            Some("-dir/x"),
+            Some("-first.txt"),
+            Some(".env"),
+            Some("/"),
+            Some("/a"),
+            Some("0"),
+            Some("a/"),
+            Some("a/d"),
+            Some("a/d/"),
+            Some("a/d/x"),
+            Some("a/d0"),
+            Some("deep/d0/sub/03"),
+            Some("目录."),
+            Some("目录/"),
+            Some("目录/文件1"),
+            Some("目录0"),
+            Some("z"),
+        ];
+
+        #[derive(Default)]
+        struct SharedMemoryBuilder(Option<MemoryBackend>);
+
+        impl Builder for SharedMemoryBuilder {
+            type Config = super::MemoryConfig;
+
+            fn build(self) -> Result<impl crate::raw::Service> {
+                Ok(self.0.expect("backend must be provided"))
+            }
+        }
+
+        for root in ["/", "/root/", "/nested/root/"] {
+            let norm_root = normalize_root(root);
+            let root_key = &norm_root[1..];
+
+            for with_root_marker in [false, true] {
+                let core = MemoryCore::new();
+                let backend =
+                    MemoryBackend::new(core.clone()).with_normalized_root(norm_root.clone());
+                let op = Operator::new(SharedMemoryBuilder(Some(backend)))?;
+
+                if with_root_marker {
+                    let mut writer =
+                        op.base_service()
+                            .write(op.base_context(), "/", OpWrite::new())?;
+                    writer.close().await?;
+                }
+
+                for (path, body) in [
+                    ("-dir/x", "1"),
+                    ("-dir/y", "22"),
+                    ("-first.txt", "333"),
+                    (".env", "4444"),
+                    ("0.txt", "5"),
+                    ("a/d", "file-coexist"),
+                    ("a/d-1", "pre-slash"),
+                    ("a/d.txt", "dot"),
+                    ("a/d/x", "x"),
+                    ("a/d/y", "yy"),
+                    ("a/d/sub/z", "zzz"),
+                    ("a/d0", "post-slash-zero"),
+                    ("a/da", "da"),
+                    ("a/da/1", "1"),
+                    ("single/only", "s"),
+                    ("目录.", "utf8-dot"),
+                    ("目录/文件1", "u1"),
+                    ("目录/文件2", "u2"),
+                    ("目录0", "utf8-zero"),
+                ] {
+                    op.write(path, body).await?;
+                }
+                op.create_dir("a/d/").await?;
+                op.create_dir("empty/").await?;
+                for i in 0..16usize {
+                    op.write(&format!("deep/d0/sub/{i:02}"), "deep-v").await?;
+                    op.write(&format!("目录/子/深/{i:02}"), "utf8-deep").await?;
+                }
+
+                for &prefix in &prefixes {
+                    let p = build_absolute_path(&norm_root, prefix);
+                    for &marker in markers {
+                        let mut op_list = op.list_with(prefix).recursive(false);
+                        if let Some(m) = marker {
+                            op_list = op_list.start_after(m);
+                        }
+                        let actual: Vec<(String, EntryMode, u64)> = op_list
+                            .await?
+                            .into_iter()
+                            .map(|e| {
+                                (
+                                    e.path().to_string(),
+                                    e.metadata().mode(),
+                                    e.metadata().content_length(),
+                                )
+                            })
+                            .collect();
+
+                        // Reference oracle: eager scan + original keys.retain + HierarchyLister.
+                        let mut ref_keys = core.scan(root_key, &p, marker)?;
+                        if let Some(m) = marker
+                            && let Some(rest) = m.strip_prefix(&p[root_key.len()..])
+                            && let Some(idx) = rest.find('/')
+                        {
+                            let dir = format!("{p}{}", &rest[..=idx]);
+                            ref_keys.retain(|key| !key.starts_with(&dir));
+                        }
+                        let mut ref_lister = oio::HierarchyLister::new(
+                            MemoryLister::new(&norm_root, ref_keys),
+                            prefix,
+                            false,
+                        );
+                        let mut expected = Vec::new();
+                        while let Some(entry) = ref_lister.next().await? {
+                            let path = entry.path().to_string();
+                            let (mode, len) = if entry.mode() == EntryMode::Unknown {
+                                let meta = op.stat(&path).await?;
+                                (meta.mode(), meta.content_length())
+                            } else {
+                                (entry.mode(), entry.metadata().content_length())
+                            };
+                            expected.push((path, mode, len));
+                        }
+
+                        assert_eq!(
+                            actual, expected,
+                            "mismatch root={root} root_marker={with_root_marker} prefix={prefix} marker={marker:?}"
+                        );
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_non_recursive_list_preserves_snapshot_and_live_metadata() -> Result<()> {
+        use futures::TryStreamExt;
+
+        let op = Operator::new(services::Memory::default())?;
+        op.write("dir/a.txt", "123").await?;
+        op.write("dir/b.txt", "1234").await?;
+        op.write_with("dir/sub/nested.txt", "payload")
+            .content_type("text/plain")
+            .user_metadata([("k".to_string(), "v".to_string())])
+            .await?;
+
+        let mut lister = op.lister("dir/").await?;
+
+        // Mutate after lister creation to verify unchanged snapshot + live-stat behavior.
+        op.write("dir/a.txt", "0123456789").await?;
+        op.delete("dir/b.txt").await?;
+        op.write("dir/c.txt", "late").await?;
+
+        let first = lister.try_next().await?.expect("dir/a.txt");
+        assert_eq!(first.path(), "dir/a.txt");
+        assert_eq!(first.metadata().mode(), EntryMode::FILE);
+        assert_eq!(first.metadata().content_length(), 10);
+
+        let second = lister.try_next().await?.expect("dir/b.txt");
+        assert_eq!(second.path(), "dir/b.txt");
+        assert_eq!(second.metadata().mode(), EntryMode::Unknown);
+
+        let third = lister.try_next().await?.expect("dir/sub/");
+        assert_eq!(third.path(), "dir/sub/");
+        assert_eq!(third.metadata().mode(), EntryMode::DIR);
+        assert_eq!(third.metadata().content_length(), 0);
+        assert_eq!(third.metadata().content_type(), None);
+        assert!(third.metadata().user_metadata().is_none());
+
+        assert!(lister.try_next().await?.is_none());
+
+        // Exhaustion must stay permanent even after subsequent writes.
+        op.write("dir/z.txt", "after-done").await?;
+        assert!(lister.try_next().await?.is_none());
+
         Ok(())
     }
 }

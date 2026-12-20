@@ -16,9 +16,11 @@
 // under the License.
 
 use std::fmt;
+use std::mem;
 use std::ops::Range;
 use std::sync::Arc;
 
+use bytes::Buf;
 use bytes::BufMut;
 use futures::TryStreamExt;
 
@@ -157,11 +159,15 @@ impl Reader {
         range: BytesRange,
         limit: Option<u64>,
     ) -> Result<Buffer> {
-        let bufs: Vec<_> = BufferStream::create(self.ctx.clone(), range, limit)
+        let mut bufs: Vec<_> = BufferStream::create(self.ctx.clone(), range, limit)
             .await?
             .try_collect()
             .await?;
-        Ok(bufs.into_iter().flatten().collect())
+        match bufs.len() {
+            0 => Ok(Buffer::new()),
+            1 => Ok(bufs.pop().expect("len checked")),
+            _ => Ok(bufs.into_iter().flatten().collect()),
+        }
     }
 
     /// Read all data from reader into given [`BufMut`].
@@ -202,24 +208,54 @@ impl Reader {
         }
 
         let mut bufs = vec![Buffer::new(); ranges.len()];
-        let ranges = ranges
+        let mut indexed_ranges = ranges
             .into_iter()
             .enumerate()
             .filter(|(_, range)| range.start < range.end)
             .collect::<Vec<_>>();
-        if ranges.is_empty() {
+        if indexed_ranges.is_empty() {
             return Ok(bufs);
         }
 
-        let merged_ranges =
-            self.merge_ranges(ranges.iter().map(|(_, range)| range.clone()).collect());
+        // Sort once by start offset so merging avoids an extra allocation/sort
+        // and slicing can advance monotonically through each merged buffer.
+        indexed_ranges.sort_unstable_by_key(|(_, range)| range.start);
+
+        let merged_ranges = self.merge_sorted_ranges(indexed_ranges.iter().map(|(_, range)| range));
         let merged_bufs = self.fetch_merged_ranges(&merged_ranges).await?;
 
-        for (output_idx, range) in ranges {
-            let idx = merged_ranges.partition_point(|v| v.start <= range.start) - 1;
-            let start = range.start - merged_ranges[idx].start;
-            let end = range.end - merged_ranges[idx].start;
-            bufs[output_idx] = merged_bufs[idx].slice(start as usize..end as usize);
+        let mut merged_iter = merged_ranges.into_iter().zip(merged_bufs);
+        let (mut cur_range, mut cur_buf) = merged_iter
+            .next()
+            .expect("non-empty ranges must produce at least one merged range");
+        let mut cursor_pos = cur_range.start;
+
+        for (i, &(output_idx, ref range)) in indexed_ranges.iter().enumerate() {
+            while range.start >= cur_range.end {
+                (cur_range, cur_buf) = merged_iter
+                    .next()
+                    .expect("merged ranges must cover every input range");
+                cursor_pos = cur_range.start;
+            }
+
+            let advance = (range.start - cursor_pos) as usize;
+            if advance > 0 {
+                cur_buf.advance(advance);
+                cursor_pos = range.start;
+            }
+
+            let len = (range.end - range.start) as usize;
+            let is_last_in_span = indexed_ranges
+                .get(i + 1)
+                .is_none_or(|(_, next)| next.start >= cur_range.end);
+            bufs[output_idx] = if is_last_in_span {
+                cur_buf.truncate(len);
+                mem::take(&mut cur_buf)
+            } else {
+                let mut slice = cur_buf.clone();
+                slice.truncate(len);
+                slice
+            };
         }
 
         Ok(bufs)
@@ -278,9 +314,13 @@ impl Reader {
 
         Ok(parts
             .into_iter()
-            .map(|mut v| {
-                v.sort_unstable_by_key(|(offset, _)| *offset);
-                v.into_iter().flat_map(|(_, buffer)| buffer).collect()
+            .map(|mut v| match v.len() {
+                0 => Buffer::new(),
+                1 => v.pop().expect("len checked").1,
+                _ => {
+                    v.sort_unstable_by_key(|(offset, _)| *offset);
+                    v.into_iter().flat_map(|(_, buffer)| buffer).collect()
+                }
             })
             .collect())
     }
@@ -324,25 +364,28 @@ impl Reader {
         Ok(())
     }
 
-    /// Merge given ranges into a list of non-overlapping ranges.
-    fn merge_ranges(&self, mut ranges: Vec<Range<u64>>) -> Vec<Range<u64>> {
+    /// Merge ranges already sorted by `start` into a list of non-overlapping ranges.
+    fn merge_sorted_ranges<'a>(
+        &self,
+        ranges: impl IntoIterator<Item = &'a Range<u64>>,
+    ) -> Vec<Range<u64>> {
         let gap = self.ctx.options().gap().unwrap_or(1024 * 1024) as u64;
-        // We don't care about the order of range with same start, they
-        // will be merged in the next step.
-        ranges.sort_unstable_by_key(|a| a.start);
+        let mut iter = ranges.into_iter();
+        let Some(first) = iter.next() else {
+            return Vec::new();
+        };
 
-        // We know that this vector will have at most element
-        let mut merged = Vec::with_capacity(ranges.len());
-        let mut cur = ranges[0].clone();
+        let mut merged = Vec::new();
+        let mut cur = first.clone();
 
-        for range in ranges.into_iter().skip(1) {
+        for range in iter {
             if range.start <= cur.end.saturating_add(gap) {
                 // There is an overlap or the gap is small enough to merge
                 cur.end = cur.end.max(range.end);
             } else {
                 // No overlap and the gap is too large, push the current range to the list and start a new one
                 merged.push(cur);
-                cur = range;
+                cur = range.clone();
             }
         }
 
@@ -350,6 +393,12 @@ impl Reader {
         merged.push(cur);
 
         merged
+    }
+
+    #[cfg(test)]
+    fn merge_ranges(&self, mut ranges: Vec<Range<u64>>) -> Vec<Range<u64>> {
+        ranges.sort_unstable_by_key(|a| a.start);
+        self.merge_sorted_ranges(&ranges)
     }
 
     /// Create a buffer stream to read specific range from given reader.
@@ -1139,6 +1188,75 @@ mod tests {
             calls,
             vec![BytesRange::new(0, Some(4)), BytesRange::new(4, Some(2))]
         );
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_fetch_unsorted_overlapping_duplicates_empty_and_multi_span() -> Result<()> {
+        let op = Operator::new(services::Memory::default())?;
+        let path = "non_contig_file";
+
+        // Build a NonContiguous multi-part buffer with varied part lengths.
+        let parts: Vec<Bytes> = (0u8..32)
+            .map(|i| Bytes::from(vec![i; 7 + (i as usize % 5)]))
+            .collect();
+        let expected: Vec<u8> = parts.iter().flat_map(|b| b.iter().copied()).collect();
+        op.write(path, Buffer::from(parts)).await?;
+
+        // gap(2) forces multiple distinct merged spans across the buffer.
+        let reader = op.reader_with(path).gap(2).await?;
+        let ranges = vec![
+            180..210, // span 3 (out of order)
+            5..5,     // empty range
+            10..40,   // span 1
+            20..30,   // nested inside 10..40
+            10..40,   // exact duplicate
+            10..25,   // same start, shorter end
+            90..120,  // span 2
+            100..135, // overlapping in span 2
+            0..0,     // empty range at start
+            15..50,   // overlapping in span 1
+            180..195, // same start in span 3
+            212..220, // merged into span 3 (gap == 2)
+            50..50,   // empty range in middle
+            90..120,  // duplicate in span 2
+        ];
+
+        let bufs = reader.fetch(ranges.clone()).await?;
+        assert_eq!(bufs.len(), ranges.len());
+        for (buf, range) in bufs.iter().zip(ranges.iter()) {
+            assert_eq!(
+                buf.to_bytes(),
+                &expected[range.start as usize..range.end as usize]
+            );
+        }
+
+        // All-empty ranges produce empty buffers without error.
+        let all_empty = reader.fetch(vec![0..0, 10..10, 50..50]).await?;
+        assert_eq!(all_empty.len(), 3);
+        assert!(all_empty.iter().all(Buffer::is_empty));
+
+        // Single-chunk read on NonContiguous buffer returns exact bytes.
+        let single = reader.read(..).await?;
+        assert_eq!(single.to_bytes(), expected);
+
+        // Single-range fetch (hits single-chunk + last-in-span fast paths).
+        let single_range = 13..77;
+        let single_fetch = reader.fetch(vec![single_range]).await?;
+        assert_eq!(single_fetch.len(), 1);
+        assert_eq!(single_fetch[0].to_bytes(), &expected[13..77]);
+
+        // Chunked fetch over multi-part buffer with out-of-order ranges across spans.
+        let chunked_reader = op.reader_with(path).gap(2).chunk(17).await?;
+        let chunked_bufs = chunked_reader.fetch(ranges.clone()).await?;
+        assert_eq!(chunked_bufs.len(), ranges.len());
+        for (buf, range) in chunked_bufs.iter().zip(ranges.iter()) {
+            assert_eq!(
+                buf.to_bytes(),
+                &expected[range.start as usize..range.end as usize]
+            );
+        }
 
         Ok(())
     }

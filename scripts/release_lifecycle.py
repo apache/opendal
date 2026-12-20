@@ -54,7 +54,13 @@ FINAL_WORKFLOWS = (
 
 def command(*args, data=None, cwd=None):
     result = subprocess.run(
-        args, input=data, text=True, capture_output=True, cwd=cwd, check=False
+        args,
+        input=data,
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        cwd=cwd,
+        check=False,
     )
     if result.returncode:
         raise RuntimeError(f"{args[0]} failed: {result.stderr.strip()}")
@@ -75,6 +81,7 @@ def api(path, payload=None, optional=False, *, method=None):
         args,
         input=json.dumps(payload) if payload is not None else None,
         text=True,
+        encoding="utf-8",
         capture_output=True,
         check=False,
     )

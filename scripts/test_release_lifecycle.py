@@ -21,6 +21,7 @@ import base64
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -45,6 +46,46 @@ class LifecycleTests(unittest.TestCase):
             "download_path_suffix": "",
             "current_vote_seq": 1,
         }
+
+    def test_subprocess_output_decodes_utf8_under_c_locale(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fake_gh = Path(directory, "gh")
+            fake_gh.write_text(
+                "#!/bin/sh\nprintf '{\"message\":\"\\345\\217\\221\\345\\270\\203\"}'\n",
+                encoding="ascii",
+            )
+            fake_gh.chmod(0o755)
+            script = """
+import sys
+import release_lifecycle as release
+
+expected = chr(0x53d1) + chr(0x5e03)
+actual = release.command(
+    sys.executable,
+    "-c",
+    "import sys; sys.stdout.buffer.write(bytes([0xe5, 0x8f, 0x91, 0xe5, 0xb8, 0x83]))",
+)
+assert actual == expected, actual
+assert release.api("example") == {"message": expected}
+print("ok")
+"""
+            environment = os.environ | {
+                "LC_ALL": "C",
+                "LANG": "C",
+                "PYTHONUTF8": "0",
+                "PATH": f"{directory}:/usr/bin:/bin",
+                "PYTHONPATH": str(Path(release.__file__).parent),
+            }
+            result = subprocess.run(
+                [sys.executable, "-c", script],
+                env=environment,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), "ok")
 
     def test_rc_branch_and_tag_must_agree(self):
         with (

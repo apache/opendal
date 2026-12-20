@@ -141,4 +141,114 @@ impl MemoryCore {
 
         Ok(keys)
     }
+
+    /// Returns the non-recursive keys starting with `prefix` in OpenDAL path order,
+    /// folding each subdirectory into a single trailing-slash key without scanning
+    /// all of its descendants.
+    ///
+    /// `root_key` is handled with the same OpenDAL path ordering as [`Self::scan`].
+    pub fn scan_shallow(
+        &self,
+        root_key: &str,
+        prefix: &str,
+        start_after: Option<&str>,
+    ) -> Result<Vec<String>> {
+        // Step through a few consecutive descendants on the active leaf iterator before
+        // paying for a top-down B-Tree seek so singleton and tiny directories stay O(1).
+        const SUBTREE_SEEK_THRESHOLD: usize = 8;
+
+        let data = self.data.lock().unwrap();
+
+        let rel_prefix = &prefix[root_key.len()..];
+        let mut root_pending = prefix == root_key
+            && start_after.is_none_or(|marker| "/" > marker)
+            && data.contains_key(root_key);
+
+        let mut jump_buf = String::new();
+
+        // Non-recursive lists fold `d/x` and `d/y` into `d/`. If the marker is `d/` or `d/x`,
+        // jump straight past the entire `d/` subtree instead of scanning and filtering it.
+        let mut range = if let Some(marker) = start_after
+            && let Some(rest) = marker.strip_prefix(rel_prefix)
+            && let Some(idx) = rest.find('/')
+        {
+            write_next_after_dir(&mut jump_buf, prefix, &rest[..idx]);
+            data.range::<str, _>((Bound::Included(jump_buf.as_str()), Bound::Unbounded))
+        } else {
+            let abs_start_after = start_after.map(|marker| format!("{root_key}{marker}"));
+            let lower = match abs_start_after.as_deref() {
+                Some(marker) if marker >= prefix => Bound::Excluded(marker),
+                _ if prefix == root_key => Bound::Excluded(root_key),
+                _ => Bound::Included(prefix),
+            };
+            data.range::<str, _>((lower, Bound::Unbounded))
+        };
+
+        let mut keys = Vec::new();
+        let mut current = range.next();
+
+        while let Some((key, _)) = current {
+            if !key.starts_with(prefix) {
+                break;
+            }
+
+            if root_pending && &key[root_key.len()..] >= "/" {
+                keys.push(root_key.to_string());
+                root_pending = false;
+                if key[root_key.len()..].starts_with('/') {
+                    write_next_after_dir(&mut jump_buf, root_key, "");
+                    range = data
+                        .range::<str, _>((Bound::Included(jump_buf.as_str()), Bound::Unbounded));
+                    current = range.next();
+                    continue;
+                }
+            }
+
+            let suffix = &key[prefix.len()..];
+            if let Some(idx) = suffix.find('/') {
+                let dir_key = &key[..prefix.len() + idx + 1];
+                keys.push(dir_key.to_string());
+
+                current = range.next();
+                let mut skipped = 0;
+                while let Some((next_key, _)) = current
+                    && next_key.starts_with(dir_key)
+                {
+                    skipped += 1;
+                    if skipped == SUBTREE_SEEK_THRESHOLD {
+                        write_next_after_dir(&mut jump_buf, prefix, &suffix[..idx]);
+                        range = data.range::<str, _>((
+                            Bound::Included(jump_buf.as_str()),
+                            Bound::Unbounded,
+                        ));
+                        current = range.next();
+                        break;
+                    }
+                    current = range.next();
+                }
+            } else {
+                keys.push(key.clone());
+                current = range.next();
+            }
+        }
+
+        if root_pending {
+            keys.push(root_key.to_string());
+        }
+
+        Ok(keys)
+    }
+}
+
+/// Write the smallest valid UTF-8 string strictly greater than every key starting
+/// with `"{prefix}{segment}/"`.
+///
+/// `'/'` is `0x2F` and `'0'` is `0x30`, so replacing the trailing `'/'` with `'0'`
+/// gives an exact inclusive lower bound for the first key after the subtree.
+fn write_next_after_dir(buf: &mut String, prefix: &str, segment: &str) {
+    buf.clear();
+    buf.reserve(prefix.len() + segment.len() + 1);
+    buf.push_str(prefix);
+    buf.push_str(segment);
+    buf.push('0');
 }

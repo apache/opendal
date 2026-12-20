@@ -745,3 +745,159 @@ fn logs_copy_close_failure_and_preserves_error() {
             .contains("mock copy close failed")
     );
 }
+
+#[derive(Debug, Clone, Default)]
+struct RecordingHttpInterceptor {
+    events: Arc<Mutex<Vec<(ServiceInfo, HttpEvent)>>>,
+}
+
+impl RecordingHttpInterceptor {
+    fn http_events(&self) -> Vec<(ServiceInfo, HttpEvent)> {
+        std::mem::take(&mut *self.events.lock().expect("http events lock poisoned"))
+    }
+}
+
+impl LoggingInterceptor for RecordingHttpInterceptor {
+    fn log(&self, _: &ServiceInfo, _: Operation, _: &[(&str, &str)], _: &str, _: Option<&Error>) {}
+
+    fn log_http(&self, info: &ServiceInfo, event: &HttpEvent) {
+        self.events
+            .lock()
+            .expect("http events lock poisoned")
+            .push((info.clone(), event.clone()));
+    }
+}
+
+fn logging_operator_with_interceptor(
+    interceptor: RecordingHttpInterceptor,
+    result: Result<Response<HttpBody>>,
+) -> Operator {
+    init_logger();
+    let transport = HttpTransporter::new(FixedTransport(Mutex::new(Some(result))));
+    Operator::new(services::Memory::default())
+        .unwrap()
+        .layer(LoggingLayer::new(interceptor))
+        .with_context(OperationContext::default().with_http_transport(transport))
+}
+
+#[test]
+fn log_http_reports_finished_request_and_redacted_uri() {
+    let interceptor = RecordingHttpInterceptor::default();
+    let body = HttpBody::new(stream::iter([Ok(Buffer::from("data"))]), Some(4));
+    let mut response = Response::new(body);
+    *response.status_mut() = StatusCode::CREATED;
+    let operator = logging_operator_with_interceptor(interceptor.clone(), Ok(response));
+
+    let response = block_on(operator.context().http_transport().send(signed_request())).unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(response.body().to_vec(), b"data");
+
+    let events = interceptor.http_events();
+    let [(info, event)] = events.as_slice() else {
+        panic!("expected one http event, got {events:?}");
+    };
+    assert_eq!(info.scheme(), "memory");
+    assert_eq!(event.method, http::Method::PUT);
+    assert_eq!(event.uri.original_uri(), SIGNED_URL);
+    assert!(!event.uri.redacted_uri().contains("query-secret"));
+    assert_eq!(event.status, Some(StatusCode::CREATED));
+    assert_eq!(event.bytes_sent, b"request payload".len() as u64);
+    assert_eq!(event.bytes_received, 4);
+    assert_eq!(event.outcome, HttpOutcome::Finished);
+    let _ = take_http_records();
+}
+
+#[test]
+fn log_http_reports_transport_error() {
+    let interceptor = RecordingHttpInterceptor::default();
+    let error = Error::new(
+        ErrorKind::Unexpected,
+        format!("could not reach {SIGNED_URL}"),
+    );
+    let operator = logging_operator_with_interceptor(interceptor.clone(), Err(error));
+
+    let Err(err) = block_on(operator.context().http_transport().fetch(signed_request())) else {
+        panic!("expected transport error");
+    };
+    assert_eq!(err.kind(), ErrorKind::Unexpected);
+
+    let events = interceptor.http_events();
+    let [(_, event)] = events.as_slice() else {
+        panic!("expected one http event, got {events:?}");
+    };
+    assert_eq!(event.method, http::Method::PUT);
+    assert_eq!(event.status, None);
+    assert_eq!(event.bytes_sent, b"request payload".len() as u64);
+    assert_eq!(event.bytes_received, 0);
+    assert_eq!(event.outcome, HttpOutcome::Failed(ErrorKind::Unexpected));
+    let _ = take_http_records();
+}
+
+#[test]
+fn log_http_reports_body_error_once_with_partial_bytes() {
+    let interceptor = RecordingHttpInterceptor::default();
+    let body = HttpBody::new(
+        stream::iter([
+            Ok(Buffer::from("data")),
+            Err(Error::new(ErrorKind::PermissionDenied, AUTHORIZATION)),
+            Err(Error::new(ErrorKind::Unexpected, "second error")),
+        ]),
+        None,
+    );
+    let operator = logging_operator_with_interceptor(interceptor.clone(), Ok(Response::new(body)));
+
+    let mut body = block_on(operator.context().http_transport().fetch(signed_request()))
+        .unwrap()
+        .into_body();
+    assert_eq!(
+        block_on(oio::ReadStream::read(&mut body)).unwrap().to_vec(),
+        b"data"
+    );
+    assert!(interceptor.http_events().is_empty());
+
+    let err = block_on(oio::ReadStream::read(&mut body)).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::PermissionDenied);
+    drop(body);
+
+    let events = interceptor.http_events();
+    let [(_, event)] = events.as_slice() else {
+        panic!("expected one http event, got {events:?}");
+    };
+    assert_eq!(event.status, Some(StatusCode::OK));
+    assert_eq!(event.bytes_received, 4);
+    assert_eq!(
+        event.outcome,
+        HttpOutcome::Failed(ErrorKind::PermissionDenied)
+    );
+    let _ = take_http_records();
+}
+
+#[test]
+fn log_http_reports_dropped_body_with_partial_bytes() {
+    let interceptor = RecordingHttpInterceptor::default();
+    let body = HttpBody::new(
+        stream::iter([Ok(Buffer::from("data")), Ok(Buffer::from("more"))]),
+        Some(8),
+    );
+    let operator = logging_operator_with_interceptor(interceptor.clone(), Ok(Response::new(body)));
+
+    let mut body = block_on(operator.context().http_transport().fetch(signed_request()))
+        .unwrap()
+        .into_body();
+    assert_eq!(
+        block_on(oio::ReadStream::read(&mut body)).unwrap().to_vec(),
+        b"data"
+    );
+    assert!(interceptor.http_events().is_empty());
+    drop(body);
+
+    let events = interceptor.http_events();
+    let [(_, event)] = events.as_slice() else {
+        panic!("expected one http event, got {events:?}");
+    };
+    assert_eq!(event.status, Some(StatusCode::OK));
+    assert_eq!(event.bytes_sent, b"request payload".len() as u64);
+    assert_eq!(event.bytes_received, 4);
+    assert_eq!(event.outcome, HttpOutcome::Dropped);
+    let _ = take_http_records();
+}

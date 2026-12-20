@@ -1730,7 +1730,7 @@ export interface DeleterOptions {
   concurrent?: number
 }
 
-export declare const enum EntryMode {
+export declare enum EntryMode {
   /** FILE means the path has data to read. */
   FILE = 0,
   /** DIR means the path can be listed. */

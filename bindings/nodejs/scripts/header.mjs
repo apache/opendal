@@ -20,16 +20,8 @@
 import fs from 'fs'
 
 const files = ['generated.js', 'generated.d.ts']
-
-for (const path of files) {
-  let data = fs.readFileSync(path, 'utf8')
-  if (path === 'generated.d.ts') {
-    // ErrorKind exists at runtime. TypeScript with isolatedModules cannot use an ambient const enum.
-    data = data.replace('export declare const enum ErrorKind {', 'export declare enum ErrorKind {')
-  }
-  fs.writeFileSync(
-    path,
-    `/*
+const runtimeEnums = ['EntryMode', 'ErrorKind']
+const licenseHeader = `/*
  * Licensed to the Apache Software Foundation (ASF) under one
  * or more contributor license agreements.  See the NOTICE file
  * distributed with this work for additional information
@@ -48,6 +40,22 @@ for (const path of files) {
  * under the License.
  */
 
-` + data,
-  )
+`
+
+for (const path of files) {
+  const original = fs.readFileSync(path, 'utf8')
+  let data = original
+  if (path === 'generated.d.ts') {
+    // Runtime enums exist at runtime. TypeScript with isolatedModules cannot use ambient const enums.
+    for (const name of runtimeEnums) {
+      data = data.replace(`export declare const enum ${name} {`, `export declare enum ${name} {`)
+    }
+  }
+  if (!data.replace(/\r\n/g, '\n').startsWith(licenseHeader)) {
+    const header = data.includes('\r\n') ? licenseHeader.replace(/\n/g, '\r\n') : licenseHeader
+    data = header + data
+  }
+  if (data !== original) {
+    fs.writeFileSync(path, data)
+  }
 }

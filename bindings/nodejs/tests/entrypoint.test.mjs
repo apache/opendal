@@ -45,7 +45,7 @@ function parseRuntimeExportsFromDts() {
   return names.sort()
 }
 
-function typeCheckModule(fileName, source) {
+function typeCheckModule(fileName, source, extraOptions = {}) {
   const virtualFile = path.join(packageDirectory, fileName)
   const options = {
     module: ts.ModuleKind.NodeNext,
@@ -54,6 +54,7 @@ function typeCheckModule(fileName, source) {
     strict: true,
     noEmit: true,
     types: ['node'],
+    ...extraOptions,
   }
   const baseHost = ts.createCompilerHost(options)
   const canonicalVirtualFile = baseHost.getCanonicalFileName(path.resolve(virtualFile))
@@ -167,6 +168,46 @@ describe('entrypoint exports parity', () => {
       `import { layers } from 'opendal'\nvoid new layers.NonExistentLayer()\n`,
     )
     expect(invalidDiagnostics.some((d) => d.code === 2339)).toBe(true)
+  })
+
+  test('runtime enums type-check under isolatedModules and expose runtime values', () => {
+    const source = `
+      import { EntryMode, ErrorKind, isOpenDALError, Operator } from 'opendal'
+
+      const op = new Operator('memory')
+      const mode: EntryMode | null = op.statSync('file').mode
+      const isFile: boolean = mode === EntryMode.FILE
+      const isDir: boolean = mode === EntryMode.DIR
+      const unknownMode: EntryMode = EntryMode.Unknown
+      void isFile
+      void isDir
+      void unknownMode
+
+      try {
+        op.statSync('missing')
+      } catch (err: unknown) {
+        if (isOpenDALError(err)) {
+          const isNotFound: boolean = err.kind === ErrorKind.NotFound
+          void isNotFound
+        }
+      }
+    `
+    const diagnostics = typeCheckModule('__entrypoint_enums_isolated_modules__.mts', source, {
+      isolatedModules: true,
+    })
+    expect(diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'))).toEqual([])
+
+    const op = new esm.Operator('memory')
+    op.writeSync('entry-mode-file', 'hello')
+    op.createDirSync('entry-mode-dir/')
+    expect(esm.EntryMode.FILE).toBe(0)
+    expect(esm.EntryMode.DIR).toBe(1)
+    expect(esm.EntryMode.Unknown).toBe(2)
+    expect(cjs.EntryMode).toBe(esm.EntryMode)
+    expect(op.statSync('entry-mode-file').mode).toBe(esm.EntryMode.FILE)
+    expect(op.statSync('entry-mode-dir/').mode).toBe(esm.EntryMode.DIR)
+    expect(esm.ErrorKind.NotFound).toBe('NotFound')
+    expect(cjs.ErrorKind).toBe(esm.ErrorKind)
   })
 
   test('CJS stream wrappers handle errors, string encodings, and destroy in isolation', () => {

@@ -18,6 +18,7 @@
 """Breaking declarations, release ranges and frozen candidate inputs."""
 
 import base64
+import io
 import json
 import os
 import subprocess
@@ -45,7 +46,7 @@ class ImpactTests(unittest.TestCase):
             "# Breaking changes\nNone",
             "# Breaking changes\nNone.\n\n# AI Usage Statement\nNone",
             "# Breaking changes\nN/A.",
-            Path(".github/pull_request_template.md").read_text(),
+            Path(".github/pull_request_template.md").read_text(encoding="utf-8"),
         ):
             self.assertIsNone(
                 impact.breaking_declaration(self.pull(body), impact.package_names())
@@ -116,12 +117,15 @@ class ImpactTests(unittest.TestCase):
                 ),
             ):
                 with self.subTest(pull=pull):
-                    event.write_text(json.dumps({"pull_request": pull}))
+                    event.write_text(
+                        json.dumps({"pull_request": pull}), encoding="utf-8"
+                    )
                     result = subprocess.run(
                         ["python3", "scripts/release_impact.py", "check"],
                         env=env,
                         capture_output=True,
                         text=True,
+                        encoding="utf-8",
                         check=False,
                     )
                     if error is None:
@@ -129,6 +133,107 @@ class ImpactTests(unittest.TestCase):
                     else:
                         self.assertNotEqual(result.returncode, 0)
                         self.assertIn(error, result.stderr)
+
+    def test_main_reads_utf8_github_event_json(self):
+        pull = self.pull(
+            "# Breaking changes\nAffected packages: bindings/go\nMigration:\n"
+            "- Replace Foo\u2122 \u2014 don\u2019t truncate\u2026\n",
+            True,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            event = Path(directory) / "event.json"
+            event.write_text(
+                json.dumps({"pull_request": pull}, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            env = {"GITHUB_EVENT_PATH": str(event)}
+            with (
+                patch.dict(os.environ, env),
+                patch("sys.argv", ["release_impact.py", "check"]),
+                patch("builtins.print"),
+            ):
+                impact.main()
+            with (
+                patch.dict(os.environ, env),
+                patch(
+                    "sys.argv",
+                    [
+                        "release_impact.py",
+                        "semver-targets",
+                        "--base-ref",
+                        "origin/main",
+                        "--baseline",
+                        "v0.60.0",
+                    ],
+                ),
+                patch.object(
+                    impact, "semver_targets", return_value={"should_run": False}
+                ) as targets,
+                patch("builtins.print"),
+            ):
+                impact.main()
+                self.assertEqual(targets.call_args.kwargs["pull"], pull)
+
+    def test_prepare_reads_and_writes_utf8_plan_and_versions(self):
+        sha = "a" * 40
+        migration = "Replace Foo\u2122 \u2014 don\u2019t truncate\u2026"
+        reason = "Depends on Foo\u2122 \u2014 see notes\u2026"
+        plan = {
+            "baseline": "v0.59.1",
+            "source": sha,
+            "pulls": [
+                {
+                    "number": 1,
+                    "url": "https://github.com/apache/opendal/pull/1",
+                    "breaking": {
+                        "packages": ["bindings/go"],
+                        "migration": migration,
+                    },
+                }
+            ],
+        }
+        versions = [
+            {
+                "package": "bindings/go",
+                "previous": "0.1.0",
+                "configured": "0.1.0",
+                "target": "0.2.0",
+                "breaking": True,
+                "public_dependency_reason": reason,
+            }
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "plan.json"
+            path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+
+            def write_report(args, **kwargs):
+                Path(args[args.index("--report") + 1]).write_text(
+                    json.dumps(versions, ensure_ascii=False), encoding="utf-8"
+                )
+
+            buffer = io.BytesIO()
+            stdout = io.TextIOWrapper(buffer, encoding="gbk")
+            with (
+                patch.object(impact, "PLAN_PATH", str(path)),
+                patch.object(release, "command", return_value=sha),
+                patch.object(impact, "collect_plan") as collect,
+                patch.object(impact.subprocess, "run", side_effect=write_report),
+                patch("sys.stdout", stdout),
+            ):
+                impact.prepare("v0.59.1", sha)
+                stdout.flush()
+                collect.assert_not_called()
+
+            rendered = buffer.getvalue().decode("gbk")
+            self.assertIn("Replace Foo? \u2014 don\u2019t truncate\u2026", rendered)
+            self.assertIn("Depends on Foo? \u2014 see notes\u2026", rendered)
+
+            written_bytes = path.read_bytes()
+            self.assertTrue(written_bytes.endswith(b"\n"))
+            self.assertNotIn(b"\r\n", written_bytes)
+            written = json.loads(written_bytes.decode("utf-8"))
+            self.assertEqual(written["pulls"][0]["breaking"]["migration"], migration)
+            self.assertEqual(written["versions"][0]["public_dependency_reason"], reason)
 
     def test_collection_uses_exact_merged_main_commit(self):
         sha = "a" * 40
@@ -218,7 +323,7 @@ class ImpactTests(unittest.TestCase):
 
             def git(*args):
                 return subprocess.check_output(
-                    ["git", *args], cwd=directory, text=True
+                    ["git", *args], cwd=directory, text=True, encoding="utf-8"
                 ).strip()
 
             git("init", "-q", "-b", "main")
@@ -243,7 +348,7 @@ class ImpactTests(unittest.TestCase):
             git("-c", "tag.gpgsign=false", "tag", "v0.59.1")
             plan_path = Path(directory) / impact.PLAN_PATH
             plan_path.parent.mkdir()
-            plan_path.write_text(json.dumps({"source": base}))
+            plan_path.write_text(json.dumps({"source": base}), encoding="utf-8")
             commit("Candidate with a frozen plan")
             git("-c", "tag.gpgsign=false", "tag", "v0.59.2")
             git("checkout", "-q", "main")
@@ -299,7 +404,9 @@ class ImpactTests(unittest.TestCase):
                         "public_dependency_reason": None,
                     }
                 ]
-                Path(args[report_index]).write_text(json.dumps(versions))
+                Path(args[report_index]).write_text(
+                    json.dumps(versions), encoding="utf-8"
+                )
 
             with (
                 self.subTest(affected=affected),
@@ -326,7 +433,7 @@ class ImpactTests(unittest.TestCase):
 
                 impact.prepare("v0.59.1", sha)
                 update.assert_called_once()
-                plan = json.loads(path.read_text())
+                plan = json.loads(path.read_text(encoding="utf-8"))
                 self.assertEqual(
                     plan["pulls"][0]["breaking"],
                     {"packages": sorted(affected.split(", ")), "migration": migration},
@@ -362,12 +469,14 @@ class ImpactTests(unittest.TestCase):
                     },
                 ],
             }
-            path.write_text(json.dumps(plan))
+            path.write_text(json.dumps(plan), encoding="utf-8")
 
             def run(args, **kwargs):
                 self.assertEqual(args.count("--breaking"), 1)
                 self.assertEqual(args[-2:], ["--breaking", "core"])
-                Path(args[args.index("--report") + 1]).write_text("[]")
+                Path(args[args.index("--report") + 1]).write_text(
+                    "[]", encoding="utf-8"
+                )
 
             with (
                 patch.object(impact, "PLAN_PATH", str(path)),
@@ -377,7 +486,9 @@ class ImpactTests(unittest.TestCase):
             ):
                 impact.prepare("v0.59.1", sha)
                 collect.assert_not_called()
-            self.assertEqual(json.loads(path.read_text())["pulls"], plan["pulls"])
+            self.assertEqual(
+                json.loads(path.read_text(encoding="utf-8"))["pulls"], plan["pulls"]
+            )
 
     def test_notice_reads_migration_from_candidate_not_live_pr(self):
         candidate = release.Candidate("0.60.0-rc.1", "a" * 40)
@@ -499,7 +610,7 @@ class ImpactTests(unittest.TestCase):
                     }
                 ],
             }
-            path.write_text(json.dumps(plan))
+            path.write_text(json.dumps(plan), encoding="utf-8")
             with (
                 patch.object(impact, "PLAN_PATH", str(path)),
                 patch.object(release, "command", return_value=sha),
@@ -524,7 +635,7 @@ class ImpactTests(unittest.TestCase):
             def write(path, content):
                 file = root / path
                 file.parent.mkdir(parents=True, exist_ok=True)
-                file.write_text(content)
+                file.write_text(content, encoding="utf-8")
 
             def library(directory, name, publish=True):
                 write(
@@ -535,7 +646,9 @@ class ImpactTests(unittest.TestCase):
                 write(f"core/{directory}/src/lib.rs", "")
 
             def plan(base, baseline, pull=None):
-                event.write_text(json.dumps({"pull_request": pull}))
+                event.write_text(
+                    json.dumps({"pull_request": pull}), encoding="utf-8"
+                )
                 result = subprocess.run(
                     [
                         "python3",
@@ -550,6 +663,7 @@ class ImpactTests(unittest.TestCase):
                     env=os.environ | {"GITHUB_EVENT_PATH": str(event)},
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
                     check=False,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)

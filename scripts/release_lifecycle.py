@@ -54,7 +54,13 @@ FINAL_WORKFLOWS = (
 
 def command(*args, data=None, cwd=None):
     result = subprocess.run(
-        args, input=data, text=True, capture_output=True, cwd=cwd, check=False
+        args,
+        input=data,
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        cwd=cwd,
+        check=False,
     )
     if result.returncode:
         raise RuntimeError(f"{args[0]} failed: {result.stderr.strip()}")
@@ -75,6 +81,7 @@ def api(path, payload=None, optional=False, *, method=None):
         args,
         input=json.dumps(payload) if payload is not None else None,
         text=True,
+        encoding="utf-8",
         capture_output=True,
         check=False,
     )
@@ -612,7 +619,7 @@ def sync():
             errors.append(
                 f"{version}: multiple approved candidates: {[rc for rc, _, _ in matches]}"
             )
-    with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
         output.write(f"candidates={json.dumps(approved)}\n")
     if errors:
         raise RuntimeError("\n".join(errors))
@@ -877,11 +884,13 @@ def sync_versions(candidate):
                     )
                 command("python3", "scripts/dependencies.py", "generate", cwd=directory)
                 changelog = Path(directory) / "CHANGELOG.md"
-                text = changelog.read_text()
+                text = changelog.read_text(encoding="utf-8")
                 heading = f"# v{candidate.version}"
                 if heading not in text.splitlines():
                     changelog.write_text(
-                        f"{heading}\n\n- [Release notes](https://github.com/{REPO}/releases/tag/v{candidate.version})\n\n{text}"
+                        f"{heading}\n\n- [Release notes](https://github.com/{REPO}/releases/tag/v{candidate.version})\n\n{text}",
+                        encoding="utf-8",
+                        newline="\n",
                     )
                 if not command("git", "status", "--porcelain", cwd=directory):
                     return "main already includes the released versions"

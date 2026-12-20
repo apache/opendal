@@ -27,6 +27,9 @@ use opendal_core::OperationContext;
 use opendal_core::raw::*;
 use opendal_layer_observe_metrics_common as observe;
 
+#[cfg(test)]
+mod tests;
+
 /// `MetricsLayer` records every operation with
 /// [metrics](https://docs.rs/metrics/).
 ///

@@ -7565,6 +7565,7 @@ dependencies = [
 name = "opendal-layer-metrics"
 version = "0.60.0"
 dependencies = [
+ "http 1.5.0",
  "metrics",
  "opendal-core",
  "opendal-layer-observe-metrics-common",

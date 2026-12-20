@@ -37,4 +37,5 @@ opendal-core = { path = "../../core", version = "0.60.0", default-features = fal
 opendal-layer-observe-metrics-common = { path = "../observe-metrics-common", version = "0.60.0", default-features = false }
 
 [dev-dependencies]
+http = { workspace = true }
 opendal-core = { path = "../../core", version = "0.60.0" }

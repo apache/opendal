@@ -425,16 +425,16 @@ impl oio::Delete for RouteDeleter {
 
     async fn close(&mut self) -> Result<()> {
         let mut first_err = None;
-        if let Some(deleter) = self.default_deleter.as_mut()
-            && let Err(err) = deleter.close().await
-        {
-            first_err = Some(err);
-        }
-        for deleter in self.target_deleters.iter_mut().flatten() {
-            if let Err(err) = deleter.close().await
-                && first_err.is_none()
-            {
-                first_err = Some(err);
+        for slot in std::iter::once(&mut self.default_deleter).chain(&mut self.target_deleters) {
+            let Some(deleter) = slot else {
+                continue;
+            };
+            // Keep the deleter in its slot if close fails or is cancelled.
+            match deleter.close().await {
+                Ok(()) => *slot = None,
+                Err(err) => {
+                    first_err.get_or_insert(err);
+                }
             }
         }
 
@@ -457,12 +457,15 @@ mod tests {
     use std::path::Path;
     use std::path::PathBuf;
     use std::sync::Mutex;
+    use std::task::Poll;
+    use std::task::Poll::{Pending, Ready};
     use std::time::SystemTime;
     use std::time::UNIX_EPOCH;
 
     use opendal_service_fs::Fs;
 
     use super::*;
+    use oio::Delete;
 
     fn build_memory_operator() -> Result<Operator> {
         Operator::new(services::Memory::default())
@@ -736,6 +739,82 @@ mod tests {
         assert_missing(&default_op, "cold/b.txt").await?;
 
         cleanup_fs_root(&hot_root).await;
+        Ok(())
+    }
+
+    struct CloseDeleter {
+        name: &'static str,
+        calls: Arc<Mutex<Vec<&'static str>>>,
+        steps: std::vec::IntoIter<Poll<Result<()>>>,
+    }
+
+    fn mock_deleter(
+        calls: &Arc<Mutex<Vec<&'static str>>>,
+        name: &'static str,
+        steps: Vec<Poll<Result<()>>>,
+    ) -> oio::Deleter {
+        Box::new(CloseDeleter {
+            name,
+            calls: calls.clone(),
+            steps: steps.into_iter(),
+        })
+    }
+
+    impl oio::Delete for CloseDeleter {
+        async fn delete(&mut self, _: &str, _: OpDelete) -> Result<()> {
+            Ok(())
+        }
+
+        async fn close(&mut self) -> Result<()> {
+            let step = self.steps.next().expect("route already closed");
+            let Ready(result) = step else {
+                return std::future::pending().await;
+            };
+            self.calls.lock().unwrap().push(self.name);
+            result
+        }
+    }
+
+    #[tokio::test]
+    async fn test_close_retries_only_failed_routes() -> Result<()> {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let (ctx, default) = build_memory_operator()?.into_parts();
+        let layer = RouteLayer::builder()
+            .route("a/**", build_memory_operator()?)
+            .route("b/**", build_memory_operator()?)
+            .build()?;
+        let mut deleter = RouteDeleter::new(default, layer.router, ctx);
+        let err = Error::new(ErrorKind::Unexpected, "temporary failure").set_temporary();
+        deleter.default_deleter = Some(mock_deleter(&calls, "default", vec![Ready(Ok(()))]));
+        deleter.target_deleters[0] = Some(mock_deleter(
+            &calls,
+            "a",
+            vec![Ready(Err(err)), Ready(Ok(()))],
+        ));
+        deleter.target_deleters[1] = Some(mock_deleter(&calls, "b", vec![Ready(Ok(()))]));
+
+        assert!(deleter.close().await.unwrap_err().is_temporary());
+        assert_eq!(*calls.lock().unwrap(), ["default", "a", "b"]);
+        deleter.close().await?;
+        assert_eq!(*calls.lock().unwrap(), ["default", "a", "b", "a"]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_close_resumes_after_cancellation() -> Result<()> {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let (ctx, default) = build_memory_operator()?.into_parts();
+        let layer = RouteLayer::builder()
+            .route("a/**", build_memory_operator()?)
+            .build()?;
+        let mut deleter = RouteDeleter::new(default, layer.router, ctx);
+        deleter.default_deleter = Some(mock_deleter(&calls, "default", vec![Ready(Ok(()))]));
+        deleter.target_deleters[0] = Some(mock_deleter(&calls, "a", vec![Pending, Ready(Ok(()))]));
+
+        assert!(futures::poll!(Box::pin(deleter.close())).is_pending());
+        assert_eq!(*calls.lock().unwrap(), ["default"]);
+        deleter.close().await?;
+        assert_eq!(*calls.lock().unwrap(), ["default", "a"]);
         Ok(())
     }
 

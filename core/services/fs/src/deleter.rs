@@ -92,7 +92,16 @@ impl oio::OneShotDelete for FsDeleter {
 
         let file_type = match tokio::fs::symlink_metadata(&p).await {
             Ok(meta) => meta.file_type(),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                #[cfg(windows)]
+                if has_file_ancestor(&p).await {
+                    return Err(
+                        Error::new(ErrorKind::NotADirectory, "parent is not a directory")
+                            .set_source(err),
+                    );
+                }
+                return Ok(());
+            }
             Err(err) => return Err(new_std_io_error(err)),
         };
         let is_dir = file_type.is_dir();
@@ -149,6 +158,23 @@ mod tests {
         let err = op.delete("f.txt/").await.unwrap_err();
         assert_eq!(err.kind(), ErrorKind::NotADirectory);
         // The file must survive: a directory path must never remove a file.
+        assert!(op.stat("f.txt").await.is_ok());
+
+        for child in ["f.txt/child", "f.txt/a/b"] {
+            let err = op.delete(child).await.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::NotADirectory, "{child}: {err:?}");
+            assert!(!err.is_temporary(), "{child}: {err:?}");
+            #[cfg(windows)]
+            {
+                use std::error::Error as _;
+                let source = err
+                    .source()
+                    .and_then(|s| s.downcast_ref::<std::io::Error>())
+                    .expect("original OS error should be preserved as direct source");
+                assert!(source.raw_os_error().is_some(), "{child}: {source:?}");
+            }
+        }
+        op.delete("missing/child").await.unwrap();
         assert!(op.stat("f.txt").await.is_ok());
 
         // Directory deletes keep working.

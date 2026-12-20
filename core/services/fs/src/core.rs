@@ -71,7 +71,33 @@ impl FsCore {
             .to_path_buf();
 
         if let Err(err) = tokio::fs::create_dir_all(&parent).await {
-            return Err(map_io_error(refine_path_error(err, &parent).await));
+            // `create_dir_all` returns `AlreadyExists` on both Unix and Windows
+            // when `parent` itself exists as a non-directory; on Windows, a
+            // non-directory higher up in `parent` also surfaces as `NotFound`
+            // or `AlreadyExists`.
+            let not_a_dir = (err.kind() == std::io::ErrorKind::AlreadyExists
+                && tokio::fs::metadata(&parent)
+                    .await
+                    .is_ok_and(|meta| !meta.is_dir()))
+                || {
+                    #[cfg(windows)]
+                    {
+                        matches!(
+                            err.kind(),
+                            std::io::ErrorKind::NotFound | std::io::ErrorKind::AlreadyExists
+                        ) && has_file_ancestor(&p).await
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        false
+                    }
+                };
+            let err = if not_a_dir {
+                std::io::Error::new(std::io::ErrorKind::NotADirectory, err)
+            } else {
+                err
+            };
+            return Err(map_io_error(err));
         }
 
         Ok(p)
@@ -193,8 +219,12 @@ impl FsCore {
                     ));
                 }
             }
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-            Err(err) => return Err(new_std_io_error(err)),
+            Err(err) => {
+                let err = refine_path_error(err, &to_path).await;
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    return Err(new_std_io_error(err));
+                }
+            }
         }
 
         // Read source user metadata before copying. A source whose user
@@ -441,11 +471,13 @@ pub(super) fn publish_staged_file(from: &Path, to: &Path) -> Result<()> {
         // one filesystem, which the atomic publish already requires for its
         // rename.
         std::fs::hard_link(from, to).map_err(|err| {
-            // Windows reports a regular file in place of the destination's
-            // parent as ERROR_INVALID_PARAMETER, which maps to a retryable
-            // error and keeps the staged file. Report it as ENOTDIR would be.
+            // Windows reports a regular file in an ancestor of the destination
+            // as ERROR_INVALID_PARAMETER or ERROR_PATH_NOT_FOUND, which would
+            // otherwise map to a retryable error or NotFound. Only classify as
+            // NotADirectory when the staged source still exists so a missing
+            // source error is never masked.
             #[cfg(windows)]
-            if to.parent().is_some_and(|parent| parent.is_file()) {
+            if std::fs::symlink_metadata(from).is_ok() && has_file_ancestor_blocking(to) {
                 return Error::new(ErrorKind::NotADirectory, "parent is not a directory")
                     .set_source(err)
                     .with_context("service_operation", "Rename");
@@ -540,7 +572,7 @@ pub(crate) async fn refine_path_error(err: std::io::Error, path: &Path) -> std::
 
 /// Returns whether the nearest existing ancestor of `path` is not a directory.
 #[cfg(windows)]
-async fn has_file_ancestor(path: &Path) -> bool {
+pub(crate) async fn has_file_ancestor(path: &Path) -> bool {
     for ancestor in path.ancestors().skip(1) {
         if let Ok(meta) = tokio::fs::metadata(ancestor).await {
             return !meta.is_dir();
@@ -1102,23 +1134,55 @@ mod tests {
         assert_eq!(err.kind(), ErrorKind::IsADirectory, "{err:?}");
         assert!(!err.is_temporary(), "{err:?}");
 
-        for (from, to) in [("file/child", "dst"), ("src", "file/dir/dst")] {
+        for (from, to) in [
+            ("file/child", "dst"),
+            ("src", "file/dst"),
+            ("src", "file/dir/dst"),
+        ] {
             let err = op.rename(from, to).await.unwrap_err();
-            assert_eq!(err.kind(), ErrorKind::NotADirectory, "{err:?}");
-            assert!(!err.is_temporary(), "{err:?}");
+            assert_eq!(
+                err.kind(),
+                ErrorKind::NotADirectory,
+                "{from} -> {to}: {err:?}"
+            );
+            assert!(!err.is_temporary(), "{from} -> {to}: {err:?}");
         }
 
         let err = op.copy("src", "existing_dir").await.unwrap_err();
         assert_eq!(err.kind(), ErrorKind::IsADirectory, "{err:?}");
         assert!(!err.is_temporary(), "{err:?}");
 
-        let err = op.copy("src", "file/dir/dst").await.unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::NotADirectory, "{err:?}");
-        assert!(!err.is_temporary(), "{err:?}");
+        for (from, to) in [
+            ("file/child", "dst"),
+            ("src", "file/dst"),
+            ("src", "file/dir/dst"),
+        ] {
+            let err = op.copy(from, to).await.unwrap_err();
+            assert_eq!(
+                err.kind(),
+                ErrorKind::NotADirectory,
+                "{from} -> {to}: {err:?}"
+            );
+            assert!(!err.is_temporary(), "{from} -> {to}: {err:?}");
+        }
 
         let err = op.write("existing_dir", "x").await.unwrap_err();
         assert_eq!(err.kind(), ErrorKind::IsADirectory, "{err:?}");
         assert!(!err.is_temporary(), "{err:?}");
+
+        for dst in ["file/dst", "file/dir/dst"] {
+            let err = op.write(dst, "x").await.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::NotADirectory, "{dst}: {err:?}");
+            assert!(!err.is_temporary(), "{dst}: {err:?}");
+
+            let err = op
+                .write_with(dst, "x")
+                .if_not_exists(true)
+                .await
+                .unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::NotADirectory, "{dst}: {err:?}");
+            assert!(!err.is_temporary(), "{dst}: {err:?}");
+        }
 
         let err = op
             .write_with("existing_dir", "x")
@@ -1167,6 +1231,28 @@ mod tests {
         assert_eq!(err.kind(), ErrorKind::NotFound, "{err:?}");
         assert!(!err.is_temporary(), "{err:?}");
         assert!(!op.exists("missing/child").await.unwrap());
+
+        // Atomic write with if_not_exists whose ancestor directory is replaced
+        // by a regular file before close() must report permanent NotADirectory.
+        let atomic_dir = root.join(".atomic");
+        std::fs::create_dir(&atomic_dir).unwrap();
+        let atomic_op = Operator::new(
+            crate::Fs::default()
+                .root(root.to_str().unwrap())
+                .atomic_write_dir(atomic_dir.to_str().unwrap()),
+        )
+        .unwrap();
+        let mut writer = atomic_op
+            .writer_with("a/b/file")
+            .if_not_exists(true)
+            .await
+            .unwrap();
+        writer.write("hello").await.unwrap();
+        std::fs::remove_dir_all(root.join("a")).unwrap();
+        std::fs::write(root.join("a"), b"file").unwrap();
+        let err = writer.close().await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::NotADirectory, "{err:?}");
+        assert!(!err.is_temporary(), "{err:?}");
     }
 
     #[tokio::test]

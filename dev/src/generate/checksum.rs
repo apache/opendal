@@ -182,7 +182,9 @@ mod tests {
     /// fails generation, and so does a listed variant that core removes.
     #[test]
     fn test_checksum_variants_reject_core_drift() {
-        let core = fs::read_to_string(core_path()).unwrap();
+        let core = fs::read_to_string(core_path())
+            .unwrap()
+            .replace("\r\n", "\n");
         check_checksum_variants(&core).unwrap();
         let cases = [
             (

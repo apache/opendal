@@ -62,9 +62,18 @@ fn render_capability_view(
     let mut env = Environment::new();
     env.add_filter("ocaml_doc", ocaml_doc);
     env.add_filter("ocaml_doc_comment", ocaml_doc_comment);
-    env.add_template("capability_rs", include_str!("ocaml/capability_rs.j2"))?;
-    env.add_template("capability_ml", include_str!("ocaml/capability_ml.j2"))?;
-    env.add_template("capability_mli", include_str!("ocaml/capability_mli.j2"))?;
+    env.add_template_owned(
+        "capability_rs",
+        include_str!("ocaml/capability_rs.j2").replace("\r\n", "\n"),
+    )?;
+    env.add_template_owned(
+        "capability_ml",
+        include_str!("ocaml/capability_ml.j2").replace("\r\n", "\n"),
+    )?;
+    env.add_template_owned(
+        "capability_mli",
+        include_str!("ocaml/capability_mli.j2").replace("\r\n", "\n"),
+    )?;
 
     let outputs = [
         (
@@ -89,9 +98,18 @@ fn generate_metadata(workspace_dir: &Path) -> Result<()> {
 
     let mut env = Environment::new();
     env.add_filter("ocaml_doc", ocaml_doc);
-    env.add_template("metadata_rs", include_str!("ocaml/metadata_rs.j2"))?;
-    env.add_template("metadata_ml", include_str!("ocaml/metadata_ml.j2"))?;
-    env.add_template("metadata_mli", include_str!("ocaml/metadata_mli.j2"))?;
+    env.add_template_owned(
+        "metadata_rs",
+        include_str!("ocaml/metadata_rs.j2").replace("\r\n", "\n"),
+    )?;
+    env.add_template_owned(
+        "metadata_ml",
+        include_str!("ocaml/metadata_ml.j2").replace("\r\n", "\n"),
+    )?;
+    env.add_template_owned(
+        "metadata_mli",
+        include_str!("ocaml/metadata_mli.j2").replace("\r\n", "\n"),
+    )?;
 
     let outputs = [
         ("metadata_rs", "bindings/ocaml/src/operator/metadata.rs"),

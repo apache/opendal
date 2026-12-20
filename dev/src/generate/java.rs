@@ -283,7 +283,7 @@ fn generate_service_config(workspace_dir: &Path, services: Services) -> Result<(
     let error_kinds = error_kind_variants(&workspace_dir.join("core/core/src/types/error.rs"))?;
     let srvs = sorted_services(services, enabled_service);
     let mut env = Environment::new();
-    env.add_template("java", include_str!("java.j2"))?;
+    env.add_template_owned("java", include_str!("java.j2").replace("\r\n", "\n"))?;
     env.add_function("make_field", move |field: Serde<Config>| {
         make_field(field, &error_kinds)
     });
@@ -317,9 +317,18 @@ fn generate_capability(workspace_dir: &Path) -> Result<()> {
         .collect();
 
     let mut env = Environment::new();
-    env.add_template("capability_java", include_str!("java/capability_java.j2"))?;
-    env.add_template("capability_rs", include_str!("java/capability_rs.j2"))?;
-    env.add_template("hints_java", include_str!("java/hints_java.j2"))?;
+    env.add_template_owned(
+        "capability_java",
+        include_str!("java/capability_java.j2").replace("\r\n", "\n"),
+    )?;
+    env.add_template_owned(
+        "capability_rs",
+        include_str!("java/capability_rs.j2").replace("\r\n", "\n"),
+    )?;
+    env.add_template_owned(
+        "hints_java",
+        include_str!("java/hints_java.j2").replace("\r\n", "\n"),
+    )?;
 
     let outputs = [
         (
@@ -472,8 +481,14 @@ fn generate_metadata(workspace_dir: &Path) -> Result<Vec<MetadataField>> {
     let fields = build_metadata_fields(metadata::parse(&source)?)?;
 
     let mut env = Environment::new();
-    env.add_template("metadata_java", include_str!("java/metadata_java.j2"))?;
-    env.add_template("metadata_rs", include_str!("java/metadata_rs.j2"))?;
+    env.add_template_owned(
+        "metadata_java",
+        include_str!("java/metadata_java.j2").replace("\r\n", "\n"),
+    )?;
+    env.add_template_owned(
+        "metadata_rs",
+        include_str!("java/metadata_rs.j2").replace("\r\n", "\n"),
+    )?;
 
     let outputs = [
         (
@@ -495,7 +510,8 @@ fn generate_options(workspace_dir: &Path, metadata_fields: &[MetadataField]) -> 
     let source = workspace_dir.join("core/core/src/types/options.rs");
     let parsed = core_options::parse(&source)?;
     let env = Environment::new();
-    let template = env.template_from_str(include_str!("java/options_java.j2"))?;
+    let template_src = include_str!("java/options_java.j2").replace("\r\n", "\n");
+    let template = env.template_from_str(&template_src)?;
     let java_dir = workspace_dir.join("bindings/java/src/main/java/org/apache/opendal");
 
     let classes = options_classes(&parsed, metadata_fields)?;
@@ -508,7 +524,7 @@ fn generate_options(workspace_dir: &Path, metadata_fields: &[MetadataField]) -> 
     }
 
     let rendered = env.render_str(
-        include_str!("java/options_rs.j2"),
+        &include_str!("java/options_rs.j2").replace("\r\n", "\n"),
         context! { classes => Serde(&classes) },
     )?;
     fs::write(
@@ -1232,9 +1248,8 @@ mod tests {
         let metadata_fields = build_metadata_fields(core_metadata_fields()).unwrap();
         assert_eq!(JAVA_OPTIONS_FIELDS.len(), expected.len());
         let env = Environment::new();
-        let template = env
-            .template_from_str(include_str!("java/options_java.j2"))
-            .unwrap();
+        let template_src = include_str!("java/options_java.j2").replace("\r\n", "\n");
+        let template = env.template_from_str(&template_src).unwrap();
 
         for (spec, (name, names)) in JAVA_OPTIONS_FIELDS.iter().zip(expected) {
             assert_eq!(spec.name, name);
@@ -1275,9 +1290,8 @@ mod tests {
         let structs = core_options_structs();
         let metadata_fields = build_metadata_fields(core_metadata_fields()).unwrap();
         let env = Environment::new();
-        let template = env
-            .template_from_str(include_str!("java/options_java.j2"))
-            .unwrap();
+        let template_src = include_str!("java/options_java.j2").replace("\r\n", "\n");
+        let template = env.template_from_str(&template_src).unwrap();
 
         for class in options_classes(&structs, &metadata_fields).unwrap() {
             let rendered = template
@@ -1816,7 +1830,7 @@ mod tests {
         let classes = options_classes(&parsed, &metadata_fields).unwrap();
         let rendered = Environment::new()
             .render_str(
-                include_str!("java/options_rs.j2"),
+                &include_str!("java/options_rs.j2").replace("\r\n", "\n"),
                 context! { classes => Serde(&classes) },
             )
             .unwrap();
@@ -1935,7 +1949,7 @@ mod tests {
         let fields = build_metadata_fields(core_metadata_fields()).unwrap();
         let rendered = Environment::new()
             .render_str(
-                include_str!("java/metadata_rs.j2"),
+                &include_str!("java/metadata_rs.j2").replace("\r\n", "\n"),
                 context! { fields => Serde(&fields) },
             )
             .unwrap();

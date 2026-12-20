@@ -431,7 +431,7 @@ fn find_service_declaration(
             .strip_prefix(workspace_dir)
             .unwrap_or(&file_path)
             .to_string_lossy()
-            .to_string();
+            .replace('\\', "/");
         let content = fs::read_to_string(&file_path)
             .with_context(|| format!("failed to read {rel_display}"))?;
         let ast =
@@ -497,7 +497,7 @@ fn collect_consts_in_dir(workspace_dir: &Path, dir: &Path, out: &mut Vec<ConstDe
                 .strip_prefix(workspace_dir)
                 .unwrap_or(&path)
                 .to_string_lossy()
-                .to_string();
+                .replace('\\', "/");
             let ast = syn::parse_file(&fs::read_to_string(&path)?)
                 .with_context(|| format!("failed to parse {rel_display}"))?;
             collect_consts_in_items(&ast.items, &rel_display, out)?;

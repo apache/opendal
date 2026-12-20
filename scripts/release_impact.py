@@ -22,6 +22,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -63,7 +64,7 @@ ARCHIVED_COMPATIBLE_PULLS = {
 
 
 def package_names():
-    inventory = Path(INVENTORY_PATH).read_text()
+    inventory = Path(INVENTORY_PATH).read_text(encoding="utf-8")
     return set(parse_package_versions(inventory))
 
 
@@ -93,7 +94,7 @@ def configured_core_version(ref=None):
 
         inventory = command("git", "show", f"{ref}:{INVENTORY_PATH}")
     else:
-        inventory = Path(INVENTORY_PATH).read_text()
+        inventory = Path(INVENTORY_PATH).read_text(encoding="utf-8")
     versions = parse_package_versions(inventory)
     if "core" not in versions:
         raise ValueError(f"core package missing from {INVENTORY_PATH}")
@@ -271,7 +272,7 @@ def prepare(baseline, source):
     source = command("git", "rev-parse", f"{source}^{{commit}}")
     packages = package_names()
     if path.exists():
-        plan = json.loads(path.read_text())
+        plan = json.loads(path.read_text(encoding="utf-8"))
         if (plan["baseline"], plan["source"]) != (baseline, source):
             plan = collect_plan(baseline, source, packages)
     else:
@@ -306,7 +307,7 @@ def prepare(baseline, source):
         for package in breaking:
             args += ["--breaking", package]
         subprocess.run(args, check=True)
-        versions = json.loads(report.read_text())
+        versions = json.loads(report.read_text(encoding="utf-8"))
         if "versions" in plan:
             frozen = {v["package"]: v["target"] for v in plan["versions"]}
             if frozen != {v["package"]: v["target"] for v in versions}:
@@ -316,8 +317,15 @@ def prepare(baseline, source):
         else:
             plan["versions"] = versions
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(plan, indent=2) + "\n")
-    print(render_plan(plan))
+    path.write_text(
+        json.dumps(plan, indent=2) + "\n", encoding="utf-8", newline="\n"
+    )
+    rendered = render_plan(plan)
+    try:
+        print(rendered)
+    except UnicodeEncodeError:
+        encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+        print(rendered.encode(encoding, errors="replace").decode(encoding))
 
 
 def render_plan(plan):
@@ -597,9 +605,9 @@ def main():
 
     args = parser.parse_args()
     if args.action == "check":
-        pull = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())[
-            "pull_request"
-        ]
+        pull = json.loads(
+            Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8")
+        )["pull_request"]
         check_pull(pull, baseline=args.baseline, base_ref=args.base_ref)
         print("Breaking change declaration is consistent.")
     elif args.action == "prepare":
@@ -608,7 +616,9 @@ def main():
         pull = None
         event_path = os.environ.get("GITHUB_EVENT_PATH")
         if event_path and Path(event_path).exists():
-            pull = json.loads(Path(event_path).read_text()).get("pull_request")
+            pull = json.loads(Path(event_path).read_text(encoding="utf-8")).get(
+                "pull_request"
+            )
         outputs = semver_targets(args.base_ref, baseline=args.baseline, pull=pull)
         write_github_outputs(outputs, args.github_output)
     else:

@@ -21,6 +21,7 @@ import base64
 import io
 import json
 import os
+import sys
 import tempfile
 import unittest
 import urllib.error
@@ -178,7 +179,7 @@ class LifecycleTests(unittest.TestCase):
             state.update(phase="release", latest_revision_number=None)
             release.sync()
             self.assertEqual(
-                Path(directory, "outputs").read_text().splitlines(),
+                Path(directory, "outputs").read_text(encoding="utf-8").splitlines(),
                 [
                     "candidates=[]",
                     "candidates=[]",
@@ -417,6 +418,35 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(command.call_args.args[:3], ("gh", "pr", "create"))
             self.assertEqual(command.call_count, 1)
 
+    def test_sync_versions_preserves_utf8_changelog_and_lf_newlines(self):
+        original = "# v0.59.2\n\n- Support Foo\u2122 \u2014 don\u2019t truncate\u2026\n"
+        expected = (
+            f"# v{self.candidate.version}\n\n"
+            f"- [Release notes](https://github.com/{release.REPO}/releases/tag/v{self.candidate.version})\n\n"
+            f"{original}"
+        )
+        written = {}
+
+        def fake_command(*args, data=None, cwd=None):
+            if args[:3] == ("git", "worktree", "add"):
+                (Path(args[4]) / "CHANGELOG.md").write_bytes(original.encode("utf-8"))
+            elif args[:2] == ("git", "status"):
+                written["changelog"] = (Path(cwd) / "CHANGELOG.md").read_bytes()
+                return " M CHANGELOG.md"
+            elif args[:3] == ("gh", "pr", "create"):
+                return "https://example.invalid/pr"
+            return ""
+
+        with (
+            patch.object(release, "gh", return_value="[]"),
+            patch.object(release, "ref_sha", return_value=None),
+            patch.object(release, "command", side_effect=fake_command),
+        ):
+            self.assertEqual(
+                release.sync_versions(self.candidate), "https://example.invalid/pr"
+            )
+        self.assertEqual(written["changelog"], expected.encode("utf-8"))
+
     def test_sync_outputs_approved_candidates_even_if_another_candidate_fails(self):
         with (
             tempfile.TemporaryDirectory() as directory,
@@ -436,7 +466,7 @@ class LifecycleTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "bad ref"):
                 release.sync()
             self.assertEqual(
-                Path(directory, "outputs").read_text(),
+                Path(directory, "outputs").read_text(encoding="utf-8"),
                 'candidates=["0.59.3-rc.2"]\n',
             )
             dispatch.assert_not_called()
@@ -478,7 +508,7 @@ class LifecycleTests(unittest.TestCase):
             release.main()
             expected = 'candidates=["0.59.2-rc.1"]\n'
             output = Path(directory, "outputs")
-            self.assertEqual(output.read_text(), expected)
+            self.assertEqual(output.read_text(encoding="utf-8"), expected)
 
             statuses.return_value = [
                 {
@@ -492,7 +522,7 @@ class LifecycleTests(unittest.TestCase):
                 RuntimeError, "ATR release is missing after staging"
             ):
                 release.main()
-            self.assertEqual(output.read_text(), expected * 2)
+            self.assertEqual(output.read_text(encoding="utf-8"), expected * 2)
             notice.assert_not_called()
 
     def test_nexus_promotes_the_closed_rc_repository_and_waits_for_central(self):
@@ -1050,7 +1080,7 @@ class LifecycleTests(unittest.TestCase):
                     )
                 self.assertIn(
                     f"candidates={json.dumps([self.candidate.rc])}",
-                    output.read_text(),
+                    output.read_text(encoding="utf-8"),
                 )
 
 

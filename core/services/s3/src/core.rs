@@ -1022,6 +1022,11 @@ impl S3Core {
             );
         }
 
+        // Also set acl header if default_acl is set.
+        if let Some(acl) = &self.default_acl {
+            req = req.header(constants::X_AMZ_ACL, acl);
+        }
+
         if args.replace_metadata() {
             req = req.header(constants::X_AMZ_METADATA_DIRECTIVE, "REPLACE");
             if let Some(mime) = args.content_type() {

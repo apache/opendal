@@ -38,14 +38,14 @@ opendal-core = { path = "../../core", version = "0.60.0", default-features = fal
   "internal-tokio-rt",
 ] }
 serde = { workspace = true, features = ["derive"] }
-tokio = { workspace = true, features = ["fs", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["fs", "rt-multi-thread", "sync"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", features = ["fs"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-xattr = "1"
+xattr = "1.2"
 
 [dev-dependencies]
 opendal-executor-tokio = { path = "../../executors/tokio", version = "0.60.0" }

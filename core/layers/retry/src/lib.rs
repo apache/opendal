@@ -1135,6 +1135,22 @@ impl<R: oio::Read, I: RetryInterceptor> oio::ReadStream for RetryReadStream<R, I
                 Err(err) if err.is_temporary() && self.range.is_suffix() && self.read > 0 => {
                     return Err(err.set_persistent());
                 }
+                // A weak ETag without a strong version cannot be resumed after
+                // progress. Skip backoff, notifications, and budget reservation.
+                Err(err)
+                    if err.is_temporary()
+                        && self.has_progress
+                        && self
+                            .identity
+                            .as_ref()
+                            .is_some_and(ReadStreamIdentity::has_unverified_weak_etag) =>
+                {
+                    drop(active);
+                    if retry.backoff.next().is_none() {
+                        return Err(err.set_persistent());
+                    }
+                    continue;
+                }
                 Err(err) => {
                     drop(active);
                     retry.sleep_or_fail(&self.executor, err).await?;

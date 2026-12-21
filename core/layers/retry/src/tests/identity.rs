@@ -19,7 +19,9 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
+use futures::FutureExt as _;
 
+use super::budget::{BudgetEvent, TestBudget};
 use super::*;
 
 struct ScriptedOpen {
@@ -344,6 +346,160 @@ async fn assert_weak_etag_conflict(version: Option<&str>) -> Result<()> {
     assert!(!err2.is_temporary());
     assert_eq!(err2.to_string(), err.to_string());
     assert_eq!(opens.lock().unwrap().len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn reopen_rejects_midstream_weak_etag_without_backoff_notify_or_budget() -> Result<()> {
+    let cases = [
+        ("timer + positive budget", test_executor(), 2),
+        ("timer + empty budget", test_executor(), 0),
+        ("timerless + positive budget", Executor::with(()), 2),
+    ];
+
+    for (label, executor, tokens) in cases {
+        let opens = Arc::new(Mutex::new(Vec::new()));
+        let budget = TestBudget::new(tokens);
+        let mut meta = MetadataBuilder::file(8);
+        meta.etag("W/\"v1\"");
+        let rp = RpRead::new(meta.build());
+
+        let reader = RetryReader::new(
+            oio::StreamReader::new(ScriptedReader::new(
+                opens.clone(),
+                vec![ScriptedOpen {
+                    rp,
+                    chunks: [Ok(Bytes::from_static(b"AAAA")), Err(transient_err())].into(),
+                }],
+            )),
+            RetryLayer::new()
+                .with_max_times(2)
+                .with_min_delay(Duration::from_secs(60))
+                .with_max_delay(Duration::from_secs(60))
+                .with_budget(budget.clone())
+                .with_notify(budget.clone())
+                .policy,
+            executor,
+        );
+
+        let (_, mut stream) = oio::Read::open(&reader, BytesRange::default()).await?;
+        assert_eq!(
+            oio::ReadStream::read(&mut stream).await?.to_bytes(),
+            Bytes::from_static(b"AAAA"),
+            "case={label}"
+        );
+
+        let err = oio::ReadStream::read(&mut stream)
+            .now_or_never()
+            .expect("mid-stream weak ETag rejection must not sleep")
+            .expect_err("mid-stream resume with weak ETag must fail");
+        assert_eq!(err.kind(), ErrorKind::Conflict, "case={label}");
+        assert!(err.is_persistent(), "case={label}");
+        assert_eq!(opens.lock().unwrap().len(), 1, "case={label}");
+        assert_eq!(budget.available(), tokens, "case={label}");
+        assert!(budget.take_events().is_empty(), "case={label}");
+
+        let err2 = oio::ReadStream::read(&mut stream)
+            .now_or_never()
+            .expect("terminal conflict must not sleep")
+            .expect_err("failed stream must remain terminal");
+        assert_eq!(err2.kind(), ErrorKind::Conflict, "case={label}");
+        assert!(err2.is_persistent(), "case={label}");
+        assert_eq!(err2.to_string(), err.to_string(), "case={label}");
+        assert_eq!(opens.lock().unwrap().len(), 1, "case={label}");
+        assert!(budget.take_events().is_empty(), "case={label}");
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn midstream_weak_etag_preserves_error_when_retries_disabled() -> Result<()> {
+    let opens = Arc::new(Mutex::new(Vec::new()));
+    let budget = TestBudget::new(2);
+    let mut meta = MetadataBuilder::file(8);
+    meta.etag("W/\"v1\"");
+    let rp = RpRead::new(meta.build());
+
+    let reader = RetryReader::new(
+        oio::StreamReader::new(ScriptedReader::new(
+            opens.clone(),
+            vec![ScriptedOpen {
+                rp,
+                chunks: [
+                    Ok(Bytes::from_static(b"AAAA")),
+                    Err(Error::new(ErrorKind::RateLimited, "rate limited").set_temporary()),
+                ]
+                .into(),
+            }],
+        )),
+        RetryLayer::new()
+            .with_max_times(0)
+            .with_min_delay(Duration::from_secs(60))
+            .with_budget(budget.clone())
+            .with_notify(budget.clone())
+            .policy,
+        test_executor(),
+    );
+
+    let (_, mut stream) = oio::Read::open(&reader, BytesRange::default()).await?;
+    assert_eq!(
+        oio::ReadStream::read(&mut stream).await?.to_bytes(),
+        Bytes::from_static(b"AAAA")
+    );
+
+    let err = oio::ReadStream::read(&mut stream)
+        .now_or_never()
+        .expect("disabled retries must not sleep")
+        .expect_err("temporary failure must be returned when retries are disabled");
+    assert_eq!(err.kind(), ErrorKind::RateLimited);
+    assert!(err.is_persistent());
+    assert_eq!(opens.lock().unwrap().len(), 1);
+    assert_eq!(budget.available(), 2);
+    assert!(budget.take_events().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn midstream_weak_etag_completed_range_returns_eof_without_conflict() -> Result<()> {
+    let opens = Arc::new(Mutex::new(Vec::new()));
+    let budget = TestBudget::new(2);
+    let mut meta = MetadataBuilder::file(4);
+    meta.etag("W/\"v1\"");
+    let rp = RpRead::new(meta.build());
+
+    let reader = RetryReader::new(
+        oio::StreamReader::new(ScriptedReader::new(
+            opens.clone(),
+            vec![ScriptedOpen {
+                rp,
+                chunks: [Ok(Bytes::from_static(b"AAAA")), Err(transient_err())].into(),
+            }],
+        )),
+        RetryLayer::new()
+            .with_max_times(2)
+            .with_min_delay(Duration::from_secs(60))
+            .with_budget(budget.clone())
+            .with_notify(budget.clone())
+            .policy,
+        test_executor(),
+    );
+
+    let (_, mut stream) = oio::Read::open(&reader, BytesRange::default()).await?;
+    assert_eq!(
+        oio::ReadStream::read(&mut stream).await?.to_bytes(),
+        Bytes::from_static(b"AAAA")
+    );
+    let eof = oio::ReadStream::read(&mut stream)
+        .now_or_never()
+        .expect("completed range must return EOF immediately")?;
+    assert!(eof.is_empty());
+    assert_eq!(opens.lock().unwrap().len(), 1);
+    assert_eq!(budget.available(), 3);
+    assert_eq!(
+        budget.take_events(),
+        [BudgetEvent::Deposit(RetryOperation::Read)]
+    );
     Ok(())
 }
 

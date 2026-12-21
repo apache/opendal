@@ -29,7 +29,7 @@ use oio::Write as _;
 use super::*;
 
 #[derive(Debug, PartialEq, Eq)]
-enum BudgetEvent {
+pub(super) enum BudgetEvent {
     Deposit(RetryOperation),
     Reserve(RetryOperation),
     Release(RetryOperation),
@@ -43,21 +43,21 @@ struct BudgetState {
 }
 
 #[derive(Debug, Clone)]
-struct TestBudget(Arc<Mutex<BudgetState>>);
+pub(super) struct TestBudget(Arc<Mutex<BudgetState>>);
 
 impl TestBudget {
-    fn new(available: usize) -> Self {
+    pub(super) fn new(available: usize) -> Self {
         Self(Arc::new(Mutex::new(BudgetState {
             available,
             events: Vec::new(),
         })))
     }
 
-    fn available(&self) -> usize {
+    pub(super) fn available(&self) -> usize {
         self.0.lock().unwrap().available
     }
 
-    fn take_events(&self) -> Vec<BudgetEvent> {
+    pub(super) fn take_events(&self) -> Vec<BudgetEvent> {
         std::mem::take(&mut self.0.lock().unwrap().events)
     }
 }

@@ -123,8 +123,11 @@ fn parse_delay(option: &'static str, value: &str) -> Result<Duration> {
 /// a strong validator disappears, or a mid-stream resume only has a weak ETag
 /// without a matching version), `RetryLayer` returns a non-temporary
 /// [`ErrorKind::Conflict`] instead of splicing bytes across different
-/// versions. The identity check treats empty version identifiers and the
-/// placeholder `"null"` as absent.
+/// versions. When retries are enabled and the stream already observed a weak
+/// ETag without a strong version after yielding bytes, `RetryLayer` returns
+/// [`ErrorKind::Conflict`] immediately without waiting, notifying the
+/// interceptor, or consulting [`RetryBudget`]. The identity check treats empty
+/// version identifiers and the placeholder `"null"` as absent.
 ///
 /// # Composing with `TimeoutLayer` and cancellation
 ///

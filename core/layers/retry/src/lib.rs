@@ -123,8 +123,11 @@ fn parse_delay(option: &'static str, value: &str) -> Result<Duration> {
 /// a strong validator disappears, or a mid-stream resume only has a weak ETag
 /// without a matching version), `RetryLayer` returns a non-temporary
 /// [`ErrorKind::Conflict`] instead of splicing bytes across different
-/// versions. The identity check treats empty version identifiers and the
-/// placeholder `"null"` as absent.
+/// versions. When retries are enabled and the stream already observed a weak
+/// ETag without a strong version after yielding bytes, `RetryLayer` returns
+/// [`ErrorKind::Conflict`] immediately without waiting, notifying the
+/// interceptor, or consulting [`RetryBudget`]. The identity check treats empty
+/// version identifiers and the placeholder `"null"` as absent.
 ///
 /// # Composing with `TimeoutLayer` and cancellation
 ///
@@ -1134,6 +1137,22 @@ impl<R: oio::Read, I: RetryInterceptor> oio::ReadStream for RetryReadStream<R, I
                 // progress. Preserve the original error and stop retrying.
                 Err(err) if err.is_temporary() && self.range.is_suffix() && self.read > 0 => {
                     return Err(err.set_persistent());
+                }
+                // A weak ETag without a strong version cannot be resumed after
+                // progress. Skip backoff, notifications, and budget reservation.
+                Err(err)
+                    if err.is_temporary()
+                        && self.has_progress
+                        && self
+                            .identity
+                            .as_ref()
+                            .is_some_and(ReadStreamIdentity::has_unverified_weak_etag) =>
+                {
+                    drop(active);
+                    if retry.backoff.next().is_none() {
+                        return Err(err.set_persistent());
+                    }
+                    continue;
                 }
                 Err(err) => {
                     drop(active);

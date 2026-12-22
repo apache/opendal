@@ -102,6 +102,43 @@ impl CompfsCore {
     }
 }
 
+/// Ensure all parent directories of `path` exist.
+///
+/// `create_dir_all` returns `AlreadyExists` on both Unix and Windows when the
+/// immediate parent exists as a non-directory. On Windows, a non-directory
+/// higher up in the parent chain also surfaces as `NotFound` or `AlreadyExists`.
+/// Reclassify those failures as `NotADirectory` while preserving the original
+/// error as the source.
+pub(crate) async fn ensure_parent_dir(path: &Path) -> std::io::Result<()> {
+    let Some(parent) = path.parent() else {
+        return Ok(());
+    };
+    if let Err(err) = compio::fs::create_dir_all(parent).await {
+        let not_a_dir = (err.kind() == std::io::ErrorKind::AlreadyExists
+            && compio::fs::metadata(parent)
+                .await
+                .is_ok_and(|meta| !meta.is_dir()))
+            || {
+                #[cfg(windows)]
+                {
+                    matches!(
+                        err.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::AlreadyExists
+                    ) && has_file_ancestor(parent).await
+                }
+                #[cfg(not(windows))]
+                {
+                    false
+                }
+            };
+        if not_a_dir {
+            return Err(std::io::Error::new(std::io::ErrorKind::NotADirectory, err));
+        }
+        return Err(err);
+    }
+    Ok(())
+}
+
 /// Classify an already-failed filesystem call on Windows.
 ///
 /// The failed call is never retried. Windows reports a directory target as

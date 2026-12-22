@@ -58,6 +58,7 @@ impl Builder for CacacheBuilder {
         let capability = Capability::new()
             .with_read(true)
             .with_write(true)
+            .with_write_can_empty(true)
             .with_delete(true)
             .with_stat(true)
             .with_rename(false)
@@ -295,6 +296,13 @@ mod tests {
             assert_eq!(op.stat("/").await?.mode(), EntryMode::DIR);
             assert_eq!(op.stat("a/").await?.mode(), EntryMode::DIR);
             assert_eq!(op.stat("a/file.txt").await?.mode(), EntryMode::FILE);
+
+            assert!(op.info().capability().write_can_empty());
+            let empty_meta = op.write("a/file.txt", Buffer::new()).await?;
+            assert_eq!(empty_meta.content_length(), 0);
+            let stat_meta = op.stat("a/file.txt").await?;
+            assert_eq!(stat_meta.mode(), EntryMode::FILE);
+            assert_eq!(stat_meta.content_length(), 0);
             Ok::<_, Error>(())
         })
         .await

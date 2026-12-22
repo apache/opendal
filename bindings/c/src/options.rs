@@ -598,8 +598,7 @@ impl opendal_delete_options {
 /// fails a condition returns `OPENDAL_CONDITION_NOT_MATCH`, and a
 /// condition the service does not advertise through its capability returns
 /// `OPENDAL_UNSUPPORTED`; OpenDAL never silently drops a
-/// condition. A read with an empty range, such as one that
-/// `opendal_read_options_set_range(opts, offset, 0)` sets, validates the read
+/// condition. A read with a zero limit or an empty range validates the read
 /// options and capabilities, then returns an empty buffer without accessing
 /// storage or evaluating conditions against the file.
 ///
@@ -616,6 +615,7 @@ impl opendal_delete_options {
 /// @see opendal_read_options_free
 /// @see opendal_read_options_set_range
 /// @see opendal_read_options_set_range_from
+/// @see opendal_read_options_set_limit
 /// @see opendal_read_options_set_version
 /// @see opendal_read_options_set_if_match
 /// @see opendal_read_options_set_if_none_match
@@ -648,14 +648,15 @@ impl opendal_read_options {
     ///
     /// Read from this byte offset instead of from the start of the file.
     ///
-    /// An offset at or beyond the end of the file can return an empty buffer or
-    /// fail the read, depending on the service and on `chunk`.
+    /// For a nonempty range with a positive read limit, starting at or beyond EOF returns
+    /// `OPENDAL_RANGE_NOT_SATISFIED`. Without a limit, the result also depends
+    /// on the service and on `chunk`.
     ///
     /// Read this many bytes from `offset`.
     ///
     /// A `length` of `0` validates the other options, then returns an empty
-    /// buffer without accessing storage. When `length` is positive, a file that
-    /// ends before `offset` plus `length` fails the read.
+    /// buffer without accessing storage. Without a read limit, a positive
+    /// `length` requires the full requested range.
     ///
     /// @param opts The opendal_read_options to modify, or NULL for a no-op.
     /// @param offset The byte offset to read from.
@@ -675,8 +676,9 @@ impl opendal_read_options {
     ///
     /// Read from this byte offset instead of from the start of the file.
     ///
-    /// An offset at or beyond the end of the file can return an empty buffer or
-    /// fail the read, depending on the service and on `chunk`.
+    /// For a nonempty range with a positive read limit, starting at or beyond EOF returns
+    /// `OPENDAL_RANGE_NOT_SATISFIED`. Without a limit, the result also depends
+    /// on the service and on `chunk`.
     ///
     /// @param opts The opendal_read_options to modify, or NULL for a no-op.
     /// @param offset The byte offset to read from.
@@ -687,6 +689,32 @@ impl opendal_read_options {
     ) {
         if let Some(opts) = opts.as_mut() {
             opts.inner.range = BytesRange::new(offset, None);
+        }
+    }
+
+    /// \brief Set `limit`.
+    ///
+    /// Return at most this many bytes from the start of the selected range,
+    /// accepting EOF after a valid starting byte.
+    ///
+    /// A non-zero limit on a forward selection starting at or beyond EOF
+    /// returns `OPENDAL_RANGE_NOT_SATISFIED`. A zero limit returns
+    /// an empty buffer after option and capability validation, without
+    /// accessing storage. Without a limit, bounded forward ranges require the
+    /// full requested length.
+    ///
+    /// Setting a limit with a positive `chunk`, with `concurrent` greater
+    /// than one, or when presigning a read returns `OPENDAL_CONFIG_INVALID`.
+    ///
+    /// @param opts The opendal_read_options to modify, or NULL for a no-op.
+    /// @param limit The value to set.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_read_options_set_limit(
+        opts: *mut opendal_read_options,
+        limit: u64,
+    ) {
+        if let Some(opts) = opts.as_mut() {
+            opts.inner.limit = Some(limit);
         }
     }
 

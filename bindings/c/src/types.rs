@@ -303,6 +303,7 @@ mod option_tests {
             let cache_control = CString::new("no-cache").unwrap();
             let content_disposition = CString::new("attachment").unwrap();
             opendal_read_options::opendal_read_options_set_range(opts, 2, 3);
+            opendal_read_options::opendal_read_options_set_limit(opts, (1 << 32) + 3);
             opendal_read_options::opendal_read_options_set_version(opts, version.as_ptr());
             opendal_read_options::opendal_read_options_set_if_match(opts, if_match.as_ptr());
             opendal_read_options::opendal_read_options_set_if_none_match(
@@ -334,7 +335,7 @@ mod option_tests {
                 (*opts).to_core().unwrap(),
                 options::ReadOptions {
                     range: BytesRange::new(2, Some(3)),
-                    limit: None,
+                    limit: Some((1 << 32) + 3),
                     version: Some("v1".to_string()),
                     if_match: Some("\"m\"".to_string()),
                     if_none_match: Some("\"n\"".to_string()),
@@ -361,8 +362,10 @@ mod option_tests {
             opendal_read_options::opendal_read_options_set_chunk(opts, 0);
             opendal_read_options::opendal_read_options_set_gap(opts, 0);
             opendal_read_options::opendal_read_options_set_content_length_hint(opts, 0);
+            opendal_read_options::opendal_read_options_set_limit(opts, 0);
             let core = (*opts).to_core().unwrap();
             assert_eq!(core.range, BytesRange::new(7, None));
+            assert_eq!(core.limit, Some(0));
             assert_eq!(
                 (core.chunk, core.gap, core.content_length_hint),
                 (Some(0), Some(0), Some(0))

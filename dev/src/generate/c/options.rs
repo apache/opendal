@@ -167,6 +167,7 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
         core: "ReadOptions",
         fields: &[
             ("range", Repr::Range, "offset"),
+            ("limit", Repr::OptionalU64, "limit"),
             ("version", Repr::String, "version"),
             ("if_match", Repr::String, "ifMatch"),
             ("if_none_match", Repr::String, "ifNoneMatch"),
@@ -193,8 +194,9 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
                 &[
                     "Read from this byte offset instead of from the start of the file.",
                     "",
-                    "An offset at or beyond the end of the file can return an empty buffer or",
-                    "fail the read, depending on the service and on `chunk`.",
+                    "For a nonempty range with a positive read limit, starting at or beyond EOF returns",
+                    "`ErrorKind::RangeNotSatisfied`. Without a limit, the result also depends",
+                    "on the service and on `chunk`.",
                 ],
             ),
             (
@@ -203,8 +205,8 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
                     "Read this many bytes from `offset`.",
                     "",
                     "A `length` of `0` validates the other options, then returns an empty",
-                    "buffer without accessing storage. When `length` is positive, a file that",
-                    "ends before `offset` plus `length` fails the read.",
+                    "buffer without accessing storage. Without a read limit, a positive",
+                    "`length` requires the full requested range.",
                 ],
             ),
             (
@@ -215,14 +217,13 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
                 ],
             ),
         ],
-        // C and Go do not expose `limit` yet, and have no suffix range.
+        // The bindings do not expose Writer::copy_from_options or suffix ranges.
         rewrites: &[
             Rewrite {
-                core: "A read with a zero limit or an empty range validates",
-                c: "A read with an empty range, such as one that\n\
-                    `opendal_read_options_set_range(opts, offset, 0)` sets, validates",
-                go: "A read with an empty range, such as one that\n`ReadWithRange(offset, 0)` sets, \
-                     validates",
+                core: "\n\n[`crate::Writer::copy_from_options`] copies at most the same number of\n\
+                       bytes from the start of the selected range.",
+                c: "",
+                go: "",
             },
             Rewrite {
                 core: "A chunked open-ended or nonempty suffix read can stat the file to learn\n\
@@ -1524,20 +1525,21 @@ mod tests {
     /// The C setters and Go options for core `range` carry the
     /// docs written for them, since core's describes Rust range syntax.
     fn check_range_docs(c: &str, go: &str, c_name: &str, go_prefix: &str) {
-        let offset = |chunk: &str| {
+        let offset = |chunk: &str, error: &str| {
             [
                 "Read from this byte offset instead of from the start of the file.".to_owned(),
                 format!(
-                    "An offset at or beyond the end of the file can return an empty buffer or \
-                     fail the read, depending on the service and on `{chunk}`."
+                    "For a nonempty range with a positive read limit, starting at or beyond EOF \
+                     returns {error}. Without a limit, the result also depends on the service \
+                     and on `{chunk}`."
                 ),
             ]
         };
         let length = [
             "Read this many bytes from `offset`.",
             "A `length` of `0` validates the other options, then returns an empty buffer \
-             without accessing storage. When `length` is positive, a file that ends before \
-             `offset` plus `length` fails the read.",
+             without accessing storage. Without a read limit, a positive `length` requires the \
+             full requested range.",
         ]
         .map(str::to_owned);
         let doc = |items: &[&[String]]| -> Vec<String> { items.concat() };
@@ -1557,7 +1559,7 @@ mod tests {
             setter("range"),
             doc(&[
                 &line("\\brief Set the range to `length` bytes from `offset`."),
-                &offset("chunk"),
+                &offset("chunk", "`OPENDAL_RANGE_NOT_SATISFIED`"),
                 &length,
                 &line(&format!(
                     "{params} @param length The number of bytes to read."
@@ -1571,7 +1573,7 @@ mod tests {
                 &line(
                     "\\brief Set the range to start at `offset` and continue to the end of the file."
                 ),
-                &offset("chunk"),
+                &offset("chunk", "`OPENDAL_RANGE_NOT_SATISFIED`"),
                 &line(&params),
             ]),
             "C setter `range_from`"
@@ -1579,13 +1581,14 @@ mod tests {
 
         let option = |name: &str| paragraphs(doc_above(go, "//", &format!("func {name}(")));
         let chunk = format!("{go_prefix}WithChunk");
+        let error = "an `*Error` whose `Code()` is `CodeRangeNotSatisfied`";
         assert_eq!(
             option(&format!("{go_prefix}WithRange")),
             doc(&[
                 &line(&format!(
                     "{go_prefix}WithRange sets the range option to length bytes from offset."
                 )),
-                &offset(&chunk),
+                &offset(&chunk, error),
                 &length,
             ]),
             "Go option `range`"
@@ -1597,7 +1600,7 @@ mod tests {
                     "{go_prefix}WithRangeFrom sets the range option to start at offset and continue \
                      to the end of the file."
                 )),
-                &offset(&chunk),
+                &offset(&chunk, error),
             ]),
             "Go option `range_from`"
         );
@@ -2101,6 +2104,7 @@ mod tests {
             ("ReadWithChunk", true),
             ("ReadWithGap", true),
             ("ReadWithContentLengthHint", false),
+            ("ReadWithLimit", false),
             ("ReaderWithContentLengthHint", false),
             ("ReaderWithConcurrent", true),
             ("ReaderWithChunk", true),
@@ -2138,15 +2142,20 @@ mod tests {
     fn test_rewrites_must_match_core() {
         let mut parsed = core_options();
         let read = parsed.iter_mut().find(|o| o.name == "ReadOptions").unwrap();
-        for line in &mut read.doc {
-            *line = line.replace("a zero limit or an empty range", "an empty range");
+        let limit = read
+            .fields
+            .iter_mut()
+            .find(|field| field.name == "limit")
+            .unwrap();
+        for line in &mut limit.doc {
+            *line = line.replace("copies at most", "copies up to");
         }
         let err = build(&parsed, &names()).err().unwrap().to_string();
-        assert_eq!(
-            err,
-            "core ReadOptions docs no longer contain `A read with a zero limit or an empty \
-             range validates`; review its C and Go rewrite"
+        assert!(
+            err.starts_with("core ReadOptions docs no longer contain"),
+            "{err}"
         );
+        assert!(err.contains("Writer::copy_from_options"), "{err}");
 
         let mut parsed = core_options();
         let reader = parsed
@@ -2276,8 +2285,8 @@ mod tests {
                 .to_string()
         };
         assert_eq!(
-            model(&[("limit", &["Unused."])]),
-            "`ReadOptions` has a doc for `limit`, which it does not release"
+            model(&[("checksum", &["Unused."])]),
+            "`ReadOptions` has a doc for `checksum`, which it does not release"
         );
         assert_eq!(
             model(&[("offset", &["Offset."])]),
@@ -2378,8 +2387,7 @@ mod tests {
                 "guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
                 "for even more details.",
                 "",
-                "A read with an empty range, such as one that",
-                "`opendal_read_options_set_range(opts, offset, 0)` sets, validates the options.",
+                "A read with a zero limit or an empty range validates the options.",
             ]
         );
         assert_eq!(
@@ -2391,8 +2399,7 @@ mod tests {
                 "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
                 "for even more details.",
                 "",
-                "A read with an empty range, such as one that",
-                "`ReadWithRange(offset, 0)` sets, validates the options.",
+                "A read with a zero limit or an empty range validates the options.",
             ]
         );
     }
@@ -2442,6 +2449,7 @@ mod tests {
             ("StatOptions", "if_modified_since"),
             ("DeleteOptions", "recursive"),
             ("ReadOptions", "range"),
+            ("ReadOptions", "limit"),
             ("ReadOptions", "content_length_hint"),
             ("ReaderOptions", "if_none_match"),
             ("ReaderOptions", "prefetch"),

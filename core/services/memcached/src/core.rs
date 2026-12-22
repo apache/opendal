@@ -47,6 +47,7 @@ pub enum SocketStream {
 impl SocketStream {
     pub async fn connect_tcp(addr_str: &str) -> io::Result<Self> {
         let stream = TcpStream::connect(addr_str).await?;
+        stream.set_nodelay(true)?;
         Ok(SocketStream::Tcp(stream))
     }
 
@@ -406,7 +407,10 @@ mod tests {
                 Ok::<_, std::io::Error>(())
             });
 
-            let _stream = SocketStream::connect_tcp(&addr).await?;
+            let SocketStream::Tcp(stream) = SocketStream::connect_tcp(&addr).await? else {
+                panic!("expected a TCP socket");
+            };
+            assert!(stream.nodelay()?);
             accepted.await.unwrap()?;
         }
 

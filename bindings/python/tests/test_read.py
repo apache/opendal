@@ -18,6 +18,7 @@
 import asyncio
 import io
 import os
+import sys
 from datetime import timedelta
 from pathlib import Path
 from random import choices, randint
@@ -104,7 +105,7 @@ def test_sync_reader(service_name, operator, async_operator):
 @pytest.mark.need_capability("read", "write", "delete")
 def test_sync_reader_read_sizes(operator):
     filename = f"random_file_{str(uuid4())}"
-    content = b"hello, world"
+    content = b"hello,\nworld"
     operator.write(filename, content)
 
     with operator.open(filename, "rb") as reader:
@@ -112,10 +113,15 @@ def test_sync_reader_read_sizes(operator):
         assert reader.tell() == 0
         assert reader.read(5) == b"hello"
         assert reader.tell() == 5
-        assert reader.read(1024) == b", world"
+        assert reader.read(1024) == b",\nworld"
         assert reader.read(1) == b""
         reader.seek(2)
-        assert reader.read() == b"llo, world"
+        assert reader.read() == b"llo,\nworld"
+        with pytest.raises(OverflowError):
+            reader.read(2 * (sys.maxsize + 1))
+        for size in (None, sys.maxsize + 1, -1):
+            reader.seek(2)
+            assert reader.read(size) == b"llo,\nworld"
 
     with pytest.raises(ValueError, match="closed file"):
         reader.tell()
@@ -179,6 +185,9 @@ def test_sync_reader_readline_with_size(operator):
     with operator.open(filename, "rb") as reader:
         for size in [3, 10, 0, 5, 2, 10, 10]:
             assert reader.readline(size) == expected.readline(size)
+        reader.seek(3)
+        assert reader.readline(None) == b"ha\n"
+        assert reader.readline(-1) == b"beta\n"
 
     operator.delete(filename)
 
@@ -263,7 +272,7 @@ async def test_async_reader(service_name, operator, async_operator):
 @pytest.mark.need_capability("read", "write", "delete")
 async def test_async_reader_read_sizes(async_operator):
     filename = f"random_file_{str(uuid4())}"
-    content = b"hello, world"
+    content = b"hello,\nworld"
     await async_operator.write(filename, content)
 
     async with await async_operator.open(filename, "rb") as reader:
@@ -271,10 +280,13 @@ async def test_async_reader_read_sizes(async_operator):
         assert await reader.tell() == 0
         assert await reader.read(5) == b"hello"
         assert await reader.tell() == 5
-        assert await reader.read(1024) == b", world"
+        assert await reader.read(1024) == b",\nworld"
         assert await reader.read(1) == b""
         await reader.seek(2)
-        assert await reader.read() == b"llo, world"
+        assert await reader.read() == b"llo,\nworld"
+        for size in (None, -1):
+            await reader.seek(2)
+            assert await reader.read(size) == b"llo,\nworld"
 
     with pytest.raises(ValueError, match="closed file"):
         await reader.tell()

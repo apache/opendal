@@ -35,17 +35,37 @@ const bs = await op.read("path/to/file", { offset: 0n, size: 1024n });
 
 ## Stream a large file
 
-Don't buffer gigabytes in memory — open a reader and consume it as a Node
-`Readable` stream:
+Use `pipeline` to stream a Node.js `Readable` to disk without buffering the
+whole file in memory. Writing directly to the destination can truncate an
+existing file or leave a partial download if the transfer fails.
+
+Create a temporary directory in the destination's parent so the download
+stays on the same filesystem. Rename the file only after `pipeline` finishes
+and closes the output stream.
 
 ```javascript
-import { pipeline } from "node:stream/promises";
 import { createWriteStream } from "node:fs";
+import { mkdtemp, rename, rm } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { pipeline } from "node:stream/promises";
 
+const destination = resolve("download.bin");
 const reader = await op.reader("big.bin");
-const rs = reader.createReadStream();
-await pipeline(rs, createWriteStream("/tmp/big.bin"));
+const dir = await mkdtemp(join(dirname(destination), ".download-"));
+const temp = join(dir, "big.bin");
+try {
+  await pipeline(
+    reader.createReadStream(),
+    createWriteStream(temp, { flags: "wx", mode: 0o600 }),
+  );
+  await rename(temp, destination);
+} finally {
+  await rm(dir, { recursive: true }).catch((err) => console.warn(err));
+}
 ```
+
+Allow enough disk space for the whole download alongside the existing file.
+On success, the new file replaces the old one with its own permissions.
 
 ## Write a whole file
 

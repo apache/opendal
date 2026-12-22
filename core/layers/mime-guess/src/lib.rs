@@ -89,6 +89,9 @@ impl Layer for MimeGuessLayer {
 struct MimeGuessService(Servicer);
 
 fn mime_from_path(path: &str) -> Option<&str> {
+    if path.ends_with('/') {
+        return None;
+    }
     mime_guess::from_path(path).first_raw()
 }
 
@@ -118,7 +121,7 @@ fn opcompose_with_mime(path: &str, op: OpCompose) -> OpCompose {
 
 fn rpstat_with_mime(path: &str, rp: RpStat) -> RpStat {
     rp.map_metadata(|metadata| {
-        if metadata.content_type().is_some() {
+        if metadata.is_dir() || metadata.content_type().is_some() {
             return metadata;
         }
 
@@ -479,6 +482,29 @@ mod tests {
             .content_type(CUSTOM)
             .await?;
         assert_eq!(recorded.lock().unwrap().as_deref(), Some(CUSTOM));
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_stat_dir_skips_mime_guess() -> Result<()> {
+        let op = Operator::new(services::Memory::default())?.layer(MimeGuessLayer::new());
+
+        op.create_dir("site.html/").await?;
+        let dir_meta = op.stat("site.html/").await?;
+        assert!(dir_meta.is_dir());
+        assert_eq!(dir_meta.content_type(), None);
+
+        // Files inside a directory whose name contains an extension still get guessed.
+        op.write("site.html/index.html", DATA).await?;
+        assert_eq!(
+            op.stat("site.html/index.html").await?.content_type(),
+            Some(HTML)
+        );
+
+        // Backends returning EntryMode::DIR without a trailing slash must also skip guessing.
+        let rp = rpstat_with_mime("site.html", RpStat::new(MetadataBuilder::dir().build()));
+        assert_eq!(rp.into_metadata().content_type(), None);
 
         Ok(())
     }

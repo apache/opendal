@@ -54,7 +54,7 @@ See [Getting started](./02-getting-started.md) for a runnable example and the
 ## Useful Links
 
 - **Services & configuration**: [/services](/services)
-- **OpenDAL Scheme reference**: [docs.rs/opendal — enum.Scheme](https://docs.rs/opendal/latest/opendal/enum.Scheme.html)
+- **OpenDAL service reference**: [opendal::services](https://opendal.apache.org/docs/rust/opendal/services/index.html)
 - **Source & examples**: [`bindings/dotnet/`](https://github.com/apache/opendal/tree/main/bindings/dotnet)
 
 ## Next steps

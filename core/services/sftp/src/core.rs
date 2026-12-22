@@ -1070,6 +1070,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn empty_writer_reports_file_metadata() {
+        let server = TestServer::start(Faults::default()).await;
+        let op = Operator::new(
+            Sftp::default()
+                .endpoint(&server.endpoint())
+                .user("test")
+                .password(TEST_PASSWORD)
+                .known_hosts_strategy("accept"),
+        )
+        .unwrap();
+
+        let meta = op.writer("empty").await.unwrap().close().await.unwrap();
+        assert!(meta.is_file());
+        assert_eq!(meta.content_length(), 0);
+        assert!(op.info().capability().write_can_empty());
+    }
+
+    #[tokio::test]
     async fn checkout_times_out_when_capacity_is_reserved_without_idle_connections() {
         let core = SftpCore::new(
             ServiceInfo::new("sftp", "", ""),

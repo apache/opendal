@@ -234,6 +234,7 @@ impl Builder for SftpBuilder {
             .with_read(true)
             .with_write(true)
             .with_write_can_multi(true)
+            .with_write_can_empty(true)
             .with_write_with_if_not_exists(true)
             .with_create_dir(true)
             .with_delete(true)

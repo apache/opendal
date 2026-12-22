@@ -17,6 +17,7 @@
 
 use super::core::CompfsBuffer;
 use super::core::CompfsCore;
+use super::core::ensure_parent_dir;
 use super::core::refine_path_error;
 use super::lister::CompfsLister;
 use super::writer::CompfsWriter;
@@ -124,11 +125,7 @@ impl CompfsLazyWriter {
             let file = self
                 .core
                 .exec(move || async move {
-                    if let Some(parent) = path.parent()
-                        && let Err(err) = compio::fs::create_dir_all(parent).await
-                    {
-                        return Err(refine_path_error(err, parent).await);
-                    }
+                    ensure_parent_dir(&path).await?;
                     let file = match compio::fs::OpenOptions::new()
                         .create(true)
                         .write(true)
@@ -347,13 +344,11 @@ mod tests {
         assert!(!err.is_temporary(), "{err:?}");
         assert_eq!(std::fs::read(root.join("dir/child")).unwrap(), b"keep");
 
-        let err = op.write("file/dir/child", "data").await.unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::NotADirectory, "{err:?}");
-        assert!(!err.is_temporary(), "{err:?}");
-
-        let err = op.write("file/child", "data").await.unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::AlreadyExists, "{err:?}");
-        assert!(!err.is_temporary(), "{err:?}");
+        for path in ["file/dir/child", "file/child"] {
+            let err = op.write(path, "data").await.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::NotADirectory, "{path}: {err:?}");
+            assert!(!err.is_temporary(), "{path}: {err:?}");
+        }
 
         let err = op.read("file/child").await.unwrap_err();
         assert_eq!(err.kind(), ErrorKind::NotADirectory, "{err:?}");

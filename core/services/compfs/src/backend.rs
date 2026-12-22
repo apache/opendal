@@ -26,7 +26,7 @@ use super::COMPFS_SCHEME;
 use super::config::CompfsConfig;
 #[cfg(windows)]
 use super::core::has_file_ancestor;
-use super::core::{CompfsCore, refine_path_error};
+use super::core::{CompfsCore, ensure_parent_dir, refine_path_error};
 use super::deleter::CompfsDeleter;
 use super::reader::*;
 use opendal_core::raw::*;
@@ -274,11 +274,7 @@ impl Service for CompfsBackend {
                     Ok(file) => file,
                     Err(err) => return Err(refine_path_error(err, &from).await),
                 };
-                if let Some(parent) = to.parent()
-                    && let Err(err) = compio::fs::create_dir_all(parent).await
-                {
-                    return Err(refine_path_error(err, parent).await);
-                }
+                ensure_parent_dir(&to).await?;
                 let to_file = match OpenOptions::new()
                     .write(true)
                     .create(true)
@@ -325,9 +321,17 @@ impl Service for CompfsBackend {
             self.core
                 .exec_blocking(move || {
                     std::fs::metadata(&from).map_err(parse_conditional_rename_path_error)?;
-                    if let Some(parent) = to.parent() {
-                        std::fs::create_dir_all(parent)
-                            .map_err(parse_conditional_rename_path_error)?;
+                    if let Some(parent) = to.parent()
+                        && let Err(err) = std::fs::create_dir_all(parent)
+                    {
+                        let err = if err.kind() == std::io::ErrorKind::AlreadyExists
+                            && std::fs::metadata(parent).is_ok_and(|meta| !meta.is_dir())
+                        {
+                            std::io::Error::new(std::io::ErrorKind::NotADirectory, err)
+                        } else {
+                            err
+                        };
+                        return Err(parse_conditional_rename_path_error(err));
                     }
                     renameat_with(CWD, &from, CWD, &to, RenameFlags::NOREPLACE)
                         .map_err(parse_conditional_rename_error)
@@ -342,11 +346,7 @@ impl Service for CompfsBackend {
                 if let Err(err) = compio::fs::metadata(&from).await {
                     return Err(refine_path_error(err, &from).await);
                 }
-                if let Some(parent) = to.parent()
-                    && let Err(err) = compio::fs::create_dir_all(parent).await
-                {
-                    return Err(refine_path_error(err, parent).await);
-                }
+                ensure_parent_dir(&to).await?;
                 if let Err(err) = compio::fs::rename(&from, &to).await {
                     return Err(refine_path_error(err, &to).await);
                 }
@@ -651,17 +651,21 @@ mod tests {
         std::fs::write(root.join("file"), b"parent contents").unwrap();
         let op = Operator::new(CompfsBuilder::default().root(root.to_str().unwrap())).unwrap();
 
-        for (from, to, kind) in [
-            ("file/child", "target", ErrorKind::NotADirectory),
-            ("source", "file/child", ErrorKind::AlreadyExists),
-            ("source", "file/dir/child", ErrorKind::NotADirectory),
+        for (from, to) in [
+            ("file/child", "target"),
+            ("source", "file/child"),
+            ("source", "file/dir/child"),
         ] {
             let err = op
                 .rename_with(from, to)
                 .if_not_exists(true)
                 .await
                 .unwrap_err();
-            assert_eq!(err.kind(), kind, "{from} -> {to}: {err:?}");
+            assert_eq!(
+                err.kind(),
+                ErrorKind::NotADirectory,
+                "{from} -> {to}: {err:?}"
+            );
             assert!(!err.is_temporary(), "{err:?}");
         }
 
@@ -762,7 +766,11 @@ mod tests {
         assert_eq!(std::fs::read(root.join("src")).unwrap(), b"source contents");
         assert_eq!(std::fs::read(root.join("dir/child")).unwrap(), b"keep");
 
-        for (from, to) in [("file/child", "dst"), ("src", "file/dir/dst")] {
+        for (from, to) in [
+            ("file/child", "dst"),
+            ("src", "file/dst"),
+            ("src", "file/dir/dst"),
+        ] {
             let err = op.rename(from, to).await.unwrap_err();
             assert_eq!(
                 err.kind(),
@@ -771,9 +779,6 @@ mod tests {
             );
             assert!(!err.is_temporary(), "{from} -> {to}: {err:?}");
         }
-        let err = op.rename("src", "file/dst").await.unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::AlreadyExists, "{err:?}");
-        assert!(!err.is_temporary(), "{err:?}");
         assert_eq!(std::fs::read(root.join("src")).unwrap(), b"source contents");
         assert_eq!(std::fs::read(root.join("file")).unwrap(), b"file contents");
     }

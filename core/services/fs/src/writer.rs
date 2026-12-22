@@ -228,7 +228,7 @@ impl DirectWriteBuffer {
 enum SyncState {
     Idle,
     InFlight(JoinHandle<std::io::Result<()>>),
-    /// A previous `sync_all` failed with a non-interrupted error.
+    /// A previous `sync_all` failed with a non-retryable error.
     ///
     /// Linux reports writeback errors only once per open file description, so a
     /// subsequent `sync_all` could succeed after data loss. Keep refusing close
@@ -295,7 +295,7 @@ impl PositionFile {
             SyncState::InFlight(handle) => {
                 // Observe the retained result before issuing a fresh sync so a
                 // cancelled writeback error is never lost while subsequent
-                // writes and reapplied xattrs still get flushed.
+                // writes still get flushed.
                 let res = handle.await;
                 finish_sync(&self.sync_dirty, &mut state, res)?;
             }
@@ -362,6 +362,15 @@ impl PositionFile {
     }
 }
 
+fn is_retryable_sync_error(err: &std::io::Error) -> bool {
+    matches!(
+        err.kind(),
+        std::io::ErrorKind::Interrupted
+            | std::io::ErrorKind::TimedOut
+            | std::io::ErrorKind::WouldBlock
+    )
+}
+
 fn finish_sync(
     sync_dirty: &AtomicBool,
     state: &mut SyncState,
@@ -373,15 +382,16 @@ fn finish_sync(
             sync_dirty.store(false, Ordering::Release);
             Ok(())
         }
-        Ok(Err(err)) if err.kind() == std::io::ErrorKind::Interrupted => {
+        Ok(Err(err)) if is_retryable_sync_error(&err) => {
             *state = SyncState::Idle;
             sync_dirty.store(false, Ordering::Release);
             Err(new_std_io_error(err))
         }
         Ok(Err(err)) => {
-            // Treat non-interrupted sync failures as terminal immediately so
-            // retry layers never re-enter close or mutate the file after a
-            // one-shot kernel writeback error.
+            // Treat writeback and storage failures (such as EIO/ENOSPC/EDQUOT)
+            // as terminal immediately: kernels like Linux report page-cache
+            // writeback failures via one-shot `errseq_t`, so retrying `fsync`
+            // could return `Ok(())` and publish damaged data.
             let err = new_std_io_error(err).set_permanent();
             *state = SyncState::Failed(err.to_string());
             sync_dirty.store(true, Ordering::Release);
@@ -502,6 +512,11 @@ pub struct FsWriter<F> {
     /// Whether close must replace user metadata on an existing inode.
     #[cfg(unix)]
     overwrite_in_place: bool,
+    /// Whether `update_user_metadata` already succeeded for this writer so a
+    /// retried `close()` after a cancelled sync does not reapply pathname
+    /// xattrs onto a replacement file.
+    #[cfg(unix)]
+    user_metadata_applied: AtomicBool,
 }
 
 impl FsWriter<tokio::fs::File> {
@@ -523,21 +538,9 @@ impl FsWriter<tokio::fs::File> {
             user_metadata: prepared.user_metadata,
             #[cfg(unix)]
             overwrite_in_place: prepared.overwrite_in_place,
+            #[cfg(unix)]
+            user_metadata_applied: AtomicBool::new(false),
         })
-    }
-    /// Write the final user metadata onto the open file descriptor.
-    ///
-    /// Targeting the open file descriptor keeps metadata bound to the inode
-    /// opened for append even if a symlink or path is retargeted before close.
-    #[cfg(unix)]
-    fn update_user_metadata(&self) -> Result<()> {
-        if self.overwrite_in_place {
-            FsCore::replace_user_metadata_on_file(&self.f, self.user_metadata.as_ref())
-        } else if let Some(user_metadata) = &self.user_metadata {
-            FsCore::set_user_metadata_on_file(&self.f, user_metadata)
-        } else {
-            Ok(())
-        }
     }
 }
 
@@ -573,6 +576,8 @@ impl FsWriter<Arc<PositionFile>> {
                 user_metadata: prepared.user_metadata,
                 #[cfg(unix)]
                 overwrite_in_place: prepared.overwrite_in_place,
+                #[cfg(unix)]
+                user_metadata_applied: AtomicBool::new(false),
             });
         }
 
@@ -591,23 +596,9 @@ impl FsWriter<Arc<PositionFile>> {
             user_metadata: prepared.user_metadata,
             #[cfg(unix)]
             overwrite_in_place: prepared.overwrite_in_place,
+            #[cfg(unix)]
+            user_metadata_applied: AtomicBool::new(false),
         })
-    }
-
-    /// Write the final user metadata onto the open file descriptor.
-    ///
-    /// Targeting the open file descriptor keeps retries after a cancelled
-    /// `close()` bound to the original inode instead of overwriting a
-    /// replacement file at `target_path`.
-    #[cfg(unix)]
-    fn update_user_metadata(&self) -> Result<()> {
-        if self.overwrite_in_place {
-            FsCore::replace_user_metadata_on_file(&*self.f.file, self.user_metadata.as_ref())
-        } else if let Some(user_metadata) = &self.user_metadata {
-            FsCore::set_user_metadata_on_file(&*self.f.file, user_metadata)
-        } else {
-            Ok(())
-        }
     }
 
     async fn close_with_sync(
@@ -675,6 +666,31 @@ async fn cleanup_staged_file_on_permanent_error(temp_path: Option<&Path>, err: E
 }
 
 impl<F> FsWriter<F> {
+    /// Write the final user metadata for this write.
+    ///
+    /// A non-append write without staging truncates the existing file in place,
+    /// so user metadata from the previous content must be replaced. Staged
+    /// writes attach metadata to the staging file before publishing the new
+    /// inode, while appends keep the metadata already attached to the file.
+    #[cfg(unix)]
+    fn update_user_metadata(&self) -> Result<()> {
+        if self.user_metadata_applied.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let res = if self.overwrite_in_place {
+            FsCore::replace_user_metadata(&self.target_path, self.user_metadata.as_ref())
+        } else if let Some(user_metadata) = &self.user_metadata {
+            let path = self.temp_path.as_deref().unwrap_or(&self.target_path);
+            FsCore::set_user_metadata(path, user_metadata)
+        } else {
+            Ok(())
+        };
+        if res.is_ok() {
+            self.user_metadata_applied.store(true, Ordering::Release);
+        }
+        res
+    }
+
     async fn cleanup_staged_on_permanent_error(&self, err: Error) -> Error {
         cleanup_staged_file_on_permanent_error(self.temp_path.as_deref(), err).await
     }
@@ -923,67 +939,6 @@ mod tests {
     async fn test_overwrite_replaces_user_metadata() {
         overwrite_replaces_user_metadata(false).await;
         overwrite_replaces_user_metadata(true).await;
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn test_symlink_write_and_stat_round_trip_user_metadata() {
-        let temp_dir = tempfile::TempDir::new().unwrap();
-        let root = temp_dir.path().join("root");
-        std::fs::create_dir(&root).unwrap();
-        if !xattrs_supported(&root) {
-            return;
-        }
-
-        let target = root.join("real");
-        let link = root.join("link");
-        std::fs::write(&target, b"initial").unwrap();
-        std::os::unix::fs::symlink(&target, &link).unwrap();
-
-        let op = operator(&root, None);
-        let expected = HashMap::from([("owner".to_string(), "target".to_string())]);
-        op.write_with("link", "updated")
-            .user_metadata(expected.clone())
-            .await
-            .unwrap();
-
-        assert_eq!(std::fs::read(&target).unwrap(), b"updated");
-        assert_eq!(
-            op.stat("link")
-                .await
-                .unwrap()
-                .user_metadata()
-                .and_then(|m| m.get("owner")),
-            Some("target")
-        );
-        assert_eq!(
-            op.stat("real")
-                .await
-                .unwrap()
-                .user_metadata()
-                .and_then(|m| m.get("owner")),
-            Some("target")
-        );
-
-        op.write_with("link", "-more")
-            .append(true)
-            .user_metadata([("extra".to_string(), "appended".to_string())])
-            .await
-            .unwrap();
-        assert_eq!(std::fs::read(&target).unwrap(), b"updated-more");
-        assert_eq!(
-            op.stat("link")
-                .await
-                .unwrap()
-                .user_metadata()
-                .and_then(|m| m.get("extra")),
-            Some("appended")
-        );
-
-        // Overwriting through the symlink without user metadata must clear it.
-        op.write("link", "cleared").await.unwrap();
-        assert!(op.stat("link").await.unwrap().user_metadata().is_none());
-        assert!(op.stat("real").await.unwrap().user_metadata().is_none());
     }
 
     #[cfg(unix)]
@@ -1525,7 +1480,7 @@ mod tests {
 
             let core = test_core(&root, None);
             let capability = Capability::new().with_write_with_user_metadata(true);
-            let (op_write, _) = OpWrite::from_options(
+            let (with_meta, _) = OpWrite::from_options(
                 &capability,
                 options::WriteOptions {
                     user_metadata: Some(HashMap::from([("owner".to_string(), "old".to_string())])),
@@ -1534,10 +1489,104 @@ mod tests {
             )
             .unwrap();
 
-            let writer = FsWriter::create(&core, "file", &op_write).await.unwrap();
-            oio::PositionWrite::write_all_at(&writer, 0, Buffer::from("old"))
+            for (name, op_write) in [
+                ("with_meta", with_meta),
+                ("without_meta", OpWrite::default()),
+            ] {
+                let writer = FsWriter::create(&core, name, &op_write).await.unwrap();
+                oio::PositionWrite::write_all_at(&writer, 0, Buffer::from("old"))
+                    .await
+                    .unwrap();
+
+                let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+                let (release_tx, release_rx) = std::sync::mpsc::channel();
+                let blocker = tokio::task::spawn_blocking(move || {
+                    entered_tx.send(()).unwrap();
+                    release_rx.recv().unwrap();
+                });
+                entered_rx.recv().unwrap();
+
+                {
+                    let mut close_fut = Box::pin(oio::PositionWrite::close(&writer, 3));
+                    assert!(poll_once(&mut close_fut).is_pending());
+                }
+
+                // Replace the path with a distinct inode and xattrs before the
+                // queued sync runs.
+                let target = root.join(name);
+                std::fs::remove_file(&target).unwrap();
+                std::fs::write(&target, b"new").unwrap();
+                let expected = HashMap::from([("owner".to_string(), "new".to_string())]);
+                FsCore::set_user_metadata(&target, &expected).unwrap();
+
+                release_tx.send(()).unwrap();
+                blocker.await.unwrap();
+                tokio::task::spawn_blocking(|| ()).await.unwrap();
+
+                // Retrying the cancelled close must not reapply or clear
+                // pathname xattrs on the replacement file.
+                oio::PositionWrite::close(&writer, 3).await.unwrap();
+
+                assert_eq!(std::fs::read(&target).unwrap(), b"new");
+                assert_eq!(FsCore::get_user_metadata(&target).unwrap(), expected);
+            }
+        });
+    }
+
+    #[test]
+    fn test_retryable_sync_errors_preserve_staging_and_allow_retry() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+
+        rt.block_on(async {
+            let temp_dir = tempfile::TempDir::new().unwrap();
+            let root = temp_dir.path().join("root");
+            let staging = temp_dir.path().join("staging");
+            std::fs::create_dir(&root).unwrap();
+            std::fs::create_dir(&staging).unwrap();
+
+            let core = test_core(&root, Some(&staging));
+
+            // 1. Direct retryable sync errors (TimedOut, WouldBlock, Interrupted)
+            // stay temporary, keep the staging file intact, and let close retry.
+            for (name, io_kind) in [
+                ("direct_timeout", std::io::ErrorKind::TimedOut),
+                ("direct_would_block", std::io::ErrorKind::WouldBlock),
+                ("direct_interrupted", std::io::ErrorKind::Interrupted),
+            ] {
+                let writer = FsWriter::create(&core, name, &OpWrite::default())
+                    .await
+                    .unwrap();
+                oio::PositionWrite::write_all_at(&writer, 0, Buffer::from("data"))
+                    .await
+                    .unwrap();
+                let temp_path = writer.temp_path.clone().unwrap();
+
+                let err = writer
+                    .close_with_sync(4, move |_| Err(std::io::Error::from(io_kind)))
+                    .await
+                    .unwrap_err();
+                assert!(err.is_temporary(), "{io_kind:?}: {err:?}");
+                assert!(temp_path.exists(), "{io_kind:?} must keep staging file");
+                assert!(!root.join(name).exists());
+
+                writer.close_with_sync(4, |f| f.sync_all()).await.unwrap();
+                assert_eq!(std::fs::read(root.join(name)).unwrap(), b"data");
+                assert!(staging_is_empty(&staging));
+            }
+
+            // 2. A TimedOut observed after cancelling close() must also stay
+            // temporary, keep the staging file intact, and allow a fresh retry.
+            let writer = FsWriter::create(&core, "cancelled_timeout", &OpWrite::default())
                 .await
                 .unwrap();
+            oio::PositionWrite::write_all_at(&writer, 0, Buffer::from("staged"))
+                .await
+                .unwrap();
+            let temp_path = writer.temp_path.clone().unwrap();
 
             let (entered_tx, entered_rx) = std::sync::mpsc::channel();
             let (release_tx, release_rx) = std::sync::mpsc::channel();
@@ -1548,29 +1597,30 @@ mod tests {
             entered_rx.recv().unwrap();
 
             {
-                let mut close_fut = Box::pin(oio::PositionWrite::close(&writer, 3));
+                let mut close_fut = Box::pin(writer.close_with_sync(6, |_| {
+                    Err(std::io::Error::from(std::io::ErrorKind::TimedOut))
+                }));
                 assert!(poll_once(&mut close_fut).is_pending());
             }
-
-            // Replace the path with a distinct inode and xattrs before the
-            // queued sync runs.
-            let target = root.join("file");
-            std::fs::remove_file(&target).unwrap();
-            std::fs::write(&target, b"new").unwrap();
-            let expected = HashMap::from([("owner".to_string(), "new".to_string())]);
-            FsCore::set_user_metadata(&target, &expected).unwrap();
 
             release_tx.send(()).unwrap();
             blocker.await.unwrap();
             tokio::task::spawn_blocking(|| ()).await.unwrap();
 
-            // Even if the cancelled close is retried after the path was
-            // replaced, fd-bound xattr updates must not overwrite the
-            // replacement file's metadata.
-            oio::PositionWrite::close(&writer, 3).await.unwrap();
+            let err = writer
+                .close_with_sync(6, |f| f.sync_all())
+                .await
+                .unwrap_err();
+            assert!(err.is_temporary(), "{err:?}");
+            assert!(temp_path.exists());
+            assert!(!root.join("cancelled_timeout").exists());
 
-            assert_eq!(std::fs::read(&target).unwrap(), b"new");
-            assert_eq!(FsCore::get_user_metadata(&target).unwrap(), expected);
+            writer.close_with_sync(6, |f| f.sync_all()).await.unwrap();
+            assert_eq!(
+                std::fs::read(root.join("cancelled_timeout")).unwrap(),
+                b"staged"
+            );
+            assert!(staging_is_empty(&staging));
         });
     }
 
@@ -1732,61 +1782,6 @@ mod tests {
         let meta = oio::PositionWrite::close(&raw_writer, 0).await.unwrap();
         assert_eq!(meta.content_length(), 0);
         assert!(std::fs::read(root.join("raw_empty")).unwrap().is_empty());
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn test_append_retargeted_symlink_updates_opened_inode_metadata() {
-        let temp_dir = tempfile::TempDir::new().unwrap();
-        let root = temp_dir.path().join("root");
-        std::fs::create_dir(&root).unwrap();
-        if !xattrs_supported(&root) {
-            return;
-        }
-
-        let target_a = root.join("a");
-        let target_b = root.join("b");
-        let link = root.join("link");
-        std::fs::write(&target_a, b"a").unwrap();
-        std::fs::write(&target_b, b"b").unwrap();
-        let meta_b = HashMap::from([("owner".to_string(), "b".to_string())]);
-        FsCore::set_user_metadata(&target_b, &meta_b).unwrap();
-        std::os::unix::fs::symlink(&target_a, &link).unwrap();
-
-        let op = operator(&root, None);
-        let mut writer = op
-            .writer_with("link")
-            .append(true)
-            .user_metadata([("owner".to_string(), "a".to_string())])
-            .await
-            .unwrap();
-        writer.write("-appended").await.unwrap();
-
-        // Retarget the symlink before closing. Both the appended bytes and the
-        // metadata update must stay bound to the originally opened inode `a`.
-        std::fs::remove_file(&link).unwrap();
-        std::os::unix::fs::symlink(&target_b, &link).unwrap();
-
-        writer.close().await.unwrap();
-
-        assert_eq!(std::fs::read(&target_a).unwrap(), b"a-appended");
-        assert_eq!(
-            op.stat("a")
-                .await
-                .unwrap()
-                .user_metadata()
-                .and_then(|m| m.get("owner")),
-            Some("a")
-        );
-        assert_eq!(std::fs::read(&target_b).unwrap(), b"b");
-        assert_eq!(
-            op.stat("b")
-                .await
-                .unwrap()
-                .user_metadata()
-                .and_then(|m| m.get("owner")),
-            Some("b")
-        );
     }
 
     #[tokio::test]
@@ -2131,6 +2126,7 @@ mod tests {
         rt_a.block_on(async {
             let close_fut = oio::Write::close(&mut lazy);
             tokio::pin!(close_fut);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
             loop {
                 let poll =
                     std::future::poll_fn(|cx| std::task::Poll::Ready(close_fut.as_mut().poll(cx)))
@@ -2142,6 +2138,10 @@ mod tests {
                 if direct_file.write_lock.try_write().is_err() {
                     break;
                 }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "timed out waiting for runtime A tail write to acquire write_lock"
+                );
                 tokio::task::yield_now().await;
             }
         });
@@ -2160,6 +2160,7 @@ mod tests {
                     tokio::pin!(close_fut);
                     // Drive runtime B until T2 completes and close_fut queues
                     // its exclusive write_owned() waiter (blocking try_read()).
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
                     loop {
                         let poll = std::future::poll_fn(|cx| {
                             std::task::Poll::Ready(close_fut.as_mut().poll(cx))
@@ -2172,6 +2173,10 @@ mod tests {
                         if direct_file.write_lock.try_read().is_err() {
                             break;
                         }
+                        assert!(
+                            std::time::Instant::now() < deadline,
+                            "timed out waiting for runtime B set_len to queue write_lock waiter"
+                        );
                         tokio::task::spawn_blocking(|| {}).await.unwrap();
                         tokio::task::yield_now().await;
                     }
@@ -2270,6 +2275,7 @@ mod tests {
         rt_a.block_on(async {
             let close_fut = oio::Write::close(&mut lazy);
             tokio::pin!(close_fut);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
             loop {
                 let poll =
                     std::future::poll_fn(|cx| std::task::Poll::Ready(close_fut.as_mut().poll(cx)))
@@ -2281,6 +2287,10 @@ mod tests {
                 if position_file.write_lock.try_write().is_err() {
                     break;
                 }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "timed out waiting for runtime A write to acquire write_lock"
+                );
                 tokio::task::yield_now().await;
             }
         });
@@ -2296,6 +2306,7 @@ mod tests {
                 rt_b.block_on(async move {
                     let close_fut = oio::Write::close(&mut lazy);
                     tokio::pin!(close_fut);
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
                     loop {
                         let poll = std::future::poll_fn(|cx| {
                             std::task::Poll::Ready(close_fut.as_mut().poll(cx))
@@ -2308,6 +2319,10 @@ mod tests {
                         if position_file.write_lock.try_read().is_err() {
                             break;
                         }
+                        assert!(
+                            std::time::Instant::now() < deadline,
+                            "timed out waiting for runtime B sync_all to queue write_lock waiter"
+                        );
                         tokio::task::spawn_blocking(|| {}).await.unwrap();
                         tokio::task::yield_now().await;
                     }

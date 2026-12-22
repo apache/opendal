@@ -291,13 +291,12 @@ impl FsCore {
     /// Get user metadata from extended attributes on Unix systems.
     ///
     /// Reads xattr in the "user." namespace and strips the prefix, allowing
-    /// interoperability with other applications that set user xattr. Follows
-    /// symbolic links to match `fs_stat`, `fs_copy`, and open-file writes.
+    /// interoperability with other applications that set user xattr.
     #[cfg(unix)]
     pub fn get_user_metadata(path: &Path) -> Result<HashMap<String, String>> {
         let mut user_metadata = HashMap::new();
 
-        let attrs = match xattr::list_deref(path) {
+        let attrs = match xattr::list(path) {
             Ok(attrs) => attrs,
             Err(e) if is_xattr_unsupported(&e) => return Ok(user_metadata),
             Err(e) => return Err(new_std_io_error(e)),
@@ -307,7 +306,7 @@ impl FsCore {
             let attr_name = attr.to_string_lossy();
             // Only read xattr in the "user." namespace and strip the prefix
             if let Some(key) = attr_name.strip_prefix(XATTR_USER_PREFIX)
-                && let Ok(Some(value)) = xattr::get_deref(path, &attr)
+                && let Ok(Some(value)) = xattr::get(path, &attr)
                 && let Ok(v) = String::from_utf8(value)
             {
                 user_metadata.insert(key.to_string(), v);
@@ -321,32 +320,25 @@ impl FsCore {
     ///
     /// Keys are automatically prefixed with "user." to comply with Linux xattr
     /// naming requirements. This allows interoperability with other applications.
-    /// Follows symbolic links to match open-file writes and `get_user_metadata`.
     #[cfg(unix)]
     pub fn set_user_metadata(path: &Path, user_metadata: &HashMap<String, String>) -> Result<()> {
         for (key, value) in user_metadata {
             let attr_name = format!("{XATTR_USER_PREFIX}{key}");
-            xattr::set_deref(path, &attr_name, value.as_bytes()).map_err(parse_set_xattr_error)?;
-        }
-        Ok(())
-    }
-
-    /// Set user metadata on an open file descriptor on Unix systems.
-    ///
-    /// Operating on the file descriptor keeps metadata updates bound to the
-    /// opened inode even if the pathname or symlink is replaced concurrently.
-    #[cfg(unix)]
-    pub fn set_user_metadata_on_file<F: std::os::unix::io::AsFd>(
-        file: &F,
-        user_metadata: &HashMap<String, String>,
-    ) -> Result<()> {
-        use xattr::FileExt;
-
-        let fd = FdRef(file.as_fd());
-        for (key, value) in user_metadata {
-            let attr_name = format!("{XATTR_USER_PREFIX}{key}");
-            fd.set_xattr(&attr_name, value.as_bytes())
-                .map_err(parse_set_xattr_error)?;
+            xattr::set(path, &attr_name, value.as_bytes()).map_err(|err| {
+                if is_xattr_unsupported(&err) {
+                    Error::new(
+                        ErrorKind::Unsupported,
+                        "user metadata is not supported by the filesystem",
+                    )
+                    .set_source(err)
+                } else if err.kind() == std::io::ErrorKind::InvalidInput
+                    || matches!(err.raw_os_error(), Some(libc::E2BIG | libc::ERANGE))
+                {
+                    Error::new(ErrorKind::Unexpected, err.kind().to_string()).set_source(err)
+                } else {
+                    new_std_io_error(err)
+                }
+            })?;
         }
         Ok(())
     }
@@ -368,7 +360,7 @@ impl FsCore {
             Self::set_user_metadata(path, user_metadata)?;
         }
 
-        let attrs = match xattr::list_deref(path) {
+        let attrs = match xattr::list(path) {
             Ok(attrs) => attrs,
             Err(e) if is_xattr_unsupported(&e) => return Ok(()),
             Err(e) => return Err(new_std_io_error(e)),
@@ -383,7 +375,7 @@ impl FsCore {
                 continue;
             }
 
-            match xattr::remove_deref(path, &attr) {
+            match xattr::remove(path, &attr) {
                 Ok(()) => {}
                 // Another task may have removed the attribute already.
                 Err(e) if is_xattr_not_found(&e) => {}
@@ -393,84 +385,6 @@ impl FsCore {
         }
 
         Ok(())
-    }
-
-    /// Replace the user metadata on an open file descriptor with `user_metadata`.
-    ///
-    /// Mirrors [`Self::replace_user_metadata`] while targeting the opened inode
-    /// directly so retries or retargeted symlinks cannot overwrite another
-    /// file's metadata.
-    #[cfg(unix)]
-    pub fn replace_user_metadata_on_file<F: std::os::unix::io::AsFd>(
-        file: &F,
-        user_metadata: Option<&HashMap<String, String>>,
-    ) -> Result<()> {
-        use xattr::FileExt;
-
-        // Write the new values first so a failure while setting metadata keeps
-        // the previous user metadata instead of clearing it first.
-        if let Some(user_metadata) = user_metadata {
-            Self::set_user_metadata_on_file(file, user_metadata)?;
-        }
-
-        let fd = FdRef(file.as_fd());
-        let attrs = match fd.list_xattr() {
-            Ok(attrs) => attrs,
-            Err(e) if is_xattr_unsupported(&e) => return Ok(()),
-            Err(e) => return Err(new_std_io_error(e)),
-        };
-
-        for attr in attrs {
-            let attr_name = attr.to_string_lossy();
-            let Some(key) = attr_name.strip_prefix(XATTR_USER_PREFIX) else {
-                continue;
-            };
-            if user_metadata.is_some_and(|metadata| metadata.contains_key(key)) {
-                continue;
-            }
-
-            match fd.remove_xattr(&attr) {
-                Ok(()) => {}
-                // Another task may have removed the attribute already.
-                Err(e) if is_xattr_not_found(&e) => {}
-                Err(e) if is_xattr_unsupported(&e) => return Ok(()),
-                Err(e) => return Err(new_std_io_error(e)),
-            }
-        }
-
-        Ok(())
-    }
-}
-
-/// Adapter letting any `AsFd` handle (such as `std::fs::File` or
-/// `tokio::fs::File`) call `xattr::FileExt` without `unsafe`.
-#[cfg(unix)]
-struct FdRef<'a>(std::os::unix::io::BorrowedFd<'a>);
-
-#[cfg(unix)]
-impl std::os::unix::io::AsRawFd for FdRef<'_> {
-    fn as_raw_fd(&self) -> std::os::unix::io::RawFd {
-        self.0.as_raw_fd()
-    }
-}
-
-#[cfg(unix)]
-impl xattr::FileExt for FdRef<'_> {}
-
-#[cfg(unix)]
-fn parse_set_xattr_error(err: std::io::Error) -> Error {
-    if is_xattr_unsupported(&err) {
-        Error::new(
-            ErrorKind::Unsupported,
-            "user metadata is not supported by the filesystem",
-        )
-        .set_source(err)
-    } else if err.kind() == std::io::ErrorKind::InvalidInput
-        || matches!(err.raw_os_error(), Some(libc::E2BIG | libc::ERANGE))
-    {
-        Error::new(ErrorKind::Unexpected, err.kind().to_string()).set_source(err)
-    } else {
-        new_std_io_error(err)
     }
 }
 

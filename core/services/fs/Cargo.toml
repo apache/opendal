@@ -45,7 +45,7 @@ rustix = { version = "1", features = ["fs"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-xattr = "1.2"
+xattr = "1"
 
 [dev-dependencies]
 opendal-executor-tokio = { path = "../../executors/tokio", version = "0.60.0" }

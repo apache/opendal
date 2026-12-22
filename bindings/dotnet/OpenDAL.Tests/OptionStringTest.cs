@@ -81,4 +81,62 @@ public sealed class OptionStringTest
 
         Assert.Equal(contentType, op.Stat("file").ContentType);
     }
+
+    [Fact]
+    public async Task Paths_WithEmbeddedNul_DoNotChangeOtherObjects()
+    {
+        var root = Directory.CreateTempSubdirectory("opendal-nul-");
+        try
+        {
+            using var op = new Operator("fs", new Dictionary<string, string> { ["root"] = root.FullName });
+            const string path = "data/日本語.txt";
+            const string invalidPath = path + "\0-draft";
+            const string sourcePath = "data/source";
+            byte[] contents = [1];
+            byte[] sourceContents = [2];
+            op.Write(path, contents);
+            op.Write(sourcePath, sourceContents);
+
+            Assert.Throws<ArgumentException>(() => op.Write(invalidPath, sourceContents));
+            Assert.Throws<ArgumentException>(() => op.Delete(invalidPath));
+            await Assert.ThrowsAsync<ArgumentException>(
+                () => op.DeleteAsync(invalidPath, cancellationToken: TestContext.Current.CancellationToken));
+            Assert.Throws<ArgumentException>(() => op.RemoveAll("data/\0scratch/"));
+            Assert.Throws<ArgumentException>(() => op.DeleteMany([sourcePath, invalidPath]));
+            Assert.Throws<ArgumentException>(() => op.Copy(sourcePath, invalidPath));
+
+            Assert.Equal(contents, op.Read(path));
+            Assert.Equal(sourceContents, op.Read(sourcePath));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("memory\0other", "/tenant")]
+    [InlineData("memory", "/tenant\0-other")]
+    public void Constructor_WithEmbeddedNul_RejectsNativeStrings(string scheme, string root)
+    {
+        var options = new Dictionary<string, string> { ["root"] = root };
+
+        Assert.Throws<ArgumentException>(() =>
+        {
+            using var op = new Operator(scheme, options);
+        });
+    }
+
+    [Fact]
+    public void Write_WithEmbeddedNulInContentType_DoesNotOverwrite()
+    {
+        using var op = new Operator("memory");
+        byte[] contents = [1];
+        op.Write("file", contents);
+
+        var options = new WriteOptions { ContentType = "text/plain\0other" };
+
+        Assert.Throws<ArgumentException>(() => op.Write("file", [2], options));
+        Assert.Equal(contents, op.Read("file"));
+    }
 }

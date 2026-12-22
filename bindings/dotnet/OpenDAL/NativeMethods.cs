@@ -29,6 +29,15 @@ internal partial class NativeMethods
 {
     const string __DllName = "opendal_dotnet";
 
+    internal static void ValidateCString(
+        string? value, [CallerArgumentExpression(nameof(value))] string? paramName = null)
+    {
+        if (value?.Contains('\0') == true)
+        {
+            throw new ArgumentException("OpenDAL strings cannot contain a NUL character.", paramName);
+        }
+    }
+
     #region Operator Lifecycle
 
     [LibraryImport(__DllName, EntryPoint = "operator_construct", StringMarshalling = StringMarshalling.Utf8)]

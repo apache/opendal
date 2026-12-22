@@ -38,6 +38,14 @@ from opendal.exceptions import (
 VERSION_CONDITIONS = ("if_version_match", "if_version_not_match")
 
 
+class _IndexSize:
+    def __init__(self, size: int) -> None:
+        self.size = size
+
+    def __index__(self) -> int:
+        return self.size
+
+
 @pytest.mark.need_capability("read", "write", "delete")
 def test_sync_read(service_name, operator, async_operator):
     size = randint(1, 1024)
@@ -119,9 +127,11 @@ def test_sync_reader_read_sizes(operator):
         assert reader.read() == b"llo,\nworld"
         with pytest.raises(OverflowError):
             reader.read(2 * (sys.maxsize + 1))
-        for size in (None, sys.maxsize + 1, -1):
+        for size in (None, sys.maxsize + 1, -1, -(2**256), _IndexSize(-(2**256))):
             reader.seek(2)
             assert reader.read(size) == b"llo,\nworld"
+        reader.seek(2)
+        assert reader.read(_IndexSize(3)) == b"llo"
 
     with pytest.raises(ValueError, match="closed file"):
         reader.tell()
@@ -188,6 +198,9 @@ def test_sync_reader_readline_with_size(operator):
         reader.seek(3)
         assert reader.readline(None) == b"ha\n"
         assert reader.readline(-1) == b"beta\n"
+        reader.seek(0)
+        assert reader.readline(_IndexSize(3)) == b"alp"
+        assert reader.readline(_IndexSize(-(2**256))) == b"ha\n"
 
     operator.delete(filename)
 
@@ -284,9 +297,11 @@ async def test_async_reader_read_sizes(async_operator):
         assert await reader.read(1) == b""
         await reader.seek(2)
         assert await reader.read() == b"llo,\nworld"
-        for size in (None, -1):
+        for size in (None, -1, _IndexSize(-(2**256))):
             await reader.seek(2)
             assert await reader.read(size) == b"llo,\nworld"
+        await reader.seek(2)
+        assert await reader.read(_IndexSize(3)) == b"llo"
 
     with pytest.raises(ValueError, match="closed file"):
         await reader.tell()

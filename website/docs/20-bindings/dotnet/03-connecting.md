@@ -68,7 +68,7 @@ using var fs = Operator.FromUri("fs:///tmp/opendal");
 ```
 
 Available scheme names and their keys are defined by OpenDAL; see the
-[Scheme reference](https://docs.rs/opendal/latest/opendal/enum.Scheme.html) and
+[service reference](https://opendal.apache.org/docs/rust/opendal/services/index.html) and
 [Services](/services).
 
 ### With a dedicated executor

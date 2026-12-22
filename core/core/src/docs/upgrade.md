@@ -2321,7 +2321,7 @@ Let's start with our errors.
 ## Error Handling
 
 As described in [RFC-0977: Refactor Error](https://github.com/apache/opendal/pull/977), we refactor opendal error by a new error
-called [`opendal::Error`](https://opendal.apache.org/opendal/struct.Error.html).
+called [`opendal::Error`](https://opendal.apache.org/docs/rust/opendal/struct.Error.html).
 
 This change will affect all APIs that are used to return `io::Error`.
 
@@ -2526,7 +2526,7 @@ For more information about this change, please refer to [RFC-0554: Write Refacto
 
 OpenDAL deprecate `Operator::with_backoff` since v0.13.
 
-Please use [`RetryLayer`](https://opendal.apache.org/opendal/layers/struct.RetryLayer.html) instead:
+Please use [`RetryLayer`](https://opendal.apache.org/docs/rust/opendal/layers/struct.RetryLayer.html) instead:
 
 ```rust
 use anyhow::Result;

@@ -59,6 +59,19 @@ public class OperatorInfoTest {
     }
 
     @Test
+    public void testMiniMokaOperatorInfo() {
+        final ServiceConfig.MiniMoka config = ServiceConfig.MiniMoka.builder().build();
+
+        try (final Operator op = Operator.of(config)) {
+            assertThat(op.info.scheme).isEqualTo("mini-moka");
+
+            final byte[] content = {1, 2, 3};
+            op.write("file", content);
+            assertThat(op.read("file")).containsExactly(content);
+        }
+    }
+
+    @Test
     public void testOperatorInfo() {
         final ServiceConfig.Memory memory =
                 ServiceConfig.Memory.builder().root("/opendal/").build();

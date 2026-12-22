@@ -101,6 +101,18 @@ public class ConstructorTest
     }
 
     [Fact]
+    public void Constructor_MiniMokaServiceConfig_UsesRegisteredScheme()
+    {
+        using var op = new Operator(new MiniMokaServiceConfig());
+
+        Assert.Equal("mini-moka", op.Info.Scheme);
+
+        byte[] content = [1, 2, 3];
+        op.Write("file", content);
+        Assert.Equal(content, op.Read("file"));
+    }
+
+    [Fact]
     public void FromUri_MemoryUri_TakesRootFromPath()
     {
         using var op = Operator.FromUri("memory:///uri/root");

@@ -3237,7 +3237,7 @@ public interface ServiceConfig {
 
         @Override
         public String scheme() {
-            return "mini_moka";
+            return "mini-moka";
         }
 
         @Override

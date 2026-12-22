@@ -1027,7 +1027,10 @@ fn service_identity(srv: &str) -> (String, String) {
     match srv {
         // The public class predates codegen and must keep its name.
         "hf" => ("Huggingface".to_string(), "huggingface".to_string()),
-        _ => (heck::AsUpperCamelCase(srv).to_string(), srv.to_string()),
+        _ => (
+            heck::AsUpperCamelCase(srv).to_string(),
+            srv.replace('_', "-"),
+        ),
     }
 }
 

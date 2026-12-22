@@ -115,14 +115,22 @@ impl futures::Sink<Buffer> for BufferSink {
 
     fn start_send(mut self: Pin<&mut Self>, item: Buffer) -> Result<()> {
         match &self.state {
+            State::Idle(_) if self.buf.is_empty() => {
+                self.buf = item;
+                Ok(())
+            }
+            State::Idle(_) | State::Writing(_) => Err(Error::new(
+                ErrorKind::Unexpected,
+                "state invalid: sink is not ready",
+            )),
+            State::Closing(_) => Err(Error::new(
+                ErrorKind::Unexpected,
+                "state invalid: sink is closing",
+            )),
             State::Closed(_) => Err(Error::new(
                 ErrorKind::Unexpected,
                 "state invalid: sink has been closed",
             )),
-            State::Idle(_) | State::Writing(_) | State::Closing(_) => {
-                self.buf = item;
-                Ok(())
-            }
         }
     }
 
@@ -383,5 +391,109 @@ mod tests {
         assert!(!sink.is_closing());
         assert!(gates.closed.load(Ordering::SeqCst));
         assert_eq!(gates.close_attempts.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn test_start_send_rejects_while_closing() {
+        let gates = Gates::default();
+        let mut sink = gates.sink();
+        let waker = futures::task::noop_waker();
+        let mut cx = Context::from_waker(&waker);
+
+        assert!(Pin::new(&mut sink).poll_close(&mut cx).is_pending());
+        assert!(sink.is_closing());
+
+        let err = Pin::new(&mut sink)
+            .start_send(Buffer::from("during close"))
+            .expect_err("start_send while closing must fail immediately");
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(
+            err.message().contains("sink is closing"),
+            "{}",
+            err.message()
+        );
+        assert!(sink.buf.is_empty());
+
+        gates.close_gate.store(true, Ordering::SeqCst);
+        let Poll::Ready(Ok(())) = Pin::new(&mut sink).poll_close(&mut cx) else {
+            panic!("in-flight close must complete after rejected start_send");
+        };
+        assert!(sink.is_closed());
+        assert_eq!(gates.close_attempts.load(Ordering::SeqCst), 1);
+    }
+
+    struct GatedWriteWriter {
+        write_gate: Arc<AtomicBool>,
+        written: Arc<std::sync::Mutex<Vec<u8>>>,
+    }
+
+    impl oio::Write for GatedWriteWriter {
+        async fn write(&mut self, bs: Buffer) -> Result<()> {
+            wait_for(&self.write_gate).await;
+            self.written
+                .lock()
+                .expect("written lock poisoned")
+                .extend_from_slice(&bs.to_bytes());
+            Ok(())
+        }
+
+        async fn close(&mut self) -> Result<Metadata> {
+            Ok(MetadataBuilder::unknown().build())
+        }
+
+        async fn abort(&mut self) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn test_start_send_rejects_when_not_ready_and_preserves_buffered_item() {
+        let write_gate = Arc::new(AtomicBool::new(false));
+        let written = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let writer = GatedWriteWriter {
+            write_gate: write_gate.clone(),
+            written: written.clone(),
+        };
+        let mut sink = BufferSink::new(WriteState::new(Box::new(writer), None, false));
+        let waker = futures::task::noop_waker();
+        let mut cx = Context::from_waker(&waker);
+
+        Pin::new(&mut sink)
+            .start_send(Buffer::from("first"))
+            .unwrap();
+
+        // Reject while still Idle with un-flushed data.
+        let err = Pin::new(&mut sink)
+            .start_send(Buffer::from("x"))
+            .expect_err("start_send with buffered item must fail");
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(
+            err.message().contains("sink is not ready"),
+            "{}",
+            err.message()
+        );
+
+        // Start flushing; write remains pending in State::Writing.
+        assert!(Pin::new(&mut sink).poll_flush(&mut cx).is_pending());
+
+        // Reject while Writing so `self.buf` cannot be overwritten before `advance(n)`.
+        let err = Pin::new(&mut sink)
+            .start_send(Buffer::from("x"))
+            .expect_err("start_send while writing must fail");
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(
+            err.message().contains("sink is not ready"),
+            "{}",
+            err.message()
+        );
+
+        // Opening the gate completes the original write cleanly without panic or loss.
+        write_gate.store(true, Ordering::SeqCst);
+        let Poll::Ready(Ok(())) = Pin::new(&mut sink).poll_flush(&mut cx) else {
+            panic!("in-flight write must complete cleanly");
+        };
+        assert_eq!(sink.position(), 5);
+        assert_eq!(&*written.lock().expect("written lock poisoned"), b"first");
+        assert!(sink.buf.is_empty());
     }
 }

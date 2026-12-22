@@ -14,6 +14,7 @@ A few conventions used throughout:
 
 - Paths are relative to the operator's root; a trailing `/` means a directory
   (`logs/app/` is a directory, `logs/app` is a file).
+  The binding raises `ValueError` if an operation path cannot be represented as UTF-8.
 - `read` returns `bytes`; `write` takes `bytes`.
 - The async API mirrors these — use `opendal.AsyncOperator` and `await` each call.
 

@@ -994,7 +994,8 @@
         "file_and_dir_coexist": true,
         "read": true,
         "stat": true,
-        "write": true
+        "write": true,
+        "write_can_empty": true
       }
     },
     {

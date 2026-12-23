@@ -50,6 +50,7 @@ use crate::types::parse_timestamp;
 /// @see opendal_list_options_set_start_after
 /// @see opendal_list_options_set_versions
 /// @see opendal_list_options_set_deleted
+/// @see opendal_list_options_set_glob
 #[derive(Default)]
 pub struct opendal_list_options {
     inner: options::ListOptions,
@@ -160,6 +161,56 @@ impl opendal_list_options {
     ) {
         if let Some(opts) = opts.as_mut() {
             opts.inner.deleted = deleted;
+        }
+    }
+
+    /// \brief Set `glob`.
+    ///
+    /// Filter entries with a case-sensitive Unix shell style glob pattern.
+    ///
+    /// The pattern is relative to the listed directory, or to the parent
+    /// directory when the list path is a prefix without a trailing slash.
+    /// Entries must also satisfy the list prefix. The pattern determines which
+    /// depths can match, independently of `recursive`.
+    ///
+    /// - `*` matches zero or more characters within one path component.
+    /// - `?` matches one Unicode scalar value within one path component.
+    /// - `**` matches zero or more path components and must occupy a whole component.
+    /// - `{a,b}` matches either alternative within a component.
+    /// - `[ab]`, `[a-z]`, and `[!a-z]` match character sets, ranges, and negated sets.
+    /// - A backslash escapes the next character within a component.
+    /// - A trailing slash restricts matches to directories.
+    ///
+    /// Requires `OPENDAL_CAP_LIST_WITH_GLOB`. Services with native glob
+    /// support handle patterns directly; otherwise OpenDAL evaluates patterns
+    /// client-side. Combining a multi-directory pattern with
+    /// `start_after`, `versions`, or `deleted` during client-side simulation
+    /// also requires `OPENDAL_CAP_LIST_WITH_RECURSIVE`.
+    /// Empty or malformed patterns fail with `OPENDAL_CONFIG_INVALID`.
+    ///
+    /// OpenDAL can infer parent directories from object keys and track which
+    /// implied directories it has already returned within a listing. A new
+    /// listing with `start_after` resumes by key alone. To receive each matching
+    /// implied directory once, omit the marker and consume the same listing to
+    /// the end.
+    ///
+    /// The setter copies the string before returning. An empty string is an explicit
+    /// value.
+    ///
+    /// @param opts The opendal_list_options to modify, or NULL for a no-op.
+    /// @param glob A readable NUL-terminated UTF-8 string, or NULL to clear.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_list_options_set_glob(
+        opts: *mut opendal_list_options,
+        glob: *const c_char,
+    ) {
+        if let Some(opts) = opts.as_mut() {
+            let field_name = "glob";
+            opts.inner.glob = if glob.is_null() {
+                None
+            } else {
+                Some(copy_option_string(glob, field_name))
+            };
         }
     }
 

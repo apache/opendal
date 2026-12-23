@@ -64,6 +64,10 @@ Use `CopyWithReplaceMetadata(true)` with `Copy` or `Copier` to clear the
 copied metadata, including for a same-path copy. Check the operator's
 `CopyWithReplaceMetadata()` capability before enabling the option.
 
+If you supply your own `libopendal_c`, rebuild or upgrade it to match the Go
+binding. The first operator loads `opendal_list_options_set_glob` even if you
+never call `ListWithGlob`. Bundled releases include the matching library.
+
 #### `context.Context` parameter on I/O operations
 
 All `Operator` I/O methods and non-stdlib handle methods now accept `context.Context` as their first parameter to support cooperative cancellation and deadlines via `opendal_cancel_token`:

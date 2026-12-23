@@ -121,10 +121,17 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
             ("start_after", Repr::String, "startAfter"),
             ("versions", Repr::Bool, "versions"),
             ("deleted", Repr::Bool, "deleted"),
+            ("glob", Repr::String, "glob"),
         ],
         binding_note: None,
         docs: &[],
-        rewrites: &[],
+        rewrites: &[Rewrite {
+            core: "otherwise [`crate::layers::SimulateLayer`]\n\
+                   (installed automatically by the default `auto-simulate` feature) evaluates\n\
+                   patterns client-side.",
+            c: "otherwise OpenDAL evaluates patterns\nclient-side.",
+            go: "otherwise OpenDAL evaluates patterns\nclient-side.",
+        }],
     },
     OptionsSpec {
         core: "StatOptions",
@@ -1755,7 +1762,7 @@ mod tests {
             "Requires [`crate::Capability::list_with_versions`] and `Capability::list_with_deleted`.",
             "Fails with [`crate::ErrorKind::NotFound`] or `ErrorKind::PermissionDenied`.",
             "Also returns `Unsupported`, not `Unsupported_` or `ErrorKind`.",
-            "Unknown `Capability::no_such_flag`, `ErrorKind::NoSuchKind`, `start_after_key`, `glob`, and prose start_after stay.",
+            "Unknown `Capability::no_such_flag`, `ErrorKind::NoSuchKind`, `start_after_key`, `other`, and prose start_after stay.",
         ]
         .map(String::from);
         let spec = spec("ListOptions");
@@ -1771,7 +1778,7 @@ mod tests {
                 // C wraps a line that `opendal.h` would show wider than 100
                 // columns.
                 "Unknown `Capability::no_such_flag`, `ErrorKind::NoSuchKind`, `start_after_key`,",
-                "`glob`, and prose start_after stay.",
+                "`other`, and prose start_after stay.",
             ]
         );
         // Go keeps the released spelling of CodePermissioDenied.
@@ -1784,7 +1791,7 @@ mod tests {
                 "Requires `Capability.ListWithVersions` and `Capability.ListWithDeleted`.",
                 "Fails with an `*Error` whose `Code()` is `CodeNotFound` or an `*Error` whose `Code()` is `CodePermissioDenied`.",
                 "Also returns an `*Error` whose `Code()` is `CodeUnsupported`, not `Unsupported_` or `ErrorKind`.",
-                "Unknown `Capability::no_such_flag`, `ErrorKind::NoSuchKind`, `start_after_key`, `glob`, and prose start_after stay.",
+                "Unknown `Capability::no_such_flag`, `ErrorKind::NoSuchKind`, `start_after_key`, `other`, and prose start_after stay.",
             ]
         );
     }
@@ -1815,6 +1822,8 @@ mod tests {
         for expected in [
             "/// - Pagination: `limit`, `start_after`.\n",
             "    /// Setting this requires `OPENDAL_CAP_LIST_WITH_START_AFTER`.\n",
+            "    /// Requires `OPENDAL_CAP_LIST_WITH_GLOB`. Services with native glob\n",
+            "    /// Empty or malformed patterns fail with `OPENDAL_CONFIG_INVALID`.\n",
             "/// The operation fails with `OPENDAL_UNSUPPORTED` when an option\n",
             "    /// Check `OPENDAL_CAP_STAT_WITH_VERSION` before using this\n",
             "    /// `OPENDAL_CONDITION_NOT_MATCH`; a missing file returns\n",
@@ -1837,6 +1846,8 @@ mod tests {
         for expected in [
             "//   - Pagination: `ListWithLimit`, `ListWithStartAfter`.\n",
             "// Setting this requires `Capability.ListWithStartAfter`.\n",
+            "// Requires `Capability.ListWithGlob`. Services with native glob\n",
+            "// Empty or malformed patterns fail with an `*Error` whose `Code()` is `CodeConfigInvalid`.\n",
             "// The operation fails with an `*Error` whose `Code()` is `CodeUnsupported` when an option\n",
             "// Check `Capability.StatWithVersion` before using this\n",
             "// an `*Error` whose `Code()` is `CodeConditionNotMatch`; a missing file returns\n",
@@ -2446,6 +2457,7 @@ mod tests {
     fn test_released_fields_must_stay_in_core() {
         for (core, name) in [
             ("ListOptions", "start_after"),
+            ("ListOptions", "glob"),
             ("StatOptions", "if_modified_since"),
             ("DeleteOptions", "recursive"),
             ("ReadOptions", "range"),
@@ -2482,6 +2494,12 @@ mod tests {
                 "start_after",
                 OptionKind::Bool,
                 "`start_after` has kind Bool",
+            ),
+            (
+                "ListOptions",
+                "glob",
+                OptionKind::Bool,
+                "`glob` has kind Bool",
             ),
             (
                 "StatOptions",

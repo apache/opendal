@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <set>
 #include <type_traits>
 
 extern "C" {
@@ -38,6 +39,7 @@ ASSERT_SIGNATURE(opendal_list_options_set_start_after,
     void (*)(struct opendal_list_options*, const char*));
 ASSERT_SIGNATURE(opendal_list_options_set_versions, void (*)(struct opendal_list_options*, bool));
 ASSERT_SIGNATURE(opendal_list_options_set_deleted, void (*)(struct opendal_list_options*, bool));
+ASSERT_SIGNATURE(opendal_list_options_set_glob, void (*)(struct opendal_list_options*, const char*));
 ASSERT_SIGNATURE(opendal_list_options_free, void (*)(struct opendal_list_options*));
 
 class OpendalListTest : public ::testing::Test {
@@ -162,6 +164,59 @@ TEST_F(OpendalListTest, ReuseAfterReleasingMarker)
         opendal_string_free(path);
         opendal_entry_free(entry);
         opendal_lister_free(lister);
+    }
+}
+
+TEST_F(OpendalListTest, GlobFiltersNestedEntriesAndCanBeCleared)
+{
+    uint8_t byte = 1;
+    opendal_bytes data = { .data = &byte, .len = 1 };
+    for (auto path : { "dir/a.txt", "dir/b.log", "dir/sub/c.txt" }) {
+        ASSERT_EQ(opendal_operator_write(this->p, path, &data), nullptr);
+    }
+
+    opendal_list_options* opts = opendal_list_options_new();
+    auto check_paths = [&](const std::multiset<std::string>& expected) {
+        opendal_lister* lister = nullptr;
+        ASSERT_EQ(opendal_operator_list_with(this->p, "dir/", opts, &lister), nullptr);
+        ASSERT_NE(lister, nullptr);
+        std::multiset<std::string> paths;
+        while (true) {
+            opendal_entry* entry = nullptr;
+            ASSERT_EQ(opendal_lister_next(lister, &entry), nullptr);
+            if (!entry)
+                break;
+            char* path = opendal_entry_path(entry);
+            paths.emplace(path);
+            opendal_string_free(path);
+            opendal_entry_free(entry);
+        }
+        opendal_lister_free(lister);
+        EXPECT_EQ(paths, expected);
+    };
+
+    check_paths({ "dir/a.txt", "dir/b.log", "dir/sub/" });
+    char pattern[] = "**/*.txt";
+    opendal_list_options_set_glob(opts, pattern);
+    pattern[0] = '\0'; // The setter owns a copy.
+    check_paths({ "dir/a.txt", "dir/sub/c.txt" });
+    opendal_list_options_set_glob(opts, nullptr);
+    check_paths({ "dir/a.txt", "dir/b.log", "dir/sub/" });
+    opendal_list_options_free(opts);
+}
+
+TEST_F(OpendalListTest, InvalidGlob)
+{
+    for (auto pattern : { "", "[" }) {
+        opendal_list_options* opts = opendal_list_options_new();
+        opendal_list_options_set_glob(opts, pattern);
+        opendal_lister* lister = reinterpret_cast<opendal_lister*>(0x1);
+        opendal_error* err = opendal_operator_list_with(this->p, "dir/", opts, &lister);
+        opendal_list_options_free(opts);
+        ASSERT_NE(err, nullptr);
+        EXPECT_EQ(err->code, OPENDAL_CONFIG_INVALID);
+        EXPECT_EQ(lister, nullptr);
+        opendal_error_free(err);
     }
 }
 

@@ -27,7 +27,6 @@ use constants::X_AMZ_OBJECT_SIZE;
 use constants::X_AMZ_VERSION_ID;
 use crc_fast::CrcAlgorithm;
 use crc_fast::checksum_combine;
-use http::Response;
 use http::StatusCode;
 
 use crate::core::parse_error;
@@ -474,17 +473,13 @@ impl oio::MultipartWrite for S3Writer {
         let resp = self.core.send_iam(&self.ctx, req).await?;
         match resp.status() {
             StatusCode::OK => {
-                let (parts, body) = resp.into_parts();
-                let bs = body.to_bytes();
                 let result: CopyObjectResult =
-                    quick_xml::de::from_reader(bs.as_ref()).map_err(new_xml_deserialize_error)?;
+                    quick_xml::de::from_reader(resp.body().clone().reader())
+                        .map_err(new_xml_deserialize_error)?;
 
                 // S3 may return 200 OK with an <Error> body for UploadPartCopy.
                 if result.etag.is_empty() {
-                    return Err(parse_error(
-                        error_context,
-                        Response::from_parts(parts, Buffer::from(bs)),
-                    ));
+                    return Err(parse_error(error_context, resp));
                 }
 
                 Ok(oio::MultipartPart {
@@ -557,15 +552,13 @@ impl oio::MultipartWrite for S3Writer {
             StatusCode::OK => {
                 // still check if there is any error because S3 might return error for status code 200
                 // https://docs.aws.amazon.com/AmazonS3/latest/API/API_CompleteMultipartUpload.html#API_CompleteMultipartUpload_Example_4
-                let (parts, body) = resp.into_parts();
-                let bs = body.to_bytes();
-
                 let ret: CompleteMultipartUploadResult =
-                    quick_xml::de::from_reader(bs.as_ref()).map_err(new_xml_deserialize_error)?;
+                    quick_xml::de::from_reader(resp.body().clone().reader())
+                        .map_err(new_xml_deserialize_error)?;
                 if !ret.code.is_empty() || ret.etag.is_empty() {
                     let err = parse_error(
                         self.error_context(ServiceOperation("CompleteMultipartUpload")),
-                        Response::from_parts(parts, Buffer::from(bs)),
+                        resp,
                     );
                     return if self.op.if_match().is_some() && err.kind() == ErrorKind::NotFound {
                         Err(Error::new(

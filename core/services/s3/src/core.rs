@@ -2571,7 +2571,6 @@ impl ErrorContext {
 /// Parse error response into Error.
 pub fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
     let (parts, body) = resp.into_parts();
-    let bs = body.to_bytes();
 
     let (mut kind, mut retryable) = match parts.status.as_u16() {
         // Some S3-compatible services answer a missing or invalid credential
@@ -2587,10 +2586,9 @@ pub fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
         _ => (ErrorKind::Unexpected, false),
     };
 
-    let body_content = bs.chunk();
-    let (message, s3_err) = de::from_reader::<_, S3Error>(body_content.reader())
+    let (message, s3_err) = de::from_reader::<_, S3Error>(body.clone().reader())
         .map(|s3_err| (format!("{s3_err:?}"), Some(s3_err)))
-        .unwrap_or_else(|_| (String::from_utf8_lossy(&bs).into_owned(), None));
+        .unwrap_or_else(|_| (String::from_utf8_lossy(&body.to_bytes()).into_owned(), None));
 
     if let Some(s3_err) = s3_err
         && !s3_err.code.is_empty()
@@ -2720,6 +2718,18 @@ mod error_tests {
             parse_s3_error_code(no_condition, "PreconditionFailed"),
             None
         );
+    }
+
+    #[test]
+    fn non_xml_error_preserves_the_full_message_across_chunks() {
+        let body = Buffer::from(vec![
+            Bytes::from_static(b"proxy: caf\xc3"),
+            Bytes::from_static(b"\xa9 unavailable"),
+        ]);
+        let resp = Response::builder().status(503).body(body).unwrap();
+        let err = parse_error(ErrorContext::new(ServiceOperation("GetObject")), resp);
+        assert_eq!(err.message(), "proxy: café unavailable");
+        assert!(err.is_temporary());
     }
 
     #[test]

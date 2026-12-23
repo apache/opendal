@@ -363,8 +363,9 @@ export declare class Lister {
 /**
  * Records storage operations and outbound HTTP requests through Rust's `log` facade.
  *
- * The Node.js binding does not install a backend for Rust's `log` facade, so
- * setting `RUST_LOG` alone does not enable `LoggingLayer` output.
+ * Constructing the first `LoggingLayer` installs an `env_logger` backend that
+ * writes to stderr and reads `RUST_LOG`. If a Rust `log` logger is already
+ * installed, it is left in place.
  *
  * # Logging
  *
@@ -373,6 +374,12 @@ export declare class Lister {
  *   (such as `finished`, `succeeded`, or `failed`).
  * - Normal operation events log at `Debug`, expected errors log at `Warn`,
  *   and unexpected errors log at `Error`.
+ *
+ * To enable output, set `RUST_LOG` before constructing `LoggingLayer`:
+ *
+ * ```shell
+ * RUST_LOG=debug node app.js
+ * ```
  *
  * # Examples
  *

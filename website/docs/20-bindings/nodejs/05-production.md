@@ -37,7 +37,7 @@ The Node.js binding exposes these layers:
 | `TimeoutLayer` | Bounds slow operations (`timeout` for non-IO ops, `ioTimeout` for IO ops; both in ms). |
 | `ConcurrentLimitLayer` | Caps concurrent operations (`new ConcurrentLimitLayer(permits)`, plus `httpPermits`). |
 | `ThrottleLayer` | Rate-limits bandwidth (`new ThrottleLayer(bandwidth, burst)`). |
-| `LoggingLayer` | Emits structured logs through Rust's `log` facade (requires a Rust `log` backend; not installed by the Node.js binding). |
+| `LoggingLayer` | Emits structured logs through Rust's `log` facade to stderr (filtered by `RUST_LOG`). |
 
 ## Combining layers
 
@@ -76,9 +76,16 @@ const op = new Operator("s3", { bucket: "my-bucket", region: "us-east-1" })
 ## Observability
 
 `LoggingLayer` emits structured logs through Rust's `log` facade
-(`opendal::services` and `opendal::services::http`). The Node.js binding does
-not install a backend for Rust's `log` facade, so setting `RUST_LOG` alone does
-not enable `LoggingLayer` output.
+(`opendal::services` and `opendal::services::http`) to stderr. Constructing the
+first `LoggingLayer` installs an `env_logger` backend, so set `RUST_LOG` before
+creating it:
+
+```shell
+RUST_LOG=debug node app.js
+```
+
+If the process already has a Rust `log` backend installed, that backend is used
+instead.
 
 ## Error handling
 

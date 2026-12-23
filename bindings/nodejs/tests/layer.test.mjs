@@ -17,9 +17,13 @@
  * under the License.
  */
 
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { assert, describe, test } from 'vitest'
 
-import { ConcurrentLimitLayer, RetryLayer, ThrottleLayer, TimeoutLayer } from '../index.mjs'
+import { ConcurrentLimitLayer, LoggingLayer, RetryLayer, ThrottleLayer, TimeoutLayer } from '../index.mjs'
+
+const packageDirectory = fileURLToPath(new URL('../', import.meta.url))
 
 function assertInvalidArgument(createLayer, field) {
   let error
@@ -102,5 +106,25 @@ describe('TimeoutLayer', () => {
     layer.timeout = 10.5
     layer.ioTimeout = 5.5
     assert.ok(layer.build())
+  })
+})
+
+describe('LoggingLayer', () => {
+  test('writes log records to stderr when RUST_LOG is set', () => {
+    const script = `
+      import { LoggingLayer, Operator } from './index.mjs'
+      const op = new Operator('memory').layer(new LoggingLayer().build())
+      await op.write('hello.txt', 'Hello, World!')
+      await op.read('hello.txt')
+    `
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+      cwd: packageDirectory,
+      env: { ...process.env, RUST_LOG: 'debug' },
+      encoding: 'utf8',
+    })
+
+    assert.equal(result.status, 0, result.stderr)
+    assert.match(result.stderr, /opendal::services/)
+    assert.match(result.stderr, /finished/)
   })
 })

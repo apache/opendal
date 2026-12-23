@@ -40,4 +40,6 @@ opendal-core = { path = "../../core", version = "0.60.0", default-features = fal
 [dev-dependencies]
 opendal-core = { path = "../../core", version = "0.60.0" }
 opendal-executor-tokio = { path = "../../executors/tokio", version = "0.60.0" }
+opendal-service-fs = { path = "../../services/fs", version = "0.60.0" }
+tempfile = "3"
 tokio = { workspace = true, features = ["macros", "rt", "time"] }

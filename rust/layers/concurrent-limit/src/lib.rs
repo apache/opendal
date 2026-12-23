@@ -639,14 +639,66 @@ mod tests {
     use opendal_core::Operator;
     use opendal_core::services;
     use opendal_executor_tokio::TokioExecutor;
+    use opendal_service_fs::Fs;
     use std::future::pending;
+    use std::io::SeekFrom;
     use std::sync::Arc;
     use std::time::Duration;
     use tokio::time::timeout;
 
+    use futures::AsyncReadExt;
+    use futures::AsyncSeekExt;
     use futures::FutureExt;
     use futures::stream;
     use http::Response;
+
+    #[tokio::test]
+    async fn single_permit_seek_from_end_after_read() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let op = Operator::new(Fs::default().root(dir.path().to_str().unwrap()))?
+            .layer(ConcurrentLimitLayer::new(1));
+        op.write("file", "HEADbodyTAIL").await?;
+        let mut reader = op.reader("file").await?.into_futures_async_read(..).await?;
+        let mut buf = [0; 4];
+        reader.read_exact(&mut buf).await?;
+        assert_eq!(&buf, b"HEAD");
+
+        let pos = timeout(Duration::from_secs(5), reader.seek(SeekFrom::End(-4)))
+            .await
+            .expect("seek must release the read permit before stat")?;
+        assert_eq!(pos, 8);
+        reader.read_exact(&mut buf).await?;
+        assert_eq!(&buf, b"TAIL");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn single_permit_read_after_cancelled_seek_from_end() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let semaphore = Arc::new(Semaphore::new(1));
+        let op = Operator::new(Fs::default().root(dir.path().to_str().unwrap()))?
+            .layer(ConcurrentLimitLayer::with_semaphore(semaphore.clone()));
+        op.write("file", "HEADbodyTAIL").await?;
+        let mut reader = op
+            .reader("file")
+            .await?
+            .into_futures_async_read(2..)
+            .await?;
+        reader.read_exact(&mut [0; 2]).await?;
+
+        // Queue ahead of stat so the seek stays pending even on a fast filesystem.
+        let mut waiter = Box::pin(semaphore.acquire_owned(1));
+        assert!(futures::poll!(&mut waiter).is_pending());
+        assert!(reader.seek(SeekFrom::End(-4)).now_or_never().is_none());
+        drop(waiter);
+
+        let mut rest = Vec::new();
+        timeout(Duration::from_secs(5), reader.read_to_end(&mut rest))
+            .await
+            .expect("cancelled seek must release the stat permit")?;
+        assert_eq!(rest, b"bodyTAIL");
+        Ok(())
+    }
 
     #[test]
     fn registered_concurrent_limit_requires_positive_permits() {

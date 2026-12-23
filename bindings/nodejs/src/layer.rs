@@ -332,7 +332,8 @@ impl NodeLayer for opendal::layers::LoggingLayer {
 /// - Normal operation events log at `Debug`, expected errors log at `Warn`,
 ///   and unexpected errors log at `Error`.
 ///
-/// To enable output, set `RUST_LOG` before constructing `LoggingLayer`:
+/// By default, only `Error` records are emitted. To change the log level, set
+/// `RUST_LOG` before constructing `LoggingLayer`:
 ///
 /// ```shell
 /// RUST_LOG=debug node app.js

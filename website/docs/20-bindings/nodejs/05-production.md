@@ -77,8 +77,9 @@ const op = new Operator("s3", { bucket: "my-bucket", region: "us-east-1" })
 
 `LoggingLayer` emits structured logs through Rust's `log` facade
 (`opendal::services` and `opendal::services::http`) to stderr. Constructing the
-first `LoggingLayer` installs an `env_logger` backend, so set `RUST_LOG` before
-creating it:
+first `LoggingLayer` installs an `env_logger` backend that reads `RUST_LOG` at
+that point. Only `Error` records are emitted by default; to change the log
+level, set `RUST_LOG` before creating the layer:
 
 ```shell
 RUST_LOG=debug node app.js

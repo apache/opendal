@@ -2723,12 +2723,12 @@ mod error_tests {
     #[test]
     fn non_xml_error_preserves_the_full_message_across_chunks() {
         let body = Buffer::from(vec![
-            Bytes::from_static(b"proxy: caf\xc3"),
-            Bytes::from_static(b"\xa9 unavailable"),
+            Bytes::from_static(b"proxy \xe2"),
+            Bytes::from_static(b"\x80\x94 unavailable"),
         ]);
         let resp = Response::builder().status(503).body(body).unwrap();
         let err = parse_error(ErrorContext::new(ServiceOperation("GetObject")), resp);
-        assert_eq!(err.message(), "proxy: café unavailable");
+        assert_eq!(err.message(), "proxy — unavailable");
         assert!(err.is_temporary());
     }
 

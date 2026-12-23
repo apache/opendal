@@ -32,6 +32,9 @@ use prometheus::register_histogram_vec_with_registry;
 use prometheus::register_int_counter_vec_with_registry;
 use prometheus::register_int_gauge_vec_with_registry;
 
+#[cfg(test)]
+mod tests;
+
 /// `PrometheusLayer` records OpenDAL operation and HTTP fetch metrics with
 /// [prometheus](https://docs.rs/prometheus).
 ///

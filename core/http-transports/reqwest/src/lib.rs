@@ -277,20 +277,30 @@ fn build_client(
     #[cfg(any(target_arch = "wasm32", panic = "abort"))]
     let client = builder.build();
 
-    // Match the platform verifier's fixed diagnostic. Reqwest build errors can
-    // include client configuration, so never attach the underlying error.
+    // Only match fixed diagnostics. The underlying error may include client configuration.
     client.map_err(|err| {
-        let message = if err.source().is_some_and(|source| {
-            source.to_string() == "unexpected error: No CA certificates were loaded from the system"
-        }) {
-            format!(
-                "{error_message}. No system CA certificates were loaded. Install a system CA bundle \
-                 (for example, ca-certificates) or check SSL_CERT_FILE and SSL_CERT_DIR if set"
+        let source = err.source().map(ToString::to_string);
+        match source.as_deref() {
+            Some("rustls-platform-verifier could not load extra certs") => Error::new(
+                ErrorKind::Unsupported,
+                "additional HTTP CA certificates are unavailable on this target",
             )
-        } else {
-            error_message.to_owned()
-        };
-        Error::new(ErrorKind::Unexpected, message)
+            .with_context("option", "ca_path"),
+            // Rustls defers DER decoding until the verifier is built.
+            Some(reason) if reason.starts_with("invalid peer certificate:") => Error::new(
+                ErrorKind::ConfigInvalid,
+                "invalid HTTP CA bundle",
+            )
+            .with_context("option", "ca_path"),
+            Some("unexpected error: No CA certificates were loaded from the system") => Error::new(
+                ErrorKind::Unexpected,
+                format!(
+                    "{error_message}. No system CA certificates were loaded. Install a system CA bundle \
+                     (for example, ca-certificates) or check SSL_CERT_FILE and SSL_CERT_DIR if set"
+                ),
+            ),
+            _ => Error::new(ErrorKind::Unexpected, error_message),
+        }
     })
 }
 

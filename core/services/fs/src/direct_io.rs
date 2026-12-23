@@ -39,6 +39,14 @@ pub(super) struct DirectIoAlignment {
 }
 
 impl DirectIoAlignment {
+    #[cfg(test)]
+    pub(super) const fn new_for_test(mem_align: usize, offset_align: usize) -> Self {
+        Self {
+            mem_align,
+            offset_align,
+        }
+    }
+
     pub(super) fn open(
         path: &Path,
         options: OpenOptions,

@@ -98,6 +98,36 @@ async fn copy_canonical_alias_self_does_not_truncate_source() {
 
 #[tokio::test]
 #[ignore = "requires the real OpenSSH SFTP fixture"]
+async fn copy_directory_source_preserves_destination() {
+    let endpoint = std::env::var("OPENDAL_SFTP_ENDPOINT").unwrap();
+    let op = Operator::new(fixture_builder(&endpoint)).unwrap();
+
+    let src = unique_path("copy-dir");
+    let dst = unique_path("copy-dst");
+    let parent = unique_path("copy-parent");
+    op.create_dir(&format!("{src}/")).await.unwrap();
+    op.write(&dst, "precious-content").await.unwrap();
+
+    let err = op.copy(&src, &dst).await.unwrap_err();
+    assert_eq!(op.read(&dst).await.unwrap().to_vec(), b"precious-content");
+    assert_eq!(err.kind(), ErrorKind::IsADirectory, "{err:?}");
+    assert!(err.is_permanent());
+
+    let err = op
+        .copy_with(&src, &format!("{parent}/file"))
+        .source_content_length_hint(0)
+        .await
+        .unwrap_err();
+    assert!(!op.exists(&format!("{parent}/")).await.unwrap());
+    assert_eq!(err.kind(), ErrorKind::IsADirectory, "{err:?}");
+    assert!(err.is_permanent());
+
+    op.delete(&dst).await.unwrap();
+    op.delete(&format!("{src}/")).await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires the real OpenSSH SFTP fixture"]
 async fn from_uri_connects_with_port_and_embedded_username() {
     let endpoint = std::env::var("OPENDAL_SFTP_ENDPOINT").unwrap();
     let authority = endpoint.strip_prefix("ssh://").unwrap_or(&endpoint);

@@ -442,22 +442,24 @@ async fn copy_file(
         .await
         .map_err(parse_sftp_error)?;
 
-    let source_size = match source_content_length_hint {
-        Some(size) => size,
-        None => client
-            .sftp
-            .fstat(src.handle().clone())
-            .await
-            .map_err(parse_sftp_error)?
-            .attrs
-            .size
-            .ok_or_else(|| {
-                Error::new(
-                    ErrorKind::Unexpected,
-                    "sftp source metadata does not contain file length",
-                )
-            })?,
-    };
+    let attrs = client
+        .sftp
+        .fstat(src.handle().clone())
+        .await
+        .map_err(parse_sftp_error)?
+        .attrs;
+    if attrs.is_dir() {
+        return Err(Error::new(
+            ErrorKind::IsADirectory,
+            "copy source is a directory",
+        ));
+    }
+    let source_size = source_content_length_hint.or(attrs.size).ok_or_else(|| {
+        Error::new(
+            ErrorKind::Unexpected,
+            "sftp source metadata does not contain file length",
+        )
+    })?;
 
     if let Some((dir, _)) = to.rsplit_once('/') {
         create_dir_all(&client.sftp, &core.root, dir).await?;

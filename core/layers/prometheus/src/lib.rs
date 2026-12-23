@@ -700,10 +700,6 @@ impl OperationLabels {
             self.0.service_operation.unwrap_or("unknown"),
         ];
 
-        if let Some(error) = self.0.error {
-            labels.push(error.into_static());
-        }
-
         if let Some(status_code) = &self.0.status_code {
             labels.push(status_code.as_str());
         }

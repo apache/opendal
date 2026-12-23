@@ -19,7 +19,6 @@ use std::sync::Arc;
 use std::sync::OnceLock;
 
 use bytes::Buf;
-use http::Response;
 use http::StatusCode;
 
 use crate::core::parse_error;
@@ -185,13 +184,12 @@ impl oio::MultipartCopy for S3Copier {
 
         match resp.status() {
             StatusCode::OK => {
-                let (parts, body) = resp.into_parts();
-                let bs = body.to_bytes();
-                let version = parse_header_to_str(&parts.headers, constants::X_AMZ_VERSION_ID)?
+                let version = parse_header_to_str(resp.headers(), constants::X_AMZ_VERSION_ID)?
                     .map(str::to_string);
 
                 let result: CopyObjectResult =
-                    quick_xml::de::from_reader(bs.as_ref()).map_err(new_xml_deserialize_error)?;
+                    quick_xml::de::from_reader(resp.body().clone().reader())
+                        .map_err(new_xml_deserialize_error)?;
 
                 // S3 may return 200 OK with an <Error> body for CopyObject.
                 if result.etag.is_empty() {
@@ -200,7 +198,7 @@ impl oio::MultipartCopy for S3Copier {
                             ServiceOperation("CopyObject"),
                             source.if_match.is_some(),
                         ),
-                        Response::from_parts(parts, Buffer::from(bs)),
+                        resp,
                     );
                     return if self.args.if_match().is_some() && err.kind() == ErrorKind::NotFound {
                         Err(Error::new(
@@ -296,10 +294,9 @@ impl oio::MultipartCopy for S3Copier {
 
         match resp.status() {
             StatusCode::OK => {
-                let (parts, body) = resp.into_parts();
-                let bs = body.to_bytes();
                 let result: CopyObjectResult =
-                    quick_xml::de::from_reader(bs.as_ref()).map_err(new_xml_deserialize_error)?;
+                    quick_xml::de::from_reader(resp.body().clone().reader())
+                        .map_err(new_xml_deserialize_error)?;
 
                 // S3 may return 200 OK with an <Error> body for UploadPartCopy.
                 if result.etag.is_empty() {
@@ -308,7 +305,7 @@ impl oio::MultipartCopy for S3Copier {
                             ServiceOperation("UploadPartCopy"),
                             source.if_match.is_some(),
                         ),
-                        Response::from_parts(parts, Buffer::from(bs)),
+                        resp,
                     ));
                 }
 
@@ -352,18 +349,17 @@ impl oio::MultipartCopy for S3Copier {
 
         match status {
             StatusCode::OK => {
-                let (parts, body) = resp.into_parts();
-                let bs = body.to_bytes();
-                let version = parse_header_to_str(&parts.headers, constants::X_AMZ_VERSION_ID)?
+                let version = parse_header_to_str(resp.headers(), constants::X_AMZ_VERSION_ID)?
                     .map(str::to_string);
 
                 let ret: CompleteMultipartUploadResult =
-                    quick_xml::de::from_reader(bs.as_ref()).map_err(new_xml_deserialize_error)?;
+                    quick_xml::de::from_reader(resp.body().clone().reader())
+                        .map_err(new_xml_deserialize_error)?;
                 // S3 may return 200 OK with an <Error> body for CompleteMultipartUpload.
                 if ret.etag.is_empty() {
                     let err = parse_error(
                         self.error_context(ServiceOperation("CompleteMultipartUpload"), false),
-                        Response::from_parts(parts, Buffer::from(bs)),
+                        resp,
                     );
                     return if self.args.if_match().is_some() && err.kind() == ErrorKind::NotFound {
                         Err(Error::new(

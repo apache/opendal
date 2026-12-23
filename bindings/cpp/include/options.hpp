@@ -825,4 +825,19 @@ struct RenameOptions {
   bool if_not_exists{false};
 };
 
+/**
+ * @struct DeleterOptions
+ * @brief Options for creating deleters.
+ */
+/// # Groups
+/// - Execution: `concurrent`.
+struct DeleterOptions {
+  /// Maximum number of in-flight backend tasks.
+  ///
+  /// Defaults to `0`. Both `0` and `1` run one backend task at a time. Each
+  /// task handles an individual deletion or one batch when the service supports
+  /// batching. A service can use multiple requests to process a single task.
+  std::size_t concurrent{0};
+};
+
 }  // namespace opendal

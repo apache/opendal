@@ -24,6 +24,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -31,6 +32,7 @@
 #include <gmock/gmock.h>
 
 #include "framework/test_framework.hpp"
+#include "helpers/mock_operator.hpp"
 
 namespace opendal::test {
 
@@ -162,6 +164,33 @@ OPENDAL_TEST_F(OpenDALTest, WriterTest) {
   writer.Close();
 
   EXPECT_EQ(op_.Read("writer_test"), "hello world");
+}
+
+OPENDAL_TEST_F(OpenDALTest, DeleterTest) {
+  OPENDAL_SKIP_IF_UNSUPPORTED_WRITE();
+  OPENDAL_SKIP_IF_UNSUPPORTED_DELETE();
+  if (!capability_.stat) {
+    GTEST_SKIP() << "Stat operations not supported by service: "
+                 << TestConfig::instance().service_name();
+  }
+
+  op_.Write("deleter_a", "a");
+  op_.Write("deleter_b", "b");
+
+  auto deleter = op_.GetDeleter();
+  deleter.Remove("deleter_a");
+  deleter.Remove("deleter_b");
+  deleter.Close();
+
+  EXPECT_FALSE(op_.Exists("deleter_a"));
+  EXPECT_FALSE(op_.Exists("deleter_b"));
+
+  // Repeated close on an already flushed deleter succeeds.
+  EXPECT_NO_THROW(deleter.Close());
+
+  // Closing a fresh deleter with no queued removals succeeds.
+  auto empty_deleter = op_.GetDeleter();
+  EXPECT_NO_THROW(empty_deleter.Close());
 }
 
 OPENDAL_TEST_F(OpenDALTest, ListerTest) {
@@ -670,6 +699,8 @@ TEST(OpenDALHandleTest, DefaultConstructedOperatorThrows) {
   EXPECT_THROW(op.Remove("a"), std::logic_error);
   EXPECT_THROW(op.Remove("a", opendal::DeleteOptions{}), std::logic_error);
   EXPECT_THROW(op.RemoveAll({"a"}), std::logic_error);
+  EXPECT_THROW(op.GetDeleter(), std::logic_error);
+  EXPECT_THROW(op.GetDeleter(opendal::DeleterOptions{}), std::logic_error);
   EXPECT_THROW(op.Stat("a"), std::logic_error);
   EXPECT_THROW(op.Stat("a", opendal::StatOptions{}), std::logic_error);
   EXPECT_THROW(op.List("dir/"), std::logic_error);
@@ -751,6 +782,189 @@ TEST(OpenDALHandleTest, MovedFromHandlesThrowAndMovedToHandlesWork) {
     EXPECT_TRUE(paths.find("dir/file") != paths.end());
     EXPECT_TRUE(paths.find("dir/written") != paths.end());
   }
+
+  // Moved-from Deleter (move-only, no move assignment, noexcept destructor)
+  {
+    static_assert(!std::is_copy_constructible_v<opendal::Deleter>);
+    static_assert(!std::is_copy_assignable_v<opendal::Deleter>);
+    static_assert(std::is_nothrow_move_constructible_v<opendal::Deleter>);
+    static_assert(!std::is_move_assignable_v<opendal::Deleter>);
+    static_assert(std::is_nothrow_destructible_v<opendal::Deleter>);
+
+    op.Write("dir/to_delete", "bye");
+    auto d1 = op.GetDeleter();
+    auto d2 = std::move(d1);
+
+    EXPECT_THROW(d1.Remove("dir/to_delete"), std::logic_error);
+    EXPECT_THROW(d1.Remove("dir/to_delete", opendal::DeleteOptions{}),
+                 std::logic_error);
+    EXPECT_THROW(d1.Close(), std::logic_error);
+
+    EXPECT_TRUE(op.Exists("dir/to_delete"));
+    d2.Remove("dir/to_delete");
+    d2.Close();
+    EXPECT_FALSE(op.Exists("dir/to_delete"));
+  }
+}
+
+TEST(OpenDALDeleterTest, FailedCloseRetainsHandleForRetry) {
+  using ::testing::AllOf;
+  using ::testing::HasSubstr;
+  using ::testing::StartsWith;
+  using ::testing::ThrowsMessage;
+
+  FlakyDeleterOperator fixture(/*fail_delete_times=*/0, /*fail_close_times=*/1);
+  auto &op = fixture.Op();
+  op.Write("flaky_a", "a");
+  op.Write("flaky_b", "b");
+
+  {
+    auto deleter = op.GetDeleter();
+    deleter.Remove("flaky_a");
+    deleter.Remove("flaky_b");
+
+    // First Close fails with a transient error; the handle stays valid so the
+    // caller can retry Close.
+    EXPECT_THAT([&] { deleter.Close(); },
+                ThrowsMessage<std::exception>(
+                    AllOf(StartsWith("Unexpected"),
+                          HasSubstr("transient close error"))));
+    EXPECT_EQ(fixture.CloseCount(), 1U);
+    EXPECT_EQ(fixture.DropCount(), 0U);
+    EXPECT_TRUE(op.Exists("flaky_a"));
+    EXPECT_TRUE(op.Exists("flaky_b"));
+
+    // Retrying Close succeeds and commits the buffered deletions.
+    EXPECT_NO_THROW(deleter.Close());
+    EXPECT_EQ(fixture.CloseCount(), 2U);
+    EXPECT_FALSE(op.Exists("flaky_a"));
+    EXPECT_FALSE(op.Exists("flaky_b"));
+
+    // Calling Close again after a successful Close stays valid.
+    EXPECT_NO_THROW(deleter.Close());
+    EXPECT_EQ(fixture.CloseCount(), 3U);
+  }
+
+  // Destructor frees resources without invoking Close again.
+  EXPECT_EQ(fixture.DropCount(), 1U);
+  EXPECT_EQ(fixture.CloseCount(), 3U);
+}
+
+TEST(OpenDALDeleterTest, DestructorReleasesWithoutCallingClose) {
+  FlakyDeleterOperator fixture(/*fail_delete_times=*/0, /*fail_close_times=*/1);
+  auto &op = fixture.Op();
+  op.Write("unclosed", "data");
+
+  {
+    auto deleter = op.GetDeleter();
+    deleter.Remove("unclosed");
+  }
+
+  EXPECT_EQ(fixture.CloseCount(), 0U);
+  EXPECT_EQ(fixture.DropCount(), 1U);
+}
+
+TEST(OpenDALDeleterTest, GetDeleterForwardsConcurrentOption) {
+  using ::testing::AllOf;
+  using ::testing::HasSubstr;
+  using ::testing::StartsWith;
+  using ::testing::ThrowsMessage;
+
+  const auto transient_delete = ThrowsMessage<std::exception>(
+      AllOf(StartsWith("Unexpected"), HasSubstr("transient delete error")));
+
+  // With concurrent 0 or 1, Remove invokes the backend deleter synchronously.
+  for (const std::size_t concurrent : {std::size_t{0}, std::size_t{1}}) {
+    FlakyDeleterOperator fixture(/*fail_delete_times=*/1,
+                                 /*fail_close_times=*/0);
+    auto &op = fixture.Op();
+    op.Write("item", "data");
+
+    opendal::DeleterOptions options;
+    options.concurrent = concurrent;
+    auto deleter = op.GetDeleter(options);
+
+    EXPECT_THAT([&] { deleter.Remove("item"); }, transient_delete)
+        << "concurrent=" << concurrent;
+    EXPECT_EQ(fixture.DeleteCount(), 1U);
+    EXPECT_TRUE(op.Exists("item"));
+    EXPECT_NO_THROW(deleter.Close());
+    EXPECT_TRUE(op.Exists("item"));
+  }
+
+  // With concurrent > 1, Remove accepts the entry asynchronously, the first
+  // Close surfaces the background failure, and a second Close replays it.
+  FlakyDeleterOperator concurrent_fixture(/*fail_delete_times=*/1,
+                                          /*fail_close_times=*/0);
+  FlakyDeleterOperator isolated_fixture(/*fail_delete_times=*/0,
+                                        /*fail_close_times=*/0);
+
+  {
+    auto &op = concurrent_fixture.Op();
+    op.Write("item", "data");
+
+    opendal::DeleterOptions options;
+    options.concurrent = 2;
+    auto deleter = op.GetDeleter(options);
+
+    EXPECT_NO_THROW(deleter.Remove("item"));
+    EXPECT_THAT([&] { deleter.Close(); }, transient_delete);
+    EXPECT_EQ(concurrent_fixture.DeleteCount(), 1U);
+    EXPECT_TRUE(op.Exists("item"));
+
+    EXPECT_NO_THROW(deleter.Close());
+    EXPECT_EQ(concurrent_fixture.DeleteCount(), 2U);
+    EXPECT_EQ(concurrent_fixture.CloseCount(), 1U);
+    EXPECT_FALSE(op.Exists("item"));
+  }
+
+  // Separate fixtures keep independent failure budgets and counters.
+  EXPECT_EQ(isolated_fixture.DeleteCount(), 0U);
+  EXPECT_EQ(isolated_fixture.CloseCount(), 0U);
+  isolated_fixture.Op().Write("other", "data");
+  {
+    auto deleter = isolated_fixture.Op().GetDeleter();
+    EXPECT_NO_THROW(deleter.Remove("other"));
+    EXPECT_NO_THROW(deleter.Close());
+  }
+  EXPECT_EQ(isolated_fixture.DeleteCount(), 1U);
+  EXPECT_EQ(isolated_fixture.CloseCount(), 1U);
+  EXPECT_EQ(isolated_fixture.DropCount(), 1U);
+  EXPECT_FALSE(isolated_fixture.Op().Exists("other"));
+  EXPECT_EQ(concurrent_fixture.DeleteCount(), 2U);
+}
+
+TEST(OpenDALDeleterTest, StreamListerEntriesIntoConcurrentDeleter) {
+  opendal::Operator op("memory");
+  const std::string dir_path = "stream_dir/";
+  op.CreateDir(dir_path);
+
+  std::vector<std::string> files;
+  for (int i = 0; i < 6; ++i) {
+    auto path = dir_path + "file_" + std::to_string(i);
+    op.Write(path, "data");
+    ASSERT_TRUE(op.Exists(path));
+    files.push_back(std::move(path));
+  }
+
+  opendal::DeleterOptions options;
+  options.concurrent = 2;
+  auto deleter = op.GetDeleter(options);
+
+  auto lister = op.GetLister(dir_path);
+  for (const auto &entry : lister) {
+    if (!entry.path.empty() && entry.path.back() == '/') {
+      continue;
+    }
+    deleter.Remove(entry.path);
+  }
+  deleter.Close();
+
+  for (const auto &path : files) {
+    EXPECT_FALSE(op.Exists(path)) << path;
+  }
+
+  op.Remove(dir_path);
 }
 
 TEST(OpenDALReaderTest, SeekRejectsOverflowWithoutMutatingPosition) {

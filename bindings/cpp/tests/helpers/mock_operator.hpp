@@ -19,6 +19,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -26,7 +27,18 @@
 
 #include "layer.hpp"
 #include "lib.rs.h"
+#include "opendal.hpp"
 #include "utils/rust_converter.hpp"
+
+namespace opendal {
+
+struct TestOperatorAccess {
+  static Operator FromRaw(ffi::Operator *pointer) noexcept {
+    return Operator(pointer);
+  }
+};
+
+}  // namespace opendal
 
 namespace opendal::test {
 
@@ -75,6 +87,27 @@ class MockOperator {
  private:
   rust::Box<ffi::LayerBuilder> layers_;
   ffi::Operator* operator_{nullptr};
+};
+
+class FlakyDeleterOperator {
+ public:
+  explicit FlakyDeleterOperator(uint64_t fail_delete_times = 0,
+                                uint64_t fail_close_times = 0)
+      : fixture_(ffi::new_test_flaky_deleter_fixture(fail_delete_times,
+                                                     fail_close_times)),
+        op_(TestOperatorAccess::FromRaw(fixture_->take_operator())) {}
+
+  FlakyDeleterOperator(const FlakyDeleterOperator&) = delete;
+  FlakyDeleterOperator& operator=(const FlakyDeleterOperator&) = delete;
+
+  Operator& Op() noexcept { return op_; }
+  uint64_t DeleteCount() const { return fixture_->delete_count(); }
+  uint64_t CloseCount() const { return fixture_->close_count(); }
+  uint64_t DropCount() const { return fixture_->drop_count(); }
+
+ private:
+  rust::Box<ffi::FlakyDeleterFixture> fixture_;
+  Operator op_;
 };
 
 }  // namespace opendal::test

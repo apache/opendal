@@ -45,6 +45,8 @@ const ffi::Operator &CheckedOperator(const ffi::Operator *op) {
 
 Operator::Operator() noexcept = default;
 
+Operator::Operator(ffi::Operator *pointer) noexcept : operator_{pointer} {}
+
 void Operator::Destroy() noexcept {
   if (operator_) {
     ffi::delete_operator(operator_);
@@ -164,6 +166,13 @@ void Operator::RemoveAll(const std::vector<std::string> &paths) {
     rust_paths.push_back(utils::rust_string(path));
   }
   op.remove_all(std::move(rust_paths));
+}
+
+Deleter Operator::GetDeleter() { return CheckedOperator(operator_).deleter(); }
+
+Deleter Operator::GetDeleter(const DeleterOptions &options) {
+  return CheckedOperator(operator_).deleter_options(
+      utils::ToFfiOptions(options));
 }
 
 Metadata Operator::Stat(std::string_view path) {

@@ -17,6 +17,8 @@
 
 #![cfg(not(target_arch = "wasm32"))]
 
+mod common;
+
 use std::error::Error as _;
 use std::future::pending;
 use std::sync::Arc;
@@ -99,6 +101,7 @@ async fn unknown_options_preserve_the_incoming_context() -> Result<()> {
 
 #[tokio::test]
 async fn proxy_and_bypass_apply_per_request_with_the_configured_user_agent() -> Result<()> {
+    common::install_test_provider();
     let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let proxy_url = format!("http://{}", proxy.local_addr().unwrap());
@@ -165,6 +168,7 @@ async fn proxy_and_bypass_apply_per_request_with_the_configured_user_agent() -> 
 
 #[tokio::test]
 async fn read_and_total_timeouts_apply_to_the_response_body() -> Result<()> {
+    common::install_test_provider();
     for option in ["context.http.read_timeout", "context.http.timeout"] {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let proxy_url = format!("http://{}", listener.local_addr().unwrap());

@@ -58,7 +58,14 @@ impl oio::StreamRead for HttpReader {
         let status = resp.status();
 
         let (rp, stream) = match status {
-            StatusCode::OK if range.is_full() => accept_read_response(path, status, resp, &args)?,
+            // nginx returns 200 for empty files. Every suffix of an empty file is empty.
+            StatusCode::OK
+                if range.is_full()
+                    || (range.is_suffix()
+                        && matches!(parse_content_length(resp.headers()), Ok(Some(0)))) =>
+            {
+                accept_read_response(path, status, resp, &args)?
+            }
             StatusCode::OK => {
                 // RFC 9110 section 14.2: a server that ignores Range responds
                 // with 200 OK and the complete representation starting at byte
@@ -415,6 +422,24 @@ mod tests {
             assert_eq!(from_zero.to_bytes(), b"0123456789".as_slice());
         }
 
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_suffix_read_accepts_empty_200_ok() -> Result<()> {
+        let op = Operator::new(HttpBuilder::default().endpoint("https://example.com"))?
+            .with_context(
+                OperationContext::new().with_http_transport(HttpTransporter::new(
+                    AlwaysOkTransport {
+                        content: b"",
+                        include_content_length: true,
+                        body_polled: Arc::default(),
+                    },
+                )),
+            );
+
+        let buf = op.read_with("empty").range(BytesRange::suffix(5)).await?;
+        assert!(buf.is_empty());
         Ok(())
     }
 

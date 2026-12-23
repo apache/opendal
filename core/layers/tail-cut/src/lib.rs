@@ -22,8 +22,8 @@
 use std::fmt::Debug;
 use std::future::poll_fn;
 use std::pin::pin;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::task::Poll;
 
 use opendal_core::raw::*;
@@ -998,6 +998,9 @@ struct WindowedHistogram {
     slices: Box<[TimeSlice; NUM_SLICES]>,
     current_idx: AtomicUsize,
     last_rotate: AtomicU64,
+    /// Serializes `rotate_slice` so concurrent callers cannot race on the same
+    /// target slice, wipe live samples, or move `start_epoch_ms` backwards.
+    rotate_lock: Mutex<()>,
     /// Monotonic anchor for slice timestamps. Slices store elapsed
     /// milliseconds since this instant, so clock steps cannot move them
     /// backwards.
@@ -1015,6 +1018,7 @@ impl WindowedHistogram {
             })),
             current_idx: AtomicUsize::new(0),
             last_rotate: AtomicU64::new(now),
+            rotate_lock: Mutex::new(()),
             start,
         }
     }
@@ -1087,8 +1091,11 @@ impl WindowedHistogram {
     }
 
     fn maybe_rotate(&self) {
-        let now = self.now_ms();
-        let last_rotate = self.last_rotate.load(Ordering::Relaxed);
+        self.maybe_rotate_at(self.now_ms());
+    }
+
+    fn maybe_rotate_at(&self, now: u64) {
+        let last_rotate = self.last_rotate.load(Ordering::Acquire);
 
         // A stale `last_rotate`, for example from a concurrent rotation or a
         // clock that moved backwards, can be newer than `now`. Leave the ring
@@ -1100,14 +1107,20 @@ impl WindowedHistogram {
             return;
         }
 
-        if self
-            .last_rotate
-            .compare_exchange(last_rotate, now, Ordering::Release, Ordering::Relaxed)
-            .is_err()
-        {
+        let Ok(_guard) = self.rotate_lock.try_lock() else {
+            return;
+        };
+
+        // Re-check under the lock so back-to-back callers only rotate once.
+        let last_rotate = self.last_rotate.load(Ordering::Acquire);
+        let Some(elapsed) = now.checked_sub(last_rotate) else {
+            return;
+        };
+        if elapsed < SLICE_DURATION_MS {
             return;
         }
 
+        self.last_rotate.store(now, Ordering::Release);
         self.rotate_slice(now);
     }
 
@@ -1731,6 +1744,40 @@ mod tests {
             "a local or concurrent clock step must not move last_rotate backwards"
         );
         assert_eq!(hist.total_samples(Duration::from_secs(60)), 1);
+    }
+
+    #[test]
+    fn test_maybe_rotate_skips_when_rotation_is_in_progress() {
+        let hist = WindowedHistogram::new();
+        let initial_idx = hist.current_idx.load(Ordering::Acquire);
+        let initial_rotate = hist.last_rotate.load(Ordering::Acquire);
+        let after_slice = initial_rotate + SLICE_DURATION_MS;
+
+        // Hold the rotation lock to simulate another thread inside `rotate_slice`.
+        let guard = hist.rotate_lock.lock().expect("rotate lock poisoned");
+        hist.maybe_rotate_at(after_slice);
+        assert_eq!(
+            hist.current_idx.load(Ordering::Acquire),
+            initial_idx,
+            "concurrent caller must not enter rotate_slice while another rotation runs"
+        );
+        assert_eq!(hist.last_rotate.load(Ordering::Acquire), initial_rotate);
+        drop(guard);
+
+        // Once the lock is released, a single rotation advances the ring normally.
+        hist.maybe_rotate_at(after_slice);
+        assert_eq!(
+            hist.current_idx.load(Ordering::Acquire),
+            (initial_idx + 1) % NUM_SLICES
+        );
+        assert_eq!(hist.last_rotate.load(Ordering::Acquire), after_slice);
+
+        // A second call at the same timestamp must not rotate again.
+        hist.maybe_rotate_at(after_slice);
+        assert_eq!(
+            hist.current_idx.load(Ordering::Acquire),
+            (initial_idx + 1) % NUM_SLICES
+        );
     }
 
     #[test]

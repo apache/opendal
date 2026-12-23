@@ -187,8 +187,14 @@ pub enum TimeoutOperation {
 /// # Implementation Notes
 ///
 /// `TimeoutLayer` uses the configured executor's timer to bound service calls,
-/// I/O body methods, and individual concurrent I/O tasks. It uses Tokio timers
-/// when the executor does not implement [`Execute::sleep`].
+/// I/O body methods, and individual concurrent I/O tasks. On targets other than
+/// `wasm32-unknown-unknown`, the layer falls back to Tokio when [`Execute::sleep`]
+/// returns `None`. This fallback requires a Tokio runtime with time enabled.
+///
+/// On `wasm32-unknown-unknown`, a missing executor timer causes timed operations
+/// and I/O body methods to return a permanent [`ErrorKind::ConfigInvalid`] before
+/// polling the protected future. Synchronous factories may already have run.
+/// The layer preserves any inner task deadline but cannot add its own.
 ///
 /// This introduces a small amount of overhead for IO operations, but it is needed
 /// to implement timeouts correctly. OpenDAL used to implement this as a
@@ -545,7 +551,9 @@ impl Execute for TimeoutExecutor {
                 .then(|| OverrideGuard::enter(self.layer_id));
             self.exec.timeout()
         };
-        let mine = timer(self.exec.as_ref(), self.timeout);
+        let Some(mine) = timer(self.exec.as_ref(), self.timeout) else {
+            return inner;
+        };
 
         Some(match inner {
             Some(inner) => race_timeouts(mine, inner),
@@ -590,10 +598,11 @@ impl<R> TimeoutWrapper<R> {
     }
 }
 
-fn timer(executor: &dyn Execute, duration: Duration) -> BoxedStaticFuture<()> {
-    executor
-        .sleep(duration)
-        .unwrap_or_else(|| Box::pin(tokio::time::sleep(duration)))
+fn timer(executor: &dyn Execute, duration: Duration) -> Option<BoxedStaticFuture<()>> {
+    let timer = executor.sleep(duration);
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    let timer = timer.or_else(|| Some(Box::pin(tokio::time::sleep(duration))));
+    timer
 }
 
 async fn execute_with_timeout<F: Future<Output = Result<T>>, T>(
@@ -603,7 +612,13 @@ async fn execute_with_timeout<F: Future<Output = Result<T>>, T>(
     message: &'static str,
     fut: F,
 ) -> Result<T> {
-    let deadline = timer(executor, duration);
+    let deadline = timer(executor, duration).ok_or_else(|| {
+        Error::new(
+            ErrorKind::ConfigInvalid,
+            "TimeoutLayer requires Execute::sleep to return a timer on wasm32-unknown-unknown",
+        )
+        .with_operation(operation)
+    })?;
     futures::pin_mut!(fut);
     match select(fut, deadline).await {
         Either::Left((result, _)) => result,

@@ -34,6 +34,7 @@ gloo-timers = { version = "0.4", features = ["futures"] }
 http = { workspace = true }
 opendal = { path = "../..", default-features = false, features = [
   "auto-simulate",
+  "layers-timeout",
 ] }
 rand = { workspace = true }
 reqwest = { version = "0.13.2", default-features = false }

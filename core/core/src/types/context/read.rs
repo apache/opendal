@@ -127,12 +127,7 @@ impl ReadContext {
             .check(&self.srv.capability())
             .map_err(|err| err.with_context("service", self.srv.info().scheme()))?;
 
-        Ok(self
-            .srv
-            .stat(&self.ctx, self.path(), op_stat)
-            .await?
-            .into_metadata()
-            .content_length())
+        stat_read_length(&self.ctx, &self.srv, self.path(), op_stat).await
     }
 
     pub(crate) async fn content_length(&self) -> Result<u64> {
@@ -269,6 +264,28 @@ impl ReadContext {
 
         Ok(start..end)
     }
+}
+
+/// Stat a path to resolve a read range against its length.
+///
+/// Directories report a zero length, which would resolve to an empty range and
+/// succeed without opening the path. Return [`ErrorKind::IsADirectory`] instead.
+pub(crate) async fn stat_read_length(
+    ctx: &OperationContext,
+    srv: &Servicer,
+    path: &str,
+    args: OpStat,
+) -> Result<u64> {
+    let metadata = srv.stat(ctx, path, args).await?.into_metadata();
+    if metadata.is_dir() {
+        return Err(
+            Error::new(ErrorKind::IsADirectory, "read path is a directory")
+                .with_operation(Operation::Read)
+                .with_context("service", srv.info().scheme())
+                .with_context("path", path),
+        );
+    }
+    Ok(metadata.content_length())
 }
 
 /// State required to revalidate a suffix range that was resolved via `stat`

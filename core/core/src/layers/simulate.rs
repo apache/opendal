@@ -488,12 +488,7 @@ impl SimulateReader {
         }
         .into();
 
-        Ok(self
-            .srv
-            .stat(&self.ctx, &self.path, args)
-            .await?
-            .into_metadata()
-            .content_length())
+        stat_read_length(&self.ctx, &self.srv, &self.path, args).await
     }
 
     fn check_stat_for_suffix(&self) -> Result<()> {

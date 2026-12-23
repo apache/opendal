@@ -1405,6 +1405,7 @@ impl opendal_reader_options {
 /// @see opendal_write_options_set_concurrent
 /// @see opendal_write_options_set_chunk
 /// @see opendal_write_options_set_user_metadata
+/// @see opendal_write_options_set_content_language
 #[derive(Default)]
 pub struct opendal_write_options {
     inner: options::WriteOptions,
@@ -1835,6 +1836,35 @@ impl opendal_write_options {
             metadata.insert(key, value);
         }
         opts.inner.user_metadata = Some(metadata);
+    }
+
+    /// \brief Set `content_language`.
+    ///
+    /// Sets Content-Language system metadata on the object being written.
+    ///
+    /// Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
+    /// Use `opendal_metadata_content_language()` on the result of a later
+    /// `opendal_operator_stat()` to retrieve the stored value.
+    /// Services can ignore this best-effort option.
+    ///
+    /// The setter copies the string before returning. An empty string is an explicit
+    /// value.
+    ///
+    /// @param opts The opendal_write_options to modify, or NULL for a no-op.
+    /// @param content_language A readable NUL-terminated UTF-8 string, or NULL to clear.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_write_options_set_content_language(
+        opts: *mut opendal_write_options,
+        content_language: *const c_char,
+    ) {
+        if let Some(opts) = opts.as_mut() {
+            let field_name = "content_language";
+            opts.inner.content_language = if content_language.is_null() {
+                None
+            } else {
+                Some(copy_option_string(content_language, field_name))
+            };
+        }
     }
 
     /// \brief Release a opendal_write_options handle.

@@ -43,6 +43,7 @@ func testsWrite(cap *opendal.Capability) []behaviorTest {
 		testWriteWithContentType,
 		testWriteWithContentDisposition,
 		testWriteWithContentEncoding,
+		testWriteWithContentLanguage,
 		testWriteWithUserMetadata,
 		testWriteWithIfMatch,
 		testWriteWithIfNoneMatch,
@@ -350,6 +351,10 @@ func testWriteWithContentDisposition(ctx context.Context, assert *require.Assert
 
 func testWriteWithContentEncoding(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
 	checkWriteHeader(ctx, assert, op, fixture, "identity", opendal.WriteWithContentEncoding, (*opendal.Metadata).ContentEncoding)
+}
+
+func testWriteWithContentLanguage(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
+	checkWriteHeader(ctx, assert, op, fixture, "fr-CA", opendal.WriteWithContentLanguage, (*opendal.Metadata).ContentLanguage)
 }
 
 func checkWriteHeader(

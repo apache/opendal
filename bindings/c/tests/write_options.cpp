@@ -87,6 +87,8 @@ ASSERT_SIGNATURE(opendal_write_options_set_content_disposition,
     void (*)(struct opendal_write_options*, const char*));
 ASSERT_SIGNATURE(opendal_write_options_set_content_encoding,
     void (*)(struct opendal_write_options*, const char*));
+ASSERT_SIGNATURE(opendal_write_options_set_content_language,
+    void (*)(struct opendal_write_options*, const char*));
 ASSERT_SIGNATURE(opendal_write_options_set_if_match,
     void (*)(struct opendal_write_options*, const char*));
 ASSERT_SIGNATURE(opendal_write_options_set_if_none_match,
@@ -131,6 +133,7 @@ TEST(OpendalWriteOptionsTest, NullPointerGuards)
     const opendal_write_user_metadata_pair pairs[] = { { "k", "v" } };
     opendal_write_options_set_append(nullptr, true);
     opendal_write_options_set_content_type(nullptr, "value");
+    opendal_write_options_set_content_language(nullptr, "en");
     opendal_write_options_set_concurrent(nullptr, 1);
     opendal_write_options_set_chunk(nullptr, 1);
     opendal_write_options_set_user_metadata(nullptr, pairs, 1);
@@ -212,12 +215,15 @@ protected:
         return content;
     }
 
-    void expect_content_type(const char* path, const char* expected)
+    void expect_content_headers(const char* path, const char* type, const char* language)
     {
         opendal_metadata* meta = nullptr;
         ASSERT_EQ(opendal_operator_stat(this->p, path, &meta), nullptr);
         char* actual = opendal_metadata_content_type(meta);
-        EXPECT_STREQ(actual, expected);
+        EXPECT_STREQ(actual, type);
+        opendal_string_free(actual);
+        actual = opendal_metadata_content_language(meta);
+        EXPECT_STREQ(actual, language);
         opendal_string_free(actual);
         opendal_metadata_free(meta);
     }
@@ -290,6 +296,7 @@ TEST_F(OpendalWriteOptionsMemoryTest, OwnsInputsAndSnapshotsWriterOptions)
     // Spell out the UTF-8 bytes to keep the fixture portable across source encodings.
     constexpr char utf8_value[] = { 'c', 'a', 'f', '\xc3', '\xa9', '\0' };
     auto content_type = std::make_unique<char[]>(sizeof("text/plain"));
+    char language[] = "fr-CA, en";
     auto key = std::make_unique<char[]>(sizeof("key"));
     auto value = std::make_unique<char[]>(sizeof(utf8_value));
     auto pairs = std::make_unique<opendal_write_user_metadata_pair[]>(1);
@@ -300,14 +307,16 @@ TEST_F(OpendalWriteOptionsMemoryTest, OwnsInputsAndSnapshotsWriterOptions)
 
     opendal_write_options* opts = opendal_write_options_new();
     opendal_write_options_set_content_type(opts, content_type.get());
+    opendal_write_options_set_content_language(opts, language);
     opendal_write_options_set_user_metadata(opts, pairs.get(), 1);
 
     // Keep the input buffers valid while checking that later edits have no effect.
     content_type[0] = 'X';
+    language[0] = 'X';
     key[0] = 'X';
     value[0] = 'X';
     EXPECT_EQ(write_with("edited-strings", opts), "ok");
-    expect_content_type("edited-strings", "text/plain");
+    expect_content_headers("edited-strings", "text/plain", "fr-CA, en");
     const std::map<std::string, std::string> expected = { { "key", utf8_value } };
     EXPECT_EQ(user_metadata("edited-strings"), expected);
     pairs[0] = { "other", "pair" };
@@ -323,15 +332,17 @@ TEST_F(OpendalWriteOptionsMemoryTest, OwnsInputsAndSnapshotsWriterOptions)
         nullptr);
 
     opendal_write_options_set_content_type(opts, "");
+    opendal_write_options_set_content_language(opts, "");
     opendal_write_options_set_user_metadata(opts, nullptr, 1);
     EXPECT_EQ(write_with("empty", opts), "ok");
-    expect_content_type("empty", "");
+    expect_content_headers("empty", "", "");
     const std::map<std::string, std::string> absent = { { "none", "" } };
     EXPECT_EQ(user_metadata("empty"), absent);
     opendal_write_options_set_content_type(opts, nullptr);
+    opendal_write_options_set_content_language(opts, nullptr);
     EXPECT_EQ(write_with("cleared", opts), "ok");
-    expect_content_type("cleared", nullptr);
-    expect_content_type("file", nullptr); // Written with NULL options.
+    expect_content_headers("cleared", nullptr, nullptr);
+    expect_content_headers("file", nullptr, nullptr); // Written with NULL options.
     opendal_write_options_free(opts);
 
     uint8_t content[] = "streamed bytes";
@@ -342,7 +353,7 @@ TEST_F(OpendalWriteOptionsMemoryTest, OwnsInputsAndSnapshotsWriterOptions)
     EXPECT_EQ(opendal_writer_close(writer), nullptr);
     opendal_writer_free(writer);
     EXPECT_EQ(read("streamed"), "streamed bytes");
-    expect_content_type("streamed", "text/plain");
+    expect_content_headers("streamed", "text/plain", "fr-CA, en");
     EXPECT_EQ(user_metadata("streamed"), expected);
 }
 

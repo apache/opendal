@@ -454,6 +454,7 @@ mod option_tests {
             let content_type = CString::new("text/plain").unwrap();
             let content_disposition = CString::new("attachment").unwrap();
             let content_encoding = CString::new("gzip").unwrap();
+            let content_language = CString::new("fr-CA, en").unwrap();
             let if_match = CString::new("\"m\"").unwrap();
             let if_none_match = CString::new("\"n\"").unwrap();
             let [a, b, one, two] = ["a", "b", "1", "2"].map(|s| CString::new(s).unwrap());
@@ -482,6 +483,10 @@ mod option_tests {
                 opts,
                 content_encoding.as_ptr(),
             );
+            opendal_write_options::opendal_write_options_set_content_language(
+                opts,
+                content_language.as_ptr(),
+            );
             opendal_write_options::opendal_write_options_set_if_match(opts, if_match.as_ptr());
             opendal_write_options::opendal_write_options_set_if_none_match(
                 opts,
@@ -503,6 +508,7 @@ mod option_tests {
                     content_type: Some("text/plain".to_string()),
                     content_disposition: Some("attachment".to_string()),
                     content_encoding: Some("gzip".to_string()),
+                    content_language: Some("fr-CA, en".to_string()),
                     user_metadata: Some(HashMap::from([("a".to_string(), "2".to_string())])),
                     if_match: Some("\"m\"".to_string()),
                     if_none_match: Some("\"n\"".to_string()),

@@ -758,6 +758,7 @@ typedef struct opendal_stat_options opendal_stat_options;
  * @see opendal_write_options_set_concurrent
  * @see opendal_write_options_set_chunk
  * @see opendal_write_options_set_user_metadata
+ * @see opendal_write_options_set_content_language
  */
 typedef struct opendal_write_options opendal_write_options;
 
@@ -4064,6 +4065,25 @@ void opendal_write_options_set_chunk(struct opendal_write_options *opts, uintptr
 void opendal_write_options_set_user_metadata(struct opendal_write_options *opts,
                                              const struct opendal_write_user_metadata_pair *pairs,
                                              uintptr_t len);
+
+/**
+ * \brief Set `content_language`.
+ *
+ * Sets Content-Language system metadata on the object being written.
+ *
+ * Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
+ * Use `opendal_metadata_content_language()` on the result of a later
+ * `opendal_operator_stat()` to retrieve the stored value.
+ * Services can ignore this best-effort option.
+ *
+ * The setter copies the string before returning. An empty string is an explicit
+ * value.
+ *
+ * @param opts The opendal_write_options to modify, or NULL for a no-op.
+ * @param content_language A readable NUL-terminated UTF-8 string, or NULL to clear.
+ */
+void opendal_write_options_set_content_language(struct opendal_write_options *opts,
+                                                const char *content_language);
 
 /**
  * \brief Release a opendal_write_options handle.

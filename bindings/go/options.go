@@ -1446,6 +1446,22 @@ func WriteWithUserMetadata(userMetadata map[string]string) WithWriteFn {
 	}
 }
 
+// WriteWithContentLanguage sets the content_language option.
+//
+// Sets Content-Language system metadata on the object being written.
+//
+// Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
+// Use `Metadata.ContentLanguage` on the result of a later `Operator.Stat`
+// to retrieve the stored value.
+// Services can ignore this best-effort option.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func WriteWithContentLanguage(contentLanguage string) WithWriteFn {
+	return func(o *writeOptions) {
+		o.contentLanguage = &contentLanguage
+	}
+}
+
 type writeOptions struct {
 	append             bool
 	cacheControl       *string
@@ -1458,6 +1474,7 @@ type writeOptions struct {
 	concurrent         uint
 	chunk              uint
 	userMetadata       map[string]string
+	contentLanguage    *string
 }
 
 func parseWriteOptions(opts ...WithWriteFn) *writeOptions {
@@ -1554,6 +1571,15 @@ func newOpendalWriteOptions(ffi *bindings, o *writeOptions) (*opendalWriteOption
 		}
 		ffi.cWriteOptionsSetUserMetadata(cOpts, &pairs[0], uint(len(pairs)))
 		runtime.KeepAlive(pairs)
+	}
+	if o.contentLanguage != nil {
+		ptr, err := BytePtrFromString(*o.contentLanguage)
+		if err != nil {
+			ffi.cWriteOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cWriteOptionsSetContentLanguage(cOpts, ptr)
+		runtime.KeepAlive(ptr)
 	}
 	return cOpts, nil
 }
@@ -1831,6 +1857,7 @@ type optionsBindings struct {
 	cWriteOptionsSetConcurrent                func(*opendalWriteOptions, uint)
 	cWriteOptionsSetChunk                     func(*opendalWriteOptions, uint)
 	cWriteOptionsSetUserMetadata              func(*opendalWriteOptions, *opendalWriteUserMetadataPair, uint)
+	cWriteOptionsSetContentLanguage           func(*opendalWriteOptions, *byte)
 	cWriteOptionsFree                         func(*opendalWriteOptions)
 	cCopyOptionsNew                           func() *opendalCopyOptions
 	cCopyOptionsSetIfNotExists                func(*opendalCopyOptions, bool)
@@ -1906,6 +1933,7 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_write_options_set_concurrent", &ffi.cWriteOptionsSetConcurrent},
 		{"opendal_write_options_set_chunk", &ffi.cWriteOptionsSetChunk},
 		{"opendal_write_options_set_user_metadata", &ffi.cWriteOptionsSetUserMetadata},
+		{"opendal_write_options_set_content_language", &ffi.cWriteOptionsSetContentLanguage},
 		{"opendal_write_options_free", &ffi.cWriteOptionsFree},
 		{"opendal_copy_options_new", &ffi.cCopyOptionsNew},
 		{"opendal_copy_options_set_if_not_exists", &ffi.cCopyOptionsSetIfNotExists},

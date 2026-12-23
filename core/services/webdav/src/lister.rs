@@ -161,6 +161,14 @@ impl oio::PageList for WebdavLister {
                 continue;
             }
 
+            // Some servers ignore the trailing slash and describe the file itself
+            // when a file is listed as a directory. It has no entries to return.
+            if !meta.is_dir()
+                && normalized_path.trim_end_matches('/') == directory.trim_end_matches('/')
+            {
+                continue;
+            }
+
             // HACKS! HACKS! HACKS!
             //
             // jfrog artifactory will generate a virtual checksum file for each file.
@@ -308,6 +316,39 @@ mod tests {
         paths.sort();
 
         assert_eq!(paths, vec!["/".to_string(), "a.txt".to_string()]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_list_file_as_directory_returns_no_entries() -> Result<()> {
+        // Servers may keep or drop the trailing slash of the requested path.
+        for href in ["/root/file/", "/root/file"] {
+            let xml = format!(
+                r#"<?xml version="1.0" encoding="utf-8"?>
+                <D:multistatus xmlns:D="DAV:">
+                  <D:response>
+                    <D:href>{href}</D:href>
+                    <D:propstat>
+                      <D:prop>
+                        <D:getcontentlength>5</D:getcontentlength>
+                        <D:resourcetype/>
+                      </D:prop>
+                      <D:status>HTTP/1.1 200 OK</D:status>
+                    </D:propstat>
+                  </D:response>
+                </D:multistatus>"#
+            );
+
+            let op = operator_with_propfind("http://localhost:8080", "/root/", &xml)?;
+            assert!(op.list("file/").await?.is_empty(), "{href}");
+
+            // Listing the file without a trailing slash still returns it.
+            if !href.ends_with('/') {
+                let entries = op.list("file").await?;
+                assert_eq!(entries.len(), 1);
+                assert_eq!(entries[0].path(), "file");
+            }
+        }
         Ok(())
     }
 

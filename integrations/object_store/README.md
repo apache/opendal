@@ -264,6 +264,8 @@ implementations (such as `InMemory`, `LocalFileSystem`, `AmazonS3`,
   - OpenDAL maps `NotFound`, `Unsupported`, `AlreadyExists`,
     `ConditionNotMatch`, and `PermissionDenied` to dedicated `object_store::Error`
     variants; all other OpenDAL `ErrorKind` values map to `Error::Generic`.
+    The exception is opening a read: `head`, `get`, and `get_opts` map both
+    `IsADirectory` and `NotADirectory` to `Error::NotFound`.
   - `OpendalStore::new_amazon_s3` (with feature `services-s3`) translates only
     `Endpoint`, `Region`, `Bucket`, `AccessKeyId`, `SecretAccessKey`, `Token`,
     `VirtualHostedStyleRequest`, and `SkipSignature` from `AmazonS3Builder`;

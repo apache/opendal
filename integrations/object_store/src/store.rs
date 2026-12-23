@@ -331,7 +331,11 @@ impl OpendalStore {
         options: &GetOptions,
         err: opendal::Error,
     ) -> object_store::Error {
-        if err.kind() == ErrorKind::IsADirectory {
+        // No object exists at a directory or below a file.
+        if matches!(
+            err.kind(),
+            ErrorKind::IsADirectory | ErrorKind::NotADirectory
+        ) {
             return object_store::Error::NotFound {
                 path: location.to_string(),
                 source: Box::new(err),
@@ -2003,6 +2007,41 @@ mod tests {
                 .await
                 .is_err()
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_get_below_file_is_not_found() -> anyhow::Result<()> {
+        let tempdir = tempfile::tempdir()?;
+        let fs = Operator::new(services::Fs::default().root(tempdir.path().to_str().unwrap()))?;
+        let memory = Operator::new(services::Memory::default())?;
+
+        for op in [memory, fs] {
+            let scheme = op.info().scheme();
+            let store = OpendalStore::new(op);
+            store
+                .put(&Path::from("file"), Bytes::from_static(b"hello").into())
+                .await?;
+
+            let location = Path::from("file/child");
+            let ranged = GetOptions {
+                range: Some(GetRange::Bounded(0..1)),
+                ..Default::default()
+            };
+            for (name, err) in [
+                ("head", store.head(&location).await.unwrap_err()),
+                ("get", store.get(&location).await.unwrap_err()),
+                (
+                    "ranged get",
+                    store.get_opts(&location, ranged).await.unwrap_err(),
+                ),
+            ] {
+                assert!(
+                    matches!(&err, object_store::Error::NotFound { path, .. } if path == location.as_ref()),
+                    "{scheme}: {name}: {err:?}"
+                );
+            }
+        }
         Ok(())
     }
 

@@ -95,12 +95,50 @@ func ListWithDeleted(deleted bool) WithListFn {
 	}
 }
 
+// ListWithGlob sets the glob option.
+//
+// Filter entries with a case-sensitive Unix shell style glob pattern.
+//
+// The pattern is relative to the listed directory, or to the parent
+// directory when the list path is a prefix without a trailing slash.
+// Entries must also satisfy the list prefix. The pattern determines which
+// depths can match, independently of `ListWithRecursive`.
+//
+//   - `*` matches zero or more characters within one path component.
+//   - `?` matches one Unicode scalar value within one path component.
+//   - `**` matches zero or more path components and must occupy a whole component.
+//   - `{a,b}` matches either alternative within a component.
+//   - `[ab]`, `[a-z]`, and `[!a-z]` match character sets, ranges, and negated sets.
+//   - A backslash escapes the next character within a component.
+//   - A trailing slash restricts matches to directories.
+//
+// Requires `Capability.ListWithGlob`. Services with native glob
+// support handle patterns directly; otherwise OpenDAL evaluates patterns
+// client-side. Combining a multi-directory pattern with
+// `ListWithStartAfter`, `ListWithVersions`, or `ListWithDeleted` during client-side simulation
+// also requires `Capability.ListWithRecursive`.
+// Empty or malformed patterns fail with an `*Error` whose `Code()` is `CodeConfigInvalid`.
+//
+// OpenDAL can infer parent directories from object keys and track which
+// implied directories it has already returned within a listing. A new
+// listing with `ListWithStartAfter` resumes by key alone. To receive each matching
+// implied directory once, omit the marker and consume the same listing to
+// the end.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func ListWithGlob(glob string) WithListFn {
+	return func(o *listOptions) {
+		o.glob = &glob
+	}
+}
+
 type listOptions struct {
 	recursive  bool
 	limit      uint
 	startAfter *string
 	versions   bool
 	deleted    bool
+	glob       *string
 }
 
 func parseListOptions(opts ...WithListFn) *listOptions {
@@ -133,6 +171,15 @@ func newOpendalListOptions(ffi *bindings, o *listOptions) (*opendalListOptions, 
 	}
 	ffi.cListOptionsSetVersions(cOpts, o.versions)
 	ffi.cListOptionsSetDeleted(cOpts, o.deleted)
+	if o.glob != nil {
+		ptr, err := BytePtrFromString(*o.glob)
+		if err != nil {
+			ffi.cListOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cListOptionsSetGlob(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
 	return cOpts, nil
 }
 
@@ -1776,6 +1823,7 @@ type optionsBindings struct {
 	cListOptionsSetStartAfter                 func(*opendalListOptions, *byte)
 	cListOptionsSetVersions                   func(*opendalListOptions, bool)
 	cListOptionsSetDeleted                    func(*opendalListOptions, bool)
+	cListOptionsSetGlob                       func(*opendalListOptions, *byte)
 	cListOptionsFree                          func(*opendalListOptions)
 	cStatOptionsNew                           func() *opendalStatOptions
 	cStatOptionsSetVersion                    func(*opendalStatOptions, *byte)
@@ -1851,6 +1899,7 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_list_options_set_start_after", &ffi.cListOptionsSetStartAfter},
 		{"opendal_list_options_set_versions", &ffi.cListOptionsSetVersions},
 		{"opendal_list_options_set_deleted", &ffi.cListOptionsSetDeleted},
+		{"opendal_list_options_set_glob", &ffi.cListOptionsSetGlob},
 		{"opendal_list_options_free", &ffi.cListOptionsFree},
 		{"opendal_stat_options_new", &ffi.cStatOptionsNew},
 		{"opendal_stat_options_set_version", &ffi.cStatOptionsSetVersion},

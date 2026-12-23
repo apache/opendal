@@ -180,6 +180,9 @@ mod option_tests {
             opendal_list_options::opendal_list_options_set_start_after(opts, start_after.as_ptr());
             opendal_list_options::opendal_list_options_set_versions(opts, true);
             opendal_list_options::opendal_list_options_set_deleted(opts, true);
+            let glob = CString::new("**/*.txt").unwrap();
+            opendal_list_options::opendal_list_options_set_glob(opts, glob.as_ptr());
+            drop(glob);
             assert_eq!(
                 (*opts).to_core(),
                 options::ListOptions {
@@ -188,10 +191,12 @@ mod option_tests {
                     start_after: Some("dir/a".to_string()),
                     versions: true,
                     deleted: true,
-                    glob: None,
+                    glob: Some("**/*.txt".to_string()),
                 }
             );
 
+            opendal_list_options::opendal_list_options_set_glob(opts, std::ptr::null());
+            assert_eq!((*opts).to_core().glob, None);
             opendal_list_options::opendal_list_options_free(opts);
         }
     }

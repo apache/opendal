@@ -35,7 +35,7 @@ import (
 	"unsafe"
 )
 
-// The list options released before options.go was generated from core.
+// The public list options.
 // The generator must keep each of them with this exact signature.
 var (
 	_ func(*listOptions)                 = WithListFn(nil)
@@ -44,6 +44,7 @@ var (
 	_ func(startAfter string) WithListFn = ListWithStartAfter
 	_ func(versions bool) WithListFn     = ListWithVersions
 	_ func(deleted bool) WithListFn      = ListWithDeleted
+	_ func(glob string) WithListFn       = ListWithGlob
 )
 
 // The stat options released before options.go was generated from core.
@@ -160,11 +161,10 @@ func exportedFuncs(t *testing.T, prefix string) []string {
 	return funcs
 }
 
-// TestListOptionsExportedSet fails when the generator adds or drops a list
-// option, such as exposing `glob` as ListWithGlob.
+// TestListOptionsExportedSet fails when the generator adds or drops a list option.
 func TestListOptionsExportedSet(t *testing.T) {
 	options := exportedFuncs(t, "ListWith")
-	want := []string{"ListWithDeleted", "ListWithLimit", "ListWithRecursive", "ListWithStartAfter", "ListWithVersions"}
+	want := []string{"ListWithDeleted", "ListWithGlob", "ListWithLimit", "ListWithRecursive", "ListWithStartAfter", "ListWithVersions"}
 	if !slices.Equal(options, want) {
 		t.Fatalf("exported list options = %v, want %v", options, want)
 	}
@@ -290,6 +290,7 @@ func TestListOptionsOnMemory(t *testing.T) {
 		// limit is a per-request hint, so the listing stays complete.
 		{"limit", []WithListFn{ListWithLimit(1)}, []string{"dir/a", "dir/b", "dir/sub/"}},
 		{"start_after", []WithListFn{ListWithStartAfter("dir/a")}, []string{"dir/b", "dir/sub/"}},
+		{"glob", []WithListFn{ListWithGlob("**/[ac]")}, []string{"dir/a", "dir/sub/c"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			paths, err := list(tc.opts...)
@@ -303,15 +304,18 @@ func TestListOptionsOnMemory(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		opt  WithListFn
+		code ErrorCode
 	}{
-		{"versions", ListWithVersions(true)},
-		{"deleted", ListWithDeleted(true)},
+		{"versions", ListWithVersions(true), CodeUnsupported},
+		{"deleted", ListWithDeleted(true), CodeUnsupported},
+		{"empty_glob", ListWithGlob(""), CodeConfigInvalid},
+		{"malformed_glob", ListWithGlob("["), CodeConfigInvalid},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			paths, err := list(tc.opt)
 			var opendalErr *Error
-			if !errors.As(err, &opendalErr) || opendalErr.Code() != CodeUnsupported {
-				t.Fatalf("List(dir/) = %v, %v, want Unsupported error", paths, err)
+			if !errors.As(err, &opendalErr) || opendalErr.Code() != tc.code {
+				t.Fatalf("List(dir/) = %v, %v, want error code %d", paths, err, tc.code)
 			}
 		})
 	}

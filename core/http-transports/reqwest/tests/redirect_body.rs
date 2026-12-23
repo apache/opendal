@@ -17,6 +17,8 @@
 
 #![cfg(not(target_arch = "wasm32"))]
 
+mod common;
+
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -38,6 +40,7 @@ use tokio::net::TcpStream;
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 fn transport() -> HttpTransporter {
+    common::install_test_provider();
     let client = reqwest::Client::builder()
         .no_proxy()
         .timeout(TIMEOUT)

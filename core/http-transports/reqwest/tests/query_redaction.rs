@@ -17,6 +17,8 @@
 
 #![cfg(not(target_arch = "wasm32"))]
 
+mod common;
+
 use std::time::Duration;
 
 use http::Request;
@@ -32,6 +34,7 @@ const SIGNED_PATH: &str = concat!("/object?access_token=", "fixture-value", "&ve
 const REDACTED_PATH: &str = "/object?access_token=[REDACTED]&version=3";
 
 fn transport() -> HttpTransporter {
+    common::install_test_provider();
     let client = reqwest::Client::builder()
         .no_proxy()
         .timeout(TIMEOUT)

@@ -305,6 +305,10 @@ fn is_temporary_error(err: &reqwest::Error) -> bool {
 }
 
 #[cfg(test)]
+#[path = "../tests/common/mod.rs"]
+mod common;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -379,6 +383,8 @@ mod tests {
 
     #[test]
     fn debug_omits_default_header_values() {
+        crate::common::install_test_provider();
+
         let mut headers = http::HeaderMap::new();
         headers.insert(
             "x-api-key",

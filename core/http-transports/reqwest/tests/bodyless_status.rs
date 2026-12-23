@@ -17,6 +17,8 @@
 
 #![cfg(not(target_arch = "wasm32"))]
 
+mod common;
+
 use std::time::Duration;
 
 use http::Request;
@@ -47,6 +49,7 @@ async fn fetch(raw_response: &'static [u8]) -> (StatusCode, Result<Buffer>) {
         connection.flush().await.unwrap();
     });
 
+    common::install_test_provider();
     let client = reqwest::Client::builder()
         .no_proxy()
         .timeout(TIMEOUT)

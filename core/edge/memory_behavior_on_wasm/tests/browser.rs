@@ -65,6 +65,46 @@ impl Execute for BrowserExecutor {
 }
 
 #[wasm_bindgen_test]
+async fn timeout_requires_executor_sleep() {
+    let op = Operator::new(services::Memory::default())
+        .unwrap()
+        .with_context(OperationContext::default().with_executor(Executor::with(BrowserExecutor)))
+        .layer(layers::TimeoutLayer::default());
+
+    let err = op.stat("key").await.unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    assert!(err.is_permanent());
+
+    let err = op.write("key", "value").await.unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    assert!(err.is_permanent());
+    assert!(op.context().executor().inner().timeout().is_none());
+}
+
+#[wasm_bindgen_test]
+async fn timeout_preserves_inner_task_deadline_without_sleep() {
+    struct TaskExecutor;
+
+    impl Execute for TaskExecutor {
+        fn execute(&self, future: BoxedStaticFuture<()>) {
+            wasm_bindgen_futures::spawn_local(future);
+        }
+
+        fn timeout(&self) -> Option<BoxedStaticFuture<()>> {
+            Some(Box::pin(sleep(std::time::Duration::ZERO)))
+        }
+    }
+
+    let op = Operator::new(services::Memory::default())
+        .unwrap()
+        .with_context(OperationContext::default().with_executor(Executor::with(TaskExecutor)))
+        .layer(layers::TimeoutLayer::default());
+    let mut deadline = op.context().executor().inner().timeout().unwrap();
+    assert!(futures::FutureExt::now_or_never(deadline.as_mut()).is_none());
+    deadline.await;
+}
+
+#[wasm_bindgen_test]
 async fn memory_behavior() {
     let op = Operator::new(services::Memory::default().root("/behavior/"))
         .expect("build Memory operator")

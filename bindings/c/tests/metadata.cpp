@@ -121,7 +121,7 @@ TEST_F(OpendalMetadataTest, StatReturnsWrittenMetadata)
     EXPECT_EQ(opendal_metadata_content_md5(meta), nullptr);
     EXPECT_EQ(opendal_metadata_etag(meta), nullptr);
     EXPECT_EQ(opendal_metadata_version(meta), nullptr);
-    // The C write options cannot set Content-Language.
+    // The write omitted Content-Language.
     EXPECT_EQ(opendal_metadata_content_language(meta), nullptr);
 
     opendal_metadata_user_metadata* user_metadata = opendal_metadata_get_user_metadata(meta);

@@ -60,6 +60,11 @@ The C list, stat, delete, read, reader, write, and copy options are now opaque
 handles that own their strings and write metadata. Go callers continue to use
 the existing functional options.
 
+`WriteWithContentLanguage("fr-CA, en")` sets the best-effort Content-Language
+header. If you supply `libopendal_c` externally, upgrade or rebuild it to match
+the Go binding. The first operator resolves `opendal_write_options_set_content_language`
+even when you omit this option. Bundled releases include the matching library.
+
 Use `CopyWithReplaceMetadata(true)` with `Copy` or `Copier` to clear the
 copied metadata, including for a same-path copy. Check the operator's
 `CopyWithReplaceMetadata()` capability before enabling the option.

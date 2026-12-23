@@ -337,6 +337,7 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
             ("concurrent", Repr::Usize, "concurrent"),
             ("chunk", Repr::OptionalUsize, "chunk"),
             ("user_metadata", Repr::MetadataPairs, "userMetadata"),
+            ("content_language", Repr::String, "contentLanguage"),
         ],
         binding_note: None,
         docs: &[],
@@ -377,6 +378,13 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
                     on the result of a later `opendal_operator_stat()` returns it.",
                 go: "When the service exposes user metadata, `Metadata.UserMetadata` on the\n\
                      result of a later `Operator.Stat` returns it.",
+            },
+            Rewrite {
+                core: "A subsequent stat can retrieve the stored value with [`Metadata::content_language`].",
+                c: "Use `opendal_metadata_content_language()` on the result of a later\n\
+                    `opendal_operator_stat()` to retrieve the stored value.",
+                go: "Use `Metadata.ContentLanguage` on the result of a later `Operator.Stat`\n\
+                     to retrieve the stored value.",
             },
             Rewrite {
                 core: "[`crate::Operator::write_with`] and [`crate::Operator::write_options`]\n\
@@ -1835,6 +1843,7 @@ mod tests {
             "/// `OPENDAL_SEEK_END` also stats the file unless the reader knows the file's\n",
             "///   `opendal_operator_writer_with()` does not access storage, so depending on the\n",
             "    /// When the service exposes user metadata, `opendal_metadata_get_user_metadata()`\n",
+            "    /// Use `opendal_metadata_content_language()` on the result of a later\n",
             "    /// `opendal_operator_write_with()` without `chunk` passes the whole buffer to the\n",
             "    /// `if_not_exists` when you only need to guard against\n",
             "    /// Sets concurrent copy operations for `opendal_operator_copy_with()` and for\n",
@@ -1859,6 +1868,7 @@ mod tests {
             "// `Operator.Reader` instead. `Reader.Seek` with `io.SeekEnd` also stats the\n",
             "//     `Operator.Writer` does not access storage, so depending on the service, a\n",
             "// When the service exposes user metadata, `Metadata.UserMetadata` on the\n",
+            "// Use `Metadata.ContentLanguage` on the result of a later `Operator.Stat`\n",
             "// `Operator.Write` without `WriteWithChunk` passes the whole buffer to the service\n",
             "// `WriteWithIfNotExists` when you only need to guard against\n",
             "// Sets concurrent copy operations for `Operator.Copy` and for the `Copier`\n",
@@ -1970,6 +1980,9 @@ mod tests {
                 }
                 "Metadata.UserMetadata" => {
                     Some((&metadata_go, "func (m *Metadata) UserMetadata() "))
+                }
+                "Metadata.ContentLanguage" => {
+                    Some((&metadata_go, "func (m *Metadata) ContentLanguage() "))
                 }
                 "Operator.Copy" => {
                     Some((&copy_go, "func (op *Operator) Copy(ctx context.Context, "))
@@ -2467,6 +2480,7 @@ mod tests {
             ("ReaderOptions", "prefetch"),
             ("WriteOptions", "if_not_exists"),
             ("WriteOptions", "user_metadata"),
+            ("WriteOptions", "content_language"),
             ("CopyOptions", "source_version"),
             ("CopyOptions", "source_content_length_hint"),
         ] {
@@ -2608,6 +2622,12 @@ mod tests {
                 "content_encoding",
                 OptionKind::OptionStringMap,
                 "`content_encoding` has kind OptionStringMap",
+            ),
+            (
+                "WriteOptions",
+                "content_language",
+                OptionKind::OptionStringMap,
+                "`content_language` has kind OptionStringMap",
             ),
             (
                 "WriteOptions",

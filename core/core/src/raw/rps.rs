@@ -15,6 +15,9 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::fmt::Debug;
+use std::fmt::Formatter;
+
 use http::Request;
 
 use crate::*;
@@ -50,11 +53,25 @@ impl RpPresign {
 }
 
 /// PresignedRequest is a presigned request return by `presign`.
-#[derive(Debug, Clone)]
+///
+/// Its [`Debug`] output redacts credentials in the URI. Use [`Self::uri`] to
+/// get the URI to send.
+#[derive(Clone)]
 pub struct PresignedRequest {
     method: http::Method,
     uri: http::Uri,
     headers: http::HeaderMap,
+}
+
+impl Debug for PresignedRequest {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        let uri = HttpUri::new(self.uri.to_string());
+        f.debug_struct("PresignedRequest")
+            .field("method", &self.method)
+            .field("uri", &format_args!("{}", uri.redacted_uri()))
+            .field("headers", &self.headers)
+            .finish()
+    }
 }
 
 impl PresignedRequest {
@@ -229,5 +246,20 @@ mod tests {
         assert_eq!("application/json", req.headers().get(CONTENT_TYPE).unwrap());
 
         Ok(())
+    }
+
+    #[test]
+    fn test_presigned_request_debug_redacts_uri_credentials() {
+        let uri = "https://example.com/file?X-Amz-Expires=60&X-Amz-Credential=test-id\
+            &X-Amz-Security-Token=test-token&X-Amz-Signature=test-signature";
+        let req = PresignedRequest::new(Method::GET, Uri::from_static(uri), HeaderMap::new());
+
+        assert_eq!(
+            format!("{req:?}"),
+            "PresignedRequest { method: GET, \
+             uri: https://example.com/file?X-Amz-Expires=60&X-Amz-Credential=[REDACTED]\
+             &X-Amz-Security-Token=[REDACTED]&X-Amz-Signature=[REDACTED], headers: {} }"
+        );
+        assert_eq!(req.uri().to_string(), uri);
     }
 }

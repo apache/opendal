@@ -86,6 +86,7 @@ jobs:
                       id
                       number
                       title
+                      url
                       body
                       comments(first: 100) {
                         nodes {
@@ -128,44 +129,32 @@ jobs:
                 return null;
               }
 
+              // Full-text search can miss titles containing code such as Writer::copy_from.
               const stdout = await runAsfml([
-                'search',
+                'list',
                 'dev@opendal.apache.org',
-                title,
                 '--since',
                 '7d',
                 '--limit',
-                '20',
+                '1000',
                 '--format',
                 'json',
               ]);
-              const emails = JSON.parse(stdout);
-              if (!Array.isArray(emails) || !emails.length) {
-                return null;
-              }
+              for (const email of JSON.parse(stdout)) {
+                const mid = email.mid || email.id;
+                if (!mid || normalizeSubject(email.subject) !== normalizedTitle) {
+                  continue;
+                }
 
-              const candidate =
-                emails.find(email => normalizeSubject(email.subject) === normalizedTitle) ||
-                emails[0];
-              const mid = candidate.mid || candidate.id;
-              if (!mid) {
-                return null;
-              }
-
-              try {
-                const rootStdout = await runAsfml(['read', mid, '--root', '--format', 'json']);
-                const root = JSON.parse(rootStdout);
-                const tid = root.mid || root.id || mid;
-                if (tid) {
-                  core.info('Found thread via asfml search');
+                const root = JSON.parse(await runAsfml(['read', mid, '--root', '--format', 'json']));
+                const tid = root.mid || root.id;
+                // Distinguish discussions with the same title by the mirror's footer.
+                const link = root.body?.split(/\r?\n/).findLast(line => line.startsWith('GitHub link: '));
+                if (tid && link === `GitHub link: ${currentDiscussion.url}`) {
                   return `https://lists.apache.org/thread/${tid}`;
                 }
-              } catch (error) {
-                core.info(`Unable to resolve root email via asfml: ${error.message}`);
               }
-
-              core.info('Found candidate email via asfml search');
-              return `https://lists.apache.org/thread/${mid}`;
+              return null;
             }
 
             const deadline = Date.now() + 15 * 60 * 1000;
@@ -178,7 +167,7 @@ jobs:
               try {
                 threadUrl = await locateThreadUrl();
               } catch (error) {
-                core.info(`Search failed: ${error.message}`);
+                core.info(`Thread lookup failed: ${error.message}`);
               }
               if (threadUrl) {
                 break;

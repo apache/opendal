@@ -142,6 +142,10 @@ pub mod ffi {
     struct FfiRenameOptions {
         if_not_exists: bool,
     }
+
+    struct FfiDeleterOptions {
+        concurrent: usize,
+    }
 }
 
 fn optional_string(v: ffi::OptionalString) -> Option<String> {
@@ -347,6 +351,14 @@ impl From<ffi::FfiRenameOptions> for opendal::options::RenameOptions {
     fn from(opts: ffi::FfiRenameOptions) -> Self {
         Self {
             if_not_exists: opts.if_not_exists,
+        }
+    }
+}
+
+impl From<ffi::FfiDeleterOptions> for opendal::options::DeleterOptions {
+    fn from(opts: ffi::FfiDeleterOptions) -> Self {
+        Self {
+            concurrent: opts.concurrent,
         }
     }
 }

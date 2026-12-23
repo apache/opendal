@@ -15,6 +15,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::collections::VecDeque;
 use std::future::pending;
 use std::sync::{Arc, Mutex};
 
@@ -33,6 +34,62 @@ use crate::layer::LayerBuilder;
 
 static RETRY_ATTEMPT: std::sync::LazyLock<Arc<Mutex<usize>>> =
     std::sync::LazyLock::new(|| Arc::new(Mutex::new(0)));
+
+#[derive(Debug, Default)]
+struct FlakyDeleterState {
+    remaining_delete_failures: usize,
+    remaining_close_failures: usize,
+    delete_calls: u64,
+    close_calls: u64,
+    drop_count: u64,
+}
+
+pub struct FlakyDeleterFixture {
+    state: Arc<Mutex<FlakyDeleterState>>,
+    operator: Option<Operator>,
+}
+
+impl FlakyDeleterFixture {
+    pub fn take_operator(&mut self) -> AnyhowResult<*mut Operator> {
+        let op = self
+            .operator
+            .take()
+            .ok_or_else(|| anyhow::anyhow!("flaky deleter operator already taken"))?;
+        Ok(Box::into_raw(Box::new(op)))
+    }
+
+    pub fn delete_count(&self) -> u64 {
+        self.state.lock().unwrap().delete_calls
+    }
+
+    pub fn close_count(&self) -> u64 {
+        self.state.lock().unwrap().close_calls
+    }
+
+    pub fn drop_count(&self) -> u64 {
+        self.state.lock().unwrap().drop_count
+    }
+}
+
+pub fn new_flaky_deleter_fixture(
+    fail_delete_times: u64,
+    fail_close_times: u64,
+) -> AnyhowResult<Box<FlakyDeleterFixture>> {
+    od::install_default();
+    let state = Arc::new(Mutex::new(FlakyDeleterState {
+        remaining_delete_failures: fail_delete_times as usize,
+        remaining_close_failures: fail_close_times as usize,
+        ..Default::default()
+    }));
+    let op = od::Operator::new(od::services::Memory::default())?.layer(FlakyDeleterLayer {
+        state: state.clone(),
+    });
+    let op = crate::into_blocking_operator(op)?;
+    Ok(Box::new(FlakyDeleterFixture {
+        state,
+        operator: Some(op),
+    }))
+}
 
 pub fn retryable_attempt_count() -> usize {
     *RETRY_ATTEMPT.lock().unwrap()
@@ -328,5 +385,177 @@ impl oio::ReadStream for RetryableReadStream {
                 format!("unexpected retryable attempt {n}"),
             )),
         }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct FlakyDeleterLayer {
+    state: Arc<Mutex<FlakyDeleterState>>,
+}
+
+impl Layer for FlakyDeleterLayer {
+    fn apply_service(&self, inner: Servicer) -> Servicer {
+        Arc::new(FlakyDeleterService {
+            inner,
+            state: self.state.clone(),
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+struct FlakyDeleterService {
+    inner: Servicer,
+    state: Arc<Mutex<FlakyDeleterState>>,
+}
+
+impl Service for FlakyDeleterService {
+    type Reader = oio::Reader;
+    type Writer = oio::Writer;
+    type Lister = oio::Lister;
+    type Deleter = FlakyDeleter;
+    type Copier = oio::Copier;
+    type Composer = oio::Composer;
+
+    fn info(&self) -> ServiceInfo {
+        self.inner.info()
+    }
+
+    fn capability(&self) -> Capability {
+        self.inner.capability()
+    }
+
+    fn hints(&self) -> Hints {
+        self.inner.hints()
+    }
+
+    async fn create_dir(
+        &self,
+        ctx: &OperationContext,
+        path: &str,
+        args: OpCreateDir,
+    ) -> Result<RpCreateDir> {
+        self.inner.create_dir(ctx, path, args).await
+    }
+
+    async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {
+        self.inner.stat(ctx, path, args).await
+    }
+
+    fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
+        self.inner.read(ctx, path, args)
+    }
+
+    fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
+        self.inner.write(ctx, path, args)
+    }
+
+    fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
+        Ok(FlakyDeleter {
+            inner: self.inner.delete(ctx)?,
+            pending: VecDeque::new(),
+            state: self.state.clone(),
+        })
+    }
+
+    fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
+        self.inner.list(ctx, path, args)
+    }
+
+    fn copy(
+        &self,
+        ctx: &OperationContext,
+        from: &str,
+        to: &str,
+        args: OpCopy,
+    ) -> Result<Self::Copier> {
+        self.inner.copy(ctx, from, to, args)
+    }
+
+    fn compose(&self, ctx: &OperationContext, to: &str, args: OpCompose) -> Result<Self::Composer> {
+        self.inner.compose(ctx, to, args)
+    }
+
+    async fn rename(
+        &self,
+        ctx: &OperationContext,
+        from: &str,
+        to: &str,
+        args: OpRename,
+    ) -> Result<RpRename> {
+        self.inner.rename(ctx, from, to, args).await
+    }
+
+    async fn restore(
+        &self,
+        ctx: &OperationContext,
+        path: &str,
+        args: OpRestore,
+    ) -> Result<RpRestore> {
+        self.inner.restore(ctx, path, args).await
+    }
+
+    async fn presign(
+        &self,
+        ctx: &OperationContext,
+        path: &str,
+        args: OpPresign,
+    ) -> Result<RpPresign> {
+        self.inner.presign(ctx, path, args).await
+    }
+}
+
+struct FlakyDeleter {
+    inner: oio::Deleter,
+    pending: VecDeque<(String, OpDelete)>,
+    state: Arc<Mutex<FlakyDeleterState>>,
+}
+
+impl oio::Delete for FlakyDeleter {
+    async fn delete(&mut self, path: &str, args: OpDelete) -> Result<()> {
+        let should_fail = {
+            let mut state = self.state.lock().unwrap();
+            state.delete_calls += 1;
+            if state.remaining_delete_failures > 0 {
+                state.remaining_delete_failures -= 1;
+                true
+            } else {
+                false
+            }
+        };
+        if should_fail {
+            let err = Error::new(ErrorKind::Unexpected, "transient delete error").set_temporary();
+            return Err(err);
+        }
+
+        self.pending.push_back((path.to_owned(), args));
+        Ok(())
+    }
+
+    async fn close(&mut self) -> Result<()> {
+        let should_fail = {
+            let mut state = self.state.lock().unwrap();
+            state.close_calls += 1;
+            if state.remaining_close_failures > 0 {
+                state.remaining_close_failures -= 1;
+                true
+            } else {
+                false
+            }
+        };
+        if should_fail {
+            return Err(Error::new(ErrorKind::Unexpected, "transient close error").set_temporary());
+        }
+
+        while let Some((path, args)) = self.pending.front() {
+            oio::Delete::delete(&mut self.inner, path, args.clone()).await?;
+            self.pending.pop_front();
+        }
+        oio::Delete::close(&mut self.inner).await
+    }
+}
+
+impl Drop for FlakyDeleter {
+    fn drop(&mut self) {
+        self.state.lock().unwrap().drop_count += 1;
     }
 }

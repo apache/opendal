@@ -250,4 +250,34 @@ OPENDAL_TEST_F(DeleteBehaviorTest, DeleteNestedStructure) {
     EXPECT_TRUE(op_.Exists(deep_file));
 }
 
-} // namespace opendal::test 
+// Test batch deletion via a concurrent deleter
+OPENDAL_TEST_F(DeleteBehaviorTest, DeleterBatchDelete) {
+    OPENDAL_SKIP_IF_UNSUPPORTED_WRITE();
+    OPENDAL_SKIP_IF_UNSUPPORTED_DELETE();
+    if (!capability_.stat) {
+        GTEST_SKIP() << "Stat operations not supported by service: "
+                     << TestConfig::instance().service_name();
+    }
+
+    std::vector<std::string> files;
+    for (int i = 0; i < 6; ++i) {
+        auto path = random_path();
+        op_.Write(path, random_string(64));
+        EXPECT_TRUE(op_.Exists(path));
+        files.push_back(std::move(path));
+    }
+
+    opendal::DeleterOptions options;
+    options.concurrent = 2;
+    auto deleter = op_.GetDeleter(options);
+    for (const auto& path : files) {
+        deleter.Remove(path);
+    }
+    deleter.Close();
+
+    for (const auto& path : files) {
+        EXPECT_FALSE(op_.Exists(path));
+    }
+}
+
+}  // namespace opendal::test

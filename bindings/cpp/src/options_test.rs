@@ -16,15 +16,17 @@
 // under the License.
 
 //! The generated `ListOptions`, `StatOptions`, `DeleteOptions`,
-//! `ReadOptions`, `ReaderOptions`, `WriteOptions`, `CopyOptions`, and
-//! `RenameOptions` conversions in `options.rs` carry every bridge field to the
-//! core field of the same name, and absent values stay absent.
+//! `ReadOptions`, `ReaderOptions`, `WriteOptions`, `CopyOptions`,
+//! `RenameOptions`, and `DeleterOptions` conversions in `options.rs` carry
+//! every bridge field to the core field of the same name, and absent values
+//! stay absent.
 
 use std::collections::HashMap;
 
 use opendal::BytesRange;
 use opendal::options::CopyOptions;
 use opendal::options::DeleteOptions;
+use opendal::options::DeleterOptions;
 use opendal::options::ListOptions;
 use opendal::options::ReadOptions;
 use opendal::options::ReaderOptions;
@@ -606,6 +608,19 @@ fn test_rename_options_carry_every_field() {
             RenameOptions::from(opts),
             RenameOptions { if_not_exists },
             "if_not_exists={if_not_exists}"
+        );
+    }
+}
+
+#[test]
+fn test_deleter_options_carry_every_field() {
+    for concurrent in [0, 4] {
+        let opts = ffi::FfiDeleterOptions { concurrent };
+
+        assert_eq!(
+            DeleterOptions::from(opts),
+            DeleterOptions { concurrent },
+            "concurrent={concurrent}"
         );
     }
 }

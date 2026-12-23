@@ -91,6 +91,7 @@ internal unsafe ref struct NativeOptionsWriter
             return IntPtr.Zero;
         }
 
+        NativeMethods.ValidateCString(value);
         var length = Encoding.UTF8.GetByteCount(value);
         var target = Allocate(checked(length + 1), 1);
         if (target is null)

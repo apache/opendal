@@ -21,13 +21,14 @@
 #![deny(missing_docs)]
 
 use std::collections::HashMap;
+use std::fmt::Debug;
 
 use http::Uri;
 use http::response::Parts;
 use opendal_core::{Error, ErrorKind, Result};
 
 /// Configuration parsed from Azure storage connection string.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Default, Clone, PartialEq, Eq)]
 pub struct AzureStorageConfig {
     /// Storage account name.
     pub account_name: Option<String>,
@@ -45,6 +46,18 @@ pub struct AzureStorageConfig {
     pub tenant_id: Option<String>,
     /// OAuth authority host.
     pub authority_host: Option<String>,
+}
+
+impl Debug for AzureStorageConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AzureStorageConfig")
+            .field("account_name", &self.account_name)
+            .field("endpoint", &self.endpoint)
+            .field("client_id", &self.client_id)
+            .field("tenant_id", &self.tenant_id)
+            .field("authority_host", &self.authority_host)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Parses an [Azure connection string][1] into a configuration object.
@@ -329,6 +342,23 @@ mod tests {
         AzureStorageConfig, AzureStorageService, azure_account_name_from_endpoint,
         azure_config_from_connection_string,
     };
+
+    #[test]
+    fn test_azure_storage_config_debug_omits_credentials() {
+        let config = AzureStorageConfig {
+            account_name: Some("testaccount".to_string()),
+            account_key: Some("test-key".to_string()),
+            sas_token: Some("test-sas".to_string()),
+            client_secret: Some("test-secret".to_string()),
+            ..Default::default()
+        };
+
+        let debug = format!("{config:?}");
+        assert!(debug.contains("testaccount"));
+        for credential in ["test-key", "test-sas", "test-secret"] {
+            assert!(!debug.contains(credential), "{debug}");
+        }
+    }
 
     #[test]
     fn test_azure_config_from_connection_string() {

@@ -72,6 +72,7 @@ var (
 // The generator must keep each of them with this exact signature.
 var (
 	_ func(*readOptions)                         = WithReadFn(nil)
+	_ func(limit uint64) WithReadFn              = ReadWithLimit
 	_ func(offset, length uint64) WithReadFn     = ReadWithRange
 	_ func(offset uint64) WithReadFn             = ReadWithRangeFrom
 	_ func(version string) WithReadFn            = ReadWithVersion
@@ -195,12 +196,13 @@ func TestDeleteOptionsExportedSet(t *testing.T) {
 }
 
 // TestReadOptionsExportedSet fails when the generator adds or drops a read
-// option, such as exposing `limit` as ReadWithLimit.
+// option.
 func TestReadOptionsExportedSet(t *testing.T) {
 	options := exportedFuncs(t, "ReadWith")
 	want := []string{
 		"ReadWithChunk", "ReadWithConcurrent", "ReadWithContentLengthHint", "ReadWithGap",
 		"ReadWithIfMatch", "ReadWithIfModifiedSince", "ReadWithIfNoneMatch", "ReadWithIfUnmodifiedSince",
+		"ReadWithLimit",
 		"ReadWithOverrideCacheControl", "ReadWithOverrideContentDisposition", "ReadWithOverrideContentType",
 		"ReadWithRange", "ReadWithRangeFrom", "ReadWithVersion",
 	}
@@ -641,6 +643,12 @@ func TestReadOptionsOnMemory(t *testing.T) {
 	}{
 		{"none", "file", nil, "0123456789abcdef"},
 		{"range", "file", []WithReadFn{ReadWithRange(2, 3)}, "234"},
+		{"zero_limit", "file", []WithReadFn{ReadWithLimit(0)}, ""},
+		{"positive_limit", "file", []WithReadFn{ReadWithLimit(3)}, "012"},
+		{"zero_limit_missing", "missing", []WithReadFn{ReadWithLimit(0)}, ""},
+		{"limit_with_range", "file", []WithReadFn{ReadWithRange(2, 6), ReadWithLimit(3)}, "234"},
+		{"range_shorter_than_limit", "file", []WithReadFn{ReadWithRange(2, 2), ReadWithLimit(3)}, "23"},
+		{"short_read", "file", []WithReadFn{ReadWithRange(14, 8), ReadWithLimit(8)}, "ef"},
 		{"range_from", "file", []WithReadFn{ReadWithRangeFrom(12)}, "cdef"},
 		{"last_range_wins", "file", []WithReadFn{ReadWithRangeFrom(12), ReadWithRange(2, 3)}, "234"},
 		{"last_range_from_wins", "file", []WithReadFn{ReadWithRange(2, 3), ReadWithRangeFrom(12)}, "cdef"},
@@ -678,6 +686,11 @@ func TestReadOptionsOnMemory(t *testing.T) {
 	}{
 		{"missing", "missing", nil, CodeNotFound},
 		{"version", "file", []WithReadFn{ReadWithVersion("v1")}, CodeUnsupported},
+		{"positive_limit_missing", "missing", []WithReadFn{ReadWithLimit(1)}, CodeNotFound},
+		{"limited_read_at_eof", "file", []WithReadFn{ReadWithRangeFrom(16), ReadWithLimit(1)}, CodeRangeNotSatisfied},
+		{"zero_limit_with_condition", "missing", []WithReadFn{ReadWithLimit(0), ReadWithIfMatch(`"etag"`)}, CodeUnsupported},
+		{"limit_with_chunk", "file", []WithReadFn{ReadWithLimit(2), ReadWithChunk(1)}, CodeConfigInvalid},
+		{"limit_with_concurrency", "file", []WithReadFn{ReadWithLimit(2), ReadWithConcurrent(2)}, CodeConfigInvalid},
 		{"empty_version", "file", []WithReadFn{ReadWithVersion("")}, CodeUnsupported},
 		{"version_missing", "missing", []WithReadFn{ReadWithVersion("v1")}, CodeUnsupported},
 		{"if_match", "file", []WithReadFn{ReadWithIfMatch(`"etag"`)}, CodeUnsupported},
@@ -700,6 +713,13 @@ func TestReadOptionsOnMemory(t *testing.T) {
 				t.Fatalf("Read(%s) = %q, %v, want error code %d", tc.path, data, err, tc.code)
 			}
 		})
+	}
+	for _, limit := range []uint64{0, 2} {
+		_, err := op.PresignRead(ctx, "file", time.Minute, ReadWithLimit(limit))
+		var opendalErr *Error
+		if !errors.As(err, &opendalErr) || opendalErr.Code() != CodeConfigInvalid {
+			t.Errorf("PresignRead with limit %d: got %v, want ConfigInvalid", limit, err)
+		}
 	}
 }
 
@@ -748,11 +768,15 @@ func TestReadOptionsReachC(t *testing.T) {
 			got[name] = value
 		}
 	}
+	ffi.cReadOptionsSetLimit = func(_ *opendalReadOptions, value uint64) {
+		got["limit"] = value
+	}
 	ffi.cReadOptionsSetContentLengthHint = func(_ *opendalReadOptions, value uint64) {
 		got["content_length_hint"] = value
 	}
 
 	_, err := newOpendalReadOptions(ffi, parseReadOptions(
+		ReadWithLimit(1<<32+3),
 		ReadWithRangeFrom(5),
 		ReadWithRange(1, 2),
 		ReadWithVersion("v1"),
@@ -773,6 +797,7 @@ func TestReadOptionsReachC(t *testing.T) {
 	}
 	want := map[string]any{
 		"range":                        [2]uint64{1, 2},
+		"limit":                        uint64(1<<32 + 3),
 		"version":                      "v1",
 		"if_match":                     `"m"`,
 		"if_none_match":                `"n"`,
@@ -794,6 +819,8 @@ func TestReadOptionsReachC(t *testing.T) {
 	_, err = newOpendalReadOptions(ffi, parseReadOptions(
 		ReadWithRange(1, 2),
 		ReadWithRangeFrom(0),
+		ReadWithLimit(5),
+		ReadWithLimit(0),
 		ReadWithVersion(""),
 		ReadWithIfMatch(""),
 		ReadWithIfNoneMatch(""),
@@ -806,7 +833,7 @@ func TestReadOptionsReachC(t *testing.T) {
 		ReadWithOverrideContentDisposition(""),
 	))
 	want = map[string]any{
-		"range_from": uint64(0), "content_length_hint": uint64(0),
+		"range_from": uint64(0), "content_length_hint": uint64(0), "limit": uint64(0),
 		"version": "", "if_match": "", "if_none_match": "",
 		"override_content_type": "", "override_cache_control": "", "override_content_disposition": "",
 	}

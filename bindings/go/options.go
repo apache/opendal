@@ -482,8 +482,7 @@ func newOpendalDeleteOptions(ffi *bindings, o *deleteOptions) (*opendalDeleteOpt
 // fails a condition returns an `*Error` whose `Code()` is `CodeConditionNotMatch`, and a
 // condition the service does not advertise through its capability returns
 // an `*Error` whose `Code()` is `CodeUnsupported`; OpenDAL never silently drops a
-// condition. A read with an empty range, such as one that
-// `ReadWithRange(offset, 0)` sets, validates the read
+// condition. A read with a zero limit or an empty range validates the read
 // options and capabilities, then returns an empty buffer without accessing
 // storage or evaluating conditions against the file.
 //
@@ -495,14 +494,15 @@ type WithReadFn func(*readOptions)
 //
 // Read from this byte offset instead of from the start of the file.
 //
-// An offset at or beyond the end of the file can return an empty buffer or
-// fail the read, depending on the service and on `ReadWithChunk`.
+// For a nonempty range with a positive read limit, starting at or beyond EOF returns
+// an `*Error` whose `Code()` is `CodeRangeNotSatisfied`. Without a limit, the result also depends
+// on the service and on `ReadWithChunk`.
 //
 // Read this many bytes from `offset`.
 //
 // A `length` of `0` validates the other options, then returns an empty
-// buffer without accessing storage. When `length` is positive, a file that
-// ends before `offset` plus `length` fails the read.
+// buffer without accessing storage. Without a read limit, a positive
+// `length` requires the full requested range.
 func ReadWithRange(offset, length uint64) WithReadFn {
 	return func(o *readOptions) {
 		o.hasRange = true
@@ -517,14 +517,34 @@ func ReadWithRange(offset, length uint64) WithReadFn {
 //
 // Read from this byte offset instead of from the start of the file.
 //
-// An offset at or beyond the end of the file can return an empty buffer or
-// fail the read, depending on the service and on `ReadWithChunk`.
+// For a nonempty range with a positive read limit, starting at or beyond EOF returns
+// an `*Error` whose `Code()` is `CodeRangeNotSatisfied`. Without a limit, the result also depends
+// on the service and on `ReadWithChunk`.
 func ReadWithRangeFrom(offset uint64) WithReadFn {
 	return func(o *readOptions) {
 		o.hasRange = true
 		o.hasRangeLength = false
 		o.rangeOffset = offset
 		o.rangeLength = 0
+	}
+}
+
+// ReadWithLimit sets the limit option.
+//
+// Return at most this many bytes from the start of the selected range,
+// accepting EOF after a valid starting byte.
+//
+// A non-zero limit on a forward selection starting at or beyond EOF
+// returns an `*Error` whose `Code()` is `CodeRangeNotSatisfied`. A zero limit returns
+// an empty buffer after option and capability validation, without
+// accessing storage. Without a limit, bounded forward ranges require the
+// full requested length.
+//
+// Setting a limit with a positive `ReadWithChunk`, with `ReadWithConcurrent` greater
+// than one, or when presigning a read returns an `*Error` whose `Code()` is `CodeConfigInvalid`.
+func ReadWithLimit(limit uint64) WithReadFn {
+	return func(o *readOptions) {
+		o.limit = &limit
 	}
 }
 
@@ -733,6 +753,7 @@ type readOptions struct {
 	hasRangeLength             bool
 	rangeOffset                uint64
 	rangeLength                uint64
+	limit                      *uint64
 	version                    *string
 	ifMatch                    *string
 	ifNoneMatch                *string
@@ -768,6 +789,9 @@ func newOpendalReadOptions(ffi *bindings, o *readOptions) (*opendalReadOptions, 
 		} else {
 			ffi.cReadOptionsSetRangeFrom(cOpts, o.rangeOffset)
 		}
+	}
+	if o.limit != nil {
+		ffi.cReadOptionsSetLimit(cOpts, *o.limit)
 	}
 	if o.version != nil {
 		ptr, err := BytePtrFromString(*o.version)
@@ -1794,6 +1818,7 @@ type optionsBindings struct {
 	cReadOptionsNew                           func() *opendalReadOptions
 	cReadOptionsSetRange                      func(*opendalReadOptions, uint64, uint64)
 	cReadOptionsSetRangeFrom                  func(*opendalReadOptions, uint64)
+	cReadOptionsSetLimit                      func(*opendalReadOptions, uint64)
 	cReadOptionsSetVersion                    func(*opendalReadOptions, *byte)
 	cReadOptionsSetIfMatch                    func(*opendalReadOptions, *byte)
 	cReadOptionsSetIfNoneMatch                func(*opendalReadOptions, *byte)
@@ -1869,6 +1894,7 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_read_options_new", &ffi.cReadOptionsNew},
 		{"opendal_read_options_set_range", &ffi.cReadOptionsSetRange},
 		{"opendal_read_options_set_range_from", &ffi.cReadOptionsSetRangeFrom},
+		{"opendal_read_options_set_limit", &ffi.cReadOptionsSetLimit},
 		{"opendal_read_options_set_version", &ffi.cReadOptionsSetVersion},
 		{"opendal_read_options_set_if_match", &ffi.cReadOptionsSetIfMatch},
 		{"opendal_read_options_set_if_none_match", &ffi.cReadOptionsSetIfNoneMatch},

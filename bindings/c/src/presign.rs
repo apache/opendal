@@ -755,6 +755,35 @@ mod tests {
     }
 
     #[test]
+    fn test_presign_read_limit_returns_config_invalid() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let op = core::Operator::new(core::services::Memory::default())
+            .unwrap()
+            .layer(NonAsciiPresignLayer);
+        let c_op = opendal_operator::from_operator(runtime.handle().clone(), op);
+        let path = CString::new("test.txt").unwrap();
+
+        unsafe {
+            let opts = opendal_read_options::opendal_read_options_new();
+            for limit in [0, 2] {
+                opendal_read_options::opendal_read_options_set_limit(opts, limit);
+                let mut req = std::ptr::dangling_mut();
+                let err =
+                    opendal_operator_presign_read_with(&*c_op, path.as_ptr(), 60, opts, &mut req);
+                assert!(!err.is_null());
+                let code = (*err).code();
+                opendal_error::opendal_error_free(err);
+                assert_eq!(code, opendal_code::OPENDAL_CONFIG_INVALID, "limit {limit}");
+                assert!(req.is_null());
+            }
+            opendal_read_options::opendal_read_options_free(opts);
+        }
+    }
+
+    #[test]
     fn test_presign_out_of_range_timestamp_returns_config_invalid() {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()

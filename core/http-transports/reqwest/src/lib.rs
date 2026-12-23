@@ -46,26 +46,12 @@ mod config;
 
 pub use config::register_http_context;
 
-struct DefaultClient {
-    client: reqwest::Client,
-    #[cfg(all(
-        not(target_arch = "wasm32"),
-        any(
-            feature = "rustls",
-            feature = "rustls-no-provider",
-            feature = "native-tls"
-        )
-    ))]
-    extra_roots: Vec<reqwest::Certificate>,
-}
-
-static DEFAULT_CLIENT: OnceLock<DefaultClient> = OnceLock::new();
+static DEFAULT_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 static DEFAULT_CLIENT_INIT: Mutex<()> = Mutex::new(());
 
 /// An HTTP transport backed by [`reqwest::Client`].
 ///
-/// The default transport shares a client initialized on the first request
-/// unless the application installs additional CA certificates at startup.
+/// The default transport shares a client initialized on the first request.
 /// Install a process-wide Rustls crypto provider before the first request if
 /// reqwest requires one. With panic unwinding enabled, the configured panic
 /// hook runs before OpenDAL converts the missing-provider panic to
@@ -98,11 +84,8 @@ impl ReqwestTransport {
     }
 
     fn client(&self) -> Result<&reqwest::Client> {
-        if let Some(client) = &self.client {
+        if let Some(client) = self.client.as_ref().or_else(|| DEFAULT_CLIENT.get()) {
             return Ok(client);
-        }
-        if let Some(default) = DEFAULT_CLIENT.get() {
-            return Ok(&default.client);
         }
 
         // Serialize fallible initialization without caching errors or taking
@@ -110,26 +93,14 @@ impl ReqwestTransport {
         let _initializing = DEFAULT_CLIENT_INIT
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if let Some(default) = DEFAULT_CLIENT.get() {
-            return Ok(&default.client);
+        if let Some(client) = DEFAULT_CLIENT.get() {
+            return Ok(client);
         }
         let client = build_client(
             reqwest::Client::builder(),
             "failed to build default reqwest client",
         )?;
-        let default = DEFAULT_CLIENT.get_or_init(|| DefaultClient {
-            client,
-            #[cfg(all(
-                not(target_arch = "wasm32"),
-                any(
-                    feature = "rustls",
-                    feature = "rustls-no-provider",
-                    feature = "native-tls"
-                )
-            ))]
-            extra_roots: Vec::new(),
-        });
-        Ok(&default.client)
+        Ok(DEFAULT_CLIENT.get_or_init(|| client))
     }
 }
 
@@ -266,8 +237,8 @@ impl HttpTransport for ReqwestTransport {
 
 /// Install the process-wide default reqwest transport.
 ///
-/// The first request initializes the client unless the application has
-/// already installed additional CA certificates.
+/// The reqwest client is initialized when the transport handles its first
+/// request.
 #[doc(hidden)]
 pub fn install_default() {
     HttpTransporter::install_default(ReqwestTransport::default());

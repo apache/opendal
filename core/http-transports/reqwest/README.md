@@ -86,11 +86,11 @@ an individual operator. On Wasm, only `user_agent` is supported, and the host
 Fetch API controls whether it is sent.
 
 Set `context.http.ca_path` to a PEM file containing one or more CA certificates.
-The operator trusts these certificates in addition to the system roots and
-any roots installed with `ReqwestTransport::install_default_ca`. Hostname
-verification stays enabled. An empty path, an unreadable file, or an invalid
-or empty bundle returns `ConfigInvalid`. A transport without support for
-additional CA certificates returns `Unsupported`.
+At construction, reqwest reads the file and adds its certificates to this
+operator's default roots. Other operators keep their own trust settings.
+Certificate chain and hostname verification stay enabled. An empty path, an
+unreadable file, or an invalid or empty bundle returns `ConfigInvalid`. A
+target without support for additional CA certificates returns `Unsupported`.
 
 The facade's `opendal::install_default()` registers the provider when a
 `http-transport-reqwest*` feature is enabled. The default

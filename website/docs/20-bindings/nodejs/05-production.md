@@ -67,39 +67,26 @@ const op = new Operator("s3", { bucket: "my-bucket", region: "us-east-1" })
 
 ## Trust a private certificate authority
 
-Set `NODE_EXTRA_CA_CERTS` to the path of a PEM file containing one or more
-CA certificates. Node.js reads this variable at process startup. OpenDAL
-reads it separately, once, when the native `opendal` binding first loads.
-Set it before starting Node.js to give both clients the same file.
-
-OpenDAL adds those certificates to the system roots for the default HTTP
-client and for operators with options such as `context.http.timeout` or
-`context.http.proxy`. An unset or empty value has no effect.
-
-- If the file is missing, unreadable, or contains no certificates, OpenDAL
-  warns on stderr and ignores the file.
-- If any certificate entry is invalid, OpenDAL warns and rejects the entire
-  bundle. Node.js TLS can retain valid certificates before the invalid entry.
-- On Linux, OpenDAL warns and ignores the variable whenever `AT_SECURE` is
-  nonzero, even when `CAP_NET_BIND_SERVICE` is the only capability. Node.js
-  makes an exception for that capability.
-
-To trust additional roots for just one operator, pass a PEM file path in
-`context.http.ca_path`.
+Pass the path to a PEM file containing one or more CA certificates as a
+string in `context.http.ca_path`. Both constructors read the file when they
+create the operator.
 
 ```javascript
 import { Operator } from "opendal";
 
-const op = new Operator("http", {
-  endpoint: "https://storage.example.org",
-  "context.http.ca_path": "/etc/certs/storage-ca.pem",
-});
+const endpoint = "https://storage.example.org";
+const options = { "context.http.ca_path": "/etc/certs/storage-ca.pem" };
+const op = new Operator("http", { endpoint, ...options });
+const fromUri = Operator.fromUri(endpoint, options);
 ```
 
-Both settings extend the system trust store and preserve hostname verification.
-An explicit path adds to any roots from `NODE_EXTRA_CA_CERTS`. An empty path,
-an unreadable file, or an invalid or empty bundle throws an error
-with `kind === "ConfigInvalid"` during operator construction.
+Each operator adds the certificates to its default roots and keeps certificate
+chain and hostname verification enabled. Other operators are unaffected.
+OpenDAL does not automatically load `NODE_EXTRA_CA_CERTS`.
+
+An empty path, an unreadable file, or an invalid or empty bundle throws an
+error with `kind === "ConfigInvalid"` at construction. Targets that cannot add
+CA certificates report `Unsupported`.
 
 ## Observability
 

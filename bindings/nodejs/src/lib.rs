@@ -48,51 +48,6 @@ mod metadata;
 mod options;
 mod validate;
 
-#[cfg(not(any(test, target_arch = "wasm32")))]
-#[napi(module_exports)]
-fn init_extra_ca() {
-    fn warn(reason: &str) {
-        use std::io::Write;
-        // A closed stderr must not panic across the module initialization boundary.
-        let _ = writeln!(
-            std::io::stderr(),
-            "OpenDAL: ignoring NODE_EXTRA_CA_CERTS: {reason}"
-        );
-    }
-
-    // Worker threads can load the same native module more than once.
-    static INIT: std::sync::Once = std::sync::Once::new();
-    INIT.call_once(|| {
-        let Some(path) = std::env::var_os("NODE_EXTRA_CA_CERTS").filter(|p| !p.is_empty()) else {
-            return;
-        };
-
-        // Unlike Node.js, we do not exempt CAP_NET_BIND_SERVICE from AT_SECURE.
-        // SAFETY: These calls query process metadata and take no pointers.
-        #[cfg(any(target_os = "linux", target_os = "android"))]
-        if unsafe { libc::getauxval(libc::AT_SECURE) != 0 } {
-            return warn("AT_SECURE is set");
-        }
-        #[cfg(any(
-            target_vendor = "apple",
-            target_os = "freebsd",
-            target_os = "openbsd",
-            target_os = "netbsd",
-            target_os = "dragonfly"
-        ))]
-        if unsafe { libc::issetugid() != 0 } {
-            return warn("privileged process");
-        }
-
-        if let Err(err) =
-            opendal_http_transport_reqwest::ReqwestTransport::install_default_ca(path.as_ref())
-        {
-            // Only the sanitized message, never the source or context.
-            warn(err.message());
-        }
-    });
-}
-
 #[napi]
 pub struct Operator {
     // Node can free this object while a call is pending, for example when its

@@ -146,12 +146,16 @@ jobs:
                   continue;
                 }
 
-                const root = JSON.parse(await runAsfml(['read', mid, '--root', '--format', 'json']));
-                const tid = root.mid || root.id;
-                // Distinguish discussions with the same title by the mirror's footer.
-                const link = root.body?.split(/\r?\n/).findLast(line => line.startsWith('GitHub link: '));
-                if (tid && link === `GitHub link: ${currentDiscussion.url}`) {
-                  return `https://lists.apache.org/thread/${tid}`;
+                try {
+                  const root = JSON.parse(await runAsfml(['read', mid, '--root', '--format', 'json']));
+                  const tid = root.mid || root.id;
+                  // Distinguish discussions with the same title by the mirror's footer.
+                  const link = root.body?.split(/\r?\n/).findLast(line => line.startsWith('GitHub link: '));
+                  if (tid && link === `GitHub link: ${currentDiscussion.url}`) {
+                    return `https://lists.apache.org/thread/${tid}`;
+                  }
+                } catch {
+                  core.info(`Skipping message ${mid}: unable to resolve its root`);
                 }
               }
               return null;

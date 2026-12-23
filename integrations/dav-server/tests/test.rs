@@ -2028,3 +2028,36 @@ async fn test_autoindex_directory_name_has_single_slash() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn test_path_below_file_is_not_found() -> Result<()> {
+    let memory = Operator::new(opendal::services::Memory::default())?;
+    let root = tempfile::tempdir()?;
+    let fs_op = Operator::new(Fs::default().root(root.path().to_str().unwrap()))?;
+
+    for (label, op) in [("memory", memory), ("fs", fs_op)] {
+        op.write("file", "content").await?;
+        let dav = DavHandler::builder()
+            .filesystem(OpendalFs::new(op.clone()))
+            .build_handler();
+
+        for uri in ["/file/child", "/file/child/"] {
+            for method in ["GET", "HEAD", "PROPFIND", "DELETE", "COPY", "MOVE"] {
+                let (status, _) = dav_request(
+                    &dav,
+                    Request::builder()
+                        .method(method)
+                        .uri(uri)
+                        .header("Destination", "/dst")
+                        .body(Body::empty())?,
+                )
+                .await?;
+                assert_eq!(status, StatusCode::NOT_FOUND, "{label}: {method} {uri}");
+            }
+        }
+
+        assert_eq!(op.read("file").await?.to_bytes().as_ref(), b"content");
+        assert!(!op.exists("dst").await?, "{label}");
+    }
+    Ok(())
+}

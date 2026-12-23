@@ -177,6 +177,8 @@ impl DavFileSystem for OpendalFs {
                         Err(dir_err) => return Err(convert_error(dir_err)),
                     }
                 }
+                // A parent of this path is a file, so nothing exists here.
+                Err(e) if e.kind() == ErrorKind::NotADirectory => return Err(FsError::NotFound),
                 Err(e) => return Err(convert_error(e)),
             };
 

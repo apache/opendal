@@ -50,6 +50,39 @@ pub extern crate opendal_testkit as tests;
 /// function before `main`. If the constructor is disabled or unavailable,
 /// call it explicitly to make these defaults available before constructing
 /// operators with [`Operator::from_uri`] or [`Operator::via_iter`].
+///
+/// # Typed builders on `wasm32`
+///
+/// If you build operators with [`Operator::new`], you can install the HTTP
+/// transport directly at startup without initializing the registry. This can
+/// reduce Wasm binary size. For S3, disable `opendal`'s default features and
+/// enable `services-s3`, `reqsign-rustcrypto`, and `http-transport-reqwest`.
+/// Add `opendal-http-transport-reqwest` as a direct dependency with default
+/// features disabled. The facade's `http-transport-reqwest` feature enables
+/// the adapter's `rustls` feature. Check that no dependency re-enables
+/// `auto-register-services` through Cargo feature unification.
+///
+/// ```
+/// # #[cfg(all(feature = "services-s3", feature = "http-transport-reqwest"))]
+/// # {
+/// use opendal::{HttpTransporter, Operator, services::S3};
+/// use opendal_http_transport_reqwest::ReqwestTransport;
+///
+/// HttpTransporter::install_default(ReqwestTransport::default());
+/// let op = Operator::new(S3::default().bucket("example-bucket").region("us-east-1"))?;
+/// # }
+/// # Ok::<(), opendal::Error>(())
+/// ```
+///
+/// If your operations need background tasks or timers, use
+/// [`Executor::install_default`] to install an executor that supports them.
+/// The first installation of each resource wins.
+///
+/// Use [`install_default`] when [`Operator::from_uri`] or [`Operator::via_iter`]
+/// needs the facade to register services, configuration-driven layers, or the
+/// `http` context factory for `context.http.*` options. [`Operator::from_iter`]
+/// selects the builder by type and skips the registry, but still deserializes
+/// the configuration.
 pub fn install_default() {
     static DEFAULTS_INIT: std::sync::Once = std::sync::Once::new();
     DEFAULTS_INIT.call_once(|| {

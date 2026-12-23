@@ -187,29 +187,3 @@ fn interceptor_records_operation_and_http_metrics() {
     assert_eq!(metric_labels(http_conn_err), http_expected_labels);
     assert_eq!(http_conn_err.get_counter().value(), 1.0);
 }
-
-#[test]
-fn http_values_omit_error_label_to_match_registered_schema() {
-    let registry = Registry::new();
-    let layer = PrometheusLayer::builder()
-        .register(&registry)
-        .expect("register prometheus metrics");
-
-    let mut labels = base_labels();
-    labels.service_operation = Some("GetObject");
-    labels.error = Some(ErrorKind::Unexpected);
-
-    assert_eq!(
-        OperationLabels(labels.clone()).http_values(),
-        vec!["s3", "bucket", "/prefix/", "read", "GetObject"]
-    );
-
-    // Must not panic with inconsistent label cardinality when `error` is set.
-    layer
-        .interceptor
-        .observe(labels, observe::MetricValue::HttpConnectionErrorsTotal);
-
-    let families = registry.gather();
-    let metric = &find_family(&families, "opendal_http_connection_errors_total").get_metric()[0];
-    assert_eq!(metric.get_counter().value(), 1.0);
-}

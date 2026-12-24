@@ -751,7 +751,7 @@ dependencies = [
  "hyper-util",
  "pin-project-lite",
  "rustls 0.21.12",
- "rustls 0.23.49",
+ "rustls 0.23.46",
  "rustls-native-certs",
  "rustls-pki-types",
  "tokio",
@@ -999,9 +999,9 @@ dependencies = [
 
 [[package]]
 name = "backon"
-version = "1.7.1"
+version = "1.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bb749c29d5eec277b9d87fa91883d43b3c11057adf8c4c6e1a257943ecbcdf9b"
+checksum = "cffb0e931875b666fc4fcb20fee52e9bbd1ef836fd9e9e04ec21555f9f85f7ef"
 dependencies = [
  "fastrand",
 ]
@@ -1773,7 +1773,7 @@ dependencies = [
  "libc",
  "quinn-proto",
  "rustc-hash 2.1.3",
- "rustls 0.23.49",
+ "rustls 0.23.46",
  "rustls-platform-verifier",
  "synchrony",
  "thiserror 2.0.21",
@@ -1822,7 +1822,7 @@ dependencies = [
  "futures-util",
  "native-tls",
  "pin-project-lite",
- "rustls 0.23.49",
+ "rustls 0.23.46",
 ]
 
 [[package]]
@@ -3459,7 +3459,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a8f2f12607f92c69b12ed746fabf9ca4f5c482cba46679c1a75b874ed7c26adb"
 dependencies = [
  "futures-io",
- "rustls 0.23.49",
+ "rustls 0.23.46",
  "rustls-pki-types",
 ]
 
@@ -5450,7 +5450,7 @@ dependencies = [
  "http 1.6.0",
  "hyper 1.13.0",
  "hyper-util",
- "rustls 0.23.49",
+ "rustls 0.23.46",
  "rustls-native-certs",
  "tokio",
  "tokio-rustls 0.26.6",
@@ -6761,7 +6761,7 @@ dependencies = [
  "percent-encoding",
  "rand 0.9.5",
  "rustc_version_runtime",
- "rustls 0.23.49",
+ "rustls 0.23.46",
  "serde",
  "serde_bytes",
  "serde_with",
@@ -7259,7 +7259,7 @@ dependencies = [
  "md-5",
  "percent-encoding",
  "pretty_assertions",
- "quick-xml 0.43.0",
+ "quick-xml",
  "rand 0.10.4",
  "reqsign",
  "reqsign-core",
@@ -7357,7 +7357,7 @@ dependencies = [
  "http 1.6.0",
  "opendal-core",
  "opendal-service-http",
- "rustls 0.23.49",
+ "rustls 0.23.46",
  "rustls-platform-verifier",
 ]
 
@@ -7370,7 +7370,7 @@ dependencies = [
  "http 1.6.0",
  "opendal-core",
  "reqwest",
- "rustls 0.23.49",
+ "rustls 0.23.46",
  "serde",
  "tokio",
 ]
@@ -7752,7 +7752,7 @@ dependencies = [
  "opendal-layer-retry",
  "opendal-service-azure-common",
  "pretty_assertions",
- "quick-xml 0.43.0",
+ "quick-xml",
  "reqsign-azure-storage",
  "reqsign-command-execute-tokio",
  "reqsign-core",
@@ -7776,7 +7776,7 @@ dependencies = [
  "log",
  "opendal-core",
  "opendal-service-azure-common",
- "quick-xml 0.43.0",
+ "quick-xml",
  "reqsign-azure-storage",
  "reqsign-command-execute-tokio",
  "reqsign-core",
@@ -7796,7 +7796,7 @@ dependencies = [
  "log",
  "opendal-core",
  "opendal-service-azure-common",
- "quick-xml 0.43.0",
+ "quick-xml",
  "reqsign-azure-storage",
  "reqsign-command-execute-tokio",
  "reqsign-core",
@@ -7899,7 +7899,7 @@ dependencies = [
  "http 1.6.0",
  "log",
  "opendal-core",
- "quick-xml 0.43.0",
+ "quick-xml",
  "reqsign-core",
  "reqsign-file-read-tokio",
  "reqsign-tencent-cos",
@@ -8048,7 +8048,7 @@ dependencies = [
  "opendal-core",
  "opendal-executor-tokio",
  "percent-encoding",
- "quick-xml 0.43.0",
+ "quick-xml",
  "reqsign-command-execute-tokio",
  "reqsign-core",
  "reqsign-file-read-tokio",
@@ -8397,7 +8397,7 @@ dependencies = [
  "http 1.6.0",
  "log",
  "opendal-core",
- "quick-xml 0.43.0",
+ "quick-xml",
  "reqsign-core",
  "reqsign-file-read-tokio",
  "reqsign-huaweicloud-obs",
@@ -8448,7 +8448,7 @@ dependencies = [
  "opendal-core",
  "percent-encoding",
  "pretty_assertions",
- "quick-xml 0.43.0",
+ "quick-xml",
  "reqsign-aliyun-oss",
  "reqsign-core",
  "reqsign-file-read-tokio",
@@ -8553,7 +8553,7 @@ dependencies = [
  "md-5",
  "opendal-core",
  "pretty_assertions",
- "quick-xml 0.43.0",
+ "quick-xml",
  "reqsign-aws-v4",
  "reqsign-command-execute-tokio",
  "reqsign-core",
@@ -8645,7 +8645,7 @@ dependencies = [
  "log",
  "opendal-core",
  "percent-encoding",
- "quick-xml 0.43.0",
+ "quick-xml",
  "reqsign-core",
  "reqsign-openstack-keystone",
  "serde",
@@ -8676,7 +8676,7 @@ dependencies = [
  "futures",
  "http 1.6.0",
  "opendal-core",
- "quick-xml 0.43.0",
+ "quick-xml",
  "reqsign-core",
  "reqsign-file-read-tokio",
  "reqsign-volcengine-tos",
@@ -8694,7 +8694,7 @@ dependencies = [
  "http 1.6.0",
  "log",
  "opendal-core",
- "quick-xml 0.43.0",
+ "quick-xml",
  "reqsign-upyun",
  "serde",
  "serde_json",
@@ -8727,7 +8727,7 @@ dependencies = [
  "http 1.6.0",
  "log",
  "opendal-core",
- "quick-xml 0.43.0",
+ "quick-xml",
  "reqsign-core",
  "reqsign-vercel",
  "serde",
@@ -8745,7 +8745,7 @@ dependencies = [
  "http 1.6.0",
  "log",
  "opendal-core",
- "quick-xml 0.43.0",
+ "quick-xml",
  "serde",
  "tokio",
 ]
@@ -8775,7 +8775,7 @@ dependencies = [
  "http 1.6.0",
  "log",
  "opendal-core",
- "quick-xml 0.43.0",
+ "quick-xml",
  "reqsign-core",
  "reqsign-yandex-disk",
  "serde",
@@ -9798,16 +9798,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "quick-xml"
-version = "0.43.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d2163a4eb88ec81db00536d33b0a98bc395555c95c6df9da1e5e12b9733b40d7"
-dependencies = [
- "memchr",
- "serde",
-]
-
-[[package]]
 name = "quinn"
 version = "0.11.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9819,7 +9809,7 @@ dependencies = [
  "quinn-proto",
  "quinn-udp",
  "rustc-hash 2.1.3",
- "rustls 0.23.49",
+ "rustls 0.23.46",
  "socket2 0.6.5",
  "thiserror 2.0.21",
  "tokio",
@@ -9841,7 +9831,7 @@ dependencies = [
  "rand_pcg",
  "ring",
  "rustc-hash 2.1.3",
- "rustls 0.23.49",
+ "rustls 0.23.46",
  "rustls-pki-types",
  "slab",
  "thiserror 2.0.21",
@@ -10096,7 +10086,7 @@ dependencies = [
  "percent-encoding",
  "pin-project-lite",
  "rand 0.10.4",
- "rustls 0.23.49",
+ "rustls 0.23.46",
  "rustls-native-certs",
  "ryu",
  "sha1_smol",
@@ -10251,7 +10241,7 @@ dependencies = [
  "http 1.6.0",
  "log",
  "percent-encoding",
- "quick-xml 0.42.0",
+ "quick-xml",
  "reqsign-core",
  "rust-ini",
  "serde",
@@ -10268,7 +10258,7 @@ dependencies = [
  "bytes",
  "http 1.6.0",
  "log",
- "quick-xml 0.42.0",
+ "quick-xml",
  "reqsign-aws-core",
  "reqsign-core",
  "serde",
@@ -10611,7 +10601,7 @@ dependencies = [
  "percent-encoding",
  "pin-project-lite",
  "quinn",
- "rustls 0.23.49",
+ "rustls 0.23.46",
  "rustls-pki-types",
  "rustls-platform-verifier",
  "serde",
@@ -11067,9 +11057,9 @@ dependencies = [
 
 [[package]]
 name = "rustls"
-version = "0.23.49"
+version = "0.23.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4f50569e424c72a5b49c9f321ca3ecde65f8eb362d4e4c97d651575eb6bec11f"
+checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
 dependencies = [
  "aws-lc-rs",
  "log",
@@ -11123,7 +11113,7 @@ dependencies = [
  "jni",
  "log",
  "once_cell",
- "rustls 0.23.49",
+ "rustls 0.23.46",
  "rustls-native-certs",
  "rustls-platform-verifier-android",
  "rustls-webpki 0.103.17",
@@ -11765,7 +11755,7 @@ dependencies = [
  "log",
  "memchr",
  "percent-encoding",
- "rustls 0.23.49",
+ "rustls 0.23.46",
  "serde",
  "serde_json",
  "sha2 0.11.2",
@@ -12057,7 +12047,7 @@ dependencies = [
  "path-clean",
  "reqwest",
  "ring",
- "rustls 0.23.49",
+ "rustls 0.23.46",
  "rustls-pki-types",
  "semver",
  "serde",
@@ -12683,7 +12673,7 @@ version = "0.26.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c9cc2678c2cdd569ef8215e2afd7954ada2ae20b4fdd2c5fe6139a3b02d105db"
 dependencies = [
- "rustls 0.23.49",
+ "rustls 0.23.46",
  "tokio",
 ]
 
@@ -12706,7 +12696,7 @@ checksum = "8f72a05e828585856dacd553fba484c242c46e391fb0e58917c942ee9202915c"
 dependencies = [
  "futures-util",
  "log",
- "rustls 0.23.49",
+ "rustls 0.23.46",
  "rustls-pki-types",
  "tokio",
  "tokio-rustls 0.26.6",
@@ -13139,7 +13129,7 @@ dependencies = [
  "log",
  "native-tls",
  "rand 0.9.5",
- "rustls 0.23.49",
+ "rustls 0.23.46",
  "rustls-pki-types",
  "sha1 0.10.7",
  "thiserror 2.0.21",

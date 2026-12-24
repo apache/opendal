@@ -93,17 +93,19 @@ var (
 // The reader options released before options.go was generated from core.
 // The generator must keep each of them with this exact signature.
 var (
-	_ func(*readerOptions)                  = WithReaderFn(nil)
-	_ func(version string) WithReaderFn     = ReaderWithVersion
-	_ func(ifMatch string) WithReaderFn     = ReaderWithIfMatch
-	_ func(ifNoneMatch string) WithReaderFn = ReaderWithIfNoneMatch
-	_ func(t time.Time) WithReaderFn        = ReaderWithIfModifiedSince
-	_ func(t time.Time) WithReaderFn        = ReaderWithIfUnmodifiedSince
-	_ func(length uint64) WithReaderFn      = ReaderWithContentLengthHint
-	_ func(concurrent uint) WithReaderFn    = ReaderWithConcurrent
-	_ func(chunk uint) WithReaderFn         = ReaderWithChunk
-	_ func(gap uint) WithReaderFn           = ReaderWithGap
-	_ func(prefetch uint) WithReaderFn      = ReaderWithPrefetch
+	_ func(*readerOptions)                        = WithReaderFn(nil)
+	_ func(version string) WithReaderFn           = ReaderWithVersion
+	_ func(ifMatch string) WithReaderFn           = ReaderWithIfMatch
+	_ func(ifNoneMatch string) WithReaderFn       = ReaderWithIfNoneMatch
+	_ func(ifVersionMatch string) WithReaderFn    = ReaderWithIfVersionMatch
+	_ func(ifVersionNotMatch string) WithReaderFn = ReaderWithIfVersionNotMatch
+	_ func(t time.Time) WithReaderFn              = ReaderWithIfModifiedSince
+	_ func(t time.Time) WithReaderFn              = ReaderWithIfUnmodifiedSince
+	_ func(length uint64) WithReaderFn            = ReaderWithContentLengthHint
+	_ func(concurrent uint) WithReaderFn          = ReaderWithConcurrent
+	_ func(chunk uint) WithReaderFn               = ReaderWithChunk
+	_ func(gap uint) WithReaderFn                 = ReaderWithGap
+	_ func(prefetch uint) WithReaderFn            = ReaderWithPrefetch
 )
 
 // The public write options.
@@ -219,6 +221,7 @@ func TestReaderOptionsExportedSet(t *testing.T) {
 	want := []string{
 		"ReaderWithChunk", "ReaderWithConcurrent", "ReaderWithContentLengthHint", "ReaderWithGap",
 		"ReaderWithIfMatch", "ReaderWithIfModifiedSince", "ReaderWithIfNoneMatch", "ReaderWithIfUnmodifiedSince",
+		"ReaderWithIfVersionMatch", "ReaderWithIfVersionNotMatch",
 		"ReaderWithPrefetch", "ReaderWithVersion",
 	}
 	if !slices.Equal(options, want) {
@@ -1060,6 +1063,10 @@ func TestReaderOptionsOnMemory(t *testing.T) {
 		{"empty_if_match", ReaderWithIfMatch(""), CodeUnsupported},
 		{"if_none_match", ReaderWithIfNoneMatch(`"etag"`), CodeUnsupported},
 		{"empty_if_none_match", ReaderWithIfNoneMatch(""), CodeUnsupported},
+		{"if_version_match", ReaderWithIfVersionMatch("v2"), CodeUnsupported},
+		{"empty_if_version_match", ReaderWithIfVersionMatch(""), CodeUnsupported},
+		{"if_version_not_match", ReaderWithIfVersionNotMatch("v3"), CodeUnsupported},
+		{"empty_if_version_not_match", ReaderWithIfVersionNotMatch(""), CodeUnsupported},
 		{"if_modified_since", ReaderWithIfModifiedSince(now), CodeUnsupported},
 		{"if_unmodified_since", ReaderWithIfUnmodifiedSince(now), CodeUnsupported},
 		{"out_of_range_time", ReaderWithIfModifiedSince(time.Date(100000, 1, 1, 0, 0, 0, 0, time.UTC)), CodeConfigInvalid},
@@ -1083,9 +1090,11 @@ func TestReaderOptionsReachC(t *testing.T) {
 	ffi := &bindings{}
 	ffi.cReaderOptionsNew = func() *opendalReaderOptions { return &opendalReaderOptions{} }
 	for name, setter := range map[string]*func(*opendalReaderOptions, *byte){
-		"version":       &ffi.cReaderOptionsSetVersion,
-		"if_match":      &ffi.cReaderOptionsSetIfMatch,
-		"if_none_match": &ffi.cReaderOptionsSetIfNoneMatch,
+		"version":              &ffi.cReaderOptionsSetVersion,
+		"if_match":             &ffi.cReaderOptionsSetIfMatch,
+		"if_none_match":        &ffi.cReaderOptionsSetIfNoneMatch,
+		"if_version_match":     &ffi.cReaderOptionsSetIfVersionMatch,
+		"if_version_not_match": &ffi.cReaderOptionsSetIfVersionNotMatch,
 	} {
 		*setter = func(_ *opendalReaderOptions, value *byte) {
 			if value == nil {
@@ -1120,6 +1129,8 @@ func TestReaderOptionsReachC(t *testing.T) {
 		ReaderWithVersion("v1"),
 		ReaderWithIfMatch(`"m"`),
 		ReaderWithIfNoneMatch(`"n"`),
+		ReaderWithIfVersionMatch("v2"),
+		ReaderWithIfVersionNotMatch("v3"),
 		ReaderWithIfModifiedSince(time.UnixMilli(1700000000123)),
 		ReaderWithIfUnmodifiedSince(time.UnixMilli(1700000000456).Add(999*time.Microsecond)),
 		ReaderWithContentLengthHint(4096),
@@ -1132,16 +1143,18 @@ func TestReaderOptionsReachC(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]any{
-		"version":             "v1",
-		"if_match":            `"m"`,
-		"if_none_match":       `"n"`,
-		"if_modified_since":   int64(1700000000123),
-		"if_unmodified_since": int64(1700000000456),
-		"content_length_hint": uint64(4096),
-		"concurrent":          uint(4),
-		"chunk":               uint(1024),
-		"gap":                 uint(512),
-		"prefetch":            uint(3),
+		"version":              "v1",
+		"if_match":             `"m"`,
+		"if_none_match":        `"n"`,
+		"if_version_match":     "v2",
+		"if_version_not_match": "v3",
+		"if_modified_since":    int64(1700000000123),
+		"if_unmodified_since":  int64(1700000000456),
+		"content_length_hint":  uint64(4096),
+		"concurrent":           uint(4),
+		"chunk":                uint(1024),
+		"gap":                  uint(512),
+		"prefetch":             uint(3),
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("C setters got %v, want %v", got, want)
@@ -1152,13 +1165,18 @@ func TestReaderOptionsReachC(t *testing.T) {
 		ReaderWithVersion(""),
 		ReaderWithIfMatch(""),
 		ReaderWithIfNoneMatch(""),
+		ReaderWithIfVersionMatch(""),
+		ReaderWithIfVersionNotMatch(""),
 		ReaderWithContentLengthHint(0),
 		ReaderWithConcurrent(0),
 		ReaderWithChunk(0),
 		ReaderWithGap(0),
 		ReaderWithPrefetch(0),
 	))
-	want = map[string]any{"content_length_hint": uint64(0), "version": "", "if_match": "", "if_none_match": ""}
+	want = map[string]any{
+		"content_length_hint": uint64(0), "version": "", "if_match": "", "if_none_match": "",
+		"if_version_match": "", "if_version_not_match": "",
+	}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("zero options reached C setters %v, err %v, want %v", got, err, want)
 	}
@@ -1177,9 +1195,13 @@ func TestReaderOptionsRejectInvalidStrings(t *testing.T) {
 		target func(*bindings) *func(*opendalReaderOptions, *byte)
 		opt    func(string) WithReaderFn
 	}{
-		"version":       {func(ffi *bindings) *func(*opendalReaderOptions, *byte) { return &ffi.cReaderOptionsSetVersion }, ReaderWithVersion},
-		"if_match":      {func(ffi *bindings) *func(*opendalReaderOptions, *byte) { return &ffi.cReaderOptionsSetIfMatch }, ReaderWithIfMatch},
-		"if_none_match": {func(ffi *bindings) *func(*opendalReaderOptions, *byte) { return &ffi.cReaderOptionsSetIfNoneMatch }, ReaderWithIfNoneMatch},
+		"version":          {func(ffi *bindings) *func(*opendalReaderOptions, *byte) { return &ffi.cReaderOptionsSetVersion }, ReaderWithVersion},
+		"if_match":         {func(ffi *bindings) *func(*opendalReaderOptions, *byte) { return &ffi.cReaderOptionsSetIfMatch }, ReaderWithIfMatch},
+		"if_none_match":    {func(ffi *bindings) *func(*opendalReaderOptions, *byte) { return &ffi.cReaderOptionsSetIfNoneMatch }, ReaderWithIfNoneMatch},
+		"if_version_match": {func(ffi *bindings) *func(*opendalReaderOptions, *byte) { return &ffi.cReaderOptionsSetIfVersionMatch }, ReaderWithIfVersionMatch},
+		"if_version_not_match": {func(ffi *bindings) *func(*opendalReaderOptions, *byte) {
+			return &ffi.cReaderOptionsSetIfVersionNotMatch
+		}, ReaderWithIfVersionNotMatch},
 	} {
 		for _, value := range []string{"a\x00b", "\xff"} {
 			t.Run(fmt.Sprintf("%s/%q", name, value), func(t *testing.T) {

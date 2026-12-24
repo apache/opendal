@@ -1000,6 +1000,46 @@ func ReaderWithIfNoneMatch(ifNoneMatch string) WithReaderFn {
 	}
 }
 
+// ReaderWithIfVersionMatch sets the if_version_match option.
+//
+// Read only when the file has this exact version.
+//
+// The condition succeeds when the file exists and its version equals
+// this value. A file with a different version returns
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`; a missing file returns
+// an `*Error` whose `Code()` is `CodeNotFound`.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.ReadWithIfVersionMatch`.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func ReaderWithIfVersionMatch(ifVersionMatch string) WithReaderFn {
+	return func(o *readerOptions) {
+		o.ifVersionMatch = &ifVersionMatch
+	}
+}
+
+// ReaderWithIfVersionNotMatch sets the if_version_not_match option.
+//
+// Read only when the file does not have this version.
+//
+// The condition succeeds when the file exists with a different version.
+// A file whose version equals this value returns
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`; a missing file returns
+// an `*Error` whose `Code()` is `CodeNotFound`.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.ReadWithIfVersionNotMatch`.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func ReaderWithIfVersionNotMatch(ifVersionNotMatch string) WithReaderFn {
+	return func(o *readerOptions) {
+		o.ifVersionNotMatch = &ifVersionNotMatch
+	}
+}
+
 // ReaderWithIfModifiedSince sets the if_modified_since option.
 //
 // Read only when the file was modified after this timestamp.
@@ -1130,6 +1170,8 @@ type readerOptions struct {
 	version           *string
 	ifMatch           *string
 	ifNoneMatch       *string
+	ifVersionMatch    *string
+	ifVersionNotMatch *string
 	ifModifiedSince   *time.Time
 	ifUnmodifiedSince *time.Time
 	contentLengthHint *uint64
@@ -1179,6 +1221,24 @@ func newOpendalReaderOptions(ffi *bindings, o *readerOptions) (*opendalReaderOpt
 			return nil, err
 		}
 		ffi.cReaderOptionsSetIfNoneMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.ifVersionMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifVersionMatch)
+		if err != nil {
+			ffi.cReaderOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cReaderOptionsSetIfVersionMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.ifVersionNotMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifVersionNotMatch)
+		if err != nil {
+			ffi.cReaderOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cReaderOptionsSetIfVersionNotMatch(cOpts, ptr)
 		runtime.KeepAlive(ptr)
 	}
 	if o.ifModifiedSince != nil {
@@ -1910,6 +1970,8 @@ type optionsBindings struct {
 	cReaderOptionsSetVersion                  func(*opendalReaderOptions, *byte)
 	cReaderOptionsSetIfMatch                  func(*opendalReaderOptions, *byte)
 	cReaderOptionsSetIfNoneMatch              func(*opendalReaderOptions, *byte)
+	cReaderOptionsSetIfVersionMatch           func(*opendalReaderOptions, *byte)
+	cReaderOptionsSetIfVersionNotMatch        func(*opendalReaderOptions, *byte)
 	cReaderOptionsSetIfModifiedSince          func(*opendalReaderOptions, int64)
 	cReaderOptionsSetIfUnmodifiedSince        func(*opendalReaderOptions, int64)
 	cReaderOptionsSetContentLengthHint        func(*opendalReaderOptions, uint64)
@@ -1988,6 +2050,8 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_reader_options_set_version", &ffi.cReaderOptionsSetVersion},
 		{"opendal_reader_options_set_if_match", &ffi.cReaderOptionsSetIfMatch},
 		{"opendal_reader_options_set_if_none_match", &ffi.cReaderOptionsSetIfNoneMatch},
+		{"opendal_reader_options_set_if_version_match", &ffi.cReaderOptionsSetIfVersionMatch},
+		{"opendal_reader_options_set_if_version_not_match", &ffi.cReaderOptionsSetIfVersionNotMatch},
 		{"opendal_reader_options_set_if_modified_since", &ffi.cReaderOptionsSetIfModifiedSince},
 		{"opendal_reader_options_set_if_unmodified_since", &ffi.cReaderOptionsSetIfUnmodifiedSince},
 		{"opendal_reader_options_set_content_length_hint", &ffi.cReaderOptionsSetContentLengthHint},

@@ -65,6 +65,12 @@ header. If you supply `libopendal_c` externally, upgrade or rebuild it to match
 the Go binding. The first operator resolves `opendal_write_options_set_content_language`
 even when you omit this option. Bundled releases include the matching library.
 
+`Write` and `Writer` accept `WriteWithIfVersionMatch` and
+`WriteWithIfVersionNotMatch`. If you supply `libopendal_c` externally, rebuild
+or upgrade it alongside the Go binding. The first operator resolves
+`opendal_write_options_set_if_version_match` and
+`opendal_write_options_set_if_version_not_match` even for unconditional writes.
+
 Use `CopyWithReplaceMetadata(true)` with `Copy` or `Copier` to clear the
 copied metadata, including for a same-path copy. Check the operator's
 `CopyWithReplaceMetadata()` capability before enabling the option.

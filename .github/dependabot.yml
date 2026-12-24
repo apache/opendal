@@ -118,7 +118,7 @@ updates:
     directories:
       - "/integrations/**"
       - "/dev/**"
-      - "/examples/**"
+      - "/core/examples/fips-tls"
     open-pull-requests-limit: 5
     schedule:
       interval: "quarterly"

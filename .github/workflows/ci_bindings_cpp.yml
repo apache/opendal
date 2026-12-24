@@ -31,7 +31,6 @@ on:
       - "core/core/src/types/options.rs"
       - "dev/src/generate/**"
       - "bindings/cpp/**"
-      - "examples/cpp/**"
       - ".github/actions/setup/**"
       - ".github/workflows/ci_bindings_cpp.yml"
   workflow_call:
@@ -122,7 +121,7 @@ jobs:
           valgrind --leak-check=full --show-leak-kinds=all --track-origins=yes --verbose ./opendal_cpp_test
 
       - name: Build Cpp examples
-        working-directory: "examples/cpp"
+        working-directory: "bindings/cpp/examples"
         run: |
           mkdir build
           cd build
@@ -130,7 +129,7 @@ jobs:
           ninja
 
       - name: Run getting-started example
-        working-directory: "examples/cpp/build"
+        working-directory: "bindings/cpp/examples/build"
         run: ./getting-started
 
       - name: Build Cpp docs
@@ -166,7 +165,7 @@ jobs:
           .\build\opendal_cpp_test.exe
 
       - name: Build and run Cpp examples
-        working-directory: "examples/cpp"
+        working-directory: "bindings/cpp/examples"
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           cmake -S . -B build -GNinja -DCMAKE_CXX_COMPILER=cl "-DCMAKE_BUILD_TYPE=${{ matrix.build-type }}"

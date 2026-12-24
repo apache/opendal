@@ -26,7 +26,7 @@ if(MSVC)
 endif()
 
 # use local bindings/cpp directory
-add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../bindings/cpp opendal_cpp_build)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/.. opendal_cpp_build)
 
 add_executable(basic-example basic.cpp)
 target_link_libraries(basic-example opendal_cpp)

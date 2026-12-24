@@ -27,7 +27,7 @@ To build and run a sync example with MSVC, install Ninja and run these commands
 from the repository root in an x64 Visual Studio Developer Command Prompt.
 
 ```bat
-cmake -S examples/cpp -B build/cpp -G Ninja -DCMAKE_CXX_COMPILER=cl
+cmake -S bindings/cpp/examples -B build/cpp -G Ninja -DCMAKE_CXX_COMPILER=cl
 cmake --build build/cpp
 build\cpp\getting-started.exe
 ```
@@ -45,7 +45,7 @@ make
 This program constructs an operator against the in-memory service (no
 credentials needed), writes data, reads it back, and inspects its metadata.
 
-```cpp file=examples/cpp/getting_started.cpp region=quickstart
+```cpp file=bindings/cpp/examples/getting_started.cpp region=quickstart
 ```
 
 Compile and run (assuming the binding has been installed into your build tree):

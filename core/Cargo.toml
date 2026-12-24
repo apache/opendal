@@ -17,13 +17,18 @@
 
 [workspace]
 default-members = [".", "core"]
+# Keep the FIPS TLS provider out of workspace feature resolution.
+exclude = ["examples/fips-tls"]
 members = [
   ".",
   "benches/vs_*",
   "core",
   "edge/*",
   "executors/*",
-  "examples/*",
+  "examples/basic",
+  "examples/concurrent-upload",
+  "examples/getting-started",
+  "examples/multipart-upload",
   "fuzz",
   "http-transports/*",
   "layers/*",

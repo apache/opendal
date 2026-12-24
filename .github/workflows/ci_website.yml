@@ -26,7 +26,6 @@ on:
       - "core/core/src/docs/specs/**"
       - "core/Cargo.toml"
       - "core/examples/**"
-      - "examples/**"
       - "bindings/*/examples/**"
       - "bindings/lua/example/**"
       - "bindings/java/src/test/java/org/apache/opendal/examples/**"

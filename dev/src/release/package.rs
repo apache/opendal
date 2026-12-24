@@ -404,6 +404,10 @@ fn sync_workspace_internal_dependency_versions(workspace_root: &Path, version: &
         let manifest = std::fs::read_to_string(manifest_path).unwrap();
         let mut manifest = DocumentMut::from_str(&manifest).unwrap();
 
+        if manifest_dir != workspace_root && manifest.contains_key("workspace") {
+            continue;
+        }
+
         let mut manifest_updated = sync_workspace_internal_dependency_versions_in_table(
             manifest.as_table_mut(),
             manifest_dir,
@@ -1215,11 +1219,22 @@ version = "0.56.0"
         )
         .unwrap();
 
+        let example = dir.join("standalone/Cargo.toml");
+        std::fs::create_dir_all(example.parent().unwrap()).unwrap();
+        let standalone = r#"[workspace]
+
+[package]
+name = "opendal-examples-standalone"
+version = "0.1.0"
+"#;
+        std::fs::write(&example, standalone).unwrap();
+
         let updated = sync_workspace_internal_dependency_versions(
             dir.as_path(),
             &Version::parse("0.56.0").unwrap(),
         );
         assert!(updated);
+        assert_eq!(std::fs::read_to_string(example).unwrap(), standalone);
 
         let manifest = std::fs::read_to_string(crate_dir.join("Cargo.toml")).unwrap();
         let manifest = DocumentMut::from_str(&manifest).unwrap();

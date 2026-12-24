@@ -25,11 +25,11 @@ rust-version = "1.95"
 version = "0.1.0"
 
 [dependencies]
-opendal = { path = "../../../core", default-features = false, features = [
+opendal = { path = "../..", default-features = false, features = [
   "http-transport-reqwest-rustls-no-provider",
   "services-http",
 ] }
-opendal-http-transport-reqwest = { path = "../../../core/http-transports/reqwest", default-features = false }
+opendal-http-transport-reqwest = { path = "../../http-transports/reqwest", default-features = false }
 reqwest = { version = "0.13.4", default-features = false, features = [
   "rustls-no-provider",
 ] }

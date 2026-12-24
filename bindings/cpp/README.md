@@ -16,7 +16,7 @@ service.
 - **User guide**: [opendal.apache.org/docs/bindings/cpp](https://opendal.apache.org/docs/bindings/cpp)
 - **Services & configuration**: [opendal.apache.org/services](https://opendal.apache.org/services)
 - **Source**: [`bindings/cpp/`](https://github.com/apache/opendal/tree/main/bindings/cpp)
-- **Examples**: [`examples/cpp/`](https://github.com/apache/opendal/tree/main/examples/cpp)
+- **Examples**: [`bindings/cpp/examples/`](https://github.com/apache/opendal/tree/main/bindings/cpp/examples)
 - **Upgrade guide**: [`upgrade.md`](./upgrade.md)
 
 ## Integration via CMake

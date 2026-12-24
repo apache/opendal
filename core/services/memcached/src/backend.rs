@@ -136,6 +136,12 @@ impl Builder for MemcachedBuilder {
                 .with_context("service", MEMCACHED_SCHEME)
         })?;
 
+        // `Url::parse` ignores surrounding whitespace and all tabs and newlines, so
+        // drop them before looking for the scheme and the credentials.
+        let endpoint_raw = endpoint_raw
+            .trim_matches(|c: char| c <= ' ')
+            .replace(['\t', '\n', '\r'], "");
+
         let has_scheme = endpoint_raw.split_once("://").is_some_and(|(scheme, _)| {
             !scheme.is_empty()
                 && scheme.as_bytes()[0].is_ascii_alphabetic()
@@ -508,6 +514,20 @@ mod tests {
     }
 
     #[test]
+    fn endpoint_ignores_whitespace_like_url_parse() {
+        for endpoint in [
+            " tcp://127.0.0.1:11211",
+            "tcp://127.0.0.1:11211\n",
+            "t\tcp://127.0.0.1:11211",
+        ] {
+            MemcachedBuilder::default()
+                .endpoint(endpoint)
+                .build()
+                .unwrap_or_else(|err| panic!("{endpoint:?} must build: {err}"));
+        }
+    }
+
+    #[test]
     fn invalid_endpoint_errors_redact_credentials() {
         let cases = [
             (
@@ -534,6 +554,14 @@ mod tests {
             (
                 "test-user:test-secret@[malformed-ipv6?url=https://example.invalid",
                 "[REDACTED]@[malformed-ipv6?url=https://example.invalid",
+            ),
+            (
+                " tcp://test-user:test-secret@127.0.0.1",
+                "tcp://[REDACTED]@127.0.0.1",
+            ),
+            (
+                "\u{1}t\tcp:/\n/test-user:test-\rsecret@127.0.0.1 ",
+                "tcp://[REDACTED]@127.0.0.1",
             ),
         ];
 

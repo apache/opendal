@@ -654,6 +654,46 @@ func ReadWithIfNoneMatch(ifNoneMatch string) WithReadFn {
 	}
 }
 
+// ReadWithIfVersionMatch sets the if_version_match option.
+//
+// Read only when the file has this exact version.
+//
+// The condition succeeds when the file exists and its version equals
+// this value. A file with a different version returns
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`; a missing file returns
+// an `*Error` whose `Code()` is `CodeNotFound`.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.ReadWithIfVersionMatch`.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func ReadWithIfVersionMatch(ifVersionMatch string) WithReadFn {
+	return func(o *readOptions) {
+		o.ifVersionMatch = &ifVersionMatch
+	}
+}
+
+// ReadWithIfVersionNotMatch sets the if_version_not_match option.
+//
+// Read only when the file does not have this version.
+//
+// The condition succeeds when the file exists with a different version.
+// A file whose version equals this value returns
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`; a missing file returns
+// an `*Error` whose `Code()` is `CodeNotFound`.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.ReadWithIfVersionNotMatch`.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func ReadWithIfVersionNotMatch(ifVersionNotMatch string) WithReadFn {
+	return func(o *readOptions) {
+		o.ifVersionNotMatch = &ifVersionNotMatch
+	}
+}
+
 // ReadWithIfModifiedSince sets the if_modified_since option.
 //
 // Read only when the file was modified after this timestamp.
@@ -804,6 +844,8 @@ type readOptions struct {
 	version                    *string
 	ifMatch                    *string
 	ifNoneMatch                *string
+	ifVersionMatch             *string
+	ifVersionNotMatch          *string
 	ifModifiedSince            *time.Time
 	ifUnmodifiedSince          *time.Time
 	concurrent                 uint
@@ -865,6 +907,24 @@ func newOpendalReadOptions(ffi *bindings, o *readOptions) (*opendalReadOptions, 
 			return nil, err
 		}
 		ffi.cReadOptionsSetIfNoneMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.ifVersionMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifVersionMatch)
+		if err != nil {
+			ffi.cReadOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cReadOptionsSetIfVersionMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.ifVersionNotMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifVersionNotMatch)
+		if err != nil {
+			ffi.cReadOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cReadOptionsSetIfVersionNotMatch(cOpts, ptr)
 		runtime.KeepAlive(ptr)
 	}
 	if o.ifModifiedSince != nil {
@@ -1896,6 +1956,8 @@ type optionsBindings struct {
 	cReadOptionsSetVersion                    func(*opendalReadOptions, *byte)
 	cReadOptionsSetIfMatch                    func(*opendalReadOptions, *byte)
 	cReadOptionsSetIfNoneMatch                func(*opendalReadOptions, *byte)
+	cReadOptionsSetIfVersionMatch             func(*opendalReadOptions, *byte)
+	cReadOptionsSetIfVersionNotMatch          func(*opendalReadOptions, *byte)
 	cReadOptionsSetIfModifiedSince            func(*opendalReadOptions, int64)
 	cReadOptionsSetIfUnmodifiedSince          func(*opendalReadOptions, int64)
 	cReadOptionsSetConcurrent                 func(*opendalReadOptions, uint)
@@ -1974,6 +2036,8 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_read_options_set_version", &ffi.cReadOptionsSetVersion},
 		{"opendal_read_options_set_if_match", &ffi.cReadOptionsSetIfMatch},
 		{"opendal_read_options_set_if_none_match", &ffi.cReadOptionsSetIfNoneMatch},
+		{"opendal_read_options_set_if_version_match", &ffi.cReadOptionsSetIfVersionMatch},
+		{"opendal_read_options_set_if_version_not_match", &ffi.cReadOptionsSetIfVersionNotMatch},
 		{"opendal_read_options_set_if_modified_since", &ffi.cReadOptionsSetIfModifiedSince},
 		{"opendal_read_options_set_if_unmodified_since", &ffi.cReadOptionsSetIfUnmodifiedSince},
 		{"opendal_read_options_set_concurrent", &ffi.cReadOptionsSetConcurrent},

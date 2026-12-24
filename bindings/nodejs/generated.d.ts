@@ -910,8 +910,8 @@ export declare class Operator {
    * ```javascript
    * const list = await op.list("path/to/dir/");
    * for (let entry of list) {
-   *   let meta = await op.stat(entry.path);
-   *   if (meta.isFile) {
+   *   let meta = await op.stat(entry.path());
+   *   if (meta.isFile()) {
    *     // do something
    *   }
    * }
@@ -924,8 +924,8 @@ export declare class Operator {
    * ```javascript
    * const list = await op.list("path/to/dir/", { recursive: true });
    * for (let entry of list) {
-   *   let meta = await op.stat(entry.path);
-   *   if (meta.isFile) {
+   *   let meta = await op.stat(entry.path());
+   *   if (meta.isFile()) {
    *     // do something
    *   }
    * }
@@ -945,8 +945,8 @@ export declare class Operator {
    * ```javascript
    * const list = op.listSync("path/to/dir/");
    * for (let entry of list) {
-   *   let meta = op.statSync(entry.path);
-   *   if (meta.isFile) {
+   *   let meta = op.statSync(entry.path());
+   *   if (meta.isFile()) {
    *     // do something
    *   }
    * }
@@ -961,7 +961,7 @@ export declare class Operator {
    * for (let entry of list) {
    *   let path = entry.path();
    *   let meta = entry.metadata();
-   *   if (meta.isFile) {
+   *   if (meta.isFile()) {
    *     // do something
    *   }
    * }

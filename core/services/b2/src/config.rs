@@ -55,7 +55,6 @@ impl Debug for B2Config {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("B2Config")
             .field("root", &self.root)
-            .field("application_key_id", &self.application_key_id)
             .field("bucket_id", &self.bucket_id)
             .field("bucket", &self.bucket)
             .finish_non_exhaustive()
@@ -102,5 +101,23 @@ mod tests {
         assert_eq!(cfg.bucket, "example-bucket");
         assert_eq!(cfg.root.as_deref(), Some("path/to/root"));
         assert_eq!(cfg.bucket_id, "bucket-id");
+    }
+
+    #[test]
+    fn debug_omits_credentials() {
+        let cfg = B2Config {
+            bucket: "example-bucket".to_string(),
+            bucket_id: "bucket-id".to_string(),
+            application_key_id: Some("test-key-id".to_string()),
+            application_key: Some("test-application-key".to_string()),
+            ..Default::default()
+        };
+
+        let debug = format!("{cfg:?}");
+        assert!(debug.contains("example-bucket"), "{debug}");
+        assert!(debug.contains("bucket-id"), "{debug}");
+        for credential in ["test-key-id", "test-application-key"] {
+            assert!(!debug.contains(credential), "{debug}");
+        }
     }
 }

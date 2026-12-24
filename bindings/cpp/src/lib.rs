@@ -420,6 +420,9 @@ impl Operator {
 
     fn reader(&self, path: &str) -> Result<*mut Reader> {
         let meta = self.0.stat(path)?;
+        if meta.is_dir() {
+            return Err(self.reader_directory_error(path).into());
+        }
         let reader = Box::into_raw(Box::new(Reader::new(
             self.0.reader(path)?,
             meta.content_length(),
@@ -440,7 +443,11 @@ impl Operator {
                     if_unmodified_since: opts.if_unmodified_since,
                     ..Default::default()
                 };
-                self.0.stat_options(path, stat_opts)?.content_length()
+                let meta = self.0.stat_options(path, stat_opts)?;
+                if meta.is_dir() {
+                    return Err(self.reader_directory_error(path).into());
+                }
+                meta.content_length()
             }
         };
         let reader = Box::into_raw(Box::new(Reader::new(
@@ -448,6 +455,13 @@ impl Operator {
             content_length,
         )));
         Ok(reader)
+    }
+
+    fn reader_directory_error(&self, path: &str) -> od::Error {
+        od::Error::new(od::ErrorKind::IsADirectory, "read path is a directory")
+            .with_operation("Operator::reader")
+            .with_context("service", self.0.info().scheme())
+            .with_context("path", od::raw::normalize_path(path))
     }
 
     fn lister(&self, path: &str) -> Result<*mut Lister> {

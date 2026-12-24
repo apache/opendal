@@ -199,7 +199,11 @@ impl WebdavCore {
             req = req.header(header::IF_NONE_MATCH, if_none_match);
         }
 
-        if let Some(if_modified_since) = args.if_modified_since() {
+        // Some servers skip If-None-Match when both headers are present.
+        // The reader checks the date on the returned representation.
+        if let Some(if_modified_since) = args.if_modified_since()
+            && args.if_none_match().is_none()
+        {
             req = req.header(
                 header::IF_MODIFIED_SINCE,
                 if_modified_since.format_http_date(),

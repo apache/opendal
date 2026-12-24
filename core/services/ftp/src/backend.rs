@@ -234,9 +234,11 @@ impl Service for FtpBackend {
         }
 
         // Servers reply 550 both when the directory already exists and when it
-        // cannot be created, such as without write permission.
+        // cannot be created, such as without write permission. Entering the
+        // directory needs permission too, so also look it up in its parent.
         if let Some(err) = unavailable
             && !self.core.ftp_dir_exists(ftp_stream, &curr_path).await?
+            && !matches!(self.ftp_stat(&curr_path).await, Ok(file) if file.is_directory())
         {
             return Err(
                 Error::new(ErrorKind::Unexpected, "failed to create directory").set_source(err),
@@ -681,7 +683,20 @@ mod protocol_tests {
         op.create_dir("dir/sub/")
             .await
             .expect("an existing directory must succeed on 550");
-        for path in ["dir/new/", "new/", "new/sub/"] {
+
+        // The parent lists `closed`, but `CWD` into it is refused.
+        state.lock().unwrap().listings.insert(
+            "/".to_string(),
+            vec![
+                "d--------- 2 user group 4096 Jan 01 12:00 closed".to_string(),
+                "-rw-r--r-- 1 user group 4 Jan 01 12:00 file".to_string(),
+            ],
+        );
+        op.create_dir("closed/")
+            .await
+            .expect("a listed directory must succeed on 550");
+
+        for path in ["dir/new/", "new/", "new/sub/", "file/"] {
             let err = op
                 .create_dir(path)
                 .await

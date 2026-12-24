@@ -301,6 +301,12 @@ TEST_F(OpendalCancelTest, PreCancelledTokenReturnsCancelledAndZeroesOutputs)
     // 7. rename
     expect_cancelled(opendal_operator_rename_with_cancel(this->op, "seed.txt", "dst.txt", token));
 
+    opendal_rename_options* rename_opts = opendal_rename_options_new();
+    opendal_rename_options_set_if_not_exists(rename_opts, true);
+    expect_cancelled(opendal_operator_rename_with_options_and_cancel(
+        this->op, "seed.txt", "dst.txt", rename_opts, token));
+    opendal_rename_options_free(rename_opts);
+
     // 8. copy
     expect_cancelled(
         opendal_operator_copy_with_cancel(this->op, "seed.txt", "dst.txt", nullptr, token));
@@ -336,6 +342,13 @@ TEST_F(OpendalCancelTest, PreCancelledTokenReturnsCancelledAndZeroesOutputs)
     opendal_deleter* deleter_out = reinterpret_cast<opendal_deleter*>(0x1);
     expect_cancelled(opendal_operator_deleter_with_cancel(this->op, token, &deleter_out));
     EXPECT_EQ(deleter_out, nullptr);
+
+    auto deleter_opts = opendal_deleter_options_new();
+    opendal_deleter_options_set_concurrent(deleter_opts, 4);
+    deleter_out = reinterpret_cast<opendal_deleter*>(0x1);
+    expect_cancelled(opendal_operator_deleter_with_options(this->op, deleter_opts, token, &deleter_out));
+    EXPECT_EQ(deleter_out, nullptr);
+    opendal_deleter_options_free(deleter_opts);
 
     // 15-18. presign_read / write / delete / stat
     opendal_presigned_request* req_out = reinterpret_cast<opendal_presigned_request*>(0x1);

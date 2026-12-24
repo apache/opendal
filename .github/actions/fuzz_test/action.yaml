@@ -46,7 +46,7 @@ runs:
             uses: ./.github/services/${{ inputs.service }}/${{ inputs.setup }}
           - name: Run Fuzz Test
             shell: bash
-            working-directory: core/fuzz
+            working-directory: rust/fuzz
             run: cargo +${{ inputs.toolchain }} fuzz run ${{ inputs.target }} --features services-${{ inputs.service }} -- -max_total_time=${{ inputs.max-total-time }}
             env:
               OPENDAL_TEST: ${{ inputs.service }}

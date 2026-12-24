@@ -26,11 +26,40 @@ The first operator initializes the library for the process. Restart the process
 to change the library or retry a failed load.
 See the [source build instructions](CONTRIBUTING.md#run-the-guide).
 
-The first operator resolves the native setters for `ReadWithLimit`,
-`ReadWithIfVersionMatch`, and `ReadWithIfVersionNotMatch` even if you omit
-these options. Rebuild or upgrade any externally supplied `libopendal_c` to
-match the Go binding, whether you set `OPENDAL_C_LIB_PATH` or use the system
-loader.
+Use `op.Read(ctx, path, opendal.ReadWithRangeSuffix(8))` to read the last
+8 bytes of a file, or the whole file if it is shorter.
+
+The first operator resolves `opendal_read_options_set_range_suffix` and the
+native setters for `ReadWithLimit`, `ReadWithIfVersionMatch`, and
+`ReadWithIfVersionNotMatch` even if you omit these options. Rebuild or
+upgrade any externally supplied `libopendal_c` to match the Go binding,
+whether you set `OPENDAL_C_LIB_PATH` or use the system loader.
+
+The first operator also resolves `opendal_operator_rename_with_options_and_cancel`
+and the `opendal_rename_options_*` functions, even for callers that only use
+`Operator.Rename`. Upgrade your external `libopendal_c` with the Go binding.
+Bundled releases already pair the two. Use `Operator.RenameWithOptions` with
+`RenameWithIfNotExists(true)` to protect an existing destination.
+
+#### Full-file checksum metadata
+
+Rebuild or upgrade an external `libopendal_c` with the Go binding. The first
+operator resolves `opendal_metadata_checksum` even if you never call
+`Metadata.Checksum()`. Bundled releases include the matching library.
+
+Use `algorithm, digest, ok := meta.Checksum()` to read a full-file checksum.
+When `ok` is true, `digest` is a Go-owned copy of the raw bytes.
+
+#### Deleter concurrency
+
+Use `op.DeleterWithOptions(ctx, opendal.DeleterWithConcurrent(4))` to allow
+up to four in-flight backend tasks. Existing `Deleter` and `WithDeleter`
+calls keep their signatures and run one backend task at a time.
+
+The first operator resolves `opendal_operator_deleter_with_options` and the
+`opendal_deleter_options_*` symbols even if you omit the option. Rebuild or
+upgrade an external `libopendal_c` to match the Go binding. Bundled releases
+include the matching library.
 
 #### `opendal_capability` layout
 

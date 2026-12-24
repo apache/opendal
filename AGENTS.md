@@ -76,8 +76,8 @@ attention and uphold project quality.
   restatements of the diff, and style nitpicks already enforced by CI.
 - **Bounded interaction and escalation:** Limit automated back-and-forth to at
   most one or two rounds on a thread. If a discussion does not converge, or
-  touches public APIs (`core/core/src/types/`), portable specifications
-  (`core/core/src/docs/specs/`), breaking changes, new services or
+  touches public APIs (`rust/core/src/types/`), portable specifications
+  (`rust/core/src/docs/specs/`), breaking changes, new services or
   dependencies, concurrency or consistency semantics, or security boundaries,
   stop automated replies and escalate to a human maintainer.
 - **Contract and test rigor:** Treat passing CI as necessary, not sufficient.
@@ -157,12 +157,12 @@ rustdoc.
   services, layers, and bindings. Consult it before introducing public APIs,
   new layers, fallbacks, or cross-boundary changes, and update it when
   architectural invariants change.
-- `core/core/src/docs/specs/` contains the living portable contracts, the one
+- `rust/core/src/docs/specs/` contains the living portable contracts, the one
   set of documents published to both destinations. Rustdoc publishes them
   under `opendal::docs::specs`; the website reads the same Markdown at
   `/docs/specifications/`.
-- `core/core/src/docs/concepts.rs`, `core/core/src/docs/internals/`, and
-  `core/core/src/docs/performance/` contain the Rust core guides: Rust types,
+- `rust/core/src/docs/concepts.rs`, `rust/core/src/docs/internals/`, and
+  `rust/core/src/docs/performance/` contain the Rust core guides: Rust types,
   traits, implementation architecture, runtime resources, and transport
   tuning. They are rustdoc-only; do not publish them on the website.
 - `website/docs/` contains cross-language concepts and non-normative guidance,
@@ -173,9 +173,9 @@ rustdoc.
 - Design proposals live in
   [GitHub Discussions (Proposals)](https://github.com/apache/opendal/discussions/categories/proposals)
   (mirrored to `dev@opendal.apache.org`), not as immutable files in `main`.
-  Update `DESIGN.md` and `core/core/src/docs/specs/` in the same pull request
+  Update `DESIGN.md` and `rust/core/src/docs/specs/` in the same pull request
   as the implementation when invariants or portable contracts change.
-- `core/core/src/docs/upgrade.md` contains upgrade procedures, and
+- `rust/core/src/docs/upgrade.md` contains upgrade procedures, and
   `CHANGELOG.md` contains the release changelog. Rustdoc exposes them through
   `opendal::docs`.
 - `website/docusaurus.config.js` and `website/specifications.sidebars.js`
@@ -183,17 +183,17 @@ rustdoc.
   a website section that republishes rustdoc content, and do not copy
   specifications into `website/docs/`.
 
-Public API documentation under `core/core/src/types/` must explain the
+Public API documentation under `rust/core/src/types/` must explain the
 observable behavior, capability requirements, and relevant errors at the API
 site. Link to a specification only after the local API contract is
 self-contained.
 
 ## Rust Workspace Commands
 
-The Rust workspace for OpenDAL core lives under `core/`. There is no root `Cargo.toml`; run core cargo commands from `core/`.
+The Rust workspace for OpenDAL core lives under `rust/`. There is no root `Cargo.toml`; run core cargo commands from `rust/`.
 
 ```bash
-cd core
+cd rust
 
 # Check and build
 cargo check
@@ -224,7 +224,7 @@ cargo fmt --all -- --check
 Repository-wide format checks run from the repository root:
 
 ```bash
-./scripts/workspace.py cargo fmt -- --check
+just fmt --check
 taplo format --check
 ```
 
@@ -241,24 +241,24 @@ just release
 
 OpenDAL's Rust core has been split into a facade crate plus smaller core, service, and layer crates.
 
-- `core/Cargo.toml`: Rust workspace root and `opendal` facade package.
-- `core/src/lib.rs`: facade crate that re-exports `opendal-core`, wires optional service/layer crates, and registers enabled services for `Operator::from_uri` / `Operator::via_iter`.
-- `core/core/`: `opendal-core`, containing public core types, raw traits, shared layers, HTTP utilities, docs, and the always-available memory service.
-- `core/services/<service>/`: standalone service crates named `opendal-service-*`.
-- `core/layers/<layer>/`: standalone layer crates named `opendal-layer-*`.
-- `core/testkit/`: behavior-test support.
-- `core/tests/behavior/`: core behavior test entrypoint.
-- `integrations/`: ecosystem integrations such as `object_store`, `parquet`, `dav-server`, `unftp-sbe`, and Spring.
+- `rust/Cargo.toml`: Virtual Rust workspace root with resolver 3 and default members `opendal` and `core`.
+- `rust/opendal/src/lib.rs`: facade crate that re-exports `opendal-core`, wires optional service/layer crates, and registers enabled services for `Operator::from_uri` / `Operator::via_iter`.
+- `rust/core/`: `opendal-core`, containing public core types, raw traits, shared layers, HTTP utilities, docs, and the always-available memory service.
+- `rust/services/<service>/`: standalone service crates named `opendal-service-*`.
+- `rust/layers/<layer>/`: standalone layer crates named `opendal-layer-*`.
+- `rust/testkit/`: behavior-test support.
+- `rust/opendal/tests/behavior/`: core behavior test entrypoint.
+- `integrations/`: ecosystem integrations such as `object_store`, `parquet`, `dav-server`, and `unftp-sbe`.
 - `bindings/`: language bindings; each binding has its own build/test conventions.
 - `website/`: documentation website.
 - `dev/`: repository maintenance, code generation, and release tooling used by `just`.
 
 Important consequences of the split:
 
-- Service and layer code no longer lives under `core/src/services` or `core/src/layers`.
-- Public API changes usually touch `core/core/src/...` and the facade exports in `core/src/lib.rs`.
-- Optional user-facing features are declared in `core/Cargo.toml` as `services-*` and `layers-*`, and usually map to optional `opendal-service-*` / `opendal-layer-*` dependencies.
-- The memory service is in `core/core/src/services/memory`; `services-memory` is a deprecated compatibility feature because memory is always enabled.
+- Service and layer code no longer lives under `rust/opendal/src/services` or `rust/opendal/src/layers`.
+- Public API changes usually touch `rust/core/src/...` and the facade exports in `rust/opendal/src/lib.rs`.
+- Optional user-facing features are declared in `rust/opendal/Cargo.toml` as `services-*` and `layers-*`, and usually map to optional `opendal-service-*` / `opendal-layer-*` dependencies.
+- The memory service is in `rust/core/src/services/memory`; `services-memory` is a deprecated compatibility feature because memory is always enabled.
 
 Service and layer composition uses these boundaries:
 
@@ -270,7 +270,7 @@ Service and layer composition uses these boundaries:
 
 ## Service Implementation Pattern
 
-Most services follow this shape under `core/services/<name>/`:
+Most services follow this shape under `rust/services/<name>/`:
 
 - `src/lib.rs`: crate docs, module declarations, public builder/config exports, and service registration function.
 - `src/backend.rs`: builder and `opendal_core::raw::Service` implementation.
@@ -283,10 +283,10 @@ Most services follow this shape under `core/services/<name>/`:
 
 When adding or changing a service:
 
-1. Put implementation in `core/services/<service>/`.
+1. Put implementation in `rust/services/<service>/`.
 2. Implement `Builder` and `raw::Service` using `opendal_core`. Keep service identity in `ServiceInfo` and report supported behavior through `capability()`.
-3. Add or update the facade feature and optional dependency in `core/Cargo.toml`.
-4. Register the service in `core/src/lib.rs` when it should support URI/iterator construction.
+3. Add or update the facade feature and optional dependency in `rust/opendal/Cargo.toml`.
+4. Register the service in `rust/opendal/src/lib.rs` when it should support URI/iterator construction.
 5. Add or update behavior-test setup under `.github/services/<service>/` when real backend testing is needed.
 6. Obtain runtime resources from the operation's `OperationContext` rather than caching them in the service constructed by the builder.
 7. Run focused clippy/tests first, then broaden validation based on the blast radius.
@@ -301,23 +301,23 @@ When adding or changing a service:
 
 ## Layer Implementation Pattern
 
-Reusable layers live under `core/layers/<layer>/` as `opendal-layer-*` crates. Core layers that are required by `opendal-core` itself live under `core/core/src/layers/`.
+Reusable layers live under `rust/layers/<layer>/` as `opendal-layer-*` crates. Core layers that are required by `opendal-core` itself live under `rust/core/src/layers/`.
 
 When adding or changing a public optional layer:
 
-1. Put reusable optional code in `core/layers/<layer>/`.
+1. Put reusable optional code in `rust/layers/<layer>/`.
 2. Depend on `opendal-core` and implement the object-safe `raw::Layer` trait. Use `apply_service(&self, inner: Servicer) -> Servicer` for operation wrappers and `apply_context(&self, service: Servicer, inner: OperationContext) -> OperationContext` for runtime resource wrappers; both hooks return their input unchanged by default.
-3. Add or update the corresponding `layers-*` feature and optional dependency in `core/Cargo.toml`.
+3. Add or update the corresponding `layers-*` feature and optional dependency in `rust/opendal/Cargo.toml`.
 4. Re-export it from the facade when users should access it through `opendal::layers`.
 
 Operation wrappers implement `raw::Service`, store the inner `Servicer`, forward unchanged operations with their context, and report the wrapped stack's capabilities. Construct the internal `*Service` wrapper directly inside `Layer::apply_service` and keep it private unless external callers need to name it; avoid leftover `layer()` trampolines and `#[doc(hidden)] pub` service structs. Context hooks receive the final service stack. Resource wrappers should forward through the previous transport or executor when earlier layers must remain effective.
 
 ## Testing Expectations
 
-- Put portable storage guarantees in `core/tests/behavior/`. Keep focused tests for contracts that suite cannot isolate, such as service request encoding, retries after a partial transfer, and native error conversion in a language binding.
+- Put portable storage guarantees in `rust/opendal/tests/behavior/`. Keep focused tests for contracts that suite cannot isolate, such as service request encoding, retries after a partial transfer, and native error conversion in a language binding.
 - Before adding another fixture, check whether an existing test can exercise the new input or assertion through the same entry point and capability gates. When merging tests, preserve distinct inputs, error kinds, and platform or feature coverage.
 - Assert what a caller can observe. A private representation, generated source fragment, or debug string needs an independent contract to justify an assertion, such as a stable ABI or credential redaction.
-- Use `cargo fmt --all -- --check` for Rust formatting inside `core/`; use `./scripts/workspace.py cargo fmt -- --check` for the repository-wide format check.
+- Use `cargo fmt --all -- --check` for Rust formatting inside `rust/`; use `just fmt --check` for the repository-wide format check.
 - For core changes, `cargo clippy --workspace --all-targets --all-features -- -D warnings` is the CI-level lint gate.
 - For behavior changes, run the narrow behavior test, for example `OPENDAL_TEST=s3 cargo test behavior --features tests,services-s3`.
 - Behavior tests require backend credentials or fixture setup. Use `.env.example`, `fixtures/`, and `.github/services/<service>/` as the source of truth for service-specific setup.
@@ -340,7 +340,7 @@ Operation wrappers implement `raw::Service`, store the inner `Servicer`, forward
 
 ## Important Notes
 
-- Minimum Rust version is 1.95, configured in `core/Cargo.toml` and checked by CI.
+- Minimum Rust version is 1.95, configured in `rust/Cargo.toml` and checked by CI.
 - Use `opendal_core::raw::{Service, ServiceInfo, ServiceDyn, Servicer, Layer}` for internal service and layer boundaries, and `opendal_core::OperationContext` for runtime resources.
 - Use `opendal_core::raw::oio::{Read, Write, List, Delete, Copy, Compose}` for service operation bodies. `Read` opens range streams that implement `ReadStream`; type-erased handles use the corresponding `*Dyn` adapters.
 - Use `Operator` and `blocking::Operator` as the public API entry points.

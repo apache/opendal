@@ -1,5 +1,23 @@
 # Unreleased
 
+## Full-file checksum metadata
+
+`opendal_metadata_checksum(meta, &digest)` adds one function to ABI 2.
+Use a matching header and library to read the full-file checksum when present.
+The function returns a library-owned algorithm name and writes raw bytes to
+`digest`. Free the bytes with `opendal_bytes_free(&digest)` after use, including
+before reusing the output. If the checksum is absent, the function returns
+`NULL` and clears the output.
+
+## Conditional rename
+
+Use `opendal_operator_rename_with` or `opendal_operator_rename_with_options_and_cancel`
+with an `opendal_rename_options` handle from `opendal_rename_options_new`.
+Set `opendal_rename_options_set_if_not_exists(opts, true)` to require an absent
+destination, then release the handle with `opendal_rename_options_free`.
+The new symbols extend the ABI. Existing callers can keep using
+`opendal_operator_rename` and `opendal_operator_rename_with_cancel`.
+
 ## Restore a file
 
 `opendal_operator_restore` recovers a deleted file. To select a version,
@@ -70,6 +88,16 @@ setters when needed.
 Recompile C and Zig callers against the ABI 2 header and library. Dynamic
 loaders can check `opendal_c_abi_version()` and `opendal_c_capability_size()`
 before binding operation symbols.
+
+## Deleter concurrency
+
+C ABI 2 adds an opaque `opendal_deleter_options` handle. Existing callers of
+`opendal_operator_deleter` and `opendal_operator_deleter_with_cancel` keep
+one backend task at a time. To set a higher limit, use a matching header and
+library, call `opendal_deleter_options_set_concurrent` on a handle from
+`opendal_deleter_options_new`, and pass it to
+`opendal_operator_deleter_with_options`. You can free the options with
+`opendal_deleter_options_free` immediately after creation.
 
 ## Opaque operation options
 

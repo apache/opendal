@@ -45,9 +45,21 @@ ASSERT_SIGNATURE(opendal_delete_options_set_recursive,
     void (*)(struct opendal_delete_options*, bool));
 ASSERT_SIGNATURE(opendal_delete_options_free, void (*)(struct opendal_delete_options*));
 
+ASSERT_SIGNATURE(opendal_operator_deleter,
+    opendal_error* (*)(const opendal_operator*, opendal_deleter**));
+ASSERT_SIGNATURE(opendal_operator_deleter_with_cancel,
+    opendal_error* (*)(const opendal_operator*, const opendal_cancel_token*, opendal_deleter**));
+ASSERT_SIGNATURE(opendal_operator_deleter_with_options,
+    opendal_error* (*)(const opendal_operator*, const opendal_deleter_options*, const opendal_cancel_token*, opendal_deleter**));
+ASSERT_SIGNATURE(opendal_deleter_options_new, opendal_deleter_options* (*)(void));
+ASSERT_SIGNATURE(opendal_deleter_options_set_concurrent, void (*)(opendal_deleter_options*, uintptr_t));
+ASSERT_SIGNATURE(opendal_deleter_options_free, void (*)(opendal_deleter_options*));
+
 TEST(OpendalDeleteOptionsTest, NullPointerGuards)
 {
     opendal_delete_options_set_if_not_changed(nullptr, nullptr);
+    opendal_deleter_options_set_concurrent(nullptr, 4);
+    opendal_deleter_options_free(nullptr);
     opendal_delete_options_set_if_match(nullptr, "value");
     opendal_delete_options_set_if_none_match(nullptr, "value");
     opendal_delete_options_set_if_version_match(nullptr, "value");
@@ -105,6 +117,27 @@ protected:
         return code;
     }
 };
+
+TEST_F(OpendalDeleteOptionsMemoryTest, DeleterWithConcurrent)
+{
+    const char* paths[] = { "first", "second" };
+    for (auto path : paths) {
+        write(path);
+    }
+    auto opts = opendal_deleter_options_new();
+    opendal_deleter_options_set_concurrent(opts, 2);
+    opendal_deleter* deleter = nullptr;
+    auto err = opendal_operator_deleter_with_options(p, opts, nullptr, &deleter);
+    opendal_deleter_options_free(opts);
+    ASSERT_EQ(err, nullptr);
+    ASSERT_NE(deleter, nullptr);
+    EXPECT_EQ(opendal_deleter_delete_many(deleter, paths, 2), nullptr);
+    EXPECT_EQ(opendal_deleter_flush(deleter), nullptr);
+    opendal_deleter_free(deleter);
+    for (auto path : paths) {
+        EXPECT_FALSE(exists(path));
+    }
+}
 
 // Memory lacks OPENDAL_CAP_DELETE_WITH_VERSION, so a version fails
 // whether or not the file exists, and leaves the file alone.

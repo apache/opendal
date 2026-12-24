@@ -30,9 +30,9 @@ on:
       - ".github/workflows/bootstrap_rust_crates.yml"
       - ".github/workflows/release_rust.yml"
       - ".github/scripts/release_rust/**"
-      - "core/testkit/Cargo.toml"
-      - "core/executors/*/Cargo.toml"
-      - "core/http-transports/*/Cargo.toml"
+      - "rust/testkit/Cargo.toml"
+      - "rust/executors/*/Cargo.toml"
+      - "rust/http-transports/*/Cargo.toml"
   workflow_dispatch:
 
 permissions:

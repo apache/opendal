@@ -23,7 +23,7 @@ runs:
   steps:
     - name: Setup data dir
       shell: bash
-      working-directory: core
+      working-directory: rust
       run: mkdir -p $OPENDAL_REDB_DATADIR
       env:
         OPENDAL_REDB_DATADIR: /tmp/opendal/

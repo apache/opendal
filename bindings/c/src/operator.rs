@@ -1553,6 +1553,46 @@ pub unsafe extern "C" fn opendal_operator_rename_with_cancel(
     dest: *const c_char,
     cancel: *const opendal_cancel_token,
 ) -> *mut opendal_error {
+    opendal_operator_rename_with_options_and_cancel(op, src, dest, std::ptr::null(), cancel)
+}
+
+/// \brief Rename `src` to `dest` with optional destination conditions.
+///
+/// Pass NULL for `opts` to use the defaults of `opendal_operator_rename`.
+/// Returns NULL on success. Free any returned error with `opendal_error_free`.
+///
+/// # Safety
+///
+/// `src` and `dest` must be valid NUL-terminated UTF-8 strings. Keep the paths
+/// and any non-NULL options handle valid and unchanged until the call returns.
+#[no_mangle]
+pub unsafe extern "C" fn opendal_operator_rename_with(
+    op: &opendal_operator,
+    src: *const c_char,
+    dest: *const c_char,
+    opts: *const opendal_rename_options,
+) -> *mut opendal_error {
+    opendal_operator_rename_with_options_and_cancel(op, src, dest, opts, std::ptr::null())
+}
+
+/// \brief Rename `src` to `dest` with options and optional cancellation.
+///
+/// Pass NULL for `opts` to use defaults and NULL for `cancel` to run without
+/// cancellation. Returns NULL on success. Free any error with `opendal_error_free`.
+///
+/// # Safety
+///
+/// `src` and `dest` must be valid NUL-terminated UTF-8 strings. Keep the paths
+/// and any non-NULL options handle valid and unchanged until the call returns.
+/// A non-NULL cancellation token must remain valid for the duration of the call.
+#[no_mangle]
+pub unsafe extern "C" fn opendal_operator_rename_with_options_and_cancel(
+    op: &opendal_operator,
+    src: *const c_char,
+    dest: *const c_char,
+    opts: *const opendal_rename_options,
+    cancel: *const opendal_cancel_token,
+) -> *mut opendal_error {
     assert!(!src.is_null());
     assert!(!dest.is_null());
     let src = std::ffi::CStr::from_ptr(src)
@@ -1561,8 +1601,18 @@ pub unsafe extern "C" fn opendal_operator_rename_with_cancel(
     let dest = std::ffi::CStr::from_ptr(dest)
         .to_str()
         .expect("malformed dest");
+    let rename_opts = if opts.is_null() {
+        core::options::RenameOptions::default()
+    } else {
+        // SAFETY: The caller keeps this non-null handle valid and unchanged.
+        (*opts).to_core()
+    };
     let cancel_token = opendal_cancel_token::as_inner(cancel);
-    match block_on_cancellable(op.handle(), cancel_token, op.deref().rename(src, dest)) {
+    match block_on_cancellable(
+        op.handle(),
+        cancel_token,
+        op.deref().rename_options(src, dest, rename_opts),
+    ) {
         Ok(()) => std::ptr::null_mut(),
         Err(e) => opendal_error::from_cancellable(e),
     }
@@ -1889,10 +1939,46 @@ pub unsafe extern "C" fn opendal_operator_deleter_with_cancel(
     cancel: *const opendal_cancel_token,
     deleter_out: *mut *mut opendal_deleter,
 ) -> *mut opendal_error {
+    opendal_operator_deleter_with_options(op, std::ptr::null(), cancel, deleter_out)
+}
+
+/// \brief Create a deleter with optional concurrency and cancellation.
+///
+/// Pass NULL for `opts` to use the default of one backend task at a time.
+/// The caller can free `opts` as soon as this function returns. Pass NULL for
+/// `cancel` to disable cancellation. The token applies only to creation.
+///
+/// On success, returns NULL and writes a handle to `*deleter_out`. Call
+/// `opendal_deleter_flush` to finish pending deletions and `opendal_deleter_free`
+/// to release the handle. On failure, writes NULL to `*deleter_out` and returns
+/// an error (`OPENDAL_CANCELLED` on cancellation).
+///
+/// # Safety
+///
+/// * Non-NULL `opts` must remain valid and unchanged for the call.
+/// * Non-NULL `cancel` must remain valid for the call.
+/// * `deleter_out` must point to writable storage for an `opendal_deleter *`.
+#[no_mangle]
+pub unsafe extern "C" fn opendal_operator_deleter_with_options(
+    op: &opendal_operator,
+    opts: *const opendal_deleter_options,
+    cancel: *const opendal_cancel_token,
+    deleter_out: *mut *mut opendal_deleter,
+) -> *mut opendal_error {
     assert!(!deleter_out.is_null());
     std::ptr::write(deleter_out, std::ptr::null_mut());
+    let deleter_opts = if opts.is_null() {
+        core::options::DeleterOptions::default()
+    } else {
+        // SAFETY: The caller keeps this non-null handle valid and unchanged.
+        (*opts).to_core()
+    };
     let cancel_token = opendal_cancel_token::as_inner(cancel);
-    match block_on_cancellable(op.handle(), cancel_token, op.deref().deleter()) {
+    match block_on_cancellable(
+        op.handle(),
+        cancel_token,
+        op.deref().deleter_options(deleter_opts),
+    ) {
         Ok(deleter) => {
             std::ptr::write(
                 deleter_out,

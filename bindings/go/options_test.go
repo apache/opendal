@@ -75,6 +75,13 @@ var (
 	_ func(recursive bool) WithDeleteFn           = DeleteWithRecursive
 )
 
+var (
+	_ func(*deleterOptions)                                        = WithDeleterFn(nil)
+	_ func(uint) WithDeleterFn                                     = DeleterWithConcurrent
+	_ func(*Operator, context.Context) (*Deleter, error)           = (*Operator).Deleter
+	_ func(*Operator, context.Context, func(*Deleter) error) error = (*Operator).WithDeleter
+)
+
 // The read options released before options.go was generated from core.
 // The generator must keep each of them with this exact signature.
 var (
@@ -82,6 +89,7 @@ var (
 	_ func(limit uint64) WithReadFn              = ReadWithLimit
 	_ func(offset, length uint64) WithReadFn     = ReadWithRange
 	_ func(offset uint64) WithReadFn             = ReadWithRangeFrom
+	_ func(length uint64) WithReadFn             = ReadWithRangeSuffix
 	_ func(version string) WithReadFn            = ReadWithVersion
 	_ func(ifMatch string) WithReadFn            = ReadWithIfMatch
 	_ func(ifNoneMatch string) WithReadFn        = ReadWithIfNoneMatch
@@ -157,6 +165,13 @@ var (
 	_ func(chunk uint) WithCopyFn                     = CopyWithChunk
 )
 
+var (
+	_ func(*Operator, context.Context, string, string) error                  = (*Operator).Rename
+	_ func(*Operator, context.Context, string, string, ...WithRenameFn) error = (*Operator).RenameWithOptions
+	_ func(*renameOptions)                                                    = WithRenameFn(nil)
+	_ func(bool) WithRenameFn                                                 = RenameWithIfNotExists
+)
+
 // exportedFuncs returns the sorted package-level functions whose names start
 // with prefix.
 func exportedFuncs(t *testing.T, prefix string) []string {
@@ -221,6 +236,13 @@ func TestDeleteOptionsExportedSet(t *testing.T) {
 	}
 }
 
+func TestDeleterOptionsExportedSet(t *testing.T) {
+	options := exportedFuncs(t, "DeleterWith")
+	if !slices.Equal(options, []string{"DeleterWithConcurrent"}) {
+		t.Fatalf("exported deleter options = %v, want [DeleterWithConcurrent]", options)
+	}
+}
+
 // TestReadOptionsExportedSet fails when the generator adds or drops a read
 // option.
 func TestReadOptionsExportedSet(t *testing.T) {
@@ -230,7 +252,7 @@ func TestReadOptionsExportedSet(t *testing.T) {
 		"ReadWithIfMatch", "ReadWithIfModifiedSince", "ReadWithIfNoneMatch", "ReadWithIfUnmodifiedSince",
 		"ReadWithIfVersionMatch", "ReadWithIfVersionNotMatch", "ReadWithLimit",
 		"ReadWithOverrideCacheControl", "ReadWithOverrideContentDisposition", "ReadWithOverrideContentType",
-		"ReadWithRange", "ReadWithRangeFrom", "ReadWithVersion",
+		"ReadWithRange", "ReadWithRangeFrom", "ReadWithRangeSuffix", "ReadWithVersion",
 	}
 	if !slices.Equal(options, want) {
 		t.Fatalf("exported read options = %v, want %v", options, want)
@@ -278,6 +300,51 @@ func TestCopyOptionsExportedSet(t *testing.T) {
 	}
 	if !slices.Equal(options, want) {
 		t.Fatalf("exported copy options = %v, want %v", options, want)
+	}
+}
+
+func TestRenameOptionsExportedSet(t *testing.T) {
+	options := exportedFuncs(t, "RenameWith")
+	want := []string{"RenameWithIfNotExists"}
+	if !slices.Equal(options, want) {
+		t.Fatalf("exported rename options = %v, want %v", options, want)
+	}
+}
+
+func TestRenameOptionsOnFs(t *testing.T) {
+	requireLocalCLibrary(t)
+	op, err := NewOperator("fs", OperatorOptions{"root": t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer op.Close()
+	ctx := t.Context()
+	if _, err := op.Write(ctx, "dest", []byte("original")); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		src  string
+		opts []WithRenameFn
+	}{
+		{"omitted", nil},
+		{"explicit-false", []WithRenameFn{RenameWithIfNotExists(false)}},
+		{"last-wins", []WithRenameFn{RenameWithIfNotExists(true), nil, RenameWithIfNotExists(false)}},
+	} {
+		if _, err := op.Write(ctx, tc.src, []byte(tc.src)); err != nil {
+			t.Fatal(err)
+		}
+		if err := op.RenameWithOptions(ctx, tc.src, "dest", tc.opts...); err != nil {
+			t.Fatal(err)
+		}
+		if data, err := op.Read(ctx, "dest"); err != nil || string(data) != tc.src {
+			t.Fatalf("Read(dest) = %q, %v, want %q", data, err, tc.src)
+		}
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	err = op.RenameWithOptions(cancelled, "dest", "other", RenameWithIfNotExists(true))
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("RenameWithOptions = %v, want context.Canceled", err)
 	}
 }
 
@@ -844,6 +911,15 @@ func TestReadOptionsOnMemory(t *testing.T) {
 		{"range_shorter_than_limit", "file", []WithReadFn{ReadWithRange(2, 2), ReadWithLimit(3)}, "23"},
 		{"short_read", "file", []WithReadFn{ReadWithRange(14, 8), ReadWithLimit(8)}, "ef"},
 		{"range_from", "file", []WithReadFn{ReadWithRangeFrom(12)}, "cdef"},
+		{"suffix", "file", []WithReadFn{ReadWithRangeSuffix(4)}, "cdef"},
+		{"suffix_zero", "missing", []WithReadFn{ReadWithRangeSuffix(0)}, ""},
+		{"suffix_longer_than_file", "file", []WithReadFn{ReadWithRangeSuffix(20)}, "0123456789abcdef"},
+		{"suffix_chunked", "file", []WithReadFn{ReadWithRangeSuffix(5), ReadWithChunk(2)}, "bcdef"},
+		{"limit_with_suffix", "file", []WithReadFn{ReadWithRangeSuffix(5), ReadWithLimit(2)}, "bc"},
+		{"suffix_after_range", "file", []WithReadFn{ReadWithRange(2, 3), ReadWithRangeSuffix(4)}, "cdef"},
+		{"suffix_after_range_from", "file", []WithReadFn{ReadWithRangeFrom(12), ReadWithRangeSuffix(2)}, "ef"},
+		{"range_after_suffix", "file", []WithReadFn{ReadWithRangeSuffix(4), ReadWithRange(2, 3)}, "234"},
+		{"range_from_after_suffix", "file", []WithReadFn{ReadWithRangeSuffix(2), ReadWithRangeFrom(12)}, "cdef"},
 		{"last_range_wins", "file", []WithReadFn{ReadWithRangeFrom(12), ReadWithRange(2, 3)}, "234"},
 		{"last_range_from_wins", "file", []WithReadFn{ReadWithRange(2, 3), ReadWithRangeFrom(12)}, "cdef"},
 		{"offset_at_end", "file", []WithReadFn{ReadWithRangeFrom(16)}, ""},
@@ -895,6 +971,7 @@ func TestReadOptionsOnMemory(t *testing.T) {
 		{"if_version_not_match", "file", []WithReadFn{ReadWithIfVersionNotMatch("v1")}, CodeUnsupported},
 		{"if_modified_since", "file", []WithReadFn{ReadWithIfModifiedSince(now)}, CodeUnsupported},
 		{"if_unmodified_since", "file", []WithReadFn{ReadWithIfUnmodifiedSince(now)}, CodeUnsupported},
+		{"suffix_zero_if_match", "missing", []WithReadFn{ReadWithRangeSuffix(0), ReadWithIfMatch(`"etag"`)}, CodeUnsupported},
 		{"empty_range_if_match", "missing", []WithReadFn{ReadWithRange(0, 0), ReadWithIfMatch(`"etag"`)}, CodeUnsupported},
 		{"out_of_range_time", "file", []WithReadFn{ReadWithIfModifiedSince(time.Date(100000, 1, 1, 0, 0, 0, 0, time.UTC))}, CodeConfigInvalid},
 		{"length_past_end", "file", []WithReadFn{ReadWithRange(10, 100)}, CodeUnexpected},
@@ -931,6 +1008,9 @@ func TestReadOptionsReachC(t *testing.T) {
 	}
 	ffi.cReadOptionsSetRangeFrom = func(_ *opendalReadOptions, offset uint64) {
 		got["range_from"] = offset
+	}
+	ffi.cReadOptionsSetRangeSuffix = func(_ *opendalReadOptions, length uint64) {
+		got["range_suffix"] = length
 	}
 	for name, setter := range map[string]*func(*opendalReadOptions, *byte){
 		"version":                      &ffi.cReadOptionsSetVersion,
@@ -1044,6 +1124,13 @@ func TestReadOptionsReachC(t *testing.T) {
 	}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("zero options reached C setters %v, err %v, want %v", got, err, want)
+	}
+
+	clear(got)
+	_, err = newOpendalReadOptions(ffi, parseReadOptions(ReadWithRange(1, 2), ReadWithRangeSuffix(0)))
+	want = map[string]any{"range_suffix": uint64(0)}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("suffix reached C setters %v, err %v, want %v", got, err, want)
 	}
 
 	clear(got)

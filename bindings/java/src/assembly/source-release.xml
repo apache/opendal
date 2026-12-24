@@ -26,7 +26,7 @@
         <format>zip</format>
     </formats>
     <fileSets>
-        <!-- Keep the repository layout so Cargo's ../../core dependency resolves. -->
+        <!-- Keep the repository layout so Cargo's ../../rust/opendal dependency resolves. -->
         <fileSet>
             <directory>${project.basedir}</directory>
             <outputDirectory>bindings/java</outputDirectory>
@@ -39,8 +39,8 @@
             </excludes>
         </fileSet>
         <fileSet>
-            <directory>${project.basedir}/../../core</directory>
-            <outputDirectory>core</outputDirectory>
+            <directory>${project.basedir}/../../rust</directory>
+            <outputDirectory>rust</outputDirectory>
             <excludes>
                 <exclude>target/**</exclude>
                 <exclude>**/target/**</exclude>
@@ -50,6 +50,7 @@
             <directory>${project.basedir}/../..</directory>
             <outputDirectory>/</outputDirectory>
             <includes>
+                <include>CHANGELOG.md</include>
                 <include>LICENSE</include>
                 <include>NOTICE</include>
             </includes>

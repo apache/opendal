@@ -410,6 +410,8 @@
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-assembly-plugin</artifactId>
+                        <!-- Older archivers store absolute build-host paths for Rust symlinks. -->
+                        <version>3.8.0</version>
                         <executions>
                             <execution>
                                 <id>source-release-assembly</id>

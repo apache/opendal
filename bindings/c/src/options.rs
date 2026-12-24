@@ -880,6 +880,69 @@ impl opendal_delete_options {
     }
 }
 
+/// \brief Options for creating a `opendal_deleter`.
+///
+/// # Groups
+/// - Execution: `concurrent`.
+///
+/// Allocate with `opendal_deleter_options_new()` and release with
+/// `opendal_deleter_options_free()`. Pass NULL to an operation to use its default
+/// options. The handle can be reused across operations. Keep it valid and unchanged
+/// until each call using it returns.
+///
+/// @see opendal_operator_deleter_with
+/// @see opendal_deleter_options_new
+/// @see opendal_deleter_options_free
+/// @see opendal_deleter_options_set_concurrent
+#[derive(Default)]
+pub struct opendal_deleter_options {
+    inner: options::DeleterOptions,
+}
+
+impl opendal_deleter_options {
+    /// \brief Allocate an opaque opendal_deleter_options handle with default options.
+    ///
+    /// @return A handle to release with opendal_deleter_options_free().
+    #[no_mangle]
+    pub extern "C" fn opendal_deleter_options_new() -> *mut Self {
+        Box::into_raw(Box::new(Self::default()))
+    }
+
+    /// \brief Set `concurrent`.
+    ///
+    /// Maximum number of in-flight backend tasks.
+    ///
+    /// Defaults to `0`. Both `0` and `1` run one backend task at a time. Each
+    /// task handles an individual deletion or one batch when the service
+    /// supports batching. A service can use multiple requests to process a
+    /// single task.
+    ///
+    /// @param opts The opendal_deleter_options to modify, or NULL for a no-op.
+    /// @param concurrent The value to set. The default is 0.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_deleter_options_set_concurrent(
+        opts: *mut opendal_deleter_options,
+        concurrent: usize,
+    ) {
+        if let Some(opts) = opts.as_mut() {
+            opts.inner.concurrent = concurrent;
+        }
+    }
+
+    /// \brief Release a opendal_deleter_options handle.
+    ///
+    /// @param opts A handle returned by opendal_deleter_options_new(), or NULL.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_deleter_options_free(opts: *mut opendal_deleter_options) {
+        if !opts.is_null() {
+            drop(Box::from_raw(opts));
+        }
+    }
+    pub(crate) fn to_core(&self) -> options::DeleterOptions {
+        self.inner.clone()
+    }
+}
+
 /// \brief Options for read operations.
 ///
 /// Each condition checks the file being read, and every condition must hold
@@ -906,6 +969,7 @@ impl opendal_delete_options {
 /// @see opendal_read_options_free
 /// @see opendal_read_options_set_range
 /// @see opendal_read_options_set_range_from
+/// @see opendal_read_options_set_range_suffix
 /// @see opendal_read_options_set_limit
 /// @see opendal_read_options_set_version
 /// @see opendal_read_options_set_if_match
@@ -982,6 +1046,25 @@ impl opendal_read_options {
     ) {
         if let Some(opts) = opts.as_mut() {
             opts.inner.range = BytesRange::new(offset, None);
+        }
+    }
+
+    /// \brief Read the last `length` bytes of the file.
+    ///
+    /// If the file is shorter, the read returns the whole file. A length of zero
+    /// returns an empty buffer after option and capability validation without
+    /// accessing storage. The last range setting wins. A read limit applies from
+    /// the start of the selected suffix.
+    ///
+    /// @param opts The opendal_read_options to modify, or NULL for a no-op.
+    /// @param length The number of bytes to read.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_read_options_set_range_suffix(
+        opts: *mut opendal_read_options,
+        length: u64,
+    ) {
+        if let Some(opts) = opts.as_mut() {
+            opts.inner.range = BytesRange::suffix(length);
         }
     }
 
@@ -1262,9 +1345,12 @@ impl opendal_read_options {
     /// based on their own needs.
     /// `0` has the same behavior as leaving it unset.
     ///
-    /// A chunked open-ended read stats the file to learn its length unless
-    /// `content_length_hint` is set. The stat carries the requested version and
-    /// conditions and requires their corresponding stat capabilities.
+    /// A chunked open-ended or nonempty suffix read can stat the file to learn
+    /// its length. The stat carries the requested version and conditions and
+    /// requires their corresponding capabilities. A configured
+    /// `content_length_hint` supplies the length directly. If a native suffix
+    /// read cannot obtain a length, OpenDAL streams the requested suffix in a
+    /// single request.
     ///
     /// @param opts The opendal_read_options to modify, or NULL for a no-op.
     /// @param chunk The value to set.
@@ -2953,6 +3039,77 @@ impl opendal_copy_options {
         }
     }
     pub(crate) fn to_core(&self) -> options::CopyOptions {
+        self.inner.clone()
+    }
+}
+
+/// \brief Options for rename operations.
+///
+/// The condition checks the destination file, never the source. A missing
+/// source fails the rename with `OPENDAL_NOT_FOUND`; when a
+/// condition error applies at the same time, which error the rename returns
+/// is unspecified.
+///
+/// See the conditional operation specification
+/// for the complete cross-operation contract.
+///
+/// Allocate with `opendal_rename_options_new()` and release with
+/// `opendal_rename_options_free()`. Pass NULL to an operation to use its default
+/// options. The handle can be reused across operations. Keep it valid and unchanged
+/// until each call using it returns.
+///
+/// @see opendal_operator_rename_with
+/// @see opendal_rename_options_new
+/// @see opendal_rename_options_free
+/// @see opendal_rename_options_set_if_not_exists
+#[derive(Default)]
+pub struct opendal_rename_options {
+    inner: options::RenameOptions,
+}
+
+impl opendal_rename_options {
+    /// \brief Allocate an opaque opendal_rename_options handle with default options.
+    ///
+    /// @return A handle to release with opendal_rename_options_free().
+    #[no_mangle]
+    pub extern "C" fn opendal_rename_options_new() -> *mut Self {
+        Box::into_raw(Box::new(Self::default()))
+    }
+
+    /// \brief Set `if_not_exists`.
+    ///
+    /// Rename only when no file exists at the destination path.
+    ///
+    /// The condition succeeds when the destination path is empty. An
+    /// existing destination file fails the rename with
+    /// `OPENDAL_CONDITION_NOT_MATCH`.
+    ///
+    /// The operation returns `OPENDAL_UNSUPPORTED` when the
+    /// service does not advertise
+    /// `OPENDAL_CAP_RENAME_WITH_IF_NOT_EXISTS`.
+    ///
+    /// @param opts The opendal_rename_options to modify, or NULL for a no-op.
+    /// @param if_not_exists The value to set.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_rename_options_set_if_not_exists(
+        opts: *mut opendal_rename_options,
+        if_not_exists: bool,
+    ) {
+        if let Some(opts) = opts.as_mut() {
+            opts.inner.if_not_exists = if_not_exists;
+        }
+    }
+
+    /// \brief Release a opendal_rename_options handle.
+    ///
+    /// @param opts A handle returned by opendal_rename_options_new(), or NULL.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_rename_options_free(opts: *mut opendal_rename_options) {
+        if !opts.is_null() {
+            drop(Box::from_raw(opts));
+        }
+    }
+    pub(crate) fn to_core(&self) -> options::RenameOptions {
         self.inner.clone()
     }
 }

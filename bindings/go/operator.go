@@ -55,13 +55,32 @@ import (
 //
 // Note: This example assumes proper error handling and import statements.
 func (op *Operator) Rename(ctx context.Context, src, dest string) error {
+	return op.RenameWithOptions(ctx, src, dest)
+}
+
+// RenameWithOptions moves src to dest. By default it overwrites an existing file
+// like [Operator.Rename]. Pass RenameWithIfNotExists(true) to require an absent
+// destination on services that support [Capability.RenameWithIfNotExists].
+func (op *Operator) RenameWithOptions(ctx context.Context, src, dest string, opts ...WithRenameFn) error {
 	inner, release, err := op.acquire()
 	if err != nil {
 		return err
 	}
 	defer release()
+	if err := checkContext(ctx); err != nil {
+		return err
+	}
+
+	var cOpts *opendalRenameOptions
+	if len(opts) > 0 {
+		cOpts, err = newOpendalRenameOptions(op.ffi, parseRenameOptions(opts...))
+		if err != nil {
+			return err
+		}
+		defer op.ffi.cRenameOptionsFree(cOpts)
+	}
 	return withCancelToken(op.ffi, ctx, func(token *opendalCancelToken) error {
-		return op.ffi.operatorRename(inner, src, dest, token)
+		return op.ffi.operatorRename(inner, src, dest, cOpts, token)
 	})
 }
 
@@ -137,7 +156,7 @@ func (ffi *bindings) operatorOptionsSet(opts *operatorOptions, key, value string
 	return nil
 }
 
-func (ffi *bindings) operatorRename(op *opendalOperator, src, dest string, cancel *opendalCancelToken) (err error) {
+func (ffi *bindings) operatorRename(op *opendalOperator, src, dest string, opts *opendalRenameOptions, cancel *opendalCancelToken) (err error) {
 	var (
 		byteSrc  *byte
 		byteDest *byte
@@ -150,7 +169,7 @@ func (ffi *bindings) operatorRename(op *opendalOperator, src, dest string, cance
 	if err != nil {
 		return err
 	}
-	e := ffi.cOperatorRename(op, byteSrc, byteDest, cancel)
+	e := ffi.cOperatorRename(op, byteSrc, byteDest, opts, cancel)
 	runtime.KeepAlive(byteSrc)
 	runtime.KeepAlive(byteDest)
 	return parseError(ffi, e)

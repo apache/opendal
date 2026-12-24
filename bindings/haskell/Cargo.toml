@@ -33,7 +33,7 @@ doc = false
 [dependencies]
 log = { version = "0.4", features = ["std"] }
 # The checkout uses the local core. The Cabal sdist pins the matching crates.io version.
-opendal = { version = ">=0", path = "../../core", features = [
+opendal = { version = ">=0", path = "../../rust/opendal", features = [
   "blocking",
   # These are default features before v0.46. TODO: change to optional features
   "services-azblob",

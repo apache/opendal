@@ -578,6 +578,24 @@ typedef struct opendal_copy_options opendal_copy_options;
 typedef struct opendal_delete_options opendal_delete_options;
 
 /**
+ * \brief Options for creating a `opendal_deleter`.
+ *
+ * # Groups
+ * - Execution: `concurrent`.
+ *
+ * Allocate with `opendal_deleter_options_new()` and release with
+ * `opendal_deleter_options_free()`. Pass NULL to an operation to use its default
+ * options. The handle can be reused across operations. Keep it valid and unchanged
+ * until each call using it returns.
+ *
+ * @see opendal_operator_deleter_with
+ * @see opendal_deleter_options_new
+ * @see opendal_deleter_options_free
+ * @see opendal_deleter_options_set_concurrent
+ */
+typedef struct opendal_deleter_options opendal_deleter_options;
+
+/**
  * \brief Options for list operations.
  *
  * # Groups
@@ -634,6 +652,7 @@ typedef struct opendal_presigned_request_inner opendal_presigned_request_inner;
  * @see opendal_read_options_free
  * @see opendal_read_options_set_range
  * @see opendal_read_options_set_range_from
+ * @see opendal_read_options_set_range_suffix
  * @see opendal_read_options_set_limit
  * @see opendal_read_options_set_version
  * @see opendal_read_options_set_if_match
@@ -700,6 +719,29 @@ typedef struct opendal_read_options opendal_read_options;
  * @see opendal_reader_options_set_prefetch
  */
 typedef struct opendal_reader_options opendal_reader_options;
+
+/**
+ * \brief Options for rename operations.
+ *
+ * The condition checks the destination file, never the source. A missing
+ * source fails the rename with `OPENDAL_NOT_FOUND`; when a
+ * condition error applies at the same time, which error the rename returns
+ * is unspecified.
+ *
+ * See the conditional operation specification
+ * for the complete cross-operation contract.
+ *
+ * Allocate with `opendal_rename_options_new()` and release with
+ * `opendal_rename_options_free()`. Pass NULL to an operation to use its default
+ * options. The handle can be reused across operations. Keep it valid and unchanged
+ * until each call using it returns.
+ *
+ * @see opendal_operator_rename_with
+ * @see opendal_rename_options_new
+ * @see opendal_rename_options_free
+ * @see opendal_rename_options_set_if_not_exists
+ */
+typedef struct opendal_rename_options opendal_rename_options;
 
 /**
  * \brief Options for restore operations.
@@ -1479,6 +1521,24 @@ char *opendal_metadata_version(const struct opendal_metadata *self);
  * \note: The returned user metadata is on heap, free it with opendal_metadata_user_metadata_free().
  */
 struct opendal_metadata_user_metadata *opendal_metadata_get_user_metadata(const struct opendal_metadata *self);
+
+/**
+ * \brief Return this entry's full-file checksum, if available.
+ *
+ * @param digest Writable output for the raw digest bytes (big-endian for CRCs).
+ * The bytes outlive the metadata. Call opendal_bytes_free() before reusing
+ * the output or when done with it.
+ * @return A library-owned NUL-terminated algorithm name
+ * (crc32c, crc64nvme, crc64ecma, md5, sha1, sha256), valid while the library
+ * is loaded. If absent, returns NULL and sets *digest to empty.
+ * A NULL digest pointer returns NULL.
+ *
+ * # Safety
+ * A non-NULL digest must point to writable, properly aligned storage for
+ * one opendal_bytes that does not overlap the metadata.
+ */
+const char *opendal_metadata_checksum(const struct opendal_metadata *self,
+                                      struct opendal_bytes *digest);
 
 /**
  * \brief Return whether the path represents a file
@@ -2525,6 +2585,40 @@ struct opendal_error *opendal_operator_rename_with_cancel(const struct opendal_o
                                                           const struct opendal_cancel_token *cancel);
 
 /**
+ * \brief Rename `src` to `dest` with optional destination conditions.
+ *
+ * Pass NULL for `opts` to use the defaults of `opendal_operator_rename`.
+ * Returns NULL on success. Free any returned error with `opendal_error_free`.
+ *
+ * # Safety
+ *
+ * `src` and `dest` must be valid NUL-terminated UTF-8 strings. Keep the paths
+ * and any non-NULL options handle valid and unchanged until the call returns.
+ */
+struct opendal_error *opendal_operator_rename_with(const struct opendal_operator *op,
+                                                   const char *src,
+                                                   const char *dest,
+                                                   const struct opendal_rename_options *opts);
+
+/**
+ * \brief Rename `src` to `dest` with options and optional cancellation.
+ *
+ * Pass NULL for `opts` to use defaults and NULL for `cancel` to run without
+ * cancellation. Returns NULL on success. Free any error with `opendal_error_free`.
+ *
+ * # Safety
+ *
+ * `src` and `dest` must be valid NUL-terminated UTF-8 strings. Keep the paths
+ * and any non-NULL options handle valid and unchanged until the call returns.
+ * A non-NULL cancellation token must remain valid for the duration of the call.
+ */
+struct opendal_error *opendal_operator_rename_with_options_and_cancel(const struct opendal_operator *op,
+                                                                      const char *src,
+                                                                      const char *dest,
+                                                                      const struct opendal_rename_options *opts,
+                                                                      const struct opendal_cancel_token *cancel);
+
+/**
  * \brief Blocking copy the object in `path`.
  *
  * Copy the object in `src` to `dest` blocking by `op`.
@@ -2763,6 +2857,29 @@ struct opendal_error *opendal_operator_deleter(const struct opendal_operator *op
 struct opendal_error *opendal_operator_deleter_with_cancel(const struct opendal_operator *op,
                                                            const struct opendal_cancel_token *cancel,
                                                            struct opendal_deleter **deleter_out);
+
+/**
+ * \brief Create a deleter with optional concurrency and cancellation.
+ *
+ * Pass NULL for `opts` to use the default of one backend task at a time.
+ * The caller can free `opts` as soon as this function returns. Pass NULL for
+ * `cancel` to disable cancellation. The token applies only to creation.
+ *
+ * On success, returns NULL and writes a handle to `*deleter_out`. Call
+ * `opendal_deleter_flush` to finish pending deletions and `opendal_deleter_free`
+ * to release the handle. On failure, writes NULL to `*deleter_out` and returns
+ * an error (`OPENDAL_CANCELLED` on cancellation).
+ *
+ * # Safety
+ *
+ * * Non-NULL `opts` must remain valid and unchanged for the call.
+ * * Non-NULL `cancel` must remain valid for the call.
+ * * `deleter_out` must point to writable storage for an `opendal_deleter *`.
+ */
+struct opendal_error *opendal_operator_deleter_with_options(const struct opendal_operator *op,
+                                                            const struct opendal_deleter_options *opts,
+                                                            const struct opendal_cancel_token *cancel,
+                                                            struct opendal_deleter **deleter_out);
 
 /**
  * \brief Get information of underlying accessor.
@@ -3586,6 +3703,36 @@ void opendal_delete_options_set_if_not_changed(struct opendal_delete_options *op
 void opendal_delete_options_free(struct opendal_delete_options *opts);
 
 /**
+ * \brief Allocate an opaque opendal_deleter_options handle with default options.
+ *
+ * @return A handle to release with opendal_deleter_options_free().
+ */
+struct opendal_deleter_options *opendal_deleter_options_new(void);
+
+/**
+ * \brief Set `concurrent`.
+ *
+ * Maximum number of in-flight backend tasks.
+ *
+ * Defaults to `0`. Both `0` and `1` run one backend task at a time. Each
+ * task handles an individual deletion or one batch when the service
+ * supports batching. A service can use multiple requests to process a
+ * single task.
+ *
+ * @param opts The opendal_deleter_options to modify, or NULL for a no-op.
+ * @param concurrent The value to set. The default is 0.
+ */
+void opendal_deleter_options_set_concurrent(struct opendal_deleter_options *opts,
+                                            uintptr_t concurrent);
+
+/**
+ * \brief Release a opendal_deleter_options handle.
+ *
+ * @param opts A handle returned by opendal_deleter_options_new(), or NULL.
+ */
+void opendal_deleter_options_free(struct opendal_deleter_options *opts);
+
+/**
  * \brief Allocate an opaque opendal_read_options handle with default options.
  *
  * @return A handle to release with opendal_read_options_free().
@@ -3628,6 +3775,19 @@ void opendal_read_options_set_range(struct opendal_read_options *opts,
  * @param offset The byte offset to read from.
  */
 void opendal_read_options_set_range_from(struct opendal_read_options *opts, uint64_t offset);
+
+/**
+ * \brief Read the last `length` bytes of the file.
+ *
+ * If the file is shorter, the read returns the whole file. A length of zero
+ * returns an empty buffer after option and capability validation without
+ * accessing storage. The last range setting wins. A read limit applies from
+ * the start of the selected suffix.
+ *
+ * @param opts The opendal_read_options to modify, or NULL for a no-op.
+ * @param length The number of bytes to read.
+ */
+void opendal_read_options_set_range_suffix(struct opendal_read_options *opts, uint64_t length);
 
 /**
  * \brief Set `limit`.
@@ -3833,9 +3993,12 @@ void opendal_read_options_set_concurrent(struct opendal_read_options *opts, uint
  * based on their own needs.
  * `0` has the same behavior as leaving it unset.
  *
- * A chunked open-ended read stats the file to learn its length unless
- * `content_length_hint` is set. The stat carries the requested version and
- * conditions and requires their corresponding stat capabilities.
+ * A chunked open-ended or nonempty suffix read can stat the file to learn
+ * its length. The stat carries the requested version and conditions and
+ * requires their corresponding capabilities. A configured
+ * `content_length_hint` supplies the length directly. If a native suffix
+ * read cannot obtain a length, OpenDAL streams the requested suffix in a
+ * single request.
  *
  * @param opts The opendal_read_options to modify, or NULL for a no-op.
  * @param chunk The value to set.
@@ -4924,6 +5087,39 @@ void opendal_copy_options_set_replace_metadata(struct opendal_copy_options *opts
  * @param opts A handle returned by opendal_copy_options_new(), or NULL.
  */
 void opendal_copy_options_free(struct opendal_copy_options *opts);
+
+/**
+ * \brief Allocate an opaque opendal_rename_options handle with default options.
+ *
+ * @return A handle to release with opendal_rename_options_free().
+ */
+struct opendal_rename_options *opendal_rename_options_new(void);
+
+/**
+ * \brief Set `if_not_exists`.
+ *
+ * Rename only when no file exists at the destination path.
+ *
+ * The condition succeeds when the destination path is empty. An
+ * existing destination file fails the rename with
+ * `OPENDAL_CONDITION_NOT_MATCH`.
+ *
+ * The operation returns `OPENDAL_UNSUPPORTED` when the
+ * service does not advertise
+ * `OPENDAL_CAP_RENAME_WITH_IF_NOT_EXISTS`.
+ *
+ * @param opts The opendal_rename_options to modify, or NULL for a no-op.
+ * @param if_not_exists The value to set.
+ */
+void opendal_rename_options_set_if_not_exists(struct opendal_rename_options *opts,
+                                              bool if_not_exists);
+
+/**
+ * \brief Release a opendal_rename_options handle.
+ *
+ * @param opts A handle returned by opendal_rename_options_new(), or NULL.
+ */
+void opendal_rename_options_free(struct opendal_rename_options *opts);
 
 /**
  * \brief Allocate an opaque opendal_restore_options handle with default options.

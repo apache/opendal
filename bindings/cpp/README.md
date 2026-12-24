@@ -16,7 +16,7 @@ service.
 - **User guide**: [opendal.apache.org/docs/bindings/cpp](https://opendal.apache.org/docs/bindings/cpp)
 - **Services & configuration**: [opendal.apache.org/services](https://opendal.apache.org/services)
 - **Source**: [`bindings/cpp/`](https://github.com/apache/opendal/tree/main/bindings/cpp)
-- **Examples**: [`examples/cpp/`](https://github.com/apache/opendal/tree/main/examples/cpp)
+- **Examples**: [`bindings/cpp/examples/`](https://github.com/apache/opendal/tree/main/bindings/cpp/examples)
 - **Upgrade guide**: [`upgrade.md`](./upgrade.md)
 
 ## Integration via CMake
@@ -72,7 +72,7 @@ make
 ### CMake options
 
 `OPENDAL_FEATURES` takes a comma-separated list of Cargo features. Use the
-`opendal/` prefix for service features listed in the [core Cargo.toml](https://github.com/apache/opendal/blob/main/core/Cargo.toml).
+`opendal/` prefix for service features listed in the [facade Cargo.toml](https://github.com/apache/opendal/blob/main/rust/opendal/Cargo.toml).
 To add S3, rerun CMake from `bindings/cpp/build`:
 
 ```shell

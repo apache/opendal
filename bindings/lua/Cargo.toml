@@ -39,7 +39,7 @@ mlua = { version = "0.12", features = [
   "macros",
 ], default-features = false, optional = true }
 # this crate won't be published, we always use the local version
-opendal = { version = ">=0", path = "../../core", features = [
+opendal = { version = ">=0", path = "../../rust/opendal", features = [
   "blocking",
   # These are default features before v0.46. TODO: change to optional features
   "services-azblob",

@@ -44,6 +44,13 @@ pub fn main() !void {
 
     // Delete.
     try op.delete("/hello.txt");
+
+    // Use a trailing slash to limit recursive deletion to this directory.
+    try op.write("/logs/today.txt", "done");
+    const options = opendal.c.opendal_delete_options_new();
+    defer opendal.c.opendal_delete_options_free(options);
+    opendal.c.opendal_delete_options_set_recursive(options, true);
+    try op.deleteWith("/logs/", options);
     std.debug.print("done\n", .{});
 }
 // ANCHOR_END: quickstart

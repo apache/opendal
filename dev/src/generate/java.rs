@@ -280,7 +280,7 @@ pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
 }
 
 fn generate_service_config(workspace_dir: &Path, services: Services) -> Result<()> {
-    let error_kinds = error_kind_variants(&workspace_dir.join("core/core/src/types/error.rs"))?;
+    let error_kinds = error_kind_variants(&workspace_dir.join("rust/core/src/types/error.rs"))?;
     let srvs = sorted_services(services, enabled_service);
     let mut env = Environment::new();
     env.add_template_owned("java", include_str!("java.j2").replace("\r\n", "\n"))?;
@@ -299,7 +299,7 @@ fn generate_service_config(workspace_dir: &Path, services: Services) -> Result<(
 }
 
 fn generate_capability(workspace_dir: &Path) -> Result<()> {
-    let source = workspace_dir.join("core/core/src/types/capability.rs");
+    let source = workspace_dir.join("rust/core/src/types/capability.rs");
     let manifest = capability::parse_manifest(&source)?;
     let java_field = |field: capability::ManifestEntry| CapabilityField {
         camel: case_java_field_name(&field.name),
@@ -477,7 +477,7 @@ fn build_metadata_fields(parsed: Vec<metadata::MetadataField>) -> Result<Vec<Met
 }
 
 fn generate_metadata(workspace_dir: &Path) -> Result<Vec<MetadataField>> {
-    let source = workspace_dir.join("core/core/src/types/metadata.rs");
+    let source = workspace_dir.join("rust/core/src/types/metadata.rs");
     let fields = build_metadata_fields(metadata::parse(&source)?)?;
 
     let mut env = Environment::new();
@@ -507,7 +507,7 @@ fn generate_metadata(workspace_dir: &Path) -> Result<Vec<MetadataField>> {
 }
 
 fn generate_options(workspace_dir: &Path, metadata_fields: &[MetadataField]) -> Result<()> {
-    let source = workspace_dir.join("core/core/src/types/options.rs");
+    let source = workspace_dir.join("rust/core/src/types/options.rs");
     let parsed = core_options::parse(&source)?;
     let env = Environment::new();
     let template_src = include_str!("java/options_java.j2").replace("\r\n", "\n");
@@ -1212,7 +1212,7 @@ mod tests {
     use super::*;
 
     fn core_options_structs() -> Vec<OptionsStruct> {
-        let path = crate::workspace_dir().join("core/core/src/types/options.rs");
+        let path = crate::workspace_dir().join("rust/core/src/types/options.rs");
         core_options::parse(&path).expect("core options must parse")
     }
 
@@ -1874,7 +1874,7 @@ mod tests {
     }
 
     fn core_metadata_fields() -> Vec<metadata::MetadataField> {
-        let source = crate::workspace_dir().join("core/core/src/types/metadata.rs");
+        let source = crate::workspace_dir().join("rust/core/src/types/metadata.rs");
         metadata::parse(&source).expect("core metadata must parse")
     }
 

@@ -738,6 +738,53 @@ func newOpendalDeleteOptions(ffi *bindings, o *deleteOptions) (*opendalDeleteOpt
 	return cOpts, nil
 }
 
+// WithDeleterFn is a functional option for creating a `Deleter`.
+//
+// # Groups
+//   - Execution: `DeleterWithConcurrent`.
+type WithDeleterFn func(*deleterOptions)
+
+// DeleterWithConcurrent sets the concurrent option.
+//
+// Maximum number of in-flight backend tasks.
+//
+// Defaults to `0`. Both `0` and `1` run one backend task at a time. Each
+// task handles an individual deletion or one batch when the service
+// supports batching. A service can use multiple requests to process a
+// single task.
+//
+// A value of 0 leaves it unset.
+func DeleterWithConcurrent(concurrent uint) WithDeleterFn {
+	return func(o *deleterOptions) {
+		o.concurrent = concurrent
+	}
+}
+
+type deleterOptions struct {
+	concurrent uint
+}
+
+func parseDeleterOptions(opts ...WithDeleterFn) *deleterOptions {
+	o := &deleterOptions{}
+	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
+		opt(o)
+	}
+	return o
+}
+
+// newOpendalDeleterOptions builds the C options from o. On error it frees
+// them. On success, the caller frees the handle, which owns copies of its inputs.
+func newOpendalDeleterOptions(ffi *bindings, o *deleterOptions) (*opendalDeleterOptions, error) {
+	cOpts := ffi.cDeleterOptionsNew()
+	if o.concurrent != 0 {
+		ffi.cDeleterOptionsSetConcurrent(cOpts, o.concurrent)
+	}
+	return cOpts, nil
+}
+
 // WithReadFn is a functional option for read operations.
 //
 // Each condition checks the file being read, and every condition must hold
@@ -770,7 +817,7 @@ type WithReadFn func(*readOptions)
 // `length` requires the full requested range.
 func ReadWithRange(offset, length uint64) WithReadFn {
 	return func(o *readOptions) {
-		o.hasRange = true
+		o.hasRangeOffset = true
 		o.hasRangeLength = true
 		o.rangeOffset = offset
 		o.rangeLength = length
@@ -787,10 +834,25 @@ func ReadWithRange(offset, length uint64) WithReadFn {
 // on the service and on `ReadWithChunk`.
 func ReadWithRangeFrom(offset uint64) WithReadFn {
 	return func(o *readOptions) {
-		o.hasRange = true
+		o.hasRangeOffset = true
 		o.hasRangeLength = false
 		o.rangeOffset = offset
 		o.rangeLength = 0
+	}
+}
+
+// ReadWithRangeSuffix reads the last length bytes of the file.
+//
+// If the file is shorter, the read returns the whole file. A length of zero
+// returns an empty buffer after option and capability validation without
+// accessing storage. The last range setting wins. A read limit applies from
+// the start of the selected suffix.
+func ReadWithRangeSuffix(length uint64) WithReadFn {
+	return func(o *readOptions) {
+		o.hasRangeOffset = false
+		o.hasRangeLength = true
+		o.rangeOffset = 0
+		o.rangeLength = length
 	}
 }
 
@@ -981,9 +1043,12 @@ func ReadWithConcurrent(concurrent uint) WithReadFn {
 // based on their own needs.
 // `0` has the same behavior as leaving it unset.
 //
-// A chunked open-ended read stats the file to learn its length unless
-// `ReadWithContentLengthHint` is set. The stat carries the requested version and
-// conditions and requires their corresponding stat capabilities.
+// A chunked open-ended or nonempty suffix read can stat the file to learn
+// its length. The stat carries the requested version and conditions and
+// requires their corresponding capabilities. A configured
+// `ReadWithContentLengthHint` supplies the length directly. If a native suffix
+// read cannot obtain a length, OpenDAL streams the requested suffix in a
+// single request.
 //
 // A value of 0 leaves it unset.
 func ReadWithChunk(chunk uint) WithReadFn {
@@ -1054,7 +1119,7 @@ func ReadWithOverrideContentDisposition(contentDisposition string) WithReadFn {
 }
 
 type readOptions struct {
-	hasRange                   bool
+	hasRangeOffset             bool
 	hasRangeLength             bool
 	rangeOffset                uint64
 	rangeLength                uint64
@@ -1090,12 +1155,13 @@ func parseReadOptions(opts ...WithReadFn) *readOptions {
 // them. On success, the caller frees the handle, which owns copies of its inputs.
 func newOpendalReadOptions(ffi *bindings, o *readOptions) (*opendalReadOptions, error) {
 	cOpts := ffi.cReadOptionsNew()
-	if o.hasRange {
-		if o.hasRangeLength {
-			ffi.cReadOptionsSetRange(cOpts, o.rangeOffset, o.rangeLength)
-		} else {
-			ffi.cReadOptionsSetRangeFrom(cOpts, o.rangeOffset)
-		}
+	switch {
+	case o.hasRangeOffset && o.hasRangeLength:
+		ffi.cReadOptionsSetRange(cOpts, o.rangeOffset, o.rangeLength)
+	case o.hasRangeOffset:
+		ffi.cReadOptionsSetRangeFrom(cOpts, o.rangeOffset)
+	case o.hasRangeLength:
+		ffi.cReadOptionsSetRangeSuffix(cOpts, o.rangeLength)
 	}
 	if o.limit != nil {
 		ffi.cReadOptionsSetLimit(cOpts, *o.limit)
@@ -2549,6 +2615,57 @@ func newOpendalCopyOptions(ffi *bindings, o *copyOptions) (*opendalCopyOptions, 
 	return cOpts, nil
 }
 
+// WithRenameFn is a functional option for rename operations.
+//
+// The condition checks the destination file, never the source. A missing
+// source fails the rename with an `*Error` whose `Code()` is `CodeNotFound`; when a
+// condition error applies at the same time, which error the rename returns
+// is unspecified.
+//
+// See the conditional operation specification
+// for the complete cross-operation contract.
+type WithRenameFn func(*renameOptions)
+
+// RenameWithIfNotExists sets the if_not_exists option.
+//
+// Rename only when no file exists at the destination path.
+//
+// The condition succeeds when the destination path is empty. An
+// existing destination file fails the rename with
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.RenameWithIfNotExists`.
+func RenameWithIfNotExists(ifNotExists bool) WithRenameFn {
+	return func(o *renameOptions) {
+		o.ifNotExists = ifNotExists
+	}
+}
+
+type renameOptions struct {
+	ifNotExists bool
+}
+
+func parseRenameOptions(opts ...WithRenameFn) *renameOptions {
+	o := &renameOptions{}
+	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
+		opt(o)
+	}
+	return o
+}
+
+// newOpendalRenameOptions builds the C options from o. On error it frees
+// them. On success, the caller frees the handle, which owns copies of its inputs.
+func newOpendalRenameOptions(ffi *bindings, o *renameOptions) (*opendalRenameOptions, error) {
+	cOpts := ffi.cRenameOptionsNew()
+	ffi.cRenameOptionsSetIfNotExists(cOpts, o.ifNotExists)
+	return cOpts, nil
+}
+
 // WithRestoreFn is a functional option for restore operations.
 //
 // The condition checks the file currently stored at the restore path. The
@@ -2659,9 +2776,13 @@ type optionsBindings struct {
 	cDeleteOptionsSetIfVersionNotMatch        func(*opendalDeleteOptions, *byte)
 	cDeleteOptionsSetIfNotChanged             func(*opendalDeleteOptions, *opendalMetadata)
 	cDeleteOptionsFree                        func(*opendalDeleteOptions)
+	cDeleterOptionsNew                        func() *opendalDeleterOptions
+	cDeleterOptionsSetConcurrent              func(*opendalDeleterOptions, uint)
+	cDeleterOptionsFree                       func(*opendalDeleterOptions)
 	cReadOptionsNew                           func() *opendalReadOptions
 	cReadOptionsSetRange                      func(*opendalReadOptions, uint64, uint64)
 	cReadOptionsSetRangeFrom                  func(*opendalReadOptions, uint64)
+	cReadOptionsSetRangeSuffix                func(*opendalReadOptions, uint64)
 	cReadOptionsSetLimit                      func(*opendalReadOptions, uint64)
 	cReadOptionsSetVersion                    func(*opendalReadOptions, *byte)
 	cReadOptionsSetIfMatch                    func(*opendalReadOptions, *byte)
@@ -2726,6 +2847,9 @@ type optionsBindings struct {
 	cCopyOptionsSetChunk                      func(*opendalCopyOptions, uint)
 	cCopyOptionsSetReplaceMetadata            func(*opendalCopyOptions, bool)
 	cCopyOptionsFree                          func(*opendalCopyOptions)
+	cRenameOptionsNew                         func() *opendalRenameOptions
+	cRenameOptionsSetIfNotExists              func(*opendalRenameOptions, bool)
+	cRenameOptionsFree                        func(*opendalRenameOptions)
 	cRestoreOptionsNew                        func() *opendalRestoreOptions
 	cRestoreOptionsSetVersion                 func(*opendalRestoreOptions, *byte)
 	cRestoreOptionsSetIfNotExists             func(*opendalRestoreOptions, bool)
@@ -2763,9 +2887,13 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_delete_options_set_if_version_not_match", &ffi.cDeleteOptionsSetIfVersionNotMatch},
 		{"opendal_delete_options_set_if_not_changed", &ffi.cDeleteOptionsSetIfNotChanged},
 		{"opendal_delete_options_free", &ffi.cDeleteOptionsFree},
+		{"opendal_deleter_options_new", &ffi.cDeleterOptionsNew},
+		{"opendal_deleter_options_set_concurrent", &ffi.cDeleterOptionsSetConcurrent},
+		{"opendal_deleter_options_free", &ffi.cDeleterOptionsFree},
 		{"opendal_read_options_new", &ffi.cReadOptionsNew},
 		{"opendal_read_options_set_range", &ffi.cReadOptionsSetRange},
 		{"opendal_read_options_set_range_from", &ffi.cReadOptionsSetRangeFrom},
+		{"opendal_read_options_set_range_suffix", &ffi.cReadOptionsSetRangeSuffix},
 		{"opendal_read_options_set_limit", &ffi.cReadOptionsSetLimit},
 		{"opendal_read_options_set_version", &ffi.cReadOptionsSetVersion},
 		{"opendal_read_options_set_if_match", &ffi.cReadOptionsSetIfMatch},
@@ -2830,6 +2958,9 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_copy_options_set_chunk", &ffi.cCopyOptionsSetChunk},
 		{"opendal_copy_options_set_replace_metadata", &ffi.cCopyOptionsSetReplaceMetadata},
 		{"opendal_copy_options_free", &ffi.cCopyOptionsFree},
+		{"opendal_rename_options_new", &ffi.cRenameOptionsNew},
+		{"opendal_rename_options_set_if_not_exists", &ffi.cRenameOptionsSetIfNotExists},
+		{"opendal_rename_options_free", &ffi.cRenameOptionsFree},
 		{"opendal_restore_options_new", &ffi.cRestoreOptionsNew},
 		{"opendal_restore_options_set_version", &ffi.cRestoreOptionsSetVersion},
 		{"opendal_restore_options_set_if_not_exists", &ffi.cRestoreOptionsSetIfNotExists},

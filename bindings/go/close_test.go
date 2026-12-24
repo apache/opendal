@@ -660,6 +660,7 @@ func setMinimalMetadataBindings(ffi *bindings, t *testing.T, want *opendalMetada
 		check(m)
 		return nil
 	}
+	ffi.cMetaChecksum = func(*opendalMetadata, *opendalBytes) *byte { return nil }
 	ffi.cMetaUserMetadata = func(m *opendalMetadata) *opendalMetadataUserMetadata {
 		check(m)
 		return nil

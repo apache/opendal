@@ -636,7 +636,7 @@ fn describe_bool_condition(expr: &Expr, rel_path: &str) -> Result<String> {
                 }
                 if ident == "azblob_can_presign_read" {
                     return Ok(
-                        "Requires `sas_token`, a host-style endpoint with Shared Key, or explicit service principal credentials on a matching HTTPS Blob endpoint for reads, with `skip_signature` disabled"
+                        "Requires `sas_token`, a host-style endpoint with Shared Key, or a matching HTTPS Blob endpoint with explicit service principal credentials or Azure Workload Identity for reads, with `skip_signature` disabled"
                             .to_string(),
                     );
                 }
@@ -1111,10 +1111,10 @@ mod tests {
         let azblob = out.services.iter().find(|s| s.scheme == "azblob").unwrap();
         let delegation = azblob.native.get("presign_read").unwrap();
         assert!(
-            matches!(azblob.native.get("presign"), Some(NativeBoolDoc::Conditional(value)) if value.contains("service principal") && value.contains("account_key"))
+            matches!(azblob.native.get("presign"), Some(NativeBoolDoc::Conditional(value)) if value.contains("service principal") && value.contains("Azure Workload Identity") && value.contains("account_key"))
         );
         assert!(
-            matches!(delegation, NativeBoolDoc::Conditional(value) if value.contains("service principal"))
+            matches!(delegation, NativeBoolDoc::Conditional(value) if value.contains("service principal") && value.contains("Azure Workload Identity"))
         );
         for operation in ["presign_stat", "presign_write"] {
             assert_eq!(

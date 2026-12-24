@@ -21,13 +21,25 @@ with a host-style endpoint support `presign_stat`, `presign_read`, and
 `presign_write`. Path-style endpoints such as Azurite
 (`http://127.0.0.1:10000/<account>`) require a supplied `sas_token`.
 
-With explicit `tenant_id`, `client_id`, and `client_secret`, `presign_read` can
-use a read-only user delegation SAS for the requested blob. Use a host-style
-HTTPS Blob endpoint whose first DNS label matches the storage account. The
-service principal needs permission to obtain a user delegation key on the
-account and read the blob. Set a positive expiration of at most seven days.
-Response content-disposition overrides return `Unsupported` with user
-delegation SAS. Supplied SAS and SharedKey credentials take precedence.
+For `presign_read`, Azblob can also issue a read-only user delegation SAS
+for one blob. Use an HTTPS Blob endpoint whose first DNS label matches
+the storage account. Choose one of these identities.
+
+- A service principal with explicit `tenant_id`, `client_id`, and `client_secret`.
+- Azure Workload Identity with `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, and
+  `AZURE_FEDERATED_TOKEN_FILE` on a standard Azure Blob endpoint
+  (`https://<account>.blob.core.{windows.net,usgovcloudapi.net,chinacloudapi.cn}`,
+  with no port). Explicit `tenant_id`, `client_id`, and `authority_host` take
+  precedence over their environment values. Set `AZURE_AUTHORITY_HOST` to use an
+  HTTPS authority other than `https://login.microsoftonline.com`. Data-plane
+  requests still use the normal credential chain, while `presign_read` uses the
+  Workload Identity credentials.
+
+Supplied SAS and Shared Key credentials take precedence, followed by explicit
+service principal credentials. The identity needs permission to obtain a user
+delegation key on the account and read the blob. Set a positive expiration of
+at most seven days. User delegation SAS does not support response header
+overrides or presigning other operations.
 
 ### Segmented copy
 

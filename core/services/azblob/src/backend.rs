@@ -27,6 +27,7 @@ use reqsign_azure_storage::Credential;
 use reqsign_azure_storage::DefaultCredentialProvider;
 use reqsign_azure_storage::RequestSigner;
 use reqsign_azure_storage::StaticCredentialProvider;
+use reqsign_azure_storage::WorkloadIdentityCredentialProvider;
 #[cfg(not(target_arch = "wasm32"))]
 use reqsign_command_execute_tokio::TokioCommandExecute;
 use reqsign_core::OsEnv;
@@ -43,6 +44,7 @@ use super::copier::AzblobCopiers;
 use super::copier::new_azblob_copier;
 use super::core::AzblobCore;
 use super::core::ErrorContext;
+use super::core::UserDelegation;
 use super::core::constants::AZBLOB_COPY_MAX_BLOCK_SIZE;
 use super::core::constants::AZBLOB_COPY_MIN_BLOCK_SIZE;
 use super::core::parse_blob_metadata;
@@ -60,6 +62,15 @@ use opendal_service_azure_common::{
 };
 
 const AZBLOB_BATCH_LIMIT: usize = 256;
+
+// The token exchange and delegation key requests both carry credentials.
+fn https_authority(endpoint: &str) -> Option<http::uri::Authority> {
+    let authority = endpoint.trim_end_matches('/').strip_prefix("https://")?;
+    if authority.contains('@') {
+        return None;
+    }
+    authority.parse().ok()
+}
 
 impl From<AzureConnectionConfig> for AzblobConfig {
     fn from(value: AzureConnectionConfig) -> Self {
@@ -378,6 +389,16 @@ impl Builder for AzblobBuilder {
 
 impl AzblobBuilder {
     pub(crate) fn build_backend(self) -> Result<AzblobBackend> {
+        let ctx = opendal_core::raw::reqsign_context()
+            .with_file_read(TokioFileRead)
+            .with_env(OsEnv);
+        #[cfg(not(target_arch = "wasm32"))]
+        let ctx = ctx.with_command_execute(TokioCommandExecute);
+
+        self.build_backend_with_context(ctx)
+    }
+
+    fn build_backend_with_context(self, ctx: reqsign_core::Context) -> Result<AzblobBackend> {
         debug!("backend build started: {:?}", self);
 
         let root = normalize_root(&self.config.root.unwrap_or_default());
@@ -400,11 +421,13 @@ impl AzblobBuilder {
         }?;
         debug!("backend use endpoint {}", container);
 
+        let endpoint_account = azure_account_name_from_endpoint(&endpoint);
         let account_name = self
             .config
             .account_name
+            .as_deref()
             .filter(|name| !name.is_empty())
-            .or_else(|| azure_account_name_from_endpoint(&endpoint));
+            .or(endpoint_account.as_deref());
         let account_key = self
             .config
             .account_key
@@ -474,12 +497,6 @@ impl AzblobBuilder {
             }
         };
 
-        let ctx = opendal_core::raw::reqsign_context()
-            .with_file_read(TokioFileRead)
-            .with_env(OsEnv);
-        #[cfg(not(target_arch = "wasm32"))]
-        let ctx = ctx.with_command_execute(TokioCommandExecute);
-
         let tenant_id = self.config.tenant_id.as_deref().filter(|v| !v.is_empty());
         let client_id = self.config.client_id.as_deref().filter(|v| !v.is_empty());
         let client_secret_value = self
@@ -509,18 +526,21 @@ impl AzblobBuilder {
 
         let has_explicit_client_secret =
             tenant_id.is_some() && client_id.is_some() && client_secret_value.is_some();
-        let mut credential_providers = if has_explicit_client_secret {
-            ProvideCredentialChain::new().push(client_secret).push(
+        let (mut credential_providers, service_principal) = if has_explicit_client_secret {
+            let provider = Arc::new(client_secret);
+            let chain = ProvideCredentialChain::new().push(provider.clone()).push(
                 DefaultCredentialProvider::builder()
                     .no_client_secret()
                     .build(),
-            )
+            );
+            (chain, Some(provider))
         } else {
-            ProvideCredentialChain::new().push(
+            let chain = ProvideCredentialChain::new().push(
                 DefaultCredentialProvider::builder()
                     .client_secret(client_secret)
                     .build(),
-            )
+            );
+            (chain, None)
         };
 
         let has_shared_key = account_name.is_some() && account_key.is_some();
@@ -534,7 +554,7 @@ impl AzblobBuilder {
             uri.authority().is_none() || !uri.path().trim_matches('/').is_empty()
         });
 
-        if let (Some(account_name), Some(account_key)) = (account_name.as_deref(), account_key) {
+        if let (Some(account_name), Some(account_key)) = (account_name, account_key) {
             credential_providers = credential_providers.push_front(
                 StaticCredentialProvider::new_shared_key(account_name, account_key),
             );
@@ -547,22 +567,56 @@ impl AzblobBuilder {
                 credential_providers.push_front(StaticCredentialProvider::new_sas_token(sas_token));
         }
 
-        let user_delegation_account = account_name.filter(|account| {
-            has_explicit_client_secret
-                && !self.config.skip_signature
-                && !has_sas_token
-                && account_key.is_none()
-                && self.credential_provider.is_none()
-                && endpoint_uri.as_ref().is_some_and(|uri| {
-                    uri.scheme_str() == Some("https")
-                        && uri.path() == "/"
-                        && uri.query().is_none()
-                        && uri.authority().is_some_and(|authority| {
-                            endpoint.strip_prefix("https://") == Some(authority.as_str())
-                                && !authority.as_str().contains('@')
-                                && authority.host().split('.').next() == Some(account.as_str())
-                        })
-                })
+        let user_delegation = account_name.and_then(|account| {
+            if self.config.skip_signature
+                || has_sas_token
+                || account_key.is_some()
+                || self.credential_provider.is_some()
+            {
+                return None;
+            }
+
+            let authority = https_authority(&endpoint)?;
+            let mut labels = authority.host().split('.');
+            if labels.next() != Some(account) {
+                return None;
+            }
+            if let Some(provider) = service_principal {
+                return Some(UserDelegation {
+                    account: account.to_owned(),
+                    provider,
+                });
+            }
+
+            if endpoint_account.as_deref() != Some(account)
+                || labels.next() != Some("blob")
+                || !(3..=24).contains(&account.len())
+                || !account
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            {
+                return None;
+            }
+            let configured = |value: Option<&str>, key: &str| {
+                value
+                    .filter(|v| !v.trim().is_empty())
+                    .map(str::to_owned)
+                    .or_else(|| ctx.env_var(key).filter(|v| !v.trim().is_empty()))
+            };
+            // Always pin the validated authority host so reqsign never falls back to unvalidated env.
+            let host = configured(authority_host, "AZURE_AUTHORITY_HOST")
+                .unwrap_or_else(|| "https://login.microsoftonline.com".to_owned());
+            https_authority(&host)?;
+            // A missing projected token must not fall through to another identity.
+            let provider = WorkloadIdentityCredentialProvider::new()
+                .with_tenant_id(configured(tenant_id, "AZURE_TENANT_ID")?)
+                .with_client_id(configured(client_id, "AZURE_CLIENT_ID")?)
+                .with_federated_token_file(configured(None, "AZURE_FEDERATED_TOKEN_FILE")?)
+                .with_authority_host(host);
+            Some(UserDelegation {
+                account: account.to_owned(),
+                provider: Arc::new(provider),
+            })
         });
 
         let credential_provider = self
@@ -577,7 +631,7 @@ impl AzblobBuilder {
         // require a pre-generated `sas_token` for presigning.
         let azblob_can_presign = !self.config.skip_signature
             && (has_sas_token || (has_shared_key && !is_path_style_endpoint));
-        let azblob_can_presign_read = azblob_can_presign || user_delegation_account.is_some();
+        let azblob_can_presign_read = azblob_can_presign || user_delegation.is_some();
 
         // Restrict transactional CRC64 to the Azure Blob endpoints that enforce it.
         let azblob_can_checksum = endpoint
@@ -644,7 +698,7 @@ impl AzblobBuilder {
                 sign_ctx: ctx,
                 credential_provider,
                 request_signer,
-                user_delegation_account,
+                user_delegation,
                 signers: HttpTransportCache::new(),
                 user_delegation_granters: HttpTransportCache::new(),
             }),
@@ -813,6 +867,16 @@ impl Service for AzblobBackend {
                 self.core.azblob_head_blob_request(path, v)?
             }
             PresignOperation::Read(range, v) if self.core.capability.presign_read() => {
+                if self.core.user_delegation.is_some()
+                    && (v.override_content_disposition().is_some()
+                        || v.override_content_type().is_some()
+                        || v.override_cache_control().is_some())
+                {
+                    return Err(Error::new(
+                        ErrorKind::Unsupported,
+                        "azblob user delegation presign does not support response overrides",
+                    ));
+                }
                 self.core.azblob_get_blob_request(path, *range, v)?
             }
             PresignOperation::Write(v) if self.core.capability.presign_write() => {
@@ -841,10 +905,10 @@ impl Service for AzblobBackend {
         };
 
         let req = if matches!(args.operation(), PresignOperation::Read(..))
-            && let Some(account) = &self.core.user_delegation_account
+            && let Some(delegation) = &self.core.user_delegation
         {
             self.core
-                .sign_read_with_user_delegation(ctx, req, account, path, args.expire())
+                .sign_read_with_user_delegation(ctx, req, delegation, path, args.expire())
                 .await?
         } else {
             self.core.sign_query(ctx, req, args.expire()).await?
@@ -1156,14 +1220,18 @@ mod tests {
 
         // Empty or "?" sas_token and skip_signature must not enable presign.
         for sas_token in ["", "?"] {
-            let op = Operator::from_config(AzblobConfig {
+            let backend = AzblobConfig {
                 container: "test".to_string(),
                 endpoint: Some("https://myaccount.blob.core.windows.net".to_string()),
                 sas_token: Some(sas_token.to_string()),
                 ..Default::default()
-            })
+            }
+            .into_builder()
+            .build_backend_with_context(
+                reqsign_context().with_env(reqsign_core::StaticEnv::default()),
+            )
             .unwrap();
-            assert!(!op.info().capability().presign());
+            assert!(!backend.capability().presign());
         }
         let skipped_op = Operator::new(
             AzblobBuilder::default()
@@ -1200,7 +1268,17 @@ mod tests {
             let body = match req.uri().host() {
                 Some("login.example.com") => {
                     assert_eq!(req.uri().path(), "/test-tenant/oauth2/v2.0/token");
-                    self.requests.lock().unwrap().push("token");
+                    let body = req.body().to_bytes();
+                    let form = std::str::from_utf8(&body).unwrap();
+                    assert!(form.contains("client_id=test-client"));
+                    let token = if form.contains("client_assertion=projected-token") {
+                        assert!(form.contains("client_assertion_type="));
+                        "workload token"
+                    } else {
+                        assert!(form.contains("client_secret=test-secret"));
+                        "token"
+                    };
+                    self.requests.lock().unwrap().push(token);
                     Buffer::from(format!(
                         r#"{{"access_token":"{}","expires_in":3600}}"#,
                         self.identity
@@ -1208,6 +1286,7 @@ mod tests {
                 }
                 Some("account1.blob.core.windows.net") => {
                     self.requests.lock().unwrap().push("delegation key");
+                    tokio::task::yield_now().await;
                     assert_eq!(req.uri().path(), "/");
                     let query = parse_query_params(req.uri());
                     assert_eq!(query.get("restype").map(String::as_str), Some("service"));
@@ -1299,6 +1378,235 @@ mod tests {
         params
     }
 
+    async fn assert_only_delegation_reads(op: &Operator, transport: &DelegationTransport) {
+        let cap = op.info().capability();
+        assert!(cap.presign());
+        assert!(cap.presign_read());
+        assert!(!cap.presign_stat());
+        assert!(!cap.presign_write());
+        assert!(!cap.presign_delete());
+
+        let path = "folder/blob %.txt";
+        let expiry = Duration::from_secs(120);
+        for err in [
+            op.presign_stat(path, expiry).await.unwrap_err(),
+            op.presign_write(path, expiry).await.unwrap_err(),
+            op.presign_delete(path, expiry).await.unwrap_err(),
+            op.presign_read_with(path, expiry)
+                .override_content_type("text/plain")
+                .await
+                .unwrap_err(),
+            op.presign_read_with(path, expiry)
+                .override_cache_control("no-cache")
+                .await
+                .unwrap_err(),
+            op.presign_read_with(path, expiry)
+                .override_content_disposition("attachment")
+                .await
+                .unwrap_err(),
+        ] {
+            assert_eq!(err.kind(), ErrorKind::Unsupported);
+        }
+        assert!(transport.requests.lock().unwrap().is_empty());
+    }
+
+    #[derive(Debug)]
+    struct ProjectedToken;
+
+    impl reqsign_core::FileRead for ProjectedToken {
+        async fn file_read(&self, path: &str) -> reqsign_core::Result<Vec<u8>> {
+            match path {
+                "/var/run/token" => Ok(b"projected-token\n".to_vec()),
+                "/var/run/empty" => Ok(Vec::new()),
+                _ => panic!("unexpected token file"),
+            }
+        }
+    }
+
+    fn workload_env() -> reqsign_core::StaticEnv {
+        reqsign_core::StaticEnv {
+            envs: [
+                ("AZURE_TENANT_ID", "test-tenant"),
+                ("AZURE_CLIENT_ID", "test-client"),
+                ("AZURE_FEDERATED_TOKEN_FILE", "/var/run/token"),
+                ("AZURE_AUTHORITY_HOST", "https://login.example.com/"),
+                // The default provider would select this unrelated token first.
+                ("AZURE_STORAGE_BEARER_TOKEN", "other-token"),
+            ]
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .into(),
+            ..Default::default()
+        }
+    }
+
+    fn workload_operator(
+        builder: AzblobBuilder,
+        env: reqsign_core::StaticEnv,
+        transport: &DelegationTransport,
+    ) -> Operator {
+        let ctx = reqsign_context()
+            .with_env(env)
+            .with_file_read(ProjectedToken);
+        let backend = builder
+            .container("test")
+            .build_backend_with_context(ctx)
+            .unwrap();
+        Operator::from_parts(
+            OperationContext::new().with_http_transport(HttpTransporter::new(transport.clone())),
+            Arc::new(backend),
+        )
+    }
+
+    #[tokio::test]
+    async fn workload_identity_presigns_only_blob_reads() {
+        let transport = DelegationTransport::new("workload", [23; 32]);
+        let op = workload_operator(
+            AzblobBuilder::default().endpoint("https://account1.blob.core.windows.net/"),
+            workload_env(),
+            &transport,
+        );
+        assert_only_delegation_reads(&op, &transport).await;
+        let expiry = Duration::from_secs(120);
+        let (first, second) = tokio::try_join!(
+            op.presign_read("first", expiry),
+            op.presign_read("second", expiry),
+        )
+        .unwrap();
+        assert_delegation_read(&first, &transport, "/test/first", "first");
+        assert_delegation_read(&second, &transport, "/test/second", "second");
+        assert_eq!(
+            *transport.requests.lock().unwrap(),
+            ["workload token", "delegation key"]
+        );
+    }
+
+    #[tokio::test]
+    async fn empty_projected_token_does_not_fall_back_to_another_bearer() {
+        let transport = DelegationTransport::new("workload", [23; 32]);
+        let mut env = workload_env();
+        env.envs
+            .insert("AZURE_FEDERATED_TOKEN_FILE".into(), "/var/run/empty".into());
+        let op = workload_operator(
+            AzblobBuilder::default().endpoint("https://account1.blob.core.windows.net"),
+            env,
+            &transport,
+        );
+        assert!(op.info().capability().presign_read());
+        op.presign_read("blob", Duration::from_secs(120))
+            .await
+            .unwrap_err();
+        assert!(transport.requests.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn workload_identity_requires_configuration_and_a_matching_endpoint() {
+        let transport = DelegationTransport::new("workload", [23; 32]);
+        let builder =
+            || AzblobBuilder::default().endpoint("https://account1.blob.core.windows.net");
+        let mut cases = Vec::new();
+        for key in [
+            "AZURE_TENANT_ID",
+            "AZURE_CLIENT_ID",
+            "AZURE_FEDERATED_TOKEN_FILE",
+        ] {
+            let mut env = workload_env();
+            env.envs.remove(key);
+            cases.push((builder(), env));
+        }
+        for invalid in [
+            builder().skip_signature(),
+            builder().authority_host("http://login.example.com"),
+            builder().endpoint("https://bad-account.blob.core.windows.net"),
+            builder().account_name("different"),
+            builder().endpoint("http://account1.blob.core.windows.net"),
+            builder().endpoint("https://account1.blob.core.windows.net/proxy"),
+            builder().endpoint("https://account1.blob.core.windows.net?query"),
+            builder().endpoint("https://account1.queue.core.windows.net"),
+            builder()
+                .account_name("account1")
+                .endpoint("https://account1.blob.core.windows.net.example.org"),
+            builder().credential_provider(StaticCredentialProvider::new_bearer_token("custom")),
+        ] {
+            cases.push((invalid, workload_env()));
+        }
+        for (invalid, mut env) in [
+            (builder().authority_host(" "), workload_env()),
+            (builder(), workload_env()),
+        ] {
+            env.envs.insert(
+                "AZURE_AUTHORITY_HOST".into(),
+                "http://login.example.com".into(),
+            );
+            cases.push((invalid, env));
+        }
+        let sp_builder = || {
+            AzblobBuilder::default()
+                .tenant_id("test-tenant")
+                .client_id("test-client")
+                .client_secret("test-secret")
+        };
+        for invalid_sp in [
+            sp_builder()
+                .endpoint("https://account1.blob.core.windows.net")
+                .account_name("different"),
+            sp_builder().endpoint("https://user@account1.blob.core.windows.net"),
+            sp_builder().endpoint("https://account1.blob.core.windows.net/proxy"),
+            sp_builder().endpoint("https://account1.blob.core.windows.net?query"),
+            sp_builder().endpoint("http://account1.blob.core.windows.net"),
+        ] {
+            cases.push((invalid_sp, reqsign_core::StaticEnv::default()));
+        }
+        for (builder, env) in cases {
+            let op = workload_operator(builder, env, &transport);
+            assert!(!op.info().capability().presign_read());
+            let err = op
+                .presign_read("blob", Duration::from_secs(120))
+                .await
+                .unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Unsupported);
+        }
+        assert!(transport.requests.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn configured_credentials_take_precedence_over_workload_identity() {
+        let transport = DelegationTransport::new("service-principal", [24; 32]);
+        let builder =
+            || AzblobBuilder::default().endpoint("https://account1.blob.core.windows.net");
+        let expiry = Duration::from_secs(120);
+        let shared = workload_operator(builder().account_key("a2V5"), workload_env(), &transport);
+        let request = shared
+            .presign_read_with("blob", expiry)
+            .override_content_disposition("attachment")
+            .await
+            .unwrap();
+        assert_eq!(parse_query_params(request.uri())["rscd"], "attachment");
+        let sas = workload_operator(
+            builder().sas_token("sv=2022-11-02&sig=test"),
+            workload_env(),
+            &transport,
+        );
+        let request = sas.presign_read("blob", expiry).await.unwrap();
+        assert_eq!(parse_query_params(request.uri())["sig"], "test");
+        assert!(transport.requests.lock().unwrap().is_empty());
+
+        let principal = workload_operator(
+            builder()
+                .tenant_id("test-tenant")
+                .client_id("test-client")
+                .client_secret("test-secret")
+                .authority_host("https://login.example.com"),
+            workload_env(),
+            &transport,
+        );
+        let request = principal.presign_read("blob", expiry).await.unwrap();
+        assert_delegation_read(&request, &transport, "/test/blob", "blob");
+        assert_eq!(
+            *transport.requests.lock().unwrap(),
+            ["token", "delegation key"]
+        );
+    }
+
     #[tokio::test]
     async fn client_secret_presigns_only_blob_reads() {
         let transport = DelegationTransport::new("first-principal", [42; 32]);
@@ -1316,28 +1624,9 @@ mod tests {
         .with_context(
             OperationContext::new().with_http_transport(HttpTransporter::new(transport.clone())),
         );
-        let cap = op.info().capability();
-        assert!(cap.presign());
-        assert!(cap.presign_read());
-        assert!(!cap.presign_stat());
-        assert!(!cap.presign_write());
-        assert!(!cap.presign_delete());
-
+        assert_only_delegation_reads(&op, &transport).await;
         let path = "folder/blob %.txt";
         let expiry = Duration::from_secs(120);
-        for err in [
-            op.presign_stat(path, expiry).await.unwrap_err(),
-            op.presign_write(path, expiry).await.unwrap_err(),
-            op.presign_delete(path, expiry).await.unwrap_err(),
-            op.presign_read_with(path, expiry)
-                .override_content_disposition("attachment")
-                .await
-                .unwrap_err(),
-        ] {
-            assert_eq!(err.kind(), ErrorKind::Unsupported);
-        }
-        assert!(transport.requests.lock().unwrap().is_empty());
-
         let before = reqsign_core::time::Timestamp::now();
         let request = op
             .presign_read_with(path, expiry)

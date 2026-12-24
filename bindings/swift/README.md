@@ -73,6 +73,7 @@ let package = Package(
 ## Quickstart
 
 ```swift
+import Foundation
 import OpenDAL
 
 // Create an operator backed by the in-memory service.

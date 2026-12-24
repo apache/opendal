@@ -278,6 +278,53 @@ func TestCopyOptionsExportedSet(t *testing.T) {
 	}
 }
 
+var (
+	_ func(*restoreOptions)                                            = WithRestoreFn(nil)
+	_ func(string) WithRestoreFn                                       = RestoreWithVersion
+	_ func(bool) WithRestoreFn                                         = RestoreWithIfNotExists
+	_ func(*Operator, context.Context, string, ...WithRestoreFn) error = (*Operator).Restore
+)
+
+func TestRestoreOptionsExportedSet(t *testing.T) {
+	options := exportedFuncs(t, "RestoreWith")
+	want := []string{"RestoreWithIfNotExists", "RestoreWithVersion"}
+	if !slices.Equal(options, want) {
+		t.Fatalf("exported restore options = %v, want %v", options, want)
+	}
+}
+
+// Core validates the version requirement before checking service support.
+func TestRestoreOptionsOnMemory(t *testing.T) {
+	requireLocalCLibrary(t)
+	op, err := NewOperator("memory", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer op.Close()
+
+	for _, tc := range []struct {
+		name string
+		opts []WithRestoreFn
+		want ErrorCode
+	}{
+		{"default", nil, CodeUnsupported},
+		{"oversized version", []WithRestoreFn{RestoreWithVersion(strings.Repeat("x", 1<<16))}, CodeConfigInvalid},
+		{"missing version", []WithRestoreFn{RestoreWithIfNotExists(true)}, CodeConfigInvalid},
+		{"version", []WithRestoreFn{RestoreWithVersion("v1"), RestoreWithIfNotExists(true)}, CodeUnsupported},
+		{"explicit empty version", []WithRestoreFn{RestoreWithVersion(""), RestoreWithIfNotExists(true)}, CodeUnsupported},
+		{"reset condition", []WithRestoreFn{RestoreWithIfNotExists(true), nil, RestoreWithIfNotExists(false)}, CodeUnsupported},
+	} {
+		err := op.Restore(t.Context(), "file", tc.opts...)
+		var opErr *Error
+		if !errors.As(err, &opErr) || opErr.Code() != tc.want {
+			t.Errorf("Restore(%s) = %v, want code %v", tc.name, err, tc.want)
+		}
+	}
+	if err := op.Restore(t.Context(), "file", RestoreWithVersion("\xff")); !errors.Is(err, errInvalidUTF8) {
+		t.Fatalf("Restore with invalid version = %v, want %v", err, errInvalidUTF8)
+	}
+}
+
 // TestListOptionsOnMemory lists a memory operator with each list option
 // through the live C library.
 func TestListOptionsOnMemory(t *testing.T) {

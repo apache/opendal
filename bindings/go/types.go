@@ -72,6 +72,8 @@ type opendalReaderOptions struct{}
 
 type opendalCopyOptions struct{}
 
+type opendalRestoreOptions struct{}
+
 type opendalWriteOptions struct{}
 
 type opendalStatOptions struct{}

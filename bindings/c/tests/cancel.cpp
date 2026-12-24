@@ -293,6 +293,7 @@ TEST_F(OpendalCancelTest, PreCancelledTokenReturnsCancelledAndZeroesOutputs)
 
     // 5. delete
     expect_cancelled(opendal_operator_delete_with_cancel(this->op, "seed.txt", nullptr, token));
+    expect_cancelled(opendal_operator_restore_with_cancel(this->op, "seed.txt", nullptr, token));
 
     // 6. create_dir
     expect_cancelled(opendal_operator_create_dir_with_cancel(this->op, "cdir/", token));

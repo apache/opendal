@@ -55,6 +55,17 @@ Pass best-effort options such as `WriteWithContentType`,
 ignore them. See the [C upgrade guide](../c/upgrade.md#opendal_capability-abi-change)
 for the native snapshot layout.
 
+#### Restore a file
+
+Use `Operator.Restore(ctx, path)` to recover a deleted file. To recover a
+specific version only while the path is empty, pass `RestoreWithVersion(id)`
+and `RestoreWithIfNotExists(true)` together.
+
+The first operator resolves `opendal_operator_restore_with_cancel` and the
+`opendal_restore_options_*` functions even if you never call `Restore`.
+Upgrade or rebuild an external `libopendal_c` alongside the Go binding.
+Bundled releases include the matching library.
+
 #### Native operation options
 
 The C list, stat, delete, read, reader, write, and copy options are now opaque

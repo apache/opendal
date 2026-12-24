@@ -67,6 +67,7 @@ func TestBehavior(t *testing.T) {
 	tests = append(tests, testsCopy(cap)...)
 	tests = append(tests, testsCreateDir(cap)...)
 	tests = append(tests, testsDelete(cap)...)
+	tests = append(tests, testsRestore(cap)...)
 	tests = append(tests, testsList(cap)...)
 	tests = append(tests, testsRead(cap)...)
 	tests = append(tests, testsPresign(cap, info.GetScheme())...)

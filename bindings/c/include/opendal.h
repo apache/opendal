@@ -700,6 +700,29 @@ typedef struct opendal_read_options opendal_read_options;
 typedef struct opendal_reader_options opendal_reader_options;
 
 /**
+ * \brief Options for restore operations.
+ *
+ * The condition checks the file currently stored at the restore path. The
+ * selected version remains the source of the restore, and the restore may
+ * still fail because that version does not exist.
+ *
+ * See the conditional operation specification
+ * for the complete cross-operation contract.
+ *
+ * Allocate with `opendal_restore_options_new()` and release with
+ * `opendal_restore_options_free()`. Pass NULL to an operation to use its default
+ * options. The handle can be reused across operations. Keep it valid and unchanged
+ * until each call using it returns.
+ *
+ * @see opendal_operator_restore_with
+ * @see opendal_restore_options_new
+ * @see opendal_restore_options_free
+ * @see opendal_restore_options_set_version
+ * @see opendal_restore_options_set_if_not_exists
+ */
+typedef struct opendal_restore_options opendal_restore_options;
+
+/**
  * \brief Options for stat operations.
  *
  * Each condition checks the file being observed, and every condition must
@@ -2036,6 +2059,53 @@ struct opendal_error *opendal_operator_delete_with_cancel(const struct opendal_o
                                                           const char *path,
                                                           const struct opendal_delete_options *opts,
                                                           const struct opendal_cancel_token *cancel);
+
+/**
+ * \brief Restore a file from its latest deleted state.
+ *
+ * @return NULL on success or an error to release with opendal_error_free().
+ *
+ * # Safety
+ *
+ * `op` must be valid and `path` must point to a readable NUL-terminated
+ * UTF-8 string for the duration of the call.
+ */
+struct opendal_error *opendal_operator_restore(const struct opendal_operator *op, const char *path);
+
+/**
+ * \brief Restore a file with an optional version and existence condition.
+ *
+ * Pass NULL for `opts` to use the default restore behavior.
+ * @see opendal_restore_options
+ * @return NULL on success or an error to release with opendal_error_free().
+ *
+ * # Safety
+ *
+ * `op` must be valid and `path` must point to a readable NUL-terminated
+ * UTF-8 string for the duration of the call. A non-NULL `opts` must remain
+ * valid and unchanged until the call returns.
+ */
+struct opendal_error *opendal_operator_restore_with(const struct opendal_operator *op,
+                                                    const char *path,
+                                                    const struct opendal_restore_options *opts);
+
+/**
+ * \brief Restore a file with options and optional cancellation.
+ *
+ * Pass NULL for `opts` to use defaults and NULL for `cancel` to run without cancellation.
+ * @see opendal_restore_options
+ * @return NULL on success or an error to release with opendal_error_free().
+ *
+ * # Safety
+ *
+ * `op` must be valid and `path` must point to a readable NUL-terminated
+ * UTF-8 string for the duration of the call. Non-NULL handles must remain
+ * valid and `opts` must remain unchanged until the call returns.
+ */
+struct opendal_error *opendal_operator_restore_with_cancel(const struct opendal_operator *op,
+                                                           const char *path,
+                                                           const struct opendal_restore_options *opts,
+                                                           const struct opendal_cancel_token *cancel);
 
 /**
  * \brief Check whether the path exists.
@@ -4756,6 +4826,61 @@ void opendal_copy_options_set_replace_metadata(struct opendal_copy_options *opts
  * @param opts A handle returned by opendal_copy_options_new(), or NULL.
  */
 void opendal_copy_options_free(struct opendal_copy_options *opts);
+
+/**
+ * \brief Allocate an opaque opendal_restore_options handle with default options.
+ *
+ * @return A handle to release with opendal_restore_options_free().
+ */
+struct opendal_restore_options *opendal_restore_options_new(void);
+
+/**
+ * \brief Set `version`.
+ *
+ * Restore this historical version as the current version.
+ *
+ * This selects which stored version the restore promotes; it is not a
+ * condition on the file at the restore path.
+ *
+ * Check `OPENDAL_CAP_RESTORE_WITH_VERSION` before using this
+ * option.
+ *
+ * The setter copies the string before returning. An empty string is an explicit
+ * value.
+ *
+ * @param opts The opendal_restore_options to modify, or NULL for a no-op.
+ * @param version A readable NUL-terminated UTF-8 string, or NULL to clear.
+ */
+void opendal_restore_options_set_version(struct opendal_restore_options *opts, const char *version);
+
+/**
+ * \brief Set `if_not_exists`.
+ *
+ * Restore the selected version only when no file currently exists at
+ * the restore path.
+ *
+ * The condition succeeds when the restore path is empty. An existing
+ * file fails the restore with `OPENDAL_CONDITION_NOT_MATCH`,
+ * which protects recovery workflows from overwriting a file recreated
+ * after the version to restore was selected.
+ *
+ * This option requires `version`; setting it without
+ * a version returns `OPENDAL_CONFIG_INVALID`. The operation
+ * returns `OPENDAL_UNSUPPORTED` when the service does not
+ * advertise `OPENDAL_CAP_RESTORE_WITH_IF_NOT_EXISTS`.
+ *
+ * @param opts The opendal_restore_options to modify, or NULL for a no-op.
+ * @param if_not_exists The value to set.
+ */
+void opendal_restore_options_set_if_not_exists(struct opendal_restore_options *opts,
+                                               bool if_not_exists);
+
+/**
+ * \brief Release a opendal_restore_options handle.
+ *
+ * @param opts A handle returned by opendal_restore_options_new(), or NULL.
+ */
+void opendal_restore_options_free(struct opendal_restore_options *opts);
 
 /**
  * \brief Construct a heap-allocated opendal_operator_options

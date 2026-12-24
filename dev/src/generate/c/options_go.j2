@@ -56,7 +56,7 @@ func {{ f.go_option }}From(offset uint64) With{{ o.go_prefix }}Fn {
 {%- else %}
 func {{ f.go_option }}({{ f.go_param }} {{ f.go_param_type }}) With{{ o.go_prefix }}Fn {
 	return func(o *{{ o.go_private }}) {
-		o.{{ f.go_field }} = {{ "&" if f.repr in ["string", "millis", "optional_u64"] else "" }}{{ f.go_param }}
+		o.{{ f.go_field }} = {{ "&" if f.repr in ["string", "millis", "duration_nanos", "optional_u64"] else "" }}{{ f.go_param }}
 	}
 }
 {%- endif %}
@@ -122,13 +122,27 @@ func newOpendal{{ o.go_prefix }}Options(ffi *bindings, o *{{ o.go_private }}) (*
 	if o.{{ f.go_field }} != nil {
 		ffi.{{ f.go_ffi }}(cOpts, o.{{ f.go_field }}.UnixMilli())
 	}
+{%- elif f.repr == "duration_nanos" %}
+	if o.{{ f.go_field }} != nil {
+		if *o.{{ f.go_field }} < 0 {
+			ffi.c{{ o.go_prefix }}OptionsFree(cOpts)
+			return nil, &Error{code: CodeConfigInvalid, message: "{{ f.name }} cannot be negative"}
+		}
+		ffi.{{ f.go_ffi }}(cOpts, uint64(*o.{{ f.go_field }}))
+	}
 {%- elif f.repr == "optional_u64" %}
 	if o.{{ f.go_field }} != nil {
 		ffi.{{ f.go_ffi }}(cOpts, *o.{{ f.go_field }})
 	}
 {%- elif f.repr == "metadata_pairs" %}
+{%- if o.core == "CopyOptions" %}
+	if o.{{ f.go_field }} != nil && len(o.{{ f.go_field }}) == 0 {
+		// A non-NULL pointer with zero pairs represents an explicit empty map.
+		ffi.{{ f.go_ffi }}(cOpts, &opendalWriteUserMetadataPair{}, 0)
+	}
+{%- endif %}
 	if len(o.{{ f.go_field }}) > 0 {
-		pairs := make([]{{ f.pair_go_type }}, 0, len(o.{{ f.go_field }}))
+		pairs := make([]opendalWriteUserMetadataPair, 0, len(o.{{ f.go_field }}))
 		for key, value := range o.{{ f.go_field }} {
 			keyPtr, err := BytePtrFromString(key)
 			if err != nil {
@@ -140,7 +154,7 @@ func newOpendal{{ o.go_prefix }}Options(ffi *bindings, o *{{ o.go_private }}) (*
 				ffi.c{{ o.go_prefix }}OptionsFree(cOpts)
 				return nil, err
 			}
-			pairs = append(pairs, {{ f.pair_go_type }}{key: keyPtr, value: valuePtr})
+			pairs = append(pairs, opendalWriteUserMetadataPair{key: keyPtr, value: valuePtr})
 		}
 		ffi.{{ f.go_ffi }}(cOpts, &pairs[0], uint(len(pairs)))
 		runtime.KeepAlive(pairs)
@@ -160,7 +174,7 @@ type optionsBindings struct {
 {%- if f.repr == "string" %}
 	{{ field(f.go_ffi) }}func(*opendal{{ o.go_prefix }}Options, *byte)
 {%- elif f.repr == "metadata_pairs" %}
-	{{ field(f.go_ffi) }}func(*opendal{{ o.go_prefix }}Options, *{{ f.pair_go_type }}, uint)
+	{{ field(f.go_ffi) }}func(*opendal{{ o.go_prefix }}Options, *opendalWriteUserMetadataPair, uint)
 {%- elif f.repr == "range" %}
 	{{ field(f.go_ffi) }}func(*opendal{{ o.go_prefix }}Options, uint64, uint64)
 	{{ field(f.go_ffi ~ "From") }}func(*opendal{{ o.go_prefix }}Options, uint64)

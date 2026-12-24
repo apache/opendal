@@ -103,6 +103,8 @@ ASSERT_SIGNATURE(opendal_write_options_set_if_not_exists,
     void (*)(struct opendal_write_options*, bool));
 ASSERT_SIGNATURE(opendal_write_options_set_concurrent,
     void (*)(struct opendal_write_options*, uintptr_t));
+ASSERT_SIGNATURE(opendal_write_options_set_expires,
+    void (*)(struct opendal_write_options*, uint64_t));
 ASSERT_SIGNATURE(opendal_write_options_set_chunk,
     void (*)(struct opendal_write_options*, uintptr_t));
 ASSERT_SIGNATURE(opendal_write_options_set_user_metadata,
@@ -141,6 +143,7 @@ TEST(OpendalWriteOptionsTest, NullPointerGuards)
     opendal_write_options_set_append(nullptr, true);
     opendal_write_options_set_content_type(nullptr, "value");
     opendal_write_options_set_content_language(nullptr, "en");
+    opendal_write_options_set_expires(nullptr, 1);
     opendal_write_options_set_concurrent(nullptr, 1);
     opendal_write_options_set_chunk(nullptr, 1);
     opendal_write_options_set_user_metadata(nullptr, pairs, 1);
@@ -419,6 +422,19 @@ TEST_F(OpendalWriteOptionsMemoryTest, IfNotChangedCopiesAndClearsMetadata)
     opendal_write_options_set_if_not_changed(opts, nullptr);
     EXPECT_EQ(write_with("file", opts), "ok");
     EXPECT_EQ(writer("file", opts), "create ok, write ok, write ok, close ok");
+    opendal_write_options_free(opts);
+}
+
+TEST_F(OpendalWriteOptionsMemoryTest, ExplicitExpiryRequiresSupport)
+{
+    opendal_write_options* opts = opendal_write_options_new();
+    EXPECT_EQ(write_with("file", opts), "ok");
+    for (uint64_t nanos : { 0, 1 }) {
+        opendal_write_options_set_expires(opts, nanos);
+        EXPECT_EQ(write_with("missing", opts), error(OPENDAL_UNSUPPORTED));
+        EXPECT_EQ(writer("missing", opts), "create " + error(OPENDAL_UNSUPPORTED));
+    }
+    EXPECT_EQ(read("missing"), error(OPENDAL_NOT_FOUND));
     opendal_write_options_free(opts);
 }
 

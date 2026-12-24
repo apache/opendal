@@ -79,6 +79,8 @@ pub fn register_throttle_layer(registry: &OperatorRegistry) {
 /// Exact range requests via [`oio::Read::read`], such as those issued by
 /// [`Reader::fetch`], acquire quota for the requested size before dispatch.
 /// Writes acquire quota for each buffer before sending it to the service.
+/// Native `copy_from` acquires quota for the copied range in burst-sized
+/// chunks before dispatching to the inner writer.
 /// An exact range or write buffer larger than `burst` fails with
 /// [`ErrorKind::RateLimited`].
 ///
@@ -143,6 +145,15 @@ impl BandwidthLimiter {
             inner: RateLimiter::direct(quota),
             burst: quota.burst_size().get() as usize,
         }
+    }
+
+    async fn acquire_total(&self, mut remaining: u64) -> Result<()> {
+        while remaining > 0 {
+            let chunk = remaining.min(self.burst as u64);
+            self.acquire(chunk).await?;
+            remaining -= chunk;
+        }
+        Ok(())
     }
 
     async fn acquire(&self, len: u64) -> Result<()> {
@@ -343,6 +354,9 @@ impl<R: oio::Write> oio::Write for ThrottleWrapper<R> {
     }
 
     async fn copy_from(&mut self, path: &str, args: OpRead, range: BytesRange) -> Result<()> {
+        if let Some(size) = range.size() {
+            self.limiter.acquire_total(size).await?;
+        }
         self.inner.copy_from(path, args, range).await
     }
 

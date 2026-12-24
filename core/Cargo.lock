@@ -52,6 +52,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "54dae3d1d7b8956f3506c4e999a74e77f932a59153ccf38ab8cf96db74bb9dc0"
 dependencies = [
  "cfg-if",
+ "getrandom 0.3.4",
  "getrandom 0.4.3",
  "once_cell",
  "serde",
@@ -751,7 +752,7 @@ dependencies = [
  "hyper-util",
  "pin-project-lite",
  "rustls 0.21.12",
- "rustls 0.23.49",
+ "rustls 0.23.46",
  "rustls-native-certs",
  "rustls-pki-types",
  "tokio",
@@ -1068,31 +1069,14 @@ dependencies = [
  "cexpr",
  "clang-sys",
  "itertools 0.13.0",
+ "log",
+ "prettyplease 0.2.37",
  "proc-macro2",
  "quote",
  "regex",
  "rustc-hash 2.1.3",
  "shlex 1.3.0",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "bindgen"
-version = "0.73.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "787ef8ef523575546b106a58213d6e6b06198a05c2f757258c68a74273670cfa"
-dependencies = [
- "bitflags 2.13.2",
- "cexpr",
- "clang-sys",
- "log",
- "prettyplease 0.3.0",
- "proc-macro2",
- "quote",
- "regex",
- "rustc-hash 2.1.3",
- "shlex 2.0.1",
- "syn 3.0.10",
 ]
 
 [[package]]
@@ -1791,7 +1775,7 @@ dependencies = [
  "libc",
  "quinn-proto",
  "rustc-hash 2.1.3",
- "rustls 0.23.49",
+ "rustls 0.23.46",
  "rustls-platform-verifier",
  "synchrony",
  "thiserror 2.0.21",
@@ -1840,7 +1824,7 @@ dependencies = [
  "futures-util",
  "native-tls",
  "pin-project-lite",
- "rustls 0.23.49",
+ "rustls 0.23.46",
 ]
 
 [[package]]
@@ -3187,60 +3171,61 @@ dependencies = [
 
 [[package]]
 name = "foundationdb"
-version = "0.12.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3c71a3a9a6af8af4b0b6dcb4a796902744e26788d721d0d0ec556d74d0846bc2"
+checksum = "c9a0b9e89be4942ad3c6cf76789e7eaf9489fcca2b06b1449b2d9eb015424793"
 dependencies = [
  "async-recursion 1.2.0",
  "async-trait",
- "ctor",
  "foundationdb-gen",
  "foundationdb-macros",
  "foundationdb-sys",
  "foundationdb-tuple",
  "futures",
- "libc",
  "rand 0.10.4",
+ "serde",
+ "serde_bytes",
+ "serde_json",
  "static_assertions",
  "uuid",
 ]
 
 [[package]]
 name = "foundationdb-gen"
-version = "0.12.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72f00cc8081a8fbdb66fd4444541851f743485f84b62cc0a35fb779df4b6b260"
+checksum = "db58c729fca985f56d347e5f8df5c1d3135cc8211e5688eacf695e1365449594"
 dependencies = [
  "xml-rs",
 ]
 
 [[package]]
 name = "foundationdb-macros"
-version = "0.5.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "973d462517e40694a59ab20ed7ddc93c9757f2012f38b3c441aa1077cef236f8"
+checksum = "0f51be872cad567c58cf475749b25b9bb96e9ab6063af8bbe4f965ecf40e13cb"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn 2.0.119",
  "try_map",
 ]
 
 [[package]]
 name = "foundationdb-sys"
-version = "0.12.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f6adc8681d3d82f252de83df12bdd8031996708c5320b1c8ff58fecbe2632d4f"
+checksum = "0bac3aa47fdd7af6ac1b2a8ee4684fe4ed3d6c663c7ff5888e1846a790e6601a"
 dependencies = [
- "bindgen 0.73.2",
+ "bindgen",
  "libc",
 ]
 
 [[package]]
 name = "foundationdb-tuple"
-version = "0.12.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8913e6f142c7946cddeca7de199ba3bdbec2f44f73db630bfb36b555184974f4"
+checksum = "3c5262f7a16bddd129d31d96d09de25dee2295ce7cccaa7ed6b212f391819c64"
 dependencies = [
  "memchr",
  "uuid",
@@ -3476,7 +3461,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a8f2f12607f92c69b12ed746fabf9ca4f5c482cba46679c1a75b874ed7c26adb"
 dependencies = [
  "futures-io",
- "rustls 0.23.49",
+ "rustls 0.23.46",
  "rustls-pki-types",
 ]
 
@@ -5273,18 +5258,18 @@ dependencies = [
 
 [[package]]
 name = "hotpath"
-version = "0.34.0"
+version = "0.33.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "507173c0702681c9daff7043fc9f3f3530e22868e7718978b2f28af505e52f9c"
+checksum = "e68c67280a589200540a7da751fc2dff99501655ff59623c0fba299a68abcd8b"
 dependencies = [
  "hotpath-macros",
 ]
 
 [[package]]
 name = "hotpath-macros"
-version = "0.34.0"
+version = "0.33.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d13f20e1d1444098f8ebe8e21344c88cd782e00f0976581b6cc395b0634e859f"
+checksum = "b4db3c637c6c3cf7120ab641f12f83aa19dfa015679ac1b29e16b15684c7a3e3"
 
 [[package]]
 name = "http"
@@ -5447,7 +5432,7 @@ dependencies = [
  "http 1.5.0",
  "hyper 1.13.1",
  "hyper-util",
- "rustls 0.23.49",
+ "rustls 0.23.46",
  "rustls-native-certs",
  "tokio",
  "tokio-rustls 0.26.6",
@@ -6116,7 +6101,7 @@ version = "0.19.0+11.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4f45e86edad8e88efe97dbf384b4e48e1ff0f111eabf154c7b09d7a1e5fb573c"
 dependencies = [
- "bindgen 0.72.1",
+ "bindgen",
  "bzip2-sys",
  "cc",
  "libc",
@@ -6752,9 +6737,9 @@ checksum = "851fac73f7fe22f6a3ab87f720ce509cae7c9fd08e7dd27866cc232dee07ccf4"
 
 [[package]]
 name = "mongodb"
-version = "3.11.0"
+version = "3.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "60938225c35a391e1664afbfcfcf597959a6b0deaf55e9c7a32cd10944b21ec1"
+checksum = "526a3c2997c705268a415b470c16f97566dbe50ddf7e3bbe546d2f6f6b3782fc"
 dependencies = [
  "base64 0.22.1",
  "bitflags 2.13.2",
@@ -6776,7 +6761,7 @@ dependencies = [
  "percent-encoding",
  "rand 0.9.5",
  "rustc_version_runtime",
- "rustls 0.23.49",
+ "rustls 0.23.46",
  "serde",
  "serde_bytes",
  "serde_with",
@@ -6797,9 +6782,9 @@ dependencies = [
 
 [[package]]
 name = "mongodb-internal-macros"
-version = "3.11.0"
+version = "3.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e2a953048c019cf1e50d772dc82555b6ca2b5d11e7c76c437563fa3ce3e6a8f8"
+checksum = "3c017252390a069993944881e7c411c2cc68a614cadb12a92a3da6f56b2f8da8"
 dependencies = [
  "macro_magic",
  "proc-macro2",
@@ -7372,7 +7357,7 @@ dependencies = [
  "http 1.5.0",
  "opendal-core",
  "opendal-service-http",
- "rustls 0.23.49",
+ "rustls 0.23.46",
  "rustls-platform-verifier",
 ]
 
@@ -7385,7 +7370,7 @@ dependencies = [
  "http 1.5.0",
  "opendal-core",
  "reqwest",
- "rustls 0.23.49",
+ "rustls 0.23.46",
  "serde",
  "tokio",
 ]
@@ -9824,7 +9809,7 @@ dependencies = [
  "quinn-proto",
  "quinn-udp",
  "rustc-hash 2.1.3",
- "rustls 0.23.49",
+ "rustls 0.23.46",
  "socket2 0.6.5",
  "thiserror 2.0.21",
  "tokio",
@@ -9846,7 +9831,7 @@ dependencies = [
  "rand_pcg",
  "ring",
  "rustc-hash 2.1.3",
- "rustls 0.23.49",
+ "rustls 0.23.46",
  "rustls-pki-types",
  "slab",
  "thiserror 2.0.21",
@@ -10101,7 +10086,7 @@ dependencies = [
  "percent-encoding",
  "pin-project-lite",
  "rand 0.10.4",
- "rustls 0.23.49",
+ "rustls 0.23.46",
  "rustls-native-certs",
  "ryu",
  "sha1_smol",
@@ -10616,7 +10601,7 @@ dependencies = [
  "percent-encoding",
  "pin-project-lite",
  "quinn",
- "rustls 0.23.49",
+ "rustls 0.23.46",
  "rustls-pki-types",
  "rustls-platform-verifier",
  "serde",
@@ -11072,9 +11057,9 @@ dependencies = [
 
 [[package]]
 name = "rustls"
-version = "0.23.49"
+version = "0.23.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4f50569e424c72a5b49c9f321ca3ecde65f8eb362d4e4c97d651575eb6bec11f"
+checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
 dependencies = [
  "aws-lc-rs",
  "log",
@@ -11128,7 +11113,7 @@ dependencies = [
  "jni",
  "log",
  "once_cell",
- "rustls 0.23.49",
+ "rustls 0.23.46",
  "rustls-native-certs",
  "rustls-platform-verifier-android",
  "rustls-webpki 0.103.17",
@@ -11773,7 +11758,7 @@ dependencies = [
  "log",
  "memchr",
  "percent-encoding",
- "rustls 0.23.49",
+ "rustls 0.23.46",
  "serde",
  "serde_json",
  "sha2 0.11.2",
@@ -12080,7 +12065,7 @@ dependencies = [
  "path-clean",
  "reqwest",
  "ring",
- "rustls 0.23.49",
+ "rustls 0.23.46",
  "rustls-pki-types",
  "semver",
  "serde",
@@ -12457,7 +12442,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix 1.1.6",
  "windows-sys 0.61.2",
@@ -12718,7 +12703,7 @@ version = "0.26.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c9cc2678c2cdd569ef8215e2afd7954ada2ae20b4fdd2c5fe6139a3b02d105db"
 dependencies = [
- "rustls 0.23.49",
+ "rustls 0.23.46",
  "tokio",
 ]
 
@@ -12741,7 +12726,7 @@ checksum = "8f72a05e828585856dacd553fba484c242c46e391fb0e58917c942ee9202915c"
 dependencies = [
  "futures-util",
  "log",
- "rustls 0.23.49",
+ "rustls 0.23.46",
  "rustls-pki-types",
  "tokio",
  "tokio-rustls 0.26.6",
@@ -13174,7 +13159,7 @@ dependencies = [
  "log",
  "native-tls",
  "rand 0.9.5",
- "rustls 0.23.49",
+ "rustls 0.23.46",
  "rustls-pki-types",
  "sha1 0.10.7",
  "thiserror 2.0.21",

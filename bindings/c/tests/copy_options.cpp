@@ -35,6 +35,10 @@ ASSERT_SIGNATURE(opendal_copy_options_new, struct opendal_copy_options* (*)(void
 ASSERT_SIGNATURE(opendal_copy_options_free, void (*)(struct opendal_copy_options*));
 ASSERT_SIGNATURE(opendal_copy_options_set_if_not_exists,
     void (*)(struct opendal_copy_options*, bool));
+ASSERT_SIGNATURE(opendal_copy_options_set_content_type,
+    void (*)(struct opendal_copy_options*, const char*));
+ASSERT_SIGNATURE(opendal_copy_options_set_content_language,
+    void (*)(struct opendal_copy_options*, const char*));
 ASSERT_SIGNATURE(opendal_copy_options_set_if_match,
     void (*)(struct opendal_copy_options*, const char*));
 ASSERT_SIGNATURE(opendal_copy_options_set_source_version,
@@ -64,6 +68,8 @@ ASSERT_SIGNATURE(opendal_operator_copier_with_cancel,
 TEST(OpendalCopyOptionsTest, NullPointerGuards)
 {
     opendal_copy_options_set_if_not_exists(nullptr, true);
+    opendal_copy_options_set_content_type(nullptr, "value");
+    opendal_copy_options_set_content_language(nullptr, "value");
     opendal_copy_options_set_if_match(nullptr, "value");
     opendal_copy_options_set_source_content_length_hint(nullptr, 1);
     opendal_copy_options_set_chunk(nullptr, 1);
@@ -195,6 +201,21 @@ TEST_F(OpendalCopyOptionsFsTest, UnsupportedOptionsFailFirst)
             EXPECT_EQ(copier(src, "dest", opts), "create " + error(OPENDAL_UNSUPPORTED))
                 << option << src;
         }
+        opendal_copy_options_free(opts);
+    }
+    EXPECT_EQ(read("dest"), error(OPENDAL_NOT_FOUND));
+}
+
+TEST_F(OpendalCopyOptionsFsTest, HeadersRequireMetadataReplacement)
+{
+    for (auto set : {
+        opendal_copy_options_set_content_type,
+        opendal_copy_options_set_content_language,
+    }) {
+        opendal_copy_options* opts = opendal_copy_options_new();
+        set(opts, "value");
+        EXPECT_EQ(copy_with("file", "dest", opts), error(OPENDAL_CONFIG_INVALID));
+        EXPECT_EQ(copier("file", "dest", opts), "create " + error(OPENDAL_CONFIG_INVALID));
         opendal_copy_options_free(opts);
     }
     EXPECT_EQ(read("dest"), error(OPENDAL_NOT_FOUND));

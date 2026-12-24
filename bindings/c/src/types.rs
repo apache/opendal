@@ -593,6 +593,14 @@ mod option_tests {
             opendal_copy_options::opendal_copy_options_set_concurrent(opts, 4);
             opendal_copy_options::opendal_copy_options_set_chunk(opts, 1024);
             opendal_copy_options::opendal_copy_options_set_replace_metadata(opts, true);
+            opendal_copy_options::opendal_copy_options_set_content_type(
+                opts,
+                c"text/html".as_ptr(),
+            );
+            opendal_copy_options::opendal_copy_options_set_content_language(
+                opts,
+                c"fr-CA".as_ptr(),
+            );
             assert_eq!(
                 (*opts).to_core(),
                 options::CopyOptions {
@@ -603,6 +611,8 @@ mod option_tests {
                     source_content_length_hint: Some(4096),
                     concurrent: 4,
                     chunk: Some(1024),
+                    content_type: Some("text/html".to_string()),
+                    content_language: Some("fr-CA".to_string()),
                     ..Default::default()
                 }
             );

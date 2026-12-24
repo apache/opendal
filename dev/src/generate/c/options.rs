@@ -415,6 +415,8 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
             ("if_match", Repr::String, "ifMatch"),
             ("source_version", Repr::String, "sourceVersion"),
             ("source_content_length_hint", Repr::OptionalU64, "length"),
+            ("content_type", Repr::String, "contentType"),
+            ("content_language", Repr::String, "contentLanguage"),
             ("concurrent", Repr::Usize, "concurrent"),
             ("chunk", Repr::OptionalUsize, "chunk"),
             ("replace_metadata", Repr::Bool, "replaceMetadata"),
@@ -424,20 +426,6 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
         // C and Go discard the result metadata. Describe the hint's effects
         // on the copy itself.
         rewrites: &[
-            Rewrite {
-                core: "When enabled, the copy uses the supplied metadata and resets omitted\n\
-                       fields to service defaults or leaves them unset. Leave all metadata\n\
-                       options unset to clear the copied metadata.",
-                c: "When enabled, the copy clears the copied metadata and uses service defaults.",
-                go: "When enabled, the copy clears the copied metadata and uses service defaults.",
-            },
-            Rewrite {
-                core: " It returns\n\
-                       [`crate::ErrorKind::ConfigInvalid`] if any metadata option is supplied\n\
-                       while this flag is `false`.",
-                c: "",
-                go: "",
-            },
             Rewrite {
                 core: "the value to plan copied ranges and to construct the returned metadata.\n\
                        An incorrect value can therefore cause incomplete copy planning, failed\n\

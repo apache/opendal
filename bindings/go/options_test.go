@@ -134,13 +134,15 @@ var (
 // The copy options released before options.go was generated from core.
 // The generator must keep each of them with this exact signature.
 var (
-	_ func(*copyOptions)                    = WithCopyFn(nil)
-	_ func(ifNotExists bool) WithCopyFn     = CopyWithIfNotExists
-	_ func(ifMatch string) WithCopyFn       = CopyWithIfMatch
-	_ func(sourceVersion string) WithCopyFn = CopyWithSourceVersion
-	_ func(length uint64) WithCopyFn        = CopyWithSourceContentLengthHint
-	_ func(concurrent uint) WithCopyFn      = CopyWithConcurrent
-	_ func(chunk uint) WithCopyFn           = CopyWithChunk
+	_ func(*copyOptions)                      = WithCopyFn(nil)
+	_ func(ifNotExists bool) WithCopyFn       = CopyWithIfNotExists
+	_ func(contentType string) WithCopyFn     = CopyWithContentType
+	_ func(contentLanguage string) WithCopyFn = CopyWithContentLanguage
+	_ func(ifMatch string) WithCopyFn         = CopyWithIfMatch
+	_ func(sourceVersion string) WithCopyFn   = CopyWithSourceVersion
+	_ func(length uint64) WithCopyFn          = CopyWithSourceContentLengthHint
+	_ func(concurrent uint) WithCopyFn        = CopyWithConcurrent
+	_ func(chunk uint) WithCopyFn             = CopyWithChunk
 )
 
 // exportedFuncs returns the sorted package-level functions whose names start
@@ -249,12 +251,12 @@ func TestWriteOptionsExportedSet(t *testing.T) {
 	}
 }
 
-// TestCopyOptionsExportedSet fails when the generator adds or drops a copy
-// option, such as exposing `if_none_match` as CopyWithIfNoneMatch.
+// TestCopyOptionsExportedSet fails when the generator adds or drops a copy option.
 func TestCopyOptionsExportedSet(t *testing.T) {
 	options := exportedFuncs(t, "CopyWith")
 	want := []string{
-		"CopyWithChunk", "CopyWithConcurrent", "CopyWithIfMatch", "CopyWithIfNotExists",
+		"CopyWithChunk", "CopyWithConcurrent", "CopyWithContentLanguage",
+		"CopyWithContentType", "CopyWithIfMatch", "CopyWithIfNotExists",
 		"CopyWithReplaceMetadata", "CopyWithSourceContentLengthHint", "CopyWithSourceVersion",
 	}
 	if !slices.Equal(options, want) {
@@ -1676,6 +1678,21 @@ func TestCopyOptionsOnFs(t *testing.T) {
 		})
 	}
 
+	for name, option := range map[string]WithCopyFn{
+		"content_type":     CopyWithContentType("text/html"),
+		"content_language": CopyWithContentLanguage("fr-CA"),
+	} {
+		if err := op.Copy(ctx, "file", "dest", option); err == nil || code(err) != CodeConfigInvalid {
+			t.Fatalf("Copy with %s and no replacement = %v, want CodeConfigInvalid", name, err)
+		}
+		if errs := copier("file", "dest", option); errs[0] == nil || code(errs[0]) != CodeConfigInvalid {
+			t.Fatalf("Copier with %s and no replacement = %v, want CodeConfigInvalid", name, errs)
+		}
+		if err := op.Copy(ctx, "file", "dest", CopyWithReplaceMetadata(true), option); err == nil || code(err) != CodeUnsupported {
+			t.Fatalf("Copy with %s on fs = %v, want CodeUnsupported", name, err)
+		}
+	}
+
 	// fs advertises none of these options, so
 	// each fails Operator.Copy and Operator.Copier before storage is
 	// accessed, even for a missing source.
@@ -1724,8 +1741,10 @@ func TestCopyOptionsReachC(t *testing.T) {
 	ffi := &bindings{}
 	ffi.cCopyOptionsNew = func() *opendalCopyOptions { return &opendalCopyOptions{} }
 	for name, setter := range map[string]*func(*opendalCopyOptions, *byte){
-		"if_match":       &ffi.cCopyOptionsSetIfMatch,
-		"source_version": &ffi.cCopyOptionsSetSourceVersion,
+		"if_match":         &ffi.cCopyOptionsSetIfMatch,
+		"content_type":     &ffi.cCopyOptionsSetContentType,
+		"content_language": &ffi.cCopyOptionsSetContentLanguage,
+		"source_version":   &ffi.cCopyOptionsSetSourceVersion,
 	} {
 		*setter = func(_ *opendalCopyOptions, value *byte) {
 			if value == nil {
@@ -1755,6 +1774,8 @@ func TestCopyOptionsReachC(t *testing.T) {
 	_, err := newOpendalCopyOptions(ffi, parseCopyOptions(
 		CopyWithIfNotExists(true),
 		CopyWithIfMatch(`"m"`),
+		CopyWithContentType("text/html"),
+		CopyWithContentLanguage("fr-CA"),
 		CopyWithSourceVersion("v1"),
 		CopyWithSourceContentLengthHint(4096),
 		CopyWithConcurrent(4),
@@ -1767,6 +1788,8 @@ func TestCopyOptionsReachC(t *testing.T) {
 	want := map[string]any{
 		"if_not_exists":              true,
 		"if_match":                   `"m"`,
+		"content_type":               "text/html",
+		"content_language":           "fr-CA",
 		"source_version":             "v1",
 		"replace_metadata":           true,
 		"source_content_length_hint": uint64(4096),
@@ -1780,11 +1803,15 @@ func TestCopyOptionsReachC(t *testing.T) {
 	clear(got)
 	_, err = newOpendalCopyOptions(ffi, parseCopyOptions(
 		CopyWithIfMatch(""),
+		CopyWithContentType(""),
+		CopyWithContentLanguage(""),
 		CopyWithSourceVersion(""),
 		CopyWithConcurrent(0),
 		CopyWithChunk(0),
 	))
-	want = map[string]any{"if_not_exists": false, "replace_metadata": false, "if_match": "", "source_version": ""}
+	want = map[string]any{"if_not_exists": false, "replace_metadata": false, "if_match": "", "source_version": "",
+		"content_type": "", "content_language": "",
+	}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("zero options reached C setters %v, err %v, want %v", got, err, want)
 	}
@@ -1803,8 +1830,10 @@ func TestCopyOptionsReachC(t *testing.T) {
 // the C options once.
 func TestCopyOptionsRejectInvalidStrings(t *testing.T) {
 	options := map[string]func(string) WithCopyFn{
-		"if_match":       CopyWithIfMatch,
-		"source_version": CopyWithSourceVersion,
+		"if_match":         CopyWithIfMatch,
+		"content_type":     CopyWithContentType,
+		"content_language": CopyWithContentLanguage,
+		"source_version":   CopyWithSourceVersion,
 	}
 	for name, opt := range options {
 		for _, value := range []string{"a\x00b", "\xff"} {
@@ -1821,6 +1850,7 @@ func TestCopyOptionsRejectInvalidStrings(t *testing.T) {
 				}
 				ffi.cCopyOptionsSetIfNotExists = func(*opendalCopyOptions, bool) {}
 				for _, setter := range []*func(*opendalCopyOptions, *byte){
+					&ffi.cCopyOptionsSetContentType, &ffi.cCopyOptionsSetContentLanguage,
 					&ffi.cCopyOptionsSetIfMatch, &ffi.cCopyOptionsSetSourceVersion,
 				} {
 					*setter = func(*opendalCopyOptions, *byte) {

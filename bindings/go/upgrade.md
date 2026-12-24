@@ -110,6 +110,11 @@ apply to the destination of `Copy` and `Copier`. Rebuild or upgrade an external
 `libopendal_c` alongside the Go binding. The first operator resolves these
 setters even if you never copy an object.
 
+Pass the destination's `Stat` result to `CopyWithIfNotChanged` on `Copy` or
+`Copier`. The first operator resolves `opendal_metadata_new_for_condition`
+and `opendal_copy_options_set_if_not_changed` even if you omit this option.
+Rebuild or upgrade any external `libopendal_c` alongside the Go binding.
+
 Use `CopyWithReplaceMetadata(true)` with `Copy` or `Copier` to clear the
 copied metadata, including for a same-path copy. Check the operator's
 `CopyWithReplaceMetadata()` capability before enabling the option.

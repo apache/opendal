@@ -146,6 +146,7 @@ var (
 	_ func(ifNotExists bool) WithCopyFn               = CopyWithIfNotExists
 	_ func(ifNoneMatch string) WithCopyFn             = CopyWithIfNoneMatch
 	_ func(ifVersionMatch string) WithCopyFn          = CopyWithIfVersionMatch
+	_ func(metadata *Metadata) WithCopyFn             = CopyWithIfNotChanged
 	_ func(ifVersionNotMatch string) WithCopyFn       = CopyWithIfVersionNotMatch
 	_ func(contentType string) WithCopyFn             = CopyWithContentType
 	_ func(contentLanguage string) WithCopyFn         = CopyWithContentLanguage
@@ -271,7 +272,7 @@ func TestCopyOptionsExportedSet(t *testing.T) {
 	want := []string{
 		"CopyWithChunk", "CopyWithConcurrent", "CopyWithContentLanguage",
 		"CopyWithContentType", "CopyWithIfMatch", "CopyWithIfNoneMatch",
-		"CopyWithIfNotExists", "CopyWithIfVersionMatch", "CopyWithIfVersionNotMatch",
+		"CopyWithIfNotChanged", "CopyWithIfNotExists", "CopyWithIfVersionMatch", "CopyWithIfVersionNotMatch",
 		"CopyWithReplaceMetadata", "CopyWithSourceContentLengthHint", "CopyWithSourceVersion",
 		"CopyWithUserMetadata",
 	}
@@ -1824,6 +1825,38 @@ func TestCopyOptionsOnFs(t *testing.T) {
 		}
 	}
 
+	if _, err := op.Write(ctx, "live", []byte("old")); err != nil {
+		t.Fatal(err)
+	}
+	meta, err := op.Stat(ctx, "live")
+	if err != nil {
+		t.Fatal(err)
+	}
+	weak, etag, version := `W/"old"`, `"old"`, "v1"
+	for _, tc := range []struct {
+		name string
+		opts []WithCopyFn
+		want ErrorCode
+	}{
+		{"no_identity", []WithCopyFn{CopyWithIfNotChanged(meta)}, CodeConfigInvalid},
+		{"weak_etag", []WithCopyFn{CopyWithIfNotChanged(&Metadata{etag: &weak})}, CodeConfigInvalid},
+		{"unsupported", []WithCopyFn{CopyWithIfNotChanged(&Metadata{etag: &etag})}, CodeUnsupported},
+		{"etag_conflict", []WithCopyFn{CopyWithIfNotChanged(&Metadata{version: &version, etag: &etag}), CopyWithIfMatch(`"new"`)}, CodeConditionNotMatch},
+		{"version_conflict", []WithCopyFn{CopyWithIfNotChanged(&Metadata{version: &version}), CopyWithIfVersionMatch("v2")}, CodeConditionNotMatch},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := op.Copy(ctx, "file", "live", tc.opts...); err == nil || code(err) != tc.want {
+				t.Fatalf("Copy = %v, want %v", err, tc.want)
+			}
+			if errs := copier("file", "live", tc.opts...); errs[0] == nil || code(errs[0]) != tc.want {
+				t.Fatalf("Copier = %v, want %v on creation", errs, tc.want)
+			}
+			if data, err := op.Read(ctx, "live"); err != nil || string(data) != "old" {
+				t.Fatalf("Read(live) = %q, %v, want old", data, err)
+			}
+		})
+	}
+
 	// fs cannot split a copy, so it ignores chunk and concurrent, and a hint
 	// that matches the source changes nothing. Zero values leave options
 	// unset.
@@ -1831,6 +1864,7 @@ func TestCopyOptionsOnFs(t *testing.T) {
 		name string
 		opts []WithCopyFn
 	}{
+		{"clear_condition", []WithCopyFn{CopyWithIfNotChanged(meta), CopyWithIfNotChanged(nil)}},
 		{"unset_metadata", []WithCopyFn{
 			CopyWithUserMetadata(map[string]string{"channel": "stable"}), CopyWithUserMetadata(nil),
 		}},

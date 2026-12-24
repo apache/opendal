@@ -2238,6 +2238,31 @@ func CopyWithIfVersionNotMatch(ifVersionNotMatch string) WithCopyFn {
 	}
 }
 
+// CopyWithIfNotChanged sets the if_not_changed option.
+//
+// Copy only when the destination file still has the identity recorded
+// in this metadata.
+//
+// Pass metadata previously returned by OpenDAL for the destination
+// path. OpenDAL derives a version match when the service supports version
+// conditions and the metadata contains a version. Otherwise it uses a
+// non-weak ETag if present. A changed or missing destination file
+// fails the copy with an `*Error` whose `Code()` is `CodeConditionNotMatch`, as does
+// combining this option with a conflicting `CopyWithIfMatch` or
+// `CopyWithIfVersionMatch` value.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not support the derived primitive condition, and
+// an `*Error` whose `Code()` is `CodeConfigInvalid` when the metadata contains neither
+// a version nor a non-weak ETag.
+//
+// Pass nil to clear an earlier condition set by this option.
+func CopyWithIfNotChanged(metadata *Metadata) WithCopyFn {
+	return func(o *copyOptions) {
+		o.ifNotChanged = metadata
+	}
+}
+
 // CopyWithSourceVersion sets the source_version option.
 //
 // Copy from a specific source file version.
@@ -2390,6 +2415,7 @@ type copyOptions struct {
 	ifNoneMatch             *string
 	ifVersionMatch          *string
 	ifVersionNotMatch       *string
+	ifNotChanged            *Metadata
 	sourceVersion           *string
 	sourceContentLengthHint *uint64
 	contentType             *string
@@ -2451,6 +2477,15 @@ func newOpendalCopyOptions(ffi *bindings, o *copyOptions) (*opendalCopyOptions, 
 		}
 		ffi.cCopyOptionsSetIfVersionNotMatch(cOpts, ptr)
 		runtime.KeepAlive(ptr)
+	}
+	if o.ifNotChanged != nil {
+		meta, err := ffi.newConditionMetadata(o.ifNotChanged)
+		if err != nil {
+			ffi.cCopyOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cCopyOptionsSetIfNotChanged(cOpts, meta)
+		ffi.cMetadataFree(meta)
 	}
 	if o.sourceVersion != nil {
 		ptr, err := BytePtrFromString(*o.sourceVersion)
@@ -2601,6 +2636,7 @@ type optionsBindings struct {
 	cCopyOptionsSetIfNoneMatch                func(*opendalCopyOptions, *byte)
 	cCopyOptionsSetIfVersionMatch             func(*opendalCopyOptions, *byte)
 	cCopyOptionsSetIfVersionNotMatch          func(*opendalCopyOptions, *byte)
+	cCopyOptionsSetIfNotChanged               func(*opendalCopyOptions, *opendalMetadata)
 	cCopyOptionsSetSourceVersion              func(*opendalCopyOptions, *byte)
 	cCopyOptionsSetSourceContentLengthHint    func(*opendalCopyOptions, uint64)
 	cCopyOptionsSetContentType                func(*opendalCopyOptions, *byte)
@@ -2700,6 +2736,7 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_copy_options_set_if_none_match", &ffi.cCopyOptionsSetIfNoneMatch},
 		{"opendal_copy_options_set_if_version_match", &ffi.cCopyOptionsSetIfVersionMatch},
 		{"opendal_copy_options_set_if_version_not_match", &ffi.cCopyOptionsSetIfVersionNotMatch},
+		{"opendal_copy_options_set_if_not_changed", &ffi.cCopyOptionsSetIfNotChanged},
 		{"opendal_copy_options_set_source_version", &ffi.cCopyOptionsSetSourceVersion},
 		{"opendal_copy_options_set_source_content_length_hint", &ffi.cCopyOptionsSetSourceContentLengthHint},
 		{"opendal_copy_options_set_content_type", &ffi.cCopyOptionsSetContentType},

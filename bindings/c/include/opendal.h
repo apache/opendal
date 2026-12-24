@@ -520,6 +520,7 @@ typedef enum opendal_code {
  * @see opendal_copy_options_set_if_none_match
  * @see opendal_copy_options_set_if_version_match
  * @see opendal_copy_options_set_if_version_not_match
+ * @see opendal_copy_options_set_if_not_changed
  * @see opendal_copy_options_set_source_version
  * @see opendal_copy_options_set_source_content_length_hint
  * @see opendal_copy_options_set_content_type
@@ -4658,6 +4659,33 @@ void opendal_copy_options_set_if_version_match(struct opendal_copy_options *opts
  */
 void opendal_copy_options_set_if_version_not_match(struct opendal_copy_options *opts,
                                                    const char *if_version_not_match);
+
+/**
+ * \brief Set `if_not_changed`.
+ *
+ * Copy only when the destination file still has the identity recorded
+ * in this metadata.
+ *
+ * Pass metadata previously returned by OpenDAL for the destination
+ * path. OpenDAL derives a version match when the service supports version
+ * conditions and the metadata contains a version. Otherwise it uses a
+ * non-weak ETag if present. A changed or missing destination file
+ * fails the copy with `OPENDAL_CONDITION_NOT_MATCH`, as does
+ * combining this option with a conflicting `if_match` or
+ * `if_version_match` value.
+ *
+ * The operation returns `OPENDAL_UNSUPPORTED` when the
+ * service does not support the derived primitive condition, and
+ * `OPENDAL_CONFIG_INVALID` when the metadata contains neither
+ * a version nor a non-weak ETag.
+ *
+ * The setter copies the metadata before returning. The caller retains ownership.
+ *
+ * @param opts The opendal_copy_options to modify, or NULL for a no-op.
+ * @param if_not_changed A valid `opendal_metadata` for the duration of the call, or NULL to clear.
+ */
+void opendal_copy_options_set_if_not_changed(struct opendal_copy_options *opts,
+                                             const struct opendal_metadata *if_not_changed);
 
 /**
  * \brief Set `source_version`.

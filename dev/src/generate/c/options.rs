@@ -425,6 +425,7 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
             ("if_none_match", Repr::String, "ifNoneMatch"),
             ("if_version_match", Repr::String, "ifVersionMatch"),
             ("if_version_not_match", Repr::String, "ifVersionNotMatch"),
+            ("if_not_changed", Repr::Metadata, "metadata"),
             ("source_version", Repr::String, "sourceVersion"),
             ("source_content_length_hint", Repr::OptionalU64, "length"),
             ("content_type", Repr::String, "contentType"),
@@ -1776,16 +1777,16 @@ mod tests {
     /// written, so `test_docs_name_the_generated_surface` rejects it.
     #[test]
     fn test_binding_doc_names_self_fields() {
-        let lines = ["Select an immutable [`Self::source_version`], not `Self::if_not_changed`."]
+        let lines = ["Select an immutable [`Self::source_version`], not `Self::unreleased_field`."]
             .map(String::from);
         let spec = spec("CopyOptions");
         assert_eq!(
             binding_doc(&lines, spec, &names(), Lang::C),
-            ["Select an immutable `source_version`, not `Self::if_not_changed`."]
+            ["Select an immutable `source_version`, not `Self::unreleased_field`."]
         );
         assert_eq!(
             binding_doc(&lines, spec, &names(), Lang::Go),
-            ["Select an immutable `CopyWithSourceVersion`, not `Self::if_not_changed`."]
+            ["Select an immutable `CopyWithSourceVersion`, not `Self::unreleased_field`."]
         );
     }
 
@@ -2563,6 +2564,7 @@ mod tests {
             ("WriteOptions", "if_version_match"),
             ("WriteOptions", "if_version_not_match"),
             ("WriteOptions", "if_not_changed"),
+            ("CopyOptions", "if_not_changed"),
             ("CopyOptions", "source_version"),
             ("CopyOptions", "source_content_length_hint"),
         ] {

@@ -152,8 +152,11 @@ fn redact_uri(value: &str) -> String {
                     "access_token"
                     | "accesskeyid"
                     | "authorization"
+                    | "awsaccesskeyid"
                     | "client_secret"
                     | "delegation"
+                    | "googleaccessid"
+                    | "id_token"
                     | "oidctoken"
                     | "ossaccesskeyid"
                     | "password"
@@ -163,6 +166,7 @@ fn redact_uri(value: &str) -> String {
                     | "refresh_token"
                     | "security-token"
                     | "securitytoken"
+                    | "session_token"
                     | "sig"
                     | "signature"
                     | "skoid"
@@ -177,6 +181,7 @@ fn redact_uri(value: &str) -> String {
                     | "x-cos-security-token"
                     | "x-goog-credential"
                     | "x-goog-signature"
+                    | "x-obs-security-token"
                     | "x-oss-access-key-id"
                     | "x-oss-credential"
                     | "x-oss-security-token"
@@ -204,10 +209,12 @@ mod tests {
             "access_token",
             "client_secret",
             "delegation",
+            "id_token",
             "Policy",
             "q-signature",
             "refresh_token",
             "security-token",
+            "session_token",
             "Si%67",
             "Signature",
             "token",
@@ -216,6 +223,7 @@ mod tests {
             "X-Amz-Signature",
             "X-Cos-Security-Token",
             "X-Goog-Signature",
+            "X-Obs-Security-Token",
             "x-oss-security-token",
             "x-oss-signature",
             "X-Tos-Security-Token",
@@ -240,6 +248,8 @@ mod tests {
         for key in [
             "AccessKeyId",
             "Authorization",
+            "AWSAccessKeyId",
+            "GoogleAccessId",
             "OIDCToken",
             "OSSAccessKeyId",
             "password",

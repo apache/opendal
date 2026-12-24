@@ -92,6 +92,7 @@ impl oio::PageList for LakefsLister {
         for status in decoded_response.results {
             let entry_type = match status.path_type.as_str() {
                 "common_prefix" => EntryMode::DIR,
+                "object" if status.path.ends_with('/') => EntryMode::DIR,
                 "object" => EntryMode::FILE,
                 _ => EntryMode::Unknown,
             };
@@ -108,14 +109,8 @@ impl oio::PageList for LakefsLister {
                 meta.last_modified(Timestamp::from_second(status.mtime).unwrap());
             }
 
-            let path = if entry_type == EntryMode::DIR {
-                format!("{}/", status.path)
-            } else {
-                status.path.clone()
-            };
-
             ctx.entries.push_back(oio::Entry::new(
-                &build_relative_path(&self.core.root, &path),
+                &build_relative_path(&self.core.root, &status.path),
                 meta.build(),
             ));
         }

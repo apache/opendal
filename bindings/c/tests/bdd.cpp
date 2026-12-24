@@ -17,7 +17,9 @@
  * under the License.
  */
 
+#include <cstdlib>
 #include <limits>
+#include <unistd.h>
 #include <type_traits>
 #include "gtest/gtest.h"
 
@@ -40,6 +42,14 @@ static_assert(!IsComplete<opendal_read_options>::value, "read options must be op
 static_assert(!IsComplete<opendal_reader_options>::value, "reader options must be opaque");
 static_assert(!IsComplete<opendal_write_options>::value, "write options must be opaque");
 static_assert(!IsComplete<opendal_copy_options>::value, "copy options must be opaque");
+static_assert(!IsComplete<opendal_rename_options>::value, "rename options must be opaque");
+
+using Rename = opendal_error* (*)(const opendal_operator*, const char*, const char*);
+using RenameWithCancel = opendal_error* (*)(const opendal_operator*, const char*, const char*,
+    const opendal_cancel_token*);
+static_assert(std::is_same<decltype(&opendal_operator_rename), Rename>::value, "rename ABI");
+static_assert(std::is_same<decltype(&opendal_operator_rename_with_cancel), RenameWithCancel>::value,
+    "cancellable rename ABI");
 
 } // namespace
 
@@ -509,4 +519,34 @@ TEST_F(OpendalBddTest, RejectOutOfRangeConditionalTimestamps)
     EXPECT_EQ(reader, nullptr);
     opendal_error_free(err);
     opendal_reader_options_free(reader_opts);
+}
+
+TEST(OpendalRenameTest, DestinationConditionOnFs)
+{
+    char root[] = "/tmp/opendal-c-rename-XXXXXX";
+    ASSERT_NE(mkdtemp(root), nullptr);
+    opendal_operator_options* config = opendal_operator_options_new();
+    opendal_operator_options_set(config, "root", root);
+    opendal_operator* op = nullptr;
+    ASSERT_EQ(opendal_operator_new("fs", config, &op), nullptr);
+    opendal_operator_options_free(config);
+
+    uint8_t content[] = "source";
+    opendal_bytes data = { content, sizeof(content) - 1 };
+    ASSERT_EQ(opendal_operator_write(op, "src", &data), nullptr);
+    opendal_rename_options* opts = opendal_rename_options_new();
+    ASSERT_EQ(opendal_operator_rename_with(op, "src", "dest", opts), nullptr);
+    opendal_rename_options_set_if_not_exists(opts, true);
+    opendal_error* err = opendal_operator_rename_with(op, "dest", "src", opts);
+    ASSERT_NE(err, nullptr);
+    EXPECT_EQ(err->code, OPENDAL_UNSUPPORTED);
+    opendal_error_free(err);
+
+    opendal_rename_options_set_if_not_exists(opts, false);
+    EXPECT_EQ(opendal_operator_rename_with_options_and_cancel(op, "dest", "src", opts, nullptr), nullptr);
+    opendal_rename_options_free(opts);
+    EXPECT_EQ(opendal_operator_rename_with(op, "src", "dest", nullptr), nullptr);
+    EXPECT_EQ(opendal_operator_delete(op, "dest"), nullptr);
+    opendal_operator_free(op);
+    EXPECT_EQ(rmdir(root), 0);
 }

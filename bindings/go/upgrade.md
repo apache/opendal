@@ -32,6 +32,12 @@ these options. Rebuild or upgrade any externally supplied `libopendal_c` to
 match the Go binding, whether you set `OPENDAL_C_LIB_PATH` or use the system
 loader.
 
+The first operator also resolves `opendal_operator_rename_with_options_and_cancel`
+and the `opendal_rename_options_*` functions, even for callers that only use
+`Operator.Rename`. Upgrade your external `libopendal_c` with the Go binding.
+Bundled releases already pair the two. Use `Operator.RenameWithOptions` with
+`RenameWithIfNotExists(true)` to protect an existing destination.
+
 #### `opendal_capability` layout
 
 Go v0.2.0 requires native ABI 2 and a capability snapshot of at least 72 bytes.

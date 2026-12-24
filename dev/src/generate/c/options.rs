@@ -23,8 +23,7 @@
 //! setters retain their core defaults.
 //!
 //! C and Go release `ListOptions`, `StatOptions`, `DeleteOptions`,
-//! `ReadOptions`, `ReaderOptions`, `WriteOptions`, and `CopyOptions`, and no
-//! other core option struct.
+//! `ReadOptions`, `ReaderOptions`, `WriteOptions`, `CopyOptions`, and `RenameOptions`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -471,6 +470,13 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
                      from `Operator.Copier`.",
             },
         ],
+    },
+    OptionsSpec {
+        core: "RenameOptions",
+        fields: &[("if_not_exists", Repr::Bool, "ifNotExists")],
+        binding_note: None,
+        docs: &[],
+        rewrites: &[],
     },
 ];
 
@@ -2014,6 +2020,7 @@ mod tests {
                 "ReaderWith",
                 "WriteWith",
                 "CopyWith",
+                "RenameWith",
             ]
             .iter()
             .any(|prefix| code.starts_with(prefix))
@@ -2160,6 +2167,70 @@ mod tests {
     }
 
     #[test]
+    fn test_rename_options_contract() {
+        let (c, go) = render(&core_options());
+        let setters: Vec<_> = c
+            .lines()
+            .filter_map(|line| {
+                line.trim()
+                    .strip_prefix("pub unsafe extern \"C\" fn opendal_rename_options_set_")
+            })
+            .collect();
+        assert_eq!(setters, ["if_not_exists("]);
+        for (binding, prefix, handle, setter, not_found, mismatch, unsupported, capability) in [
+            (
+                &c,
+                "    ///",
+                "pub struct opendal_rename_options {",
+                "    pub unsafe extern \"C\" fn opendal_rename_options_set_if_not_exists(",
+                "`OPENDAL_NOT_FOUND`",
+                "`OPENDAL_CONDITION_NOT_MATCH`",
+                "`OPENDAL_UNSUPPORTED`",
+                "`OPENDAL_CAP_RENAME_WITH_IF_NOT_EXISTS`",
+            ),
+            (
+                &go,
+                "//",
+                "type WithRenameFn ",
+                "func RenameWithIfNotExists(",
+                "an `*Error` whose `Code()` is `CodeNotFound`",
+                "an `*Error` whose `Code()` is `CodeConditionNotMatch`",
+                "an `*Error` whose `Code()` is `CodeUnsupported`",
+                "`Capability.RenameWithIfNotExists`",
+            ),
+        ] {
+            let docs = paragraphs(doc_above(binding, prefix.trim(), handle));
+            assert_eq!(
+                docs[1],
+                format!(
+                    "The condition checks the destination file, never the source. A missing source fails the rename with {not_found}; when a condition error applies at the same time, which error the rename returns is unspecified."
+                )
+            );
+            assert_eq!(
+                docs[2],
+                "See the conditional operation specification for the complete cross-operation contract."
+            );
+            let docs = paragraphs(doc_above(binding, prefix, setter));
+            assert_eq!(
+                docs[1],
+                "Rename only when no file exists at the destination path."
+            );
+            assert_eq!(
+                docs[2],
+                format!(
+                    "The condition succeeds when the destination path is empty. An existing destination file fails the rename with {mismatch}."
+                )
+            );
+            assert_eq!(
+                docs[3],
+                format!(
+                    "The operation returns {unsupported} when the service does not advertise {capability}."
+                )
+            );
+        }
+    }
+
+    #[test]
     fn test_go_docs_describe_zero_and_empty_values() {
         let (_, go) = render(&core_options());
         for (option, skips_zero) in [
@@ -2179,6 +2250,7 @@ mod tests {
             ("WriteWithChunk", true),
             ("WriteWithExpires", false),
             ("CopyWithIfNotExists", false),
+            ("RenameWithIfNotExists", false),
             ("CopyWithSourceContentLengthHint", false),
             ("CopyWithConcurrent", true),
             ("CopyWithChunk", true),
@@ -2530,6 +2602,7 @@ mod tests {
             ("WriteOptions", "if_version_not_match"),
             ("CopyOptions", "source_version"),
             ("CopyOptions", "source_content_length_hint"),
+            ("RenameOptions", "if_not_exists"),
         ] {
             let mut parsed = core_options();
             let options = parsed.iter_mut().find(|o| o.name == core).unwrap();

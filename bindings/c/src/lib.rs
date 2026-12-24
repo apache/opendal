@@ -83,6 +83,7 @@ pub use options::opendal_delete_options;
 pub use options::opendal_list_options;
 pub use options::opendal_read_options;
 pub use options::opendal_reader_options;
+pub use options::opendal_rename_options;
 pub use options::opendal_stat_options;
 pub use options::opendal_write_options;
 

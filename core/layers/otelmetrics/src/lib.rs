@@ -505,3 +505,6 @@ fn register_f64_histogram_meter(
         builder.build()
     }
 }
+
+#[cfg(test)]
+mod tests;

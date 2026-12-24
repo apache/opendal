@@ -26,7 +26,7 @@ cmake --build .
 ```
 
 `FEATURES` is a comma-separated list of Cargo features. Use the
-`opendal/` prefix for service features listed in the [core Cargo.toml](https://github.com/apache/opendal/blob/main/core/Cargo.toml).
+`opendal/` prefix for service features listed in the [facade Cargo.toml](https://github.com/apache/opendal/blob/main/rust/opendal/Cargo.toml).
 Setting `FEATURES` replaces the default list, so include `opendal/services-fs`
 to retain the `fs` service.
 

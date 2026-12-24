@@ -99,7 +99,7 @@ fn generate_capability(workspace_dir: &Path) -> Result<()> {
 }
 
 fn render_capability(workspace_dir: &Path) -> Result<Vec<(&'static str, String)>> {
-    let source = workspace_dir.join("core/core/src/types/capability.rs");
+    let source = workspace_dir.join("rust/core/src/types/capability.rs");
     let manifest = capability::parse_manifest(&source)?;
     let mut flags = Vec::new();
     let mut limits = Vec::new();
@@ -168,7 +168,7 @@ fn render_capability(workspace_dir: &Path) -> Result<Vec<(&'static str, String)>
 }
 
 fn generate_metadata(workspace_dir: &Path) -> Result<()> {
-    let source = workspace_dir.join("core/core/src/types/metadata.rs");
+    let source = workspace_dir.join("rust/core/src/types/metadata.rs");
     let mut fields = metadata::parse_accessors(&source)?;
     let index = fields
         .iter()
@@ -180,7 +180,7 @@ fn generate_metadata(workspace_dir: &Path) -> Result<()> {
         "core Metadata::checksum changed its return type; update the C and Go mapping"
     );
     checksum::check_checksum_variants(&fs::read_to_string(
-        workspace_dir.join("core/core/src/types/checksum.rs"),
+        workspace_dir.join("rust/core/src/types/checksum.rs"),
     )?)?;
     let parsed = fields
         .into_iter()

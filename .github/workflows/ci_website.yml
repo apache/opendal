@@ -23,9 +23,9 @@ on:
       - main
     paths:
       - "website/**"
-      - "core/core/src/docs/specs/**"
-      - "core/Cargo.toml"
-      - "core/examples/**"
+      - "rust/core/src/docs/specs/**"
+      - "rust/Cargo.toml"
+      - "rust/examples/**"
       - "bindings/*/examples/**"
       - "bindings/lua/example/**"
       - "bindings/java/src/test/java/org/apache/opendal/examples/**"

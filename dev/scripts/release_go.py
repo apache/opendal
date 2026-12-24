@@ -31,7 +31,7 @@ import zipfile
 from pathlib import Path
 
 import release_lifecycle as lifecycle
-from release_inventory import parse_package_versions
+from release_inventory import parse_package_versions, rust_package
 from sign_source_release import KEYS, verify_signature
 
 MODULE = "github.com/apache/opendal/bindings/go"
@@ -79,7 +79,7 @@ class GoRelease:
         packages = parse_package_versions(inventory)
         if "bindings/go" not in packages:
             return None
-        return cls(sha, packages["core"], packages["bindings/go"])
+        return cls(sha, packages[rust_package(packages)], packages["bindings/go"])
 
     @property
     def core_tag(self):

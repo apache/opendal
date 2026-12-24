@@ -84,7 +84,7 @@ jobs:
           java-version: 25
 
       - name: Build OpenDAL doc
-        working-directory: core
+        working-directory: rust
         run: |
           cargo +${{ env.RUST_DOC_TOOLCHAIN }} doc \
             --workspace --lib --no-deps --all-features
@@ -99,10 +99,10 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: rust-documentation
-          path: ./core/target/doc
+          path: ./rust/target/doc
 
       - name: Build Rustdoc JSON
-        working-directory: core
+        working-directory: rust
         # Match the HTML build's workspace features to reuse compiled dependencies.
         run: |
           RUSTDOCFLAGS="$RUSTDOCFLAGS -Z unstable-options --output-format json" \
@@ -116,13 +116,13 @@ jobs:
           node-version-file: "website/.node-version"
 
       - name: Generate Rust LLM documentation
-        run: node website/scripts/generate-rustdoc-llms.cjs core/target/doc/opendal.json core/target/llms.json
+        run: node website/scripts/generate-rustdoc-llms.cjs rust/target/doc/opendal.json rust/target/llms.json
 
       - name: Upload Rust LLM documentation
         uses: actions/upload-artifact@v7
         with:
           name: rust-llms-documentation
-          path: ./core/target/llms.json
+          path: ./rust/target/llms.json
 
   build-java-doc:
     if: github.event_name != 'schedule' || github.repository == 'apache/opendal'

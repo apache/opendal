@@ -70,10 +70,10 @@ jobs:
 
       - name: Build source gem (Ruby-only)
         run: |
-          mkdir -p ../../core/target
-          touch ../../core/target/ruby-packaging-probe
+          mkdir -p ../../rust/target
+          touch ../../rust/target/ruby-packaging-probe
           bundle exec rake build
-          test ! -e core/target
+          test ! -e rust/target
 
       - name: Show built gems
         run: ls -la pkg/
@@ -235,7 +235,7 @@ jobs:
             missing_legal = %w[DEPENDENCIES.md DEPENDENCIES.rust.tsv LICENSE LICENSE-MPL-2.0.txt NOTICE] - package.contents
             abort "Missing legal files #{missing_legal.join(", ")} in #{path}" unless missing_legal.empty?
 
-            source_files = package.contents.grep(%r{\A(?:Cargo\.(?:toml|lock)\z|build\.rs\z|core/|src/|test/)})
+            source_files = package.contents.grep(%r{\A(?:Cargo\.(?:toml|lock)\z|build\.rs\z|rust/|src/|test/)})
             unless source_files.empty?
               abort "Unexpected source files in #{path}: #{source_files.first(10).join(", ")}"
             end

@@ -43,6 +43,15 @@ class GoReleaseTests(unittest.TestCase):
             "status": "completed",
         }
 
+    def test_candidate_rust_package_name(self):
+        for name in ("core", "rust"):
+            inventory = f'make_package("{name}", "0.59.6")\nmake_package("bindings/go", "0.2.0")'
+            with patch.object(lifecycle, "command", return_value=inventory):
+                self.assertEqual(go.GoRelease.at(self.release.sha), self.release)
+        with patch.object(lifecycle, "command", return_value=inventory + '\nmake_package("core", "0.59.6")'):
+            with self.assertRaisesRegex(ValueError, "duplicate release package"):
+                go.GoRelease.at(self.release.sha)
+
     def test_dispatch_and_cleanup_use_voted_inventory(self):
         for inventory, expected in ((None, True), (self.release, False)):
             with (

@@ -72,7 +72,7 @@ make
 ### CMake options
 
 `OPENDAL_FEATURES` takes a comma-separated list of Cargo features. Use the
-`opendal/` prefix for service features listed in the [core Cargo.toml](https://github.com/apache/opendal/blob/main/core/Cargo.toml).
+`opendal/` prefix for service features listed in the [facade Cargo.toml](https://github.com/apache/opendal/blob/main/rust/opendal/Cargo.toml).
 To add S3, rerun CMake from `bindings/cpp/build`:
 
 ```shell

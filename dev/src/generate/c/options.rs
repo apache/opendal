@@ -554,7 +554,7 @@ struct Names {
 impl Names {
     fn parse(workspace_dir: &Path) -> Result<Self> {
         let capabilities =
-            capability::parse(&workspace_dir.join("core/core/src/types/capability.rs"))?;
+            capability::parse(&workspace_dir.join("rust/core/src/types/capability.rs"))?;
         let error_rs = workspace_dir.join("bindings/c/src/error.rs");
         let error_rs = std::fs::read_to_string(&error_rs)
             .with_context(|| format!("failed to read {}", error_rs.display()))?;
@@ -634,7 +634,7 @@ fn error_codes(
 }
 
 pub(super) fn generate(workspace_dir: &Path) -> Result<()> {
-    let source = workspace_dir.join("core/core/src/types/options.rs");
+    let source = workspace_dir.join("rust/core/src/types/options.rs");
     let names = Names::parse(workspace_dir)?;
     let models = build(&core_options::parse(&source)?, &names)?;
 
@@ -1261,7 +1261,7 @@ const C_DOC_WIDTH: usize = 97;
 /// The paragraph that core options docs use to point to the Rust performance
 /// guide.
 const PERFORMANCE_GUIDE: &str = "Refer to the \
-    [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance) \
+    [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance) \
     for more details.";
 
 /// Core indents the wrapped lines of a list item under the item, and the core
@@ -1391,7 +1391,7 @@ mod tests {
     use super::*;
 
     fn core_options() -> Vec<OptionsStruct> {
-        let source = crate::workspace_dir().join("core/core/src/types/options.rs");
+        let source = crate::workspace_dir().join("rust/core/src/types/options.rs");
         core_options::parse(&source).expect("core options must parse")
     }
 
@@ -2648,10 +2648,10 @@ mod tests {
             "Set `chunk`.",
             "`Some(0)` has the same behavior as `None`.",
             "",
-            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
+            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance)",
             "for more details.",
             "",
-            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
+            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance)",
             "for even more details.",
             "",
             "A read with a zero limit or an empty range validates the options.",
@@ -2666,7 +2666,7 @@ mod tests {
                 "",
                 // C wraps the line that `opendal.h` would show too wide.
                 "Refer to the [performance",
-                "guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
+                "guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance)",
                 "for even more details.",
                 "",
                 "A read with a zero limit or an empty range validates the options.",
@@ -2678,7 +2678,7 @@ mod tests {
                 "Set `ReadWithChunk`.",
                 "`0` has the same behavior as leaving it unset.",
                 "",
-                "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
+                "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance)",
                 "for even more details.",
                 "",
                 "A read with a zero limit or an empty range validates the options.",

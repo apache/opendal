@@ -20,5 +20,24 @@
 import re
 
 
+def current_package_name(name):
+    return "rust" if name == "core" else name
+
+
 def parse_package_versions(inventory: str) -> dict[str, str]:
-    return dict(re.findall(r'make_package\(\s*"([^"\n]+)",\s*"([^"\n]+)"', inventory))
+    # Archive names belong to the candidate, even when a newer workflow reads it.
+    versions = {}
+    seen = set()
+    for name, version in re.findall(r'make_package\(\s*"([^"\n]+)",\s*"([^"\n]+)"', inventory):
+        if current_package_name(name) in seen:
+            raise ValueError(f"duplicate release package: {name}")
+        seen.add(current_package_name(name))
+        versions[name] = version
+    return versions
+
+
+def rust_package(versions):
+    for name in ("rust", "core"):
+        if name in versions:
+            return name
+    raise ValueError("missing Rust source package")

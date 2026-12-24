@@ -7,7 +7,7 @@ Please visit every package's `DEPENDENCIES.md` for a full list of dependencies.
 To check and generate dependencies list of any package of opendal, please run:
 
 ```bash
-python3 ./scripts/dependencies.py check
+python3 ./dev/scripts/dependencies.py check
 ```
 
 ## Generate
@@ -15,5 +15,5 @@ python3 ./scripts/dependencies.py check
 To update the dependencies list of every package, please run:
 
 ```bash
-python3 ./scripts/dependencies.py generate
+python3 ./dev/scripts/dependencies.py generate
 ```

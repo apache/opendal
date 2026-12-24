@@ -45,7 +45,7 @@ def main():
         "--compare", type=Path, help="Also compare with downloaded CI tar.gz artifacts"
     )
     args = parser.parse_args()
-    repo = Path(__file__).resolve().parents[1]
+    repo = Path(__file__).resolve().parents[2]
     sha = subprocess.check_output(
         ["git", "rev-parse", args.revision], cwd=repo, text=True
     ).strip()

@@ -52,7 +52,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha="$GITHUB_SHA"
-          baseline=$(python3 scripts/release_lifecycle.py baseline)
+          baseline=$(python3 dev/scripts/release_lifecycle.py baseline)
           git checkout --detach "$sha"
           {
             echo "SOURCE_SHA=$sha"
@@ -62,11 +62,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 scripts/release_impact.py prepare --baseline "$BASELINE" --source "$SOURCE_SHA"
+          python3 dev/scripts/release_impact.py prepare --baseline "$BASELINE" --source "$SOURCE_SHA"
           while IFS= read -r lock; do
             cargo update --workspace --manifest-path "${lock%Cargo.lock}Cargo.toml"
           done < <(git ls-files '*Cargo.lock')
-          python3 scripts/dependencies.py generate
+          python3 dev/scripts/dependencies.py generate
           inventory=$(cargo run --quiet --manifest-path dev/Cargo.toml -- release-packages)
           version=$(jq -er '.[] | select(.path == "core") | .version' <<< "$inventory")
           go_package=$(jq -r 'any(.[]; .path == "bindings/go")' <<< "$inventory")
@@ -172,4 +172,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RC: ${{ needs.prepare.outputs.rc }}
-        run: python3 scripts/release_lifecycle.py notify --rc "$RC"
+        run: python3 dev/scripts/release_lifecycle.py notify --rc "$RC"

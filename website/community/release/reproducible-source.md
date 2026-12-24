@@ -34,7 +34,7 @@ repeating the reproduction checks.
 From a trusted checkout containing the verification script:
 
 ```shell
-python3 scripts/verify_source_reproducibility.py \
+python3 dev/scripts/verify_source_reproducibility.py \
   --revision <candidate-commit> \
   --output /tmp/opendal-reproduction
 ```
@@ -55,7 +55,7 @@ To validate a CI candidate on trusted hardware, download the complete voted-on
 `.tar.gz` set to a directory and add:
 
 ```shell
-python3 scripts/verify_source_reproducibility.py \
+python3 dev/scripts/verify_source_reproducibility.py \
   --revision <candidate-commit> \
   --compare /path/to/downloaded-candidate \
   --output /tmp/opendal-candidate-reproduction

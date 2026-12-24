@@ -882,7 +882,7 @@ def sync_versions(candidate):
                         str(Path(lock).with_name("Cargo.toml")),
                         cwd=directory,
                     )
-                command("python3", "scripts/dependencies.py", "generate", cwd=directory)
+                command("python3", "dev/scripts/dependencies.py", "generate", cwd=directory)
                 changelog = Path(directory) / "CHANGELOG.md"
                 text = changelog.read_text(encoding="utf-8")
                 heading = f"# v{candidate.version}"

@@ -18,13 +18,13 @@
 
 from pathlib import Path
 
-ROOT_DIR = Path(__file__).parent.parent
+ROOT_DIR = Path(__file__).resolve().parents[2]
 
 
 def list_packages() -> list[Path]:
     packages = [Path("core")]
 
-    for dir in ["integrations", "bin", "bindings"]:
+    for dir in ["integrations", "bindings"]:
         base = ROOT_DIR / dir
         if not base.exists():
             # Skip directories that do not exist in this workspace

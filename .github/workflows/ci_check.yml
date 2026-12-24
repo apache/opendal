@@ -75,7 +75,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Test label classification and event handling
-        run: python3 -m unittest discover -s scripts -p test_label.py
+        run: python3 -m unittest discover -s dev/scripts -p test_label.py
 
   ci-scripts:
     runs-on: ubuntu-slim
@@ -124,7 +124,7 @@ jobs:
         with:
           python-version: "3.11"
       - name: Rust Code Format
-        run: ./scripts/workspace.py cargo fmt -- --check
+        run: ./dev/scripts/workspace.py cargo fmt -- --check
 
   toml-format:
     runs-on: ubuntu-latest
@@ -157,7 +157,7 @@ jobs:
           python-version: "3.11"
 
       - name: Check dependencies
-        run: python3 ./scripts/dependencies.py check
+        run: python3 ./dev/scripts/dependencies.py check
 
   website-dependencies:
     runs-on: ubuntu-latest

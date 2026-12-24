@@ -63,7 +63,7 @@ starts at the merge base of the final tag and the commit selected at dispatch.
 Draft and prerelease GitHub Releases do not advance the baseline. Preparation stops on missing or ambiguous
 PR associations and malformed breaking declarations. For two historical merge
 commits, preparation uses archived declarations when GitHub returns no associated
-PRs. The exact commits and supporting records are in `scripts/release_impact.py`.
+PRs. The exact commits and supporting records are in `dev/scripts/release_impact.py`.
 
 ## Declaring breaking changes
 

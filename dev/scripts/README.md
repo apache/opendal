@@ -1,9 +1,7 @@
 # OpenDAL Scripts
 
-This module provides scripts to make maintainers lives easier.
-OpenDAL users don't need to care about this folder.
-
-NOTES: all scripts must be running at root folder of OpenDAL project.
+Run repository commands from the root with the [development recipes](../README.md).
+The standalone verifier runs in the directory containing the downloaded archives.
 
 ## Release
 
@@ -49,5 +47,5 @@ Do you really want to set this key to ultimate trust? (y/N) y  #choose y
 ## Verify
 
 ```shell
-./scripts/verify.py
+just verify /path/to/downloads
 ```

@@ -18,9 +18,7 @@
 
 import subprocess
 import sys
-import platform
-from pathlib import Path
-from constants import PACKAGES
+from constants import PACKAGES, ROOT_DIR
 
 
 if __name__ == "__main__":
@@ -30,26 +28,14 @@ if __name__ == "__main__":
     for directory in PACKAGES:
         print(f"Executing '{command}' in {directory}")
 
-        # Don't build cloud filter on non-Windows platform
-        if (
-            command.startswith("cargo")
-            and platform.system().lower() != "windows"
-            and f"{directory}" == "integrations/cloudfilter"
-        ):
-            print(f"Skip {directory} because it only builds on Windows")
-            continue
-
-        # Make cargo happy if `Cargo.toml` not exist
-        if (
-            command.startswith("cargo")
-            and not (Path(directory) / "Cargo.toml").exists()
-        ):
+        root = ROOT_DIR / directory
+        if command.startswith("cargo") and not (root / "Cargo.toml").exists():
             print(f"Skip {directory} because `Cargo.toml` not exist")
             continue
 
         subprocess.run(
             command,
             shell=True,
-            cwd=directory,
+            cwd=root,
             check=True,
         )

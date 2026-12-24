@@ -37,6 +37,11 @@ impl SwiftDeleter {
 
 impl oio::BatchDelete for SwiftDeleter {
     async fn delete_once(&self, path: String, _: OpDelete) -> Result<()> {
+        // This would delete the container, do not perform
+        if self.core.root == "/" && path == "/" {
+            return Ok(());
+        }
+
         let resp = self.core.swift_delete(&self.ctx, &path).await?;
 
         let status = resp.status();
@@ -52,6 +57,12 @@ impl oio::BatchDelete for SwiftDeleter {
     }
 
     async fn delete_batch(&self, batch: Vec<(String, OpDelete)>) -> Result<oio::BatchDeleteResult> {
+        // Swift deletes the listed objects first and then the listed containers, so
+        // an entry for the container root would delete the container.
+        let (root, batch): (Vec<_>, Vec<_>) = batch
+            .into_iter()
+            .partition(|(path, _)| self.core.root == "/" && path == "/");
+
         let resp = self.core.swift_bulk_delete(&self.ctx, &batch).await?;
 
         let status = resp.status();
@@ -85,6 +96,7 @@ impl oio::BatchDelete for SwiftDeleter {
             succeeded: Vec::with_capacity(batch.len().saturating_sub(result.errors.len())),
             failed: Vec::with_capacity(result.errors.len()),
         };
+        batched_result.succeeded.extend(root);
 
         for (path, op) in batch {
             // Check if this path appears in the errors list.
@@ -153,6 +165,8 @@ fn bulk_delete_error(status_str: &str) -> Error {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use futures::stream;
     use http::Response;
 
@@ -280,5 +294,58 @@ mod tests {
         };
         assert_eq!(err.kind(), ErrorKind::Unexpected);
         assert!(err.is_temporary());
+    }
+
+    #[derive(Clone, Default)]
+    struct RecordingTransport(Arc<Mutex<Vec<String>>>);
+
+    impl HttpTransport for RecordingTransport {
+        async fn fetch(&self, req: http::Request<Buffer>) -> Result<Response<HttpBody>> {
+            let body = String::from_utf8(req.body().to_vec()).unwrap();
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("{} {body}", req.uri().path()));
+            let body = Buffer::from(
+                r#"{"Number Deleted": 1, "Number Not Found": 0, "Response Status": "200 OK", "Errors": []}"#,
+            );
+            let size = body.len() as u64;
+            Response::builder()
+                .status(StatusCode::OK)
+                .body(HttpBody::new(stream::iter([Ok(body)]), Some(size)))
+                .map_err(new_request_build_error)
+        }
+    }
+
+    #[tokio::test]
+    async fn delete_root_preserves_container() -> Result<()> {
+        let transport = RecordingTransport::default();
+        let ctx = OperationContext::default()
+            .with_http_transport(HttpTransporter::new(transport.clone()));
+        let operator = |root: &str| {
+            let builder = crate::Swift::default()
+                .endpoint("http://127.0.0.1:8080/v1/AUTH_test")
+                .container("container")
+                .root(root);
+            Operator::new(builder).map(|op| op.with_context(ctx.clone()))
+        };
+
+        // `DELETE /container/` and the bulk delete entry `container/` delete the container.
+        let op = operator("/")?;
+        op.delete("/").await?;
+        assert!(transport.0.lock().unwrap().is_empty());
+        op.delete_iter(["file.txt", "/"]).await?;
+        assert_eq!(
+            std::mem::take(&mut *transport.0.lock().unwrap()),
+            ["/v1/AUTH_test container/file.txt"]
+        );
+
+        // Under a prefix, the root is an ordinary object and can be deleted.
+        operator("/prefix/")?.delete("/").await?;
+        assert_eq!(
+            std::mem::take(&mut *transport.0.lock().unwrap()),
+            ["/v1/AUTH_test/container/prefix/ "]
+        );
+        Ok(())
     }
 }

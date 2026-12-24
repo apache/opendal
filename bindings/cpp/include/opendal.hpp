@@ -181,6 +181,46 @@ class Operator {
               const RenameOptions &options);
 
   /**
+   * @brief Restore a file from its latest deleted state.
+   *
+   * Calling `Restore` on an already-live file succeeds. Calling it when no live
+   * file or recoverable deletion state exists throws a `std::exception` whose
+   * `what()` starts with `NotFound`.
+   *
+   * Requires `opendal::Capability::restore`. Throws a `std::exception` whose
+   * `what()` starts with `Unsupported` when the service does not support
+   * restore, or `IsADirectory` when `path` is a directory. Calling `Restore` on
+   * an uninitialized or moved-from `Operator` throws `std::logic_error`.
+   *
+   * @param path The path of the file to restore
+   */
+  void Restore(std::string_view path);
+
+  /**
+   * @brief Restore a file with extra options.
+   *
+   * Requires `opendal::Capability::restore`. Setting `RestoreOptions::version`
+   * requires `opendal::Capability::restore_with_version`, and setting
+   * `RestoreOptions::if_not_exists` requires
+   * `opendal::Capability::restore_with_if_not_exists` together with
+   * `RestoreOptions::version`.
+   *
+   * Throws a `std::exception` whose `what()` starts with `ConfigInvalid` when
+   * `if_not_exists` is set without `version`, `Unsupported` when a required
+   * capability is absent, `ConditionNotMatch` when `if_not_exists` is set and a
+   * file currently exists at `path`, `NotFound` when the selected version does
+   * not exist or, without a version, no live file or recoverable deletion state
+   * exists, or `IsADirectory` when `path` is a directory. If the selected
+   * version is missing and the condition also fails, which error is reported is
+   * unspecified. Calling `Restore` on an uninitialized or moved-from `Operator`
+   * throws `std::logic_error`.
+   *
+   * @param path The path of the file to restore
+   * @param options The restore options
+   */
+  void Restore(std::string_view path, const RestoreOptions &options);
+
+  /**
    * @brief Remove a file or directory
    *
    * @param path The path of the file or directory

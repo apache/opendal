@@ -873,6 +873,14 @@ const OPTIONS: &[OptionsSpec] = {
             cpp_member_docs: &[],
             cpp_rewrites: &[],
         },
+        OptionsSpec {
+            name: "RestoreOptions",
+            brief: "Options for restore operations.",
+            fields: &[("version", OptionString), ("if_not_exists", Bool)],
+            cpp_doc: &[],
+            cpp_member_docs: &[],
+            cpp_rewrites: &[],
+        },
     ]
 };
 
@@ -1701,7 +1709,7 @@ mod tests {
                 .lines()
                 .filter(|line| line.trim_start().starts_with("struct "))
                 .count(),
-            10
+            11
         );
     }
 
@@ -1957,6 +1965,73 @@ mod tests {
             .filter(|line| !line.is_empty() && !line.starts_with("///"))
             .collect();
         assert_eq!(deleter_members, ["std::size_t concurrent{0};"]);
+        assert!(header.contains(
+            "/**\n * @struct RestoreOptions\n * @brief Options for restore operations.\n */\n"
+        ));
+        assert_eq!(
+            paragraphs(struct_comment(&header, "RestoreOptions")),
+            [
+                "The condition checks the file currently stored at the restore path. The selected \
+                 version remains the source of the restore, and the restore may still fail \
+                 because that version does not exist.",
+                "See the conditional operation specification for the complete cross-operation \
+                 contract.",
+                "When the operation fails with an error kind that these docs name, such as \
+                 `ConditionNotMatch`, it throws a `std::exception` whose `what()` starts with \
+                 that kind.",
+            ]
+        );
+        assert_eq!(
+            paragraphs(member_comment(&header, "RestoreOptions", "version")),
+            [
+                "Restore this historical version as the current version.",
+                "This selects which stored version the restore promotes; it is not a condition on \
+                 the file at the restore path.",
+                "Check `opendal::Capability::restore_with_version` before using this option.",
+            ]
+        );
+        assert_eq!(
+            paragraphs(member_comment(&header, "RestoreOptions", "if_not_exists")),
+            [
+                "Restore the selected version only when no file currently exists at the restore \
+                 path.",
+                "The condition succeeds when the restore path is empty. An existing file fails \
+                 the restore with `ConditionNotMatch`, which protects recovery workflows from \
+                 overwriting a file recreated after the version to restore was selected.",
+                "This option requires `RestoreOptions::version`; setting it without a version \
+                 returns `ConfigInvalid`. The operation returns `Unsupported` when the service \
+                 does not advertise `opendal::Capability::restore_with_if_not_exists`.",
+            ]
+        );
+        let restore_body = header.split_once("\nstruct RestoreOptions {\n").unwrap().1;
+        let restore_body = restore_body.split_once("\n};\n").unwrap().0;
+        let restore_members: Vec<&str> = restore_body
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with("///"))
+            .collect();
+        assert_eq!(
+            restore_members,
+            [
+                "std::optional<std::string> version;",
+                "bool if_not_exists{false};",
+            ]
+        );
+        let bridge = rendered_options("bindings/cpp/src/options.rs");
+        assert!(bridge.contains(
+            "    struct FfiRestoreOptions {\n        version: OptionalString,\n        if_not_exists: bool,\n    }\n"
+        ));
+        assert!(bridge.contains(
+            "impl From<ffi::FfiRestoreOptions> for opendal::options::RestoreOptions {\n    fn from(opts: ffi::FfiRestoreOptions) -> Self {\n        Self {\n            version: optional_string(opts.version),\n            if_not_exists: opts.if_not_exists,\n        }\n    }\n}"
+        ));
+        let converter_hpp = rendered_options("bindings/cpp/src/utils/options_converter.hpp");
+        assert!(converter_hpp.contains(
+            "ffi::options::FfiRestoreOptions ToFfiOptions(const RestoreOptions &options);"
+        ));
+        let converter_cpp = rendered_options("bindings/cpp/src/utils/options_converter.cpp");
+        assert!(converter_cpp.contains(
+            "ffi::options::FfiRestoreOptions ToFfiOptions(const RestoreOptions &options) {\n  return ffi::options::FfiRestoreOptions{\n      ToFfiOptionalString(options.version),\n      options.if_not_exists,\n  };\n}"
+        ));
         // C++ has no presign API, so the `ReadOptions` docs do not mention it.
         let read = &header[header.find(" * @struct ReadOptions\n").unwrap()..];
         let read = &read[..read.find("\n};\n").unwrap()];
@@ -2014,9 +2089,16 @@ mod tests {
                 "`ReadRange` lacks `{factory}`"
             );
         }
-        let operator = fs::read_to_string(workspace_dir().join("bindings/cpp/include/opendal.hpp"))
-            .expect("read opendal.hpp")
-            .replace("\r\n", "\n");
+        let operator = strip_cpp_comments(
+            &fs::read_to_string(workspace_dir().join("bindings/cpp/include/opendal.hpp"))
+                .expect("read opendal.hpp")
+                .replace("\r\n", "\n"),
+        );
+        let class = |name: &str| {
+            let body = &operator[operator.find(&format!("\nclass {name} {{\n")).unwrap()..];
+            &body[..body.find("\n};\n").unwrap()]
+        };
+        let operator_class = format!("{}\n", class("Operator"));
         for declaration in [
             "  std::string Read(std::string_view path, const ReadOptions &options);\n",
             "  Reader GetReader(std::string_view path, const ReaderOptions &options);\n",
@@ -2025,27 +2107,16 @@ mod tests {
             "  void Copy(std::string_view src, std::string_view dst,\n            const CopyOptions &options);\n",
             "  void Rename(std::string_view src, std::string_view dst,\n              const RenameOptions &options);\n",
             "  Deleter GetDeleter(const DeleterOptions &options);\n",
+            "  void Restore(std::string_view path);\n",
+            "  void Restore(std::string_view path, const RestoreOptions &options);\n",
         ] {
             assert!(
-                operator.contains(declaration),
-                "opendal.hpp lacks {declaration}"
+                operator_class.contains(declaration),
+                "opendal.hpp Operator class lacks {declaration}"
             );
         }
         // Each `Operator`, `Reader`, `Writer`, and `Deleter` method that the
         // docs name is declared in its class.
-        let class = |name: &str| {
-            let body = &operator[operator.find(&format!("\nclass {name} {{\n")).unwrap()..];
-            body[..body.find("\n};\n").unwrap()]
-                .lines()
-                .filter(|line| {
-                    let line = line.trim_start();
-                    !["//", "/*", "*"]
-                        .iter()
-                        .any(|start| line.starts_with(start))
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        };
         let methods = Regex::new(r"`opendal::(Operator|Reader|Writer|Deleter)::(\w+)`").unwrap();
         let named: Vec<_> = methods.captures_iter(&header).collect();
         assert!(!named.is_empty());
@@ -2057,6 +2128,81 @@ mod tests {
                 &method[2]
             );
         }
+    }
+
+    /// Strip C++ `//` line comments and `/* ... */` block comments while
+    /// keeping string literals and line breaks intact.
+    fn strip_cpp_comments(source: &str) -> String {
+        let mut out = String::with_capacity(source.len());
+        let mut chars = source.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                '"' => {
+                    out.push(c);
+                    while let Some(sc) = chars.next() {
+                        out.push(sc);
+                        if sc == '\\' {
+                            if let Some(escaped) = chars.next() {
+                                out.push(escaped);
+                            }
+                        } else if sc == '"' {
+                            break;
+                        }
+                    }
+                }
+                '/' if chars.peek() == Some(&'/') => {
+                    chars.next();
+                    for lc in chars.by_ref() {
+                        if lc == '\n' {
+                            out.push('\n');
+                            break;
+                        }
+                    }
+                }
+                '/' if chars.peek() == Some(&'*') => {
+                    chars.next();
+                    let mut saw_newline = false;
+                    while let Some(bc) = chars.next() {
+                        if bc == '\n' {
+                            saw_newline = true;
+                            out.push('\n');
+                        } else if bc == '*' && chars.peek() == Some(&'/') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                    if !saw_newline {
+                        out.push(' ');
+                    }
+                }
+                _ => out.push(c),
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn test_strip_cpp_comments_ignores_block_and_line_comments() {
+        let source = "\
+class Operator {
+ public:
+  /*
+  void Restore(std::string_view path);
+  */
+  // void Restore(std::string_view path, const RestoreOptions &options);
+  [[deprecated(\"Use /* not a comment */ // still string\")]]
+  void Live(std::string_view path);
+};
+";
+        let stripped = strip_cpp_comments(source);
+        assert!(!stripped.contains("  void Restore(std::string_view path);\n"));
+        assert!(
+            !stripped.contains(
+                "  void Restore(std::string_view path, const RestoreOptions &options);\n"
+            )
+        );
+        assert!(stripped.contains("[[deprecated(\"Use /* not a comment */ // still string\")]]\n"));
+        assert!(stripped.contains("  void Live(std::string_view path);\n"));
     }
 
     #[test]
@@ -2407,6 +2553,11 @@ mod tests {
         assert_eq!(deleter_fields, ["concurrent"]);
         assert!(deleter.unexposed.is_empty());
         assert!(!deleter.fills_defaults);
+        let restore = models.iter().find(|m| m.name == "RestoreOptions").unwrap();
+        let restore_fields: Vec<&str> = restore.members.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(restore_fields, ["version", "if_not_exists"]);
+        assert!(restore.unexposed.is_empty());
+        assert!(!restore.fills_defaults);
     }
 
     #[test]
@@ -2606,6 +2757,18 @@ mod tests {
                 OptionUsize,
                 "core `DeleterOptions::concurrent` has kind OptionUsize, but OPTIONS lists Usize",
             ),
+            (
+                "RestoreOptions",
+                "version",
+                Bool,
+                "core `RestoreOptions::version` has kind Bool, but OPTIONS lists OptionString",
+            ),
+            (
+                "RestoreOptions",
+                "if_not_exists",
+                OptionString,
+                "core `RestoreOptions::if_not_exists` has kind OptionString, but OPTIONS lists Bool",
+            ),
         ] {
             let mut changed = parsed.clone();
             changed
@@ -2715,6 +2878,21 @@ mod tests {
                 .to_string(),
             "OPTIONS member `DeleterOptions::concurrent` is missing from core"
         );
+        for missing_field in ["version", "if_not_exists"] {
+            let mut without_restore_field = parsed.clone();
+            without_restore_field
+                .iter_mut()
+                .find(|s| s.name == "RestoreOptions")
+                .unwrap()
+                .fields
+                .retain(|f| f.name != missing_field);
+            assert_eq!(
+                options_models(&without_restore_field, OPTIONS, &core_names())
+                    .unwrap_err()
+                    .to_string(),
+                format!("OPTIONS member `RestoreOptions::{missing_field}` is missing from core")
+            );
+        }
         // In C++, `Self::source_version` names a member that this spec does
         // not expose.
         assert_eq!(

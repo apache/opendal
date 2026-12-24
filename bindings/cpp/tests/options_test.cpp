@@ -1636,3 +1636,60 @@ TEST(OptionsTest, DeleterRemoveOptionsRecursiveAndUnsupportedOnMemory) {
   deleter.Close();
   EXPECT_FALSE(op.Exists("ab/z"));
 }
+
+TEST(OptionsTest, RestoreOptionsPositionalInitializerReachesBridge) {
+  const opendal::RestoreOptions options{
+      /*version=*/"version",
+      /*if_not_exists=*/true,
+  };
+
+  const auto ffi = opendal::utils::ToFfiOptions(options);
+
+  EXPECT_TRUE(ffi.version.has_value);
+  EXPECT_EQ(std::string(ffi.version.value), "version");
+  EXPECT_TRUE(ffi.if_not_exists);
+}
+
+TEST(OptionsTest, RestoreOptionsStructuredBindingsKeepMemberOrder) {
+  opendal::RestoreOptions options;
+  auto &[version, if_not_exists] = options;
+
+  static_assert(
+      std::is_same_v<std::tuple<decltype(version), decltype(if_not_exists)>,
+                     std::tuple<OptionalString, bool>>);
+
+  EXPECT_EQ(&version, &options.version);
+  EXPECT_EQ(&if_not_exists, &options.if_not_exists);
+}
+
+TEST(OptionsTest, DefaultRestoreOptionsReachBridgeAbsent) {
+  const opendal::RestoreOptions options;
+  EXPECT_FALSE(options.version.has_value());
+  EXPECT_FALSE(options.if_not_exists);
+
+  const auto ffi = opendal::utils::ToFfiOptions(options);
+
+  EXPECT_FALSE(ffi.version.has_value);
+  EXPECT_FALSE(ffi.if_not_exists);
+}
+
+TEST(OptionsTest, RestoreOptionsErrorsOnMemory) {
+  using ::testing::StartsWith;
+  using ::testing::ThrowsMessage;
+
+  opendal::Operator op("memory");
+  ASSERT_FALSE(op.Info().restore);
+
+  EXPECT_THAT([&] { op.Restore("file"); },
+              ThrowsMessage<std::exception>(StartsWith("Unsupported")));
+  EXPECT_THAT([&] { op.Restore("file", opendal::RestoreOptions{}); },
+              ThrowsMessage<std::exception>(StartsWith("Unsupported")));
+
+  opendal::RestoreOptions if_not_exists_only;
+  if_not_exists_only.if_not_exists = true;
+  EXPECT_THAT([&] { op.Restore("file", if_not_exists_only); },
+              ThrowsMessage<std::exception>(StartsWith("ConfigInvalid")));
+
+  EXPECT_THAT([&] { op.Restore("dir/"); },
+              ThrowsMessage<std::exception>(StartsWith("IsADirectory")));
+}

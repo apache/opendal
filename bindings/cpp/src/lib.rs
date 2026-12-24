@@ -46,7 +46,7 @@ use reader::Reader;
 use writer::Writer;
 
 #[cfg(feature = "testing")]
-use test_support::FlakyDeleterFixture;
+use test_support::{FlakyDeleterFixture, MockRestoreFixture};
 
 static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
@@ -113,6 +113,8 @@ mod ffi {
         type FfiRenameOptions = crate::options::ffi::FfiRenameOptions;
         #[namespace = "opendal::ffi::options"]
         type FfiDeleterOptions = crate::options::ffi::FfiDeleterOptions;
+        #[namespace = "opendal::ffi::options"]
+        type FfiRestoreOptions = crate::options::ffi::FfiRestoreOptions;
     }
 
     extern "Rust" {
@@ -162,6 +164,8 @@ mod ffi {
             dst: &str,
             opts: FfiRenameOptions,
         ) -> Result<()>;
+        fn restore(self: &Operator, path: &str) -> Result<()>;
+        fn restore_options(self: &Operator, path: &str, opts: FfiRestoreOptions) -> Result<()>;
         fn remove(self: &Operator, path: &str) -> Result<()>;
         fn remove_options(self: &Operator, path: &str, opts: FfiDeleteOptions) -> Result<()>;
         fn remove_all(self: &Operator, paths: Vec<String>) -> Result<()>;
@@ -208,6 +212,15 @@ mod ffi {
         fn close(self: &mut Deleter) -> Result<()>;
 
         #[cfg(feature = "testing")]
+        fn new_test_operator_with_capability_overrides(
+            scheme: &str,
+            configs: Vec<HashMapValue>,
+            layers: &LayerBuilder,
+            capability_overrides: &str,
+        ) -> Result<*mut Operator>;
+        #[cfg(feature = "testing")]
+        fn test_cleanup_path_versions(op: &Operator, path: &str) -> Result<()>;
+        #[cfg(feature = "testing")]
         fn new_test_hanging_operator(layers: &LayerBuilder) -> Result<*mut Operator>;
         #[cfg(feature = "testing")]
         fn new_test_retryable_operator(layers: &LayerBuilder) -> Result<*mut Operator>;
@@ -233,6 +246,30 @@ mod ffi {
         fn close_count(self: &FlakyDeleterFixture) -> u64;
         #[cfg(feature = "testing")]
         fn drop_count(self: &FlakyDeleterFixture) -> u64;
+        #[cfg(feature = "testing")]
+        type MockRestoreFixture;
+        #[cfg(feature = "testing")]
+        fn new_test_restore_fixture(
+            cap_restore: bool,
+            cap_restore_with_version: bool,
+            cap_restore_with_if_not_exists: bool,
+        ) -> Result<Box<MockRestoreFixture>>;
+        #[cfg(feature = "testing")]
+        fn take_operator(self: &mut MockRestoreFixture) -> Result<*mut Operator>;
+        #[cfg(feature = "testing")]
+        fn set_error(self: &MockRestoreFixture, kind: &str, message: &str) -> Result<()>;
+        #[cfg(feature = "testing")]
+        fn clear_error(self: &MockRestoreFixture);
+        #[cfg(feature = "testing")]
+        fn call_count(self: &MockRestoreFixture) -> u64;
+        #[cfg(feature = "testing")]
+        fn last_path(self: &MockRestoreFixture) -> String;
+        #[cfg(feature = "testing")]
+        fn last_has_version(self: &MockRestoreFixture) -> bool;
+        #[cfg(feature = "testing")]
+        fn last_version(self: &MockRestoreFixture) -> String;
+        #[cfg(feature = "testing")]
+        fn last_if_not_exists(self: &MockRestoreFixture) -> bool;
     }
 }
 
@@ -271,6 +308,26 @@ fn new_operator(
 }
 
 #[cfg(feature = "testing")]
+fn new_test_operator_with_capability_overrides(
+    scheme: &str,
+    configs: Vec<ffi::HashMapValue>,
+    layers: &LayerBuilder,
+    capability_overrides: &str,
+) -> Result<*mut Operator> {
+    test_support::new_operator_with_capability_overrides(
+        scheme,
+        configs,
+        layers,
+        capability_overrides,
+    )
+}
+
+#[cfg(feature = "testing")]
+fn test_cleanup_path_versions(op: &Operator, path: &str) -> Result<()> {
+    test_support::cleanup_path_versions(op, path)
+}
+
+#[cfg(feature = "testing")]
 fn new_test_hanging_operator(layers: &LayerBuilder) -> Result<*mut Operator> {
     test_support::new_hanging_operator(layers)
 }
@@ -296,6 +353,19 @@ fn new_test_flaky_deleter_fixture(
     fail_close_times: u64,
 ) -> Result<Box<FlakyDeleterFixture>> {
     test_support::new_flaky_deleter_fixture(fail_delete_times, fail_close_times)
+}
+
+#[cfg(feature = "testing")]
+fn new_test_restore_fixture(
+    cap_restore: bool,
+    cap_restore_with_version: bool,
+    cap_restore_with_if_not_exists: bool,
+) -> Result<Box<MockRestoreFixture>> {
+    test_support::new_restore_fixture(
+        cap_restore,
+        cap_restore_with_version,
+        cap_restore_with_if_not_exists,
+    )
 }
 
 unsafe fn delete_operator(op: *mut Operator) {
@@ -382,6 +452,14 @@ impl Operator {
 
     fn rename_options(&self, src: &str, dst: &str, opts: ffi::FfiRenameOptions) -> Result<()> {
         Ok(self.0.rename_options(src, dst, opts.into())?)
+    }
+
+    fn restore(&self, path: &str) -> Result<()> {
+        Ok(self.0.restore(path)?)
+    }
+
+    fn restore_options(&self, path: &str, opts: ffi::FfiRestoreOptions) -> Result<()> {
+        Ok(self.0.restore_options(path, opts.into())?)
     }
 
     // We can't name it to delete because it's a keyword in C++

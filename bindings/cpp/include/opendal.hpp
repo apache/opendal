@@ -125,6 +125,9 @@ class Operator {
   /**
    * @brief Read data from the operator
    *
+   * @note Either `GetReader` overload throws an `IsADirectory` error when its
+   * metadata lookup reports a directory.
+   *
    * @param path The path of the data
    * @return The reader of the data
    */

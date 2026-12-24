@@ -785,6 +785,36 @@ class ReaderOptionsTempDir {
 
 }  // namespace
 
+TEST(OptionsTest, GetReaderRejectsDirectoriesOnFs) {
+  using ::testing::StartsWith;
+  using ::testing::ThrowsMessage;
+
+  ReaderOptionsTempDir dir;
+  opendal::Operator op("fs", {{"root", dir.path()}});
+  op.CreateDir("d/");
+  op.Write("d/file", "x");
+  op.CreateDir("empty_dir/");
+
+  for (const char *path : {"d", "empty_dir"}) {
+    EXPECT_THAT([&] { op.Read(path); },
+                ThrowsMessage<std::exception>(StartsWith("IsADirectory")))
+        << path;
+    EXPECT_THAT([&] { op.GetReader(path); },
+                ThrowsMessage<std::exception>(StartsWith("IsADirectory")))
+        << path;
+    EXPECT_THAT([&] { op.GetReader(path, opendal::ReaderOptions{}); },
+                ThrowsMessage<std::exception>(StartsWith("IsADirectory")))
+        << path;
+  }
+
+  op.Write("empty_file", "");
+  auto reader = op.GetReader("empty_file");
+  EXPECT_EQ(ReadToEnd(reader), "");
+
+  auto options_reader = op.GetReader("empty_file", opendal::ReaderOptions{});
+  EXPECT_EQ(ReadToEnd(options_reader), "");
+}
+
 TEST(OptionsTest, ReaderOptionsSucceedOnMemory) {
   opendal::Operator op("memory");
   op.Write("reader_succeed", "0123456789");

@@ -154,7 +154,7 @@ impl GithubCore {
             .header(header::RANGE, range.to_header());
 
         if let Some(etag) = args.if_none_match() {
-            req = req.header(header::IF_NONE_MATCH, format_if_none_match(etag).as_ref());
+            req = req.header(header::IF_NONE_MATCH, format_if_none_match(etag).as_bytes());
         }
 
         let req = req.body(Buffer::new()).map_err(new_request_build_error)?;

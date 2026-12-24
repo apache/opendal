@@ -64,6 +64,8 @@ enum Repr {
     /// `Option<HashMap<String, String>>` as an array of key-value pairs that
     /// the setter copies. Only copy distinguishes empty from unset.
     MetadataPairs,
+    /// `Option<Metadata>` copied from a borrowed handle. NULL clears the option.
+    Metadata,
 }
 
 impl Repr {
@@ -79,6 +81,7 @@ impl Repr {
             Repr::OptionalU64 => OptionKind::OptionU64,
             Repr::Range => OptionKind::BytesRange,
             Repr::MetadataPairs => OptionKind::OptionStringMap,
+            Repr::Metadata => OptionKind::OptionMetadata,
         }
     }
 }
@@ -166,10 +169,12 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
             ("if_none_match", Repr::String, "ifNoneMatch"),
             ("if_version_match", Repr::String, "ifVersionMatch"),
             ("if_version_not_match", Repr::String, "ifVersionNotMatch"),
+            ("if_not_changed", Repr::Metadata, "metadata"),
         ],
         binding_note: Some(
             "{binding} supports the ETag conditions `if_match` and `if_none_match` \
              and the version conditions `if_version_match` and `if_version_not_match`. \
+             `if_not_changed` derives a condition from metadata. \
              `recursive` controls traversal. Selecting a version with `version` fails with \
              [`crate::ErrorKind::Unsupported`] if the operator lacks \
              [`crate::Capability::delete_with_version`], even if the path is missing.",
@@ -352,20 +357,17 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
             ("if_version_match", Repr::String, "ifVersionMatch"),
             ("if_version_not_match", Repr::String, "ifVersionNotMatch"),
             ("expires", Repr::DurationNanos, "expires"),
+            ("if_not_changed", Repr::Metadata, "metadata"),
         ],
         binding_note: None,
         docs: &[],
         // C and Go write through `opendal_operator_write_with()` and
-        // `Operator.Write`, or through a writer, and have no
-        // `if_not_changed` or reader metadata. Each rewrite starts its
-        // own line, so it wraps as the lines around it.
+        // `Operator.Write`, or through a writer, and have no reader metadata.
         rewrites: &[
             Rewrite {
                 core: " Creating a writer does not access storage, so\n\
                        depending on the service, a check against the stored file fails while\n\
-                       writing or when closing the writer. Combining `if_not_changed` with a\n\
-                       conflicting `if_match` or `if_version_match` fails before the writer\n\
-                       exists, without accessing storage.",
+                       writing or when closing the writer.",
                 c: "\n`opendal_operator_writer_with()` does not access storage, so depending on the\n\
                     service, a check against the stored file fails `opendal_writer_write()` or\n\
                     `opendal_writer_close()` on the returned writer.",
@@ -685,6 +687,7 @@ fn render_context(models: &[OptionsModel]) -> minijinja::Value {
         uses_metadata_pairs => has(Repr::MetadataPairs),
         uses_optional_timestamp => has(Repr::Millis),
         uses_bytes_range => has(Repr::Range),
+        uses_metadata => has(Repr::Metadata),
         go_imports => go_imports,
     }
 }
@@ -784,6 +787,12 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
             ),
             Repr::DurationNanos => (None, "Lifetime in nanoseconds. Zero is an explicit value."),
             Repr::Usize => (None, "The value to set. The default is 0."),
+            Repr::Metadata => (
+                Some(
+                    "The setter copies the metadata before returning. The caller retains ownership.",
+                ),
+                "A valid `opendal_metadata` for the duration of the call, or NULL to clear.",
+            ),
             Repr::MetadataPairs => (
                 Some(
                     "The setter copies the array and its strings before returning. It skips \
@@ -815,6 +824,9 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
                 "An empty string is an explicit value. Omit this option to leave it unset."
                     .to_owned(),
             ),
+            Repr::Metadata => {
+                Some("Pass nil to clear an earlier condition set by this option.".to_owned())
+            }
             Repr::MetadataPairs if spec.core == "CopyOptions" => Some(
                 "A nil map leaves the option unset. Pass `map[string]string{}` for an explicit empty set."
                     .to_owned(),
@@ -845,6 +857,12 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
             Repr::DurationNanos => ("u64", "time.Duration", "*time.Duration", "uint64"),
             Repr::OptionalU64 => ("u64", "uint64", "*uint64", "uint64"),
             Repr::MetadataPairs => ("", "map[string]string", "map[string]string", ""),
+            Repr::Metadata => (
+                "*const opendal_metadata",
+                "*Metadata",
+                "*Metadata",
+                "*opendalMetadata",
+            ),
             Repr::Range => unreachable!("handled above"),
         };
         go_struct.push((go_field.clone(), go_type));
@@ -1484,6 +1502,11 @@ mod tests {
                     if let Some(own) = own_paragraphs(spec.core, name, lang) {
                         assert_eq!(doc[1..=own.len()], own, "{}::{name}", spec.core);
                         assert!(!doc.contains(&detail), "{}::{name}", spec.core);
+                    } else if repr == Repr::Metadata {
+                        let field = core_field(core, name, repr).unwrap();
+                        let lines = binding_doc(&field.doc, spec, &names(), lang);
+                        let expected = paragraphs(lines.iter().map(String::as_str));
+                        assert_eq!(doc[1..=expected.len()], expected, "{}::{name}", spec.core);
                     } else {
                         assert!(doc.contains(&detail), "{}::{name}: {doc:?}", spec.core);
                     }
@@ -1636,11 +1659,13 @@ mod tests {
             "DeleteOptions" => Some((
                 "C supports the ETag conditions `if_match` and `if_none_match` \
                  and the version conditions `if_version_match` and `if_version_not_match`. \
+                 `if_not_changed` derives a condition from metadata. \
                  `recursive` controls traversal. Selecting a version with `version` fails with \
                  `OPENDAL_UNSUPPORTED` if the operator lacks `OPENDAL_CAP_DELETE_WITH_VERSION`, \
                  even if the path is missing.",
                 "Go supports the ETag conditions `DeleteWithIfMatch` and `DeleteWithIfNoneMatch` \
                  and the version conditions `DeleteWithIfVersionMatch` and `DeleteWithIfVersionNotMatch`. \
+                 `DeleteWithIfNotChanged` derives a condition from metadata. \
                  `DeleteWithRecursive` controls traversal. Selecting a version with `DeleteWithVersion` \
                  fails with an `*Error` whose `Code()` is `CodeUnsupported` if the operator lacks \
                  `Capability.DeleteWithVersion`, even if the path is missing.",
@@ -2106,6 +2131,14 @@ mod tests {
                             go_option.contains("An empty string is an explicit value"),
                             "{go_option}"
                         );
+                    }
+                    Repr::Metadata => {
+                        assert!(
+                            setter.contains("copies the metadata before returning"),
+                            "{setter}"
+                        );
+                        assert!(setter.contains("NULL to clear"), "{setter}");
+                        assert!(go_option.contains("Pass nil to clear"), "{go_option}");
                     }
                     Repr::MetadataPairs => {
                         assert!(
@@ -2587,6 +2620,7 @@ mod tests {
             ("StatOptions", "if_version_match"),
             ("StatOptions", "if_version_not_match"),
             ("DeleteOptions", "recursive"),
+            ("DeleteOptions", "if_not_changed"),
             ("ReadOptions", "range"),
             ("ReadOptions", "limit"),
             ("ReadOptions", "if_version_match"),
@@ -2600,6 +2634,7 @@ mod tests {
             ("WriteOptions", "content_language"),
             ("WriteOptions", "if_version_match"),
             ("WriteOptions", "if_version_not_match"),
+            ("WriteOptions", "if_not_changed"),
             ("CopyOptions", "source_version"),
             ("CopyOptions", "source_content_length_hint"),
             ("RenameOptions", "if_not_exists"),

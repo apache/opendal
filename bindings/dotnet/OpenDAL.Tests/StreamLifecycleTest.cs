@@ -76,6 +76,46 @@ public sealed class StreamLifecycleTest
     }
 
     [Fact]
+    public void InputStream_ReadReturnsBufferedBytesBeforeFetchError()
+    {
+        using var op = new Operator("memory");
+        const string path = "read-fetch-error";
+        op.Write(path, "0123456789abcdefghij"u8.ToArray());
+        using var input = op.OpenReadStream(path, new ReadOptions { Chunk = 10 });
+
+        var buffer = new byte[10];
+        Assert.Equal(0, input.Read(buffer, 0, 0));
+        Assert.Equal(5, input.Read(buffer, 0, 5));
+
+        op.Delete(path);
+
+        Assert.Equal(5, input.Read(buffer, 0, buffer.Length));
+        Assert.Equal("56789"u8.ToArray(), buffer[..5]);
+        var error = Assert.Throws<OpenDALException>(() => input.Read(buffer, 0, buffer.Length));
+        Assert.Equal(ErrorCode.NotFound, error.Code);
+    }
+
+    [Fact]
+    public async Task InputStream_ReadAsyncReturnsBufferedBytesBeforeFetchError()
+    {
+        using var op = new Operator("memory");
+        const string path = "read-fetch-error";
+        await op.WriteAsync(path, "0123456789abcdefghij"u8.ToArray(), cancellationToken: CT);
+        using var input = op.OpenReadStream(path, new ReadOptions { Chunk = 10 });
+
+        var buffer = new byte[10];
+        Assert.Equal(0, await input.ReadAsync(buffer, 0, 0, CT));
+        Assert.Equal(5, await input.ReadAsync(buffer, 0, 5, CT));
+
+        await op.DeleteAsync(path, cancellationToken: CT);
+
+        Assert.Equal(5, await input.ReadAsync(buffer, 0, buffer.Length, CT));
+        Assert.Equal("56789"u8.ToArray(), buffer[..5]);
+        var error = await Assert.ThrowsAsync<OpenDALException>(() => input.ReadAsync(buffer, 0, buffer.Length, CT));
+        Assert.Equal(ErrorCode.NotFound, error.Code);
+    }
+
+    [Fact]
     public void AsyncState_DisposeCancellationBeforeBind_DoesNotLeakRegistration()
     {
         using var cts = new CancellationTokenSource();

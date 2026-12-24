@@ -138,6 +138,25 @@ pub const Operator = struct {
         return .{ .inner = lister };
     }
 
+    /// List entries with the generated C list options. The caller can reuse or
+    /// free `opts` as soon as `listWith` returns.
+    ///
+    /// ```zig
+    /// const opts = opendal.c.opendal_list_options_new() orelse return error.OutOfMemory;
+    /// defer opendal.c.opendal_list_options_free(opts);
+    /// opendal.c.opendal_list_options_set_glob(opts, "**/*.txt");
+    /// var lister = try op.listWith("docs/", opts);
+    /// defer lister.deinit();
+    /// ```
+    pub fn listWith(self: *const Operator, path: [:0]const u8, opts: *const c.opendal_list_options) !Lister {
+        var lister: [*c]c.opendal_lister = null;
+        if (c.opendal_operator_list_with(self.inner, path.ptr, opts, &lister)) |err| {
+            defer c.opendal_error_free(err);
+            return errorFromCode(err.*.code);
+        }
+        return .{ .inner = lister };
+    }
+
     pub fn createDir(self: *const Operator, path: [:0]const u8) !void {
         if (c.opendal_operator_create_dir(self.inner, path.ptr)) |err| {
             defer c.opendal_error_free(err);
@@ -534,6 +553,47 @@ test "operator advanced operations" {
     // Test delete operation
     // try op.delete("/testdir/renamed.txt");
     try testing.expect(!try op.exists("/testdir/renamed.txt"));
+}
+
+fn expectOnlyPath(lister: *const Lister, expected: []const u8) !void {
+    var entry = (try lister.next()) orelse return error.TestExpectedEntry;
+    defer entry.deinit();
+    var path = entry.path();
+    defer path.deinit();
+    try testing.expectEqualStrings(expected, path.slice());
+    try testing.expect(try lister.next() == null);
+}
+
+test "listWith snapshots recursive and glob options before iteration" {
+    var op = try Operator.init("memory", null);
+    defer op.deinit();
+    try op.write("docs/sub/a.log", "a");
+    try op.write("docs/sub/b.txt", "b");
+
+    const opts = c.opendal_list_options_new() orelse return error.OutOfMemory;
+    defer c.opendal_list_options_free(opts);
+    c.opendal_list_options_set_recursive(opts, true);
+    c.opendal_list_options_set_start_after(opts, "docs/sub/a.log");
+    var recursive = try op.listWith("docs/", opts);
+    defer recursive.deinit();
+
+    c.opendal_list_options_set_recursive(opts, false);
+    c.opendal_list_options_set_start_after(opts, null);
+    c.opendal_list_options_set_glob(opts, "**/*.log");
+    var filtered = try op.listWith("docs/", opts);
+    defer filtered.deinit();
+
+    try expectOnlyPath(&recursive, "docs/sub/b.txt");
+    try expectOnlyPath(&filtered, "docs/sub/a.log");
+}
+
+test "listWith propagates invalid glob errors" {
+    var op = try Operator.init("memory", null);
+    defer op.deinit();
+    const opts = c.opendal_list_options_new() orelse return error.OutOfMemory;
+    defer c.opendal_list_options_free(opts);
+    c.opendal_list_options_set_glob(opts, "[");
+    try testing.expectError(error.ConfigInvalid, op.listWith("docs/", opts));
 }
 
 test "operator info" {

@@ -50,6 +50,7 @@
             <directory>${project.basedir}/../..</directory>
             <outputDirectory>/</outputDirectory>
             <includes>
+                <include>CHANGELOG.md</include>
                 <include>LICENSE</include>
                 <include>NOTICE</include>
             </includes>

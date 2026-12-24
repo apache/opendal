@@ -65,6 +65,7 @@ type opendalLister struct{}
 type opendalListOptions struct{}
 
 type opendalDeleteOptions struct{}
+type opendalDeleterOptions struct{}
 
 type opendalReadOptions struct{}
 
@@ -73,6 +74,8 @@ type opendalReaderOptions struct{}
 type opendalCopyOptions struct{}
 
 type opendalRenameOptions struct{}
+
+type opendalRestoreOptions struct{}
 
 type opendalWriteOptions struct{}
 

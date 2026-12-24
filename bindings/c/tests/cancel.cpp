@@ -293,6 +293,7 @@ TEST_F(OpendalCancelTest, PreCancelledTokenReturnsCancelledAndZeroesOutputs)
 
     // 5. delete
     expect_cancelled(opendal_operator_delete_with_cancel(this->op, "seed.txt", nullptr, token));
+    expect_cancelled(opendal_operator_restore_with_cancel(this->op, "seed.txt", nullptr, token));
 
     // 6. create_dir
     expect_cancelled(opendal_operator_create_dir_with_cancel(this->op, "cdir/", token));
@@ -341,6 +342,13 @@ TEST_F(OpendalCancelTest, PreCancelledTokenReturnsCancelledAndZeroesOutputs)
     opendal_deleter* deleter_out = reinterpret_cast<opendal_deleter*>(0x1);
     expect_cancelled(opendal_operator_deleter_with_cancel(this->op, token, &deleter_out));
     EXPECT_EQ(deleter_out, nullptr);
+
+    auto deleter_opts = opendal_deleter_options_new();
+    opendal_deleter_options_set_concurrent(deleter_opts, 4);
+    deleter_out = reinterpret_cast<opendal_deleter*>(0x1);
+    expect_cancelled(opendal_operator_deleter_with_options(this->op, deleter_opts, token, &deleter_out));
+    EXPECT_EQ(deleter_out, nullptr);
+    opendal_deleter_options_free(deleter_opts);
 
     // 15-18. presign_read / write / delete / stat
     opendal_presigned_request* req_out = reinterpret_cast<opendal_presigned_request*>(0x1);

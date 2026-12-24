@@ -972,6 +972,79 @@ pub unsafe extern "C" fn opendal_operator_delete_with_cancel(
     }
 }
 
+/// \brief Restore a file from its latest deleted state.
+///
+/// @return NULL on success or an error to release with opendal_error_free().
+///
+/// # Safety
+///
+/// `op` must be valid and `path` must point to a readable NUL-terminated
+/// UTF-8 string for the duration of the call.
+#[no_mangle]
+pub unsafe extern "C" fn opendal_operator_restore(
+    op: &opendal_operator,
+    path: *const c_char,
+) -> *mut opendal_error {
+    // SAFETY: The caller supplies a valid operator and path. Both handles are optional.
+    opendal_operator_restore_with_cancel(op, path, std::ptr::null(), std::ptr::null())
+}
+
+/// \brief Restore a file with an optional version and existence condition.
+///
+/// Pass NULL for `opts` to use the default restore behavior.
+/// @see opendal_restore_options
+/// @return NULL on success or an error to release with opendal_error_free().
+///
+/// # Safety
+///
+/// `op` must be valid and `path` must point to a readable NUL-terminated
+/// UTF-8 string for the duration of the call. A non-NULL `opts` must remain
+/// valid and unchanged until the call returns.
+#[no_mangle]
+pub unsafe extern "C" fn opendal_operator_restore_with(
+    op: &opendal_operator,
+    path: *const c_char,
+    opts: *const opendal_restore_options,
+) -> *mut opendal_error {
+    // SAFETY: The caller upholds the restore contract and cancellation is optional.
+    opendal_operator_restore_with_cancel(op, path, opts, std::ptr::null())
+}
+
+/// \brief Restore a file with options and optional cancellation.
+///
+/// Pass NULL for `opts` to use defaults and NULL for `cancel` to run without cancellation.
+/// @see opendal_restore_options
+/// @return NULL on success or an error to release with opendal_error_free().
+///
+/// # Safety
+///
+/// `op` must be valid and `path` must point to a readable NUL-terminated
+/// UTF-8 string for the duration of the call. Non-NULL handles must remain
+/// valid and `opts` must remain unchanged until the call returns.
+#[no_mangle]
+pub unsafe extern "C" fn opendal_operator_restore_with_cancel(
+    op: &opendal_operator,
+    path: *const c_char,
+    opts: *const opendal_restore_options,
+    cancel: *const opendal_cancel_token,
+) -> *mut opendal_error {
+    assert!(!path.is_null());
+    // SAFETY: The caller keeps the path and optional handles valid for this call.
+    let path = std::ffi::CStr::from_ptr(path)
+        .to_str()
+        .expect("malformed path");
+    let opts = opts.as_ref().map(|opts| opts.to_core()).unwrap_or_default();
+    let cancel_token = opendal_cancel_token::as_inner(cancel);
+    match block_on_cancellable(
+        op.handle(),
+        cancel_token,
+        op.deref().restore_options(path, opts),
+    ) {
+        Ok(()) => std::ptr::null_mut(),
+        Err(e) => opendal_error::from_cancellable(e),
+    }
+}
+
 /// \brief Check whether the path exists.
 ///
 /// If the operation succeeds, no matter the path exists or not,
@@ -1866,10 +1939,46 @@ pub unsafe extern "C" fn opendal_operator_deleter_with_cancel(
     cancel: *const opendal_cancel_token,
     deleter_out: *mut *mut opendal_deleter,
 ) -> *mut opendal_error {
+    opendal_operator_deleter_with_options(op, std::ptr::null(), cancel, deleter_out)
+}
+
+/// \brief Create a deleter with optional concurrency and cancellation.
+///
+/// Pass NULL for `opts` to use the default of one backend task at a time.
+/// The caller can free `opts` as soon as this function returns. Pass NULL for
+/// `cancel` to disable cancellation. The token applies only to creation.
+///
+/// On success, returns NULL and writes a handle to `*deleter_out`. Call
+/// `opendal_deleter_flush` to finish pending deletions and `opendal_deleter_free`
+/// to release the handle. On failure, writes NULL to `*deleter_out` and returns
+/// an error (`OPENDAL_CANCELLED` on cancellation).
+///
+/// # Safety
+///
+/// * Non-NULL `opts` must remain valid and unchanged for the call.
+/// * Non-NULL `cancel` must remain valid for the call.
+/// * `deleter_out` must point to writable storage for an `opendal_deleter *`.
+#[no_mangle]
+pub unsafe extern "C" fn opendal_operator_deleter_with_options(
+    op: &opendal_operator,
+    opts: *const opendal_deleter_options,
+    cancel: *const opendal_cancel_token,
+    deleter_out: *mut *mut opendal_deleter,
+) -> *mut opendal_error {
     assert!(!deleter_out.is_null());
     std::ptr::write(deleter_out, std::ptr::null_mut());
+    let deleter_opts = if opts.is_null() {
+        core::options::DeleterOptions::default()
+    } else {
+        // SAFETY: The caller keeps this non-null handle valid and unchanged.
+        (*opts).to_core()
+    };
     let cancel_token = opendal_cancel_token::as_inner(cancel);
-    match block_on_cancellable(op.handle(), cancel_token, op.deref().deleter()) {
+    match block_on_cancellable(
+        op.handle(),
+        cancel_token,
+        op.deref().deleter_options(deleter_opts),
+    ) {
         Ok(deleter) => {
             std::ptr::write(
                 deleter_out,

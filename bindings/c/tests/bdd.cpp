@@ -37,6 +37,7 @@ struct IsComplete<T, decltype(void(sizeof(T)))> : std::true_type { };
 
 static_assert(!IsComplete<opendal_list_options>::value, "list options must be opaque");
 static_assert(!IsComplete<opendal_stat_options>::value, "stat options must be opaque");
+static_assert(!IsComplete<opendal_deleter_options>::value, "deleter options must be opaque");
 static_assert(!IsComplete<opendal_delete_options>::value, "delete options must be opaque");
 static_assert(!IsComplete<opendal_read_options>::value, "read options must be opaque");
 static_assert(!IsComplete<opendal_reader_options>::value, "reader options must be opaque");

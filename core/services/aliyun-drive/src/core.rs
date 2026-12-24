@@ -630,11 +630,19 @@ pub struct RapidUpload {
     pub proof_code: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub struct RefreshTokenResponse {
     pub access_token: String,
     pub expires_in: i64,
     pub refresh_token: String,
+}
+
+impl Debug for RefreshTokenResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RefreshTokenResponse")
+            .field("expires_in", &self.expires_in)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -842,4 +850,24 @@ pub(crate) fn parse_error(ctx: ErrorContext, res: Response<Buffer>) -> Error {
         err = err.set_temporary();
     }
     err
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_refresh_token_response_debug_omits_credentials() {
+        let response = RefreshTokenResponse {
+            access_token: "test-access-token".to_string(),
+            expires_in: 7200,
+            refresh_token: "test-refresh-token".to_string(),
+        };
+
+        let debug = format!("{response:?}");
+        assert!(debug.contains("7200"), "{debug}");
+        for token in ["test-access-token", "test-refresh-token"] {
+            assert!(!debug.contains(token), "{debug}");
+        }
+    }
 }

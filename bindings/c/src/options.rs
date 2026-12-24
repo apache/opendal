@@ -880,6 +880,69 @@ impl opendal_delete_options {
     }
 }
 
+/// \brief Options for creating a `opendal_deleter`.
+///
+/// # Groups
+/// - Execution: `concurrent`.
+///
+/// Allocate with `opendal_deleter_options_new()` and release with
+/// `opendal_deleter_options_free()`. Pass NULL to an operation to use its default
+/// options. The handle can be reused across operations. Keep it valid and unchanged
+/// until each call using it returns.
+///
+/// @see opendal_operator_deleter_with
+/// @see opendal_deleter_options_new
+/// @see opendal_deleter_options_free
+/// @see opendal_deleter_options_set_concurrent
+#[derive(Default)]
+pub struct opendal_deleter_options {
+    inner: options::DeleterOptions,
+}
+
+impl opendal_deleter_options {
+    /// \brief Allocate an opaque opendal_deleter_options handle with default options.
+    ///
+    /// @return A handle to release with opendal_deleter_options_free().
+    #[no_mangle]
+    pub extern "C" fn opendal_deleter_options_new() -> *mut Self {
+        Box::into_raw(Box::new(Self::default()))
+    }
+
+    /// \brief Set `concurrent`.
+    ///
+    /// Maximum number of in-flight backend tasks.
+    ///
+    /// Defaults to `0`. Both `0` and `1` run one backend task at a time. Each
+    /// task handles an individual deletion or one batch when the service
+    /// supports batching. A service can use multiple requests to process a
+    /// single task.
+    ///
+    /// @param opts The opendal_deleter_options to modify, or NULL for a no-op.
+    /// @param concurrent The value to set. The default is 0.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_deleter_options_set_concurrent(
+        opts: *mut opendal_deleter_options,
+        concurrent: usize,
+    ) {
+        if let Some(opts) = opts.as_mut() {
+            opts.inner.concurrent = concurrent;
+        }
+    }
+
+    /// \brief Release a opendal_deleter_options handle.
+    ///
+    /// @param opts A handle returned by opendal_deleter_options_new(), or NULL.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_deleter_options_free(opts: *mut opendal_deleter_options) {
+        if !opts.is_null() {
+            drop(Box::from_raw(opts));
+        }
+    }
+    pub(crate) fn to_core(&self) -> options::DeleterOptions {
+        self.inner.clone()
+    }
+}
+
 /// \brief Options for read operations.
 ///
 /// Each condition checks the file being read, and every condition must hold
@@ -2497,6 +2560,7 @@ impl opendal_write_options {
 /// @see opendal_copy_options_set_if_none_match
 /// @see opendal_copy_options_set_if_version_match
 /// @see opendal_copy_options_set_if_version_not_match
+/// @see opendal_copy_options_set_if_not_changed
 /// @see opendal_copy_options_set_source_version
 /// @see opendal_copy_options_set_source_content_length_hint
 /// @see opendal_copy_options_set_content_type
@@ -2674,6 +2738,38 @@ impl opendal_copy_options {
             } else {
                 Some(copy_option_string(if_version_not_match, field_name))
             };
+        }
+    }
+
+    /// \brief Set `if_not_changed`.
+    ///
+    /// Copy only when the destination file still has the identity recorded
+    /// in this metadata.
+    ///
+    /// Pass metadata previously returned by OpenDAL for the destination
+    /// path. OpenDAL derives a version match when the service supports version
+    /// conditions and the metadata contains a version. Otherwise it uses a
+    /// non-weak ETag if present. A changed or missing destination file
+    /// fails the copy with `OPENDAL_CONDITION_NOT_MATCH`, as does
+    /// combining this option with a conflicting `if_match` or
+    /// `if_version_match` value.
+    ///
+    /// The operation returns `OPENDAL_UNSUPPORTED` when the
+    /// service does not support the derived primitive condition, and
+    /// `OPENDAL_CONFIG_INVALID` when the metadata contains neither
+    /// a version nor a non-weak ETag.
+    ///
+    /// The setter copies the metadata before returning. The caller retains ownership.
+    ///
+    /// @param opts The opendal_copy_options to modify, or NULL for a no-op.
+    /// @param if_not_changed A valid `opendal_metadata` for the duration of the call, or NULL to clear.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_copy_options_set_if_not_changed(
+        opts: *mut opendal_copy_options,
+        if_not_changed: *const opendal_metadata,
+    ) {
+        if let Some(opts) = opts.as_mut() {
+            opts.inner.if_not_changed = if_not_changed.as_ref().map(|meta| meta.deref().clone());
         }
     }
 
@@ -2991,6 +3087,110 @@ impl opendal_rename_options {
         }
     }
     pub(crate) fn to_core(&self) -> options::RenameOptions {
+        self.inner.clone()
+    }
+}
+
+/// \brief Options for restore operations.
+///
+/// The condition checks the file currently stored at the restore path. The
+/// selected version remains the source of the restore, and the restore may
+/// still fail because that version does not exist.
+///
+/// See the conditional operation specification
+/// for the complete cross-operation contract.
+///
+/// Allocate with `opendal_restore_options_new()` and release with
+/// `opendal_restore_options_free()`. Pass NULL to an operation to use its default
+/// options. The handle can be reused across operations. Keep it valid and unchanged
+/// until each call using it returns.
+///
+/// @see opendal_operator_restore_with
+/// @see opendal_restore_options_new
+/// @see opendal_restore_options_free
+/// @see opendal_restore_options_set_version
+/// @see opendal_restore_options_set_if_not_exists
+#[derive(Default)]
+pub struct opendal_restore_options {
+    inner: options::RestoreOptions,
+}
+
+impl opendal_restore_options {
+    /// \brief Allocate an opaque opendal_restore_options handle with default options.
+    ///
+    /// @return A handle to release with opendal_restore_options_free().
+    #[no_mangle]
+    pub extern "C" fn opendal_restore_options_new() -> *mut Self {
+        Box::into_raw(Box::new(Self::default()))
+    }
+
+    /// \brief Set `version`.
+    ///
+    /// Restore this historical version as the current version.
+    ///
+    /// This selects which stored version the restore promotes; it is not a
+    /// condition on the file at the restore path.
+    ///
+    /// Check `OPENDAL_CAP_RESTORE_WITH_VERSION` before using this
+    /// option.
+    ///
+    /// The setter copies the string before returning. An empty string is an explicit
+    /// value.
+    ///
+    /// @param opts The opendal_restore_options to modify, or NULL for a no-op.
+    /// @param version A readable NUL-terminated UTF-8 string, or NULL to clear.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_restore_options_set_version(
+        opts: *mut opendal_restore_options,
+        version: *const c_char,
+    ) {
+        if let Some(opts) = opts.as_mut() {
+            let field_name = "version";
+            opts.inner.version = if version.is_null() {
+                None
+            } else {
+                Some(copy_option_string(version, field_name))
+            };
+        }
+    }
+
+    /// \brief Set `if_not_exists`.
+    ///
+    /// Restore the selected version only when no file currently exists at
+    /// the restore path.
+    ///
+    /// The condition succeeds when the restore path is empty. An existing
+    /// file fails the restore with `OPENDAL_CONDITION_NOT_MATCH`,
+    /// which protects recovery workflows from overwriting a file recreated
+    /// after the version to restore was selected.
+    ///
+    /// This option requires `version`; setting it without
+    /// a version returns `OPENDAL_CONFIG_INVALID`. The operation
+    /// returns `OPENDAL_UNSUPPORTED` when the service does not
+    /// advertise `OPENDAL_CAP_RESTORE_WITH_IF_NOT_EXISTS`.
+    ///
+    /// @param opts The opendal_restore_options to modify, or NULL for a no-op.
+    /// @param if_not_exists The value to set.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_restore_options_set_if_not_exists(
+        opts: *mut opendal_restore_options,
+        if_not_exists: bool,
+    ) {
+        if let Some(opts) = opts.as_mut() {
+            opts.inner.if_not_exists = if_not_exists;
+        }
+    }
+
+    /// \brief Release a opendal_restore_options handle.
+    ///
+    /// @param opts A handle returned by opendal_restore_options_new(), or NULL.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_restore_options_free(opts: *mut opendal_restore_options) {
+        if !opts.is_null() {
+            drop(Box::from_raw(opts));
+        }
+    }
+    pub(crate) fn to_core(&self) -> options::RestoreOptions {
         self.inner.clone()
     }
 }

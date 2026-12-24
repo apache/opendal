@@ -161,7 +161,8 @@ mod option_tests {
     };
     use crate::{
         opendal_bytes, opendal_copy_options, opendal_delete_options, opendal_list_options,
-        opendal_read_options, opendal_reader_options, opendal_stat_options, opendal_write_options,
+        opendal_read_options, opendal_reader_options, opendal_restore_options,
+        opendal_stat_options, opendal_write_options,
     };
 
     #[test]
@@ -263,6 +264,73 @@ mod option_tests {
             opendal_stat_options::opendal_stat_options_free(opts);
             assert_eq!(version.to_str().unwrap(), "v1");
             assert_eq!(content_disposition.to_str().unwrap(), "attachment");
+        }
+    }
+
+    #[test]
+    fn test_deleter_concurrent_dispatch() {
+        use crate::operator::opendal_operator_deleter_with_options;
+        use crate::{opendal_deleter, opendal_deleter_options};
+
+        // Reject background work so concurrent dispatch is observable without timing races.
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let op = opendal::Operator::new(opendal::services::Memory::default()).unwrap();
+        let ctx = op.context().with_executor(opendal::Executor::with(()));
+        let op = opendal_operator::from_operator(rt.handle().clone(), op.with_context(ctx));
+        unsafe {
+            let opts = opendal_deleter_options::opendal_deleter_options_new();
+            assert_eq!((*opts).to_core(), options::DeleterOptions::default());
+            for concurrent in [1, 4, 0] {
+                opendal_deleter_options::opendal_deleter_options_set_concurrent(opts, concurrent);
+                assert_eq!((*opts).to_core(), options::DeleterOptions { concurrent });
+                let mut deleter = std::ptr::null_mut();
+                let err = opendal_operator_deleter_with_options(
+                    &*op,
+                    opts,
+                    std::ptr::null(),
+                    &mut deleter,
+                );
+                assert!(err.is_null());
+                assert!(!deleter.is_null());
+                let err = (*deleter).opendal_deleter_delete(c"file".as_ptr());
+                if concurrent > 1 {
+                    assert!(!err.is_null());
+                    assert_eq!((*err).code(), opendal_code::OPENDAL_UNEXPECTED);
+                    opendal_error::opendal_error_free(err);
+                } else {
+                    assert!(err.is_null());
+                    assert!((*deleter).opendal_deleter_flush().is_null());
+                }
+                opendal_deleter::opendal_deleter_free(deleter);
+            }
+            opendal_deleter_options::opendal_deleter_options_free(opts);
+            opendal_operator::opendal_operator_free(op);
+        }
+    }
+
+    #[test]
+    fn test_restore_options_to_core() {
+        let opts = opendal_restore_options::opendal_restore_options_new();
+        // SAFETY: The handle stays live until free and the setters copy their inputs.
+        unsafe {
+            assert_eq!((*opts).to_core(), options::RestoreOptions::default());
+            let version = CString::new("v1").unwrap();
+            opendal_restore_options::opendal_restore_options_set_version(opts, version.as_ptr());
+            drop(version);
+            opendal_restore_options::opendal_restore_options_set_if_not_exists(opts, true);
+            assert_eq!(
+                (*opts).to_core(),
+                options::RestoreOptions {
+                    version: Some("v1".to_owned()),
+                    if_not_exists: true,
+                }
+            );
+            opendal_restore_options::opendal_restore_options_set_version(opts, c"".as_ptr());
+            assert_eq!((*opts).to_core().version.as_deref(), Some(""));
+            opendal_restore_options::opendal_restore_options_set_version(opts, std::ptr::null());
+            opendal_restore_options::opendal_restore_options_set_if_not_exists(opts, false);
+            assert_eq!((*opts).to_core(), options::RestoreOptions::default());
+            opendal_restore_options::opendal_restore_options_free(opts);
         }
     }
 

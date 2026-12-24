@@ -23,7 +23,8 @@
 //! setters retain their core defaults.
 //!
 //! C and Go release `ListOptions`, `StatOptions`, `DeleteOptions`,
-//! `ReadOptions`, `ReaderOptions`, `WriteOptions`, `CopyOptions`, and `RenameOptions`.
+//! `DeleterOptions`, `ReadOptions`, `ReaderOptions`, `WriteOptions`,
+//! `CopyOptions`, `RenameOptions`, and `RestoreOptions`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -181,6 +182,17 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
         ),
         docs: &[],
         rewrites: &[],
+    },
+    OptionsSpec {
+        core: "DeleterOptions",
+        fields: &[("concurrent", Repr::Usize, "concurrent")],
+        binding_note: None,
+        docs: &[],
+        rewrites: &[Rewrite {
+            core: "[`crate::Deleter`]",
+            c: "`opendal_deleter`",
+            go: "`Deleter`",
+        }],
     },
     OptionsSpec {
         core: "ReadOptions",
@@ -424,6 +436,7 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
             ("if_none_match", Repr::String, "ifNoneMatch"),
             ("if_version_match", Repr::String, "ifVersionMatch"),
             ("if_version_not_match", Repr::String, "ifVersionNotMatch"),
+            ("if_not_changed", Repr::Metadata, "metadata"),
             ("source_version", Repr::String, "sourceVersion"),
             ("source_content_length_hint", Repr::OptionalU64, "length"),
             ("content_type", Repr::String, "contentType"),
@@ -476,6 +489,16 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
     OptionsSpec {
         core: "RenameOptions",
         fields: &[("if_not_exists", Repr::Bool, "ifNotExists")],
+        binding_note: None,
+        docs: &[],
+        rewrites: &[],
+    },
+    OptionsSpec {
+        core: "RestoreOptions",
+        fields: &[
+            ("version", Repr::String, "version"),
+            ("if_not_exists", Repr::Bool, "ifNotExists"),
+        ],
         binding_note: None,
         docs: &[],
         rewrites: &[],
@@ -1524,8 +1547,10 @@ mod tests {
             let struct_doc = paragraphs(doc_above(&c, "///", &format!("pub struct {c_name} {{")));
             let go_fn = format!("With{go_prefix}Fn");
             let fn_doc = paragraphs(doc_above(&go, "//", &format!("type {go_fn} ")));
-            assert_eq!(struct_doc[0], format!("\\brief {summary}"));
-            let purpose = summary.strip_prefix("Options for ").unwrap();
+            let c_summary = summary.replace("[`crate::Deleter`]", "`opendal_deleter`");
+            let go_summary = summary.replace("[`crate::Deleter`]", "`Deleter`");
+            assert_eq!(struct_doc[0], format!("\\brief {c_summary}"));
+            let purpose = go_summary.strip_prefix("Options for ").unwrap();
             assert_eq!(
                 fn_doc[0],
                 format!("{go_fn} is a functional option for {purpose}")
@@ -1782,16 +1807,16 @@ mod tests {
     /// written, so `test_docs_name_the_generated_surface` rejects it.
     #[test]
     fn test_binding_doc_names_self_fields() {
-        let lines = ["Select an immutable [`Self::source_version`], not `Self::if_not_changed`."]
+        let lines = ["Select an immutable [`Self::source_version`], not `Self::unreleased_field`."]
             .map(String::from);
         let spec = spec("CopyOptions");
         assert_eq!(
             binding_doc(&lines, spec, &names(), Lang::C),
-            ["Select an immutable `source_version`, not `Self::if_not_changed`."]
+            ["Select an immutable `source_version`, not `Self::unreleased_field`."]
         );
         assert_eq!(
             binding_doc(&lines, spec, &names(), Lang::Go),
-            ["Select an immutable `CopyWithSourceVersion`, not `Self::if_not_changed`."]
+            ["Select an immutable `CopyWithSourceVersion`, not `Self::unreleased_field`."]
         );
     }
 
@@ -2041,11 +2066,13 @@ mod tests {
                 "ListWith",
                 "StatWith",
                 "DeleteWith",
+                "DeleterWith",
                 "ReadWith",
                 "ReaderWith",
                 "WriteWith",
                 "CopyWith",
                 "RenameWith",
+                "RestoreWith",
             ]
             .iter()
             .any(|prefix| code.starts_with(prefix))
@@ -2054,6 +2081,49 @@ mod tests {
                 assert!(go.contains(&format!("\nfunc {name}(")), "{code}");
             }
         }
+    }
+
+    #[test]
+    fn test_deleter_concurrency_docs() {
+        let (c, go) = render(&core_options());
+        let setter = "    pub unsafe extern \"C\" fn opendal_deleter_options_set_concurrent(";
+        for doc in [
+            paragraphs(doc_above(&c, "    ///", setter)),
+            paragraphs(doc_above(&go, "//", "func DeleterWithConcurrent(")),
+        ] {
+            assert_eq!(doc[1], "Maximum number of in-flight backend tasks.");
+            assert_eq!(
+                doc[2],
+                "Defaults to `0`. Both `0` and `1` run one backend task at a time. Each \
+                 task handles an individual deletion or one batch when the service \
+                 supports batching. A service can use multiple requests to process a \
+                 single task."
+            );
+        }
+    }
+
+    #[test]
+    fn test_restore_condition_docs_name_version_and_errors() {
+        let (c, go) = render(&core_options());
+        let setter = doc_above(
+            &c,
+            "    ///",
+            "    pub unsafe extern \"C\" fn opendal_restore_options_set_if_not_exists(",
+        );
+        let option = doc_above(&go, "//", "func RestoreWithIfNotExists(");
+        assert_eq!(
+            paragraphs(setter)[3],
+            "This option requires `version`; setting it without a version returns \
+             `OPENDAL_CONFIG_INVALID`. The operation returns `OPENDAL_UNSUPPORTED` when the \
+             service does not advertise `OPENDAL_CAP_RESTORE_WITH_IF_NOT_EXISTS`."
+        );
+        assert_eq!(
+            paragraphs(option)[3],
+            "This option requires `RestoreWithVersion`; setting it without a version returns \
+             an `*Error` whose `Code()` is `CodeConfigInvalid`. The operation returns an `*Error` \
+             whose `Code()` is `CodeUnsupported` when the service does not advertise \
+             `Capability.RestoreWithIfNotExists`."
+        );
     }
 
     #[test]
@@ -2267,6 +2337,7 @@ mod tests {
     fn test_go_docs_describe_zero_and_empty_values() {
         let (_, go) = render(&core_options());
         for (option, skips_zero) in [
+            ("DeleterWithConcurrent", true),
             ("ReadWithConcurrent", true),
             ("ReadWithChunk", true),
             ("ReadWithGap", true),
@@ -2287,6 +2358,7 @@ mod tests {
             ("CopyWithSourceContentLengthHint", false),
             ("CopyWithConcurrent", true),
             ("CopyWithChunk", true),
+            ("RestoreWithIfNotExists", false),
         ] {
             let doc = doc_above(&go, "//", &format!("func {option}(")).join(" ");
             assert_eq!(
@@ -2621,6 +2693,7 @@ mod tests {
             ("StatOptions", "if_version_not_match"),
             ("DeleteOptions", "recursive"),
             ("DeleteOptions", "if_not_changed"),
+            ("DeleterOptions", "concurrent"),
             ("ReadOptions", "range"),
             ("ReadOptions", "limit"),
             ("ReadOptions", "if_version_match"),
@@ -2635,9 +2708,12 @@ mod tests {
             ("WriteOptions", "if_version_match"),
             ("WriteOptions", "if_version_not_match"),
             ("WriteOptions", "if_not_changed"),
+            ("CopyOptions", "if_not_changed"),
             ("CopyOptions", "source_version"),
             ("CopyOptions", "source_content_length_hint"),
             ("RenameOptions", "if_not_exists"),
+            ("RestoreOptions", "version"),
+            ("RestoreOptions", "if_not_exists"),
         ] {
             let mut parsed = core_options();
             let options = parsed.iter_mut().find(|o| o.name == core).unwrap();

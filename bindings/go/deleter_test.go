@@ -35,7 +35,7 @@ func TestDeleterCreationReportsAndFreesNativeError(t *testing.T) {
 		}
 		freed++
 	}
-	ffi.cOperatorDeleter = func(_ *opendalOperator, _ *opendalCancelToken, out **opendalDeleter) *opendalError {
+	ffi.cOperatorDeleter = func(_ *opendalOperator, _ *opendalDeleterOptions, _ *opendalCancelToken, out **opendalDeleter) *opendalError {
 		*out = nil
 		return nativeErr
 	}
@@ -48,6 +48,83 @@ func TestDeleterCreationReportsAndFreesNativeError(t *testing.T) {
 	}
 	if freed != 1 {
 		t.Fatalf("Deleter freed the native error %d times, want 1", freed)
+	}
+}
+
+func TestDeleterWithOptionsReachesC(t *testing.T) {
+	for _, limit := range []uint{0, 1, 4} {
+		ffi := &bindings{}
+		op := &Operator{ffi: ffi, inner: &opendalOperator{}}
+		options := &opendalDeleterOptions{}
+		var calls []string
+		ffi.cDeleterOptionsNew = func() *opendalDeleterOptions { return options }
+		ffi.cDeleterOptionsSetConcurrent = func(opts *opendalDeleterOptions, value uint) {
+			if opts != options || value != limit {
+				t.Fatalf("set concurrent = (%p, %d), want (%p, %d)", opts, value, options, limit)
+			}
+			calls = append(calls, "set")
+		}
+		ffi.cOperatorDeleter = func(_ *opendalOperator, opts *opendalDeleterOptions, _ *opendalCancelToken, out **opendalDeleter) *opendalError {
+			if opts != options {
+				t.Fatalf("options = %p, want %p", opts, options)
+			}
+			calls = append(calls, "create")
+			*out = newTestDeleterHandle()
+			return nil
+		}
+		ffi.cDeleterOptionsFree = func(opts *opendalDeleterOptions) {
+			if opts != options {
+				t.Fatalf("freed options = %p, want %p", opts, options)
+			}
+			calls = append(calls, "free")
+		}
+		ffi.cDeleterFree = func(*opendalDeleter) {}
+		d, err := op.DeleterWithOptions(context.Background(), DeleterWithConcurrent(8), nil, DeleterWithConcurrent(limit))
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.Discard()
+		want := []string{"set", "create", "free"}
+		if limit == 0 {
+			want = []string{"create", "free"}
+		}
+		if !slices.Equal(calls, want) {
+			t.Fatalf("concurrent %d calls = %v, want %v", limit, calls, want)
+		}
+	}
+}
+
+func TestDeleterWithOptionsOnMemory(t *testing.T) {
+	requireLocalCLibrary(t)
+	op, err := NewOperator("memory", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer op.Close()
+	ctx := t.Context()
+	paths := []string{"first", "second"}
+	for _, path := range paths {
+		if _, err := op.Write(ctx, path, []byte(path)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d, err := op.DeleterWithOptions(ctx, DeleterWithConcurrent(2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Discard()
+	for _, path := range paths {
+		if err := d.Delete(ctx, path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := d.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range paths {
+		if exists, err := op.IsExist(ctx, path); err != nil || exists {
+			t.Fatalf("IsExist(%q) = %v, %v, want false, nil", path, exists, err)
+		}
 	}
 }
 
@@ -370,7 +447,7 @@ func TestWithDeleterReleasesWhenFnPanics(t *testing.T) {
 
 func TestRemoveWithoutPathsSkipsDeleter(t *testing.T) {
 	ffi := &bindings{}
-	ffi.cOperatorDeleter = func(*opendalOperator, *opendalCancelToken, **opendalDeleter) *opendalError {
+	ffi.cOperatorDeleter = func(*opendalOperator, *opendalDeleterOptions, *opendalCancelToken, **opendalDeleter) *opendalError {
 		t.Fatal("Remove(nil) created a deleter")
 		return nil
 	}
@@ -406,7 +483,10 @@ func newDeleterTestBindings(t *testing.T, inner *opendalDeleter, calls *deleterC
 	t.Helper()
 
 	ffi := &bindings{cErrorFree: ignoreTestErrorFree}
-	ffi.cOperatorDeleter = func(op *opendalOperator, _ *opendalCancelToken, out **opendalDeleter) *opendalError {
+	ffi.cOperatorDeleter = func(op *opendalOperator, opts *opendalDeleterOptions, _ *opendalCancelToken, out **opendalDeleter) *opendalError {
+		if opts != nil {
+			t.Fatal("Deleter() passed non-nil options")
+		}
 		if op == nil {
 			t.Fatal("Deleter() passed nil operator")
 		}

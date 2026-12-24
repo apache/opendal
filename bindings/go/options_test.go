@@ -75,6 +75,13 @@ var (
 	_ func(recursive bool) WithDeleteFn           = DeleteWithRecursive
 )
 
+var (
+	_ func(*deleterOptions)                                        = WithDeleterFn(nil)
+	_ func(uint) WithDeleterFn                                     = DeleterWithConcurrent
+	_ func(*Operator, context.Context) (*Deleter, error)           = (*Operator).Deleter
+	_ func(*Operator, context.Context, func(*Deleter) error) error = (*Operator).WithDeleter
+)
+
 // The read options released before options.go was generated from core.
 // The generator must keep each of them with this exact signature.
 var (
@@ -146,6 +153,7 @@ var (
 	_ func(ifNotExists bool) WithCopyFn               = CopyWithIfNotExists
 	_ func(ifNoneMatch string) WithCopyFn             = CopyWithIfNoneMatch
 	_ func(ifVersionMatch string) WithCopyFn          = CopyWithIfVersionMatch
+	_ func(metadata *Metadata) WithCopyFn             = CopyWithIfNotChanged
 	_ func(ifVersionNotMatch string) WithCopyFn       = CopyWithIfVersionNotMatch
 	_ func(contentType string) WithCopyFn             = CopyWithContentType
 	_ func(contentLanguage string) WithCopyFn         = CopyWithContentLanguage
@@ -227,6 +235,13 @@ func TestDeleteOptionsExportedSet(t *testing.T) {
 	}
 }
 
+func TestDeleterOptionsExportedSet(t *testing.T) {
+	options := exportedFuncs(t, "DeleterWith")
+	if !slices.Equal(options, []string{"DeleterWithConcurrent"}) {
+		t.Fatalf("exported deleter options = %v, want [DeleterWithConcurrent]", options)
+	}
+}
+
 // TestReadOptionsExportedSet fails when the generator adds or drops a read
 // option.
 func TestReadOptionsExportedSet(t *testing.T) {
@@ -278,7 +293,7 @@ func TestCopyOptionsExportedSet(t *testing.T) {
 	want := []string{
 		"CopyWithChunk", "CopyWithConcurrent", "CopyWithContentLanguage",
 		"CopyWithContentType", "CopyWithIfMatch", "CopyWithIfNoneMatch",
-		"CopyWithIfNotExists", "CopyWithIfVersionMatch", "CopyWithIfVersionNotMatch",
+		"CopyWithIfNotChanged", "CopyWithIfNotExists", "CopyWithIfVersionMatch", "CopyWithIfVersionNotMatch",
 		"CopyWithReplaceMetadata", "CopyWithSourceContentLengthHint", "CopyWithSourceVersion",
 		"CopyWithUserMetadata",
 	}
@@ -329,6 +344,53 @@ func TestRenameOptionsOnFs(t *testing.T) {
 	err = op.RenameWithOptions(cancelled, "dest", "other", RenameWithIfNotExists(true))
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("RenameWithOptions = %v, want context.Canceled", err)
+	}
+}
+
+var (
+	_ func(*restoreOptions)                                            = WithRestoreFn(nil)
+	_ func(string) WithRestoreFn                                       = RestoreWithVersion
+	_ func(bool) WithRestoreFn                                         = RestoreWithIfNotExists
+	_ func(*Operator, context.Context, string, ...WithRestoreFn) error = (*Operator).Restore
+)
+
+func TestRestoreOptionsExportedSet(t *testing.T) {
+	options := exportedFuncs(t, "RestoreWith")
+	want := []string{"RestoreWithIfNotExists", "RestoreWithVersion"}
+	if !slices.Equal(options, want) {
+		t.Fatalf("exported restore options = %v, want %v", options, want)
+	}
+}
+
+// Core validates the version requirement before checking service support.
+func TestRestoreOptionsOnMemory(t *testing.T) {
+	requireLocalCLibrary(t)
+	op, err := NewOperator("memory", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer op.Close()
+
+	for _, tc := range []struct {
+		name string
+		opts []WithRestoreFn
+		want ErrorCode
+	}{
+		{"default", nil, CodeUnsupported},
+		{"oversized version", []WithRestoreFn{RestoreWithVersion(strings.Repeat("x", 1<<16))}, CodeConfigInvalid},
+		{"missing version", []WithRestoreFn{RestoreWithIfNotExists(true)}, CodeConfigInvalid},
+		{"version", []WithRestoreFn{RestoreWithVersion("v1"), RestoreWithIfNotExists(true)}, CodeUnsupported},
+		{"explicit empty version", []WithRestoreFn{RestoreWithVersion(""), RestoreWithIfNotExists(true)}, CodeUnsupported},
+		{"reset condition", []WithRestoreFn{RestoreWithIfNotExists(true), nil, RestoreWithIfNotExists(false)}, CodeUnsupported},
+	} {
+		err := op.Restore(t.Context(), "file", tc.opts...)
+		var opErr *Error
+		if !errors.As(err, &opErr) || opErr.Code() != tc.want {
+			t.Errorf("Restore(%s) = %v, want code %v", tc.name, err, tc.want)
+		}
+	}
+	if err := op.Restore(t.Context(), "file", RestoreWithVersion("\xff")); !errors.Is(err, errInvalidUTF8) {
+		t.Fatalf("Restore with invalid version = %v, want %v", err, errInvalidUTF8)
 	}
 }
 
@@ -1876,6 +1938,38 @@ func TestCopyOptionsOnFs(t *testing.T) {
 		}
 	}
 
+	if _, err := op.Write(ctx, "live", []byte("old")); err != nil {
+		t.Fatal(err)
+	}
+	meta, err := op.Stat(ctx, "live")
+	if err != nil {
+		t.Fatal(err)
+	}
+	weak, etag, version := `W/"old"`, `"old"`, "v1"
+	for _, tc := range []struct {
+		name string
+		opts []WithCopyFn
+		want ErrorCode
+	}{
+		{"no_identity", []WithCopyFn{CopyWithIfNotChanged(meta)}, CodeConfigInvalid},
+		{"weak_etag", []WithCopyFn{CopyWithIfNotChanged(&Metadata{etag: &weak})}, CodeConfigInvalid},
+		{"unsupported", []WithCopyFn{CopyWithIfNotChanged(&Metadata{etag: &etag})}, CodeUnsupported},
+		{"etag_conflict", []WithCopyFn{CopyWithIfNotChanged(&Metadata{version: &version, etag: &etag}), CopyWithIfMatch(`"new"`)}, CodeConditionNotMatch},
+		{"version_conflict", []WithCopyFn{CopyWithIfNotChanged(&Metadata{version: &version}), CopyWithIfVersionMatch("v2")}, CodeConditionNotMatch},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := op.Copy(ctx, "file", "live", tc.opts...); err == nil || code(err) != tc.want {
+				t.Fatalf("Copy = %v, want %v", err, tc.want)
+			}
+			if errs := copier("file", "live", tc.opts...); errs[0] == nil || code(errs[0]) != tc.want {
+				t.Fatalf("Copier = %v, want %v on creation", errs, tc.want)
+			}
+			if data, err := op.Read(ctx, "live"); err != nil || string(data) != "old" {
+				t.Fatalf("Read(live) = %q, %v, want old", data, err)
+			}
+		})
+	}
+
 	// fs cannot split a copy, so it ignores chunk and concurrent, and a hint
 	// that matches the source changes nothing. Zero values leave options
 	// unset.
@@ -1883,6 +1977,7 @@ func TestCopyOptionsOnFs(t *testing.T) {
 		name string
 		opts []WithCopyFn
 	}{
+		{"clear_condition", []WithCopyFn{CopyWithIfNotChanged(meta), CopyWithIfNotChanged(nil)}},
 		{"unset_metadata", []WithCopyFn{
 			CopyWithUserMetadata(map[string]string{"channel": "stable"}), CopyWithUserMetadata(nil),
 		}},

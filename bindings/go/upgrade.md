@@ -38,6 +38,17 @@ and the `opendal_rename_options_*` functions, even for callers that only use
 Bundled releases already pair the two. Use `Operator.RenameWithOptions` with
 `RenameWithIfNotExists(true)` to protect an existing destination.
 
+#### Deleter concurrency
+
+Use `op.DeleterWithOptions(ctx, opendal.DeleterWithConcurrent(4))` to allow
+up to four in-flight backend tasks. Existing `Deleter` and `WithDeleter`
+calls keep their signatures and run one backend task at a time.
+
+The first operator resolves `opendal_operator_deleter_with_options` and the
+`opendal_deleter_options_*` symbols even if you omit the option. Rebuild or
+upgrade an external `libopendal_c` to match the Go binding. Bundled releases
+include the matching library.
+
 #### `opendal_capability` layout
 
 Go v0.2.0 requires native ABI 2 and a capability snapshot of at least 72 bytes.
@@ -60,6 +71,17 @@ Pass best-effort options such as `WriteWithContentType`,
 `StatWithOverrideContentType`, and `ListWithLimit` directly. Services may
 ignore them. See the [C upgrade guide](../c/upgrade.md#opendal_capability-abi-change)
 for the native snapshot layout.
+
+#### Restore a file
+
+Use `Operator.Restore(ctx, path)` to recover a deleted file. To recover a
+specific version only while the path is empty, pass `RestoreWithVersion(id)`
+and `RestoreWithIfNotExists(true)` together.
+
+The first operator resolves `opendal_operator_restore_with_cancel` and the
+`opendal_restore_options_*` functions even if you never call `Restore`.
+Upgrade or rebuild an external `libopendal_c` alongside the Go binding.
+Bundled releases include the matching library.
 
 #### Native operation options
 
@@ -115,6 +137,11 @@ or upgrade it alongside the Go binding. The first operator resolves
 apply to the destination of `Copy` and `Copier`. Rebuild or upgrade an external
 `libopendal_c` alongside the Go binding. The first operator resolves these
 setters even if you never copy an object.
+
+Pass the destination's `Stat` result to `CopyWithIfNotChanged` on `Copy` or
+`Copier`. The first operator resolves `opendal_metadata_new_for_condition`
+and `opendal_copy_options_set_if_not_changed` even if you omit this option.
+Rebuild or upgrade any external `libopendal_c` alongside the Go binding.
 
 Use `CopyWithReplaceMetadata(true)` with `Copy` or `Copier` to clear the
 copied metadata, including for a same-path copy. Check the operator's

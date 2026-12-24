@@ -738,6 +738,53 @@ func newOpendalDeleteOptions(ffi *bindings, o *deleteOptions) (*opendalDeleteOpt
 	return cOpts, nil
 }
 
+// WithDeleterFn is a functional option for creating a `Deleter`.
+//
+// # Groups
+//   - Execution: `DeleterWithConcurrent`.
+type WithDeleterFn func(*deleterOptions)
+
+// DeleterWithConcurrent sets the concurrent option.
+//
+// Maximum number of in-flight backend tasks.
+//
+// Defaults to `0`. Both `0` and `1` run one backend task at a time. Each
+// task handles an individual deletion or one batch when the service
+// supports batching. A service can use multiple requests to process a
+// single task.
+//
+// A value of 0 leaves it unset.
+func DeleterWithConcurrent(concurrent uint) WithDeleterFn {
+	return func(o *deleterOptions) {
+		o.concurrent = concurrent
+	}
+}
+
+type deleterOptions struct {
+	concurrent uint
+}
+
+func parseDeleterOptions(opts ...WithDeleterFn) *deleterOptions {
+	o := &deleterOptions{}
+	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
+		opt(o)
+	}
+	return o
+}
+
+// newOpendalDeleterOptions builds the C options from o. On error it frees
+// them. On success, the caller frees the handle, which owns copies of its inputs.
+func newOpendalDeleterOptions(ffi *bindings, o *deleterOptions) (*opendalDeleterOptions, error) {
+	cOpts := ffi.cDeleterOptionsNew()
+	if o.concurrent != 0 {
+		ffi.cDeleterOptionsSetConcurrent(cOpts, o.concurrent)
+	}
+	return cOpts, nil
+}
+
 // WithReadFn is a functional option for read operations.
 //
 // Each condition checks the file being read, and every condition must hold
@@ -2238,6 +2285,31 @@ func CopyWithIfVersionNotMatch(ifVersionNotMatch string) WithCopyFn {
 	}
 }
 
+// CopyWithIfNotChanged sets the if_not_changed option.
+//
+// Copy only when the destination file still has the identity recorded
+// in this metadata.
+//
+// Pass metadata previously returned by OpenDAL for the destination
+// path. OpenDAL derives a version match when the service supports version
+// conditions and the metadata contains a version. Otherwise it uses a
+// non-weak ETag if present. A changed or missing destination file
+// fails the copy with an `*Error` whose `Code()` is `CodeConditionNotMatch`, as does
+// combining this option with a conflicting `CopyWithIfMatch` or
+// `CopyWithIfVersionMatch` value.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not support the derived primitive condition, and
+// an `*Error` whose `Code()` is `CodeConfigInvalid` when the metadata contains neither
+// a version nor a non-weak ETag.
+//
+// Pass nil to clear an earlier condition set by this option.
+func CopyWithIfNotChanged(metadata *Metadata) WithCopyFn {
+	return func(o *copyOptions) {
+		o.ifNotChanged = metadata
+	}
+}
+
 // CopyWithSourceVersion sets the source_version option.
 //
 // Copy from a specific source file version.
@@ -2390,6 +2462,7 @@ type copyOptions struct {
 	ifNoneMatch             *string
 	ifVersionMatch          *string
 	ifVersionNotMatch       *string
+	ifNotChanged            *Metadata
 	sourceVersion           *string
 	sourceContentLengthHint *uint64
 	contentType             *string
@@ -2451,6 +2524,15 @@ func newOpendalCopyOptions(ffi *bindings, o *copyOptions) (*opendalCopyOptions, 
 		}
 		ffi.cCopyOptionsSetIfVersionNotMatch(cOpts, ptr)
 		runtime.KeepAlive(ptr)
+	}
+	if o.ifNotChanged != nil {
+		meta, err := ffi.newConditionMetadata(o.ifNotChanged)
+		if err != nil {
+			ffi.cCopyOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cCopyOptionsSetIfNotChanged(cOpts, meta)
+		ffi.cMetadataFree(meta)
 	}
 	if o.sourceVersion != nil {
 		ptr, err := BytePtrFromString(*o.sourceVersion)
@@ -2565,6 +2647,86 @@ func newOpendalRenameOptions(ffi *bindings, o *renameOptions) (*opendalRenameOpt
 	return cOpts, nil
 }
 
+// WithRestoreFn is a functional option for restore operations.
+//
+// The condition checks the file currently stored at the restore path. The
+// selected version remains the source of the restore, and the restore may
+// still fail because that version does not exist.
+//
+// See the conditional operation specification
+// for the complete cross-operation contract.
+type WithRestoreFn func(*restoreOptions)
+
+// RestoreWithVersion sets the version option.
+//
+// Restore this historical version as the current version.
+//
+// This selects which stored version the restore promotes; it is not a
+// condition on the file at the restore path.
+//
+// Check `Capability.RestoreWithVersion` before using this
+// option.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func RestoreWithVersion(version string) WithRestoreFn {
+	return func(o *restoreOptions) {
+		o.version = &version
+	}
+}
+
+// RestoreWithIfNotExists sets the if_not_exists option.
+//
+// Restore the selected version only when no file currently exists at
+// the restore path.
+//
+// The condition succeeds when the restore path is empty. An existing
+// file fails the restore with an `*Error` whose `Code()` is `CodeConditionNotMatch`,
+// which protects recovery workflows from overwriting a file recreated
+// after the version to restore was selected.
+//
+// This option requires `RestoreWithVersion`; setting it without
+// a version returns an `*Error` whose `Code()` is `CodeConfigInvalid`. The operation
+// returns an `*Error` whose `Code()` is `CodeUnsupported` when the service does not
+// advertise `Capability.RestoreWithIfNotExists`.
+func RestoreWithIfNotExists(ifNotExists bool) WithRestoreFn {
+	return func(o *restoreOptions) {
+		o.ifNotExists = ifNotExists
+	}
+}
+
+type restoreOptions struct {
+	version     *string
+	ifNotExists bool
+}
+
+func parseRestoreOptions(opts ...WithRestoreFn) *restoreOptions {
+	o := &restoreOptions{}
+	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
+		opt(o)
+	}
+	return o
+}
+
+// newOpendalRestoreOptions builds the C options from o. On error it frees
+// them. On success, the caller frees the handle, which owns copies of its inputs.
+func newOpendalRestoreOptions(ffi *bindings, o *restoreOptions) (*opendalRestoreOptions, error) {
+	cOpts := ffi.cRestoreOptionsNew()
+	if o.version != nil {
+		ptr, err := BytePtrFromString(*o.version)
+		if err != nil {
+			ffi.cRestoreOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cRestoreOptionsSetVersion(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	ffi.cRestoreOptionsSetIfNotExists(cOpts, o.ifNotExists)
+	return cOpts, nil
+}
+
 type optionsBindings struct {
 	cListOptionsNew                           func() *opendalListOptions
 	cListOptionsSetRecursive                  func(*opendalListOptions, bool)
@@ -2595,6 +2757,9 @@ type optionsBindings struct {
 	cDeleteOptionsSetIfVersionNotMatch        func(*opendalDeleteOptions, *byte)
 	cDeleteOptionsSetIfNotChanged             func(*opendalDeleteOptions, *opendalMetadata)
 	cDeleteOptionsFree                        func(*opendalDeleteOptions)
+	cDeleterOptionsNew                        func() *opendalDeleterOptions
+	cDeleterOptionsSetConcurrent              func(*opendalDeleterOptions, uint)
+	cDeleterOptionsFree                       func(*opendalDeleterOptions)
 	cReadOptionsNew                           func() *opendalReadOptions
 	cReadOptionsSetRange                      func(*opendalReadOptions, uint64, uint64)
 	cReadOptionsSetRangeFrom                  func(*opendalReadOptions, uint64)
@@ -2652,6 +2817,7 @@ type optionsBindings struct {
 	cCopyOptionsSetIfNoneMatch                func(*opendalCopyOptions, *byte)
 	cCopyOptionsSetIfVersionMatch             func(*opendalCopyOptions, *byte)
 	cCopyOptionsSetIfVersionNotMatch          func(*opendalCopyOptions, *byte)
+	cCopyOptionsSetIfNotChanged               func(*opendalCopyOptions, *opendalMetadata)
 	cCopyOptionsSetSourceVersion              func(*opendalCopyOptions, *byte)
 	cCopyOptionsSetSourceContentLengthHint    func(*opendalCopyOptions, uint64)
 	cCopyOptionsSetContentType                func(*opendalCopyOptions, *byte)
@@ -2664,6 +2830,10 @@ type optionsBindings struct {
 	cRenameOptionsNew                         func() *opendalRenameOptions
 	cRenameOptionsSetIfNotExists              func(*opendalRenameOptions, bool)
 	cRenameOptionsFree                        func(*opendalRenameOptions)
+	cRestoreOptionsNew                        func() *opendalRestoreOptions
+	cRestoreOptionsSetVersion                 func(*opendalRestoreOptions, *byte)
+	cRestoreOptionsSetIfNotExists             func(*opendalRestoreOptions, bool)
+	cRestoreOptionsFree                       func(*opendalRestoreOptions)
 }
 
 func (ffi *optionsBindings) symbols() []ffiSymbol {
@@ -2697,6 +2867,9 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_delete_options_set_if_version_not_match", &ffi.cDeleteOptionsSetIfVersionNotMatch},
 		{"opendal_delete_options_set_if_not_changed", &ffi.cDeleteOptionsSetIfNotChanged},
 		{"opendal_delete_options_free", &ffi.cDeleteOptionsFree},
+		{"opendal_deleter_options_new", &ffi.cDeleterOptionsNew},
+		{"opendal_deleter_options_set_concurrent", &ffi.cDeleterOptionsSetConcurrent},
+		{"opendal_deleter_options_free", &ffi.cDeleterOptionsFree},
 		{"opendal_read_options_new", &ffi.cReadOptionsNew},
 		{"opendal_read_options_set_range", &ffi.cReadOptionsSetRange},
 		{"opendal_read_options_set_range_from", &ffi.cReadOptionsSetRangeFrom},
@@ -2754,6 +2927,7 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_copy_options_set_if_none_match", &ffi.cCopyOptionsSetIfNoneMatch},
 		{"opendal_copy_options_set_if_version_match", &ffi.cCopyOptionsSetIfVersionMatch},
 		{"opendal_copy_options_set_if_version_not_match", &ffi.cCopyOptionsSetIfVersionNotMatch},
+		{"opendal_copy_options_set_if_not_changed", &ffi.cCopyOptionsSetIfNotChanged},
 		{"opendal_copy_options_set_source_version", &ffi.cCopyOptionsSetSourceVersion},
 		{"opendal_copy_options_set_source_content_length_hint", &ffi.cCopyOptionsSetSourceContentLengthHint},
 		{"opendal_copy_options_set_content_type", &ffi.cCopyOptionsSetContentType},
@@ -2766,5 +2940,9 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_rename_options_new", &ffi.cRenameOptionsNew},
 		{"opendal_rename_options_set_if_not_exists", &ffi.cRenameOptionsSetIfNotExists},
 		{"opendal_rename_options_free", &ffi.cRenameOptionsFree},
+		{"opendal_restore_options_new", &ffi.cRestoreOptionsNew},
+		{"opendal_restore_options_set_version", &ffi.cRestoreOptionsSetVersion},
+		{"opendal_restore_options_set_if_not_exists", &ffi.cRestoreOptionsSetIfNotExists},
+		{"opendal_restore_options_free", &ffi.cRestoreOptionsFree},
 	}
 }

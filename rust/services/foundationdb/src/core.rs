@@ -19,6 +19,7 @@ use std::fmt::Debug;
 use std::sync::Arc;
 
 use foundationdb::Database;
+use foundationdb::FdbError;
 use foundationdb::api::NetworkAutoStop;
 
 use super::FOUNDATIONDB_SCHEME;
@@ -48,10 +49,7 @@ impl FoundationdbCore {
                     "foundationdb: key not found",
                 )),
             },
-            Err(_) => Err(Error::new(
-                ErrorKind::NotFound,
-                "foundationdb: key not found",
-            )),
+            Err(e) => Err(parse_read_error(e)),
         }
     }
 
@@ -77,7 +75,71 @@ impl FoundationdbCore {
     }
 }
 
+fn parse_read_error(e: FdbError) -> Error {
+    let err = Error::new(ErrorKind::Unexpected, "failed to read from foundationdb").set_source(e);
+
+    if e.is_retryable() {
+        err.set_temporary()
+    } else {
+        err
+    }
+}
+
 fn parse_transaction_commit_error(e: foundationdb::TransactionCommitError) -> Error {
     Error::new(ErrorKind::Unexpected, e.to_string().as_str())
         .with_context("service", FOUNDATIONDB_SCHEME)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::process;
+
+    use foundationdb::options::DatabaseOption;
+    use opendal_core::raw::OpStat;
+    use opendal_core::raw::Service;
+
+    use super::super::backend::FoundationdbBackend;
+    use super::*;
+
+    #[test]
+    fn test_parse_read_error() {
+        // database_locked goes away once the database is unlocked.
+        let err = parse_read_error(FdbError::from_code(1038));
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(err.is_temporary());
+
+        // operation_cancelled is not retryable.
+        let err = parse_read_error(FdbError::from_code(1101));
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(!err.is_temporary());
+    }
+
+    #[tokio::test]
+    async fn test_failed_read_is_not_reported_as_not_found() {
+        // Nothing listens on this port, so every read ends with
+        // transaction_timed_out.
+        let cluster_file =
+            std::env::temp_dir().join(format!("opendal-fdb-unreachable-{}.cluster", process::id()));
+        fs::write(&cluster_file, "test:test@127.0.0.1:1").unwrap();
+
+        // The client network can only be started once per process.
+        let network = Arc::new(unsafe { foundationdb::boot() });
+        let db = Database::from_path(cluster_file.to_str().unwrap()).unwrap();
+        db.set_option(DatabaseOption::TransactionTimeout(200))
+            .unwrap();
+        let backend = FoundationdbBackend::new(FoundationdbCore {
+            db: Arc::new(db),
+            _network: network,
+        });
+
+        let read = backend.core.get("file").await;
+        let stat = backend
+            .stat(&OperationContext::new(), "file", OpStat::default())
+            .await;
+        fs::remove_file(&cluster_file).unwrap();
+
+        assert_eq!(read.unwrap_err().kind(), ErrorKind::Unexpected);
+        assert_eq!(stat.err().unwrap().kind(), ErrorKind::Unexpected);
+    }
 }

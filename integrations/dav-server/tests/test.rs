@@ -2149,7 +2149,7 @@ async fn test_failed_move_keeps_existing_destination() -> Result<()> {
 }
 
 #[tokio::test]
-async fn test_move_replaces_file_but_not_its_own_parent() -> Result<()> {
+async fn test_move_replaces_file_but_not_its_own_parent_or_child() -> Result<()> {
     let root = tempfile::tempdir()?;
     let op = Operator::new(Fs::default().root(root.path().to_str().unwrap()))?;
     op.write("dir/src.txt", "new").await?;
@@ -2157,6 +2157,13 @@ async fn test_move_replaces_file_but_not_its_own_parent() -> Result<()> {
 
     // Removing the destination would also remove the source.
     let status = move_overwrite(&op, "/dir/src.txt", "/dir").await?;
+    assert_content(&op, "dir/src.txt", "new").await?;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Removing the destination would remove part of the source.
+    op.write("dir/sub/old.txt", "old").await?;
+    let status = move_overwrite(&op, "/dir/", "/dir/sub/").await?;
+    assert_content(&op, "dir/sub/old.txt", "old").await?;
     assert_content(&op, "dir/src.txt", "new").await?;
     assert_eq!(status, StatusCode::FORBIDDEN);
 

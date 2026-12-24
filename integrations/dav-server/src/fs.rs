@@ -361,8 +361,13 @@ impl DavFileSystem for OpendalFs {
             let from_dir = self.fs_dir_path(from)?;
             let to_dir = self.fs_dir_path(to)?;
 
-            // Deleting the destination must not delete the source with it.
-            if from_dir == "/" || to_dir == "/" || from_dir.starts_with(&to_dir) {
+            // Neither path can contain the other. Deleting the destination would
+            // delete the source with it, or part of the source.
+            if from_dir == "/"
+                || to_dir == "/"
+                || from_dir.starts_with(&to_dir)
+                || to_dir.starts_with(&from_dir)
+            {
                 return Err(FsError::Forbidden);
             }
 

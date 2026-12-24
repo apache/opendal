@@ -738,6 +738,53 @@ func newOpendalDeleteOptions(ffi *bindings, o *deleteOptions) (*opendalDeleteOpt
 	return cOpts, nil
 }
 
+// WithDeleterFn is a functional option for creating a `Deleter`.
+//
+// # Groups
+//   - Execution: `DeleterWithConcurrent`.
+type WithDeleterFn func(*deleterOptions)
+
+// DeleterWithConcurrent sets the concurrent option.
+//
+// Maximum number of in-flight backend tasks.
+//
+// Defaults to `0`. Both `0` and `1` run one backend task at a time. Each
+// task handles an individual deletion or one batch when the service
+// supports batching. A service can use multiple requests to process a
+// single task.
+//
+// A value of 0 leaves it unset.
+func DeleterWithConcurrent(concurrent uint) WithDeleterFn {
+	return func(o *deleterOptions) {
+		o.concurrent = concurrent
+	}
+}
+
+type deleterOptions struct {
+	concurrent uint
+}
+
+func parseDeleterOptions(opts ...WithDeleterFn) *deleterOptions {
+	o := &deleterOptions{}
+	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
+		opt(o)
+	}
+	return o
+}
+
+// newOpendalDeleterOptions builds the C options from o. On error it frees
+// them. On success, the caller frees the handle, which owns copies of its inputs.
+func newOpendalDeleterOptions(ffi *bindings, o *deleterOptions) (*opendalDeleterOptions, error) {
+	cOpts := ffi.cDeleterOptionsNew()
+	if o.concurrent != 0 {
+		ffi.cDeleterOptionsSetConcurrent(cOpts, o.concurrent)
+	}
+	return cOpts, nil
+}
+
 // WithReadFn is a functional option for read operations.
 //
 // Each condition checks the file being read, and every condition must hold
@@ -2659,6 +2706,9 @@ type optionsBindings struct {
 	cDeleteOptionsSetIfVersionNotMatch        func(*opendalDeleteOptions, *byte)
 	cDeleteOptionsSetIfNotChanged             func(*opendalDeleteOptions, *opendalMetadata)
 	cDeleteOptionsFree                        func(*opendalDeleteOptions)
+	cDeleterOptionsNew                        func() *opendalDeleterOptions
+	cDeleterOptionsSetConcurrent              func(*opendalDeleterOptions, uint)
+	cDeleterOptionsFree                       func(*opendalDeleterOptions)
 	cReadOptionsNew                           func() *opendalReadOptions
 	cReadOptionsSetRange                      func(*opendalReadOptions, uint64, uint64)
 	cReadOptionsSetRangeFrom                  func(*opendalReadOptions, uint64)
@@ -2763,6 +2813,9 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_delete_options_set_if_version_not_match", &ffi.cDeleteOptionsSetIfVersionNotMatch},
 		{"opendal_delete_options_set_if_not_changed", &ffi.cDeleteOptionsSetIfNotChanged},
 		{"opendal_delete_options_free", &ffi.cDeleteOptionsFree},
+		{"opendal_deleter_options_new", &ffi.cDeleterOptionsNew},
+		{"opendal_deleter_options_set_concurrent", &ffi.cDeleterOptionsSetConcurrent},
+		{"opendal_deleter_options_free", &ffi.cDeleterOptionsFree},
 		{"opendal_read_options_new", &ffi.cReadOptionsNew},
 		{"opendal_read_options_set_range", &ffi.cReadOptionsSetRange},
 		{"opendal_read_options_set_range_from", &ffi.cReadOptionsSetRangeFrom},

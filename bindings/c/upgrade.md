@@ -71,6 +71,16 @@ Recompile C and Zig callers against the ABI 2 header and library. Dynamic
 loaders can check `opendal_c_abi_version()` and `opendal_c_capability_size()`
 before binding operation symbols.
 
+## Deleter concurrency
+
+C ABI 2 adds an opaque `opendal_deleter_options` handle. Existing callers of
+`opendal_operator_deleter` and `opendal_operator_deleter_with_cancel` keep
+one backend task at a time. To set a higher limit, use a matching header and
+library, call `opendal_deleter_options_set_concurrent` on a handle from
+`opendal_deleter_options_new`, and pass it to
+`opendal_operator_deleter_with_options`. You can free the options with
+`opendal_deleter_options_free` immediately after creation.
+
 ## Opaque operation options
 
 The list, stat, delete, read, reader, write, and copy option types are now

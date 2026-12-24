@@ -60,7 +60,7 @@ type bindings struct {
 	cOperatorCopy               func(op *opendalOperator, src, dest *byte, opts *opendalCopyOptions, cancel *opendalCancelToken) *opendalError
 	cOperatorCreateDir          func(op *opendalOperator, path *byte, cancel *opendalCancelToken) *opendalError
 	cOperatorDelete             func(op *opendalOperator, path *byte, opts *opendalDeleteOptions, cancel *opendalCancelToken) *opendalError
-	cOperatorDeleter            func(op *opendalOperator, cancel *opendalCancelToken, deleter **opendalDeleter) *opendalError
+	cOperatorDeleter            func(op *opendalOperator, opts *opendalDeleterOptions, cancel *opendalCancelToken, deleter **opendalDeleter) *opendalError
 	cOperatorFree               func(op *opendalOperator)
 	cOperatorInfoFree           func(info *opendalOperatorInfo)
 	cOperatorInfoGetCapability  func(info *opendalOperatorInfo, cap *opendalCapability, capacity uintptr) uintptr
@@ -181,7 +181,7 @@ func (ffi *bindings) operationSymbols() []ffiSymbol {
 		{"opendal_operator_copy_with_cancel", &ffi.cOperatorCopy},
 		{"opendal_operator_create_dir_with_cancel", &ffi.cOperatorCreateDir},
 		{"opendal_operator_delete_with_cancel", &ffi.cOperatorDelete},
-		{"opendal_operator_deleter_with_cancel", &ffi.cOperatorDeleter},
+		{"opendal_operator_deleter_with_options", &ffi.cOperatorDeleter},
 		{"opendal_operator_free", &ffi.cOperatorFree},
 		{"opendal_operator_info_free", &ffi.cOperatorInfoFree},
 		{"opendal_operator_info_get_capability", &ffi.cOperatorInfoGetCapability},

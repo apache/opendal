@@ -66,7 +66,8 @@ type Deleter struct {
 
 // Deleter creates a Deleter that removes many paths.
 //
-// Deleter is a wrapper around the C-binding function `opendal_operator_deleter_with_cancel`.
+// Deleter runs one backend task at a time. Use [Operator.DeleterWithOptions]
+// to set the concurrency limit.
 //
 // # Parameters
 //
@@ -83,13 +84,23 @@ type Deleter struct {
 //   - Prefer Operator.WithDeleter, which pairs the release with the queueing for
 //     the caller.
 func (op *Operator) Deleter(ctx context.Context) (*Deleter, error) {
+	return op.DeleterWithOptions(ctx)
+}
+
+// DeleterWithOptions creates a [Deleter] with the given options.
+// For example, DeleterWithConcurrent(4) allows up to four in-flight backend
+// tasks. Without options it behaves like [Operator.Deleter].
+//
+// The context controls creation only. Call [Deleter.Close] to finish pending
+// deletions and release the handle, or [Deleter.Discard] to release it early.
+func (op *Operator) DeleterWithOptions(ctx context.Context, opts ...WithDeleterFn) (*Deleter, error) {
 	opInner, release, err := op.acquire()
 	if err != nil {
 		return nil, err
 	}
 	defer release()
 	inner, err := withCancelTokenValue(op.ffi, ctx, func(token *opendalCancelToken) (*opendalDeleter, error) {
-		return op.ffi.operatorDeleter(opInner, token)
+		return op.ffi.operatorDeleter(opInner, token, opts...)
 	})
 	if err != nil {
 		return nil, err
@@ -312,9 +323,18 @@ func (op *Operator) Remove(ctx context.Context, paths []string) error {
 	})
 }
 
-func (ffi *bindings) operatorDeleter(op *opendalOperator, cancel *opendalCancelToken) (*opendalDeleter, error) {
+func (ffi *bindings) operatorDeleter(op *opendalOperator, cancel *opendalCancelToken, opts ...WithDeleterFn) (*opendalDeleter, error) {
+	var cOpts *opendalDeleterOptions
+	if len(opts) > 0 {
+		var err error
+		cOpts, err = newOpendalDeleterOptions(ffi, parseDeleterOptions(opts...))
+		if err != nil {
+			return nil, err
+		}
+		defer ffi.cDeleterOptionsFree(cOpts)
+	}
 	var deleter *opendalDeleter
-	if err := ffi.cOperatorDeleter(op, cancel, &deleter); err != nil {
+	if err := ffi.cOperatorDeleter(op, cOpts, cancel, &deleter); err != nil {
 		return nil, parseError(ffi, err)
 	}
 	return deleter, nil

@@ -880,6 +880,69 @@ impl opendal_delete_options {
     }
 }
 
+/// \brief Options for creating a `opendal_deleter`.
+///
+/// # Groups
+/// - Execution: `concurrent`.
+///
+/// Allocate with `opendal_deleter_options_new()` and release with
+/// `opendal_deleter_options_free()`. Pass NULL to an operation to use its default
+/// options. The handle can be reused across operations. Keep it valid and unchanged
+/// until each call using it returns.
+///
+/// @see opendal_operator_deleter_with
+/// @see opendal_deleter_options_new
+/// @see opendal_deleter_options_free
+/// @see opendal_deleter_options_set_concurrent
+#[derive(Default)]
+pub struct opendal_deleter_options {
+    inner: options::DeleterOptions,
+}
+
+impl opendal_deleter_options {
+    /// \brief Allocate an opaque opendal_deleter_options handle with default options.
+    ///
+    /// @return A handle to release with opendal_deleter_options_free().
+    #[no_mangle]
+    pub extern "C" fn opendal_deleter_options_new() -> *mut Self {
+        Box::into_raw(Box::new(Self::default()))
+    }
+
+    /// \brief Set `concurrent`.
+    ///
+    /// Maximum number of in-flight backend tasks.
+    ///
+    /// Defaults to `0`. Both `0` and `1` run one backend task at a time. Each
+    /// task handles an individual deletion or one batch when the service
+    /// supports batching. A service can use multiple requests to process a
+    /// single task.
+    ///
+    /// @param opts The opendal_deleter_options to modify, or NULL for a no-op.
+    /// @param concurrent The value to set. The default is 0.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_deleter_options_set_concurrent(
+        opts: *mut opendal_deleter_options,
+        concurrent: usize,
+    ) {
+        if let Some(opts) = opts.as_mut() {
+            opts.inner.concurrent = concurrent;
+        }
+    }
+
+    /// \brief Release a opendal_deleter_options handle.
+    ///
+    /// @param opts A handle returned by opendal_deleter_options_new(), or NULL.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_deleter_options_free(opts: *mut opendal_deleter_options) {
+        if !opts.is_null() {
+            drop(Box::from_raw(opts));
+        }
+    }
+    pub(crate) fn to_core(&self) -> options::DeleterOptions {
+        self.inner.clone()
+    }
+}
+
 /// \brief Options for read operations.
 ///
 /// Each condition checks the file being read, and every condition must hold

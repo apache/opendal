@@ -337,6 +337,13 @@ TEST_F(OpendalCancelTest, PreCancelledTokenReturnsCancelledAndZeroesOutputs)
     expect_cancelled(opendal_operator_deleter_with_cancel(this->op, token, &deleter_out));
     EXPECT_EQ(deleter_out, nullptr);
 
+    auto deleter_opts = opendal_deleter_options_new();
+    opendal_deleter_options_set_concurrent(deleter_opts, 4);
+    deleter_out = reinterpret_cast<opendal_deleter*>(0x1);
+    expect_cancelled(opendal_operator_deleter_with_options(this->op, deleter_opts, token, &deleter_out));
+    EXPECT_EQ(deleter_out, nullptr);
+    opendal_deleter_options_free(deleter_opts);
+
     // 15-18. presign_read / write / delete / stat
     opendal_presigned_request* req_out = reinterpret_cast<opendal_presigned_request*>(0x1);
     expect_cancelled(opendal_operator_presign_read_with_cancel(

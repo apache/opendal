@@ -92,7 +92,14 @@ impl OpendalFile {
             {
                 let parent_dir = format!("{parent}/");
                 if !dir_exists(&op, &parent_dir).await? {
-                    return Err(FsError::NotFound);
+                    // Backends without directory markers or list support (e.g.
+                    // Memcached) cannot prove that the parent collection
+                    // exists. Replacing an existing resource does not create
+                    // one, so only reject when the target itself is absent.
+                    let target_exists = op.exists(&path).await.map_err(convert_error)?;
+                    if !target_exists {
+                        return Err(FsError::NotFound);
+                    }
                 }
             }
 

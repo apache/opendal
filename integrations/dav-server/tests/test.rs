@@ -2147,3 +2147,26 @@ async fn test_put_under_missing_parent_returns_conflict() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn test_put_overwrites_existing_nested_file() -> Result<()> {
+    // Replacing an existing nested resource must keep working even when the
+    // backend stores no directory marker for its parent.
+    let op = Operator::new(opendal::services::Memory::default())?;
+    op.write("p/file.txt", Bytes::from_static(b"old")).await?;
+    let dav = DavHandler::builder()
+        .filesystem(OpendalFs::new(op.clone()))
+        .build_handler();
+
+    let (status, _) = dav_request(
+        &dav,
+        Request::builder()
+            .method(Method::PUT)
+            .uri("/p/file.txt")
+            .body(Body::from(Bytes::from_static(b"new")))?,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NO_CONTENT, "PUT /p/file.txt overwrite");
+    assert_eq!(op.read("p/file.txt").await?.to_bytes(), "new");
+    Ok(())
+}

@@ -1050,18 +1050,20 @@ impl ObjectStore for OpendalStore {
                 .try_filter(move |(location, _, metadata)| {
                     futures::future::ready(!metadata.is_dir() && *location > offset)
                 })
-                .and_then(move |(location, path, metadata)| {
+                .try_filter_map(move |(location, path, metadata)| {
                     let this = this.clone();
                     async move {
                         let metadata = if metadata.last_modified().is_some() {
                             metadata
                         } else {
-                            this.inner
-                                .stat(&path)
-                                .await
-                                .map_err(|err| format_object_store_error(err, &path))?
+                            match this.inner.stat(&path).await {
+                                Ok(metadata) => metadata,
+                                // The object was deleted after it was listed.
+                                Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
+                                Err(err) => return Err(format_object_store_error(err, &path)),
+                            }
                         };
-                        Ok(format_object_meta(location, &metadata))
+                        Ok(Some(format_object_meta(location, &metadata)))
                     }
                 });
 
@@ -1101,13 +1103,12 @@ impl ObjectStore for OpendalStore {
             } else if meta.last_modified().is_some() {
                 objects.push(format_object_meta(entry.path(), meta));
             } else {
-                let meta = self
-                    .inner
-                    .stat(entry.path())
-                    .into_send()
-                    .await
-                    .map_err(|err| format_object_store_error(err, entry.path()))?;
-                objects.push(format_object_meta(entry.path(), &meta));
+                match self.inner.stat(entry.path()).into_send().await {
+                    Ok(meta) => objects.push(format_object_meta(entry.path(), &meta)),
+                    // The object was deleted after it was listed.
+                    Err(err) if err.kind() == ErrorKind::NotFound => {}
+                    Err(err) => return Err(format_object_store_error(err, entry.path())),
+                }
             }
         }
 
@@ -2929,6 +2930,40 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn test_list_skips_object_deleted_after_listing() {
+        let op = Operator::new(services::Memory::default()).unwrap().layer(
+            stat_counter::StatCounterLayer::new(Default::default())
+                .with_delete_before_stat("data/b"),
+        );
+        let store = OpendalStore::new(op);
+        let prefix = Path::from("data");
+        let deleted = Path::from("data/b");
+        let expected = vec![Path::from("data/a"), Path::from("data/c")];
+
+        for path in ["data/a", "data/b", "data/c"] {
+            store
+                .put(&Path::from(path), Bytes::from_static(b"data").into())
+                .await
+                .unwrap();
+        }
+        let locations: Vec<_> = store
+            .list_with_offset(Some(&prefix), &Path::from("data/0"))
+            .map_ok(|meta| meta.location)
+            .try_collect()
+            .await
+            .unwrap();
+        assert_eq!(locations, expected);
+
+        store
+            .put(&deleted, Bytes::from_static(b"data").into())
+            .await
+            .unwrap();
+        let result = store.list_with_delimiter(Some(&prefix)).await.unwrap();
+        let locations: Vec<_> = result.objects.into_iter().map(|m| m.location).collect();
+        assert_eq!(locations, expected);
+    }
+
     /// Custom layer that counts stat operations and optionally records read ranges.
     mod stat_counter {
         use super::*;
@@ -2939,6 +2974,7 @@ mod tests {
         pub struct StatCounterLayer {
             count: Arc<AtomicUsize>,
             read_ranges: Option<Arc<StdMutex<Vec<BytesRange>>>>,
+            delete_before_stat: Option<&'static str>,
         }
 
         impl StatCounterLayer {
@@ -2946,7 +2982,13 @@ mod tests {
                 Self {
                     count,
                     read_ranges: None,
+                    delete_before_stat: None,
                 }
+            }
+
+            pub fn with_delete_before_stat(mut self, path: &'static str) -> Self {
+                self.delete_before_stat = Some(path);
+                self
             }
 
             pub fn with_read_ranges(mut self, read_ranges: Arc<StdMutex<Vec<BytesRange>>>) -> Self {
@@ -2961,6 +3003,7 @@ mod tests {
                     srv,
                     count: self.count.clone(),
                     read_ranges: self.read_ranges.clone(),
+                    delete_before_stat: self.delete_before_stat,
                 })
             }
         }
@@ -2970,6 +3013,7 @@ mod tests {
             srv: opendal::raw::Servicer,
             count: Arc<AtomicUsize>,
             read_ranges: Option<Arc<StdMutex<Vec<BytesRange>>>>,
+            delete_before_stat: Option<&'static str>,
         }
 
         struct ReadCounter {
@@ -3033,6 +3077,11 @@ mod tests {
                 args: opendal::raw::OpStat,
             ) -> opendal::Result<opendal::raw::RpStat> {
                 self.count.fetch_add(1, Ordering::SeqCst);
+                if self.delete_before_stat == Some(path) {
+                    let mut deleter = self.srv.delete(ctx)?;
+                    deleter.delete_dyn(path, Default::default()).await?;
+                    deleter.close_dyn().await?;
+                }
                 self.srv.stat(ctx, path, args).await
             }
 

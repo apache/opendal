@@ -32,6 +32,7 @@ use self::constants::*;
 pub(super) mod constants {
     pub const X_UPYUN_FILE_TYPE: &str = "x-upyun-file-type";
     pub const X_UPYUN_FILE_SIZE: &str = "x-upyun-file-size";
+    pub const X_UPYUN_META_PREFIX: &str = "x-upyun-meta-";
     pub const X_UPYUN_CACHE_CONTROL: &str = "x-upyun-meta-cache-control";
     pub const X_UPYUN_CONTENT_DISPOSITION: &str = "x-upyun-meta-content-disposition";
     pub const X_UPYUN_MULTI_STAGE: &str = "X-Upyun-Multi-Stage";
@@ -194,6 +195,12 @@ impl UpyunCore {
             req = req.header(header::CONTENT_TYPE, mime)
         }
 
+        if let Some(user_metadata) = args.user_metadata() {
+            for (key, value) in user_metadata {
+                req = req.header(format!("{X_UPYUN_META_PREFIX}{key}"), value)
+            }
+        }
+
         if let Some(pos) = args.content_disposition() {
             req = req.header(X_UPYUN_CONTENT_DISPOSITION, pos)
         }
@@ -341,6 +348,12 @@ impl UpyunCore {
 
         if let Some(content_type) = args.content_type() {
             req = req.header(X_UPYUN_MULTI_TYPE, content_type);
+        }
+
+        if let Some(user_metadata) = args.user_metadata() {
+            for (key, value) in user_metadata {
+                req = req.header(format!("{X_UPYUN_META_PREFIX}{key}"), value)
+            }
         }
 
         if let Some(content_disposition) = args.content_disposition() {
@@ -506,6 +519,13 @@ pub(super) fn parse_info(headers: &HeaderMap) -> Result<Metadata> {
         m.content_disposition(v);
     }
 
+    let mut user_meta = parse_prefixed_headers(headers, X_UPYUN_META_PREFIX);
+    user_meta.remove("cache-control");
+    user_meta.remove("content-disposition");
+    if !user_meta.is_empty() {
+        m.user_metadata(user_meta);
+    }
+
     Ok(m.build())
 }
 
@@ -628,6 +648,44 @@ mod tests {
                 .expect_err("invalid operator must return an error instead of panicking");
             assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
         }
+    }
+
+    #[test]
+    fn parse_info_extracts_user_metadata() {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-upyun-file-type", http::HeaderValue::from_static("file"));
+        headers.insert("x-upyun-file-size", http::HeaderValue::from_static("3"));
+        headers.insert(
+            "x-upyun-meta-location",
+            http::HeaderValue::from_static("everywhere"),
+        );
+        headers.insert(
+            "x-upyun-meta-cache-control",
+            http::HeaderValue::from_static("no-cache"),
+        );
+
+        let meta = parse_info(&headers).unwrap();
+        assert_eq!(meta.cache_control(), Some("no-cache"));
+        let user_meta: std::collections::HashMap<String, String> = meta
+            .user_metadata()
+            .unwrap()
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        assert_eq!(
+            user_meta,
+            std::collections::HashMap::from([("location".to_string(), "everywhere".to_string())])
+        );
+    }
+
+    #[test]
+    fn parse_info_without_user_metadata() {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-upyun-file-type", http::HeaderValue::from_static("file"));
+        headers.insert("x-upyun-file-size", http::HeaderValue::from_static("3"));
+
+        let meta = parse_info(&headers).unwrap();
+        assert!(meta.user_metadata().is_none());
     }
 
     #[test]

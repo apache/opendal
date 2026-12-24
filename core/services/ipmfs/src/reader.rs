@@ -62,3 +62,60 @@ impl oio::StreamRead for IpmfsReader {
         Ok((rp, Box::new(stream) as Box<dyn oio::ReadStreamDyn>))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use futures::stream;
+    use http::Request;
+
+    use super::*;
+
+    struct StaticTransport(&'static str);
+
+    impl HttpTransport for StaticTransport {
+        async fn fetch(&self, _: Request<Buffer>) -> Result<Response<HttpBody>> {
+            let body = Buffer::from(self.0);
+            let len = body.len() as u64;
+            Ok(Response::builder()
+                .status(StatusCode::INTERNAL_SERVER_ERROR)
+                .body(HttpBody::new(stream::iter([Ok(body)]), Some(len)))
+                .unwrap())
+        }
+    }
+
+    // The bodies are what Kubo returns for `files/read` with status 500.
+    #[tokio::test]
+    async fn test_read_error_kind() -> Result<()> {
+        for (body, kind) in [
+            // Kubo 0.36 and later.
+            (
+                r#"{"Message":"/dir/missing: file does not exist","Code":0,"Type":"error"}"#,
+                ErrorKind::NotFound,
+            ),
+            // Kubo before 0.36.
+            (
+                r#"{"Message":"file does not exist","Code":0,"Type":"error"}"#,
+                ErrorKind::NotFound,
+            ),
+            // The path contains the message, but the error is a different one.
+            (
+                r#"{"Message":"/dir/a: file does not exist was not a file","Code":0,"Type":"error"}"#,
+                ErrorKind::Unexpected,
+            ),
+            (
+                r#"{"Message":"offset was past end of file (100 \u003e 3)","Code":0,"Type":"error"}"#,
+                ErrorKind::Unexpected,
+            ),
+        ] {
+            let op = Operator::new(IpmfsBuilder::default().endpoint("http://127.0.0.1:5001"))?
+                .with_context(
+                    OperationContext::new()
+                        .with_http_transport(HttpTransporter::new(StaticTransport(body))),
+                );
+
+            let err = op.read("dir/missing").await.unwrap_err();
+            assert_eq!(err.kind(), kind, "{body}");
+        }
+        Ok(())
+    }
+}

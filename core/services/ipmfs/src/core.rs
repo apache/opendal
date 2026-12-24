@@ -218,6 +218,12 @@ pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
             if let Some(ie) = &ipfs_error {
                 match ie.message.as_str() {
                     "file does not exist" => (ErrorKind::NotFound, false),
+                    // Since Kubo 0.36, `files/read` puts the path before the message.
+                    msg if ctx.service_operation.0 == "Cat"
+                        && msg.ends_with(": file does not exist") =>
+                    {
+                        (ErrorKind::NotFound, false)
+                    }
                     _ => (ErrorKind::Unexpected, false),
                 }
             } else {

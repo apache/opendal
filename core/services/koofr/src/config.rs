@@ -53,33 +53,32 @@ impl opendal_core::Configurator for KoofrConfig {
     type Builder = KoofrBuilder;
 
     fn from_uri(uri: &opendal_core::OperatorUri) -> opendal_core::Result<Self> {
-        let raw_path = uri.root().ok_or_else(|| {
-            opendal_core::Error::new(
-                opendal_core::ErrorKind::ConfigInvalid,
-                "uri path must contain email",
-            )
-            .with_context("service", KOOFR_SCHEME)
-        })?;
-
-        let mut segments = raw_path.splitn(2, '/');
-        let email = segments.next().filter(|s| !s.is_empty()).ok_or_else(|| {
-            opendal_core::Error::new(
-                opendal_core::ErrorKind::ConfigInvalid,
-                "email is required in uri path",
-            )
-            .with_context("service", KOOFR_SCHEME)
-        })?;
-
         let mut map = uri.options().clone();
         if let Some(authority) = uri.authority() {
             map.insert("endpoint".to_string(), format!("https://{authority}"));
         }
-        map.insert("email".to_string(), email.to_string());
 
-        if let Some(rest) = segments.next()
-            && !rest.is_empty()
-        {
-            map.insert("root".to_string(), rest.to_string());
+        if let Some(raw_path) = uri.root() {
+            let (email, root) = raw_path.split_once('/').unwrap_or((raw_path, ""));
+            if email.is_empty() {
+                return Err(opendal_core::Error::new(
+                    opendal_core::ErrorKind::ConfigInvalid,
+                    "email is required in uri path",
+                )
+                .with_context("service", KOOFR_SCHEME));
+            }
+            map.insert("email".to_string(), email.to_string());
+            if !root.is_empty() {
+                map.insert("root".to_string(), root.to_string());
+            }
+        }
+
+        if !map.contains_key("email") {
+            return Err(opendal_core::Error::new(
+                opendal_core::ErrorKind::ConfigInvalid,
+                "email is required",
+            )
+            .with_context("service", KOOFR_SCHEME));
         }
 
         Self::from_iter(map)
@@ -107,6 +106,25 @@ mod tests {
         let cfg = KoofrConfig::from_uri(&uri).unwrap();
         assert_eq!(cfg.endpoint, "https://api.koofr.net".to_string());
         assert_eq!(cfg.email, "me@example.com".to_string());
+        assert_eq!(cfg.root.as_deref(), Some("library"));
+    }
+
+    #[test]
+    fn from_uri_accepts_email_from_options() {
+        let uri = OperatorUri::new(
+            "koofr",
+            [
+                ("endpoint", "http://127.0.0.1:8080"),
+                ("email", "me@example.com"),
+                ("root", "library"),
+            ]
+            .map(|(k, v)| (k.to_string(), v.to_string())),
+        )
+        .unwrap();
+
+        let cfg = KoofrConfig::from_uri(&uri).unwrap();
+        assert_eq!(cfg.endpoint, "http://127.0.0.1:8080");
+        assert_eq!(cfg.email, "me@example.com");
         assert_eq!(cfg.root.as_deref(), Some("library"));
     }
 

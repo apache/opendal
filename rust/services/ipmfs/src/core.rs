@@ -224,6 +224,11 @@ pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
                     {
                         (ErrorKind::NotFound, false)
                     }
+                    msg if ctx.service_operation.0 == "Cat"
+                        && msg.starts_with("offset was past end of file (") =>
+                    {
+                        (ErrorKind::RangeNotSatisfied, false)
+                    }
                     _ => (ErrorKind::Unexpected, false),
                 }
             } else {

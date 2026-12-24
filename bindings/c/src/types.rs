@@ -278,6 +278,11 @@ mod option_tests {
             opendal_delete_options::opendal_delete_options_set_version(opts, version.as_ptr());
             drop(version);
             opendal_delete_options::opendal_delete_options_set_recursive(opts, true);
+            opendal_delete_options::opendal_delete_options_set_if_match(opts, c"\"a\"".as_ptr());
+            opendal_delete_options::opendal_delete_options_set_if_none_match(
+                opts,
+                c"\"b\"".as_ptr(),
+            );
             opendal_delete_options::opendal_delete_options_set_if_version_match(
                 opts,
                 c"v2".as_ptr(),
@@ -291,8 +296,8 @@ mod option_tests {
                 options::DeleteOptions {
                     version: Some("v1".to_string()),
                     recursive: true,
-                    if_match: None,
-                    if_none_match: None,
+                    if_match: Some("\"a\"".to_string()),
+                    if_none_match: Some("\"b\"".to_string()),
                     if_version_match: Some("v2".to_string()),
                     if_version_not_match: Some("v3".to_string()),
                     if_not_changed: None,
@@ -601,6 +606,12 @@ mod option_tests {
             opendal_copy_options::opendal_copy_options_set_concurrent(opts, 4);
             opendal_copy_options::opendal_copy_options_set_chunk(opts, 1024);
             opendal_copy_options::opendal_copy_options_set_replace_metadata(opts, true);
+            opendal_copy_options::opendal_copy_options_set_if_none_match(opts, c"\"b\"".as_ptr());
+            opendal_copy_options::opendal_copy_options_set_if_version_match(opts, c"v2".as_ptr());
+            opendal_copy_options::opendal_copy_options_set_if_version_not_match(
+                opts,
+                c"v3".as_ptr(),
+            );
             assert_eq!(
                 (*opts).to_core(),
                 options::CopyOptions {
@@ -611,6 +622,9 @@ mod option_tests {
                     source_content_length_hint: Some(4096),
                     concurrent: 4,
                     chunk: Some(1024),
+                    if_none_match: Some("\"b\"".to_string()),
+                    if_version_match: Some("v2".to_string()),
+                    if_version_not_match: Some("v3".to_string()),
                     ..Default::default()
                 }
             );

@@ -32,6 +32,10 @@ Depending on its configuration and the backing system, this service can expose:
 Inspect the effective capability set with [`opendal_core::Operator::info`] and
 [`opendal_core::OperatorInfo::capability`] after building an operator.
 
+A read that pairs `if_none_match` with `if_modified_since` or `if_match` with
+`if_unmodified_since` returns [`opendal_core::ErrorKind::Unsupported`] if an
+otherwise successful response omits `Last-Modified`.
+
 ## Notes
 
 Bazel Remote Caching and Ccache HTTP Storage is also part of this service.

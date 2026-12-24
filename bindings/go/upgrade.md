@@ -68,6 +68,11 @@ setters even if you never call `Stat` or `Reader`. Rebuild or upgrade an
 external `libopendal_c` to match the Go binding. Bundled releases include
 the matching library.
 
+Use `DeleteWithIfMatch` and `DeleteWithIfNoneMatch` to check the current
+ETag before deleting an object. Rebuild or upgrade an external `libopendal_c`
+with the Go binding. The first operator resolves both setters even when you
+omit these options.
+
 `WriteWithContentLanguage("fr-CA, en")` sets the best-effort Content-Language
 header. If you supply `libopendal_c` externally, upgrade or rebuild it to match
 the Go binding. The first operator resolves `opendal_write_options_set_content_language`
@@ -83,6 +88,11 @@ Rebuild or upgrade an external `libopendal_c` to match the Go binding.
 or upgrade it alongside the Go binding. The first operator resolves
 `opendal_write_options_set_if_version_match` and
 `opendal_write_options_set_if_version_not_match` even for unconditional writes.
+
+`CopyWithIfNoneMatch`, `CopyWithIfVersionMatch` and `CopyWithIfVersionNotMatch`
+apply to the destination of `Copy` and `Copier`. Rebuild or upgrade an external
+`libopendal_c` alongside the Go binding. The first operator resolves these
+setters even if you never copy an object.
 
 Use `CopyWithReplaceMetadata(true)` with `Copy` or `Copier` to clear the
 copied metadata, including for a same-path copy. Check the operator's

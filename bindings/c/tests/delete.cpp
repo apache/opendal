@@ -29,6 +29,10 @@ extern "C" {
     static_assert(std::is_same<decltype(&fn), type>::value, #fn " changed its signature")
 
 ASSERT_SIGNATURE(opendal_delete_options_new, struct opendal_delete_options* (*)(void));
+ASSERT_SIGNATURE(opendal_delete_options_set_if_match,
+    void (*)(struct opendal_delete_options*, const char*));
+ASSERT_SIGNATURE(opendal_delete_options_set_if_none_match,
+    void (*)(struct opendal_delete_options*, const char*));
 ASSERT_SIGNATURE(opendal_delete_options_set_if_version_match,
     void (*)(struct opendal_delete_options*, const char*));
 ASSERT_SIGNATURE(opendal_delete_options_set_if_version_not_match,
@@ -41,6 +45,8 @@ ASSERT_SIGNATURE(opendal_delete_options_free, void (*)(struct opendal_delete_opt
 
 TEST(OpendalDeleteOptionsTest, NullPointerGuards)
 {
+    opendal_delete_options_set_if_match(nullptr, "value");
+    opendal_delete_options_set_if_none_match(nullptr, "value");
     opendal_delete_options_set_if_version_match(nullptr, "value");
     opendal_delete_options_set_if_version_not_match(nullptr, "value");
     opendal_delete_options_set_version(nullptr, "value");
@@ -113,9 +119,11 @@ TEST_F(OpendalDeleteOptionsMemoryTest, DeleteWithVersion)
     opendal_delete_options_free(opts);
 }
 
-TEST_F(OpendalDeleteOptionsMemoryTest, VersionConditions)
+TEST_F(OpendalDeleteOptionsMemoryTest, ETagAndVersionConditions)
 {
     for (auto set : {
+        opendal_delete_options_set_if_match,
+        opendal_delete_options_set_if_none_match,
         opendal_delete_options_set_if_version_match,
         opendal_delete_options_set_if_version_not_match,
     }) {

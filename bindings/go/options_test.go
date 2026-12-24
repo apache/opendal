@@ -66,6 +66,8 @@ var (
 // The generator must keep each of them with this exact signature.
 var (
 	_ func(*deleteOptions)                        = WithDeleteFn(nil)
+	_ func(ifMatch string) WithDeleteFn           = DeleteWithIfMatch
+	_ func(ifNoneMatch string) WithDeleteFn       = DeleteWithIfNoneMatch
 	_ func(ifVersionMatch string) WithDeleteFn    = DeleteWithIfVersionMatch
 	_ func(ifVersionNotMatch string) WithDeleteFn = DeleteWithIfVersionNotMatch
 	_ func(version string) WithDeleteFn           = DeleteWithVersion
@@ -136,13 +138,16 @@ var (
 // The copy options released before options.go was generated from core.
 // The generator must keep each of them with this exact signature.
 var (
-	_ func(*copyOptions)                    = WithCopyFn(nil)
-	_ func(ifNotExists bool) WithCopyFn     = CopyWithIfNotExists
-	_ func(ifMatch string) WithCopyFn       = CopyWithIfMatch
-	_ func(sourceVersion string) WithCopyFn = CopyWithSourceVersion
-	_ func(length uint64) WithCopyFn        = CopyWithSourceContentLengthHint
-	_ func(concurrent uint) WithCopyFn      = CopyWithConcurrent
-	_ func(chunk uint) WithCopyFn           = CopyWithChunk
+	_ func(*copyOptions)                        = WithCopyFn(nil)
+	_ func(ifNotExists bool) WithCopyFn         = CopyWithIfNotExists
+	_ func(ifNoneMatch string) WithCopyFn       = CopyWithIfNoneMatch
+	_ func(ifVersionMatch string) WithCopyFn    = CopyWithIfVersionMatch
+	_ func(ifVersionNotMatch string) WithCopyFn = CopyWithIfVersionNotMatch
+	_ func(ifMatch string) WithCopyFn           = CopyWithIfMatch
+	_ func(sourceVersion string) WithCopyFn     = CopyWithSourceVersion
+	_ func(length uint64) WithCopyFn            = CopyWithSourceContentLengthHint
+	_ func(concurrent uint) WithCopyFn          = CopyWithConcurrent
+	_ func(chunk uint) WithCopyFn               = CopyWithChunk
 )
 
 // exportedFuncs returns the sorted package-level functions whose names start
@@ -200,7 +205,8 @@ func TestStatOptionsExportedSet(t *testing.T) {
 func TestDeleteOptionsExportedSet(t *testing.T) {
 	options := exportedFuncs(t, "DeleteWith")
 	want := []string{
-		"DeleteWithIfVersionMatch", "DeleteWithIfVersionNotMatch", "DeleteWithRecursive",
+		"DeleteWithIfMatch", "DeleteWithIfNoneMatch", "DeleteWithIfVersionMatch",
+		"DeleteWithIfVersionNotMatch", "DeleteWithRecursive",
 		"DeleteWithVersion",
 	}
 	if !slices.Equal(options, want) {
@@ -253,13 +259,14 @@ func TestWriteOptionsExportedSet(t *testing.T) {
 	}
 }
 
-// TestCopyOptionsExportedSet fails when the generator adds or drops a copy
-// option, such as exposing `if_none_match` as CopyWithIfNoneMatch.
+// TestCopyOptionsExportedSet fails when the generator adds or drops a copy option.
 func TestCopyOptionsExportedSet(t *testing.T) {
 	options := exportedFuncs(t, "CopyWith")
 	want := []string{
-		"CopyWithChunk", "CopyWithConcurrent", "CopyWithIfMatch", "CopyWithIfNotExists",
-		"CopyWithReplaceMetadata", "CopyWithSourceContentLengthHint", "CopyWithSourceVersion",
+		"CopyWithChunk", "CopyWithConcurrent", "CopyWithIfMatch",
+		"CopyWithIfNoneMatch", "CopyWithIfNotExists", "CopyWithIfVersionMatch",
+		"CopyWithIfVersionNotMatch", "CopyWithReplaceMetadata", "CopyWithSourceContentLengthHint",
+		"CopyWithSourceVersion",
 	}
 	if !slices.Equal(options, want) {
 		t.Fatalf("exported copy options = %v, want %v", options, want)
@@ -581,6 +588,8 @@ func TestDeleteOptionsOnMemory(t *testing.T) {
 	}
 
 	for name, option := range map[string]func(string) WithDeleteFn{
+		"if_match":             DeleteWithIfMatch,
+		"if_none_match":        DeleteWithIfNoneMatch,
 		"if_version_match":     DeleteWithIfVersionMatch,
 		"if_version_not_match": DeleteWithIfVersionNotMatch,
 	} {
@@ -632,12 +641,14 @@ func TestDeleteOptionsOnMemory(t *testing.T) {
 	}
 }
 
-func TestDeleteVersionConditionsReachC(t *testing.T) {
+func TestDeleteConditionsReachC(t *testing.T) {
 	ffi := &bindings{}
 	ffi.cDeleteOptionsNew = func() *opendalDeleteOptions { return &opendalDeleteOptions{} }
 	ffi.cDeleteOptionsSetRecursive = func(*opendalDeleteOptions, bool) {}
 	got := map[string]string{}
 	for name, setter := range map[string]*func(*opendalDeleteOptions, *byte){
+		"if_match":             &ffi.cDeleteOptionsSetIfMatch,
+		"if_none_match":        &ffi.cDeleteOptionsSetIfNoneMatch,
 		"if_version_match":     &ffi.cDeleteOptionsSetIfVersionMatch,
 		"if_version_not_match": &ffi.cDeleteOptionsSetIfVersionNotMatch,
 	} {
@@ -653,6 +664,8 @@ func TestDeleteVersionConditionsReachC(t *testing.T) {
 		want map[string]string
 	}{
 		{nil, map[string]string{}},
+		{[]WithDeleteFn{DeleteWithIfMatch("\"a\""), DeleteWithIfNoneMatch("\"b\"")}, map[string]string{"if_match": "\"a\"", "if_none_match": "\"b\""}},
+		{[]WithDeleteFn{DeleteWithIfMatch(""), DeleteWithIfNoneMatch("")}, map[string]string{"if_match": "", "if_none_match": ""}},
 		{[]WithDeleteFn{DeleteWithIfVersionMatch("v2"), DeleteWithIfVersionNotMatch("v3")}, map[string]string{"if_version_match": "v2", "if_version_not_match": "v3"}},
 		{[]WithDeleteFn{DeleteWithIfVersionMatch(""), DeleteWithIfVersionNotMatch("")}, map[string]string{"if_version_match": "", "if_version_not_match": ""}},
 	} {
@@ -1740,6 +1753,12 @@ func TestCopyOptionsOnFs(t *testing.T) {
 		{"if_not_exists", CopyWithIfNotExists(true)},
 		{"if_match", CopyWithIfMatch(`"x"`)},
 		{"empty_if_match", CopyWithIfMatch("")},
+		{"if_none_match", CopyWithIfNoneMatch("\"b\"")},
+		{"empty_if_none_match", CopyWithIfNoneMatch("")},
+		{"if_version_match", CopyWithIfVersionMatch("v2")},
+		{"empty_if_version_match", CopyWithIfVersionMatch("")},
+		{"if_version_not_match", CopyWithIfVersionNotMatch("v3")},
+		{"empty_if_version_not_match", CopyWithIfVersionNotMatch("")},
 		{"source_version", CopyWithSourceVersion("v1")},
 		{"empty_source_version", CopyWithSourceVersion("")},
 		{"replace_metadata", CopyWithReplaceMetadata(true)},
@@ -1778,8 +1797,11 @@ func TestCopyOptionsReachC(t *testing.T) {
 	ffi := &bindings{}
 	ffi.cCopyOptionsNew = func() *opendalCopyOptions { return &opendalCopyOptions{} }
 	for name, setter := range map[string]*func(*opendalCopyOptions, *byte){
-		"if_match":       &ffi.cCopyOptionsSetIfMatch,
-		"source_version": &ffi.cCopyOptionsSetSourceVersion,
+		"if_match":             &ffi.cCopyOptionsSetIfMatch,
+		"if_none_match":        &ffi.cCopyOptionsSetIfNoneMatch,
+		"if_version_match":     &ffi.cCopyOptionsSetIfVersionMatch,
+		"if_version_not_match": &ffi.cCopyOptionsSetIfVersionNotMatch,
+		"source_version":       &ffi.cCopyOptionsSetSourceVersion,
 	} {
 		*setter = func(_ *opendalCopyOptions, value *byte) {
 			if value == nil {
@@ -1809,6 +1831,9 @@ func TestCopyOptionsReachC(t *testing.T) {
 	_, err := newOpendalCopyOptions(ffi, parseCopyOptions(
 		CopyWithIfNotExists(true),
 		CopyWithIfMatch(`"m"`),
+		CopyWithIfNoneMatch("\"b\""),
+		CopyWithIfVersionMatch("v2"),
+		CopyWithIfVersionNotMatch("v3"),
 		CopyWithSourceVersion("v1"),
 		CopyWithSourceContentLengthHint(4096),
 		CopyWithConcurrent(4),
@@ -1821,6 +1846,9 @@ func TestCopyOptionsReachC(t *testing.T) {
 	want := map[string]any{
 		"if_not_exists":              true,
 		"if_match":                   `"m"`,
+		"if_none_match":              "\"b\"",
+		"if_version_match":           "v2",
+		"if_version_not_match":       "v3",
 		"source_version":             "v1",
 		"replace_metadata":           true,
 		"source_content_length_hint": uint64(4096),
@@ -1834,11 +1862,16 @@ func TestCopyOptionsReachC(t *testing.T) {
 	clear(got)
 	_, err = newOpendalCopyOptions(ffi, parseCopyOptions(
 		CopyWithIfMatch(""),
+		CopyWithIfNoneMatch(""),
+		CopyWithIfVersionMatch(""),
+		CopyWithIfVersionNotMatch(""),
 		CopyWithSourceVersion(""),
 		CopyWithConcurrent(0),
 		CopyWithChunk(0),
 	))
-	want = map[string]any{"if_not_exists": false, "replace_metadata": false, "if_match": "", "source_version": ""}
+	want = map[string]any{"if_not_exists": false, "replace_metadata": false, "if_match": "", "source_version": "",
+		"if_none_match": "", "if_version_match": "", "if_version_not_match": "",
+	}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("zero options reached C setters %v, err %v, want %v", got, err, want)
 	}
@@ -1857,8 +1890,11 @@ func TestCopyOptionsReachC(t *testing.T) {
 // the C options once.
 func TestCopyOptionsRejectInvalidStrings(t *testing.T) {
 	options := map[string]func(string) WithCopyFn{
-		"if_match":       CopyWithIfMatch,
-		"source_version": CopyWithSourceVersion,
+		"if_match":             CopyWithIfMatch,
+		"if_none_match":        CopyWithIfNoneMatch,
+		"if_version_match":     CopyWithIfVersionMatch,
+		"if_version_not_match": CopyWithIfVersionNotMatch,
+		"source_version":       CopyWithSourceVersion,
 	}
 	for name, opt := range options {
 		for _, value := range []string{"a\x00b", "\xff"} {
@@ -1875,6 +1911,7 @@ func TestCopyOptionsRejectInvalidStrings(t *testing.T) {
 				}
 				ffi.cCopyOptionsSetIfNotExists = func(*opendalCopyOptions, bool) {}
 				for _, setter := range []*func(*opendalCopyOptions, *byte){
+					&ffi.cCopyOptionsSetIfNoneMatch, &ffi.cCopyOptionsSetIfVersionMatch, &ffi.cCopyOptionsSetIfVersionNotMatch,
 					&ffi.cCopyOptionsSetIfMatch, &ffi.cCopyOptionsSetSourceVersion,
 				} {
 					*setter = func(*opendalCopyOptions, *byte) {

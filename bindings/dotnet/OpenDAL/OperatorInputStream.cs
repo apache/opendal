@@ -45,6 +45,7 @@ internal sealed class InputStreamHandle : SafeHandle
 
 /// <summary>
 /// Read-only stream over an OpenDAL path.
+/// Reads can return fewer bytes than requested at a chunk boundary.
 /// </summary>
 public sealed class OperatorInputStream : Stream
 {
@@ -104,6 +105,11 @@ public sealed class OperatorInputStream : Stream
             if (currentChunk is null || chunkOffset >= currentChunk.Value.Buffer.Len)
             {
                 ReleaseCurrentChunk();
+                if (totalRead > 0)
+                {
+                    return totalRead;
+                }
+
                 if (!AcceptChunk(NativeMethods.operator_input_stream_read_next(handle)))
                 {
                     break;
@@ -140,6 +146,11 @@ public sealed class OperatorInputStream : Stream
             if (currentChunk is null || chunkOffset >= currentChunk.Value.Buffer.Len)
             {
                 ReleaseCurrentChunk();
+                if (totalRead > 0)
+                {
+                    return totalRead;
+                }
+
                 if (!AcceptChunk(await FetchNextChunkAsync(cancellationToken).ConfigureAwait(false)))
                 {
                     break;

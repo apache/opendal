@@ -134,6 +134,169 @@ impl Builder for MiniMokaBuilder {
     }
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct MiniMokaBackend {
+    pub(crate) core: Arc<MiniMokaCore>,
+    pub(crate) root: String,
+    capability: Capability,
+}
+
+impl MiniMokaBackend {
+    fn new(core: Arc<MiniMokaCore>, root: String) -> Self {
+        let capability = Capability::new()
+            .with_stat(true)
+            .with_read(true)
+            .with_write(true)
+            .with_create_dir(true)
+            .with_write_can_empty(true)
+            .with_delete(true)
+            .with_list(true)
+            .with_list_with_recursive(true);
+
+        Self {
+            core,
+            root,
+            capability,
+        }
+    }
+}
+
+impl Service for MiniMokaBackend {
+    type Reader = oio::StreamReader<MiniMokaReader>;
+    type Writer = MiniMokaWriter;
+    type Lister = oio::HierarchyLister<MiniMokaLister>;
+    type Deleter = oio::OneShotDeleter<MiniMokaDeleter>;
+    type Copier = ();
+    type Composer = ();
+
+    fn info(&self) -> ServiceInfo {
+        ServiceInfo::new(MINI_MOKA_SCHEME, &self.root, "")
+    }
+
+    fn capability(&self) -> Capability {
+        self.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
+            .with_file_and_dir_coexist(true)
+            .with_dir_stat(true)
+    }
+
+    async fn create_dir(
+        &self,
+        ctx: &OperationContext,
+        path: &str,
+        _: OpCreateDir,
+    ) -> Result<RpCreateDir> {
+        write_empty_dir_marker(self, ctx, path).await
+    }
+
+    async fn stat(&self, _ctx: &OperationContext, path: &str, _: OpStat) -> Result<RpStat> {
+        let p = build_absolute_path(&self.root, path);
+
+        if p == build_absolute_path(&self.root, "") {
+            return Ok(RpStat::new(MetadataBuilder::dir().build()));
+        }
+
+        // Check if path exists directly in cache
+        match self.core.get(&p) {
+            Some(value) => {
+                let mut metadata = value.metadata.clone().into_builder();
+                if p.ends_with('/') {
+                    metadata.set_dir();
+                } else {
+                    metadata.set_file(value.metadata.content_length());
+                }
+                Ok(RpStat::new(metadata.build()))
+            }
+            None => {
+                if p.ends_with('/') {
+                    let is_prefix = self
+                        .core
+                        .cache
+                        .iter()
+                        .any(|entry| entry.key().starts_with(&p) && entry.key() != &p);
+
+                    if is_prefix {
+                        let mut metadata = MetadataBuilder::unknown();
+                        metadata.set_dir();
+                        return Ok(RpStat::new(metadata.build()));
+                    }
+                }
+
+                Err(Error::new(ErrorKind::NotFound, "path not found"))
+            }
+        }
+    }
+    fn read(&self, _ctx: &OperationContext, path: &str, op: OpRead) -> Result<Self::Reader> {
+        Ok(oio::StreamReader::new(MiniMokaReader::new(
+            self.clone(),
+            path,
+            op,
+        )))
+    }
+
+    fn write(&self, _ctx: &OperationContext, path: &str, op: OpWrite) -> Result<Self::Writer> {
+        let p = build_absolute_path(&self.root, path);
+        let writer = MiniMokaWriter::new(self.core.clone(), p, op);
+        Ok(writer)
+    }
+
+    fn delete(&self, _ctx: &OperationContext) -> Result<Self::Deleter> {
+        let deleter =
+            oio::OneShotDeleter::new(MiniMokaDeleter::new(self.core.clone(), self.root.clone()));
+        Ok(deleter)
+    }
+
+    fn list(&self, _ctx: &OperationContext, path: &str, op: OpList) -> Result<Self::Lister> {
+        let p = build_absolute_path(&self.root, path);
+
+        let mini_moka_lister = MiniMokaLister::new(self.core.clone(), self.root.clone(), p);
+        let lister = oio::HierarchyLister::new(mini_moka_lister, path, op.recursive());
+
+        Ok(lister)
+    }
+
+    fn copy(
+        &self,
+        _ctx: &OperationContext,
+        _from: &str,
+        _to: &str,
+        _args: OpCopy,
+    ) -> Result<Self::Copier> {
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            "operation is not supported",
+        ))
+    }
+
+    async fn rename(
+        &self,
+        _ctx: &OperationContext,
+        _from: &str,
+        _to: &str,
+        _args: OpRename,
+    ) -> Result<RpRename> {
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            "operation is not supported",
+        ))
+    }
+
+    async fn presign(
+        &self,
+        _ctx: &OperationContext,
+        _path: &str,
+        _args: OpPresign,
+    ) -> Result<RpPresign> {
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            "operation is not supported",
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -377,168 +540,5 @@ mod tests {
         }
 
         Ok(())
-    }
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct MiniMokaBackend {
-    pub(crate) core: Arc<MiniMokaCore>,
-    pub(crate) root: String,
-    capability: Capability,
-}
-
-impl MiniMokaBackend {
-    fn new(core: Arc<MiniMokaCore>, root: String) -> Self {
-        let capability = Capability::new()
-            .with_stat(true)
-            .with_read(true)
-            .with_write(true)
-            .with_create_dir(true)
-            .with_write_can_empty(true)
-            .with_delete(true)
-            .with_list(true)
-            .with_list_with_recursive(true);
-
-        Self {
-            core,
-            root,
-            capability,
-        }
-    }
-}
-
-impl Service for MiniMokaBackend {
-    type Reader = oio::StreamReader<MiniMokaReader>;
-    type Writer = MiniMokaWriter;
-    type Lister = oio::HierarchyLister<MiniMokaLister>;
-    type Deleter = oio::OneShotDeleter<MiniMokaDeleter>;
-    type Copier = ();
-    type Composer = ();
-
-    fn info(&self) -> ServiceInfo {
-        ServiceInfo::new(MINI_MOKA_SCHEME, &self.root, "")
-    }
-
-    fn capability(&self) -> Capability {
-        self.capability
-    }
-
-    fn hints(&self) -> Hints {
-        Hints::new()
-            .with_file_and_dir_coexist(true)
-            .with_dir_stat(true)
-    }
-
-    async fn create_dir(
-        &self,
-        ctx: &OperationContext,
-        path: &str,
-        _: OpCreateDir,
-    ) -> Result<RpCreateDir> {
-        write_empty_dir_marker(self, ctx, path).await
-    }
-
-    async fn stat(&self, _ctx: &OperationContext, path: &str, _: OpStat) -> Result<RpStat> {
-        let p = build_absolute_path(&self.root, path);
-
-        if p == build_absolute_path(&self.root, "") {
-            return Ok(RpStat::new(MetadataBuilder::dir().build()));
-        }
-
-        // Check if path exists directly in cache
-        match self.core.get(&p) {
-            Some(value) => {
-                let mut metadata = value.metadata.clone().into_builder();
-                if p.ends_with('/') {
-                    metadata.set_dir();
-                } else {
-                    metadata.set_file(value.metadata.content_length());
-                }
-                Ok(RpStat::new(metadata.build()))
-            }
-            None => {
-                if p.ends_with('/') {
-                    let is_prefix = self
-                        .core
-                        .cache
-                        .iter()
-                        .any(|entry| entry.key().starts_with(&p) && entry.key() != &p);
-
-                    if is_prefix {
-                        let mut metadata = MetadataBuilder::unknown();
-                        metadata.set_dir();
-                        return Ok(RpStat::new(metadata.build()));
-                    }
-                }
-
-                Err(Error::new(ErrorKind::NotFound, "path not found"))
-            }
-        }
-    }
-    fn read(&self, _ctx: &OperationContext, path: &str, op: OpRead) -> Result<Self::Reader> {
-        Ok(oio::StreamReader::new(MiniMokaReader::new(
-            self.clone(),
-            path,
-            op,
-        )))
-    }
-
-    fn write(&self, _ctx: &OperationContext, path: &str, op: OpWrite) -> Result<Self::Writer> {
-        let p = build_absolute_path(&self.root, path);
-        let writer = MiniMokaWriter::new(self.core.clone(), p, op);
-        Ok(writer)
-    }
-
-    fn delete(&self, _ctx: &OperationContext) -> Result<Self::Deleter> {
-        let deleter =
-            oio::OneShotDeleter::new(MiniMokaDeleter::new(self.core.clone(), self.root.clone()));
-        Ok(deleter)
-    }
-
-    fn list(&self, _ctx: &OperationContext, path: &str, op: OpList) -> Result<Self::Lister> {
-        let p = build_absolute_path(&self.root, path);
-
-        let mini_moka_lister = MiniMokaLister::new(self.core.clone(), self.root.clone(), p);
-        let lister = oio::HierarchyLister::new(mini_moka_lister, path, op.recursive());
-
-        Ok(lister)
-    }
-
-    fn copy(
-        &self,
-        _ctx: &OperationContext,
-        _from: &str,
-        _to: &str,
-        _args: OpCopy,
-    ) -> Result<Self::Copier> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
-    }
-
-    async fn rename(
-        &self,
-        _ctx: &OperationContext,
-        _from: &str,
-        _to: &str,
-        _args: OpRename,
-    ) -> Result<RpRename> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
-    }
-
-    async fn presign(
-        &self,
-        _ctx: &OperationContext,
-        _path: &str,
-        _args: OpPresign,
-    ) -> Result<RpPresign> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
     }
 }

@@ -121,7 +121,7 @@ class ImpactTests(unittest.TestCase):
                         json.dumps({"pull_request": pull}), encoding="utf-8"
                     )
                     result = subprocess.run(
-                        ["python3", "scripts/release_impact.py", "check"],
+                        ["python3", "dev/scripts/release_impact.py", "check"],
                         env=env,
                         capture_output=True,
                         text=True,

@@ -17,13 +17,14 @@
 # under the License.
 
 import asyncio
+import os
 from argparse import ArgumentParser, ArgumentDefaultsHelpFormatter
 from contextlib import contextmanager
 from pathlib import Path
 import subprocess
 from typing import Iterator
 
-from constants import PACKAGE_FEATURES, PACKAGES
+from constants import PACKAGE_FEATURES, PACKAGES, ROOT_DIR
 
 
 def is_tracked(path: Path) -> bool:
@@ -143,4 +144,5 @@ if __name__ == "__main__":
     args = parser.parse_args()
     arg_dict = dict(vars(args))
     del arg_dict["func"]
+    os.chdir(ROOT_DIR)
     args.func(**arg_dict)

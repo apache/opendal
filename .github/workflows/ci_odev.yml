@@ -24,25 +24,10 @@ on:
     paths:
       - "**/*.rs"
       - "dev/**"
+      - "justfile"
       - "core/services/gcs-grpc/proto/**"
       - ".github/actions/setup/action.yaml"
       - ".github/workflows/ci_odev.yml"
-      - "scripts/verify_source_reproducibility.py"
-      - "scripts/release_inventory.py"
-      - "scripts/sign_source_release.py"
-      - "scripts/test_sign_source_release.py"
-      - "scripts/compose_atr.py"
-      - "scripts/test_compose_atr.py"
-      - "scripts/release_impact.py"
-      - "scripts/test_release_impact.py"
-      - "scripts/release_lifecycle.py"
-      - "scripts/test_release_lifecycle.py"
-      - "scripts/release_go.py"
-      - "scripts/release_go/**"
-      - "scripts/test_release_go.py"
-      - "scripts/release_test_signing.py"
-      - "scripts/verify.py"
-      - "scripts/test_verify.py"
       - ".github/workflows/release_go*.yml"
       - ".github/workflows/weekly_release.yml"
       - ".github/workflows/release_lifecycle.yml"
@@ -81,12 +66,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - run: python3 -m unittest discover -s scripts -p 'test_sign_source_release.py'
-      - run: python3 -m unittest discover -s scripts -p 'test_compose_atr.py'
-      - run: python3 -m unittest discover -s scripts -p 'test_release_lifecycle.py'
-      - run: python3 -m unittest discover -s scripts -p 'test_release_go.py'
-      - run: python3 -m unittest discover -s scripts -p 'test_release_impact.py'
-      - run: python3 -m unittest discover -s scripts -p 'test_verify.py'
+      - run: python3 -m unittest discover -s dev/scripts -p 'test_*.py'
 
   test_dev:
     runs-on: ubuntu-latest
@@ -118,7 +98,7 @@ jobs:
           python-version: '3.12'
       - uses: ./.github/actions/setup
       - name: Rebuild source packages in independent checkouts
-        run: python3 scripts/verify_source_reproducibility.py --output "$RUNNER_TEMP/reproduction"
+        run: python3 dev/scripts/verify_source_reproducibility.py --output "$RUNNER_TEMP/reproduction"
       - uses: actions/upload-artifact@v7
         if: always()
         with:

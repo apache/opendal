@@ -103,7 +103,10 @@ Download the script from the RC tag into the release candidate directory:
 
 ```shell
 cd opendal-dist-${release_version}
-curl --silent --show-error --location https://github.com/apache/opendal/raw/v${release_version}/scripts/verify.py --output verify.py
+tag_url="https://github.com/apache/opendal/raw/v${release_version}"
+# Older tags keep the verifier under scripts/.
+curl -fsSL "$tag_url/dev/scripts/verify.py" -o verify.py ||
+  curl -fsSL "$tag_url/scripts/verify.py" -o verify.py || exit 1
 ```
 
 The script verifies the detached signature and SHA-512 sidecars for every OpenDAL

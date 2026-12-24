@@ -224,7 +224,7 @@ cargo fmt --all -- --check
 Repository-wide format checks run from the repository root:
 
 ```bash
-./scripts/workspace.py cargo fmt -- --check
+just fmt --check
 taplo format --check
 ```
 
@@ -317,7 +317,7 @@ Operation wrappers implement `raw::Service`, store the inner `Servicer`, forward
 - Put portable storage guarantees in `core/tests/behavior/`. Keep focused tests for contracts that suite cannot isolate, such as service request encoding, retries after a partial transfer, and native error conversion in a language binding.
 - Before adding another fixture, check whether an existing test can exercise the new input or assertion through the same entry point and capability gates. When merging tests, preserve distinct inputs, error kinds, and platform or feature coverage.
 - Assert what a caller can observe. A private representation, generated source fragment, or debug string needs an independent contract to justify an assertion, such as a stable ABI or credential redaction.
-- Use `cargo fmt --all -- --check` for Rust formatting inside `core/`; use `./scripts/workspace.py cargo fmt -- --check` for the repository-wide format check.
+- Use `cargo fmt --all -- --check` for Rust formatting inside `core/`; use `just fmt --check` for the repository-wide format check.
 - For core changes, `cargo clippy --workspace --all-targets --all-features -- -D warnings` is the CI-level lint gate.
 - For behavior changes, run the narrow behavior test, for example `OPENDAL_TEST=s3 cargo test behavior --features tests,services-s3`.
 - Behavior tests require backend credentials or fixture setup. Use `.env.example`, `fixtures/`, and `.github/services/<service>/` as the source of truth for service-specific setup.

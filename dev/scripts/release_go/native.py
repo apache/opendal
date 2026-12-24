@@ -33,7 +33,7 @@ import zstandard
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from release_go import GoRelease, read_url
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS = Path(__file__).resolve().parent
 C_BINDING = ROOT / "bindings/c"
 GO_BINDING = ROOT / "bindings/go"

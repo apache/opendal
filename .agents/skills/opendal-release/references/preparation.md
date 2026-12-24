@@ -55,6 +55,6 @@ When preparing a bump PR:
   - `bindings/python/upgrade.md`
 - Do not add upgrade sections for bindings without breaking changes.
 - Respect that every binding can have a different version.
-- Regenerate dependency lists with `python3 ./scripts/dependencies.py generate` when the release docs require it.
+- Regenerate dependency lists with `python3 ./dev/scripts/dependencies.py generate` when the release docs require it.
 
 Before opening the PR, check whether PR templates exist and use them. Keep the PR body self-contained and reviewer-facing.

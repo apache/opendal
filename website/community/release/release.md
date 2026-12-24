@@ -121,7 +121,7 @@ running the command.
 
 Download and setup `cargo-deny`. You can refer to [cargo-deny](https://embarkstudios.github.io/cargo-deny/cli/index.html).
 
-Running `python3 ./scripts/dependencies.py generate` to update the dependency list of every package.
+Running `python3 ./dev/scripts/dependencies.py generate` to update the dependency list of every package.
 
 ### Bootstrap Rust crate names
 
@@ -415,7 +415,10 @@ Use `verify.py` to help verify the release candidate:
 ```shell
 svn checkout https://dist.apache.org/repos/dist/dev/opendal/${release_candidate_version}/ opendal-dist-${release_candidate_version}
 cd opendal-dist-${release_candidate_version}
-curl --silent --show-error --location https://github.com/apache/opendal/raw/v${release_candidate_version}/scripts/verify.py --output verify.py
+tag_url="https://github.com/apache/opendal/raw/v${release_candidate_version}"
+# Older tags keep the verifier under scripts/.
+curl -fsSL "$tag_url/dev/scripts/verify.py" -o verify.py ||
+  curl -fsSL "$tag_url/scripts/verify.py" -o verify.py || exit 1
 python verify.py
 ```
 

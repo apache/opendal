@@ -1522,6 +1522,24 @@ char *opendal_metadata_version(const struct opendal_metadata *self);
 struct opendal_metadata_user_metadata *opendal_metadata_get_user_metadata(const struct opendal_metadata *self);
 
 /**
+ * \brief Return this entry's full-file checksum, if available.
+ *
+ * @param digest Writable output for the raw digest bytes (big-endian for CRCs).
+ * The bytes outlive the metadata. Call opendal_bytes_free() before reusing
+ * the output or when done with it.
+ * @return A library-owned NUL-terminated algorithm name
+ * (crc32c, crc64nvme, crc64ecma, md5, sha1, sha256), valid while the library
+ * is loaded. If absent, returns NULL and sets *digest to empty.
+ * A NULL digest pointer returns NULL.
+ *
+ * # Safety
+ * A non-NULL digest must point to writable, properly aligned storage for
+ * one opendal_bytes that does not overlap the metadata.
+ */
+const char *opendal_metadata_checksum(const struct opendal_metadata *self,
+                                      struct opendal_bytes *digest);
+
+/**
  * \brief Return whether the path represents a file
  */
 bool opendal_metadata_is_file(const struct opendal_metadata *self);

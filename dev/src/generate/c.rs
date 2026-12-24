@@ -22,8 +22,9 @@
 mod options;
 
 use super::capability::{self, ManifestKind};
+use super::checksum;
 use super::metadata::{self, MetadataKind};
-use anyhow::Result;
+use anyhow::{Context, Result, ensure};
 use minijinja::value::Serde;
 use minijinja::{Environment, context};
 use serde::Serialize;
@@ -168,7 +169,23 @@ fn render_capability(workspace_dir: &Path) -> Result<Vec<(&'static str, String)>
 
 fn generate_metadata(workspace_dir: &Path) -> Result<()> {
     let source = workspace_dir.join("core/core/src/types/metadata.rs");
-    let parsed = metadata::parse(&source)?;
+    let mut fields = metadata::parse_accessors(&source)?;
+    let index = fields
+        .iter()
+        .position(|f| f.name == "checksum")
+        .context("core Metadata has no checksum accessor")?;
+    let checksum_field = fields.remove(index);
+    ensure!(
+        checksum_field.output == syn::parse_quote!(-> Option<Checksum>),
+        "core Metadata::checksum changed its return type; update the C and Go mapping"
+    );
+    checksum::check_checksum_variants(&fs::read_to_string(
+        workspace_dir.join("core/core/src/types/checksum.rs"),
+    )?)?;
+    let parsed = fields
+        .into_iter()
+        .map(metadata::MetadataAccessor::into_field)
+        .collect::<Result<Vec<_>>>()?;
 
     let width = parsed
         .iter()
@@ -225,9 +242,12 @@ fn generate_metadata(workspace_dir: &Path) -> Result<()> {
         ("metadata_go", "bindings/go/metadata.go"),
     ];
     for (template, relative) in outputs {
-        let rendered = env
-            .get_template(template)?
-            .render(context! { accessors => Serde(&accessors), go_ffi_width => go_ffi_width })?;
+        let rendered = env.get_template(template)?.render(context! {
+            accessors => Serde(&accessors),
+            go_ffi_width => go_ffi_width,
+            checksum_doc => &checksum_field.doc,
+            algorithms => Serde(checksum::CHECKSUM_ALGORITHMS),
+        })?;
         fs::write(workspace_dir.join(relative), format!("{rendered}\n"))?;
     }
     Ok(())

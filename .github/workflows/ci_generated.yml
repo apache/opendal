@@ -45,7 +45,6 @@ on:
       - "bindings/nodejs/**"
       - "bindings/ocaml/**"
       - "bindings/ruby/**"
-      - "examples/cpp/**"
       - ".github/actions/setup/**"
       - ".github/actions/setup-ocaml/**"
       - ".github/workflows/ci_generated.yml"
@@ -88,7 +87,7 @@ jobs:
               # Rust changes already trigger the full generation check.
               *.rs) exit 0 ;;
               bindings/c/*|bindings/go/*) languages[c]=1 ;;
-              bindings/cpp/*|examples/cpp/*) languages[cpp]=1 ;;
+              bindings/cpp/*) languages[cpp]=1 ;;
               bindings/nodejs/*) languages[nodejs]=1 ;;
               bindings/ocaml/*) languages[ocaml]=1 ;;
               bindings/ruby/*) languages[ruby]=1 ;;

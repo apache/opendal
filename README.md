@@ -153,7 +153,7 @@ Layers wrap an operator to add cross-cutting behavior: [RetryLayer], [TimeoutLay
 
 - [ScopeDB on OpenDAL][ScopeDB Case Study]: sparse range reads, concurrent multipart writes, cloud authentication, and separate timeout and retry policies for reads and writes.
 - [Who uses OpenDAL](core/users.md): projects and companies that build on OpenDAL.
-- Examples: [Rust](core/examples/), [Python](bindings/python/examples/), [Node.js](bindings/nodejs/examples/), and [more](examples/).
+- Examples: [Rust](core/examples/), [Python](bindings/python/examples/), [Node.js](bindings/nodejs/examples/), and [C++](bindings/cpp/examples/).
 
 ## Documentation
 

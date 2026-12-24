@@ -247,7 +247,7 @@ depend directly on `opendal-http-transport-reqwest` to construct a
 `ReqwestTransport`, disable its default features as well. Cargo features are
 additive across the dependency graph.
 
-The [standalone FIPS TLS example](https://github.com/apache/opendal/tree/main/examples/rust/fips-tls)
+The [standalone FIPS TLS example](https://github.com/apache/opendal/tree/main/core/examples/fips-tls)
 installs `rustls::crypto::default_fips_provider()`, builds a client configuration
 with Mozilla roots, and asserts that `ClientConfig::fips()` returns `true`.
 It passes that configuration to reqwest and uses the resulting transport for
@@ -255,7 +255,7 @@ an OpenDAL HTTPS read. Run the example from the repository root with network
 access to `www.iana.org` and the [AWS-LC FIPS build prerequisites](https://github.com/aws/aws-lc-rs/blob/main/aws-lc-fips-sys/README.md#build-prerequisites).
 
 ```shell
-cargo run --locked --manifest-path examples/rust/fips-tls/Cargo.toml
+cargo run --locked --manifest-path core/examples/fips-tls/Cargo.toml
 ```
 
 Rustls's `fips` feature can include `aws-lc-sys` in the dependency graph even

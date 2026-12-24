@@ -56,7 +56,7 @@ docs = [
   "myst-parser>=4.0.1",
   "nbconvert",
   "numpydoc>=1.9.0",
-  "pydata-sphinx-theme>=0.16.1,<0.25",
+  "pydata-sphinx-theme>=0.16.1,<0.26",
   "sphinx>=8.1,<10",
   "sphinx-autobuild>=2024.10.3",
   "sphinx-copybutton>=0.5.2",

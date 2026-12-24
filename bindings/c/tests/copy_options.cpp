@@ -41,6 +41,10 @@ ASSERT_SIGNATURE(opendal_copy_options_set_if_version_match,
     void (*)(struct opendal_copy_options*, const char*));
 ASSERT_SIGNATURE(opendal_copy_options_set_if_version_not_match,
     void (*)(struct opendal_copy_options*, const char*));
+ASSERT_SIGNATURE(opendal_copy_options_set_content_type,
+    void (*)(struct opendal_copy_options*, const char*));
+ASSERT_SIGNATURE(opendal_copy_options_set_content_language,
+    void (*)(struct opendal_copy_options*, const char*));
 ASSERT_SIGNATURE(opendal_copy_options_set_if_match,
     void (*)(struct opendal_copy_options*, const char*));
 ASSERT_SIGNATURE(opendal_copy_options_set_source_version,
@@ -73,6 +77,8 @@ TEST(OpendalCopyOptionsTest, NullPointerGuards)
     opendal_copy_options_set_if_none_match(nullptr, "value");
     opendal_copy_options_set_if_version_match(nullptr, "value");
     opendal_copy_options_set_if_version_not_match(nullptr, "value");
+    opendal_copy_options_set_content_type(nullptr, "value");
+    opendal_copy_options_set_content_language(nullptr, "value");
     opendal_copy_options_set_if_match(nullptr, "value");
     opendal_copy_options_set_source_content_length_hint(nullptr, 1);
     opendal_copy_options_set_chunk(nullptr, 1);
@@ -220,6 +226,21 @@ TEST_F(OpendalCopyOptionsFsTest, UnsupportedDestinationConditions)
         set(opts, "value");
         EXPECT_EQ(copy_with("file", "dest", opts), error(OPENDAL_UNSUPPORTED));
         EXPECT_EQ(copier("file", "dest", opts), "create " + error(OPENDAL_UNSUPPORTED));
+        opendal_copy_options_free(opts);
+    }
+    EXPECT_EQ(read("dest"), error(OPENDAL_NOT_FOUND));
+}
+
+TEST_F(OpendalCopyOptionsFsTest, HeadersRequireMetadataReplacement)
+{
+    for (auto set : {
+        opendal_copy_options_set_content_type,
+        opendal_copy_options_set_content_language,
+    }) {
+        opendal_copy_options* opts = opendal_copy_options_new();
+        set(opts, "value");
+        EXPECT_EQ(copy_with("file", "dest", opts), error(OPENDAL_CONFIG_INVALID));
+        EXPECT_EQ(copier("file", "dest", opts), "create " + error(OPENDAL_CONFIG_INVALID));
         opendal_copy_options_free(opts);
     }
     EXPECT_EQ(read("dest"), error(OPENDAL_NOT_FOUND));

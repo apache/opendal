@@ -604,6 +604,14 @@ mod option_tests {
                 opts,
                 c"v3".as_ptr(),
             );
+            opendal_copy_options::opendal_copy_options_set_content_type(
+                opts,
+                c"text/html".as_ptr(),
+            );
+            opendal_copy_options::opendal_copy_options_set_content_language(
+                opts,
+                c"fr-CA".as_ptr(),
+            );
             assert_eq!(
                 (*opts).to_core(),
                 options::CopyOptions {
@@ -617,6 +625,8 @@ mod option_tests {
                     if_none_match: Some("\"b\"".to_string()),
                     if_version_match: Some("v2".to_string()),
                     if_version_not_match: Some("v3".to_string()),
+                    content_type: Some("text/html".to_string()),
+                    content_language: Some("fr-CA".to_string()),
                     ..Default::default()
                 }
             );

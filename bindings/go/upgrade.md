@@ -93,6 +93,12 @@ Use `CopyWithReplaceMetadata(true)` with `Copy` or `Copier` to clear the
 copied metadata, including for a same-path copy. Check the operator's
 `CopyWithReplaceMetadata()` capability before enabling the option.
 
+Use `CopyWithContentType` and `CopyWithContentLanguage` with
+`CopyWithReplaceMetadata(true)` to request destination headers. Services
+apply them on a best-effort basis. Rebuild or upgrade an external `libopendal_c`
+to match the Go binding. The first operator resolves both setters even when
+you omit these options.
+
 If you supply your own `libopendal_c`, rebuild or upgrade it to match the Go
 binding. The first operator loads `opendal_list_options_set_glob` even if you
 never call `ListWithGlob`. Bundled releases include the matching library.

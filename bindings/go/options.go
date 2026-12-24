@@ -2120,6 +2120,35 @@ func CopyWithSourceContentLengthHint(length uint64) WithCopyFn {
 	}
 }
 
+// CopyWithContentType sets the content_type option.
+//
+// Request the destination's Content-Type when replacing metadata.
+//
+// Requires `CopyWithReplaceMetadata`. The service applies this field on
+// a best-effort basis. Stat the destination to verify the stored value.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func CopyWithContentType(contentType string) WithCopyFn {
+	return func(o *copyOptions) {
+		o.contentType = &contentType
+	}
+}
+
+// CopyWithContentLanguage sets the content_language option.
+//
+// Request the destination's Content-Language when replacing metadata.
+//
+// Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
+// Requires `CopyWithReplaceMetadata`. The service applies this field on
+// a best-effort basis. Stat the destination to verify the stored value.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func CopyWithContentLanguage(contentLanguage string) WithCopyFn {
+	return func(o *copyOptions) {
+		o.contentLanguage = &contentLanguage
+	}
+}
+
 // CopyWithConcurrent sets the concurrent option.
 //
 // Sets concurrent copy operations for `Operator.Copy` and for the `Copier`
@@ -2162,11 +2191,15 @@ func CopyWithChunk(chunk uint) WithCopyFn {
 //
 // Replace the destination's metadata set. Defaults to `false`.
 //
-// When enabled, the copy clears the copied metadata and uses service defaults. Same-path copy is allowed
+// When enabled, the copy uses the supplied metadata and resets omitted
+// fields to service defaults or leaves them unset. Leave all metadata
+// options unset to clear the copied metadata. Same-path copy is allowed
 // and keeps the copied version's content.
 //
 // The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when enabled
-// without `Capability.CopyWithReplaceMetadata`.
+// without `Capability.CopyWithReplaceMetadata`. It returns
+// an `*Error` whose `Code()` is `CodeConfigInvalid` if any metadata option is supplied
+// while this flag is `false`.
 func CopyWithReplaceMetadata(replaceMetadata bool) WithCopyFn {
 	return func(o *copyOptions) {
 		o.replaceMetadata = replaceMetadata
@@ -2181,6 +2214,8 @@ type copyOptions struct {
 	ifVersionNotMatch       *string
 	sourceVersion           *string
 	sourceContentLengthHint *uint64
+	contentType             *string
+	contentLanguage         *string
 	concurrent              uint
 	chunk                   uint
 	replaceMetadata         bool
@@ -2249,6 +2284,24 @@ func newOpendalCopyOptions(ffi *bindings, o *copyOptions) (*opendalCopyOptions, 
 	}
 	if o.sourceContentLengthHint != nil {
 		ffi.cCopyOptionsSetSourceContentLengthHint(cOpts, *o.sourceContentLengthHint)
+	}
+	if o.contentType != nil {
+		ptr, err := BytePtrFromString(*o.contentType)
+		if err != nil {
+			ffi.cCopyOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cCopyOptionsSetContentType(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.contentLanguage != nil {
+		ptr, err := BytePtrFromString(*o.contentLanguage)
+		if err != nil {
+			ffi.cCopyOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cCopyOptionsSetContentLanguage(cOpts, ptr)
+		runtime.KeepAlive(ptr)
 	}
 	if o.concurrent != 0 {
 		ffi.cCopyOptionsSetConcurrent(cOpts, o.concurrent)
@@ -2344,6 +2397,8 @@ type optionsBindings struct {
 	cCopyOptionsSetIfVersionNotMatch          func(*opendalCopyOptions, *byte)
 	cCopyOptionsSetSourceVersion              func(*opendalCopyOptions, *byte)
 	cCopyOptionsSetSourceContentLengthHint    func(*opendalCopyOptions, uint64)
+	cCopyOptionsSetContentType                func(*opendalCopyOptions, *byte)
+	cCopyOptionsSetContentLanguage            func(*opendalCopyOptions, *byte)
 	cCopyOptionsSetConcurrent                 func(*opendalCopyOptions, uint)
 	cCopyOptionsSetChunk                      func(*opendalCopyOptions, uint)
 	cCopyOptionsSetReplaceMetadata            func(*opendalCopyOptions, bool)
@@ -2435,6 +2490,8 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_copy_options_set_if_version_not_match", &ffi.cCopyOptionsSetIfVersionNotMatch},
 		{"opendal_copy_options_set_source_version", &ffi.cCopyOptionsSetSourceVersion},
 		{"opendal_copy_options_set_source_content_length_hint", &ffi.cCopyOptionsSetSourceContentLengthHint},
+		{"opendal_copy_options_set_content_type", &ffi.cCopyOptionsSetContentType},
+		{"opendal_copy_options_set_content_language", &ffi.cCopyOptionsSetContentLanguage},
 		{"opendal_copy_options_set_concurrent", &ffi.cCopyOptionsSetConcurrent},
 		{"opendal_copy_options_set_chunk", &ffi.cCopyOptionsSetChunk},
 		{"opendal_copy_options_set_replace_metadata", &ffi.cCopyOptionsSetReplaceMetadata},

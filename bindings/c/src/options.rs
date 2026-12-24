@@ -2336,6 +2336,8 @@ impl opendal_write_options {
 /// @see opendal_copy_options_set_if_version_not_match
 /// @see opendal_copy_options_set_source_version
 /// @see opendal_copy_options_set_source_content_length_hint
+/// @see opendal_copy_options_set_content_type
+/// @see opendal_copy_options_set_content_language
 /// @see opendal_copy_options_set_concurrent
 /// @see opendal_copy_options_set_chunk
 /// @see opendal_copy_options_set_replace_metadata
@@ -2575,6 +2577,61 @@ impl opendal_copy_options {
         }
     }
 
+    /// \brief Set `content_type`.
+    ///
+    /// Request the destination's Content-Type when replacing metadata.
+    ///
+    /// Requires `replace_metadata`. The service applies this field on
+    /// a best-effort basis. Stat the destination to verify the stored value.
+    ///
+    /// The setter copies the string before returning. An empty string is an explicit
+    /// value.
+    ///
+    /// @param opts The opendal_copy_options to modify, or NULL for a no-op.
+    /// @param content_type A readable NUL-terminated UTF-8 string, or NULL to clear.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_copy_options_set_content_type(
+        opts: *mut opendal_copy_options,
+        content_type: *const c_char,
+    ) {
+        if let Some(opts) = opts.as_mut() {
+            let field_name = "content_type";
+            opts.inner.content_type = if content_type.is_null() {
+                None
+            } else {
+                Some(copy_option_string(content_type, field_name))
+            };
+        }
+    }
+
+    /// \brief Set `content_language`.
+    ///
+    /// Request the destination's Content-Language when replacing metadata.
+    ///
+    /// Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
+    /// Requires `replace_metadata`. The service applies this field on
+    /// a best-effort basis. Stat the destination to verify the stored value.
+    ///
+    /// The setter copies the string before returning. An empty string is an explicit
+    /// value.
+    ///
+    /// @param opts The opendal_copy_options to modify, or NULL for a no-op.
+    /// @param content_language A readable NUL-terminated UTF-8 string, or NULL to clear.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_copy_options_set_content_language(
+        opts: *mut opendal_copy_options,
+        content_language: *const c_char,
+    ) {
+        if let Some(opts) = opts.as_mut() {
+            let field_name = "content_language";
+            opts.inner.content_language = if content_language.is_null() {
+                None
+            } else {
+                Some(copy_option_string(content_language, field_name))
+            };
+        }
+    }
+
     /// \brief Set `concurrent`.
     ///
     /// Sets concurrent copy operations for `opendal_operator_copy_with()` and for
@@ -2627,12 +2684,15 @@ impl opendal_copy_options {
     ///
     /// Replace the destination's metadata set. Defaults to `false`.
     ///
-    /// When enabled, the copy clears the copied metadata and uses service defaults.
-    /// Same-path copy is allowed
+    /// When enabled, the copy uses the supplied metadata and resets omitted
+    /// fields to service defaults or leaves them unset. Leave all metadata
+    /// options unset to clear the copied metadata. Same-path copy is allowed
     /// and keeps the copied version's content.
     ///
     /// The operation returns `OPENDAL_UNSUPPORTED` when enabled
-    /// without `OPENDAL_CAP_COPY_WITH_REPLACE_METADATA`.
+    /// without `OPENDAL_CAP_COPY_WITH_REPLACE_METADATA`. It returns
+    /// `OPENDAL_CONFIG_INVALID` if any metadata option is supplied
+    /// while this flag is `false`.
     ///
     /// @param opts The opendal_copy_options to modify, or NULL for a no-op.
     /// @param replace_metadata The value to set.

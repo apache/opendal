@@ -139,6 +139,8 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
             ("version", Repr::String, "version"),
             ("if_match", Repr::String, "ifMatch"),
             ("if_none_match", Repr::String, "ifNoneMatch"),
+            ("if_version_match", Repr::String, "ifVersionMatch"),
+            ("if_version_not_match", Repr::String, "ifVersionNotMatch"),
             ("if_modified_since", Repr::Millis, "t"),
             ("if_unmodified_since", Repr::Millis, "t"),
             ("override_content_type", Repr::String, "contentType"),
@@ -178,6 +180,8 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
             ("version", Repr::String, "version"),
             ("if_match", Repr::String, "ifMatch"),
             ("if_none_match", Repr::String, "ifNoneMatch"),
+            ("if_version_match", Repr::String, "ifVersionMatch"),
+            ("if_version_not_match", Repr::String, "ifVersionNotMatch"),
             ("if_modified_since", Repr::Millis, "t"),
             ("if_unmodified_since", Repr::Millis, "t"),
             ("concurrent", Repr::Usize, "concurrent"),
@@ -340,13 +344,15 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
             ("chunk", Repr::OptionalUsize, "chunk"),
             ("user_metadata", Repr::MetadataPairs, "userMetadata"),
             ("content_language", Repr::String, "contentLanguage"),
+            ("if_version_match", Repr::String, "ifVersionMatch"),
+            ("if_version_not_match", Repr::String, "ifVersionNotMatch"),
         ],
         binding_note: None,
         docs: &[],
         // C and Go write through `opendal_operator_write_with()` and
         // `Operator.Write`, or through a writer, and have no
-        // `if_not_changed`, `if_version_match`, or reader metadata. Each
-        // rewrite starts its own line, so it wraps as the lines around it.
+        // `if_not_changed` or reader metadata. Each rewrite starts its
+        // own line, so it wraps as the lines around it.
         rewrites: &[
             Rewrite {
                 core: " Creating a writer does not access storage, so\n\
@@ -1836,6 +1842,8 @@ mod tests {
             "    /// Empty or malformed patterns fail with `OPENDAL_CONFIG_INVALID`.\n",
             "/// The operation fails with `OPENDAL_UNSUPPORTED` when an option\n",
             "    /// Check `OPENDAL_CAP_STAT_WITH_VERSION` before using this\n",
+            "    /// `OPENDAL_CAP_STAT_WITH_IF_VERSION_MATCH`.\n",
+            "    /// `OPENDAL_CAP_STAT_WITH_IF_VERSION_NOT_MATCH`.\n",
             "    /// `OPENDAL_CONDITION_NOT_MATCH`; a missing file returns\n",
             "/// See the conditional operation specification\n",
             "    /// Check `OPENDAL_CAP_DELETE_WITH_VERSION` before using this\n",
@@ -1848,6 +1856,8 @@ mod tests {
             "    /// Use `opendal_metadata_content_language()` on the result of a later\n",
             "    /// `opendal_operator_write_with()` without `chunk` passes the whole buffer to the\n",
             "    /// `if_not_exists` when you only need to guard against\n",
+            "    /// `OPENDAL_CAP_WRITE_WITH_IF_VERSION_MATCH`.\n",
+            "    /// `OPENDAL_CAP_WRITE_WITH_IF_VERSION_NOT_MATCH`.\n",
             "    /// Sets concurrent copy operations for `opendal_operator_copy_with()` and for\n",
             "    /// the value to plan copied ranges. An incorrect value can therefore cause\n",
             "    /// selecting an immutable `source_version`. Otherwise omit it if the\n",
@@ -1861,6 +1871,8 @@ mod tests {
             "// Empty or malformed patterns fail with an `*Error` whose `Code()` is `CodeConfigInvalid`.\n",
             "// The operation fails with an `*Error` whose `Code()` is `CodeUnsupported` when an option\n",
             "// Check `Capability.StatWithVersion` before using this\n",
+            "// `Capability.StatWithIfVersionMatch`.\n",
+            "// `Capability.StatWithIfVersionNotMatch`.\n",
             "// an `*Error` whose `Code()` is `CodeConditionNotMatch`; a missing file returns\n",
             "// See the conditional operation specification\n",
             "// Check `Capability.DeleteWithVersion` before using this\n",
@@ -1873,6 +1885,8 @@ mod tests {
             "// Use `Metadata.ContentLanguage` on the result of a later `Operator.Stat`\n",
             "// `Operator.Write` without `WriteWithChunk` passes the whole buffer to the service\n",
             "// `WriteWithIfNotExists` when you only need to guard against\n",
+            "// `Capability.WriteWithIfVersionMatch`.\n",
+            "// `Capability.WriteWithIfVersionNotMatch`.\n",
             "// Sets concurrent copy operations for `Operator.Copy` and for the `Copier`\n",
             "// the value to plan copied ranges. An incorrect value can therefore cause\n",
             "// selecting an immutable `CopyWithSourceVersion`. Otherwise omit it if the\n",
@@ -2474,15 +2488,21 @@ mod tests {
             ("ListOptions", "start_after"),
             ("ListOptions", "glob"),
             ("StatOptions", "if_modified_since"),
+            ("StatOptions", "if_version_match"),
+            ("StatOptions", "if_version_not_match"),
             ("DeleteOptions", "recursive"),
             ("ReadOptions", "range"),
             ("ReadOptions", "limit"),
+            ("ReadOptions", "if_version_match"),
+            ("ReadOptions", "if_version_not_match"),
             ("ReadOptions", "content_length_hint"),
             ("ReaderOptions", "if_none_match"),
             ("ReaderOptions", "prefetch"),
             ("WriteOptions", "if_not_exists"),
             ("WriteOptions", "user_metadata"),
             ("WriteOptions", "content_language"),
+            ("WriteOptions", "if_version_match"),
+            ("WriteOptions", "if_version_not_match"),
             ("CopyOptions", "source_version"),
             ("CopyOptions", "source_content_length_hint"),
         ] {

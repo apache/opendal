@@ -257,6 +257,46 @@ func StatWithIfNoneMatch(ifNoneMatch string) WithStatFn {
 	}
 }
 
+// StatWithIfVersionMatch sets the if_version_match option.
+//
+// Stat only when the file has this exact version.
+//
+// The condition succeeds when the file exists and its version equals
+// this value. A file with a different version returns
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`; a missing file returns
+// an `*Error` whose `Code()` is `CodeNotFound`.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.StatWithIfVersionMatch`.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func StatWithIfVersionMatch(ifVersionMatch string) WithStatFn {
+	return func(o *statOptions) {
+		o.ifVersionMatch = &ifVersionMatch
+	}
+}
+
+// StatWithIfVersionNotMatch sets the if_version_not_match option.
+//
+// Stat only when the file does not have this version.
+//
+// The condition succeeds when the file exists with a different version.
+// A file whose version equals this value returns
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`; a missing file returns
+// an `*Error` whose `Code()` is `CodeNotFound`.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.StatWithIfVersionNotMatch`.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func StatWithIfVersionNotMatch(ifVersionNotMatch string) WithStatFn {
+	return func(o *statOptions) {
+		o.ifVersionNotMatch = &ifVersionNotMatch
+	}
+}
+
 // StatWithIfModifiedSince sets the if_modified_since option.
 //
 // Stat only when the file was modified after this timestamp.
@@ -339,6 +379,8 @@ type statOptions struct {
 	version                    *string
 	ifMatch                    *string
 	ifNoneMatch                *string
+	ifVersionMatch             *string
+	ifVersionNotMatch          *string
 	ifModifiedSince            *time.Time
 	ifUnmodifiedSince          *time.Time
 	overrideContentType        *string
@@ -386,6 +428,24 @@ func newOpendalStatOptions(ffi *bindings, o *statOptions) (*opendalStatOptions, 
 			return nil, err
 		}
 		ffi.cStatOptionsSetIfNoneMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.ifVersionMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifVersionMatch)
+		if err != nil {
+			ffi.cStatOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cStatOptionsSetIfVersionMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.ifVersionNotMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifVersionNotMatch)
+		if err != nil {
+			ffi.cStatOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cStatOptionsSetIfVersionNotMatch(cOpts, ptr)
 		runtime.KeepAlive(ptr)
 	}
 	if o.ifModifiedSince != nil {
@@ -654,6 +714,46 @@ func ReadWithIfNoneMatch(ifNoneMatch string) WithReadFn {
 	}
 }
 
+// ReadWithIfVersionMatch sets the if_version_match option.
+//
+// Read only when the file has this exact version.
+//
+// The condition succeeds when the file exists and its version equals
+// this value. A file with a different version returns
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`; a missing file returns
+// an `*Error` whose `Code()` is `CodeNotFound`.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.ReadWithIfVersionMatch`.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func ReadWithIfVersionMatch(ifVersionMatch string) WithReadFn {
+	return func(o *readOptions) {
+		o.ifVersionMatch = &ifVersionMatch
+	}
+}
+
+// ReadWithIfVersionNotMatch sets the if_version_not_match option.
+//
+// Read only when the file does not have this version.
+//
+// The condition succeeds when the file exists with a different version.
+// A file whose version equals this value returns
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`; a missing file returns
+// an `*Error` whose `Code()` is `CodeNotFound`.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.ReadWithIfVersionNotMatch`.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func ReadWithIfVersionNotMatch(ifVersionNotMatch string) WithReadFn {
+	return func(o *readOptions) {
+		o.ifVersionNotMatch = &ifVersionNotMatch
+	}
+}
+
 // ReadWithIfModifiedSince sets the if_modified_since option.
 //
 // Read only when the file was modified after this timestamp.
@@ -804,6 +904,8 @@ type readOptions struct {
 	version                    *string
 	ifMatch                    *string
 	ifNoneMatch                *string
+	ifVersionMatch             *string
+	ifVersionNotMatch          *string
 	ifModifiedSince            *time.Time
 	ifUnmodifiedSince          *time.Time
 	concurrent                 uint
@@ -865,6 +967,24 @@ func newOpendalReadOptions(ffi *bindings, o *readOptions) (*opendalReadOptions, 
 			return nil, err
 		}
 		ffi.cReadOptionsSetIfNoneMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.ifVersionMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifVersionMatch)
+		if err != nil {
+			ffi.cReadOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cReadOptionsSetIfVersionMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.ifVersionNotMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifVersionNotMatch)
+		if err != nil {
+			ffi.cReadOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cReadOptionsSetIfVersionNotMatch(cOpts, ptr)
 		runtime.KeepAlive(ptr)
 	}
 	if o.ifModifiedSince != nil {
@@ -1593,6 +1713,46 @@ func WriteWithContentLanguage(contentLanguage string) WithWriteFn {
 	}
 }
 
+// WriteWithIfVersionMatch sets the if_version_match option.
+//
+// Write only when the file at the write path has this exact version.
+//
+// The condition succeeds when the file exists and its version equals
+// this value. A file with a different version, or a missing file, fails
+// the write with an `*Error` whose `Code()` is `CodeConditionNotMatch`.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.WriteWithIfVersionMatch`.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func WriteWithIfVersionMatch(ifVersionMatch string) WithWriteFn {
+	return func(o *writeOptions) {
+		o.ifVersionMatch = &ifVersionMatch
+	}
+}
+
+// WriteWithIfVersionNotMatch sets the if_version_not_match option.
+//
+// Write only when the file at the write path does not have this
+// version.
+//
+// The condition succeeds when the file exists with a different version.
+// A file whose version equals this value fails the write with
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`. When no file exists at the
+// write path, no portable behavior is defined.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.WriteWithIfVersionNotMatch`.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func WriteWithIfVersionNotMatch(ifVersionNotMatch string) WithWriteFn {
+	return func(o *writeOptions) {
+		o.ifVersionNotMatch = &ifVersionNotMatch
+	}
+}
+
 type writeOptions struct {
 	append             bool
 	cacheControl       *string
@@ -1606,6 +1766,8 @@ type writeOptions struct {
 	chunk              uint
 	userMetadata       map[string]string
 	contentLanguage    *string
+	ifVersionMatch     *string
+	ifVersionNotMatch  *string
 }
 
 func parseWriteOptions(opts ...WithWriteFn) *writeOptions {
@@ -1710,6 +1872,24 @@ func newOpendalWriteOptions(ffi *bindings, o *writeOptions) (*opendalWriteOption
 			return nil, err
 		}
 		ffi.cWriteOptionsSetContentLanguage(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.ifVersionMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifVersionMatch)
+		if err != nil {
+			ffi.cWriteOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cWriteOptionsSetIfVersionMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.ifVersionNotMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifVersionNotMatch)
+		if err != nil {
+			ffi.cWriteOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cWriteOptionsSetIfVersionNotMatch(cOpts, ptr)
 		runtime.KeepAlive(ptr)
 	}
 	return cOpts, nil
@@ -1939,6 +2119,8 @@ type optionsBindings struct {
 	cStatOptionsSetVersion                    func(*opendalStatOptions, *byte)
 	cStatOptionsSetIfMatch                    func(*opendalStatOptions, *byte)
 	cStatOptionsSetIfNoneMatch                func(*opendalStatOptions, *byte)
+	cStatOptionsSetIfVersionMatch             func(*opendalStatOptions, *byte)
+	cStatOptionsSetIfVersionNotMatch          func(*opendalStatOptions, *byte)
 	cStatOptionsSetIfModifiedSince            func(*opendalStatOptions, int64)
 	cStatOptionsSetIfUnmodifiedSince          func(*opendalStatOptions, int64)
 	cStatOptionsSetOverrideContentType        func(*opendalStatOptions, *byte)
@@ -1956,6 +2138,8 @@ type optionsBindings struct {
 	cReadOptionsSetVersion                    func(*opendalReadOptions, *byte)
 	cReadOptionsSetIfMatch                    func(*opendalReadOptions, *byte)
 	cReadOptionsSetIfNoneMatch                func(*opendalReadOptions, *byte)
+	cReadOptionsSetIfVersionMatch             func(*opendalReadOptions, *byte)
+	cReadOptionsSetIfVersionNotMatch          func(*opendalReadOptions, *byte)
 	cReadOptionsSetIfModifiedSince            func(*opendalReadOptions, int64)
 	cReadOptionsSetIfUnmodifiedSince          func(*opendalReadOptions, int64)
 	cReadOptionsSetConcurrent                 func(*opendalReadOptions, uint)
@@ -1993,6 +2177,8 @@ type optionsBindings struct {
 	cWriteOptionsSetChunk                     func(*opendalWriteOptions, uint)
 	cWriteOptionsSetUserMetadata              func(*opendalWriteOptions, *opendalWriteUserMetadataPair, uint)
 	cWriteOptionsSetContentLanguage           func(*opendalWriteOptions, *byte)
+	cWriteOptionsSetIfVersionMatch            func(*opendalWriteOptions, *byte)
+	cWriteOptionsSetIfVersionNotMatch         func(*opendalWriteOptions, *byte)
 	cWriteOptionsFree                         func(*opendalWriteOptions)
 	cCopyOptionsNew                           func() *opendalCopyOptions
 	cCopyOptionsSetIfNotExists                func(*opendalCopyOptions, bool)
@@ -2019,6 +2205,8 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_stat_options_set_version", &ffi.cStatOptionsSetVersion},
 		{"opendal_stat_options_set_if_match", &ffi.cStatOptionsSetIfMatch},
 		{"opendal_stat_options_set_if_none_match", &ffi.cStatOptionsSetIfNoneMatch},
+		{"opendal_stat_options_set_if_version_match", &ffi.cStatOptionsSetIfVersionMatch},
+		{"opendal_stat_options_set_if_version_not_match", &ffi.cStatOptionsSetIfVersionNotMatch},
 		{"opendal_stat_options_set_if_modified_since", &ffi.cStatOptionsSetIfModifiedSince},
 		{"opendal_stat_options_set_if_unmodified_since", &ffi.cStatOptionsSetIfUnmodifiedSince},
 		{"opendal_stat_options_set_override_content_type", &ffi.cStatOptionsSetOverrideContentType},
@@ -2036,6 +2224,8 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_read_options_set_version", &ffi.cReadOptionsSetVersion},
 		{"opendal_read_options_set_if_match", &ffi.cReadOptionsSetIfMatch},
 		{"opendal_read_options_set_if_none_match", &ffi.cReadOptionsSetIfNoneMatch},
+		{"opendal_read_options_set_if_version_match", &ffi.cReadOptionsSetIfVersionMatch},
+		{"opendal_read_options_set_if_version_not_match", &ffi.cReadOptionsSetIfVersionNotMatch},
 		{"opendal_read_options_set_if_modified_since", &ffi.cReadOptionsSetIfModifiedSince},
 		{"opendal_read_options_set_if_unmodified_since", &ffi.cReadOptionsSetIfUnmodifiedSince},
 		{"opendal_read_options_set_concurrent", &ffi.cReadOptionsSetConcurrent},
@@ -2073,6 +2263,8 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_write_options_set_chunk", &ffi.cWriteOptionsSetChunk},
 		{"opendal_write_options_set_user_metadata", &ffi.cWriteOptionsSetUserMetadata},
 		{"opendal_write_options_set_content_language", &ffi.cWriteOptionsSetContentLanguage},
+		{"opendal_write_options_set_if_version_match", &ffi.cWriteOptionsSetIfVersionMatch},
+		{"opendal_write_options_set_if_version_not_match", &ffi.cWriteOptionsSetIfVersionNotMatch},
 		{"opendal_write_options_free", &ffi.cWriteOptionsFree},
 		{"opendal_copy_options_new", &ffi.cCopyOptionsNew},
 		{"opendal_copy_options_set_if_not_exists", &ffi.cCopyOptionsSetIfNotExists},

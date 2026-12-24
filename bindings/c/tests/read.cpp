@@ -41,6 +41,10 @@ ASSERT_SIGNATURE(opendal_read_options_set_if_match,
     void (*)(struct opendal_read_options*, const char*));
 ASSERT_SIGNATURE(opendal_read_options_set_if_none_match,
     void (*)(struct opendal_read_options*, const char*));
+ASSERT_SIGNATURE(opendal_read_options_set_if_version_match,
+    void (*)(struct opendal_read_options*, const char*));
+ASSERT_SIGNATURE(opendal_read_options_set_if_version_not_match,
+    void (*)(struct opendal_read_options*, const char*));
 ASSERT_SIGNATURE(opendal_read_options_set_if_modified_since,
     void (*)(struct opendal_read_options*, int64_t));
 ASSERT_SIGNATURE(opendal_read_options_set_if_unmodified_since,
@@ -177,12 +181,18 @@ TEST_F(OpendalReadOptionsMemoryTest, ReadWithUnsupportedOption)
         opendal_read_options_set_version,
         opendal_read_options_set_if_match,
         opendal_read_options_set_if_none_match,
+        opendal_read_options_set_if_version_match,
+        opendal_read_options_set_if_version_not_match,
     };
     for (auto set : string_setters) {
         opendal_read_options* opts = opendal_read_options_new();
         set(opts, "\"x\"");
         EXPECT_EQ(read("file", opts), error(OPENDAL_UNSUPPORTED));
         EXPECT_EQ(read("missing", opts), error(OPENDAL_UNSUPPORTED));
+        set(opts, "");
+        EXPECT_EQ(read("file", opts), error(OPENDAL_UNSUPPORTED));
+        set(opts, nullptr);
+        EXPECT_EQ(read("file", opts), "0123456789abcdef");
         opendal_read_options_free(opts);
     }
 

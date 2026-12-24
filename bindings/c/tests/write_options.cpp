@@ -93,6 +93,10 @@ ASSERT_SIGNATURE(opendal_write_options_set_if_match,
     void (*)(struct opendal_write_options*, const char*));
 ASSERT_SIGNATURE(opendal_write_options_set_if_none_match,
     void (*)(struct opendal_write_options*, const char*));
+ASSERT_SIGNATURE(opendal_write_options_set_if_version_match,
+    void (*)(struct opendal_write_options*, const char*));
+ASSERT_SIGNATURE(opendal_write_options_set_if_version_not_match,
+    void (*)(struct opendal_write_options*, const char*));
 ASSERT_SIGNATURE(opendal_write_options_set_if_not_exists,
     void (*)(struct opendal_write_options*, bool));
 ASSERT_SIGNATURE(opendal_write_options_set_concurrent,
@@ -378,6 +382,24 @@ TEST_F(OpendalWriteOptionsMemoryTest, UnsupportedOptionsFailFirst)
         opendal_write_options_free(opts);
     }
     EXPECT_EQ(read("missing"), error(OPENDAL_NOT_FOUND));
+}
+
+TEST_F(OpendalWriteOptionsMemoryTest, VersionConditionsCanBeCleared)
+{
+    for (auto set : { opendal_write_options_set_if_version_match,
+             opendal_write_options_set_if_version_not_match }) {
+        opendal_write_options* opts = opendal_write_options_new();
+        for (const char* version : { "", "v1" }) {
+            set(opts, version);
+            EXPECT_EQ(write_with("file", opts), error(OPENDAL_UNSUPPORTED));
+            EXPECT_EQ(writer("missing", opts), "create " + error(OPENDAL_UNSUPPORTED));
+        }
+        EXPECT_EQ(read("missing"), error(OPENDAL_NOT_FOUND));
+        set(opts, nullptr);
+        EXPECT_EQ(write_with("file", opts), "ok");
+        EXPECT_EQ(writer("file", opts), "create ok, write ok, write ok, close ok");
+        opendal_write_options_free(opts);
+    }
 }
 
 // Creating a writer does not access storage, so on memory an existing file

@@ -26,10 +26,11 @@ The first operator initializes the library for the process. Restart the process
 to change the library or retry a failed load.
 See the [source build instructions](CONTRIBUTING.md#run-the-guide).
 
-The Go binding resolves the native read limit setter when the first operator
-initializes, even if no caller sets a read limit. Rebuild or upgrade any
-externally supplied `libopendal_c` to match the Go binding, whether you set
-`OPENDAL_C_LIB_PATH` or use the system loader.
+The first operator resolves the native setters for `ReadWithLimit`,
+`ReadWithIfVersionMatch`, and `ReadWithIfVersionNotMatch` even if you omit
+these options. Rebuild or upgrade any externally supplied `libopendal_c` to
+match the Go binding, whether you set `OPENDAL_C_LIB_PATH` or use the system
+loader.
 
 #### `opendal_capability` layout
 
@@ -60,15 +61,23 @@ The C list, stat, delete, read, reader, write, and copy options are now opaque
 handles that own their strings and write metadata. Go callers continue to use
 the existing functional options.
 
-Use `ReaderWithIfVersionMatch` or `ReaderWithIfVersionNotMatch` to condition
-a reader on the object's version. The first operator resolves both native
-setters even if you never open a reader. Rebuild or upgrade an externally
-supplied `libopendal_c` to match the Go binding.
+`StatWithIfVersionMatch` and `StatWithIfVersionNotMatch` condition `Stat` on
+an object's version. For `Reader`, use `ReaderWithIfVersionMatch` or
+`ReaderWithIfVersionNotMatch`. The first operator resolves all four native
+setters even if you never call `Stat` or `Reader`. Rebuild or upgrade an
+external `libopendal_c` to match the Go binding. Bundled releases include
+the matching library.
 
 `WriteWithContentLanguage("fr-CA, en")` sets the best-effort Content-Language
 header. If you supply `libopendal_c` externally, upgrade or rebuild it to match
 the Go binding. The first operator resolves `opendal_write_options_set_content_language`
 even when you omit this option. Bundled releases include the matching library.
+
+`Write` and `Writer` accept `WriteWithIfVersionMatch` and
+`WriteWithIfVersionNotMatch`. If you supply `libopendal_c` externally, rebuild
+or upgrade it alongside the Go binding. The first operator resolves
+`opendal_write_options_set_if_version_match` and
+`opendal_write_options_set_if_version_not_match` even for unconditional writes.
 
 Use `CopyWithReplaceMetadata(true)` with `Copy` or `Copier` to clear the
 copied metadata, including for a same-path copy. Check the operator's

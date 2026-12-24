@@ -15,7 +15,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use bytes::Bytes;
 use dav_server_opendalfs::OpendalFs;
 use dav_server_opendalfs::dav_server::DavHandler;
@@ -2084,5 +2084,94 @@ async fn test_path_below_file_is_not_found() -> Result<()> {
         assert_eq!(op.read("file").await?.to_bytes().as_ref(), b"content");
         assert!(!op.exists("dst").await?, "{label}");
     }
+    Ok(())
+}
+
+async fn move_overwrite(op: &Operator, from: &str, to: &str) -> Result<StatusCode> {
+    let dav = DavHandler::builder()
+        .filesystem(OpendalFs::new(op.clone()))
+        .build_handler();
+    let request = Request::builder()
+        .method("MOVE")
+        .uri(from)
+        .header("Destination", to)
+        .header("Overwrite", "T")
+        .body(Body::empty())?;
+    Ok(dav_request(&dav, request).await?.0)
+}
+
+async fn assert_content(op: &Operator, path: &str, expected: &str) -> Result<()> {
+    let content = op.read(path).await.with_context(|| path.to_string())?;
+    assert_eq!(content.to_bytes().as_ref(), expected.as_bytes(), "{path}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_failed_move_keeps_existing_destination() -> Result<()> {
+    // Memory has no rename. The second backend advertises it but always fails.
+    let without_rename = Operator::new(opendal::services::Memory::default())?;
+    for op in [without_rename.clone(), deny_dir_rename_op(None)] {
+        op.write("src.txt", "new").await?;
+        op.write("dst.txt", "old").await?;
+        let status = move_overwrite(&op, "/src.txt", "/dst.txt").await?;
+        assert_content(&op, "src.txt", "new").await?;
+        assert_content(&op, "dst.txt", "old").await?;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    // Without rename, neither a file nor a non-empty collection can be moved.
+    let op = without_rename;
+    op.write("src/file.txt", "new").await?;
+    op.write("dst/file.txt", "old").await?;
+    for (from, to) in [
+        ("/src.txt", "/dst/"),
+        ("/src/", "/dst/"),
+        ("/src/", "/dst.txt"),
+    ] {
+        let status = move_overwrite(&op, from, to).await?;
+        assert_content(&op, "src.txt", "new").await?;
+        assert_content(&op, "dst.txt", "old").await?;
+        assert_content(&op, "src/file.txt", "new").await?;
+        assert_content(&op, "dst/file.txt", "old").await?;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{from} to {to}");
+    }
+
+    // An empty collection can still replace the destination.
+    op.create_dir("empty/").await?;
+    assert_eq!(
+        move_overwrite(&op, "/empty/", "/dst/").await?,
+        StatusCode::NO_CONTENT
+    );
+    assert!(op.exists("dst/").await?);
+    assert!(!op.exists("dst/file.txt").await?);
+    assert!(!op.exists("empty/").await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_move_replaces_file_but_not_its_own_parent_or_child() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let op = Operator::new(Fs::default().root(root.path().to_str().unwrap()))?;
+    op.write("dir/src.txt", "new").await?;
+    op.write("dst.txt", "old").await?;
+
+    // Removing the destination would also remove the source.
+    let status = move_overwrite(&op, "/dir/src.txt", "/dir").await?;
+    assert_content(&op, "dir/src.txt", "new").await?;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Removing the destination would remove part of the source.
+    op.write("dir/sub/old.txt", "old").await?;
+    let status = move_overwrite(&op, "/dir/", "/dir/sub/").await?;
+    assert_content(&op, "dir/sub/old.txt", "old").await?;
+    assert_content(&op, "dir/src.txt", "new").await?;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    assert_eq!(
+        move_overwrite(&op, "/dir/src.txt", "/dst.txt").await?,
+        StatusCode::NO_CONTENT
+    );
+    assert_content(&op, "dst.txt", "new").await?;
+    assert!(!op.exists("dir/src.txt").await?);
     Ok(())
 }

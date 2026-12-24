@@ -488,10 +488,11 @@ func newOpendalStatOptions(ffi *bindings, o *statOptions) (*opendalStatOptions, 
 //
 // Go supports the ETag conditions `DeleteWithIfMatch` and `DeleteWithIfNoneMatch`
 // and the version conditions `DeleteWithIfVersionMatch` and
-// `DeleteWithIfVersionNotMatch`. `DeleteWithRecursive` controls traversal.
-// Selecting a version with `DeleteWithVersion` fails with an `*Error` whose
-// `Code()` is `CodeUnsupported` if the operator lacks
-// `Capability.DeleteWithVersion`, even if the path is missing.
+// `DeleteWithIfVersionNotMatch`. `DeleteWithIfNotChanged` derives a condition from
+// metadata. `DeleteWithRecursive` controls traversal. Selecting a version with
+// `DeleteWithVersion` fails with an `*Error` whose `Code()` is `CodeUnsupported`
+// if the operator lacks `Capability.DeleteWithVersion`, even if the path is
+// missing.
 //
 // Each condition checks the file currently stored at the delete path, and
 // every condition must hold for the delete to proceed:
@@ -630,6 +631,30 @@ func DeleteWithIfVersionNotMatch(ifVersionNotMatch string) WithDeleteFn {
 	}
 }
 
+// DeleteWithIfNotChanged sets the if_not_changed option.
+//
+// Delete only when the file at the delete path still has the identity
+// recorded in this metadata.
+//
+// Pass metadata previously returned by OpenDAL for the same path.
+// OpenDAL derives a version match when the service supports version
+// conditions and the metadata contains a version. Otherwise it uses a
+// non-weak ETag if present. A changed or missing file fails the delete
+// with an `*Error` whose `Code()` is `CodeConditionNotMatch`, as does combining this
+// option with a conflicting `DeleteWithIfMatch` or `DeleteWithIfVersionMatch` value.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not support the derived primitive condition, and
+// an `*Error` whose `Code()` is `CodeConfigInvalid` when the metadata contains neither
+// a version nor a non-weak ETag.
+//
+// Pass nil to clear an earlier condition set by this option.
+func DeleteWithIfNotChanged(metadata *Metadata) WithDeleteFn {
+	return func(o *deleteOptions) {
+		o.ifNotChanged = metadata
+	}
+}
+
 type deleteOptions struct {
 	version           *string
 	recursive         bool
@@ -637,6 +662,7 @@ type deleteOptions struct {
 	ifNoneMatch       *string
 	ifVersionMatch    *string
 	ifVersionNotMatch *string
+	ifNotChanged      *Metadata
 }
 
 func parseDeleteOptions(opts ...WithDeleteFn) *deleteOptions {
@@ -699,6 +725,15 @@ func newOpendalDeleteOptions(ffi *bindings, o *deleteOptions) (*opendalDeleteOpt
 		}
 		ffi.cDeleteOptionsSetIfVersionNotMatch(cOpts, ptr)
 		runtime.KeepAlive(ptr)
+	}
+	if o.ifNotChanged != nil {
+		meta, err := ffi.newConditionMetadata(o.ifNotChanged)
+		if err != nil {
+			ffi.cDeleteOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cDeleteOptionsSetIfNotChanged(cOpts, meta)
+		ffi.cMetadataFree(meta)
 	}
 	return cOpts, nil
 }
@@ -1518,7 +1553,9 @@ func newOpendalReaderOptions(ffi *bindings, o *readerOptions) (*opendalReaderOpt
 //     visible file unchanged.
 //     `Operator.Writer` does not access storage, so depending on the service, a
 //     check against the stored file fails `Writer.Write` or `Writer.Close` on the
-//     returned `Writer`.
+//     returned `Writer`. Combining `WriteWithIfNotChanged` with a
+//     conflicting `WriteWithIfMatch` or `WriteWithIfVersionMatch` fails before the writer
+//     exists, without accessing storage.
 //   - A condition the service does not advertise through its capability fails
 //     the write with an `*Error` whose `Code()` is `CodeUnsupported`; OpenDAL never
 //     silently drops a condition. A service that cannot preserve a
@@ -1898,6 +1935,30 @@ func WriteWithExpires(expires time.Duration) WithWriteFn {
 	}
 }
 
+// WriteWithIfNotChanged sets the if_not_changed option.
+//
+// Write only when the file at the write path still has the identity
+// recorded in this metadata.
+//
+// Pass metadata previously returned by OpenDAL for the same path.
+// OpenDAL derives a version match when the service supports version
+// conditions and the metadata contains a version. Otherwise it uses a
+// non-weak ETag if present. A changed or missing file fails the write
+// with an `*Error` whose `Code()` is `CodeConditionNotMatch`, as does combining this
+// option with a conflicting `WriteWithIfMatch` or `WriteWithIfVersionMatch` value.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not support the derived primitive condition, and
+// an `*Error` whose `Code()` is `CodeConfigInvalid` when the metadata contains neither
+// a version nor a non-weak ETag.
+//
+// Pass nil to clear an earlier condition set by this option.
+func WriteWithIfNotChanged(metadata *Metadata) WithWriteFn {
+	return func(o *writeOptions) {
+		o.ifNotChanged = metadata
+	}
+}
+
 type writeOptions struct {
 	append             bool
 	cacheControl       *string
@@ -1914,6 +1975,7 @@ type writeOptions struct {
 	ifVersionMatch     *string
 	ifVersionNotMatch  *string
 	expires            *time.Duration
+	ifNotChanged       *Metadata
 }
 
 func parseWriteOptions(opts ...WithWriteFn) *writeOptions {
@@ -2044,6 +2106,15 @@ func newOpendalWriteOptions(ffi *bindings, o *writeOptions) (*opendalWriteOption
 			return nil, &Error{code: CodeConfigInvalid, message: "expires cannot be negative"}
 		}
 		ffi.cWriteOptionsSetExpires(cOpts, uint64(*o.expires))
+	}
+	if o.ifNotChanged != nil {
+		meta, err := ffi.newConditionMetadata(o.ifNotChanged)
+		if err != nil {
+			ffi.cWriteOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cWriteOptionsSetIfNotChanged(cOpts, meta)
+		ffi.cMetadataFree(meta)
 	}
 	return cOpts, nil
 }
@@ -2551,6 +2622,7 @@ type optionsBindings struct {
 	cDeleteOptionsSetIfNoneMatch              func(*opendalDeleteOptions, *byte)
 	cDeleteOptionsSetIfVersionMatch           func(*opendalDeleteOptions, *byte)
 	cDeleteOptionsSetIfVersionNotMatch        func(*opendalDeleteOptions, *byte)
+	cDeleteOptionsSetIfNotChanged             func(*opendalDeleteOptions, *opendalMetadata)
 	cDeleteOptionsFree                        func(*opendalDeleteOptions)
 	cReadOptionsNew                           func() *opendalReadOptions
 	cReadOptionsSetRange                      func(*opendalReadOptions, uint64, uint64)
@@ -2601,6 +2673,7 @@ type optionsBindings struct {
 	cWriteOptionsSetIfVersionMatch            func(*opendalWriteOptions, *byte)
 	cWriteOptionsSetIfVersionNotMatch         func(*opendalWriteOptions, *byte)
 	cWriteOptionsSetExpires                   func(*opendalWriteOptions, uint64)
+	cWriteOptionsSetIfNotChanged              func(*opendalWriteOptions, *opendalMetadata)
 	cWriteOptionsFree                         func(*opendalWriteOptions)
 	cCopyOptionsNew                           func() *opendalCopyOptions
 	cCopyOptionsSetIfNotExists                func(*opendalCopyOptions, bool)
@@ -2652,6 +2725,7 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_delete_options_set_if_none_match", &ffi.cDeleteOptionsSetIfNoneMatch},
 		{"opendal_delete_options_set_if_version_match", &ffi.cDeleteOptionsSetIfVersionMatch},
 		{"opendal_delete_options_set_if_version_not_match", &ffi.cDeleteOptionsSetIfVersionNotMatch},
+		{"opendal_delete_options_set_if_not_changed", &ffi.cDeleteOptionsSetIfNotChanged},
 		{"opendal_delete_options_free", &ffi.cDeleteOptionsFree},
 		{"opendal_read_options_new", &ffi.cReadOptionsNew},
 		{"opendal_read_options_set_range", &ffi.cReadOptionsSetRange},
@@ -2702,6 +2776,7 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_write_options_set_if_version_match", &ffi.cWriteOptionsSetIfVersionMatch},
 		{"opendal_write_options_set_if_version_not_match", &ffi.cWriteOptionsSetIfVersionNotMatch},
 		{"opendal_write_options_set_expires", &ffi.cWriteOptionsSetExpires},
+		{"opendal_write_options_set_if_not_changed", &ffi.cWriteOptionsSetIfNotChanged},
 		{"opendal_write_options_free", &ffi.cWriteOptionsFree},
 		{"opendal_copy_options_new", &ffi.cCopyOptionsNew},
 		{"opendal_copy_options_set_if_not_exists", &ffi.cCopyOptionsSetIfNotExists},

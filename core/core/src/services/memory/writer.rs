@@ -26,7 +26,7 @@ pub struct MemoryWriter {
     core: Arc<MemoryCore>,
     path: String,
     op: OpWrite,
-    buf: Option<oio::QueueBuf>,
+    buf: oio::QueueBuf,
 }
 
 impl MemoryWriter {
@@ -35,22 +35,20 @@ impl MemoryWriter {
             core,
             path,
             op,
-            buf: None,
+            buf: oio::QueueBuf::new(),
         }
     }
 }
 
 impl oio::Write for MemoryWriter {
     async fn write(&mut self, bs: Buffer) -> Result<()> {
-        let mut buf = self.buf.take().unwrap_or_default();
-        buf.push(bs);
-        self.buf = Some(buf);
+        self.buf.push(bs);
         Ok(())
     }
 
     async fn close(&mut self) -> Result<Metadata> {
-        let buf = self.buf.take().unwrap_or_default();
-        let content = buf.collect();
+        // Keep the buffer so that a failed conditional insert can be retried.
+        let content = self.buf.clone().collect();
 
         let mut metadata = if self.path.is_empty() || self.path.ends_with('/') {
             MetadataBuilder::dir()
@@ -98,7 +96,7 @@ impl oio::Write for MemoryWriter {
     }
 
     async fn abort(&mut self) -> Result<()> {
-        self.buf = None;
+        self.buf.clear();
         Ok(())
     }
 }

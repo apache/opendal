@@ -286,6 +286,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_writer_close_retry_keeps_content() -> Result<()> {
+        let op = Operator::new(services::Memory::default())?;
+        let path = "test.txt";
+        op.write(path, "old").await?;
+
+        let mut writer = op.writer_with(path).if_not_exists(true).await?;
+        writer.write("hello, ").await?;
+        writer.write("world").await?;
+        for _ in 0..2 {
+            let err = writer.close().await.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
+            assert_eq!(op.read(path).await?.to_vec(), b"old");
+        }
+
+        op.delete(path).await?;
+        let written = writer.close().await?;
+        assert_eq!(op.read(path).await?.to_vec(), b"hello, world");
+        assert_eq!(written.content_length(), 12);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_write_after_failed_close_keeps_content() -> Result<()> {
+        let op = Operator::new(services::Memory::default())?;
+        let path = "test.txt";
+        op.write(path, "old").await?;
+
+        let mut writer = op.writer_with(path).if_not_exists(true).await?;
+        writer.write("hello, ").await?;
+        writer.close().await.unwrap_err();
+        op.delete(path).await?;
+        writer.write("world").await?;
+        writer.close().await?;
+        assert_eq!(op.read(path).await?.to_vec(), b"hello, world");
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn test_list_with_start_after() {
         // (name, path, recursive, start_after, expected)
         let cases: &[(&str, &str, bool, &str, &[&str])] = &[

@@ -342,13 +342,15 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
             ("chunk", Repr::OptionalUsize, "chunk"),
             ("user_metadata", Repr::MetadataPairs, "userMetadata"),
             ("content_language", Repr::String, "contentLanguage"),
+            ("if_version_match", Repr::String, "ifVersionMatch"),
+            ("if_version_not_match", Repr::String, "ifVersionNotMatch"),
         ],
         binding_note: None,
         docs: &[],
         // C and Go write through `opendal_operator_write_with()` and
         // `Operator.Write`, or through a writer, and have no
-        // `if_not_changed`, `if_version_match`, or reader metadata. Each
-        // rewrite starts its own line, so it wraps as the lines around it.
+        // `if_not_changed` or reader metadata. Each rewrite starts its
+        // own line, so it wraps as the lines around it.
         rewrites: &[
             Rewrite {
                 core: " Creating a writer does not access storage, so\n\
@@ -1852,6 +1854,8 @@ mod tests {
             "    /// Use `opendal_metadata_content_language()` on the result of a later\n",
             "    /// `opendal_operator_write_with()` without `chunk` passes the whole buffer to the\n",
             "    /// `if_not_exists` when you only need to guard against\n",
+            "    /// `OPENDAL_CAP_WRITE_WITH_IF_VERSION_MATCH`.\n",
+            "    /// `OPENDAL_CAP_WRITE_WITH_IF_VERSION_NOT_MATCH`.\n",
             "    /// Sets concurrent copy operations for `opendal_operator_copy_with()` and for\n",
             "    /// the value to plan copied ranges. An incorrect value can therefore cause\n",
             "    /// selecting an immutable `source_version`. Otherwise omit it if the\n",
@@ -1879,6 +1883,8 @@ mod tests {
             "// Use `Metadata.ContentLanguage` on the result of a later `Operator.Stat`\n",
             "// `Operator.Write` without `WriteWithChunk` passes the whole buffer to the service\n",
             "// `WriteWithIfNotExists` when you only need to guard against\n",
+            "// `Capability.WriteWithIfVersionMatch`.\n",
+            "// `Capability.WriteWithIfVersionNotMatch`.\n",
             "// Sets concurrent copy operations for `Operator.Copy` and for the `Copier`\n",
             "// the value to plan copied ranges. An incorrect value can therefore cause\n",
             "// selecting an immutable `CopyWithSourceVersion`. Otherwise omit it if the\n",
@@ -2493,6 +2499,8 @@ mod tests {
             ("WriteOptions", "if_not_exists"),
             ("WriteOptions", "user_metadata"),
             ("WriteOptions", "content_language"),
+            ("WriteOptions", "if_version_match"),
+            ("WriteOptions", "if_version_not_match"),
             ("CopyOptions", "source_version"),
             ("CopyOptions", "source_content_length_hint"),
         ] {

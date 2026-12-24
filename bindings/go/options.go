@@ -1653,6 +1653,46 @@ func WriteWithContentLanguage(contentLanguage string) WithWriteFn {
 	}
 }
 
+// WriteWithIfVersionMatch sets the if_version_match option.
+//
+// Write only when the file at the write path has this exact version.
+//
+// The condition succeeds when the file exists and its version equals
+// this value. A file with a different version, or a missing file, fails
+// the write with an `*Error` whose `Code()` is `CodeConditionNotMatch`.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.WriteWithIfVersionMatch`.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func WriteWithIfVersionMatch(ifVersionMatch string) WithWriteFn {
+	return func(o *writeOptions) {
+		o.ifVersionMatch = &ifVersionMatch
+	}
+}
+
+// WriteWithIfVersionNotMatch sets the if_version_not_match option.
+//
+// Write only when the file at the write path does not have this
+// version.
+//
+// The condition succeeds when the file exists with a different version.
+// A file whose version equals this value fails the write with
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`. When no file exists at the
+// write path, no portable behavior is defined.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.WriteWithIfVersionNotMatch`.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func WriteWithIfVersionNotMatch(ifVersionNotMatch string) WithWriteFn {
+	return func(o *writeOptions) {
+		o.ifVersionNotMatch = &ifVersionNotMatch
+	}
+}
+
 type writeOptions struct {
 	append             bool
 	cacheControl       *string
@@ -1666,6 +1706,8 @@ type writeOptions struct {
 	chunk              uint
 	userMetadata       map[string]string
 	contentLanguage    *string
+	ifVersionMatch     *string
+	ifVersionNotMatch  *string
 }
 
 func parseWriteOptions(opts ...WithWriteFn) *writeOptions {
@@ -1770,6 +1812,24 @@ func newOpendalWriteOptions(ffi *bindings, o *writeOptions) (*opendalWriteOption
 			return nil, err
 		}
 		ffi.cWriteOptionsSetContentLanguage(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.ifVersionMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifVersionMatch)
+		if err != nil {
+			ffi.cWriteOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cWriteOptionsSetIfVersionMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.ifVersionNotMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifVersionNotMatch)
+		if err != nil {
+			ffi.cWriteOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cWriteOptionsSetIfVersionNotMatch(cOpts, ptr)
 		runtime.KeepAlive(ptr)
 	}
 	return cOpts, nil
@@ -2055,6 +2115,8 @@ type optionsBindings struct {
 	cWriteOptionsSetChunk                     func(*opendalWriteOptions, uint)
 	cWriteOptionsSetUserMetadata              func(*opendalWriteOptions, *opendalWriteUserMetadataPair, uint)
 	cWriteOptionsSetContentLanguage           func(*opendalWriteOptions, *byte)
+	cWriteOptionsSetIfVersionMatch            func(*opendalWriteOptions, *byte)
+	cWriteOptionsSetIfVersionNotMatch         func(*opendalWriteOptions, *byte)
 	cWriteOptionsFree                         func(*opendalWriteOptions)
 	cCopyOptionsNew                           func() *opendalCopyOptions
 	cCopyOptionsSetIfNotExists                func(*opendalCopyOptions, bool)
@@ -2137,6 +2199,8 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_write_options_set_chunk", &ffi.cWriteOptionsSetChunk},
 		{"opendal_write_options_set_user_metadata", &ffi.cWriteOptionsSetUserMetadata},
 		{"opendal_write_options_set_content_language", &ffi.cWriteOptionsSetContentLanguage},
+		{"opendal_write_options_set_if_version_match", &ffi.cWriteOptionsSetIfVersionMatch},
+		{"opendal_write_options_set_if_version_not_match", &ffi.cWriteOptionsSetIfVersionNotMatch},
 		{"opendal_write_options_free", &ffi.cWriteOptionsFree},
 		{"opendal_copy_options_new", &ffi.cCopyOptionsNew},
 		{"opendal_copy_options_set_if_not_exists", &ffi.cCopyOptionsSetIfNotExists},

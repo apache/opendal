@@ -122,6 +122,8 @@ var (
 	_ func(userMetadata map[string]string) WithWriteFn = WriteWithUserMetadata
 	_ func(ifMatch string) WithWriteFn                 = WriteWithIfMatch
 	_ func(ifNoneMatch string) WithWriteFn             = WriteWithIfNoneMatch
+	_ func(ifVersionMatch string) WithWriteFn          = WriteWithIfVersionMatch
+	_ func(ifVersionNotMatch string) WithWriteFn       = WriteWithIfVersionNotMatch
 	_ func(ifNotExists bool) WithWriteFn               = WriteWithIfNotExists
 	_ func(concurrent uint) WithWriteFn                = WriteWithConcurrent
 	_ func(chunk uint) WithWriteFn                     = WriteWithChunk
@@ -236,7 +238,8 @@ func TestWriteOptionsExportedSet(t *testing.T) {
 	want := []string{
 		"WriteWithAppend", "WriteWithCacheControl", "WriteWithChunk", "WriteWithConcurrent",
 		"WriteWithContentDisposition", "WriteWithContentEncoding", "WriteWithContentLanguage", "WriteWithContentType",
-		"WriteWithIfMatch", "WriteWithIfNoneMatch", "WriteWithIfNotExists", "WriteWithUserMetadata",
+		"WriteWithIfMatch", "WriteWithIfNoneMatch", "WriteWithIfNotExists",
+		"WriteWithIfVersionMatch", "WriteWithIfVersionNotMatch", "WriteWithUserMetadata",
 	}
 	if !slices.Equal(options, want) {
 		t.Fatalf("exported write options = %v, want %v", options, want)
@@ -1346,9 +1349,7 @@ func TestWriteOptionsOnMemory(t *testing.T) {
 		}
 	})
 
-	// Memory advertises none of append, if_match, and if_none_match, so each
-	// fails the write and Operator.Writer before storage is accessed, even
-	// for a missing path.
+	// Memory rejects these options before accessing storage, even on a missing path.
 	for _, tc := range []struct {
 		name string
 		opt  WithWriteFn
@@ -1358,6 +1359,10 @@ func TestWriteOptionsOnMemory(t *testing.T) {
 		{"empty_if_match", WriteWithIfMatch("")},
 		{"if_none_match", WriteWithIfNoneMatch(`"x"`)},
 		{"empty_if_none_match", WriteWithIfNoneMatch("")},
+		{"if_version_match", WriteWithIfVersionMatch("v1")},
+		{"empty_if_version_match", WriteWithIfVersionMatch("")},
+		{"if_version_not_match", WriteWithIfVersionNotMatch("v2")},
+		{"empty_if_version_not_match", WriteWithIfVersionNotMatch("")},
 	} {
 		for _, path := range []string{"file", "missing"} {
 			t.Run(tc.name+"_"+path, func(t *testing.T) {
@@ -1395,13 +1400,15 @@ func TestWriteOptionsReachC(t *testing.T) {
 	ffi := &bindings{}
 	ffi.cWriteOptionsNew = func() *opendalWriteOptions { return &opendalWriteOptions{} }
 	for name, setter := range map[string]*func(*opendalWriteOptions, *byte){
-		"cache_control":       &ffi.cWriteOptionsSetCacheControl,
-		"content_type":        &ffi.cWriteOptionsSetContentType,
-		"content_disposition": &ffi.cWriteOptionsSetContentDisposition,
-		"content_encoding":    &ffi.cWriteOptionsSetContentEncoding,
-		"content_language":    &ffi.cWriteOptionsSetContentLanguage,
-		"if_match":            &ffi.cWriteOptionsSetIfMatch,
-		"if_none_match":       &ffi.cWriteOptionsSetIfNoneMatch,
+		"cache_control":        &ffi.cWriteOptionsSetCacheControl,
+		"content_type":         &ffi.cWriteOptionsSetContentType,
+		"content_disposition":  &ffi.cWriteOptionsSetContentDisposition,
+		"content_encoding":     &ffi.cWriteOptionsSetContentEncoding,
+		"content_language":     &ffi.cWriteOptionsSetContentLanguage,
+		"if_match":             &ffi.cWriteOptionsSetIfMatch,
+		"if_none_match":        &ffi.cWriteOptionsSetIfNoneMatch,
+		"if_version_match":     &ffi.cWriteOptionsSetIfVersionMatch,
+		"if_version_not_match": &ffi.cWriteOptionsSetIfVersionNotMatch,
 	} {
 		*setter = func(_ *opendalWriteOptions, value *byte) {
 			if value == nil {
@@ -1444,6 +1451,8 @@ func TestWriteOptionsReachC(t *testing.T) {
 		WriteWithUserMetadata(map[string]string{"a": "1", "b": "2"}),
 		WriteWithIfMatch(`"m"`),
 		WriteWithIfNoneMatch(`"n"`),
+		WriteWithIfVersionMatch("v1"),
+		WriteWithIfVersionNotMatch("v2"),
 		WriteWithIfNotExists(true),
 		WriteWithConcurrent(4),
 		WriteWithChunk(1024),
@@ -1452,18 +1461,20 @@ func TestWriteOptionsReachC(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]any{
-		"append":              true,
-		"cache_control":       "max-age=60",
-		"content_type":        "text/plain",
-		"content_disposition": "attachment",
-		"content_encoding":    "gzip",
-		"content_language":    "fr-CA, en",
-		"user_metadata":       map[string]string{"a": "1", "b": "2"},
-		"if_match":            `"m"`,
-		"if_none_match":       `"n"`,
-		"if_not_exists":       true,
-		"concurrent":          uint(4),
-		"chunk":               uint(1024),
+		"append":               true,
+		"cache_control":        "max-age=60",
+		"content_type":         "text/plain",
+		"content_disposition":  "attachment",
+		"content_encoding":     "gzip",
+		"content_language":     "fr-CA, en",
+		"user_metadata":        map[string]string{"a": "1", "b": "2"},
+		"if_match":             `"m"`,
+		"if_none_match":        `"n"`,
+		"if_version_match":     "v1",
+		"if_version_not_match": "v2",
+		"if_not_exists":        true,
+		"concurrent":           uint(4),
+		"chunk":                uint(1024),
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("C setters got %v, want %v", got, want)
@@ -1480,6 +1491,8 @@ func TestWriteOptionsReachC(t *testing.T) {
 		WriteWithIfMatch(`"x"`),
 		WriteWithIfMatch(""),
 		WriteWithIfNoneMatch(""),
+		WriteWithIfVersionMatch(""),
+		WriteWithIfVersionNotMatch(""),
 		WriteWithConcurrent(0),
 		WriteWithChunk(0),
 	))
@@ -1487,6 +1500,7 @@ func TestWriteOptionsReachC(t *testing.T) {
 		"append": false, "if_not_exists": false,
 		"cache_control": "", "content_type": "", "content_disposition": "", "content_encoding": "",
 		"content_language": "", "if_match": "", "if_none_match": "",
+		"if_version_match": "", "if_version_not_match": "",
 	}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("zero options reached C setters %v, err %v, want %v", got, err, want)
@@ -1506,13 +1520,15 @@ func TestWriteOptionsReachC(t *testing.T) {
 // and frees the C options once.
 func TestWriteOptionsRejectInvalidStrings(t *testing.T) {
 	options := map[string]func(string) WithWriteFn{
-		"cache_control":       WriteWithCacheControl,
-		"content_type":        WriteWithContentType,
-		"content_disposition": WriteWithContentDisposition,
-		"content_encoding":    WriteWithContentEncoding,
-		"content_language":    WriteWithContentLanguage,
-		"if_match":            WriteWithIfMatch,
-		"if_none_match":       WriteWithIfNoneMatch,
+		"cache_control":        WriteWithCacheControl,
+		"content_type":         WriteWithContentType,
+		"content_disposition":  WriteWithContentDisposition,
+		"content_encoding":     WriteWithContentEncoding,
+		"content_language":     WriteWithContentLanguage,
+		"if_match":             WriteWithIfMatch,
+		"if_none_match":        WriteWithIfNoneMatch,
+		"if_version_match":     WriteWithIfVersionMatch,
+		"if_version_not_match": WriteWithIfVersionNotMatch,
 		"user_metadata_key": func(key string) WithWriteFn {
 			return WriteWithUserMetadata(map[string]string{key: "v"})
 		},
@@ -1540,6 +1556,7 @@ func TestWriteOptionsRejectInvalidStrings(t *testing.T) {
 					&ffi.cWriteOptionsSetContentDisposition, &ffi.cWriteOptionsSetContentEncoding,
 					&ffi.cWriteOptionsSetContentLanguage,
 					&ffi.cWriteOptionsSetIfMatch, &ffi.cWriteOptionsSetIfNoneMatch,
+					&ffi.cWriteOptionsSetIfVersionMatch, &ffi.cWriteOptionsSetIfVersionNotMatch,
 				} {
 					*setter = func(*opendalWriteOptions, *byte) {
 						setterCalled = true

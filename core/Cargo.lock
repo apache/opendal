@@ -7595,9 +7595,11 @@ dependencies = [
 name = "opendal-layer-otelmetrics"
 version = "0.60.0"
 dependencies = [
+ "http 1.5.0",
  "opendal-core",
  "opendal-layer-observe-metrics-common",
  "opentelemetry",
+ "opentelemetry_sdk",
 ]
 
 [[package]]

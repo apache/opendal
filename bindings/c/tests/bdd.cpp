@@ -529,25 +529,49 @@ TEST(OpendalRenameTest, DestinationConditionOnFs)
     opendal_operator_options* config = opendal_operator_options_new();
     opendal_operator_options_set(config, "root", root);
     opendal_operator* op = nullptr;
-    ASSERT_EQ(opendal_operator_new("fs", config, &op), nullptr);
+    opendal_error* err = opendal_operator_new("fs", config, &op);
     opendal_operator_options_free(config);
+    if (err != nullptr) {
+        opendal_error_free(err);
+        EXPECT_EQ(rmdir(root), 0);
+        FAIL() << "Failed to create fs operator";
+    }
+
+    opendal_operator_info* info = opendal_operator_info_new(op);
+    opendal_capability cap = {};
+    EXPECT_EQ(opendal_operator_info_get_capability(info, &cap, sizeof(cap)), sizeof(cap));
+    opendal_operator_info_free(info);
+    const bool supports_condition = opendal_capability_has(&cap, OPENDAL_CAP_RENAME_WITH_IF_NOT_EXISTS);
+
+    auto expect_success = [](opendal_error* error) {
+        if (error != nullptr) {
+            ADD_FAILURE() << "Unexpected OpenDAL error " << error->code;
+            opendal_error_free(error);
+        }
+    };
 
     uint8_t content[] = "source";
     opendal_bytes data = { content, sizeof(content) - 1 };
-    ASSERT_EQ(opendal_operator_write(op, "src", &data), nullptr);
+    expect_success(opendal_operator_write(op, "src", &data));
     opendal_rename_options* opts = opendal_rename_options_new();
-    ASSERT_EQ(opendal_operator_rename_with(op, "src", "dest", opts), nullptr);
+    expect_success(opendal_operator_rename_with(op, "src", "dest", opts));
     opendal_rename_options_set_if_not_exists(opts, true);
-    opendal_error* err = opendal_operator_rename_with(op, "dest", "src", opts);
-    ASSERT_NE(err, nullptr);
-    EXPECT_EQ(err->code, OPENDAL_UNSUPPORTED);
-    opendal_error_free(err);
+    if (supports_condition) {
+        expect_success(opendal_operator_rename_with(op, "dest", "src", opts));
+        expect_success(opendal_operator_write(op, "dest", &data));
+    }
+    err = opendal_operator_rename_with(op, "dest", "src", opts);
+    EXPECT_NE(err, nullptr);
+    if (err != nullptr) {
+        EXPECT_EQ(err->code, supports_condition ? OPENDAL_CONDITION_NOT_MATCH : OPENDAL_UNSUPPORTED);
+        opendal_error_free(err);
+    }
 
     opendal_rename_options_set_if_not_exists(opts, false);
-    EXPECT_EQ(opendal_operator_rename_with_options_and_cancel(op, "dest", "src", opts, nullptr), nullptr);
+    expect_success(opendal_operator_rename_with_options_and_cancel(op, "dest", "src", opts, nullptr));
     opendal_rename_options_free(opts);
-    EXPECT_EQ(opendal_operator_rename_with(op, "src", "dest", nullptr), nullptr);
-    EXPECT_EQ(opendal_operator_delete(op, "dest"), nullptr);
+    expect_success(opendal_operator_rename_with(op, "src", "dest", nullptr));
+    expect_success(opendal_operator_delete(op, "dest"));
     opendal_operator_free(op);
     EXPECT_EQ(rmdir(root), 0);
 }

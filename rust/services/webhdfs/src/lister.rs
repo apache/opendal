@@ -31,6 +31,8 @@ pub struct WebhdfsLister {
     core: Arc<WebhdfsCore>,
     ctx: OperationContext,
     path: String,
+    /// Whether the listed path ends with `/`.
+    is_dir_path: bool,
 }
 
 impl WebhdfsLister {
@@ -38,7 +40,8 @@ impl WebhdfsLister {
         Self {
             core,
             ctx,
-            path: path.to_string(),
+            path: path.trim_end_matches('/').to_string(),
+            is_dir_path: path.ends_with('/'),
         }
     }
 }
@@ -65,15 +68,15 @@ impl oio::PageList for WebhdfsLister {
                             .map_err(new_json_deserialize_error)?
                             .file_statuses
                             .file_status;
-                    // A file listed as a directory has no entries.
-                    if is_file_itself(&file_statuses) {
+                    if !is_file_itself(&file_statuses) {
+                        ctx.entries.push_back(oio::Entry::new(
+                            format!("{}/", self.path).as_str(),
+                            MetadataBuilder::dir().build(),
+                        ));
+                    } else if self.is_dir_path {
+                        // A file listed as a directory has no entries.
                         return Ok(());
                     }
-
-                    ctx.entries.push_back(oio::Entry::new(
-                        format!("{}/", self.path).as_str(),
-                        MetadataBuilder::dir().build(),
-                    ));
 
                     file_statuses
                 }
@@ -103,15 +106,15 @@ impl oio::PageList for WebhdfsLister {
 
                     if directory_listing.remaining_entries == 0 {
                         ctx.done = true;
-                        // A file listed as a directory has no entries.
-                        if is_file_itself(&file_statuses) {
+                        if !is_file_itself(&file_statuses) {
+                            ctx.entries.push_back(oio::Entry::new(
+                                format!("{}/", self.path).as_str(),
+                                MetadataBuilder::dir().build(),
+                            ));
+                        } else if self.is_dir_path {
+                            // A file listed as a directory has no entries.
                             return Ok(());
                         }
-
-                        ctx.entries.push_back(oio::Entry::new(
-                            format!("{}/", self.path).as_str(),
-                            MetadataBuilder::dir().build(),
-                        ));
                     } else {
                         let Some(last) = file_statuses.last() else {
                             return Err(Error::new(
@@ -146,6 +149,8 @@ impl oio::PageList for WebhdfsLister {
         for status in file_status {
             let mut path = if self.path.is_empty() {
                 status.path_suffix.to_string()
+            } else if status.path_suffix.is_empty() {
+                self.path.clone()
             } else {
                 format!("{}/{}", self.path, status.path_suffix)
             };
@@ -183,6 +188,7 @@ mod tests {
     use oio::PageList;
 
     use super::*;
+    use crate::backend::WebhdfsBackend;
 
     struct StaticTransport(String);
 
@@ -345,7 +351,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn next_page_returns_no_entries_for_file() -> Result<()> {
+    async fn next_page_handles_a_file_path() -> Result<()> {
         let statuses = r#""FileStatuses": {
             "FileStatus": [{
                 "length": 5,
@@ -359,21 +365,27 @@ mod tests {
         );
 
         for (disable_list_batch, body) in [(false, batch), (true, format!("{{{statuses}}}"))] {
-            let mut lister = lister_with_body(&body);
-            Arc::get_mut(&mut lister.core).unwrap().disable_list_batch = disable_list_batch;
-            let mut page_ctx = oio::PageContext {
-                done: false,
-                token: String::new(),
-                entries: VecDeque::new(),
-            };
+            for (path, expected) in [("d/file", vec![("d/file", 5)]), ("d/file/", vec![])] {
+                let mut core = lister_with_body(&body).core;
+                Arc::get_mut(&mut core).unwrap().disable_list_batch = disable_list_batch;
+                let ctx = OperationContext::default()
+                    .with_http_transport(HttpTransporter::new(StaticTransport(body.clone())));
+                let mut lister = WebhdfsBackend { core }.list(&ctx, path, OpList::new())?;
 
-            lister.next_page(&mut page_ctx).await?;
-            assert!(page_ctx.done);
-            let paths: Vec<_> = page_ctx.entries.iter().map(|e| e.path()).collect();
-            assert!(
-                paths.is_empty(),
-                "disable_list_batch={disable_list_batch}: {paths:?}"
-            );
+                let mut entries = vec![];
+                while let Some(entry) = oio::List::next(&mut lister).await? {
+                    assert!(entry.mode().is_file());
+                    entries.push(entry);
+                }
+                let entries: Vec<_> = entries
+                    .iter()
+                    .map(|e| (e.path(), e.metadata().content_length()))
+                    .collect();
+                assert_eq!(
+                    entries, expected,
+                    "path={path} disable_list_batch={disable_list_batch}"
+                );
+            }
         }
         Ok(())
     }

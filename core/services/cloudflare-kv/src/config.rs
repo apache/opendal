@@ -57,39 +57,34 @@ impl opendal_core::Configurator for CloudflareKvConfig {
     type Builder = CloudflareKvBuilder;
 
     fn from_uri(uri: &opendal_core::OperatorUri) -> opendal_core::Result<Self> {
-        let account_id = uri.name().ok_or_else(|| {
-            opendal_core::Error::new(
-                opendal_core::ErrorKind::ConfigInvalid,
-                "uri host must contain account id",
-            )
-            .with_context("service", CLOUDFLARE_KV_SCHEME)
-        })?;
-
-        let raw_root = uri.root().ok_or_else(|| {
-            opendal_core::Error::new(
-                opendal_core::ErrorKind::ConfigInvalid,
-                "uri path must contain namespace id",
-            )
-            .with_context("service", CLOUDFLARE_KV_SCHEME)
-        })?;
-
-        let mut segments = raw_root.splitn(2, '/');
-        let namespace_id = segments.next().filter(|s| !s.is_empty()).ok_or_else(|| {
-            opendal_core::Error::new(
-                opendal_core::ErrorKind::ConfigInvalid,
-                "namespace id is required in uri path",
-            )
-            .with_context("service", CLOUDFLARE_KV_SCHEME)
-        })?;
-
         let mut map = uri.options().clone();
-        map.insert("account_id".to_string(), account_id.to_string());
-        map.insert("namespace_id".to_string(), namespace_id.to_string());
+        if let Some(account_id) = uri.name() {
+            map.insert("account_id".to_string(), account_id.to_string());
+        }
 
-        if let Some(rest) = segments.next()
-            && !rest.is_empty()
-        {
-            map.insert("root".to_string(), rest.to_string());
+        if let Some(raw_root) = uri.root() {
+            let (namespace_id, root) = raw_root.split_once('/').unwrap_or((raw_root, ""));
+            if namespace_id.is_empty() {
+                return Err(opendal_core::Error::new(
+                    opendal_core::ErrorKind::ConfigInvalid,
+                    "namespace id is required in uri path",
+                )
+                .with_context("service", CLOUDFLARE_KV_SCHEME));
+            }
+            map.insert("namespace_id".to_string(), namespace_id.to_string());
+            if !root.is_empty() {
+                map.insert("root".to_string(), root.to_string());
+            }
+        }
+
+        for key in ["account_id", "namespace_id"] {
+            if !map.contains_key(key) {
+                return Err(opendal_core::Error::new(
+                    opendal_core::ErrorKind::ConfigInvalid,
+                    format!("{key} is required"),
+                )
+                .with_context("service", CLOUDFLARE_KV_SCHEME));
+            }
         }
 
         Self::from_iter(map)
@@ -118,6 +113,29 @@ mod tests {
         assert_eq!(cfg.account_id.as_deref(), Some("acc123"));
         assert_eq!(cfg.namespace_id.as_deref(), Some("ns456"));
         assert_eq!(cfg.root.as_deref(), Some("prefix/dir"));
+    }
+
+    #[test]
+    fn from_uri_accepts_ids_from_options() {
+        let options = [
+            ("account_id", "acc123"),
+            ("namespace_id", "id456"),
+            ("root", "cache"),
+        ]
+        .map(|(k, v)| (k.to_string(), v.to_string()));
+
+        let uri = OperatorUri::new("cloudflare-kv", options.clone()).unwrap();
+        let cfg = CloudflareKvConfig::from_uri(&uri).unwrap();
+        assert_eq!(cfg.account_id.as_deref(), Some("acc123"));
+        assert_eq!(cfg.namespace_id.as_deref(), Some("id456"));
+        assert_eq!(cfg.root.as_deref(), Some("cache"));
+
+        for missing in ["account_id", "namespace_id"] {
+            let options = options.clone().into_iter().filter(|(k, _)| k != missing);
+            let uri = OperatorUri::new("cloudflare-kv", options).unwrap();
+            let err = CloudflareKvConfig::from_uri(&uri).unwrap_err();
+            assert_eq!(err.kind(), opendal_core::ErrorKind::ConfigInvalid);
+        }
     }
 
     #[test]

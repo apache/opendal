@@ -248,7 +248,7 @@ OpenDAL's Rust core has been split into a facade crate plus smaller core, servic
 - `core/layers/<layer>/`: standalone layer crates named `opendal-layer-*`.
 - `core/testkit/`: behavior-test support.
 - `core/tests/behavior/`: core behavior test entrypoint.
-- `integrations/`: ecosystem integrations such as `object_store`, `parquet`, `dav-server`, `unftp-sbe`, and Spring.
+- `integrations/`: ecosystem integrations such as `object_store`, `parquet`, `dav-server`, and `unftp-sbe`.
 - `bindings/`: language bindings; each binding has its own build/test conventions.
 - `website/`: documentation website.
 - `dev/`: repository maintenance, code generation, and release tooling used by `just`.

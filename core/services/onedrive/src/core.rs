@@ -797,6 +797,80 @@ impl OneDriveSession {
     }
 }
 
+use crate::graph_model::GraphErrorResponse;
+
+/// Context needed to classify an error from this service.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ErrorContext {
+    service_operation: ServiceOperation,
+    caller_condition: bool,
+}
+
+impl ErrorContext {
+    pub(crate) const fn new(service_operation: ServiceOperation) -> Self {
+        Self {
+            service_operation,
+            caller_condition: false,
+        }
+    }
+
+    pub(crate) const fn with_caller_condition(mut self, caller_condition: bool) -> Self {
+        self.caller_condition = caller_condition;
+        self
+    }
+}
+
+/// Parse an error response using its service request context.
+pub(crate) fn parse_error(ctx: ErrorContext, response: Response<Buffer>) -> Error {
+    let (parts, body) = response.into_parts();
+    let bs = body.to_bytes();
+
+    let graph_error = serde_json::from_slice::<GraphErrorResponse>(&bs).ok();
+    let graph_code = graph_error
+        .as_ref()
+        .map(|response| response.error.code.as_str());
+    let consistency_lag =
+        parts.status == StatusCode::BAD_REQUEST && graph_code == Some("invalidRequest");
+
+    let (kind, mut retryable) = match parts.status {
+        StatusCode::NOT_FOUND => (ErrorKind::NotFound, false),
+        StatusCode::CONFLICT if graph_code == Some("Directory_ConcurrencyViolation") => {
+            (ErrorKind::Conflict, true)
+        }
+        StatusCode::CONFLICT if graph_code == Some("nameAlreadyExists") => {
+            (ErrorKind::Conflict, false)
+        }
+        StatusCode::CONFLICT => (ErrorKind::Unexpected, false),
+        StatusCode::FORBIDDEN => (ErrorKind::PermissionDenied, false),
+        StatusCode::TOO_MANY_REQUESTS => (ErrorKind::RateLimited, true),
+        StatusCode::INTERNAL_SERVER_ERROR
+        | StatusCode::BAD_GATEWAY
+        | StatusCode::SERVICE_UNAVAILABLE
+        | StatusCode::GATEWAY_TIMEOUT => (ErrorKind::Unexpected, true),
+        StatusCode::NOT_MODIFIED | StatusCode::PRECONDITION_FAILED if ctx.caller_condition => {
+            (ErrorKind::ConditionNotMatch, false)
+        }
+        _ => (ErrorKind::Unexpected, false),
+    };
+
+    if consistency_lag {
+        retryable = true;
+    }
+
+    let message = String::from_utf8_lossy(&bs);
+
+    let mut err = Error::new(kind, message);
+
+    err = err.with_context("service_operation", ctx.service_operation.0);
+    err = with_error_response_context(err, parts);
+
+    if retryable {
+        err = err.set_temporary();
+    }
+
+    err
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -1019,78 +1093,4 @@ mod tests {
             ErrorKind::Unexpected
         );
     }
-}
-
-use crate::graph_model::GraphErrorResponse;
-
-/// Context needed to classify an error from this service.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ErrorContext {
-    service_operation: ServiceOperation,
-    caller_condition: bool,
-}
-
-impl ErrorContext {
-    pub(crate) const fn new(service_operation: ServiceOperation) -> Self {
-        Self {
-            service_operation,
-            caller_condition: false,
-        }
-    }
-
-    pub(crate) const fn with_caller_condition(mut self, caller_condition: bool) -> Self {
-        self.caller_condition = caller_condition;
-        self
-    }
-}
-
-/// Parse an error response using its service request context.
-pub(crate) fn parse_error(ctx: ErrorContext, response: Response<Buffer>) -> Error {
-    let (parts, body) = response.into_parts();
-    let bs = body.to_bytes();
-
-    let graph_error = serde_json::from_slice::<GraphErrorResponse>(&bs).ok();
-    let graph_code = graph_error
-        .as_ref()
-        .map(|response| response.error.code.as_str());
-    let consistency_lag =
-        parts.status == StatusCode::BAD_REQUEST && graph_code == Some("invalidRequest");
-
-    let (kind, mut retryable) = match parts.status {
-        StatusCode::NOT_FOUND => (ErrorKind::NotFound, false),
-        StatusCode::CONFLICT if graph_code == Some("Directory_ConcurrencyViolation") => {
-            (ErrorKind::Conflict, true)
-        }
-        StatusCode::CONFLICT if graph_code == Some("nameAlreadyExists") => {
-            (ErrorKind::Conflict, false)
-        }
-        StatusCode::CONFLICT => (ErrorKind::Unexpected, false),
-        StatusCode::FORBIDDEN => (ErrorKind::PermissionDenied, false),
-        StatusCode::TOO_MANY_REQUESTS => (ErrorKind::RateLimited, true),
-        StatusCode::INTERNAL_SERVER_ERROR
-        | StatusCode::BAD_GATEWAY
-        | StatusCode::SERVICE_UNAVAILABLE
-        | StatusCode::GATEWAY_TIMEOUT => (ErrorKind::Unexpected, true),
-        StatusCode::NOT_MODIFIED | StatusCode::PRECONDITION_FAILED if ctx.caller_condition => {
-            (ErrorKind::ConditionNotMatch, false)
-        }
-        _ => (ErrorKind::Unexpected, false),
-    };
-
-    if consistency_lag {
-        retryable = true;
-    }
-
-    let message = String::from_utf8_lossy(&bs);
-
-    let mut err = Error::new(kind, message);
-
-    err = err.with_context("service_operation", ctx.service_operation.0);
-    err = with_error_response_context(err, parts);
-
-    if retryable {
-        err = err.set_temporary();
-    }
-
-    err
 }

@@ -2599,12 +2599,11 @@ mod tests {
         let path: Path = "data/delayed-second-part.txt".into();
         let mut upload = object_store.put_multipart(&path).await.unwrap();
 
-        let part1 = upload.put_part(Bytes::from_static(b"A").into());
+        let mut part1 = upload.put_part(Bytes::from_static(b"A").into());
         let part2 = upload.put_part(Bytes::from_static(b"B").into());
 
         // Awaiting the first part must not wait for the second part's slow
         // write: a single poll finishes part 1 while part 2 is still queued.
-        let mut part1 = Box::pin(part1);
         assert!(matches!(
             poll_once(part1.as_mut()),
             std::task::Poll::Ready(Ok(()))

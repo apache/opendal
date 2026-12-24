@@ -547,6 +547,90 @@ fn parent_of(path: &str) -> Option<&str> {
     }
 }
 
+use opendal_core::raw::ServiceOperation;
+
+/// Context needed to classify an error from this service.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ErrorContext {
+    service_operation: ServiceOperation,
+}
+
+impl ErrorContext {
+    pub(crate) const fn new(service_operation: ServiceOperation) -> Self {
+        Self { service_operation }
+    }
+}
+
+/// Map goosefs-sdk Error to OpenDAL Error.
+///
+/// This is the bridge between Layer 3 (goosefs-sdk) error types
+/// and Layer 2 (OpenDAL) error types.
+pub(crate) fn parse_error(ctx: ErrorContext, err: goosefs_sdk::error::Error) -> Error {
+    use goosefs_sdk::error::Error as GfsError;
+
+    let (kind, message, temporary) = match &err {
+        GfsError::NotFound { path } => (ErrorKind::NotFound, format!("not found: {}", path), false),
+
+        GfsError::AlreadyExists { path } => (
+            ErrorKind::AlreadyExists,
+            format!("already exists: {}", path),
+            false,
+        ),
+
+        GfsError::PermissionDenied { message } => {
+            (ErrorKind::PermissionDenied, message.clone(), false)
+        }
+
+        GfsError::InvalidArgument { message } => (ErrorKind::ConfigInvalid, message.clone(), false),
+
+        GfsError::ConfigError { message } => (ErrorKind::ConfigInvalid, message.clone(), false),
+
+        GfsError::NoWorkerAvailable { message } => {
+            // No worker available is a transient error
+            (
+                ErrorKind::Unexpected,
+                format!("no worker available: {}", message),
+                true,
+            )
+        }
+
+        GfsError::MasterUnavailable { message } => (
+            ErrorKind::Unexpected,
+            format!("master unavailable: {}", message),
+            true,
+        ),
+
+        // Authentication failures are transient — the SASL stream expired
+        // (e.g. after process fork or long idle). The goosefs-sdk layer
+        // should have already attempted reconnection, but if the error
+        // propagates up to OpenDAL, mark it as temporary so upper layers
+        // (e.g. RetryLayer) can retry the entire operation.
+        GfsError::AuthenticationFailed { message } => (
+            ErrorKind::Unexpected,
+            format!("authentication failed (retriable): {}", message),
+            true,
+        ),
+
+        // For GrpcError, the goosefs_sdk::error::Error::From<tonic::Status>
+        // already maps NotFound/AlreadyExists/PermissionDenied/InvalidArgument
+        // to specific error variants above. GrpcError only contains codes that
+        // were NOT mapped (Unavailable, DeadlineExceeded, Internal, etc.)
+        GfsError::GrpcError { message, .. } => (ErrorKind::Unexpected, message.clone(), false),
+
+        GfsError::TransportError { message, .. } => (ErrorKind::Unexpected, message.clone(), true),
+
+        _ => (ErrorKind::Unexpected, format!("{}", err), false),
+    };
+
+    let mut error = Error::new(kind, message)
+        .with_context("service_operation", ctx.service_operation.0)
+        .set_source(err);
+    if temporary {
+        error = error.set_temporary();
+    }
+    error
+}
+
 #[cfg(test)]
 mod tests {
     use goosefs_sdk::error::Error as GfsError;
@@ -680,88 +764,4 @@ mod tests {
             );
         }
     }
-}
-
-use opendal_core::raw::ServiceOperation;
-
-/// Context needed to classify an error from this service.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ErrorContext {
-    service_operation: ServiceOperation,
-}
-
-impl ErrorContext {
-    pub(crate) const fn new(service_operation: ServiceOperation) -> Self {
-        Self { service_operation }
-    }
-}
-
-/// Map goosefs-sdk Error to OpenDAL Error.
-///
-/// This is the bridge between Layer 3 (goosefs-sdk) error types
-/// and Layer 2 (OpenDAL) error types.
-pub(crate) fn parse_error(ctx: ErrorContext, err: goosefs_sdk::error::Error) -> Error {
-    use goosefs_sdk::error::Error as GfsError;
-
-    let (kind, message, temporary) = match &err {
-        GfsError::NotFound { path } => (ErrorKind::NotFound, format!("not found: {}", path), false),
-
-        GfsError::AlreadyExists { path } => (
-            ErrorKind::AlreadyExists,
-            format!("already exists: {}", path),
-            false,
-        ),
-
-        GfsError::PermissionDenied { message } => {
-            (ErrorKind::PermissionDenied, message.clone(), false)
-        }
-
-        GfsError::InvalidArgument { message } => (ErrorKind::ConfigInvalid, message.clone(), false),
-
-        GfsError::ConfigError { message } => (ErrorKind::ConfigInvalid, message.clone(), false),
-
-        GfsError::NoWorkerAvailable { message } => {
-            // No worker available is a transient error
-            (
-                ErrorKind::Unexpected,
-                format!("no worker available: {}", message),
-                true,
-            )
-        }
-
-        GfsError::MasterUnavailable { message } => (
-            ErrorKind::Unexpected,
-            format!("master unavailable: {}", message),
-            true,
-        ),
-
-        // Authentication failures are transient — the SASL stream expired
-        // (e.g. after process fork or long idle). The goosefs-sdk layer
-        // should have already attempted reconnection, but if the error
-        // propagates up to OpenDAL, mark it as temporary so upper layers
-        // (e.g. RetryLayer) can retry the entire operation.
-        GfsError::AuthenticationFailed { message } => (
-            ErrorKind::Unexpected,
-            format!("authentication failed (retriable): {}", message),
-            true,
-        ),
-
-        // For GrpcError, the goosefs_sdk::error::Error::From<tonic::Status>
-        // already maps NotFound/AlreadyExists/PermissionDenied/InvalidArgument
-        // to specific error variants above. GrpcError only contains codes that
-        // were NOT mapped (Unavailable, DeadlineExceeded, Internal, etc.)
-        GfsError::GrpcError { message, .. } => (ErrorKind::Unexpected, message.clone(), false),
-
-        GfsError::TransportError { message, .. } => (ErrorKind::Unexpected, message.clone(), true),
-
-        _ => (ErrorKind::Unexpected, format!("{}", err), false),
-    };
-
-    let mut error = Error::new(kind, message)
-        .with_context("service_operation", ctx.service_operation.0)
-        .set_source(err);
-    if temporary {
-        error = error.set_temporary();
-    }
-    error
 }

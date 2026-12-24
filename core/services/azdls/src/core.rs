@@ -670,6 +670,210 @@ fn decode_user_metadata(value: &str) -> HashMap<String, String> {
         .collect()
 }
 
+use bytes::Buf;
+use opendal_core::raw::ServiceOperation;
+use opendal_service_azure_common::with_azure_error_response_context;
+use quick_xml::de;
+use serde::Deserialize;
+
+/// AzdlsJsonErrorWrapper parses JSON error responses returned by the ADLS Gen2 DFS API.
+#[derive(Deserialize)]
+struct AzdlsJsonErrorWrapper {
+    error: AzdlsJsonError,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct AzdlsJsonError {
+    code: String,
+    message: String,
+}
+
+/// AzdlsError is the error returned by azure dfs service.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+struct AzdlsError {
+    code: String,
+    message: String,
+    query_parameter_name: String,
+    query_parameter_value: String,
+    reason: String,
+}
+
+impl Debug for AzdlsError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut de = f.debug_struct("AzdlsError");
+        de.field("code", &self.code);
+        // replace `\n` to ` ` for better reading.
+        de.field("message", &self.message.replace('\n', " "));
+
+        if !self.query_parameter_name.is_empty() {
+            de.field("query_parameter_name", &self.query_parameter_name);
+        }
+        if !self.query_parameter_value.is_empty() {
+            de.field("query_parameter_value", &self.query_parameter_value);
+        }
+        if !self.reason.is_empty() {
+            de.field("reason", &self.reason);
+        }
+
+        de.finish()
+    }
+}
+
+/// Context needed to classify an error from this service.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ErrorContext {
+    service_operation: ServiceOperation,
+    caller_condition: bool,
+    if_not_exists: bool,
+    delete_match_condition: bool,
+}
+
+impl ErrorContext {
+    pub(crate) const fn new(service_operation: ServiceOperation) -> Self {
+        Self {
+            service_operation,
+            caller_condition: false,
+            if_not_exists: false,
+            delete_match_condition: false,
+        }
+    }
+
+    pub(crate) const fn with_caller_condition(mut self, caller_condition: bool) -> Self {
+        self.caller_condition = caller_condition;
+        self
+    }
+
+    /// Marks a create request that carries an `If-None-Match` precondition
+    /// (`*` or a specific ETag), where ADLS may report precondition failure
+    /// as `409 PathAlreadyExists`.
+    pub(crate) const fn with_if_not_exists(mut self, if_not_exists: bool) -> Self {
+        self.caller_condition = self.caller_condition || if_not_exists;
+        self.if_not_exists = if_not_exists;
+        self
+    }
+
+    pub(crate) const fn with_delete_match_condition(
+        mut self,
+        delete_match_condition: bool,
+    ) -> Self {
+        self.caller_condition = self.caller_condition || delete_match_condition;
+        self.delete_match_condition = delete_match_condition;
+        self
+    }
+}
+
+/// Parse an error response using its service request context.
+pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
+    let (parts, body) = resp.into_parts();
+    let bs = body.to_bytes();
+
+    let mut azdls_error = serde_json::from_slice::<AzdlsJsonErrorWrapper>(&bs)
+        .ok()
+        .map(|wrapper| AzdlsError {
+            code: wrapper.error.code,
+            message: wrapper.error.message,
+            ..Default::default()
+        })
+        .filter(|err| !err.code.is_empty() || !err.message.is_empty())
+        .or_else(|| {
+            de::from_reader::<_, AzdlsError>(bs.clone().reader())
+                .ok()
+                .filter(|err| {
+                    !err.code.is_empty() || !err.message.is_empty() || !err.reason.is_empty()
+                })
+        });
+    if azdls_error.as_ref().is_none_or(|err| err.code.is_empty())
+        && let Some(code) = parts
+            .headers
+            .get("x-ms-error-code")
+            .and_then(|value| value.to_str().ok())
+            .map(str::trim)
+            .filter(|code| !code.is_empty())
+    {
+        let err = azdls_error.get_or_insert_with(|| AzdlsError {
+            message: String::from_utf8_lossy(&bs).into_owned(),
+            ..Default::default()
+        });
+        err.code = code.to_string();
+    }
+
+    let (mut kind, mut retryable) = match parts.status {
+        StatusCode::NOT_FOUND if ctx.delete_match_condition => {
+            (ErrorKind::ConditionNotMatch, false)
+        }
+        StatusCode::NOT_FOUND => (ErrorKind::NotFound, false),
+        StatusCode::FORBIDDEN => (ErrorKind::PermissionDenied, false),
+        StatusCode::PRECONDITION_FAILED | StatusCode::NOT_MODIFIED if ctx.caller_condition => {
+            (ErrorKind::ConditionNotMatch, false)
+        }
+        StatusCode::RANGE_NOT_SATISFIABLE => (ErrorKind::RangeNotSatisfied, false),
+        StatusCode::TOO_MANY_REQUESTS => (ErrorKind::RateLimited, true),
+        StatusCode::INTERNAL_SERVER_ERROR
+        | StatusCode::BAD_GATEWAY
+        | StatusCode::SERVICE_UNAVAILABLE
+        | StatusCode::GATEWAY_TIMEOUT => (ErrorKind::Unexpected, true),
+        _ => (ErrorKind::Unexpected, false),
+    };
+
+    if let Some(azdls_error) = &azdls_error
+        && !azdls_error.code.is_empty()
+    {
+        match azdls_error.code.as_str() {
+            "ConditionNotMet" if ctx.caller_condition => {
+                (kind, retryable) = (ErrorKind::ConditionNotMatch, false);
+            }
+            "PathAlreadyExists" if ctx.if_not_exists => {
+                (kind, retryable) = (ErrorKind::ConditionNotMatch, false);
+            }
+            "PathAlreadyExists" => {
+                (kind, retryable) = (ErrorKind::AlreadyExists, false);
+            }
+            "DestinationPathIsBeingDeleted"
+            | "DirectoryNotEmpty"
+            | "FilesystemBeingDeleted"
+            | "InvalidDestinationPath"
+            | "InvalidFlushOperation"
+            | "LeaseAlreadyPresent"
+            | "LeaseIdMismatchWithLeaseOperation"
+            | "LeaseIdMismatchWithPathOperation"
+            | "LeaseIdMissing"
+            | "LeaseIsAlreadyBroken"
+            | "LeaseIsBreakingAndCannotBeAcquired"
+            | "LeaseIsBreakingAndCannotBeChanged"
+            | "LeaseIsBrokenAndCannotBeRenewed"
+            | "LeaseNotPresentWithLeaseOperation"
+            | "PathConflict"
+            | "ResourceTypeMismatch"
+            | "SourcePathIsBeingDeleted" => {
+                (kind, retryable) = (ErrorKind::Conflict, false);
+            }
+            _ if parts.status == StatusCode::CONFLICT
+                || (parts.status == StatusCode::PRECONDITION_FAILED && !ctx.caller_condition) =>
+            {
+                (kind, retryable) = (ErrorKind::Unexpected, false);
+            }
+            _ => {}
+        }
+    }
+
+    let message = azdls_error
+        .map(|err| format!("{err:?}"))
+        .unwrap_or_else(|| String::from_utf8_lossy(&bs).into_owned());
+
+    let mut err = Error::new(kind, &message);
+
+    err = err.with_context("service_operation", ctx.service_operation.0);
+    err = with_azure_error_response_context(err, parts);
+
+    if retryable {
+        err = err.set_temporary();
+    }
+
+    err
+}
+
 #[cfg(test)]
 mod tests {
     use reqsign_azure_storage::StaticCredentialProvider;
@@ -988,208 +1192,4 @@ mod tests {
             assert_eq!(err.kind(), ErrorKind::Unexpected);
         }
     }
-}
-
-use bytes::Buf;
-use opendal_core::raw::ServiceOperation;
-use opendal_service_azure_common::with_azure_error_response_context;
-use quick_xml::de;
-use serde::Deserialize;
-
-/// AzdlsJsonErrorWrapper parses JSON error responses returned by the ADLS Gen2 DFS API.
-#[derive(Deserialize)]
-struct AzdlsJsonErrorWrapper {
-    error: AzdlsJsonError,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct AzdlsJsonError {
-    code: String,
-    message: String,
-}
-
-/// AzdlsError is the error returned by azure dfs service.
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "PascalCase")]
-struct AzdlsError {
-    code: String,
-    message: String,
-    query_parameter_name: String,
-    query_parameter_value: String,
-    reason: String,
-}
-
-impl Debug for AzdlsError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mut de = f.debug_struct("AzdlsError");
-        de.field("code", &self.code);
-        // replace `\n` to ` ` for better reading.
-        de.field("message", &self.message.replace('\n', " "));
-
-        if !self.query_parameter_name.is_empty() {
-            de.field("query_parameter_name", &self.query_parameter_name);
-        }
-        if !self.query_parameter_value.is_empty() {
-            de.field("query_parameter_value", &self.query_parameter_value);
-        }
-        if !self.reason.is_empty() {
-            de.field("reason", &self.reason);
-        }
-
-        de.finish()
-    }
-}
-
-/// Context needed to classify an error from this service.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ErrorContext {
-    service_operation: ServiceOperation,
-    caller_condition: bool,
-    if_not_exists: bool,
-    delete_match_condition: bool,
-}
-
-impl ErrorContext {
-    pub(crate) const fn new(service_operation: ServiceOperation) -> Self {
-        Self {
-            service_operation,
-            caller_condition: false,
-            if_not_exists: false,
-            delete_match_condition: false,
-        }
-    }
-
-    pub(crate) const fn with_caller_condition(mut self, caller_condition: bool) -> Self {
-        self.caller_condition = caller_condition;
-        self
-    }
-
-    /// Marks a create request that carries an `If-None-Match` precondition
-    /// (`*` or a specific ETag), where ADLS may report precondition failure
-    /// as `409 PathAlreadyExists`.
-    pub(crate) const fn with_if_not_exists(mut self, if_not_exists: bool) -> Self {
-        self.caller_condition = self.caller_condition || if_not_exists;
-        self.if_not_exists = if_not_exists;
-        self
-    }
-
-    pub(crate) const fn with_delete_match_condition(
-        mut self,
-        delete_match_condition: bool,
-    ) -> Self {
-        self.caller_condition = self.caller_condition || delete_match_condition;
-        self.delete_match_condition = delete_match_condition;
-        self
-    }
-}
-
-/// Parse an error response using its service request context.
-pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
-    let (parts, body) = resp.into_parts();
-    let bs = body.to_bytes();
-
-    let mut azdls_error = serde_json::from_slice::<AzdlsJsonErrorWrapper>(&bs)
-        .ok()
-        .map(|wrapper| AzdlsError {
-            code: wrapper.error.code,
-            message: wrapper.error.message,
-            ..Default::default()
-        })
-        .filter(|err| !err.code.is_empty() || !err.message.is_empty())
-        .or_else(|| {
-            de::from_reader::<_, AzdlsError>(bs.clone().reader())
-                .ok()
-                .filter(|err| {
-                    !err.code.is_empty() || !err.message.is_empty() || !err.reason.is_empty()
-                })
-        });
-    if azdls_error.as_ref().is_none_or(|err| err.code.is_empty())
-        && let Some(code) = parts
-            .headers
-            .get("x-ms-error-code")
-            .and_then(|value| value.to_str().ok())
-            .map(str::trim)
-            .filter(|code| !code.is_empty())
-    {
-        let err = azdls_error.get_or_insert_with(|| AzdlsError {
-            message: String::from_utf8_lossy(&bs).into_owned(),
-            ..Default::default()
-        });
-        err.code = code.to_string();
-    }
-
-    let (mut kind, mut retryable) = match parts.status {
-        StatusCode::NOT_FOUND if ctx.delete_match_condition => {
-            (ErrorKind::ConditionNotMatch, false)
-        }
-        StatusCode::NOT_FOUND => (ErrorKind::NotFound, false),
-        StatusCode::FORBIDDEN => (ErrorKind::PermissionDenied, false),
-        StatusCode::PRECONDITION_FAILED | StatusCode::NOT_MODIFIED if ctx.caller_condition => {
-            (ErrorKind::ConditionNotMatch, false)
-        }
-        StatusCode::RANGE_NOT_SATISFIABLE => (ErrorKind::RangeNotSatisfied, false),
-        StatusCode::TOO_MANY_REQUESTS => (ErrorKind::RateLimited, true),
-        StatusCode::INTERNAL_SERVER_ERROR
-        | StatusCode::BAD_GATEWAY
-        | StatusCode::SERVICE_UNAVAILABLE
-        | StatusCode::GATEWAY_TIMEOUT => (ErrorKind::Unexpected, true),
-        _ => (ErrorKind::Unexpected, false),
-    };
-
-    if let Some(azdls_error) = &azdls_error
-        && !azdls_error.code.is_empty()
-    {
-        match azdls_error.code.as_str() {
-            "ConditionNotMet" if ctx.caller_condition => {
-                (kind, retryable) = (ErrorKind::ConditionNotMatch, false);
-            }
-            "PathAlreadyExists" if ctx.if_not_exists => {
-                (kind, retryable) = (ErrorKind::ConditionNotMatch, false);
-            }
-            "PathAlreadyExists" => {
-                (kind, retryable) = (ErrorKind::AlreadyExists, false);
-            }
-            "DestinationPathIsBeingDeleted"
-            | "DirectoryNotEmpty"
-            | "FilesystemBeingDeleted"
-            | "InvalidDestinationPath"
-            | "InvalidFlushOperation"
-            | "LeaseAlreadyPresent"
-            | "LeaseIdMismatchWithLeaseOperation"
-            | "LeaseIdMismatchWithPathOperation"
-            | "LeaseIdMissing"
-            | "LeaseIsAlreadyBroken"
-            | "LeaseIsBreakingAndCannotBeAcquired"
-            | "LeaseIsBreakingAndCannotBeChanged"
-            | "LeaseIsBrokenAndCannotBeRenewed"
-            | "LeaseNotPresentWithLeaseOperation"
-            | "PathConflict"
-            | "ResourceTypeMismatch"
-            | "SourcePathIsBeingDeleted" => {
-                (kind, retryable) = (ErrorKind::Conflict, false);
-            }
-            _ if parts.status == StatusCode::CONFLICT
-                || (parts.status == StatusCode::PRECONDITION_FAILED && !ctx.caller_condition) =>
-            {
-                (kind, retryable) = (ErrorKind::Unexpected, false);
-            }
-            _ => {}
-        }
-    }
-
-    let message = azdls_error
-        .map(|err| format!("{err:?}"))
-        .unwrap_or_else(|| String::from_utf8_lossy(&bs).into_owned());
-
-    let mut err = Error::new(kind, &message);
-
-    err = err.with_context("service_operation", ctx.service_operation.0);
-    err = with_azure_error_response_context(err, parts);
-
-    if retryable {
-        err = err.set_temporary();
-    }
-
-    err
 }

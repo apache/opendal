@@ -198,43 +198,6 @@ impl EtcdBuilder {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn incomplete_client_identity_is_rejected() {
-        for ca_path in [None, Some("ca.pem")] {
-            for (cert_path, key_path) in
-                [(Some("client.pem"), None), (None, Some("client-key.pem"))]
-            {
-                let config = EtcdConfig {
-                    ca_path: ca_path.map(str::to_owned),
-                    cert_path: cert_path.map(str::to_owned),
-                    key_path: key_path.map(str::to_owned),
-                    ..Default::default()
-                };
-                let err = Operator::from_config(config).expect_err(
-                    "incomplete client identity must fail before reading certificate files",
-                );
-                assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
-            }
-        }
-    }
-
-    #[test]
-    fn operator_debug_redacts_credentials() {
-        let credential = "fixture-credential";
-        let op = Operator::new(
-            EtcdBuilder::default()
-                .username("alice")
-                .password(credential),
-        )
-        .unwrap();
-        assert!(!format!("{op:?}").contains(credential));
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct EtcdBackend {
     pub(crate) core: Arc<EtcdCore>,
@@ -409,5 +372,42 @@ impl Service for EtcdBackend {
             ErrorKind::Unsupported,
             "operation is not supported",
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn incomplete_client_identity_is_rejected() {
+        for ca_path in [None, Some("ca.pem")] {
+            for (cert_path, key_path) in
+                [(Some("client.pem"), None), (None, Some("client-key.pem"))]
+            {
+                let config = EtcdConfig {
+                    ca_path: ca_path.map(str::to_owned),
+                    cert_path: cert_path.map(str::to_owned),
+                    key_path: key_path.map(str::to_owned),
+                    ..Default::default()
+                };
+                let err = Operator::from_config(config).expect_err(
+                    "incomplete client identity must fail before reading certificate files",
+                );
+                assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+            }
+        }
+    }
+
+    #[test]
+    fn operator_debug_redacts_credentials() {
+        let credential = "fixture-credential";
+        let op = Operator::new(
+            EtcdBuilder::default()
+                .username("alice")
+                .password(credential),
+        )
+        .unwrap();
+        assert!(!format!("{op:?}").contains(credential));
     }
 }

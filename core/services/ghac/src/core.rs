@@ -528,6 +528,50 @@ pub struct GhacCommitRequest {
     pub size: u64,
 }
 
+/// Context needed to classify an error from this service.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ErrorContext {
+    service_operation: ServiceOperation,
+}
+
+impl ErrorContext {
+    pub(crate) const fn new(service_operation: ServiceOperation) -> Self {
+        Self { service_operation }
+    }
+}
+
+/// Parse an error response using its service request context.
+pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
+    let (parts, body) = resp.into_parts();
+
+    let (kind, retryable) = match parts.status {
+        StatusCode::NOT_FOUND | StatusCode::NO_CONTENT => (ErrorKind::NotFound, false),
+        StatusCode::CONFLICT => (ErrorKind::AlreadyExists, false),
+        StatusCode::FORBIDDEN => (ErrorKind::PermissionDenied, false),
+        StatusCode::RANGE_NOT_SATISFIABLE => (ErrorKind::RangeNotSatisfied, false),
+        StatusCode::TOO_MANY_REQUESTS => (ErrorKind::RateLimited, true),
+        StatusCode::INTERNAL_SERVER_ERROR
+        | StatusCode::BAD_GATEWAY
+        | StatusCode::SERVICE_UNAVAILABLE
+        | StatusCode::GATEWAY_TIMEOUT => (ErrorKind::Unexpected, true),
+        _ => (ErrorKind::Unexpected, false),
+    };
+
+    let bs = body.to_bytes();
+    let message = String::from_utf8_lossy(&bs);
+
+    let mut err = Error::new(kind, message);
+
+    err = err.with_context("service_operation", ctx.service_operation.0);
+    err = with_error_response_context(err, parts);
+
+    if retryable {
+        err = err.set_temporary();
+    }
+
+    err
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -721,48 +765,4 @@ mod tests {
         .await
         .expect("test timed out");
     }
-}
-
-/// Context needed to classify an error from this service.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ErrorContext {
-    service_operation: ServiceOperation,
-}
-
-impl ErrorContext {
-    pub(crate) const fn new(service_operation: ServiceOperation) -> Self {
-        Self { service_operation }
-    }
-}
-
-/// Parse an error response using its service request context.
-pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
-    let (parts, body) = resp.into_parts();
-
-    let (kind, retryable) = match parts.status {
-        StatusCode::NOT_FOUND | StatusCode::NO_CONTENT => (ErrorKind::NotFound, false),
-        StatusCode::CONFLICT => (ErrorKind::AlreadyExists, false),
-        StatusCode::FORBIDDEN => (ErrorKind::PermissionDenied, false),
-        StatusCode::RANGE_NOT_SATISFIABLE => (ErrorKind::RangeNotSatisfied, false),
-        StatusCode::TOO_MANY_REQUESTS => (ErrorKind::RateLimited, true),
-        StatusCode::INTERNAL_SERVER_ERROR
-        | StatusCode::BAD_GATEWAY
-        | StatusCode::SERVICE_UNAVAILABLE
-        | StatusCode::GATEWAY_TIMEOUT => (ErrorKind::Unexpected, true),
-        _ => (ErrorKind::Unexpected, false),
-    };
-
-    let bs = body.to_bytes();
-    let message = String::from_utf8_lossy(&bs);
-
-    let mut err = Error::new(kind, message);
-
-    err = err.with_context("service_operation", ctx.service_operation.0);
-    err = with_error_response_context(err, parts);
-
-    if retryable {
-        err = err.set_temporary();
-    }
-
-    err
 }

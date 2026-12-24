@@ -801,6 +801,64 @@ pub struct SloManifestEntry {
     pub size_bytes: u64,
 }
 
+use bytes::Buf;
+use http::StatusCode;
+use quick_xml::de;
+
+#[allow(dead_code)]
+#[derive(Debug, Deserialize)]
+struct ErrorResponse {
+    h1: String,
+    p: String,
+}
+
+/// Context needed to classify an error from this service.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ErrorContext {
+    service_operation: ServiceOperation,
+}
+
+impl ErrorContext {
+    pub(crate) const fn new(service_operation: ServiceOperation) -> Self {
+        Self { service_operation }
+    }
+}
+
+/// Parse an error response using its service request context.
+pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
+    let (parts, body) = resp.into_parts();
+    let bs = body.to_bytes();
+
+    let (kind, retryable) = match parts.status {
+        StatusCode::NOT_FOUND => (ErrorKind::NotFound, false),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => (ErrorKind::PermissionDenied, false),
+        StatusCode::RANGE_NOT_SATISFIABLE => (ErrorKind::RangeNotSatisfied, false),
+        StatusCode::NOT_MODIFIED | StatusCode::PRECONDITION_FAILED => {
+            (ErrorKind::ConditionNotMatch, false)
+        }
+        StatusCode::INTERNAL_SERVER_ERROR
+        | StatusCode::BAD_GATEWAY
+        | StatusCode::SERVICE_UNAVAILABLE
+        | StatusCode::GATEWAY_TIMEOUT => (ErrorKind::Unexpected, true),
+        _ => (ErrorKind::Unexpected, false),
+    };
+
+    let message = de::from_reader::<_, ErrorResponse>(bs.clone().reader())
+        .map(|swift_err| swift_err.p)
+        .unwrap_or_else(|_| String::from_utf8_lossy(&bs).into_owned());
+
+    let mut err = Error::new(kind, message);
+
+    err = err.with_context("service_operation", ctx.service_operation.0);
+    err = with_error_response_context(err, parts);
+
+    if retryable {
+        err = err.set_temporary();
+    }
+
+    err
+}
+
 #[cfg(test)]
 mod tests {
     use reqsign_core::Context;
@@ -1066,62 +1124,4 @@ mod tests {
         assert_eq!(err.kind(), ErrorKind::NotFound);
         assert!(err.to_string().contains("The resource could not be found."));
     }
-}
-
-use bytes::Buf;
-use http::StatusCode;
-use quick_xml::de;
-
-#[allow(dead_code)]
-#[derive(Debug, Deserialize)]
-struct ErrorResponse {
-    h1: String,
-    p: String,
-}
-
-/// Context needed to classify an error from this service.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ErrorContext {
-    service_operation: ServiceOperation,
-}
-
-impl ErrorContext {
-    pub(crate) const fn new(service_operation: ServiceOperation) -> Self {
-        Self { service_operation }
-    }
-}
-
-/// Parse an error response using its service request context.
-pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
-    let (parts, body) = resp.into_parts();
-    let bs = body.to_bytes();
-
-    let (kind, retryable) = match parts.status {
-        StatusCode::NOT_FOUND => (ErrorKind::NotFound, false),
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => (ErrorKind::PermissionDenied, false),
-        StatusCode::RANGE_NOT_SATISFIABLE => (ErrorKind::RangeNotSatisfied, false),
-        StatusCode::NOT_MODIFIED | StatusCode::PRECONDITION_FAILED => {
-            (ErrorKind::ConditionNotMatch, false)
-        }
-        StatusCode::INTERNAL_SERVER_ERROR
-        | StatusCode::BAD_GATEWAY
-        | StatusCode::SERVICE_UNAVAILABLE
-        | StatusCode::GATEWAY_TIMEOUT => (ErrorKind::Unexpected, true),
-        _ => (ErrorKind::Unexpected, false),
-    };
-
-    let message = de::from_reader::<_, ErrorResponse>(bs.clone().reader())
-        .map(|swift_err| swift_err.p)
-        .unwrap_or_else(|_| String::from_utf8_lossy(&bs).into_owned());
-
-    let mut err = Error::new(kind, message);
-
-    err = err.with_context("service_operation", ctx.service_operation.0);
-    err = with_error_response_context(err, parts);
-
-    if retryable {
-        err = err.set_temporary();
-    }
-
-    err
 }

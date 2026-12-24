@@ -202,9 +202,8 @@ impl LakefsCore {
         path: &str,
         _args: &OpDelete,
     ) -> Result<Response<Buffer>> {
-        let p = build_absolute_path(&self.root, path)
-            .trim_end_matches('/')
-            .to_string();
+        // A directory prefix and the object without its trailing slash can coexist.
+        let p = build_absolute_path(&self.root, path);
 
         let url = format!(
             "{}/api/v1/repositories/{}/branches/{}/objects?path={}",

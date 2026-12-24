@@ -39,7 +39,7 @@ futures = { workspace = true }
 hmac = "0.13"
 log = { workspace = true }
 percent-encoding = "2.3"
-russh = "0.65.4"
+russh = "0.66.2"
 russh-sftp = { version = "4.0.0", features = ["raw-string"] }
 serde = { workspace = true, features = ["derive"] }
 sha1 = "0.11"

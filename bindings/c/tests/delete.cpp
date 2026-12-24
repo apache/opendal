@@ -29,6 +29,10 @@ extern "C" {
     static_assert(std::is_same<decltype(&fn), type>::value, #fn " changed its signature")
 
 ASSERT_SIGNATURE(opendal_delete_options_new, struct opendal_delete_options* (*)(void));
+ASSERT_SIGNATURE(opendal_delete_options_set_if_match,
+    void (*)(struct opendal_delete_options*, const char*));
+ASSERT_SIGNATURE(opendal_delete_options_set_if_none_match,
+    void (*)(struct opendal_delete_options*, const char*));
 ASSERT_SIGNATURE(opendal_delete_options_set_version,
     void (*)(struct opendal_delete_options*, const char*));
 ASSERT_SIGNATURE(opendal_delete_options_set_recursive,
@@ -37,6 +41,8 @@ ASSERT_SIGNATURE(opendal_delete_options_free, void (*)(struct opendal_delete_opt
 
 TEST(OpendalDeleteOptionsTest, NullPointerGuards)
 {
+    opendal_delete_options_set_if_match(nullptr, "value");
+    opendal_delete_options_set_if_none_match(nullptr, "value");
     opendal_delete_options_set_version(nullptr, "value");
     opendal_delete_options_set_recursive(nullptr, true);
 }
@@ -105,6 +111,25 @@ TEST_F(OpendalDeleteOptionsMemoryTest, DeleteWithVersion)
     EXPECT_EQ(delete_code("file", opts), -1);
     EXPECT_FALSE(exists("file"));
     opendal_delete_options_free(opts);
+}
+
+TEST_F(OpendalDeleteOptionsMemoryTest, ETagConditions)
+{
+    for (auto set : {
+        opendal_delete_options_set_if_match,
+        opendal_delete_options_set_if_none_match,
+    }) {
+        write("file");
+        opendal_delete_options* opts = opendal_delete_options_new();
+        set(opts, "v1");
+        EXPECT_EQ(delete_code("file", opts), OPENDAL_UNSUPPORTED);
+        EXPECT_EQ(delete_code("missing", opts), OPENDAL_UNSUPPORTED);
+        EXPECT_TRUE(exists("file"));
+        set(opts, nullptr);
+        EXPECT_EQ(delete_code("file", opts), -1);
+        EXPECT_FALSE(exists("file"));
+        opendal_delete_options_free(opts);
+    }
 }
 
 // Deleting a missing path succeeds with no options and with recursive.

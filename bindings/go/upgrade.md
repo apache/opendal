@@ -68,6 +68,11 @@ setters even if you never call `Stat` or `Reader`. Rebuild or upgrade an
 external `libopendal_c` to match the Go binding. Bundled releases include
 the matching library.
 
+Use `DeleteWithIfMatch` and `DeleteWithIfNoneMatch` to check the current
+ETag before deleting an object. Rebuild or upgrade an external `libopendal_c`
+with the Go binding. The first operator resolves both setters even when you
+omit these options.
+
 `WriteWithContentLanguage("fr-CA, en")` sets the best-effort Content-Language
 header. If you supply `libopendal_c` externally, upgrade or rebuild it to match
 the Go binding. The first operator resolves `opendal_write_options_set_content_language`

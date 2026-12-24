@@ -427,9 +427,15 @@ impl KoofrCore {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub struct TokenResponse {
     pub token: String,
+}
+
+impl Debug for TokenResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TokenResponse").finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -522,5 +528,16 @@ mod tests {
 
             assert_eq!(err.kind(), res.1);
         }
+    }
+
+    #[test]
+    fn test_token_response_debug_omits_token() {
+        let response = TokenResponse {
+            token: "test-token".to_string(),
+        };
+
+        let debug = format!("{response:?}");
+        assert!(debug.contains("TokenResponse"), "{debug}");
+        assert!(!debug.contains("test-token"), "{debug}");
     }
 }

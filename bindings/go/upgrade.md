@@ -38,6 +38,15 @@ and the `opendal_rename_options_*` functions, even for callers that only use
 Bundled releases already pair the two. Use `Operator.RenameWithOptions` with
 `RenameWithIfNotExists(true)` to protect an existing destination.
 
+#### Full-file checksum metadata
+
+Rebuild or upgrade an external `libopendal_c` with the Go binding. The first
+operator resolves `opendal_metadata_checksum` even if you never call
+`Metadata.Checksum()`. Bundled releases include the matching library.
+
+Use `algorithm, digest, ok := meta.Checksum()` to read a full-file checksum.
+When `ok` is true, `digest` is a Go-owned copy of the raw bytes.
+
 #### Deleter concurrency
 
 Use `op.DeleterWithOptions(ctx, opendal.DeleterWithConcurrent(4))` to allow

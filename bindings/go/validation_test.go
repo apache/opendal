@@ -280,6 +280,7 @@ func TestNewMetadataLastModifiedAlwaysUTC(t *testing.T) {
 	ffi.cMetaLastModified = func(*opendalMetadata) int64 { return 1700000000123 }
 	ffi.cMetaMode = func(*opendalMetadata) uint8 { return uint8(EntryModeFile) }
 	ffi.cMetaVersion = func(*opendalMetadata) *byte { return nil }
+	ffi.cMetaChecksum = func(*opendalMetadata, *opendalBytes) *byte { return nil }
 	ffi.cMetaUserMetadata = func(*opendalMetadata) *opendalMetadataUserMetadata { return nil }
 	ffi.cMetadataFree = func(*opendalMetadata) {}
 

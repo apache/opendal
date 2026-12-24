@@ -137,3 +137,37 @@ pub extern "C" fn opendal_c_version() -> *const c_char {
     };
     C_VERSION.as_ptr().cast()
 }
+
+#[test]
+fn metadata_checksum_outlives_metadata() {
+    use opendal::{Checksum, ChecksumAlgo, MetadataBuilder};
+    use std::ffi::CStr;
+
+    for (algo, name) in [
+        (ChecksumAlgo::Crc32c, c"crc32c"),
+        (ChecksumAlgo::Crc64Nvme, c"crc64nvme"),
+        (ChecksumAlgo::Crc64Ecma, c"crc64ecma"),
+        (ChecksumAlgo::Md5, c"md5"),
+        (ChecksumAlgo::Sha1, c"sha1"),
+        (ChecksumAlgo::Sha256, c"sha256"),
+    ] {
+        let mut expected = vec![0xff; algo.digest_len()];
+        expected[1] = 0;
+        let mut builder = MetadataBuilder::file(42);
+        builder.checksum(Checksum::new(algo, expected.clone()));
+        let meta = Box::new(opendal_metadata::new(builder.build()));
+        let mut digest = opendal_bytes::empty();
+        // SAFETY: Both arguments are live and the output has its own storage.
+        let algorithm = unsafe { meta.opendal_metadata_checksum(&mut digest) };
+        // SAFETY: Transfer the boxed handle back to the binding exactly once.
+        unsafe { opendal_metadata::opendal_metadata_free(Box::into_raw(meta)) };
+
+        assert!(!algorithm.is_null());
+        // SAFETY: The algorithm is a static NUL-terminated string.
+        assert_eq!(unsafe { CStr::from_ptr(algorithm) }, name);
+        assert_eq!(digest.to_buffer().unwrap().to_vec(), expected);
+        // SAFETY: This buffer came from the getter and is still live.
+        unsafe { opendal_bytes::opendal_bytes_free(&mut digest) };
+        assert!(digest.data.is_null());
+    }
+}

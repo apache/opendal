@@ -106,7 +106,7 @@ impl oio::PageList for IpmfsLister {
 
 #[derive(Deserialize, Default, Debug)]
 #[serde(default)]
-struct IpfsLsResponseEntry {
+pub(super) struct IpfsLsResponseEntry {
     #[serde(rename = "Name")]
     name: String,
     #[serde(rename = "Type")]
@@ -139,9 +139,9 @@ impl IpfsLsResponseEntry {
 
 #[derive(Deserialize, Default, Debug)]
 #[serde(default)]
-struct IpfsLsResponse {
+pub(super) struct IpfsLsResponse {
     #[serde(rename = "Entries")]
-    entries: Option<Vec<IpfsLsResponseEntry>>,
+    pub(super) entries: Option<Vec<IpfsLsResponseEntry>>,
 }
 
 #[cfg(test)]

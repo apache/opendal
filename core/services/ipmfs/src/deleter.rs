@@ -17,10 +17,12 @@
 
 use std::sync::Arc;
 
+use bytes::Buf;
 use http::StatusCode;
 
-use super::core::parse_error;
 use super::core::{ErrorContext, IpmfsCore};
+use super::core::{parse_error, parse_rm_error};
+use super::lister::IpfsLsResponse;
 use opendal_core::raw::*;
 use opendal_core::*;
 
@@ -33,29 +35,70 @@ impl IpmfsDeleter {
     pub fn new(core: Arc<IpmfsCore>, ctx: OperationContext) -> Self {
         Self { core, ctx }
     }
+
+    async fn rm(&self, path: &str, recursive: bool) -> Result<()> {
+        let resp = self.core.ipmfs_rm(&self.ctx, path, recursive).await?;
+        let error_ctx = ErrorContext::new(ServiceOperation("FilesRm"));
+
+        match resp.status() {
+            StatusCode::OK => parse_rm_error(error_ctx, resp).map_or(Ok(()), Err),
+            _ => Err(parse_error(error_ctx, resp)),
+        }
+    }
+
+    async fn is_empty_dir(&self, path: &str) -> Result<bool> {
+        let resp = self.core.ipmfs_ls(&self.ctx, path).await?;
+
+        match resp.status() {
+            StatusCode::OK => {
+                let body: IpfsLsResponse = serde_json::from_reader(resp.into_body().reader())
+                    .map_err(new_json_deserialize_error)?;
+                Ok(body.entries.unwrap_or_default().is_empty())
+            }
+            _ => Err(parse_error(
+                ErrorContext::new(ServiceOperation("FilesLs")),
+                resp,
+            )),
+        }
+    }
+
+    /// Remove an empty directory.
+    ///
+    /// Kubo only removes directories with `recursive=true`, which also removes
+    /// their children, so check for children first.
+    async fn rm_empty_dir(&self, path: &str) -> Result<()> {
+        if !self.is_empty_dir(path).await? {
+            return Err(Error::new(
+                ErrorKind::IsADirectory,
+                "cannot delete a non-empty directory without recursive=true",
+            ));
+        }
+        self.rm(path, true).await
+    }
 }
 
 impl oio::OneShotDelete for IpmfsDeleter {
     async fn delete_once(&self, path: String, _: OpDelete) -> Result<()> {
-        let resp = self.core.ipmfs_rm(&self.ctx, &path).await?;
+        // The root always exists, so it is never removed.
+        if path == "/" {
+            return Ok(());
+        }
 
-        let status = resp.status();
+        let result = match self.rm(&path, false).await {
+            Err(err) if err.kind() == ErrorKind::IsADirectory => self.rm_empty_dir(&path).await,
+            result => result,
+        };
 
-        match status {
-            StatusCode::OK => Ok(()),
-            _ => {
-                let err = parse_error(ErrorContext::new(ServiceOperation("FilesRm")), resp);
-                if err.kind() == ErrorKind::NotFound {
-                    return Ok(());
-                }
-                Err(err)
-            }
+        match result {
+            Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
+            result => result,
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
     use std::time::Duration;
 
     use futures::stream;
@@ -134,5 +177,94 @@ mod tests {
         })
         .await
         .expect("test timed out")
+    }
+
+    /// Replays the `files/rm` and `files/ls` responses of Kubo 0.43.2 for one directory.
+    struct DirTransport {
+        ls_body: &'static str,
+        urls: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl HttpTransport for DirTransport {
+        async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
+            let uri = req.uri().to_string();
+            let body = if uri.contains("/files/ls?") {
+                self.ls_body
+            } else if uri.ends_with("&recursive=true") {
+                ""
+            } else {
+                "\"/dir/: path is a directory, use -r to remove directories\"\n"
+            };
+            self.urls.lock().expect("mutex poisoned").push(uri);
+
+            let body = Buffer::from(body);
+            let len = body.len() as u64;
+            Ok(Response::builder()
+                .status(StatusCode::OK)
+                .body(HttpBody::new(stream::iter([Ok(body)]), Some(len)))
+                .unwrap())
+        }
+    }
+
+    async fn delete_dir(path: &str, ls_body: &'static str) -> Result<(Result<()>, Vec<String>)> {
+        let urls = Arc::new(Mutex::new(Vec::new()));
+        let op = Operator::new(IpmfsBuilder::default().endpoint("http://127.0.0.1:5001"))?
+            .with_context(
+                OperationContext::new().with_http_transport(HttpTransporter::new(DirTransport {
+                    ls_body,
+                    urls: urls.clone(),
+                })),
+            );
+
+        let result = op.delete(path).await;
+        let urls = urls.lock().expect("mutex poisoned").clone();
+        Ok((result, urls))
+    }
+
+    #[tokio::test]
+    async fn test_delete_empty_dir_removes_it() -> Result<()> {
+        let (result, urls) = delete_dir("dir/", r#"{"Entries":null}"#).await?;
+        result?;
+        assert_eq!(
+            urls,
+            [
+                "http://127.0.0.1:5001/api/v0/files/rm?arg=/dir/",
+                "http://127.0.0.1:5001/api/v0/files/ls?arg=/dir/&long=true",
+                "http://127.0.0.1:5001/api/v0/files/rm?arg=/dir/&recursive=true",
+            ]
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_delete_non_empty_dir_fails_and_keeps_children() -> Result<()> {
+        let (result, urls) = delete_dir(
+            "dir/",
+            r#"{"Entries":[{"Name":"a.txt","Type":0,"Size":1,"Hash":"Qm"}]}"#,
+        )
+        .await?;
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::IsADirectory);
+        assert!(urls.iter().all(|url| !url.contains("recursive=true")));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_delete_root_sends_no_request() -> Result<()> {
+        let (result, urls) = delete_dir("/", r#"{"Entries":null}"#).await?;
+        result?;
+        assert!(urls.is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_delete_reads_error_from_ok_response() -> Result<()> {
+        let op = operator_with_rm_response(StatusCode::OK, "\"/a.txt: file does not exist\"\n")?;
+        op.delete("a.txt").await?;
+
+        let op = operator_with_rm_response(StatusCode::OK, "\"/a.txt: context canceled\"\n")?;
+        let err = op.delete("a.txt").await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(err.to_string().contains("/a.txt: context canceled"));
+        Ok(())
     }
 }

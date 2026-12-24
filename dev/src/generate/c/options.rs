@@ -61,7 +61,7 @@ enum Repr {
     /// `BytesRange` through separate bounded and open-ended range setters.
     Range,
     /// `Option<HashMap<String, String>>` as an array of key-value pairs that
-    /// the setter copies. Go skips an empty map.
+    /// the setter copies. Only copy distinguishes empty from unset.
     MetadataPairs,
 }
 
@@ -423,6 +423,7 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
             ("source_content_length_hint", Repr::OptionalU64, "length"),
             ("content_type", Repr::String, "contentType"),
             ("content_language", Repr::String, "contentLanguage"),
+            ("user_metadata", Repr::MetadataPairs, "userMetadata"),
             ("concurrent", Repr::Usize, "concurrent"),
             ("chunk", Repr::OptionalUsize, "chunk"),
             ("replace_metadata", Repr::Bool, "replaceMetadata"),
@@ -517,10 +518,6 @@ struct FieldModel {
     /// Doc of `<go_option>From`, the second Go option of a `Repr::Range`
     /// field.
     range_from_go_doc: Vec<String>,
-    /// C and Go pair types of a `Repr::MetadataPairs` field, e.g.
-    /// `opendal_write_user_metadata_pair` and `opendalWriteUserMetadataPair`.
-    pair_c_type: String,
-    pair_go_type: String,
 }
 
 /// The binding names that code spans in core docs translate to.
@@ -659,12 +656,6 @@ fn render_context(models: &[OptionsModel]) -> minijinja::Value {
     if has(Repr::Millis) {
         go_imports.push("time");
     }
-    let pair_types: Vec<String> = models
-        .iter()
-        .flat_map(|model| &model.fields)
-        .filter(|f| f.repr == Repr::MetadataPairs)
-        .map(|f| f.pair_c_type.clone())
-        .collect();
     let go_ffi_width = models
         .iter()
         .flat_map(|model| &model.fields)
@@ -681,7 +672,7 @@ fn render_context(models: &[OptionsModel]) -> minijinja::Value {
     context! {
         options => Serde(models),
         go_ffi_width => go_ffi_width,
-        pair_types => pair_types,
+        uses_metadata_pairs => has(Repr::MetadataPairs),
         uses_optional_timestamp => has(Repr::Millis),
         uses_bytes_range => has(Repr::Range),
         go_imports => go_imports,
@@ -767,13 +758,6 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
         let doc = own_doc(name).unwrap_or_else(|| core_field.doc.clone());
         let c_doc = binding_doc(&doc, spec, names, Lang::C);
         let go_doc = binding_doc(&doc, spec, names, Lang::Go);
-        let (pair_c_type, pair_go_type) = match repr {
-            Repr::MetadataPairs => (
-                format!("opendal_{base}_{name}_pair"),
-                format!("opendal{go_prefix}{pascal}Pair"),
-            ),
-            _ => (String::new(), String::new()),
-        };
         let (setter_note, c_param) = match repr {
             Repr::Bool | Repr::OptionalUsize | Repr::OptionalU64 => (None, "The value to set."),
             Repr::UsizeZeroUnset => (None, "The value to set. A value of 0 clears the option."),
@@ -802,7 +786,12 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
             Repr::MetadataPairs => vec![
                 "@param pairs Pairs with nul-terminated UTF-8 strings. NULL clears the option."
                     .to_owned(),
-                "@param len The number of pairs. A value of 0 clears the option.".to_owned(),
+                if spec.core == "CopyOptions" {
+                    "@param len The number of pairs. With non-NULL pairs, 0 sets an empty map."
+                } else {
+                    "@param len The number of pairs. A value of 0 clears the option."
+                }
+                .to_owned(),
             ],
             _ => vec![format!("@param {name} {c_param}")],
         };
@@ -813,6 +802,10 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
             }
             Repr::String => Some(
                 "An empty string is an explicit value. Omit this option to leave it unset."
+                    .to_owned(),
+            ),
+            Repr::MetadataPairs if spec.core == "CopyOptions" => Some(
+                "A nil map leaves the option unset. Pass `map[string]string{}` for an explicit empty set."
                     .to_owned(),
             ),
             Repr::MetadataPairs => Some(
@@ -874,8 +867,6 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
             go_field,
             go_ffi,
             go_ffi_type,
-            pair_c_type,
-            pair_go_type,
         });
     }
     // After the field checks, so that a released field gone from core fails
@@ -1024,8 +1015,6 @@ fn range_model(
         go_field: String::new(),
         go_ffi,
         go_ffi_type: "",
-        pair_c_type: String::new(),
-        pair_go_type: String::new(),
     }
 }
 
@@ -2106,6 +2095,19 @@ mod tests {
                             "{setter}"
                         );
                         assert!(setter.contains("NULL clears the option"), "{setter}");
+                        if spec.core == "CopyOptions" {
+                            assert!(
+                                setter.contains("With non-NULL pairs, 0 sets an empty map."),
+                                "{setter}"
+                            );
+                            assert!(
+                                go_option.contains("A nil map leaves the option unset."),
+                                "{go_option}"
+                            );
+                            assert!(setter.contains("Requires `replace_metadata`. The operation returns `OPENDAL_UNSUPPORTED` without `OPENDAL_CAP_COPY_WITH_USER_METADATA`, even for an empty map."), "{setter}");
+                            assert!(go_option.contains("Requires `CopyWithReplaceMetadata`. The operation returns an `*Error` whose `Code()` is `CodeUnsupported` without `Capability.CopyWithUserMetadata`, even for an empty map."), "{go_option}");
+                            continue;
+                        }
                         assert!(
                             setter.contains("A non-NULL array with a positive `len` requires `OPENDAL_CAP_WRITE_WITH_USER_METADATA`, even if all pairs are skipped."),
                             "{setter}"

@@ -104,6 +104,13 @@ apply them on a best-effort basis. Rebuild or upgrade an external `libopendal_c`
 to match the Go binding. The first operator resolves both setters even when
 you omit these options.
 
+Use `CopyWithUserMetadata` with `CopyWithReplaceMetadata(true)` to supply the
+complete destination user metadata for `Copy` or `Copier`. A nil map leaves
+this option unset. An empty, non-nil map requires `CopyWithUserMetadata()`
+support. Rebuild or upgrade an external `libopendal_c` alongside the Go binding.
+The first operator resolves `opendal_copy_options_set_user_metadata` even if
+you omit the option.
+
 If you supply your own `libopendal_c`, rebuild or upgrade it to match the Go
 binding. The first operator loads `opendal_list_options_set_glob` even if you
 never call `ListWithGlob`. Bundled releases include the matching library.

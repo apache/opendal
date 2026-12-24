@@ -45,6 +45,8 @@ ASSERT_SIGNATURE(opendal_copy_options_set_content_type,
     void (*)(struct opendal_copy_options*, const char*));
 ASSERT_SIGNATURE(opendal_copy_options_set_content_language,
     void (*)(struct opendal_copy_options*, const char*));
+ASSERT_SIGNATURE(opendal_copy_options_set_user_metadata,
+    void (*)(struct opendal_copy_options*, const struct opendal_write_user_metadata_pair*, uintptr_t));
 ASSERT_SIGNATURE(opendal_copy_options_set_if_match,
     void (*)(struct opendal_copy_options*, const char*));
 ASSERT_SIGNATURE(opendal_copy_options_set_source_version,
@@ -79,6 +81,7 @@ TEST(OpendalCopyOptionsTest, NullPointerGuards)
     opendal_copy_options_set_if_version_not_match(nullptr, "value");
     opendal_copy_options_set_content_type(nullptr, "value");
     opendal_copy_options_set_content_language(nullptr, "value");
+    opendal_copy_options_set_user_metadata(nullptr, nullptr, 0);
     opendal_copy_options_set_if_match(nullptr, "value");
     opendal_copy_options_set_source_content_length_hint(nullptr, 1);
     opendal_copy_options_set_chunk(nullptr, 1);
@@ -244,6 +247,20 @@ TEST_F(OpendalCopyOptionsFsTest, HeadersRequireMetadataReplacement)
         opendal_copy_options_free(opts);
     }
     EXPECT_EQ(read("dest"), error(OPENDAL_NOT_FOUND));
+}
+
+TEST_F(OpendalCopyOptionsFsTest, UserMetadataRequiresReplacementEvenWhenEmpty)
+{
+    opendal_copy_options* opts = opendal_copy_options_new();
+    const opendal_write_user_metadata_pair pair = { "channel", "stable" };
+    for (uintptr_t len : { 1, 0 }) {
+        opendal_copy_options_set_user_metadata(opts, &pair, len);
+        EXPECT_EQ(copy_with("file", "dest", opts), error(OPENDAL_CONFIG_INVALID));
+        EXPECT_EQ(copier("file", "dest", opts), "create " + error(OPENDAL_CONFIG_INVALID));
+    }
+    opendal_copy_options_set_user_metadata(opts, nullptr, 0);
+    EXPECT_EQ(copy_with("file", "dest", opts), "ok");
+    opendal_copy_options_free(opts);
 }
 
 // Without a condition, a missing source fails the copy with

@@ -2210,6 +2210,22 @@ func CopyWithContentLanguage(contentLanguage string) WithCopyFn {
 	}
 }
 
+// CopyWithUserMetadata sets the user_metadata option.
+//
+// Store these entries as the destination's complete user metadata.
+//
+// Requires `CopyWithReplaceMetadata`. The operation returns
+// an `*Error` whose `Code()` is `CodeUnsupported` without
+// `Capability.CopyWithUserMetadata`, even for an empty map.
+//
+// A nil map leaves the option unset. Pass `map[string]string{}` for an explicit
+// empty set.
+func CopyWithUserMetadata(userMetadata map[string]string) WithCopyFn {
+	return func(o *copyOptions) {
+		o.userMetadata = userMetadata
+	}
+}
+
 // CopyWithConcurrent sets the concurrent option.
 //
 // Sets concurrent copy operations for `Operator.Copy` and for the `Copier`
@@ -2277,6 +2293,7 @@ type copyOptions struct {
 	sourceContentLengthHint *uint64
 	contentType             *string
 	contentLanguage         *string
+	userMetadata            map[string]string
 	concurrent              uint
 	chunk                   uint
 	replaceMetadata         bool
@@ -2363,6 +2380,28 @@ func newOpendalCopyOptions(ffi *bindings, o *copyOptions) (*opendalCopyOptions, 
 		}
 		ffi.cCopyOptionsSetContentLanguage(cOpts, ptr)
 		runtime.KeepAlive(ptr)
+	}
+	if o.userMetadata != nil && len(o.userMetadata) == 0 {
+		// A non-NULL pointer with zero pairs represents an explicit empty map.
+		ffi.cCopyOptionsSetUserMetadata(cOpts, &opendalWriteUserMetadataPair{}, 0)
+	}
+	if len(o.userMetadata) > 0 {
+		pairs := make([]opendalWriteUserMetadataPair, 0, len(o.userMetadata))
+		for key, value := range o.userMetadata {
+			keyPtr, err := BytePtrFromString(key)
+			if err != nil {
+				ffi.cCopyOptionsFree(cOpts)
+				return nil, err
+			}
+			valuePtr, err := BytePtrFromString(value)
+			if err != nil {
+				ffi.cCopyOptionsFree(cOpts)
+				return nil, err
+			}
+			pairs = append(pairs, opendalWriteUserMetadataPair{key: keyPtr, value: valuePtr})
+		}
+		ffi.cCopyOptionsSetUserMetadata(cOpts, &pairs[0], uint(len(pairs)))
+		runtime.KeepAlive(pairs)
 	}
 	if o.concurrent != 0 {
 		ffi.cCopyOptionsSetConcurrent(cOpts, o.concurrent)
@@ -2462,6 +2501,7 @@ type optionsBindings struct {
 	cCopyOptionsSetSourceContentLengthHint    func(*opendalCopyOptions, uint64)
 	cCopyOptionsSetContentType                func(*opendalCopyOptions, *byte)
 	cCopyOptionsSetContentLanguage            func(*opendalCopyOptions, *byte)
+	cCopyOptionsSetUserMetadata               func(*opendalCopyOptions, *opendalWriteUserMetadataPair, uint)
 	cCopyOptionsSetConcurrent                 func(*opendalCopyOptions, uint)
 	cCopyOptionsSetChunk                      func(*opendalCopyOptions, uint)
 	cCopyOptionsSetReplaceMetadata            func(*opendalCopyOptions, bool)
@@ -2557,6 +2597,7 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_copy_options_set_source_content_length_hint", &ffi.cCopyOptionsSetSourceContentLengthHint},
 		{"opendal_copy_options_set_content_type", &ffi.cCopyOptionsSetContentType},
 		{"opendal_copy_options_set_content_language", &ffi.cCopyOptionsSetContentLanguage},
+		{"opendal_copy_options_set_user_metadata", &ffi.cCopyOptionsSetUserMetadata},
 		{"opendal_copy_options_set_concurrent", &ffi.cCopyOptionsSetConcurrent},
 		{"opendal_copy_options_set_chunk", &ffi.cCopyOptionsSetChunk},
 		{"opendal_copy_options_set_replace_metadata", &ffi.cCopyOptionsSetReplaceMetadata},

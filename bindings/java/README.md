@@ -150,7 +150,7 @@ going to production — lives at
 
 ## Contributing
 
-The Maven `source-release.zip` includes `bindings/java` and the Rust `core`
+The Maven `source-release.zip` includes `bindings/java` and the `rust`
 workspace. After extracting it, run `./mvnw package` from `bindings/java`.
 The wrapper downloads its JAR on first use; the source archive does not bundle it.
 

@@ -19,7 +19,7 @@ opendal = "0.59"
 tokio = { version = "1", features = ["full"] }
 ```
 
-```rust file=core/examples/getting-started/src/main.rs region=quickstart
+```rust file=rust/examples/getting-started/src/main.rs region=quickstart
 ```
 
 ## Point it at a real backend

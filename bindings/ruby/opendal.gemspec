@@ -66,17 +66,17 @@ Gem::Specification.new do |spec|
   }
 
   # Specify which files should be added to a source release gem when we release OpenDAL Ruby gem.
-  # Release archives and the staged core workspace have no Git index.
+  # Release archives and the staged rust workspace have no Git index.
   spec.files = Dir.chdir(__dir__) do
-    files = tracked_files_or_glob.call(__dir__, %w[.bundle .git core gems pkg target tmp vendor]).reject do |path|
+    files = tracked_files_or_glob.call(__dir__, %w[.bundle .git rust gems pkg target tmp vendor]).reject do |path|
       path.end_with?(*%w[.log .tmp .bak]) ||
         (path.end_with?(".lock") && path != "Cargo.lock") ||
         path.match?(%r{\Alib/(?:opendal_ruby/\d+\.\d+/)?opendal_ruby\.(?:so|bundle)\z})
     end
     files |= ["Cargo.lock"] if File.file?("Cargo.lock")
 
-    if Dir.exist?("core")
-      files += tracked_files_or_glob.call(File.expand_path("core"), ["target"]).map { |path| "core/#{path}" }
+    if Dir.exist?("rust")
+      files += tracked_files_or_glob.call(File.expand_path("rust"), ["target"]).map { |path| "rust/#{path}" }
     end
     files
   end
@@ -85,7 +85,7 @@ Gem::Specification.new do |spec|
   spec.extensions = ["./Cargo.toml"]
 
   # Exclude non-Ruby files from RDoc to prevent parsing errors
-  spec.rdoc_options = ["--exclude", "Cargo\\..*", "--exclude", "core/", "--exclude", "\\.rs$"]
+  spec.rdoc_options = ["--exclude", "Cargo\\..*", "--exclude", "rust/", "--exclude", "\\.rs$"]
 
   spec.requirements = ["Rust >= 1.95"]
   # use a Ruby version which:

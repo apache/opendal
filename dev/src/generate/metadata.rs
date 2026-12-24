@@ -15,7 +15,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-//! Parser for the accessor surface of `core/core/src/types/metadata.rs`.
+//! Parser for the accessor surface of `rust/core/src/types/metadata.rs`.
 //!
 //! `Metadata` is a compact encoding, so it has no field list to mirror; its
 //! public shape is the set of `pub fn name(&self) -> T` accessors. This module
@@ -265,7 +265,7 @@ mod tests {
 
     #[test]
     fn test_parse_core_metadata() {
-        let path = crate::workspace_dir().join("core/core/src/types/metadata.rs");
+        let path = crate::workspace_dir().join("rust/core/src/types/metadata.rs");
         let fields = parse(&path).expect("core metadata must parse");
 
         let names: Vec<&str> = fields.iter().map(|f| f.name.as_str()).collect();
@@ -287,7 +287,7 @@ mod tests {
 
     #[test]
     fn test_parse_core_metadata_builder_setters() {
-        let path = crate::workspace_dir().join("core/core/src/types/metadata.rs");
+        let path = crate::workspace_dir().join("rust/core/src/types/metadata.rs");
         let setters = parse_builder_setters(&path).expect("core metadata builder must parse");
 
         assert!(setters.contains(&"etag".to_string()));

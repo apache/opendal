@@ -35,7 +35,7 @@ doc = false
 asyncband = { version = "0.8.0", features = ["mutex"] }
 bytes = "1.12.1"
 futures = "0.3"
-opendal = { version = ">=0", path = "../../core", features = [
+opendal = { version = ">=0", path = "../../rust/opendal", features = [
   "blocking",
   "http-transport-reqwest",
   "executors-tokio",
@@ -149,7 +149,7 @@ features = [
   # Depend on unix-only dependency stacks in current implementations.
   "services-monoiofs",
 ]
-path = "../../core"
+path = "../../rust/opendal"
 
 [profile.release]
 codegen-units = 1

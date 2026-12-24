@@ -159,7 +159,7 @@ Start building opendal java binding
 Unpack each release candidate source package, such as `apache-opendal-core-0.55.0-src.tar.gz` or `apache-opendal-bindings-java-0.48.2-src.tar.gz`, and verify the following:
 
 - Package layout matches the package being released.
-- Required repository-local dependencies are included. For example, binding and integration packages include `core`.
+- Required repository-local dependencies are included. For example, binding and integration packages include `rust`.
 - LICENSE and NOTICE files are present and correct.
 - Source packages contain no unexpected binary files.
 - Source files include ASF license headers where required.

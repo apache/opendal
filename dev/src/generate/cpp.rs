@@ -230,7 +230,7 @@ fn generate_capability(workspace_dir: &Path) -> Result<()> {
 
 /// Render every capability output as `(path relative to workspace, content)`.
 fn render_capability(workspace_dir: &Path) -> Result<Vec<(&'static str, String)>> {
-    let source = workspace_dir.join("core/core/src/types/capability.rs");
+    let source = workspace_dir.join("rust/core/src/types/capability.rs");
     // Core order. The cxx bridge and the Rust conversion use this order; the
     // converter copies by name, so it does not need to match the public class.
     let manifest = capability::parse_manifest(&source)?;
@@ -485,7 +485,7 @@ fn generate_metadata(workspace_dir: &Path) -> Result<()> {
 
 /// Render every metadata output as `(path relative to workspace, content)`.
 fn render_metadata(workspace_dir: &Path) -> Result<Vec<(&'static str, String)>> {
-    let source = workspace_dir.join("core/core/src/types/metadata.rs");
+    let source = workspace_dir.join("rust/core/src/types/metadata.rs");
     // Core order. The cxx bridge and the Rust conversion use this order; the
     // converter copies by name, so it does not need to match the public class.
     let fields: Vec<MetadataField> = metadata::parse(&source)?
@@ -932,8 +932,8 @@ struct CppNames {
 impl CppNames {
     fn parse(workspace_dir: &Path) -> Result<Self> {
         let capabilities =
-            capability::parse(&workspace_dir.join("core/core/src/types/capability.rs"))?;
-        let errors = workspace_dir.join("core/core/src/types/error.rs");
+            capability::parse(&workspace_dir.join("rust/core/src/types/capability.rs"))?;
+        let errors = workspace_dir.join("rust/core/src/types/error.rs");
         // `From<ErrorKind> for &'static str`, which `Display` uses, names each
         // kind with a line such as `ErrorKind::NotFound => "NotFound",`.
         let error_kinds: BTreeMap<String, String> = fs::read_to_string(&errors)
@@ -1101,7 +1101,7 @@ fn option_doc_lines(doc: &[String], prefix: &str, names: &CppNames) -> Vec<Strin
 
 /// Core's paragraph that points to the Rust performance guide.
 const PERFORMANCE_GUIDE: &str = "Refer to the \
-    [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance) \
+    [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance) \
     for more details.";
 
 /// The Markdown blocks of a core doc comment: each paragraph, heading, and
@@ -1444,7 +1444,7 @@ fn generate_options(workspace_dir: &Path) -> Result<()> {
 
 /// Render every options output as `(path relative to workspace, content)`.
 fn render_options(workspace_dir: &Path) -> Result<Vec<(&'static str, String)>> {
-    let parsed = core_options::parse(&workspace_dir.join("core/core/src/types/options.rs"))?;
+    let parsed = core_options::parse(&workspace_dir.join("rust/core/src/types/options.rs"))?;
     let names = CppNames::parse(workspace_dir)?;
     let options = options_models(&parsed, OPTIONS, &names)?;
 
@@ -1494,7 +1494,7 @@ mod tests {
     use regex::Regex;
 
     fn core_fields() -> Vec<capability::CapabilityField> {
-        capability::parse(&workspace_dir().join("core/core/src/types/capability.rs"))
+        capability::parse(&workspace_dir().join("rust/core/src/types/capability.rs"))
             .expect("parse core capability")
     }
 
@@ -1622,7 +1622,7 @@ mod tests {
     }
 
     fn parsed_options() -> Vec<core_options::OptionsStruct> {
-        core_options::parse(&workspace_dir().join("core/core/src/types/options.rs"))
+        core_options::parse(&workspace_dir().join("rust/core/src/types/options.rs"))
             .expect("parse core options")
     }
 
@@ -2149,10 +2149,10 @@ mod tests {
         let doc = [
             "Set `chunk`. `Some(0)` has the same behavior as `None`.",
             "",
-            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
+            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance)",
             "for more details.",
             "",
-            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
+            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance)",
             "for tuning details.",
         ]
         .map(String::from);
@@ -2163,7 +2163,7 @@ mod tests {
                 "Set `chunk`. `0` has the same behavior as `std::nullopt`.",
                 "",
                 "Refer to the [performance",
-                "guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
+                "guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance)",
                 "for tuning details.",
             ]
         );

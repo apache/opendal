@@ -29,6 +29,7 @@ Service configuration is passed as a `[String: String]` dictionary. For
 example, to pin a root path on the memory service:
 
 ```swift
+import Foundation
 import OpenDAL
 
 let op = try Operator(

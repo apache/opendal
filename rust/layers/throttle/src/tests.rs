@@ -21,7 +21,7 @@ use std::task::Poll;
 use std::time::Duration;
 
 use super::*;
-use opendal_core::raw::oio::{Read as _, ReadStream as _};
+use opendal_core::raw::oio::{Read as _, ReadStream as _, Write as _};
 
 fn test_limiter(burst: u32) -> Arc<BandwidthLimiter> {
     Arc::new(BandwidthLimiter::new(
@@ -336,4 +336,67 @@ async fn public_memory_writes_keep_buffer_quota() {
         assert!(limiter.inner.check().is_ok());
     }
     assert!(limiter.inner.check().is_err());
+}
+
+struct CountingWriter {
+    copy_calls: Arc<AtomicUsize>,
+}
+
+impl oio::Write for CountingWriter {
+    async fn write(&mut self, _bs: Buffer) -> Result<()> {
+        Ok(())
+    }
+
+    async fn copy_from(&mut self, _path: &str, _args: OpRead, _range: BytesRange) -> Result<()> {
+        self.copy_calls.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
+    async fn close(&mut self) -> Result<Metadata> {
+        Ok(MetadataBuilder::file(0).build())
+    }
+
+    async fn abort(&mut self) -> Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn copy_from_acquires_quota_before_dispatch() {
+    let copy_calls = Arc::new(AtomicUsize::new(0));
+    let mut writer = ThrottleWrapper::new(
+        CountingWriter {
+            copy_calls: copy_calls.clone(),
+        },
+        test_limiter(4),
+    );
+    assert!(
+        poll_once(writer.copy_from(
+            "source",
+            OpRead::default(),
+            BytesRange::from(0..6),
+        ))
+        .await
+        .is_pending()
+    );
+    assert_eq!(copy_calls.load(Ordering::SeqCst), 0);
+
+    let mut writer = ThrottleWrapper::new(
+        CountingWriter {
+            copy_calls: copy_calls.clone(),
+        },
+        test_limiter(4),
+    );
+    let Poll::Ready(result) = poll_once(writer.copy_from(
+        "source",
+        OpRead::default(),
+        BytesRange::from(0..4),
+    ))
+    .await
+    else {
+        panic!("a copy within the burst must complete");
+    };
+    result.unwrap();
+    assert_eq!(copy_calls.load(Ordering::SeqCst), 1);
+    assert!(poll_once(writer.write(Buffer::from("x"))).await.is_pending());
 }

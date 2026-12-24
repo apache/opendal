@@ -83,6 +83,19 @@ impl OpendalFile {
                 .map_err(convert_error)?;
             State::Read(Box::new(r))
         } else if options.write {
+            // Check that the parent collection exists before opening a writer.
+            // RFC 4918 §9.7.1 requires 409 Conflict (mapped from FsError::NotFound
+            // by dav-server) when the parent collection is absent instead of
+            // implicitly creating missing ancestor collections.
+            if let Some((parent, _)) = path.rsplit_once('/')
+                && !parent.is_empty()
+            {
+                let parent_dir = format!("{parent}/");
+                if !dir_exists(&op, &parent_dir).await? {
+                    return Err(FsError::NotFound);
+                }
+            }
+
             // Reject opening a path as a file when a collection already exists
             // at `{path}/`. Object stores and memory treat `dir` and `dir/` as
             // separate keys, so writing `dir` would otherwise shadow the

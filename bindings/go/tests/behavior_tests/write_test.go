@@ -46,6 +46,7 @@ func testsWrite(cap *opendal.Capability) []behaviorTest {
 		testWriteWithContentLanguage,
 		testWriteWithUserMetadata,
 		testWriteWithIfMatch,
+		testWriteWithIfNotChanged,
 		testWriteWithIfNoneMatch,
 		testWriteWithVersionConditions,
 		testWriteWithIfNotExists,
@@ -440,6 +441,39 @@ func testWriteWithIfMatch(ctx context.Context, assert *require.Assertions, op *o
 	bs, err := op.Read(ctx, path)
 	assert.Nil(err, "read must succeed")
 	assert.Equal([]byte("world"), bs)
+}
+
+func testWriteWithIfNotChanged(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
+	cap := op.Info().GetCapability()
+	if !isCapEnabled(cap.WriteWithIfMatch, "write_with_if_match") &&
+		!isCapEnabled(cap.WriteWithIfVersionMatch, "write_with_if_version_match") {
+		return
+	}
+
+	path := fixture.NewFilePath()
+	_, err := op.Write(ctx, path, []byte("first"))
+	assert.NoError(err)
+	meta, err := op.Stat(ctx, path)
+	assert.NoError(err)
+	condition := opendal.WriteWithIfNotChanged(meta)
+	_, err = op.Write(ctx, path, []byte("second"), condition)
+	assert.NoError(err)
+	_, err = op.Write(ctx, path, []byte("stale"), condition)
+	assert.Error(err)
+	assert.Equal(opendal.CodeConditionNotMatch, assertErrorCode(err))
+
+	w, err := op.Writer(ctx, path, condition)
+	assert.NoError(err)
+	if _, err = w.Write([]byte("stale")); err == nil {
+		_, err = w.Close(ctx)
+	} else {
+		_ = w.Abort(ctx)
+	}
+	assert.Error(err)
+	assert.Equal(opendal.CodeConditionNotMatch, assertErrorCode(err))
+	data, err := op.Read(ctx, path)
+	assert.NoError(err)
+	assert.Equal([]byte("second"), data)
 }
 
 func testWriteWithIfNoneMatch(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {

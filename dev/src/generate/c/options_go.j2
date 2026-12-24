@@ -108,6 +108,16 @@ func newOpendal{{ o.go_prefix }}Options(ffi *bindings, o *{{ o.go_private }}) (*
 		ffi.{{ f.go_ffi }}(cOpts, ptr)
 		runtime.KeepAlive(ptr)
 	}
+{%- elif f.repr == "metadata" %}
+	if o.{{ f.go_field }} != nil {
+		meta, err := ffi.newConditionMetadata(o.{{ f.go_field }})
+		if err != nil {
+			ffi.c{{ o.go_prefix }}OptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.{{ f.go_ffi }}(cOpts, meta)
+		ffi.cMetadataFree(meta)
+	}
 {%- elif f.repr == "millis" %}
 	if o.{{ f.go_field }} != nil {
 		ffi.{{ f.go_ffi }}(cOpts, o.{{ f.go_field }}.UnixMilli())

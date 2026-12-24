@@ -24,6 +24,7 @@ use std::os::raw::c_char;
 use opendal::options;
 use opendal::BytesRange;
 
+use crate::opendal_metadata;
 use crate::types::opendal_write_user_metadata_pair;
 use crate::types::parse_timestamp;
 
@@ -1797,7 +1798,9 @@ impl opendal_reader_options {
 ///   visible file unchanged.
 ///   `opendal_operator_writer_with()` does not access storage, so depending on the
 ///   service, a check against the stored file fails `opendal_writer_write()` or
-///   `opendal_writer_close()` on the returned writer.
+///   `opendal_writer_close()` on the returned writer. Combining `if_not_changed` with a
+///   conflicting `if_match` or `if_version_match` fails before the writer
+///   exists, without accessing storage.
 /// - A condition the service does not advertise through its capability fails
 ///   the write with `OPENDAL_UNSUPPORTED`; OpenDAL never
 ///   silently drops a condition. A service that cannot preserve a
@@ -1830,6 +1833,7 @@ impl opendal_reader_options {
 /// @see opendal_write_options_set_content_language
 /// @see opendal_write_options_set_if_version_match
 /// @see opendal_write_options_set_if_version_not_match
+/// @see opendal_write_options_set_if_not_changed
 #[derive(Default)]
 pub struct opendal_write_options {
     inner: options::WriteOptions,
@@ -2354,6 +2358,37 @@ impl opendal_write_options {
             } else {
                 Some(copy_option_string(if_version_not_match, field_name))
             };
+        }
+    }
+
+    /// \brief Set `if_not_changed`.
+    ///
+    /// Write only when the file at the write path still has the identity
+    /// recorded in this metadata.
+    ///
+    /// Pass metadata previously returned by OpenDAL for the same path.
+    /// OpenDAL derives a version match when the service supports version
+    /// conditions and the metadata contains a version. Otherwise it uses a
+    /// non-weak ETag if present. A changed or missing file fails the write
+    /// with `OPENDAL_CONDITION_NOT_MATCH`, as does combining this
+    /// option with a conflicting `if_match` or `if_version_match` value.
+    ///
+    /// The operation returns `OPENDAL_UNSUPPORTED` when the
+    /// service does not support the derived primitive condition, and
+    /// `OPENDAL_CONFIG_INVALID` when the metadata contains neither
+    /// a version nor a non-weak ETag.
+    ///
+    /// The setter copies the metadata before returning. The caller retains ownership.
+    ///
+    /// @param opts The opendal_write_options to modify, or NULL for a no-op.
+    /// @param if_not_changed A valid `opendal_metadata` for the duration of the call, or NULL to clear.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_write_options_set_if_not_changed(
+        opts: *mut opendal_write_options,
+        if_not_changed: *const opendal_metadata,
+    ) {
+        if let Some(opts) = opts.as_mut() {
+            opts.inner.if_not_changed = if_not_changed.as_ref().map(|meta| meta.deref().clone());
         }
     }
 

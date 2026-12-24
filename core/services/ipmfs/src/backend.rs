@@ -133,6 +133,7 @@ impl Builder for IpmfsBuilder {
             .with_read(true)
             .with_write(true)
             .with_delete(true)
+            .with_delete_with_recursive(true)
             .with_list(true);
 
         let accessor_info = info;

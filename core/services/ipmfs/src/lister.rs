@@ -108,7 +108,7 @@ impl oio::PageList for IpmfsLister {
 #[serde(default)]
 pub(super) struct IpfsLsResponseEntry {
     #[serde(rename = "Name")]
-    name: String,
+    pub(super) name: String,
     #[serde(rename = "Type")]
     file_type: i64,
     #[serde(rename = "Size")]

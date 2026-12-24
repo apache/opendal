@@ -46,47 +46,38 @@ impl IpmfsDeleter {
         }
     }
 
-    async fn is_empty_dir(&self, path: &str) -> Result<bool> {
-        let resp = self.core.ipmfs_ls(&self.ctx, path).await?;
-
-        match resp.status() {
-            StatusCode::OK => {
-                let body: IpfsLsResponse = serde_json::from_reader(resp.into_body().reader())
-                    .map_err(new_json_deserialize_error)?;
-                Ok(body.entries.unwrap_or_default().is_empty())
-            }
-            _ => Err(parse_error(
+    /// Remove everything in the root, but keep the root itself.
+    async fn clear_root(&self) -> Result<()> {
+        let resp = self.core.ipmfs_ls(&self.ctx, "/").await?;
+        if resp.status() != StatusCode::OK {
+            return Err(parse_error(
                 ErrorContext::new(ServiceOperation("FilesLs")),
                 resp,
-            )),
-        }
-    }
-
-    /// Remove an empty directory.
-    ///
-    /// Kubo only removes directories with `recursive=true`, which also removes
-    /// their children, so check for children first.
-    async fn rm_empty_dir(&self, path: &str) -> Result<()> {
-        if !self.is_empty_dir(path).await? {
-            return Err(Error::new(
-                ErrorKind::IsADirectory,
-                "cannot delete a non-empty directory without recursive=true",
             ));
         }
-        self.rm(path, true).await
+
+        let body: IpfsLsResponse = serde_json::from_reader(resp.into_body().reader())
+            .map_err(new_json_deserialize_error)?;
+        for entry in body.entries.unwrap_or_default() {
+            match self.rm(&entry.name, true).await {
+                Err(err) if err.kind() == ErrorKind::NotFound => {}
+                result => result?,
+            }
+        }
+        Ok(())
     }
 }
 
 impl oio::OneShotDelete for IpmfsDeleter {
-    async fn delete_once(&self, path: String, _: OpDelete) -> Result<()> {
-        // The root always exists, so it is never removed.
-        if path == "/" {
-            return Ok(());
-        }
-
-        let result = match self.rm(&path, false).await {
-            Err(err) if err.kind() == ErrorKind::IsADirectory => self.rm_empty_dir(&path).await,
-            result => result,
+    /// Kubo only removes a directory with `recursive=true`, which also removes
+    /// its children. It has no request that removes only an empty directory, so
+    /// a delete without `recursive` returns `IsADirectory` for any directory.
+    async fn delete_once(&self, path: String, args: OpDelete) -> Result<()> {
+        let result = match (path.as_str(), args.recursive()) {
+            ("/", true) => self.clear_root().await,
+            // The root always exists, so it is never removed.
+            ("/", false) => Ok(()),
+            (path, recursive) => self.rm(path, recursive).await,
         };
 
         match result {
@@ -206,7 +197,11 @@ mod tests {
         }
     }
 
-    async fn delete_dir(path: &str, ls_body: &'static str) -> Result<(Result<()>, Vec<String>)> {
+    async fn delete_dir(
+        path: &str,
+        recursive: bool,
+        ls_body: &'static str,
+    ) -> Result<(Result<()>, Vec<String>)> {
         let urls = Arc::new(Mutex::new(Vec::new()));
         let op = Operator::new(IpmfsBuilder::default().endpoint("http://127.0.0.1:5001"))?
             .with_context(
@@ -216,43 +211,47 @@ mod tests {
                 })),
             );
 
-        let result = op.delete(path).await;
+        let result = op.delete_with(path).recursive(recursive).await;
         let urls = urls.lock().expect("mutex poisoned").clone();
         Ok((result, urls))
     }
 
     #[tokio::test]
-    async fn test_delete_empty_dir_removes_it() -> Result<()> {
-        let (result, urls) = delete_dir("dir/", r#"{"Entries":null}"#).await?;
+    async fn test_delete_dir_never_requests_recursive_removal() -> Result<()> {
+        let (result, urls) = delete_dir("dir/", false, r#"{"Entries":null}"#).await?;
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::IsADirectory);
+        assert_eq!(urls, ["http://127.0.0.1:5001/api/v0/files/rm?arg=/dir/"]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_recursive_delete_removes_dir_in_one_request() -> Result<()> {
+        let (result, urls) = delete_dir("dir/", true, r#"{"Entries":null}"#).await?;
         result?;
         assert_eq!(
             urls,
-            [
-                "http://127.0.0.1:5001/api/v0/files/rm?arg=/dir/",
-                "http://127.0.0.1:5001/api/v0/files/ls?arg=/dir/&long=true",
-                "http://127.0.0.1:5001/api/v0/files/rm?arg=/dir/&recursive=true",
-            ]
+            ["http://127.0.0.1:5001/api/v0/files/rm?arg=/dir/&recursive=true"]
         );
         Ok(())
     }
 
     #[tokio::test]
-    async fn test_delete_non_empty_dir_fails_and_keeps_children() -> Result<()> {
-        let (result, urls) = delete_dir(
-            "dir/",
-            r#"{"Entries":[{"Name":"a.txt","Type":0,"Size":1,"Hash":"Qm"}]}"#,
-        )
-        .await?;
-        assert_eq!(result.unwrap_err().kind(), ErrorKind::IsADirectory);
-        assert!(urls.iter().all(|url| !url.contains("recursive=true")));
-        Ok(())
-    }
+    async fn test_delete_root_keeps_root() -> Result<()> {
+        let ls_body = r#"{"Entries":[{"Name":"a","Type":1,"Size":0,"Hash":"Qm"}]}"#;
 
-    #[tokio::test]
-    async fn test_delete_root_sends_no_request() -> Result<()> {
-        let (result, urls) = delete_dir("/", r#"{"Entries":null}"#).await?;
+        let (result, urls) = delete_dir("/", false, ls_body).await?;
         result?;
         assert!(urls.is_empty());
+
+        let (result, urls) = delete_dir("/", true, ls_body).await?;
+        result?;
+        assert_eq!(
+            urls,
+            [
+                "http://127.0.0.1:5001/api/v0/files/ls?arg=/&long=true",
+                "http://127.0.0.1:5001/api/v0/files/rm?arg=/a&recursive=true",
+            ]
+        );
         Ok(())
     }
 

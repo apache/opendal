@@ -1077,6 +1077,21 @@ mod tests {
     }
 
     #[test]
+    fn update_manifest_version_supports_virtual_workspaces() {
+        let mut manifest =
+            DocumentMut::from_str("[workspace.package]\nversion = \"0.55.0\"").unwrap();
+        let next = Version::new(0, 56, 0);
+        let path = Path::new("rust/Cargo.toml");
+        assert!(update_manifest_version(&mut manifest, &next, path));
+        assert_eq!(
+            manifest["workspace"]["package"]["version"].as_str(),
+            Some("0.56.0")
+        );
+        assert!(!manifest.contains_key("package"));
+        assert!(!update_manifest_version(&mut manifest, &next, path));
+    }
+
+    #[test]
     fn update_manifest_version_supports_workspace_package_version() {
         let mut manifest = DocumentMut::from_str(
             r#"

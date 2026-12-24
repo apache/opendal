@@ -276,6 +276,7 @@ fn bench_write_capability() -> Capability {
     Capability::new()
         .with_write(true)
         .with_write_can_append(true)
+        .with_write_with_user_metadata(true)
         .with_write_with_if_match(true)
         .with_write_with_if_none_match(true)
         .with_write_with_if_version_match(true)
@@ -285,7 +286,7 @@ fn bench_write_capability() -> Capability {
 
 fn make_op_write() -> OpWrite {
     OpWrite::from_options(&bench_write_capability(), make_write_options())
-        .expect("options do not contain a logical condition")
+        .expect("benchmark capability supports the write options")
         .0
 }
 
@@ -488,7 +489,7 @@ mod raw_freeze {
             .bench_values(|options| {
                 black_box(
                     OpWrite::from_options(&capability, options)
-                        .expect("options do not contain a logical condition")
+                        .expect("benchmark capability supports the write options")
                         .0,
                 )
             });

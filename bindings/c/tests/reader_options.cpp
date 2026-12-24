@@ -37,6 +37,10 @@ ASSERT_SIGNATURE(opendal_reader_options_set_if_match,
     void (*)(struct opendal_reader_options*, const char*));
 ASSERT_SIGNATURE(opendal_reader_options_set_if_none_match,
     void (*)(struct opendal_reader_options*, const char*));
+ASSERT_SIGNATURE(opendal_reader_options_set_if_version_match,
+    void (*)(struct opendal_reader_options*, const char*));
+ASSERT_SIGNATURE(opendal_reader_options_set_if_version_not_match,
+    void (*)(struct opendal_reader_options*, const char*));
 ASSERT_SIGNATURE(opendal_reader_options_set_if_modified_since,
     void (*)(struct opendal_reader_options*, int64_t));
 ASSERT_SIGNATURE(opendal_reader_options_set_if_unmodified_since,
@@ -177,6 +181,8 @@ TEST_F(OpendalReaderOptionsMemoryTest, CreateWithUnsupportedOption)
         opendal_reader_options_set_version,
         opendal_reader_options_set_if_match,
         opendal_reader_options_set_if_none_match,
+        opendal_reader_options_set_if_version_match,
+        opendal_reader_options_set_if_version_not_match,
     };
     for (auto set : string_setters) {
         opendal_reader_options* opts = opendal_reader_options_new();

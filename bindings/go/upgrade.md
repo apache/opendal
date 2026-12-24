@@ -62,9 +62,11 @@ handles that own their strings and write metadata. Go callers continue to use
 the existing functional options.
 
 `StatWithIfVersionMatch` and `StatWithIfVersionNotMatch` condition `Stat` on
-an object's version. The first operator resolves both native setters even if
-callers omit these options. Rebuild or upgrade an external `libopendal_c` to
-match the Go binding. Bundled releases include the matching library.
+an object's version. For `Reader`, use `ReaderWithIfVersionMatch` or
+`ReaderWithIfVersionNotMatch`. The first operator resolves all four native
+setters even if you never call `Stat` or `Reader`. Rebuild or upgrade an
+external `libopendal_c` to match the Go binding. Bundled releases include
+the matching library.
 
 `WriteWithContentLanguage("fr-CA, en")` sets the best-effort Content-Language
 header. If you supply `libopendal_c` externally, upgrade or rebuild it to match

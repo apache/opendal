@@ -258,6 +258,8 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
             ("version", Repr::String, "version"),
             ("if_match", Repr::String, "ifMatch"),
             ("if_none_match", Repr::String, "ifNoneMatch"),
+            ("if_version_match", Repr::String, "ifVersionMatch"),
+            ("if_version_not_match", Repr::String, "ifVersionNotMatch"),
             ("if_modified_since", Repr::Millis, "t"),
             ("if_unmodified_since", Repr::Millis, "t"),
             ("content_length_hint", Repr::OptionalU64, "length"),

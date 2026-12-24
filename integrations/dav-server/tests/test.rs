@@ -41,6 +41,7 @@ use std::io::SeekFrom;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 #[tokio::test]
 async fn test_create_dir_nested() {
@@ -625,6 +626,30 @@ async fn test_failed_close_aborts_before_returning() {
             Err(FsError::GeneralFailure)
         ));
     }
+}
+
+#[tokio::test]
+async fn test_dropped_unfinished_write_aborts() {
+    for append in [false, true] {
+        let (mut file, aborted) = open_file_with_failure(Failure::Close, append).await;
+        file.write_bytes(Bytes::from_static(b"body")).await.unwrap();
+        drop(file);
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !aborted.load(Ordering::Relaxed) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("dropping an unfinished file must abort the writer");
+    }
+}
+
+#[test]
+fn test_dropped_unfinished_write_outside_runtime_does_not_panic() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (file, _) = runtime.block_on(open_file_with_failure(Failure::Close, false));
+    drop(file);
 }
 
 /// Wrapper that advertises `rename` but rejects it with `IsADirectory`,

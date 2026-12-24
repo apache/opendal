@@ -79,22 +79,25 @@ impl oio::BatchDelete for S3Deleter {
     async fn delete_batch(&self, mut batch: Vec<(String, OpDelete)>) -> Result<BatchDeleteResult> {
         // DeleteObjects errors identify only the key and version. Keep one entry per
         // identity in the native batch and send the remaining entries individually.
-        let collisions = {
+        // The bucket root has no object key, and some services reject an empty key,
+        // so leave it to `delete_once`, which skips it.
+        let excluded = {
             let mut seen = HashSet::with_capacity(batch.len());
             batch
                 .iter()
                 .enumerate()
                 .filter_map(|(index, (path, op))| {
-                    (!seen.insert((path.as_str(), op.version()))).then_some(index)
+                    let is_bucket_root = self.core.root == "/" && path == "/";
+                    (is_bucket_root || !seen.insert((path.as_str(), op.version()))).then_some(index)
                 })
                 .collect::<Vec<_>>()
         };
-        let mut individual = Vec::with_capacity(collisions.len());
-        for index in collisions.into_iter().rev() {
+        let mut individual = Vec::with_capacity(excluded.len());
+        for index in excluded.into_iter().rev() {
             individual.push(batch.swap_remove(index));
         }
 
-        let mut result = if batch.len() == 1 {
+        let mut result = if batch.len() <= 1 {
             individual.append(&mut batch);
             BatchDeleteResult::default()
         } else {
@@ -526,6 +529,90 @@ mod tests {
         release.send(()).unwrap();
         executor.advance(&mut cx);
         assert!(matches!(close.as_mut().poll(&mut cx), Poll::Ready(Ok(()))));
+        Ok(())
+    }
+
+    #[derive(Clone, Default)]
+    struct RecordingTransport(Arc<Mutex<Vec<String>>>);
+
+    impl HttpTransport for RecordingTransport {
+        async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
+            let xml = String::from_utf8(req.body().to_vec()).unwrap();
+            let xml = xml.replace("<Key/>", "<Key></Key>");
+            let mut keys: Vec<_> = xml
+                .split("<Key>")
+                .skip(1)
+                .map(|rest| rest.split("</Key>").next().unwrap())
+                .collect();
+            keys.sort_unstable();
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("{} {} {keys:?}", req.method(), req.uri().path()));
+
+            let (status, body) = match *req.method() {
+                Method::DELETE => (StatusCode::NO_CONTENT, ""),
+                _ => (
+                    StatusCode::OK,
+                    "<DeleteResult><Error><Key>gone</Key><Code>NoSuchBucket</Code>\
+                     <Message>gone</Message></Error></DeleteResult>",
+                ),
+            };
+            Ok(Response::builder()
+                .status(status)
+                .body(HttpBody::new(
+                    futures::stream::iter([Ok(Buffer::from(body))]),
+                    Some(body.len() as u64),
+                ))
+                .unwrap())
+        }
+    }
+
+    #[tokio::test]
+    async fn delete_batch_skips_bucket_root() -> Result<()> {
+        let transport = RecordingTransport::default();
+        let requests = || std::mem::take(&mut *transport.0.lock().unwrap());
+        let operator = |root: &str| -> Result<Operator> {
+            let builder = S3Builder::default()
+                .bucket("bucket")
+                .root(root)
+                .region("us-east-1")
+                .skip_signature()
+                .disable_config_load()
+                .disable_ec2_metadata();
+            let ctx = OperationContext::new()
+                .with_http_transport(HttpTransporter::new(transport.clone()));
+            Ok(Operator::new(builder)?.with_context(ctx))
+        };
+        let op = operator("/")?;
+
+        op.delete_iter(["/", "a", "b"]).await?;
+        assert_eq!(requests(), [r#"POST /bucket/ ["a", "b"]"#]);
+
+        // One entry is left, so it does not need a batch request.
+        op.delete_iter(["/", "a"]).await?;
+        assert_eq!(requests(), ["DELETE /bucket/a []"]);
+
+        // Nothing is left to send.
+        let root_version = |version: &str| {
+            let options = options::DeleteOptions {
+                version: Some(version.to_string()),
+                ..Default::default()
+            };
+            ("/".to_string(), options)
+        };
+        op.delete_iter([root_version("v1"), root_version("v2")])
+            .await?;
+        assert!(requests().is_empty());
+
+        // Other entries keep their own result.
+        let err = op.delete_iter(["/", "a", "gone"]).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        assert_eq!(requests(), [r#"POST /bucket/ ["a", "gone"]"#]);
+
+        // Under a prefix, the root is an ordinary object and can be deleted.
+        operator("/prefix/")?.delete_iter(["/", "a"]).await?;
+        assert_eq!(requests(), [r#"POST /bucket/ ["prefix/", "prefix/a"]"#]);
         Ok(())
     }
 

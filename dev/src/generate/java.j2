@@ -101,7 +101,7 @@ public interface ServiceConfig {
 
         @Override
         public String scheme() {
-            return "{{srv}}";
+            return "{{srv | replace("_", "-")}}";
         }
 
         @Override

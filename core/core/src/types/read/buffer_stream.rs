@@ -1076,7 +1076,7 @@ mod tests {
         let mut reader = ChunkedReader::new(ctx, BytesRange::new(0, Some(10)), None);
 
         {
-            let mut metadata = Box::pin(reader.metadata());
+            let mut metadata = std::pin::pin!(reader.metadata());
             assert!(futures::poll!(metadata.as_mut()).is_pending());
         }
 
@@ -1103,7 +1103,7 @@ mod tests {
         let mut stream = BufferStream::create(ctx, 0..10, None).await?;
 
         {
-            let mut metadata = Box::pin(stream.metadata());
+            let mut metadata = std::pin::pin!(stream.metadata());
             assert!(futures::poll!(metadata.as_mut()).is_pending());
         }
 
@@ -1168,7 +1168,7 @@ mod tests {
             assert_eq!(metadata.content_length(), 10);
 
             {
-                let mut read = Box::pin(reader.read());
+                let mut read = std::pin::pin!(reader.read());
                 assert!(
                     futures::poll!(read.as_mut()).is_pending(),
                     "first chunk read should stay pending for concurrent={concurrent}"

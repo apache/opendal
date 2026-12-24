@@ -79,6 +79,11 @@ or upgrade it alongside the Go binding. The first operator resolves
 `opendal_write_options_set_if_version_match` and
 `opendal_write_options_set_if_version_not_match` even for unconditional writes.
 
+`CopyWithIfNoneMatch`, `CopyWithIfVersionMatch` and `CopyWithIfVersionNotMatch`
+apply to the destination of `Copy` and `Copier`. Rebuild or upgrade an external
+`libopendal_c` alongside the Go binding. The first operator resolves these
+setters even if you never copy an object.
+
 Use `CopyWithReplaceMetadata(true)` with `Copy` or `Copier` to clear the
 copied metadata, including for a same-path copy. Check the operator's
 `CopyWithReplaceMetadata()` capability before enabling the option.

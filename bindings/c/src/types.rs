@@ -593,6 +593,12 @@ mod option_tests {
             opendal_copy_options::opendal_copy_options_set_concurrent(opts, 4);
             opendal_copy_options::opendal_copy_options_set_chunk(opts, 1024);
             opendal_copy_options::opendal_copy_options_set_replace_metadata(opts, true);
+            opendal_copy_options::opendal_copy_options_set_if_none_match(opts, c"\"b\"".as_ptr());
+            opendal_copy_options::opendal_copy_options_set_if_version_match(opts, c"v2".as_ptr());
+            opendal_copy_options::opendal_copy_options_set_if_version_not_match(
+                opts,
+                c"v3".as_ptr(),
+            );
             assert_eq!(
                 (*opts).to_core(),
                 options::CopyOptions {
@@ -603,6 +609,9 @@ mod option_tests {
                     source_content_length_hint: Some(4096),
                     concurrent: 4,
                     chunk: Some(1024),
+                    if_none_match: Some("\"b\"".to_string()),
+                    if_version_match: Some("v2".to_string()),
+                    if_version_not_match: Some("v3".to_string()),
                     ..Default::default()
                 }
             );

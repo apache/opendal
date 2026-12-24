@@ -517,6 +517,9 @@ typedef enum opendal_code {
  * @see opendal_copy_options_free
  * @see opendal_copy_options_set_if_not_exists
  * @see opendal_copy_options_set_if_match
+ * @see opendal_copy_options_set_if_none_match
+ * @see opendal_copy_options_set_if_version_match
+ * @see opendal_copy_options_set_if_version_not_match
  * @see opendal_copy_options_set_source_version
  * @see opendal_copy_options_set_source_content_length_hint
  * @see opendal_copy_options_set_concurrent
@@ -4392,6 +4395,77 @@ void opendal_copy_options_set_if_not_exists(struct opendal_copy_options *opts, b
  * @param if_match A readable NUL-terminated UTF-8 string, or NULL to clear.
  */
 void opendal_copy_options_set_if_match(struct opendal_copy_options *opts, const char *if_match);
+
+/**
+ * \brief Set `if_none_match`.
+ *
+ * Copy only when the destination file does not have this ETag.
+ *
+ * With a concrete ETag value, the condition succeeds when the
+ * destination file has a different ETag or does not exist; the copy
+ * then replaces or creates the destination file. A destination file
+ * whose ETag equals this value fails the copy with
+ * `OPENDAL_CONDITION_NOT_MATCH`. Only concrete ETag values
+ * are portable; a wildcard such as `"*"` has no portable meaning here.
+ *
+ * The operation returns `OPENDAL_UNSUPPORTED` when the
+ * service does not advertise
+ * `OPENDAL_CAP_COPY_WITH_IF_NONE_MATCH`.
+ *
+ * The setter copies the string before returning. An empty string is an explicit
+ * value.
+ *
+ * @param opts The opendal_copy_options to modify, or NULL for a no-op.
+ * @param if_none_match A readable NUL-terminated UTF-8 string, or NULL to clear.
+ */
+void opendal_copy_options_set_if_none_match(struct opendal_copy_options *opts,
+                                            const char *if_none_match);
+
+/**
+ * \brief Set `if_version_match`.
+ *
+ * Copy only when the destination file has this exact version.
+ *
+ * The condition succeeds when the destination file exists and its
+ * version equals this value. A destination file with a different
+ * version, or a missing destination file, fails the copy with
+ * `OPENDAL_CONDITION_NOT_MATCH`.
+ *
+ * The operation returns `OPENDAL_UNSUPPORTED` when the
+ * service does not advertise
+ * `OPENDAL_CAP_COPY_WITH_IF_VERSION_MATCH`.
+ *
+ * The setter copies the string before returning. An empty string is an explicit
+ * value.
+ *
+ * @param opts The opendal_copy_options to modify, or NULL for a no-op.
+ * @param if_version_match A readable NUL-terminated UTF-8 string, or NULL to clear.
+ */
+void opendal_copy_options_set_if_version_match(struct opendal_copy_options *opts,
+                                               const char *if_version_match);
+
+/**
+ * \brief Set `if_version_not_match`.
+ *
+ * Copy only when the destination file does not have this version.
+ *
+ * The condition succeeds when the destination file exists with a
+ * different version. A destination file whose version equals this value
+ * fails the copy with `OPENDAL_CONDITION_NOT_MATCH`. When no
+ * destination file exists, no portable behavior is defined.
+ *
+ * The operation returns `OPENDAL_UNSUPPORTED` when the
+ * service does not advertise
+ * `OPENDAL_CAP_COPY_WITH_IF_VERSION_NOT_MATCH`.
+ *
+ * The setter copies the string before returning. An empty string is an explicit
+ * value.
+ *
+ * @param opts The opendal_copy_options to modify, or NULL for a no-op.
+ * @param if_version_not_match A readable NUL-terminated UTF-8 string, or NULL to clear.
+ */
+void opendal_copy_options_set_if_version_not_match(struct opendal_copy_options *opts,
+                                                   const char *if_version_not_match);
 
 /**
  * \brief Set `source_version`.

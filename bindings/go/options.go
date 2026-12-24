@@ -1952,6 +1952,68 @@ func CopyWithIfMatch(ifMatch string) WithCopyFn {
 	}
 }
 
+// CopyWithIfNoneMatch sets the if_none_match option.
+//
+// Copy only when the destination file does not have this ETag.
+//
+// With a concrete ETag value, the condition succeeds when the
+// destination file has a different ETag or does not exist; the copy
+// then replaces or creates the destination file. A destination file
+// whose ETag equals this value fails the copy with
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`. Only concrete ETag values
+// are portable; a wildcard such as `"*"` has no portable meaning here.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.CopyWithIfNoneMatch`.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func CopyWithIfNoneMatch(ifNoneMatch string) WithCopyFn {
+	return func(o *copyOptions) {
+		o.ifNoneMatch = &ifNoneMatch
+	}
+}
+
+// CopyWithIfVersionMatch sets the if_version_match option.
+//
+// Copy only when the destination file has this exact version.
+//
+// The condition succeeds when the destination file exists and its
+// version equals this value. A destination file with a different
+// version, or a missing destination file, fails the copy with
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.CopyWithIfVersionMatch`.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func CopyWithIfVersionMatch(ifVersionMatch string) WithCopyFn {
+	return func(o *copyOptions) {
+		o.ifVersionMatch = &ifVersionMatch
+	}
+}
+
+// CopyWithIfVersionNotMatch sets the if_version_not_match option.
+//
+// Copy only when the destination file does not have this version.
+//
+// The condition succeeds when the destination file exists with a
+// different version. A destination file whose version equals this value
+// fails the copy with an `*Error` whose `Code()` is `CodeConditionNotMatch`. When no
+// destination file exists, no portable behavior is defined.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.CopyWithIfVersionNotMatch`.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func CopyWithIfVersionNotMatch(ifVersionNotMatch string) WithCopyFn {
+	return func(o *copyOptions) {
+		o.ifVersionNotMatch = &ifVersionNotMatch
+	}
+}
+
 // CopyWithSourceVersion sets the source_version option.
 //
 // Copy from a specific source file version.
@@ -2052,6 +2114,9 @@ func CopyWithReplaceMetadata(replaceMetadata bool) WithCopyFn {
 type copyOptions struct {
 	ifNotExists             bool
 	ifMatch                 *string
+	ifNoneMatch             *string
+	ifVersionMatch          *string
+	ifVersionNotMatch       *string
 	sourceVersion           *string
 	sourceContentLengthHint *uint64
 	concurrent              uint
@@ -2082,6 +2147,33 @@ func newOpendalCopyOptions(ffi *bindings, o *copyOptions) (*opendalCopyOptions, 
 			return nil, err
 		}
 		ffi.cCopyOptionsSetIfMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.ifNoneMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifNoneMatch)
+		if err != nil {
+			ffi.cCopyOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cCopyOptionsSetIfNoneMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.ifVersionMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifVersionMatch)
+		if err != nil {
+			ffi.cCopyOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cCopyOptionsSetIfVersionMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.ifVersionNotMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifVersionNotMatch)
+		if err != nil {
+			ffi.cCopyOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cCopyOptionsSetIfVersionNotMatch(cOpts, ptr)
 		runtime.KeepAlive(ptr)
 	}
 	if o.sourceVersion != nil {
@@ -2183,6 +2275,9 @@ type optionsBindings struct {
 	cCopyOptionsNew                           func() *opendalCopyOptions
 	cCopyOptionsSetIfNotExists                func(*opendalCopyOptions, bool)
 	cCopyOptionsSetIfMatch                    func(*opendalCopyOptions, *byte)
+	cCopyOptionsSetIfNoneMatch                func(*opendalCopyOptions, *byte)
+	cCopyOptionsSetIfVersionMatch             func(*opendalCopyOptions, *byte)
+	cCopyOptionsSetIfVersionNotMatch          func(*opendalCopyOptions, *byte)
 	cCopyOptionsSetSourceVersion              func(*opendalCopyOptions, *byte)
 	cCopyOptionsSetSourceContentLengthHint    func(*opendalCopyOptions, uint64)
 	cCopyOptionsSetConcurrent                 func(*opendalCopyOptions, uint)
@@ -2269,6 +2364,9 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_copy_options_new", &ffi.cCopyOptionsNew},
 		{"opendal_copy_options_set_if_not_exists", &ffi.cCopyOptionsSetIfNotExists},
 		{"opendal_copy_options_set_if_match", &ffi.cCopyOptionsSetIfMatch},
+		{"opendal_copy_options_set_if_none_match", &ffi.cCopyOptionsSetIfNoneMatch},
+		{"opendal_copy_options_set_if_version_match", &ffi.cCopyOptionsSetIfVersionMatch},
+		{"opendal_copy_options_set_if_version_not_match", &ffi.cCopyOptionsSetIfVersionNotMatch},
 		{"opendal_copy_options_set_source_version", &ffi.cCopyOptionsSetSourceVersion},
 		{"opendal_copy_options_set_source_content_length_hint", &ffi.cCopyOptionsSetSourceContentLengthHint},
 		{"opendal_copy_options_set_concurrent", &ffi.cCopyOptionsSetConcurrent},

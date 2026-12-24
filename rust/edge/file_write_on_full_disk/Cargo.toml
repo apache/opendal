@@ -25,6 +25,9 @@ rust-version.workspace = true
 version.workspace = true
 
 [dependencies]
-opendal = { path = "../../opendal", features = ["services-memory", "services-fs"] }
+opendal = { path = "../../opendal", features = [
+  "services-memory",
+  "services-fs",
+] }
 rand = { workspace = true }
 tokio = { workspace = true, features = ["full"] }

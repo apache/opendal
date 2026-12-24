@@ -26,7 +26,11 @@ version = "0.60.0"
 
 [dependencies]
 criterion = { version = "0.8.2", features = ["async", "async_tokio"] }
-opendal = { path = "../../opendal", features = ["blocking", "services-fs", "tests"] }
+opendal = { path = "../../opendal", features = [
+  "blocking",
+  "services-fs",
+  "tests",
+] }
 rand = { workspace = true }
 tokio = { workspace = true, features = ["full"] }
 uuid = { workspace = true, features = ["v4"] }

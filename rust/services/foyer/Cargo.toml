@@ -39,7 +39,9 @@ opendal-core = { path = "../../core", version = "0.60.0", default-features = fal
 serde = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
-opendal = { path = "../../opendal", version = "0.60.0", features = ["services-memory"] }
+opendal = { path = "../../opendal", version = "0.60.0", features = [
+  "services-memory",
+] }
 opendal-core = { path = "../../core", version = "0.60.0", features = [
   "services-memory",
 ] }

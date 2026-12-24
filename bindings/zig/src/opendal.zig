@@ -120,6 +120,27 @@ pub const Operator = struct {
         return .{ .inner = meta };
     }
 
+    /// Returns metadata using the caller's stat options. The operator borrows
+    /// `opts` for this call. Release the returned metadata with `deinit()`.
+    ///
+    /// On a service with `OPENDAL_CAP_STAT_WITH_IF_MATCH`, check a cached ETag:
+    ///
+    /// ```zig
+    /// const opts = opendal.c.opendal_stat_options_new() orelse return error.OutOfMemory;
+    /// defer opendal.c.opendal_stat_options_free(opts);
+    /// opendal.c.opendal_stat_options_set_if_match(opts, "\"v1\"");
+    /// var meta = try op.statWith("/report.csv", opts);
+    /// defer meta.deinit();
+    /// ```
+    pub fn statWith(self: *const Operator, path: [:0]const u8, opts: *const c.opendal_stat_options) !Metadata {
+        var meta: [*c]c.opendal_metadata = null;
+        if (c.opendal_operator_stat_with(self.inner, path.ptr, opts, &meta)) |err| {
+            defer c.opendal_error_free(err);
+            return errorFromCode(err.*.code);
+        }
+        return .{ .inner = meta };
+    }
+
     pub fn exists(self: *const Operator, path: [:0]const u8) !bool {
         var is_exist: bool = false;
         if (c.opendal_operator_is_exist(self.inner, path.ptr, &is_exist)) |err| {
@@ -562,6 +583,29 @@ test "operator info" {
     try testing.expect(cap.has(c.OPENDAL_CAP_READ));
     try testing.expect(cap.has(c.OPENDAL_CAP_WRITE));
     try testing.expect(cap.has(c.OPENDAL_CAP_STAT));
+}
+
+test "statWith forwards and borrows stat options" {
+    var op = try Operator.init("memory", null);
+    defer op.deinit();
+
+    const path = "/stat.txt";
+    const data = "metadata";
+    try op.write(path, data);
+
+    const opts = c.opendal_stat_options_new() orelse return error.OutOfMemory;
+    defer c.opendal_stat_options_free(opts);
+
+    // Memory does not support conditional stat by ETag.
+    c.opendal_stat_options_set_if_match(opts, "\"v1\"");
+    try testing.expectError(error.Unsupported, op.statWith(path, opts));
+
+    c.opendal_stat_options_set_if_match(opts, null);
+    var meta = try op.statWith(path, opts);
+    defer meta.deinit();
+    try testing.expect(meta.isFile());
+    try testing.expectEqual(@as(u64, data.len), meta.contentLength());
+    try testing.expectError(error.NotFound, op.statWith("/missing.txt", opts));
 }
 
 test "metadata optional fields" {

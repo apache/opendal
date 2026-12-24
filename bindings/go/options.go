@@ -488,10 +488,11 @@ func newOpendalStatOptions(ffi *bindings, o *statOptions) (*opendalStatOptions, 
 //
 // Go supports the ETag conditions `DeleteWithIfMatch` and `DeleteWithIfNoneMatch`
 // and the version conditions `DeleteWithIfVersionMatch` and
-// `DeleteWithIfVersionNotMatch`. `DeleteWithRecursive` controls traversal.
-// Selecting a version with `DeleteWithVersion` fails with an `*Error` whose
-// `Code()` is `CodeUnsupported` if the operator lacks
-// `Capability.DeleteWithVersion`, even if the path is missing.
+// `DeleteWithIfVersionNotMatch`. `DeleteWithIfNotChanged` derives a condition from
+// metadata. `DeleteWithRecursive` controls traversal. Selecting a version with
+// `DeleteWithVersion` fails with an `*Error` whose `Code()` is `CodeUnsupported`
+// if the operator lacks `Capability.DeleteWithVersion`, even if the path is
+// missing.
 //
 // Each condition checks the file currently stored at the delete path, and
 // every condition must hold for the delete to proceed:
@@ -630,6 +631,30 @@ func DeleteWithIfVersionNotMatch(ifVersionNotMatch string) WithDeleteFn {
 	}
 }
 
+// DeleteWithIfNotChanged sets the if_not_changed option.
+//
+// Delete only when the file at the delete path still has the identity
+// recorded in this metadata.
+//
+// Pass metadata previously returned by OpenDAL for the same path.
+// OpenDAL derives a version match when the service supports version
+// conditions and the metadata contains a version. Otherwise it uses a
+// non-weak ETag if present. A changed or missing file fails the delete
+// with an `*Error` whose `Code()` is `CodeConditionNotMatch`, as does combining this
+// option with a conflicting `DeleteWithIfMatch` or `DeleteWithIfVersionMatch` value.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not support the derived primitive condition, and
+// an `*Error` whose `Code()` is `CodeConfigInvalid` when the metadata contains neither
+// a version nor a non-weak ETag.
+//
+// Pass nil to clear an earlier condition set by this option.
+func DeleteWithIfNotChanged(metadata *Metadata) WithDeleteFn {
+	return func(o *deleteOptions) {
+		o.ifNotChanged = metadata
+	}
+}
+
 type deleteOptions struct {
 	version           *string
 	recursive         bool
@@ -637,6 +662,7 @@ type deleteOptions struct {
 	ifNoneMatch       *string
 	ifVersionMatch    *string
 	ifVersionNotMatch *string
+	ifNotChanged      *Metadata
 }
 
 func parseDeleteOptions(opts ...WithDeleteFn) *deleteOptions {
@@ -699,6 +725,15 @@ func newOpendalDeleteOptions(ffi *bindings, o *deleteOptions) (*opendalDeleteOpt
 		}
 		ffi.cDeleteOptionsSetIfVersionNotMatch(cOpts, ptr)
 		runtime.KeepAlive(ptr)
+	}
+	if o.ifNotChanged != nil {
+		meta, err := ffi.newConditionMetadata(o.ifNotChanged)
+		if err != nil {
+			ffi.cDeleteOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cDeleteOptionsSetIfNotChanged(cOpts, meta)
+		ffi.cMetadataFree(meta)
 	}
 	return cOpts, nil
 }
@@ -2507,6 +2542,7 @@ type optionsBindings struct {
 	cDeleteOptionsSetIfNoneMatch              func(*opendalDeleteOptions, *byte)
 	cDeleteOptionsSetIfVersionMatch           func(*opendalDeleteOptions, *byte)
 	cDeleteOptionsSetIfVersionNotMatch        func(*opendalDeleteOptions, *byte)
+	cDeleteOptionsSetIfNotChanged             func(*opendalDeleteOptions, *opendalMetadata)
 	cDeleteOptionsFree                        func(*opendalDeleteOptions)
 	cReadOptionsNew                           func() *opendalReadOptions
 	cReadOptionsSetRange                      func(*opendalReadOptions, uint64, uint64)
@@ -2605,6 +2641,7 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_delete_options_set_if_none_match", &ffi.cDeleteOptionsSetIfNoneMatch},
 		{"opendal_delete_options_set_if_version_match", &ffi.cDeleteOptionsSetIfVersionMatch},
 		{"opendal_delete_options_set_if_version_not_match", &ffi.cDeleteOptionsSetIfVersionNotMatch},
+		{"opendal_delete_options_set_if_not_changed", &ffi.cDeleteOptionsSetIfNotChanged},
 		{"opendal_delete_options_free", &ffi.cDeleteOptionsFree},
 		{"opendal_read_options_new", &ffi.cReadOptionsNew},
 		{"opendal_read_options_set_range", &ffi.cReadOptionsSetRange},

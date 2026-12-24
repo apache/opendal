@@ -170,10 +170,12 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
             ("if_none_match", Repr::String, "ifNoneMatch"),
             ("if_version_match", Repr::String, "ifVersionMatch"),
             ("if_version_not_match", Repr::String, "ifVersionNotMatch"),
+            ("if_not_changed", Repr::Metadata, "metadata"),
         ],
         binding_note: Some(
             "{binding} supports the ETag conditions `if_match` and `if_none_match` \
              and the version conditions `if_version_match` and `if_version_not_match`. \
+             `if_not_changed` derives a condition from metadata. \
              `recursive` controls traversal. Selecting a version with `version` fails with \
              [`crate::ErrorKind::Unsupported`] if the operator lacks \
              [`crate::Capability::delete_with_version`], even if the path is missing.",
@@ -1494,6 +1496,11 @@ mod tests {
                     if let Some(own) = own_paragraphs(spec.core, name, lang) {
                         assert_eq!(doc[1..=own.len()], own, "{}::{name}", spec.core);
                         assert!(!doc.contains(&detail), "{}::{name}", spec.core);
+                    } else if repr == Repr::Metadata {
+                        let field = core_field(core, name, repr).unwrap();
+                        let lines = binding_doc(&field.doc, spec, &names(), lang);
+                        let expected = paragraphs(lines.iter().map(String::as_str));
+                        assert_eq!(doc[1..=expected.len()], expected, "{}::{name}", spec.core);
                     } else {
                         assert!(doc.contains(&detail), "{}::{name}: {doc:?}", spec.core);
                     }
@@ -1646,11 +1653,13 @@ mod tests {
             "DeleteOptions" => Some((
                 "C supports the ETag conditions `if_match` and `if_none_match` \
                  and the version conditions `if_version_match` and `if_version_not_match`. \
+                 `if_not_changed` derives a condition from metadata. \
                  `recursive` controls traversal. Selecting a version with `version` fails with \
                  `OPENDAL_UNSUPPORTED` if the operator lacks `OPENDAL_CAP_DELETE_WITH_VERSION`, \
                  even if the path is missing.",
                 "Go supports the ETag conditions `DeleteWithIfMatch` and `DeleteWithIfNoneMatch` \
                  and the version conditions `DeleteWithIfVersionMatch` and `DeleteWithIfVersionNotMatch`. \
+                 `DeleteWithIfNotChanged` derives a condition from metadata. \
                  `DeleteWithRecursive` controls traversal. Selecting a version with `DeleteWithVersion` \
                  fails with an `*Error` whose `Code()` is `CodeUnsupported` if the operator lacks \
                  `Capability.DeleteWithVersion`, even if the path is missing.",
@@ -2539,6 +2548,7 @@ mod tests {
             ("StatOptions", "if_version_match"),
             ("StatOptions", "if_version_not_match"),
             ("DeleteOptions", "recursive"),
+            ("DeleteOptions", "if_not_changed"),
             ("ReadOptions", "range"),
             ("ReadOptions", "limit"),
             ("ReadOptions", "if_version_match"),

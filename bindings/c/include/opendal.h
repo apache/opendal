@@ -535,10 +535,10 @@ typedef struct opendal_copy_options opendal_copy_options;
  * \brief Options for delete operations.
  *
  * C supports the ETag conditions `if_match` and `if_none_match` and the version
- * conditions `if_version_match` and `if_version_not_match`. `recursive` controls
- * traversal. Selecting a version with `version` fails with `OPENDAL_UNSUPPORTED`
- * if the operator lacks `OPENDAL_CAP_DELETE_WITH_VERSION`, even if the path is
- * missing.
+ * conditions `if_version_match` and `if_version_not_match`. `if_not_changed`
+ * derives a condition from metadata. `recursive` controls traversal. Selecting a
+ * version with `version` fails with `OPENDAL_UNSUPPORTED` if the operator lacks
+ * `OPENDAL_CAP_DELETE_WITH_VERSION`, even if the path is missing.
  *
  * Each condition checks the file currently stored at the delete path, and
  * every condition must hold for the delete to proceed:
@@ -572,6 +572,7 @@ typedef struct opendal_copy_options opendal_copy_options;
  * @see opendal_delete_options_set_if_none_match
  * @see opendal_delete_options_set_if_version_match
  * @see opendal_delete_options_set_if_version_not_match
+ * @see opendal_delete_options_set_if_not_changed
  */
 typedef struct opendal_delete_options opendal_delete_options;
 
@@ -3479,6 +3480,32 @@ void opendal_delete_options_set_if_version_match(struct opendal_delete_options *
  */
 void opendal_delete_options_set_if_version_not_match(struct opendal_delete_options *opts,
                                                      const char *if_version_not_match);
+
+/**
+ * \brief Set `if_not_changed`.
+ *
+ * Delete only when the file at the delete path still has the identity
+ * recorded in this metadata.
+ *
+ * Pass metadata previously returned by OpenDAL for the same path.
+ * OpenDAL derives a version match when the service supports version
+ * conditions and the metadata contains a version. Otherwise it uses a
+ * non-weak ETag if present. A changed or missing file fails the delete
+ * with `OPENDAL_CONDITION_NOT_MATCH`, as does combining this
+ * option with a conflicting `if_match` or `if_version_match` value.
+ *
+ * The operation returns `OPENDAL_UNSUPPORTED` when the
+ * service does not support the derived primitive condition, and
+ * `OPENDAL_CONFIG_INVALID` when the metadata contains neither
+ * a version nor a non-weak ETag.
+ *
+ * The setter copies the metadata before returning. The caller retains ownership.
+ *
+ * @param opts The opendal_delete_options to modify, or NULL for a no-op.
+ * @param if_not_changed A valid `opendal_metadata` for the duration of the call, or NULL to clear.
+ */
+void opendal_delete_options_set_if_not_changed(struct opendal_delete_options *opts,
+                                               const struct opendal_metadata *if_not_changed);
 
 /**
  * \brief Release a opendal_delete_options handle.

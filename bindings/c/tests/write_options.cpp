@@ -97,6 +97,8 @@ ASSERT_SIGNATURE(opendal_write_options_set_if_version_match,
     void (*)(struct opendal_write_options*, const char*));
 ASSERT_SIGNATURE(opendal_write_options_set_if_version_not_match,
     void (*)(struct opendal_write_options*, const char*));
+ASSERT_SIGNATURE(opendal_write_options_set_if_not_changed,
+    void (*)(struct opendal_write_options*, const struct opendal_metadata*));
 ASSERT_SIGNATURE(opendal_write_options_set_if_not_exists,
     void (*)(struct opendal_write_options*, bool));
 ASSERT_SIGNATURE(opendal_write_options_set_concurrent,
@@ -137,6 +139,7 @@ ASSERT_SIGNATURE(opendal_operator_presign_write_with_cancel,
 TEST(OpendalWriteOptionsTest, NullPointerGuards)
 {
     const opendal_write_user_metadata_pair pairs[] = { { "k", "v" } };
+    opendal_write_options_set_if_not_changed(nullptr, nullptr);
     opendal_write_options_set_append(nullptr, true);
     opendal_write_options_set_content_type(nullptr, "value");
     opendal_write_options_set_content_language(nullptr, "en");
@@ -385,6 +388,41 @@ TEST_F(OpendalWriteOptionsMemoryTest, UnsupportedOptionsFailFirst)
         opendal_write_options_free(opts);
     }
     EXPECT_EQ(read("missing"), error(OPENDAL_NOT_FOUND));
+}
+
+TEST_F(OpendalWriteOptionsMemoryTest, IfNotChangedCopiesAndClearsMetadata)
+{
+    opendal_metadata* meta = nullptr;
+    ASSERT_EQ(opendal_operator_stat(p, "file", &meta), nullptr);
+    opendal_write_options* opts = opendal_write_options_new();
+    opendal_write_options_set_if_not_changed(opts, meta);
+    opendal_metadata_free(meta);
+    // Memory stat has no version or ETag.
+    EXPECT_EQ(write_with("file", opts), error(OPENDAL_CONFIG_INVALID));
+    EXPECT_EQ(writer("file", opts), "create " + error(OPENDAL_CONFIG_INVALID));
+
+    meta = opendal_metadata_new_for_condition("v1", "\"old\"");
+    ASSERT_NE(meta, nullptr);
+    opendal_write_options_set_if_not_changed(opts, meta);
+    opendal_metadata_free(meta);
+    EXPECT_EQ(write_with("file", opts), error(OPENDAL_UNSUPPORTED));
+    opendal_write_options_set_if_match(opts, "\"other\"");
+    EXPECT_EQ(write_with("file", opts), error(OPENDAL_CONDITION_NOT_MATCH));
+    EXPECT_EQ(writer("file", opts), "create " + error(OPENDAL_CONDITION_NOT_MATCH));
+    opendal_write_options_set_if_match(opts, nullptr);
+
+    meta = opendal_metadata_new_for_condition("v1", "W/\"old\"");
+    ASSERT_NE(meta, nullptr);
+    opendal_write_options_set_if_not_changed(opts, meta);
+    opendal_metadata_free(meta);
+    opendal_write_options_set_if_version_match(opts, "v2");
+    EXPECT_EQ(write_with("file", opts), error(OPENDAL_CONDITION_NOT_MATCH));
+    EXPECT_EQ(writer("file", opts), "create " + error(OPENDAL_CONDITION_NOT_MATCH));
+    opendal_write_options_set_if_version_match(opts, nullptr);
+    opendal_write_options_set_if_not_changed(opts, nullptr);
+    EXPECT_EQ(write_with("file", opts), "ok");
+    EXPECT_EQ(writer("file", opts), "create ok, write ok, write ok, close ok");
+    opendal_write_options_free(opts);
 }
 
 TEST_F(OpendalWriteOptionsMemoryTest, ExplicitExpiryRequiresSupport)

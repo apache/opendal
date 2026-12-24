@@ -88,6 +88,12 @@ the service's default TTL for one write. Rebuild or upgrade an external
 `libopendal_c` to match the Go binding. The first operator resolves
 `opendal_write_options_set_expires` even when you omit the option.
 
+Pass the result of `Stat` to `WriteWithIfNotChanged` to condition a `Write` or
+`Writer` on the saved version or ETag. Rebuild or upgrade an external
+`libopendal_c` to match the Go binding. The first operator resolves
+`opendal_metadata_new_for_condition` and `opendal_write_options_set_if_not_changed`
+even for unconditional writes. Bundled releases include the matching library.
+
 `Write` and `Writer` accept `WriteWithIfVersionMatch` and
 `WriteWithIfVersionNotMatch`. If you supply `libopendal_c` externally, rebuild
 or upgrade it alongside the Go binding. The first operator resolves

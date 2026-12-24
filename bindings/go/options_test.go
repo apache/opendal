@@ -129,6 +129,7 @@ var (
 	_ func(expires time.Duration) WithWriteFn          = WriteWithExpires
 	_ func(ifMatch string) WithWriteFn                 = WriteWithIfMatch
 	_ func(ifNoneMatch string) WithWriteFn             = WriteWithIfNoneMatch
+	_ func(metadata *Metadata) WithWriteFn             = WriteWithIfNotChanged
 	_ func(ifVersionMatch string) WithWriteFn          = WriteWithIfVersionMatch
 	_ func(ifVersionNotMatch string) WithWriteFn       = WriteWithIfVersionNotMatch
 	_ func(ifNotExists bool) WithWriteFn               = WriteWithIfNotExists
@@ -255,8 +256,8 @@ func TestWriteOptionsExportedSet(t *testing.T) {
 	want := []string{
 		"WriteWithAppend", "WriteWithCacheControl", "WriteWithChunk", "WriteWithConcurrent",
 		"WriteWithContentDisposition", "WriteWithContentEncoding", "WriteWithContentLanguage", "WriteWithContentType",
-		"WriteWithExpires", "WriteWithIfMatch", "WriteWithIfNoneMatch", "WriteWithIfNotExists",
-		"WriteWithIfVersionMatch", "WriteWithIfVersionNotMatch", "WriteWithUserMetadata",
+		"WriteWithExpires", "WriteWithIfMatch", "WriteWithIfNoneMatch", "WriteWithIfNotChanged",
+		"WriteWithIfNotExists", "WriteWithIfVersionMatch", "WriteWithIfVersionNotMatch", "WriteWithUserMetadata",
 	}
 	if !slices.Equal(options, want) {
 		t.Fatalf("exported write options = %v, want %v", options, want)
@@ -1470,6 +1471,45 @@ func TestWriteOptionsOnMemory(t *testing.T) {
 				}
 			})
 		}
+	}
+
+	// Memory stat has neither a version nor an ETag. A non-nil result must
+	// reach core even when it contains no usable identity.
+	stat, err := op.Stat(ctx, "file")
+	if err != nil {
+		t.Fatal(err)
+	}
+	version, etag, weak := "v1", `"old"`, `W/"old"`
+	oversized := strings.Repeat("x", 1<<16)
+	for _, tc := range []struct {
+		name     string
+		meta     *Metadata
+		explicit WithWriteFn
+		want     ErrorCode
+	}{
+		{"stat", stat, nil, CodeConfigInvalid},
+		{"weak", &Metadata{etag: &weak}, nil, CodeConfigInvalid},
+		{"unsupported", &Metadata{etag: &etag}, nil, CodeUnsupported},
+		{"etag_conflict", &Metadata{version: &version, etag: &etag}, WriteWithIfMatch(`"other"`), CodeConditionNotMatch},
+		{"version_conflict", &Metadata{version: &version, etag: &weak}, WriteWithIfVersionMatch("v2"), CodeConditionNotMatch},
+		{"oversized", &Metadata{version: &oversized}, nil, CodeConfigInvalid},
+	} {
+		t.Run("if_not_changed_"+tc.name, func(t *testing.T) {
+			opt := WriteWithIfNotChanged(tc.meta)
+			if _, err := op.Write(ctx, "file", []byte("x"), tc.explicit, opt); err == nil || code(err) != tc.want {
+				t.Errorf("Write = %v, want error code %d", err, tc.want)
+			}
+			if errs := writer("file", opt, tc.explicit); errs[0] == nil || code(errs[0]) != tc.want {
+				t.Errorf("Writer = %v, want error code %d on creation", errs, tc.want)
+			}
+		})
+	}
+	cleared := []WithWriteFn{WriteWithIfNotChanged(stat), WriteWithIfNotChanged(nil)}
+	if _, err := op.Write(ctx, "cleared", []byte("x"), cleared...); err != nil {
+		t.Fatal(err)
+	}
+	if errs := writer("cleared", cleared...); errs != [4]error{} {
+		t.Fatalf("Writer after clearing if_not_changed = %v", errs)
 	}
 
 	for _, ttl := range []time.Duration{-1, -1 << 63} {

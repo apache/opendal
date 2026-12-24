@@ -22,9 +22,9 @@
 // leads into: the changelog (commits, by release) and the rest (reviews,
 // issues, discussions, by month).
 
-import { face, ready as markReady } from "./card";
-import { mount as mountStage } from "./stage";
-import { backbar, behavior, esc, focusOn, fragment, here, month, plural, pulse, rove, spa, tooltip } from "./ui";
+import { face, ready as markReady } from "./card.js";
+import { mount as mountStage } from "./stage.js";
+import { backbar, behavior, esc, focusOn, fragment, here, month, plural, pulse, rove, spa, tooltip } from "./ui.js";
 
 // data: { card, shared, first }; opts: { navigate, pictures, logo }.
 // Returns a function that undoes it all.
@@ -61,11 +61,18 @@ export function mount(root, data, opts) {
   const link = location.href.split(/[?#]/)[0];
   const copy = $(".act-copy");
   if (copy && navigator.clipboard) {
+    let copyTimer = 0;
     copy.hidden = false;
     copy.addEventListener("click", () => navigator.clipboard.writeText(link).then(() => {
+      if (signal.aborted) return;
       copy.textContent = "Copied";
-      setTimeout(() => { copy.textContent = "Copy link"; }, 1600);
+      clearTimeout(copyTimer);
+      copyTimer = setTimeout(() => { copy.textContent = "Copy link"; }, 1600);
     }, () => {}), { signal });
+    signal.addEventListener("abort", () => {
+      clearTimeout(copyTimer);
+      copy.textContent = "Copy link";
+    }, { once: true });
   }
   const share = $(".act-share");
   if (share) {
@@ -82,6 +89,15 @@ export function mount(root, data, opts) {
   function List(section, { items, kinds, kindOf, group, item, onFilter }) {
     if (!section || !items.length) return null;
     const list = section.querySelector(".log"), more = section.querySelector(".more"), chips = section.querySelector(".chips");
+    const reset = () => {
+      list.innerHTML = "";
+      chips.innerHTML = "";
+      chips.hidden = true;
+      more.hidden = true;
+      more.textContent = "";
+    };
+    reset();
+    signal.addEventListener("abort", reset, { once: true });
     const PAGE = 80;
     let kind = "all", pool = items, shown = 0;
     const counts = { all: items.length };
@@ -110,7 +126,7 @@ export function mount(root, data, opts) {
       more.hidden = left <= 0;
       more.textContent = `Show ${Math.min(left, PAGE * 3).toLocaleString("en")} more of ${left.toLocaleString("en")}`;
     }
-    more.addEventListener("click", () => render(shown + PAGE * 3));
+    more.addEventListener("click", () => render(shown + PAGE * 3), { signal });
 
     function filter(k) {
       kind = k;
@@ -125,7 +141,7 @@ export function mount(root, data, opts) {
     if (present.length > 2) {
       chips.hidden = false;
       chips.innerHTML = present.map(([k, label]) => `<button class="chip" type="button" data-k="${k}" aria-pressed="${k === "all"}">${label} <b>${counts[k].toLocaleString("en")}</b></button>`).join("");
-      chips.addEventListener("click", (e) => { const b = e.target.closest("button"); if (b && b.dataset.k !== kind) filter(b.dataset.k); });
+      chips.addEventListener("click", (e) => { const b = e.target.closest("button"); if (b && b.dataset.k !== kind) filter(b.dataset.k); }, { signal });
     }
     render(PAGE);
 
@@ -144,7 +160,7 @@ export function mount(root, data, opts) {
         const el = whole ? li.closest(".log > li") : li;
         el.scrollIntoView({ behavior: behavior(), block: whole ? "start" : "center" });
         focusOn(el);
-        pulse(el, "hit", 2200);
+        pulse(el, "hit", 2200, signal);
         bar.leave(from);
         return true;
       },
@@ -201,18 +217,19 @@ export function mount(root, data, opts) {
       ? `<a class="on${i === first ? " first" : ""}" href="#${esc(r.v)}" data-i="${i}" data-tip aria-label="${esc(r.v)}, ${changes(r)}"></a>`
       : `<i data-i="${i}" data-tip></i>`).join("")}</div>
       <div class="rb-axis"><span>${releases[0].v} · ${month(releases[0].t)}</span><span class="rb-key">first release · ${c.n} of ${releases.length}</span><span>${releases[releases.length - 1].v} · ${month(releases[releases.length - 1].t)}</span></div>`;
-    rove(ribbon, "a[data-i]", { start: (all) => all[all.length - 1] });
+    rove(ribbon, "a[data-i]", { start: (all) => all[all.length - 1], signal });
     tooltip(ribbon, (el) => {
       const r = releases[+el.dataset.i];
       return `${r.v} <span>· ${month(r.t)}</span> ${per.has(r.v) ? `· ${changes(r)}` : "<span>· not credited</span>"}`;
-    });
+    }, signal);
     ribbon.addEventListener("click", (e) => {
       const a = e.target.closest("a[data-i]");
       if (!a) return;
       e.preventDefault();
       const v = releases[+a.dataset.i].v;
       changelog.show((l) => l.v === v, { whole: true, from: here(a, "releases") });
-    });
+    }, { signal });
+    signal.addEventListener("abort", () => { ribbon.innerHTML = ""; }, { once: true });
   }
 
   // ---------------------------------------------------- contribution wall
@@ -255,10 +272,10 @@ export function mount(root, data, opts) {
       if (mo === 0 || m === 0) html += `<span class="wall-year" style="grid-column:${m + 2} / span ${Math.min(12 - mo, cols - m)}">${Math.floor((m + m0) / 12)}</span>`;
     }
     host.innerHTML = html + `</div><div class="wall-legend"><span>Less</span>${[0, 1, 2, 3, 4].map((i) => `<i class="w${i}"></i>`).join("")}<span>More</span></div>`;
-    requestAnimationFrame(() => { host.scrollLeft = host.scrollWidth; }); // narrow screens: start at the latest months
-    tooltip(host, (el) => `${when(+el.dataset.m)} <span>·</span> ${LABEL[el.dataset.k]} <span>·</span> ${noun(el.dataset.k, +el.dataset.n)}`);
+    const wallRaf = requestAnimationFrame(() => { if (!signal.aborted) host.scrollLeft = host.scrollWidth; }); // narrow screens: start at the latest months
+    tooltip(host, (el) => `${when(+el.dataset.m)} <span>·</span> ${LABEL[el.dataset.k]} <span>·</span> ${noun(el.dataset.k, +el.dataset.n)}`, signal);
     const rowOf = Object.fromEntries(rows.map(([k], i) => [k, i]));
-    rove(host, "a[data-m]", { pos: (el) => [rowOf[el.dataset.k], +el.dataset.m], start: (all) => all.reduce((a, b) => (+b.dataset.m > +a.dataset.m ? b : a)) });
+    rove(host, "a[data-m]", { pos: (el) => [rowOf[el.dataset.k], +el.dataset.m], start: (all) => all.reduce((a, b) => (+b.dataset.m > +a.dataset.m ? b : a)), signal });
     host.addEventListener("click", (e) => {
       const a = e.target.closest("a[data-m]"), row = e.target.closest(".wall-row");
       if (a) {
@@ -272,7 +289,11 @@ export function mount(root, data, opts) {
         const k = row.dataset.k, target = isCode.has(k) ? changelog : activity;
         target.open(here(row, "the wall"), target.kind === k ? "all" : k);
       }
-    });
+    }, { signal });
+    signal.addEventListener("abort", () => {
+      cancelAnimationFrame(wallRaf);
+      host.innerHTML = "";
+    }, { once: true });
     return {
       // the wall follows a list's filter: other rows step back
       follow(k) {
@@ -284,7 +305,10 @@ export function mount(root, data, opts) {
 
   // a link to a release (#v0.53.2) opens on it
   const want = fragment();
-  if (changelog && (relDate.has(want) || want === "next")) requestAnimationFrame(() => { if (!signal.aborted) changelog.show((l) => l.v === want, { whole: true }); });
+  if (changelog && (relDate.has(want) || want === "next")) {
+    const jumpRaf = requestAnimationFrame(() => { if (!signal.aborted) changelog.show((l) => l.v === want, { whole: true }); });
+    signal.addEventListener("abort", () => cancelAnimationFrame(jumpRaf), { once: true });
+  }
 
   // other pages of the site, without a full page load
   spa(root, opts.navigate, signal);

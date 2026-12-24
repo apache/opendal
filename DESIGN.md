@@ -1,6 +1,6 @@
 # Architecture and Design
 
-This document defines the architectural model, ownership boundaries, public API invariants, and design principles for Apache OpenDAL. Priority ordering lives in [Vision](website/docs/02-vision.md), portable feature contracts live in [Specifications](core/core/src/docs/specs/README.md), and concrete type inventories and runnable examples belong in [README.md](README.md) and API documentation.
+This document defines the architectural model, ownership boundaries, public API invariants, and design principles for Apache OpenDAL. Priority ordering lives in [Vision](website/docs/02-vision.md), portable feature contracts live in [Specifications](rust/core/src/docs/specs/README.md), and concrete type inventories and runnable examples belong in [README.md](README.md) and API documentation.
 
 ## Scope and Ownership Boundaries
 
@@ -10,8 +10,8 @@ OpenDAL separates storage access into explicit layers of ownership so each conce
 | :------- | :--- | :------- |
 | `opendal-core` | Public API types, `raw` extension traits, default core layers, the built-in `memory` service, and portable storage semantics | Provider wire protocols, optional layers, concrete HTTP clients, and async runtimes |
 | `opendal` facade | Re-exporting core, feature-gated wiring of services and layers, and opt-in process defaults | Core storage semantics and backend protocol logic |
-| Services (`core/services/*`) | Provider protocols, request construction, response and error parsing, native limits, and typed builders and configs | Shared path normalization, capability gating, credential chains, and request-signing algorithms |
-| Layers (`core/layers/*`) | Independently composable cross-cutting policy over operations and runtime resources | Provider-specific protocol quirks |
+| Services (`rust/services/*`) | Provider protocols, request construction, response and error parsing, native limits, and typed builders and configs | Shared path normalization, capability gating, credential chains, and request-signing algorithms |
+| Layers (`rust/layers/*`) | Independently composable cross-cutting policy over operations and runtime resources | Provider-specific protocol quirks |
 | Transports & Executors | Concrete HTTP client and task-spawning adapters behind core transport and executor traits | Storage semantics |
 | Bindings (`bindings/*`) | Target-language idiomatic APIs, native types, and resource lifecycles over the Rust core | Divergent storage contracts |
 
@@ -48,7 +48,7 @@ OpenDAL models storage access through six orthogonal primitives:
 - Keep widely shared types (`Operator`, `Error`, `Metadata`, `Capability`, `Hints`) minimal. Adding a field or method requires a concrete caller outside the producing component that must branch or act on it, plus proof that an existing error kind, capability, or layer cannot carry the signal.
 - Core and services maintain a single async implementation path. `blocking::Operator` is a thin runtime bridge over async `Operator` rather than a parallel native blocking implementation across services, avoiding behavioral divergence between execution modes.
 - Every path accepted by `Operator` is normalized relative to the operator's root: `/` addresses the root, a trailing `/` denotes a directory, and any other normalized path denotes a file. Normalization rejects root-escaping traversals before reaching any service.
-- Language bindings adapt surface naming, types, configuration entry points, and resource lifecycles to target-language idioms while preserving core storage semantics, error classification, capability guarantees, and [operator configuration](core/core/src/docs/specs/operator-configuration.md) rules.
+- Language bindings adapt surface naming, types, configuration entry points, and resource lifecycles to target-language idioms while preserving core storage semantics, error classification, capability guarantees, and [operator configuration](rust/core/src/docs/specs/operator-configuration.md) rules.
 
 ## Capabilities, Portability, and Simulation
 
@@ -56,7 +56,7 @@ OpenDAL models storage access through six orthogonal primitives:
 - `OperatorInfo::capability()` reports the effective `Capability` of the composed stack. Advertise an operation or option capability only where the composed stack satisfies its full observable contract, including commit-time atomicity and verification guarantees. A capability can also report a limit that applications use to plan operations.
 - `OperatorInfo::hints()` reports storage properties of the composed stack, including whether operators share storage, whether file and directory paths can coexist, and whether stat resolves directories. Services declare these properties through `Service::hints()`. Layers forward them and update only the properties their operation wrappers affect.
 - The capability manifest defines capability flags, size limits, and storage hints for the core types, bindings, and service catalog. Bindings preserve their semantics in each language's native types.
-- OpenDAL accepts best-effort options such as presentation headers, checksum metadata requests, and listing page size independently of capability validation. Write, compose, and copy with metadata replacement preserve their file and byte semantics. Returned metadata follows the service's presentation header policy. See the [metadata specification](core/core/src/docs/specs/metadata.md#presentation-headers).
+- OpenDAL accepts best-effort options such as presentation headers, checksum metadata requests, and listing page size independently of capability validation. Write, compose, and copy with metadata replacement preserve their file and byte semantics. Returned metadata follows the service's presentation header policy. See the [metadata specification](rust/core/src/docs/specs/metadata.md#presentation-headers).
 - `Operator` validates correctness-critical options against the outermost composed `Capability` before dispatch and fails fast with `ErrorKind::Unsupported` instead of silently ignoring options. Layers that dispatch to a separate target service whose capability is not reflected by the outer stack must revalidate arguments against the target's capability before dispatch.
 - OpenDAL acts as a client: services expose the full set of standard capabilities they implement without gating them behind `enable_*` configuration switches. If a deployment does not support a feature, the server's own error surfaces naturally as it would through a vendor SDK. Withhold a capability only when advertising it causes silent incorrectness (wrong data or skipped verification) and document why. Non-standard protocol extensions absent from most servers are the narrow exception.
 - Services own directory creation. Flat services that accept trailing-slash markers can create them through their native writer. If a service does not implement directory creation, the operation returns `Unsupported` even for the operator root.
@@ -65,7 +65,7 @@ OpenDAL models storage access through six orthogonal primitives:
 - Every fallback or simulation must pass two gates:
   1. **Semantic fidelity**: It preserves the operation's contract under concurrency, partial failure, and retry. Never emulate an atomic conditional mutation with a `stat` followed by an unconditional write; return `ErrorKind::Unsupported` when the service cannot enforce the condition at commit.
   2. **Predictable cost**: Its request and I/O amplification is bounded and visible to callers. Never silently turn a listing query into per-entry `stat` requests.
-- Cross-operation portable contracts live in [core/core/src/docs/specs/](core/core/src/docs/specs/README.md), and capability-gated behavior tests under `core/tests/behavior/` provide executable conformance coverage. Service behavior changes require reproduction and verification against the actual service rather than protocol docs, emulators, or fabricated responses alone.
+- Cross-operation portable contracts live in [rust/core/src/docs/specs/](rust/core/src/docs/specs/README.md), and capability-gated behavior tests under `rust/opendal/tests/behavior/` provide executable conformance coverage. Service behavior changes require reproduction and verification against the actual service rather than protocol docs, emulators, or fabricated responses alone.
 
 ## Data Model and Lifecycle Invariants
 

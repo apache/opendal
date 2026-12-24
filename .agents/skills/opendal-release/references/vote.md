@@ -18,7 +18,7 @@ Run this checklist immediately before creating the vote discussion:
 - Maven staging URL returns success and is not an open/hidden staging repo.
 - TestPyPI project URL is reachable: `https://test.pypi.org/project/opendal/`.
 - Staged website URL is reachable: `https://opendal-v${release_version with dots replaced by hyphens}.staged.apache.org/`.
-- `scripts/verify.py` is reachable from the RC tag.
+- `dev/scripts/verify.py` (or `scripts/verify.py` for older tags) is reachable from the RC tag.
 
 Do not start a vote if any checklist item fails unless the release manager
 explicitly narrows the gate or waives a non-source-package readiness issue.
@@ -71,7 +71,10 @@ Use the repository runbook template, with:
 ```bash
 svn co https://dist.apache.org/repos/dist/dev/opendal/${release_version}/ opendal-dev
 cd opendal-dev
-curl -sSL https://github.com/apache/opendal/raw/v${release_version}/scripts/verify.py -o verify.py
+tag_url="https://github.com/apache/opendal/raw/v${release_version}"
+# Older tags keep the verifier under scripts/.
+curl -fsSL "$tag_url/dev/scripts/verify.py" -o verify.py ||
+  curl -fsSL "$tag_url/scripts/verify.py" -o verify.py || exit 1
 python verify.py
 ```
 

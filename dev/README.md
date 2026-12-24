@@ -1,21 +1,15 @@
 # Apache OpenDAL™ Dev
 
-This project is designed to provide dev tools for the entire opendal project.
+Run `just --list` at the repository root to see the available commands.
+The root justfile runs the Rust tools in `dev/src/` and the [maintenance scripts](scripts/README.md).
 
-## Usage
-
-List all available recipes:
-
-```bash
-just --list
-```
-
-## Recipes
-
-### Generate
-
-Generate code for OpenDAL services.
-
-```bash
-just generate python
-```
+| Command | Purpose |
+| --- | --- |
+| `just generate python` | Regenerate Python bindings. See `just --list` for other targets. |
+| `just fmt` | Format Rust packages under `rust/`, `integrations/` and `bindings/`. |
+| `just fmt --check` | Check the same packages without writing changes. |
+| `just dependencies check` | Check package licenses with cargo-deny. |
+| `just dependencies generate` | Regenerate package dependency lists. |
+| `just update-version` | Update package versions before preparing a release. |
+| `just release` | Build and sign source archives locally. |
+| `just verify /path/to/downloads` | Verify downloaded source archives and their sidecars. Defaults to the invocation directory. |

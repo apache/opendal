@@ -177,6 +177,8 @@ impl DavFileSystem for OpendalFs {
                         Err(dir_err) => return Err(convert_error(dir_err)),
                     }
                 }
+                // A parent of this path is a file, so nothing exists here.
+                Err(e) if e.kind() == ErrorKind::NotADirectory => return Err(FsError::NotFound),
                 Err(e) => return Err(convert_error(e)),
             };
 
@@ -345,6 +347,66 @@ impl DavFileSystem for OpendalFs {
                 .rename(from_path.as_str(), to_path)
                 .await
                 .map_err(convert_error)
+        }
+        .boxed()
+    }
+
+    /// Replace an existing destination, or refuse before it is removed.
+    ///
+    /// On `NotImplemented`, dav-server deletes the destination and then calls
+    /// `rename`. Only return it when that rename is expected to work. A move
+    /// that cannot work fails with `Forbidden`, so the destination is kept.
+    fn rename_replace<'a>(&'a self, from: &'a DavPath, to: &'a DavPath) -> FsFuture<'a, ()> {
+        async move {
+            let from_dir = self.fs_dir_path(from)?;
+            let to_dir = self.fs_dir_path(to)?;
+
+            // Neither path can contain the other. Deleting the destination would
+            // delete the source with it, or part of the source.
+            if from_dir == "/"
+                || to_dir == "/"
+                || from_dir.starts_with(&to_dir)
+                || to_dir.starts_with(&from_dir)
+            {
+                return Err(FsError::Forbidden);
+            }
+
+            let refuse_unsupported = |err| match convert_error(err) {
+                FsError::NotImplemented => FsError::Forbidden,
+                err => err,
+            };
+            let can_rename = self.op.info().capability().rename();
+
+            if from.is_collection() {
+                // Without native rename, only an empty collection can move.
+                if !can_rename {
+                    let mut lister = self
+                        .op
+                        .lister_with(&from_dir)
+                        .limit(2)
+                        .await
+                        .map_err(refuse_unsupported)?;
+                    while let Some(entry) = lister.next().await {
+                        if entry.map_err(refuse_unsupported)?.path() != from_dir {
+                            return Err(FsError::Forbidden);
+                        }
+                    }
+                }
+                return Err(FsError::NotImplemented);
+            }
+
+            if !can_rename {
+                return Err(FsError::Forbidden);
+            }
+            // A file cannot replace a collection in one step.
+            if dir_exists(&self.op, &to_dir).await? {
+                return Err(FsError::NotImplemented);
+            }
+            // `Operator::rename` overwrites an existing file.
+            self.op
+                .rename(&self.fs_path(from)?, to_dir.trim_end_matches('/'))
+                .await
+                .map_err(refuse_unsupported)
         }
         .boxed()
     }

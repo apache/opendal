@@ -181,7 +181,7 @@ pub fn generate(workspace_dir: &Path, services: &Services) -> Result<()> {
 
 pub fn extract_all(workspace_dir: &Path, services: &Services) -> Result<CapabilitiesOutput> {
     let manifest =
-        capability::parse_manifest(&workspace_dir.join("core/core/src/types/capability.rs"))?;
+        capability::parse_manifest(&workspace_dir.join("rust/core/src/types/capability.rs"))?;
     let fields = manifest
         .fields
         .iter()
@@ -326,7 +326,7 @@ fn parse_declaration(
             ManifestKind::Bit { index } => {
                 debug_assert!(*index < 128);
                 let doc = match (rel_path, field, service) {
-                    ("core/services/s3/src/backend.rs", "write_with_checksum", preset)
+                    ("rust/services/s3/src/backend.rs", "write_with_checksum", preset)
                         if preset != "s3" =>
                     {
                         matches!(
@@ -340,10 +340,10 @@ fn parse_declaration(
                         )
                         .then_some(NativeBoolDoc::Supported(true))
                     }
-                    ("core/services/s3/src/backend.rs", "file_and_dir_coexist", "s3") => Some(
+                    ("rust/services/s3/src/backend.rs", "file_and_dir_coexist", "s3") => Some(
                         NativeBoolDoc::Conditional("General-purpose S3 buckets".to_string()),
                     ),
-                    ("core/services/s3/src/backend.rs", "file_and_dir_coexist", preset) => {
+                    ("rust/services/s3/src/backend.rs", "file_and_dir_coexist", preset) => {
                         (!matches!(preset, "minio" | "seaweedfs"))
                             .then_some(NativeBoolDoc::Supported(true))
                     }
@@ -931,14 +931,14 @@ mod tests {
         let workspace = workspace_dir();
         let mut services = parser::Services::new();
         services.extend(
-            parser::parse(&workspace.join("core/core/src/services").to_string_lossy()).unwrap(),
+            parser::parse(&workspace.join("rust/core/src/services").to_string_lossy()).unwrap(),
         );
-        services.extend(parser::parse(&workspace.join("core/services").to_string_lossy()).unwrap());
+        services.extend(parser::parse(&workspace.join("rust/services").to_string_lossy()).unwrap());
 
         let out = extract_all(&workspace, &services).expect("all service capabilities must parse");
         assert_eq!(out.services.len(), services.len());
         let manifest =
-            capability::parse_manifest(&workspace.join("core/core/src/types/capability.rs"))
+            capability::parse_manifest(&workspace.join("rust/core/src/types/capability.rs"))
                 .unwrap();
         assert_eq!(
             out.fields.len(),

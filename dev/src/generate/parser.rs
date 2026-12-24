@@ -931,7 +931,7 @@ For example, Ceph RADOS S3 doesn't support write with if match.".to_string(),
     #[test]
     fn test_parse() {
         let path = workspace_dir()
-            .join("core/core/src/services")
+            .join("rust/core/src/services")
             .canonicalize()
             .unwrap();
 
@@ -939,7 +939,7 @@ For example, Ceph RADOS S3 doesn't support write with if match.".to_string(),
         let _ = parse(&path.to_string_lossy()).unwrap();
 
         let path = workspace_dir()
-            .join("core/services")
+            .join("rust/services")
             .canonicalize()
             .unwrap();
         let services = parse(&path.to_string_lossy()).unwrap();

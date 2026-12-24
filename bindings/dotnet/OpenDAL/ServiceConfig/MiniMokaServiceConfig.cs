@@ -45,7 +45,7 @@ namespace OpenDAL.ServiceConfig
         /// </summary>
         public string? TimeToLive { get; init; }
 
-        public string Scheme => "mini_moka";
+        public string Scheme => "mini-moka";
 
         public IReadOnlyDictionary<string, string> ToOptions()
         {

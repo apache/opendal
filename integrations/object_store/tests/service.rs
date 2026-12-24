@@ -21,12 +21,18 @@ use std::time::Duration;
 
 use futures::channel::{mpsc, oneshot};
 use futures::future::join_all;
+use futures::stream::BoxStream;
 use futures::{FutureExt, StreamExt, TryStreamExt, stream};
 use object_store::local::LocalFileSystem;
 use object_store::memory::InMemory;
 use object_store::path::Path;
-use object_store::{Attribute, Attributes, GetOptions, ObjectStore, ObjectStoreExt};
+use object_store::{
+    Attribute, Attributes, CopyOptions, GetOptions, GetResult, ListResult, MultipartUpload,
+    ObjectMeta, ObjectStore, ObjectStoreExt, PutMultipartOptions, PutOptions, PutPayload,
+    PutResult, UploadPart,
+};
 use object_store_opendal::{ObjectStoreBuilder, OpendalStore};
+use opendal::layers::CapabilityOverrideLayer;
 use opendal::options::{ReadOptions, StatOptions};
 use opendal::raw::BoxedStaticFuture;
 use opendal::{ErrorKind, Execute, Executor, Operator};
@@ -37,6 +43,12 @@ fn object_stores(root: &TempDir) -> [Arc<dyn ObjectStore>; 2] {
         Arc::new(InMemory::new()),
         Arc::new(LocalFileSystem::new_with_prefix(root.path()).unwrap()),
     ]
+}
+
+/// Build an operator that uploads each write as a part, whatever its size.
+fn unbuffered_operator(store: Arc<dyn ObjectStore>) -> opendal::Result<Operator> {
+    let layer = CapabilityOverrideLayer::from_overrides("write_multi_min_size=none")?;
+    Ok(Operator::new(ObjectStoreBuilder::new(store))?.layer(layer))
 }
 
 #[tokio::test]
@@ -124,10 +136,61 @@ async fn test_read_and_stat_with_oversized_attributes() -> anyhow::Result<()> {
 }
 
 #[tokio::test]
+async fn test_write_content_headers() -> anyhow::Result<()> {
+    let store = Arc::new(InMemory::new());
+    let op = unbuffered_operator(store.clone())?;
+    op.write_with("single", "data")
+        .content_encoding("identity")
+        .content_language("fr-CA, en")
+        .await?;
+
+    let mut writer = op
+        .writer_with("multipart")
+        .content_encoding("identity")
+        .content_language("fr-CA, en")
+        .await?;
+    writer.write("first").await?;
+    writer.write("second").await?;
+    writer.close().await?;
+
+    let expected = Attributes::from_iter([
+        (Attribute::ContentEncoding, "identity"),
+        (Attribute::ContentLanguage, "fr-CA, en"),
+    ]);
+    for path in ["multipart", "single"] {
+        let sdk = store.get_opts(&Path::from(path), GetOptions::new()).await?;
+        assert_eq!(sdk.attributes, expected, "{path}");
+        let stat = op.stat(path).await?;
+        assert_eq!(stat.content_encoding(), Some("identity"), "{path}");
+        assert_eq!(stat.content_language(), Some("fr-CA, en"), "{path}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_local_rejects_write_content_headers() -> anyhow::Result<()> {
+    let root = TempDir::new()?;
+    let store = LocalFileSystem::new_with_prefix(root.path())?;
+    let op = Operator::new(ObjectStoreBuilder::new(Arc::new(store)))?;
+    for write in [
+        op.write_with("file", "data").content_language("fr-CA, en"),
+        op.write_with("file", "data").content_encoding("identity"),
+    ] {
+        let error = write.await.unwrap_err();
+        assert!(matches!(
+            std::error::Error::source(&error).and_then(|e| e.downcast_ref::<object_store::Error>()),
+            Some(object_store::Error::NotImplemented { .. })
+        ));
+        assert!(!op.exists("file").await?);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn test_empty_and_serial_multipart_writes() -> anyhow::Result<()> {
     let root = TempDir::new()?;
     for store in object_stores(&root) {
-        let op = Operator::new(ObjectStoreBuilder::new(store.clone()))?;
+        let op = unbuffered_operator(store.clone())?;
         let ctx = op.context().with_executor(Executor::with(()));
         let op = op.with_context(ctx);
         let mut empty = op.writer("empty.txt").await?;
@@ -164,7 +227,7 @@ async fn scheduled_parts(
 ) -> anyhow::Result<usize> {
     let scenario = async {
         let (sender, mut tasks) = mpsc::unbounded();
-        let op = Operator::new(ObjectStoreBuilder::new(store))?;
+        let op = unbuffered_operator(store)?;
         let ctx = op
             .context()
             .with_executor(Executor::with(PartExecutor(sender)));
@@ -246,6 +309,129 @@ async fn test_reverse_multipart_part_scheduling() -> anyhow::Result<()> {
             );
         }
         assert_eq!(observed, [8, 2], "{store}");
+    }
+    Ok(())
+}
+
+const MIB: usize = 1024 * 1024;
+
+/// Rejects an upload whose parts, except the last, are under 5 MiB, like S3.
+#[derive(Debug)]
+struct MinPartSizeStore(InMemory);
+
+impl std::fmt::Display for MinPartSizeStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MinPartSizeStore")
+    }
+}
+
+#[async_trait::async_trait]
+impl ObjectStore for MinPartSizeStore {
+    async fn put_opts(
+        &self,
+        location: &Path,
+        payload: PutPayload,
+        opts: PutOptions,
+    ) -> object_store::Result<PutResult> {
+        self.0.put_opts(location, payload, opts).await
+    }
+
+    async fn put_multipart_opts(
+        &self,
+        location: &Path,
+        opts: PutMultipartOptions,
+    ) -> object_store::Result<Box<dyn MultipartUpload>> {
+        Ok(Box::new(MinPartSizeUpload {
+            inner: self.0.put_multipart_opts(location, opts).await?,
+            part_sizes: Vec::new(),
+        }))
+    }
+
+    async fn get_opts(
+        &self,
+        location: &Path,
+        options: GetOptions,
+    ) -> object_store::Result<GetResult> {
+        self.0.get_opts(location, options).await
+    }
+
+    fn delete_stream(
+        &self,
+        locations: BoxStream<'static, object_store::Result<Path>>,
+    ) -> BoxStream<'static, object_store::Result<Path>> {
+        self.0.delete_stream(locations)
+    }
+
+    fn list(&self, prefix: Option<&Path>) -> BoxStream<'static, object_store::Result<ObjectMeta>> {
+        self.0.list(prefix)
+    }
+
+    async fn list_with_delimiter(&self, prefix: Option<&Path>) -> object_store::Result<ListResult> {
+        self.0.list_with_delimiter(prefix).await
+    }
+
+    async fn copy_opts(
+        &self,
+        from: &Path,
+        to: &Path,
+        options: CopyOptions,
+    ) -> object_store::Result<()> {
+        self.0.copy_opts(from, to, options).await
+    }
+}
+
+#[derive(Debug)]
+struct MinPartSizeUpload {
+    inner: Box<dyn MultipartUpload>,
+    part_sizes: Vec<usize>,
+}
+
+#[async_trait::async_trait]
+impl MultipartUpload for MinPartSizeUpload {
+    fn put_part(&mut self, data: PutPayload) -> UploadPart {
+        self.part_sizes.push(data.content_length());
+        self.inner.put_part(data)
+    }
+
+    async fn complete(&mut self) -> object_store::Result<PutResult> {
+        let (_, parts) = self.part_sizes.split_last().expect("an upload has parts");
+        if parts.iter().any(|size| *size < 5 * MIB) {
+            return Err(object_store::Error::Generic {
+                store: "MinPartSizeStore",
+                source: format!("EntityTooSmall: {:?}", self.part_sizes).into(),
+            });
+        }
+        self.inner.complete().await
+    }
+
+    async fn abort(&mut self) -> object_store::Result<()> {
+        self.inner.abort().await
+    }
+}
+
+#[tokio::test]
+async fn test_small_writes_meet_minimum_part_size() -> anyhow::Result<()> {
+    let store = Arc::new(MinPartSizeStore(InMemory::new()));
+    let op = Operator::new(ObjectStoreBuilder::new(store))?;
+
+    for (path, chunk, concurrent) in [
+        ("default", None, 1),
+        ("concurrent", None, 3),
+        ("small-chunk", Some(MIB), 1),
+    ] {
+        let mut writer = op.writer_with(path).concurrent(concurrent);
+        if let Some(chunk) = chunk {
+            writer = writer.chunk(chunk);
+        }
+        let mut writer = writer.await?;
+        let mut expected = Vec::new();
+        for i in 0..12 {
+            let body = vec![i; MIB];
+            expected.extend_from_slice(&body);
+            writer.write(body).await?;
+        }
+        writer.close().await?;
+        assert!(op.read(path).await?.to_vec() == expected, "{path}");
     }
     Ok(())
 }

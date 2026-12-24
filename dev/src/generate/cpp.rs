@@ -230,7 +230,7 @@ fn generate_capability(workspace_dir: &Path) -> Result<()> {
 
 /// Render every capability output as `(path relative to workspace, content)`.
 fn render_capability(workspace_dir: &Path) -> Result<Vec<(&'static str, String)>> {
-    let source = workspace_dir.join("core/core/src/types/capability.rs");
+    let source = workspace_dir.join("rust/core/src/types/capability.rs");
     // Core order. The cxx bridge and the Rust conversion use this order; the
     // converter copies by name, so it does not need to match the public class.
     let manifest = capability::parse_manifest(&source)?;
@@ -485,7 +485,7 @@ fn generate_metadata(workspace_dir: &Path) -> Result<()> {
 
 /// Render every metadata output as `(path relative to workspace, content)`.
 fn render_metadata(workspace_dir: &Path) -> Result<Vec<(&'static str, String)>> {
-    let source = workspace_dir.join("core/core/src/types/metadata.rs");
+    let source = workspace_dir.join("rust/core/src/types/metadata.rs");
     // Core order. The cxx bridge and the Rust conversion use this order; the
     // converter copies by name, so it does not need to match the public class.
     let fields: Vec<MetadataField> = metadata::parse(&source)?
@@ -865,6 +865,14 @@ const OPTIONS: &[OptionsSpec] = {
             cpp_member_docs: &[],
             cpp_rewrites: &[],
         },
+        OptionsSpec {
+            name: "DeleterOptions",
+            brief: "Options for creating deleters.",
+            fields: &[("concurrent", Usize)],
+            cpp_doc: &[],
+            cpp_member_docs: &[],
+            cpp_rewrites: &[],
+        },
     ]
 };
 
@@ -924,8 +932,8 @@ struct CppNames {
 impl CppNames {
     fn parse(workspace_dir: &Path) -> Result<Self> {
         let capabilities =
-            capability::parse(&workspace_dir.join("core/core/src/types/capability.rs"))?;
-        let errors = workspace_dir.join("core/core/src/types/error.rs");
+            capability::parse(&workspace_dir.join("rust/core/src/types/capability.rs"))?;
+        let errors = workspace_dir.join("rust/core/src/types/error.rs");
         // `From<ErrorKind> for &'static str`, which `Display` uses, names each
         // kind with a line such as `ErrorKind::NotFound => "NotFound",`.
         let error_kinds: BTreeMap<String, String> = fs::read_to_string(&errors)
@@ -1093,7 +1101,7 @@ fn option_doc_lines(doc: &[String], prefix: &str, names: &CppNames) -> Vec<Strin
 
 /// Core's paragraph that points to the Rust performance guide.
 const PERFORMANCE_GUIDE: &str = "Refer to the \
-    [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance) \
+    [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance) \
     for more details.";
 
 /// The Markdown blocks of a core doc comment: each paragraph, heading, and
@@ -1436,7 +1444,7 @@ fn generate_options(workspace_dir: &Path) -> Result<()> {
 
 /// Render every options output as `(path relative to workspace, content)`.
 fn render_options(workspace_dir: &Path) -> Result<Vec<(&'static str, String)>> {
-    let parsed = core_options::parse(&workspace_dir.join("core/core/src/types/options.rs"))?;
+    let parsed = core_options::parse(&workspace_dir.join("rust/core/src/types/options.rs"))?;
     let names = CppNames::parse(workspace_dir)?;
     let options = options_models(&parsed, OPTIONS, &names)?;
 
@@ -1486,7 +1494,7 @@ mod tests {
     use regex::Regex;
 
     fn core_fields() -> Vec<capability::CapabilityField> {
-        capability::parse(&workspace_dir().join("core/core/src/types/capability.rs"))
+        capability::parse(&workspace_dir().join("rust/core/src/types/capability.rs"))
             .expect("parse core capability")
     }
 
@@ -1614,7 +1622,7 @@ mod tests {
     }
 
     fn parsed_options() -> Vec<core_options::OptionsStruct> {
-        core_options::parse(&workspace_dir().join("core/core/src/types/options.rs"))
+        core_options::parse(&workspace_dir().join("rust/core/src/types/options.rs"))
             .expect("parse core options")
     }
 
@@ -1679,6 +1687,7 @@ mod tests {
                     "std::optional<std::size_t> chunk;",
                 ][..],
             ),
+            ("DeleterOptions", &["std::size_t concurrent{0};"][..]),
         ] {
             let body = header.split_once(&format!("struct {name} {{")).unwrap().1;
             let body = body.split_once("\n};").unwrap().0;
@@ -1692,7 +1701,7 @@ mod tests {
                 .lines()
                 .filter(|line| line.trim_start().starts_with("struct "))
                 .count(),
-            9
+            10
         );
     }
 
@@ -1882,6 +1891,21 @@ mod tests {
                 "concurrent",
                 "Sets concurrent copy operations for `opendal::Operator::Copy`.",
             ),
+            (
+                "DeleterOptions",
+                "concurrent",
+                "Maximum number of in-flight backend tasks.",
+            ),
+            (
+                "DeleterOptions",
+                "concurrent",
+                "Defaults to `0`. Both `0` and `1` run one backend task at a time.",
+            ),
+            (
+                "DeleterOptions",
+                "concurrent",
+                "Each task handles an individual deletion or one batch when the service supports batching.",
+            ),
         ] {
             assert!(
                 member(option, field).contains(phrase),
@@ -1912,6 +1936,27 @@ mod tests {
                  `Unsupported`, it throws a `std::exception` whose `what()` starts with that kind."
             )
         );
+        assert_eq!(
+            struct_comment(&header, "DeleterOptions"),
+            ["# Groups", "- Execution: `concurrent`."]
+        );
+        assert_eq!(
+            paragraphs(member_comment(&header, "DeleterOptions", "concurrent")),
+            [
+                "Maximum number of in-flight backend tasks.",
+                "Defaults to `0`. Both `0` and `1` run one backend task at a time. Each task \
+                 handles an individual deletion or one batch when the service supports batching. \
+                 A service can use multiple requests to process a single task.",
+            ]
+        );
+        let deleter_body = header.split_once("\nstruct DeleterOptions {\n").unwrap().1;
+        let deleter_body = deleter_body.split_once("\n};\n").unwrap().0;
+        let deleter_members: Vec<&str> = deleter_body
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with("///"))
+            .collect();
+        assert_eq!(deleter_members, ["std::size_t concurrent{0};"]);
         // C++ has no presign API, so the `ReadOptions` docs do not mention it.
         let read = &header[header.find(" * @struct ReadOptions\n").unwrap()..];
         let read = &read[..read.find("\n};\n").unwrap()];
@@ -1979,14 +2024,15 @@ mod tests {
             "  Writer GetWriter(std::string_view path, const WriteOptions &options);\n",
             "  void Copy(std::string_view src, std::string_view dst,\n            const CopyOptions &options);\n",
             "  void Rename(std::string_view src, std::string_view dst,\n              const RenameOptions &options);\n",
+            "  Deleter GetDeleter(const DeleterOptions &options);\n",
         ] {
             assert!(
                 operator.contains(declaration),
                 "opendal.hpp lacks {declaration}"
             );
         }
-        // Each `Operator`, `Reader`, and `Writer` method that the docs name is
-        // declared in its class.
+        // Each `Operator`, `Reader`, `Writer`, and `Deleter` method that the
+        // docs name is declared in its class.
         let class = |name: &str| {
             let body = &operator[operator.find(&format!("\nclass {name} {{\n")).unwrap()..];
             body[..body.find("\n};\n").unwrap()]
@@ -2000,7 +2046,7 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join("\n")
         };
-        let methods = Regex::new(r"`opendal::(Operator|Reader|Writer)::(\w+)`").unwrap();
+        let methods = Regex::new(r"`opendal::(Operator|Reader|Writer|Deleter)::(\w+)`").unwrap();
         let named: Vec<_> = methods.captures_iter(&header).collect();
         assert!(!named.is_empty());
         for method in named {
@@ -2103,10 +2149,10 @@ mod tests {
         let doc = [
             "Set `chunk`. `Some(0)` has the same behavior as `None`.",
             "",
-            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
+            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance)",
             "for more details.",
             "",
-            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
+            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance)",
             "for tuning details.",
         ]
         .map(String::from);
@@ -2117,7 +2163,7 @@ mod tests {
                 "Set `chunk`. `0` has the same behavior as `std::nullopt`.",
                 "",
                 "Refer to the [performance",
-                "guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
+                "guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance)",
                 "for tuning details.",
             ]
         );
@@ -2356,6 +2402,11 @@ mod tests {
                 "content_language",
             ]
         );
+        let deleter = models.iter().find(|m| m.name == "DeleterOptions").unwrap();
+        let deleter_fields: Vec<&str> = deleter.members.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(deleter_fields, ["concurrent"]);
+        assert!(deleter.unexposed.is_empty());
+        assert!(!deleter.fills_defaults);
     }
 
     #[test]
@@ -2549,6 +2600,12 @@ mod tests {
                 OptionString,
                 "core `RenameOptions::if_not_exists` has kind OptionString, but OPTIONS lists Bool",
             ),
+            (
+                "DeleterOptions",
+                "concurrent",
+                OptionUsize,
+                "core `DeleterOptions::concurrent` has kind OptionUsize, but OPTIONS lists Usize",
+            ),
         ] {
             let mut changed = parsed.clone();
             changed
@@ -2644,6 +2701,19 @@ mod tests {
                 .unwrap_err()
                 .to_string(),
             "OPTIONS member `RenameOptions::if_not_exists` is missing from core"
+        );
+        let mut without_deleter_concurrent = parsed.clone();
+        without_deleter_concurrent
+            .iter_mut()
+            .find(|s| s.name == "DeleterOptions")
+            .unwrap()
+            .fields
+            .retain(|f| f.name != "concurrent");
+        assert_eq!(
+            options_models(&without_deleter_concurrent, OPTIONS, &core_names())
+                .unwrap_err()
+                .to_string(),
+            "OPTIONS member `DeleterOptions::concurrent` is missing from core"
         );
         // In C++, `Self::source_version` names a member that this spec does
         // not expose.

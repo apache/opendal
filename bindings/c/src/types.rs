@@ -22,11 +22,11 @@ use std::os::raw::c_char;
 use opendal::raw::Timestamp;
 use opendal::{Error, ErrorKind};
 
-/// \brief A key-value pair for write user metadata.
+/// \brief A key-value pair for write and copy user metadata.
 ///
-/// Pass an array of these pairs to `opendal_write_options_set_user_metadata()`,
-/// which copies the array and its strings before returning. A pair whose
-/// `key` or `value` is NULL is skipped.
+/// `opendal_write_options_set_user_metadata()` and `opendal_copy_options_set_user_metadata()`
+/// copy the array and its strings before returning. Both setters skip pairs
+/// whose `key` or `value` is NULL.
 #[repr(C)]
 pub struct opendal_write_user_metadata_pair {
     /// The metadata key as a nul-terminated UTF-8 string.
@@ -161,7 +161,8 @@ mod option_tests {
     };
     use crate::{
         opendal_bytes, opendal_copy_options, opendal_delete_options, opendal_list_options,
-        opendal_read_options, opendal_reader_options, opendal_stat_options, opendal_write_options,
+        opendal_read_options, opendal_reader_options, opendal_restore_options,
+        opendal_stat_options, opendal_write_options,
     };
 
     #[test]
@@ -180,6 +181,9 @@ mod option_tests {
             opendal_list_options::opendal_list_options_set_start_after(opts, start_after.as_ptr());
             opendal_list_options::opendal_list_options_set_versions(opts, true);
             opendal_list_options::opendal_list_options_set_deleted(opts, true);
+            let glob = CString::new("**/*.txt").unwrap();
+            opendal_list_options::opendal_list_options_set_glob(opts, glob.as_ptr());
+            drop(glob);
             assert_eq!(
                 (*opts).to_core(),
                 options::ListOptions {
@@ -188,10 +192,12 @@ mod option_tests {
                     start_after: Some("dir/a".to_string()),
                     versions: true,
                     deleted: true,
-                    glob: None,
+                    glob: Some("**/*.txt".to_string()),
                 }
             );
 
+            opendal_list_options::opendal_list_options_set_glob(opts, std::ptr::null());
+            assert_eq!((*opts).to_core().glob, None);
             opendal_list_options::opendal_list_options_free(opts);
         }
     }
@@ -213,6 +219,11 @@ mod option_tests {
             opendal_stat_options::opendal_stat_options_set_if_none_match(
                 opts,
                 if_none_match.as_ptr(),
+            );
+            opendal_stat_options::opendal_stat_options_set_if_version_match(opts, c"v2".as_ptr());
+            opendal_stat_options::opendal_stat_options_set_if_version_not_match(
+                opts,
+                c"v3".as_ptr(),
             );
             opendal_stat_options::opendal_stat_options_set_if_modified_since(
                 opts,
@@ -237,8 +248,8 @@ mod option_tests {
                     version: Some("v1".to_string()),
                     if_match: Some("\"m\"".to_string()),
                     if_none_match: Some("\"n\"".to_string()),
-                    if_version_match: None,
-                    if_version_not_match: None,
+                    if_version_match: Some("v2".to_string()),
+                    if_version_not_match: Some("v3".to_string()),
                     if_modified_since: Some(
                         Timestamp::from_millisecond(1_700_000_000_123).unwrap()
                     ),
@@ -257,6 +268,73 @@ mod option_tests {
     }
 
     #[test]
+    fn test_deleter_concurrent_dispatch() {
+        use crate::operator::opendal_operator_deleter_with_options;
+        use crate::{opendal_deleter, opendal_deleter_options};
+
+        // Reject background work so concurrent dispatch is observable without timing races.
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let op = opendal::Operator::new(opendal::services::Memory::default()).unwrap();
+        let ctx = op.context().with_executor(opendal::Executor::with(()));
+        let op = opendal_operator::from_operator(rt.handle().clone(), op.with_context(ctx));
+        unsafe {
+            let opts = opendal_deleter_options::opendal_deleter_options_new();
+            assert_eq!((*opts).to_core(), options::DeleterOptions::default());
+            for concurrent in [1, 4, 0] {
+                opendal_deleter_options::opendal_deleter_options_set_concurrent(opts, concurrent);
+                assert_eq!((*opts).to_core(), options::DeleterOptions { concurrent });
+                let mut deleter = std::ptr::null_mut();
+                let err = opendal_operator_deleter_with_options(
+                    &*op,
+                    opts,
+                    std::ptr::null(),
+                    &mut deleter,
+                );
+                assert!(err.is_null());
+                assert!(!deleter.is_null());
+                let err = (*deleter).opendal_deleter_delete(c"file".as_ptr());
+                if concurrent > 1 {
+                    assert!(!err.is_null());
+                    assert_eq!((*err).code(), opendal_code::OPENDAL_UNEXPECTED);
+                    opendal_error::opendal_error_free(err);
+                } else {
+                    assert!(err.is_null());
+                    assert!((*deleter).opendal_deleter_flush().is_null());
+                }
+                opendal_deleter::opendal_deleter_free(deleter);
+            }
+            opendal_deleter_options::opendal_deleter_options_free(opts);
+            opendal_operator::opendal_operator_free(op);
+        }
+    }
+
+    #[test]
+    fn test_restore_options_to_core() {
+        let opts = opendal_restore_options::opendal_restore_options_new();
+        // SAFETY: The handle stays live until free and the setters copy their inputs.
+        unsafe {
+            assert_eq!((*opts).to_core(), options::RestoreOptions::default());
+            let version = CString::new("v1").unwrap();
+            opendal_restore_options::opendal_restore_options_set_version(opts, version.as_ptr());
+            drop(version);
+            opendal_restore_options::opendal_restore_options_set_if_not_exists(opts, true);
+            assert_eq!(
+                (*opts).to_core(),
+                options::RestoreOptions {
+                    version: Some("v1".to_owned()),
+                    if_not_exists: true,
+                }
+            );
+            opendal_restore_options::opendal_restore_options_set_version(opts, c"".as_ptr());
+            assert_eq!((*opts).to_core().version.as_deref(), Some(""));
+            opendal_restore_options::opendal_restore_options_set_version(opts, std::ptr::null());
+            opendal_restore_options::opendal_restore_options_set_if_not_exists(opts, false);
+            assert_eq!((*opts).to_core(), options::RestoreOptions::default());
+            opendal_restore_options::opendal_restore_options_free(opts);
+        }
+    }
+
+    #[test]
     fn test_delete_options_to_core() {
         unsafe {
             let opts = opendal_delete_options::opendal_delete_options_new();
@@ -268,15 +346,28 @@ mod option_tests {
             opendal_delete_options::opendal_delete_options_set_version(opts, version.as_ptr());
             drop(version);
             opendal_delete_options::opendal_delete_options_set_recursive(opts, true);
+            opendal_delete_options::opendal_delete_options_set_if_match(opts, c"\"a\"".as_ptr());
+            opendal_delete_options::opendal_delete_options_set_if_none_match(
+                opts,
+                c"\"b\"".as_ptr(),
+            );
+            opendal_delete_options::opendal_delete_options_set_if_version_match(
+                opts,
+                c"v2".as_ptr(),
+            );
+            opendal_delete_options::opendal_delete_options_set_if_version_not_match(
+                opts,
+                c"v3".as_ptr(),
+            );
             assert_eq!(
                 (*opts).to_core(),
                 options::DeleteOptions {
                     version: Some("v1".to_string()),
                     recursive: true,
-                    if_match: None,
-                    if_none_match: None,
-                    if_version_match: None,
-                    if_version_not_match: None,
+                    if_match: Some("\"a\"".to_string()),
+                    if_none_match: Some("\"b\"".to_string()),
+                    if_version_match: Some("v2".to_string()),
+                    if_version_not_match: Some("v3".to_string()),
                     if_not_changed: None,
                 }
             );
@@ -303,11 +394,17 @@ mod option_tests {
             let cache_control = CString::new("no-cache").unwrap();
             let content_disposition = CString::new("attachment").unwrap();
             opendal_read_options::opendal_read_options_set_range(opts, 2, 3);
+            opendal_read_options::opendal_read_options_set_limit(opts, (1 << 32) + 3);
             opendal_read_options::opendal_read_options_set_version(opts, version.as_ptr());
             opendal_read_options::opendal_read_options_set_if_match(opts, if_match.as_ptr());
             opendal_read_options::opendal_read_options_set_if_none_match(
                 opts,
                 if_none_match.as_ptr(),
+            );
+            opendal_read_options::opendal_read_options_set_if_version_match(opts, c"v2".as_ptr());
+            opendal_read_options::opendal_read_options_set_if_version_not_match(
+                opts,
+                c"v3".as_ptr(),
             );
             opendal_read_options::opendal_read_options_set_if_modified_since(
                 opts,
@@ -334,12 +431,12 @@ mod option_tests {
                 (*opts).to_core().unwrap(),
                 options::ReadOptions {
                     range: BytesRange::new(2, Some(3)),
-                    limit: None,
+                    limit: Some((1 << 32) + 3),
                     version: Some("v1".to_string()),
                     if_match: Some("\"m\"".to_string()),
                     if_none_match: Some("\"n\"".to_string()),
-                    if_version_match: None,
-                    if_version_not_match: None,
+                    if_version_match: Some("v2".to_string()),
+                    if_version_not_match: Some("v3".to_string()),
                     if_modified_since: Some(
                         Timestamp::from_millisecond(1_700_000_000_123).unwrap()
                     ),
@@ -361,11 +458,18 @@ mod option_tests {
             opendal_read_options::opendal_read_options_set_chunk(opts, 0);
             opendal_read_options::opendal_read_options_set_gap(opts, 0);
             opendal_read_options::opendal_read_options_set_content_length_hint(opts, 0);
+            opendal_read_options::opendal_read_options_set_limit(opts, 0);
             let core = (*opts).to_core().unwrap();
             assert_eq!(core.range, BytesRange::new(7, None));
+            assert_eq!(core.limit, Some(0));
             assert_eq!(
                 (core.chunk, core.gap, core.content_length_hint),
                 (Some(0), Some(0), Some(0))
+            );
+            opendal_read_options::opendal_read_options_set_range_suffix(opts, u64::MAX);
+            assert_eq!(
+                (*opts).to_core().unwrap().range,
+                BytesRange::suffix(u64::MAX)
             );
             opendal_read_options::opendal_read_options_set_range_from(opts, 0);
             assert_eq!((*opts).to_core().unwrap().range, BytesRange::default());
@@ -397,6 +501,14 @@ mod option_tests {
                 opts,
                 if_none_match.as_ptr(),
             );
+            opendal_reader_options::opendal_reader_options_set_if_version_match(
+                opts,
+                c"v2".as_ptr(),
+            );
+            opendal_reader_options::opendal_reader_options_set_if_version_not_match(
+                opts,
+                c"v3".as_ptr(),
+            );
             opendal_reader_options::opendal_reader_options_set_if_modified_since(
                 opts,
                 1_700_000_000_123,
@@ -413,8 +525,8 @@ mod option_tests {
                     version: Some("v1".to_string()),
                     if_match: Some("\"m\"".to_string()),
                     if_none_match: Some("\"n\"".to_string()),
-                    if_version_match: None,
-                    if_version_not_match: None,
+                    if_version_match: Some("v2".to_string()),
+                    if_version_not_match: Some("v3".to_string()),
                     if_modified_since: Some(
                         Timestamp::from_millisecond(1_700_000_000_123).unwrap()
                     ),
@@ -454,6 +566,7 @@ mod option_tests {
             let content_type = CString::new("text/plain").unwrap();
             let content_disposition = CString::new("attachment").unwrap();
             let content_encoding = CString::new("gzip").unwrap();
+            let content_language = CString::new("fr-CA, en").unwrap();
             let if_match = CString::new("\"m\"").unwrap();
             let if_none_match = CString::new("\"n\"").unwrap();
             let [a, b, one, two] = ["a", "b", "1", "2"].map(|s| CString::new(s).unwrap());
@@ -482,10 +595,19 @@ mod option_tests {
                 opts,
                 content_encoding.as_ptr(),
             );
+            opendal_write_options::opendal_write_options_set_content_language(
+                opts,
+                content_language.as_ptr(),
+            );
             opendal_write_options::opendal_write_options_set_if_match(opts, if_match.as_ptr());
             opendal_write_options::opendal_write_options_set_if_none_match(
                 opts,
                 if_none_match.as_ptr(),
+            );
+            opendal_write_options::opendal_write_options_set_if_version_match(opts, c"v1".as_ptr());
+            opendal_write_options::opendal_write_options_set_if_version_not_match(
+                opts,
+                c"v2".as_ptr(),
             );
             opendal_write_options::opendal_write_options_set_if_not_exists(opts, true);
             opendal_write_options::opendal_write_options_set_concurrent(opts, 4);
@@ -503,15 +625,26 @@ mod option_tests {
                     content_type: Some("text/plain".to_string()),
                     content_disposition: Some("attachment".to_string()),
                     content_encoding: Some("gzip".to_string()),
+                    content_language: Some("fr-CA, en".to_string()),
                     user_metadata: Some(HashMap::from([("a".to_string(), "2".to_string())])),
                     if_match: Some("\"m\"".to_string()),
                     if_none_match: Some("\"n\"".to_string()),
+                    if_version_match: Some("v1".to_string()),
+                    if_version_not_match: Some("v2".to_string()),
                     if_not_exists: true,
                     concurrent: 4,
                     chunk: Some(1024),
                     ..Default::default()
                 }
             );
+
+            for nanos in [1, u64::MAX, 0] {
+                opendal_write_options::opendal_write_options_set_expires(opts, nanos);
+                assert_eq!(
+                    (*opts).to_core().expires.unwrap().as_nanos(),
+                    u128::from(nanos)
+                );
+            }
 
             // A zero chunk is still set, and pairs that are all skipped still
             // set an empty map.
@@ -554,6 +687,32 @@ mod option_tests {
             opendal_copy_options::opendal_copy_options_set_concurrent(opts, 4);
             opendal_copy_options::opendal_copy_options_set_chunk(opts, 1024);
             opendal_copy_options::opendal_copy_options_set_replace_metadata(opts, true);
+            opendal_copy_options::opendal_copy_options_set_if_none_match(opts, c"\"b\"".as_ptr());
+            opendal_copy_options::opendal_copy_options_set_if_version_match(opts, c"v2".as_ptr());
+            opendal_copy_options::opendal_copy_options_set_if_version_not_match(
+                opts,
+                c"v3".as_ptr(),
+            );
+            opendal_copy_options::opendal_copy_options_set_content_type(
+                opts,
+                c"text/html".as_ptr(),
+            );
+            opendal_copy_options::opendal_copy_options_set_content_language(
+                opts,
+                c"fr-CA".as_ptr(),
+            );
+            let pairs = [
+                (c"channel".as_ptr(), c"staging".as_ptr()),
+                (c"channel".as_ptr(), c"stable".as_ptr()),
+                (c"ignored".as_ptr(), std::ptr::null()),
+                (std::ptr::null(), c"ignored".as_ptr()),
+            ]
+            .map(|(key, value)| opendal_write_user_metadata_pair { key, value });
+            opendal_copy_options::opendal_copy_options_set_user_metadata(
+                opts,
+                pairs.as_ptr(),
+                pairs.len(),
+            );
             assert_eq!(
                 (*opts).to_core(),
                 options::CopyOptions {
@@ -561,12 +720,26 @@ mod option_tests {
                     if_match: Some("\"m\"".to_string()),
                     source_version: Some("v1".to_string()),
                     replace_metadata: true,
+                    user_metadata: Some(HashMap::from([(
+                        "channel".to_string(),
+                        "stable".to_string()
+                    )])),
                     source_content_length_hint: Some(4096),
                     concurrent: 4,
                     chunk: Some(1024),
+                    if_none_match: Some("\"b\"".to_string()),
+                    if_version_match: Some("v2".to_string()),
+                    if_version_not_match: Some("v3".to_string()),
+                    content_type: Some("text/html".to_string()),
+                    content_language: Some("fr-CA".to_string()),
                     ..Default::default()
                 }
             );
+
+            opendal_copy_options::opendal_copy_options_set_user_metadata(opts, pairs.as_ptr(), 0);
+            assert_eq!((*opts).to_core().user_metadata, Some(HashMap::new()));
+            opendal_copy_options::opendal_copy_options_set_user_metadata(opts, std::ptr::null(), 0);
+            assert_eq!((*opts).to_core().user_metadata, None);
 
             // A zero hint and a zero chunk are still set.
             opendal_copy_options::opendal_copy_options_set_source_content_length_hint(opts, 0);

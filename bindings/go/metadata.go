@@ -20,6 +20,8 @@
 package opendal
 
 import (
+	"bytes"
+	"runtime"
 	"time"
 	"unsafe"
 )
@@ -53,6 +55,9 @@ type Metadata struct {
 	version            *string
 	userMetadata       map[string]string
 
+	checksumAlgorithm string
+	checksumDigest    []byte
+
 	isFile bool
 	isDir  bool
 }
@@ -84,6 +89,12 @@ func newMetadata(ffi *bindings, inner *opendalMetadata) *Metadata {
 		lastModified = time.UnixMilli(ms).UTC()
 	}
 
+	var digest opendalBytes
+	algorithm := ffi.cMetaChecksum(inner, &digest)
+	if algorithm != nil {
+		defer ffi.cBytesFree(&digest)
+	}
+
 	return &Metadata{
 		mode:               EntryMode(ffi.cMetaMode(inner)),
 		isCurrent:          boolPtrFromOptionalByte(ffi.cMetaIsCurrent(inner)),
@@ -99,6 +110,9 @@ func newMetadata(ffi *bindings, inner *opendalMetadata) *Metadata {
 		contentDisposition: ffi.metadataString(ffi.cMetaContentDisposition(inner)),
 		version:            ffi.metadataString(ffi.cMetaVersion(inner)),
 		userMetadata:       ffi.metadataMap(ffi.cMetaUserMetadata(inner)),
+
+		checksumAlgorithm: BytePtrToString(algorithm),
+		checksumDigest:    parseBytes(digest),
 
 		isFile: ffi.cMetaIsFile(inner),
 		isDir:  ffi.cMetaIsDir(inner),
@@ -190,6 +204,14 @@ func (m *Metadata) UserMetadata() map[string]string {
 	return metadata
 }
 
+// Checksum returns the full-file algorithm name and a copy of the raw digest
+// bytes (big-endian for CRCs). The algorithm is one of
+// crc32c, crc64nvme, crc64ecma, md5, sha1, sha256.
+// If the checksum is absent, Checksum returns "", nil, false.
+func (m *Metadata) Checksum() (algorithm string, digest []byte, ok bool) {
+	return m.checksumAlgorithm, bytes.Clone(m.checksumDigest), m.checksumAlgorithm != ""
+}
+
 // IsFile returns true if the metadata represents a file, false otherwise.
 func (m *Metadata) IsFile() bool {
 	return m.isFile
@@ -198,6 +220,32 @@ func (m *Metadata) IsFile() bool {
 // IsDir returns true if the metadata represents a directory, false otherwise.
 func (m *Metadata) IsDir() bool {
 	return m.isDir
+}
+
+// newConditionMetadata recreates the identity after newMetadata has freed the
+// original C handle. The caller frees the result after the setter copies it.
+func (ffi *bindings) newConditionMetadata(m *Metadata) (*opendalMetadata, error) {
+	var version, etag *byte
+	var err error
+	if m.version != nil {
+		version, err = BytePtrFromString(*m.version)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if m.etag != nil {
+		etag, err = BytePtrFromString(*m.etag)
+		if err != nil {
+			return nil, err
+		}
+	}
+	meta := ffi.cMetaNewForCondition(version, etag)
+	runtime.KeepAlive(version)
+	runtime.KeepAlive(etag)
+	if meta == nil {
+		return nil, &Error{code: CodeConfigInvalid, message: "invalid condition metadata"}
+	}
+	return meta, nil
 }
 
 func (ffi *bindings) metadataString(ptr *byte) *string {
@@ -245,11 +293,13 @@ type metadataBindings struct {
 	cMetaContentDisposition func(*opendalMetadata) *byte
 	cMetaVersion            func(*opendalMetadata) *byte
 	cMetaUserMetadata       func(*opendalMetadata) *opendalMetadataUserMetadata
+	cMetaChecksum           func(*opendalMetadata, *opendalBytes) *byte
 	cMetaIsFile             func(*opendalMetadata) bool
 	cMetaIsDir              func(*opendalMetadata) bool
 	cMetaUserMetadataPairs  func(*opendalMetadataUserMetadata) *opendalMetadataUserMetadataPair
 	cMetaUserMetadataLen    func(*opendalMetadataUserMetadata) uintptr
 	cMetaUserMetadataFree   func(*opendalMetadataUserMetadata)
+	cMetaNewForCondition    func(*byte, *byte) *opendalMetadata
 	cMetadataFree           func(*opendalMetadata)
 }
 
@@ -269,11 +319,13 @@ func (ffi *metadataBindings) symbols() []ffiSymbol {
 		{"opendal_metadata_content_disposition", &ffi.cMetaContentDisposition},
 		{"opendal_metadata_version", &ffi.cMetaVersion},
 		{"opendal_metadata_get_user_metadata", &ffi.cMetaUserMetadata},
+		{"opendal_metadata_checksum", &ffi.cMetaChecksum},
 		{"opendal_metadata_is_file", &ffi.cMetaIsFile},
 		{"opendal_metadata_is_dir", &ffi.cMetaIsDir},
 		{"opendal_metadata_user_metadata_pairs", &ffi.cMetaUserMetadataPairs},
 		{"opendal_metadata_user_metadata_len", &ffi.cMetaUserMetadataLen},
 		{"opendal_metadata_user_metadata_free", &ffi.cMetaUserMetadataFree},
+		{"opendal_metadata_new_for_condition", &ffi.cMetaNewForCondition},
 		{"opendal_metadata_free", &ffi.cMetadataFree},
 	}
 }

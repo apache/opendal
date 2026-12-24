@@ -33,6 +33,7 @@ public sealed class CapabilityOverrideLayer : ILayer
     public CapabilityOverrideLayer(string overrides)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(overrides);
+        NativeMethods.ValidateCString(overrides);
         Overrides = overrides;
     }
 

@@ -6,7 +6,7 @@ The release inventory in `dev/src/release/package.rs` determines whether the
 candidate publishes Go. The inaugural source archive is
 `apache-opendal-bindings-go-0.2.0-src.tar.gz`. It contains the Go source and
 companion packager, the C binding and the Rust core. Download the voted archive
-and run `scripts/verify.py` from the download directory with Rust and Go 1.26+
+and run `dev/scripts/verify.py` from the download directory with Rust and Go 1.26+
 installed. It builds the extracted C binding with its lockfile and runs the Go
 tests against the resulting shared library.
 

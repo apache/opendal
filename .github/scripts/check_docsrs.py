@@ -216,7 +216,7 @@ def run_docsrs_check(args: argparse.Namespace) -> None:
     rustup_home = Path(os.environ.get("RUSTUP_HOME", Path.home() / ".rustup")).resolve()
 
     if not args.skip_fetch:
-        run_fetch(args.toolchain, repo_root / "core" / "Cargo.toml", args.target)
+        run_fetch(args.toolchain, repo_root / "rust" / "Cargo.toml", args.target)
 
     commands: list[tuple[str, list[str]]] = []
     modes = ["html", "json"] if args.check_json else ["html"]
@@ -269,7 +269,7 @@ def run_docsrs_check(args: argparse.Namespace) -> None:
             "-e",
             "DOCS_RS=1",
             "-w",
-            "/opt/rustwide/workdir/core",
+            "/opt/rustwide/workdir/rust",
             args.image,
             "bash",
             "-c",
@@ -295,7 +295,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--manifest-path",
         action="append",
-        help="Path to a Cargo.toml to check (repeatable; defaults to core/Cargo.toml).",
+        help="Path to a Cargo.toml to check (repeatable; defaults to rust/opendal/Cargo.toml).",
     )
     parser.add_argument(
         "--toolchain",
@@ -337,7 +337,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     args = parser.parse_args(argv)
     if not args.manifest_path:
-        args.manifest_path = ["core/Cargo.toml"]
+        args.manifest_path = ["rust/opendal/Cargo.toml"]
     return args
 
 

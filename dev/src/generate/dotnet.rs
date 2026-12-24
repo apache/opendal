@@ -21,12 +21,12 @@
 //! The capability payload crosses the FFI boundary as a `#[repr(C)]` struct,
 //! so the Rust mirror, the C# interop struct, and the public C# surface must
 //! agree on field order and on the sentinel that encodes an absent limit.
-//! All three files are rendered from `core/core/src/types/capability.rs` so
+//! All three files are rendered from `rust/core/src/types/capability.rs` so
 //! they cannot drift from core or from each other.
 //!
 //! The metadata payload follows the same pattern, with the interop struct
 //! also carrying the conversion into the public class. All three files are
-//! rendered from the accessors of `core/core/src/types/metadata.rs`.
+//! rendered from the accessors of `rust/core/src/types/metadata.rs`.
 //!
 //! The typed `*ServiceConfig` classes mirror each service's config struct and
 //! are rendered from the same parsed service definitions the Java and Python
@@ -36,7 +36,7 @@
 //! per call, which native code only borrows and converts into the core
 //! options struct before the call returns. The public C# classes, their
 //! interop structs, and the Rust mirrors are all rendered from
-//! `core/core/src/types/options.rs`, so a new core option only needs a
+//! `rust/core/src/types/options.rs`, so a new core option only needs a
 //! regeneration.
 
 use anyhow::{Result, bail};
@@ -223,7 +223,7 @@ pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
 }
 
 fn generate_capability(workspace_dir: &Path) -> Result<()> {
-    let source = workspace_dir.join("core/core/src/types/capability.rs");
+    let source = workspace_dir.join("rust/core/src/types/capability.rs");
     let manifest = capability::parse_manifest(&source)?;
     let dotnet_field = |field: capability::ManifestEntry| CapabilityField {
         pascal: heck::AsUpperCamelCase(&field.name).to_string(),
@@ -277,9 +277,9 @@ fn generate_capability(workspace_dir: &Path) -> Result<()> {
 }
 
 fn generate_metadata(workspace_dir: &Path) -> Result<()> {
-    let source = workspace_dir.join("core/core/src/types/metadata.rs");
+    let source = workspace_dir.join("rust/core/src/types/metadata.rs");
     let checksum_source =
-        fs::read_to_string(workspace_dir.join("core/core/src/types/checksum.rs"))?;
+        fs::read_to_string(workspace_dir.join("rust/core/src/types/checksum.rs"))?;
     checksum::check_checksum_variants(&checksum_source)?;
     let fields: Vec<MetadataField> = metadata::parse_accessors(&source)?
         .into_iter()
@@ -580,7 +580,7 @@ fn metadata_field(f: metadata::MetadataField) -> MetadataField {
 }
 
 fn generate_options(workspace_dir: &Path) -> Result<()> {
-    let source = workspace_dir.join("core/core/src/types/options.rs");
+    let source = workspace_dir.join("rust/core/src/types/options.rs");
     let structs = core_options::parse(&source)?;
 
     let mut classes = Vec::with_capacity(EXPOSED_OPTIONS.len());
@@ -1027,12 +1027,15 @@ fn service_identity(srv: &str) -> (String, String) {
     match srv {
         // The public class predates codegen and must keep its name.
         "hf" => ("Huggingface".to_string(), "huggingface".to_string()),
-        _ => (heck::AsUpperCamelCase(srv).to_string(), srv.to_string()),
+        _ => (
+            heck::AsUpperCamelCase(srv).to_string(),
+            srv.replace('_', "-"),
+        ),
     }
 }
 
 fn generate_service_configs(workspace_dir: &Path, services: Services) -> Result<()> {
-    let error_kinds = error_kind_variants(&workspace_dir.join("core/core/src/types/error.rs"))?;
+    let error_kinds = error_kind_variants(&workspace_dir.join("rust/core/src/types/error.rs"))?;
     let srvs = sorted_services(services, enabled_service);
 
     let mut env = Environment::new();

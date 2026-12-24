@@ -34,7 +34,7 @@ class ReleaseRustPlanTest(unittest.TestCase):
             root = Path(tmpdir)
 
             write_manifest(
-                root / "core" / "core" / "Cargo.toml",
+                root / "rust" / "core" / "Cargo.toml",
                 """
                 [package]
                 name = "opendal-core"
@@ -42,7 +42,7 @@ class ReleaseRustPlanTest(unittest.TestCase):
                 """,
             )
             write_manifest(
-                root / "core" / "layers" / "retry" / "Cargo.toml",
+                root / "rust" / "layers" / "retry" / "Cargo.toml",
                 """
                 [package]
                 name = "opendal-layer-retry"
@@ -53,7 +53,7 @@ class ReleaseRustPlanTest(unittest.TestCase):
                 """,
             )
             write_manifest(
-                root / "core" / "services" / "fs" / "Cargo.toml",
+                root / "rust" / "services" / "fs" / "Cargo.toml",
                 """
                 [package]
                 name = "opendal-service-fs"
@@ -64,23 +64,23 @@ class ReleaseRustPlanTest(unittest.TestCase):
                 """,
             )
             write_manifest(
-                root / "core" / "Cargo.toml",
+                root / "rust" / "opendal" / "Cargo.toml",
                 """
                 [package]
                 name = "opendal"
                 version = "0.1.0"
 
                 [dependencies]
-                opendal-core = { path = "core", version = "0.1.0" }
-                opendal-layer-retry = { path = "layers/retry", version = "0.1.0" }
-                opendal-testkit = { path = "testkit", version = "0.1.0", optional = true }
+                opendal-core = { path = "../core", version = "0.1.0" }
+                opendal-layer-retry = { path = "../layers/retry", version = "0.1.0" }
+                opendal-testkit = { path = "../testkit", version = "0.1.0", optional = true }
 
                 [target.'cfg(unix)'.build-dependencies]
-                opendal-service-fs = { path = "services/fs", version = "0.1.0" }
+                opendal-service-fs = { path = "../services/fs", version = "0.1.0" }
                 """,
             )
             write_manifest(
-                root / "core" / "testkit" / "Cargo.toml",
+                root / "rust" / "testkit" / "Cargo.toml",
                 """
                 [package]
                 name = "opendal-testkit"
@@ -98,11 +98,11 @@ class ReleaseRustPlanTest(unittest.TestCase):
                 version = "0.1.0"
 
                 [dependencies]
-                opendal = { path = "../../core", version = "0.1.0" }
+                opendal = { path = "../../rust/opendal", version = "0.1.0" }
                 """,
             )
             write_manifest(
-                root / "core" / "services" / "private" / "Cargo.toml",
+                root / "rust" / "services" / "private" / "Cargo.toml",
                 """
                 [package]
                 name = "opendal-service-private"
@@ -115,11 +115,11 @@ class ReleaseRustPlanTest(unittest.TestCase):
             self.assertEqual(
                 result,
                 [
-                    "core/core",
-                    "core/layers/retry",
-                    "core/services/fs",
-                    "core/testkit",
-                    "core",
+                    "rust/core",
+                    "rust/layers/retry",
+                    "rust/services/fs",
+                    "rust/testkit",
+                    "rust/opendal",
                     "integrations/object_store",
                 ],
             )
@@ -127,26 +127,26 @@ class ReleaseRustPlanTest(unittest.TestCase):
     def test_repository_release_paths_and_dependency_order(self):
         result = plan()
         self.assertNotIn("bindings/python", result)
-        self.assertNotIn("core/examples/basic", result)
+        self.assertNotIn("rust/examples/basic", result)
 
         self.assertLess(
-            result.index("core/core"), result.index("core/executors/compio")
+            result.index("rust/core"), result.index("rust/executors/compio")
         )
-        self.assertLess(result.index("core/core"), result.index("core/executors/tokio"))
+        self.assertLess(result.index("rust/core"), result.index("rust/executors/tokio"))
         self.assertLess(
-            result.index("core/core"), result.index("core/http-transports/cyper")
+            result.index("rust/core"), result.index("rust/http-transports/cyper")
         )
         self.assertLess(
-            result.index("core/core"), result.index("core/http-transports/reqwest")
+            result.index("rust/core"), result.index("rust/http-transports/reqwest")
         )
-        self.assertLess(result.index("core/executors/tokio"), result.index("core"))
-        self.assertLess(result.index("core/http-transports/reqwest"), result.index("core"))
-        self.assertLess(result.index("core/core"), result.index("core/layers/cache"))
-        self.assertLess(result.index("core/layers/cache"), result.index("core"))
-        self.assertLess(result.index("core/testkit"), result.index("core"))
-        self.assertLess(result.index("core"), result.index("integrations/object_store"))
-        self.assertLess(result.index("core"), result.index("integrations/parquet"))
-        self.assertLess(result.index("core"), result.index("integrations/unftp-sbe"))
+        self.assertLess(result.index("rust/executors/tokio"), result.index("rust/opendal"))
+        self.assertLess(result.index("rust/http-transports/reqwest"), result.index("rust/opendal"))
+        self.assertLess(result.index("rust/core"), result.index("rust/layers/cache"))
+        self.assertLess(result.index("rust/layers/cache"), result.index("rust/opendal"))
+        self.assertLess(result.index("rust/testkit"), result.index("rust/opendal"))
+        self.assertLess(result.index("rust/opendal"), result.index("integrations/object_store"))
+        self.assertLess(result.index("rust/opendal"), result.index("integrations/parquet"))
+        self.assertLess(result.index("rust/opendal"), result.index("integrations/unftp-sbe"))
 
 
 if __name__ == "__main__":

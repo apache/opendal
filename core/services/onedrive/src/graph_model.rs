@@ -15,6 +15,8 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::fmt::Debug;
+
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -28,11 +30,19 @@ pub struct GraphError {
     pub code: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub struct GraphOAuthRefreshTokenResponseBody {
     pub access_token: String,
     pub refresh_token: String,
     pub expires_in: u64, // in seconds
+}
+
+impl Debug for GraphOAuthRefreshTokenResponseBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GraphOAuthRefreshTokenResponseBody")
+            .field("expires_in", &self.expires_in)
+            .finish_non_exhaustive()
+    }
 }
 
 /// We `$select` some fields when sending GET requests.
@@ -342,5 +352,20 @@ mod tests {
         assert_eq!(version.id, "2.0");
         assert_eq!(version.last_modified_date_time, "2025-03-16T17:02:49Z");
         assert_eq!(version.size, 74758);
+    }
+
+    #[test]
+    fn test_oauth_refresh_token_response_debug_omits_credentials() {
+        let response = GraphOAuthRefreshTokenResponseBody {
+            access_token: "test-access-token".to_string(),
+            refresh_token: "test-refresh-token".to_string(),
+            expires_in: 3600,
+        };
+
+        let debug = format!("{response:?}");
+        assert!(debug.contains("3600"), "{debug}");
+        for token in ["test-access-token", "test-refresh-token"] {
+            assert!(!debug.contains(token), "{debug}");
+        }
     }
 }

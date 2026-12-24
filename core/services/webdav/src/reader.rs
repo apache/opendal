@@ -103,7 +103,7 @@ impl oio::StreamRead for WebdavReader {
 
         let status = resp.status();
 
-        let (rp, stream) = match status {
+        let rp = match status {
             StatusCode::OK => {
                 let content_length = parse_content_length(resp.headers())?;
                 if !ok_response_matches_range(range, content_length) {
@@ -120,15 +120,9 @@ impl oio::StreamRead for WebdavReader {
                     .with_context("range", range.to_header());
                     return Err(with_error_response_context(err, part));
                 }
-                (
-                    parse_read_reply(path, status, resp.headers())?,
-                    resp.into_body(),
-                )
+                parse_read_reply(path, status, resp.headers())?
             }
-            StatusCode::PARTIAL_CONTENT => (
-                parse_read_reply(path, status, resp.headers())?,
-                resp.into_body(),
-            ),
+            StatusCode::PARTIAL_CONTENT => parse_read_reply(path, status, resp.headers())?,
             _ => {
                 let (part, mut body) = resp.into_parts();
                 let buf = body.to_buffer().await?;
@@ -140,7 +134,36 @@ impl oio::StreamRead for WebdavReader {
             }
         };
 
-        Ok((rp, Box::new(stream) as Box<dyn oio::ReadStreamDyn>))
+        let since = args.if_modified_since();
+        let until = args.if_unmodified_since();
+        if since.is_some() || until.is_some() {
+            // HTTP gives entity tags precedence over the corresponding dates.
+            match parse_last_modified(resp.headers())? {
+                Some(modified)
+                    if since.is_some_and(|t| modified <= t)
+                        || until.is_some_and(|t| modified > t) =>
+                {
+                    return Err(Error::new(
+                        ErrorKind::ConditionNotMatch,
+                        "resource does not satisfy the requested modification time",
+                    ));
+                }
+                None if (since.is_some() && args.if_none_match().is_some())
+                    || (until.is_some() && args.if_match().is_some()) =>
+                {
+                    return Err(Error::new(
+                        ErrorKind::Unsupported,
+                        "cannot verify combined read conditions without Last-Modified",
+                    ));
+                }
+                _ => {}
+            }
+        }
+
+        Ok((
+            rp,
+            Box::new(resp.into_body()) as Box<dyn oio::ReadStreamDyn>,
+        ))
     }
 }
 
@@ -243,6 +266,18 @@ mod tests {
 
     impl HttpTransport for RangeAwareTransport {
         async fn fetch(&self, req: http::Request<Buffer>) -> Result<Response<HttpBody>> {
+            if req
+                .headers()
+                .get(http::header::IF_NONE_MATCH)
+                .is_some_and(|value| value == "\"current\"")
+                && !req.headers().contains_key(http::header::IF_MODIFIED_SINCE)
+            {
+                return Ok(Response::builder()
+                    .status(StatusCode::NOT_MODIFIED)
+                    .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                    .unwrap());
+            }
+
             let total = self.content.len();
             let (status, slice, content_range) = match req
                 .headers()
@@ -275,7 +310,8 @@ mod tests {
 
             let mut builder = Response::builder()
                 .status(status)
-                .header(CONTENT_LENGTH, slice.len());
+                .header(CONTENT_LENGTH, slice.len())
+                .header(http::header::LAST_MODIFIED, "Thu, 01 Jan 1970 00:00:00 GMT");
             if let Some(cr) = content_range {
                 builder = builder.header(CONTENT_RANGE, cr);
             }
@@ -424,6 +460,106 @@ mod tests {
             assert_eq!(buf.to_bytes(), expected, "{range:?}");
         }
 
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_read_preserves_combined_conditions() -> Result<()> {
+        let op = Operator::new(WebdavBuilder::default().endpoint("http://localhost:8080"))?
+            .with_context(
+                OperationContext::new().with_http_transport(HttpTransporter::new(
+                    RangeAwareTransport {
+                        content: b"0123456789",
+                    },
+                )),
+            );
+
+        let earlier = Timestamp::from_second(-60)?;
+        let modified = Timestamp::from_second(0)?;
+        let later = Timestamp::from_second(60)?;
+
+        for range in [BytesRange::from(..), BytesRange::from(2..6)] {
+            let err = op
+                .read_with("file.txt")
+                .range(range)
+                .if_none_match("\"other\"")
+                .if_modified_since(modified)
+                .await
+                .unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
+
+            let err = op
+                .read_with("file.txt")
+                .range(range)
+                .if_match("\"current\"")
+                .if_unmodified_since(earlier)
+                .await
+                .unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
+
+            let err = op
+                .read_with("file.txt")
+                .range(range)
+                .if_none_match("\"current\"")
+                .if_modified_since(earlier)
+                .await
+                .unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
+
+            let err = op
+                .read_with("file.txt")
+                .range(range)
+                .if_modified_since(later)
+                .await
+                .unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
+
+            let buf = op
+                .read_with("file.txt")
+                .range(range)
+                .if_none_match("\"other\"")
+                .if_modified_since(earlier)
+                .if_unmodified_since(modified)
+                .await?;
+
+            let expected: &[u8] = if range.is_full() {
+                b"0123456789"
+            } else {
+                b"2345"
+            };
+            assert_eq!(buf.to_bytes(), expected);
+        }
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_combined_read_requires_last_modified() -> Result<()> {
+        let body_polled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let op = Operator::new(WebdavBuilder::default().endpoint("http://localhost:8080"))?
+            .with_context(
+                OperationContext::new().with_http_transport(HttpTransporter::new(
+                    Always200Transport {
+                        body: b"data",
+                        include_content_length: true,
+                        body_polled: body_polled.clone(),
+                    },
+                )),
+            );
+
+        let cutoff = Timestamp::from_second(0)?;
+        for read in [
+            op.read_with("file.txt")
+                .if_none_match("\"other\"")
+                .if_modified_since(cutoff),
+            op.read_with("file.txt")
+                .if_match("\"current\"")
+                .if_unmodified_since(cutoff),
+        ] {
+            let err = read.await.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Unsupported);
+            assert!(!body_polled.load(std::sync::atomic::Ordering::Relaxed));
+        }
         Ok(())
     }
 

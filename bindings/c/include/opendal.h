@@ -576,6 +576,24 @@ typedef struct opendal_copy_options opendal_copy_options;
 typedef struct opendal_delete_options opendal_delete_options;
 
 /**
+ * \brief Options for creating a `opendal_deleter`.
+ *
+ * # Groups
+ * - Execution: `concurrent`.
+ *
+ * Allocate with `opendal_deleter_options_new()` and release with
+ * `opendal_deleter_options_free()`. Pass NULL to an operation to use its default
+ * options. The handle can be reused across operations. Keep it valid and unchanged
+ * until each call using it returns.
+ *
+ * @see opendal_operator_deleter_with
+ * @see opendal_deleter_options_new
+ * @see opendal_deleter_options_free
+ * @see opendal_deleter_options_set_concurrent
+ */
+typedef struct opendal_deleter_options opendal_deleter_options;
+
+/**
  * \brief Options for list operations.
  *
  * # Groups
@@ -2676,6 +2694,29 @@ struct opendal_error *opendal_operator_deleter_with_cancel(const struct opendal_
                                                            struct opendal_deleter **deleter_out);
 
 /**
+ * \brief Create a deleter with optional concurrency and cancellation.
+ *
+ * Pass NULL for `opts` to use the default of one backend task at a time.
+ * The caller can free `opts` as soon as this function returns. Pass NULL for
+ * `cancel` to disable cancellation. The token applies only to creation.
+ *
+ * On success, returns NULL and writes a handle to `*deleter_out`. Call
+ * `opendal_deleter_flush` to finish pending deletions and `opendal_deleter_free`
+ * to release the handle. On failure, writes NULL to `*deleter_out` and returns
+ * an error (`OPENDAL_CANCELLED` on cancellation).
+ *
+ * # Safety
+ *
+ * * Non-NULL `opts` must remain valid and unchanged for the call.
+ * * Non-NULL `cancel` must remain valid for the call.
+ * * `deleter_out` must point to writable storage for an `opendal_deleter *`.
+ */
+struct opendal_error *opendal_operator_deleter_with_options(const struct opendal_operator *op,
+                                                            const struct opendal_deleter_options *opts,
+                                                            const struct opendal_cancel_token *cancel,
+                                                            struct opendal_deleter **deleter_out);
+
+/**
  * \brief Get information of underlying accessor.
  *
  * # Example
@@ -3469,6 +3510,36 @@ void opendal_delete_options_set_if_version_not_match(struct opendal_delete_optio
  * @param opts A handle returned by opendal_delete_options_new(), or NULL.
  */
 void opendal_delete_options_free(struct opendal_delete_options *opts);
+
+/**
+ * \brief Allocate an opaque opendal_deleter_options handle with default options.
+ *
+ * @return A handle to release with opendal_deleter_options_free().
+ */
+struct opendal_deleter_options *opendal_deleter_options_new(void);
+
+/**
+ * \brief Set `concurrent`.
+ *
+ * Maximum number of in-flight backend tasks.
+ *
+ * Defaults to `0`. Both `0` and `1` run one backend task at a time. Each
+ * task handles an individual deletion or one batch when the service
+ * supports batching. A service can use multiple requests to process a
+ * single task.
+ *
+ * @param opts The opendal_deleter_options to modify, or NULL for a no-op.
+ * @param concurrent The value to set. The default is 0.
+ */
+void opendal_deleter_options_set_concurrent(struct opendal_deleter_options *opts,
+                                            uintptr_t concurrent);
+
+/**
+ * \brief Release a opendal_deleter_options handle.
+ *
+ * @param opts A handle returned by opendal_deleter_options_new(), or NULL.
+ */
+void opendal_deleter_options_free(struct opendal_deleter_options *opts);
 
 /**
  * \brief Allocate an opaque opendal_read_options handle with default options.

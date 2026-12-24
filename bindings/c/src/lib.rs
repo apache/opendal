@@ -80,6 +80,7 @@ pub use buffer::opendal_bytes;
 mod options;
 pub use options::opendal_copy_options;
 pub use options::opendal_delete_options;
+pub use options::opendal_deleter_options;
 pub use options::opendal_list_options;
 pub use options::opendal_read_options;
 pub use options::opendal_reader_options;

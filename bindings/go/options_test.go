@@ -74,6 +74,13 @@ var (
 	_ func(recursive bool) WithDeleteFn           = DeleteWithRecursive
 )
 
+var (
+	_ func(*deleterOptions)                                        = WithDeleterFn(nil)
+	_ func(uint) WithDeleterFn                                     = DeleterWithConcurrent
+	_ func(*Operator, context.Context) (*Deleter, error)           = (*Operator).Deleter
+	_ func(*Operator, context.Context, func(*Deleter) error) error = (*Operator).WithDeleter
+)
+
 // The read options released before options.go was generated from core.
 // The generator must keep each of them with this exact signature.
 var (
@@ -215,6 +222,13 @@ func TestDeleteOptionsExportedSet(t *testing.T) {
 	}
 	if !slices.Equal(options, want) {
 		t.Fatalf("exported delete options = %v, want %v", options, want)
+	}
+}
+
+func TestDeleterOptionsExportedSet(t *testing.T) {
+	options := exportedFuncs(t, "DeleterWith")
+	if !slices.Equal(options, []string{"DeleterWithConcurrent"}) {
+		t.Fatalf("exported deleter options = %v, want [DeleterWithConcurrent]", options)
 	}
 }
 

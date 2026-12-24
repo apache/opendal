@@ -23,8 +23,8 @@
 //! setters retain their core defaults.
 //!
 //! C and Go release `ListOptions`, `StatOptions`, `DeleteOptions`,
-//! `ReadOptions`, `ReaderOptions`, `WriteOptions`, and `CopyOptions`, and no
-//! other core option struct.
+//! `DeleterOptions`, `ReadOptions`, `ReaderOptions`, `WriteOptions`, and
+//! `CopyOptions`, and no other core option struct.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -177,6 +177,17 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
         ),
         docs: &[],
         rewrites: &[],
+    },
+    OptionsSpec {
+        core: "DeleterOptions",
+        fields: &[("concurrent", Repr::Usize, "concurrent")],
+        binding_note: None,
+        docs: &[],
+        rewrites: &[Rewrite {
+            core: "[`crate::Deleter`]",
+            c: "`opendal_deleter`",
+            go: "`Deleter`",
+        }],
     },
     OptionsSpec {
         core: "ReadOptions",
@@ -1495,8 +1506,10 @@ mod tests {
             let struct_doc = paragraphs(doc_above(&c, "///", &format!("pub struct {c_name} {{")));
             let go_fn = format!("With{go_prefix}Fn");
             let fn_doc = paragraphs(doc_above(&go, "//", &format!("type {go_fn} ")));
-            assert_eq!(struct_doc[0], format!("\\brief {summary}"));
-            let purpose = summary.strip_prefix("Options for ").unwrap();
+            let c_summary = summary.replace("[`crate::Deleter`]", "`opendal_deleter`");
+            let go_summary = summary.replace("[`crate::Deleter`]", "`Deleter`");
+            assert_eq!(struct_doc[0], format!("\\brief {c_summary}"));
+            let purpose = go_summary.strip_prefix("Options for ").unwrap();
             assert_eq!(
                 fn_doc[0],
                 format!("{go_fn} is a functional option for {purpose}")
@@ -2010,6 +2023,7 @@ mod tests {
                 "ListWith",
                 "StatWith",
                 "DeleteWith",
+                "DeleterWith",
                 "ReadWith",
                 "ReaderWith",
                 "WriteWith",
@@ -2021,6 +2035,25 @@ mod tests {
                 let name = code.split_once('(').map_or(code, |(name, _)| name);
                 assert!(go.contains(&format!("\nfunc {name}(")), "{code}");
             }
+        }
+    }
+
+    #[test]
+    fn test_deleter_concurrency_docs() {
+        let (c, go) = render(&core_options());
+        let setter = "    pub unsafe extern \"C\" fn opendal_deleter_options_set_concurrent(";
+        for doc in [
+            paragraphs(doc_above(&c, "    ///", setter)),
+            paragraphs(doc_above(&go, "//", "func DeleterWithConcurrent(")),
+        ] {
+            assert_eq!(doc[1], "Maximum number of in-flight backend tasks.");
+            assert_eq!(
+                doc[2],
+                "Defaults to `0`. Both `0` and `1` run one backend task at a time. Each \
+                 task handles an individual deletion or one batch when the service \
+                 supports batching. A service can use multiple requests to process a \
+                 single task."
+            );
         }
     }
 
@@ -2163,6 +2196,7 @@ mod tests {
     fn test_go_docs_describe_zero_and_empty_values() {
         let (_, go) = render(&core_options());
         for (option, skips_zero) in [
+            ("DeleterWithConcurrent", true),
             ("ReadWithConcurrent", true),
             ("ReadWithChunk", true),
             ("ReadWithGap", true),
@@ -2515,6 +2549,7 @@ mod tests {
             ("StatOptions", "if_version_match"),
             ("StatOptions", "if_version_not_match"),
             ("DeleteOptions", "recursive"),
+            ("DeleterOptions", "concurrent"),
             ("ReadOptions", "range"),
             ("ReadOptions", "limit"),
             ("ReadOptions", "if_version_match"),

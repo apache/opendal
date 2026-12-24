@@ -32,6 +32,17 @@ these options. Rebuild or upgrade any externally supplied `libopendal_c` to
 match the Go binding, whether you set `OPENDAL_C_LIB_PATH` or use the system
 loader.
 
+#### Deleter concurrency
+
+Use `op.DeleterWithOptions(ctx, opendal.DeleterWithConcurrent(4))` to allow
+up to four in-flight backend tasks. Existing `Deleter` and `WithDeleter`
+calls keep their signatures and run one backend task at a time.
+
+The first operator resolves `opendal_operator_deleter_with_options` and the
+`opendal_deleter_options_*` symbols even if you omit the option. Rebuild or
+upgrade an external `libopendal_c` to match the Go binding. Bundled releases
+include the matching library.
+
 #### `opendal_capability` layout
 
 Go v0.2.0 requires native ABI 2 and a capability snapshot of at least 72 bytes.

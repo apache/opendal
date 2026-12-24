@@ -1816,10 +1816,46 @@ pub unsafe extern "C" fn opendal_operator_deleter_with_cancel(
     cancel: *const opendal_cancel_token,
     deleter_out: *mut *mut opendal_deleter,
 ) -> *mut opendal_error {
+    opendal_operator_deleter_with_options(op, std::ptr::null(), cancel, deleter_out)
+}
+
+/// \brief Create a deleter with optional concurrency and cancellation.
+///
+/// Pass NULL for `opts` to use the default of one backend task at a time.
+/// The caller can free `opts` as soon as this function returns. Pass NULL for
+/// `cancel` to disable cancellation. The token applies only to creation.
+///
+/// On success, returns NULL and writes a handle to `*deleter_out`. Call
+/// `opendal_deleter_flush` to finish pending deletions and `opendal_deleter_free`
+/// to release the handle. On failure, writes NULL to `*deleter_out` and returns
+/// an error (`OPENDAL_CANCELLED` on cancellation).
+///
+/// # Safety
+///
+/// * Non-NULL `opts` must remain valid and unchanged for the call.
+/// * Non-NULL `cancel` must remain valid for the call.
+/// * `deleter_out` must point to writable storage for an `opendal_deleter *`.
+#[no_mangle]
+pub unsafe extern "C" fn opendal_operator_deleter_with_options(
+    op: &opendal_operator,
+    opts: *const opendal_deleter_options,
+    cancel: *const opendal_cancel_token,
+    deleter_out: *mut *mut opendal_deleter,
+) -> *mut opendal_error {
     assert!(!deleter_out.is_null());
     std::ptr::write(deleter_out, std::ptr::null_mut());
+    let deleter_opts = if opts.is_null() {
+        core::options::DeleterOptions::default()
+    } else {
+        // SAFETY: The caller keeps this non-null handle valid and unchanged.
+        (*opts).to_core()
+    };
     let cancel_token = opendal_cancel_token::as_inner(cancel);
-    match block_on_cancellable(op.handle(), cancel_token, op.deref().deleter()) {
+    match block_on_cancellable(
+        op.handle(),
+        cancel_token,
+        op.deref().deleter_options(deleter_opts),
+    ) {
         Ok(deleter) => {
             std::ptr::write(
                 deleter_out,

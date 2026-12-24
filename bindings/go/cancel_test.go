@@ -110,6 +110,10 @@ func TestPreCanceledOperatorAndHandleMethodsShortCircuit(t *testing.T) {
 				"PresignWrite":   func() error { _, err := op.PresignWrite(ctx, "file.txt", time.Minute); return err },
 				"PresignDelete":  func() error { _, err := op.PresignDelete(ctx, "file.txt", time.Minute); return err },
 				"PresignStat":    func() error { _, err := op.PresignStat(ctx, "file.txt", time.Minute); return err },
+				"DeleterWithOptions": func() error {
+					_, err := op.DeleterWithOptions(ctx, DeleterWithConcurrent(4))
+					return err
+				},
 			}
 			for name, fn := range operatorChecks {
 				assertCanceledError(t, name, fn(), tc.want)

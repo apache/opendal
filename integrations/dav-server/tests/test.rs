@@ -2151,8 +2151,11 @@ async fn test_put_under_missing_parent_returns_conflict() -> Result<()> {
 #[tokio::test]
 async fn test_put_overwrites_existing_nested_file() -> Result<()> {
     // Replacing an existing nested resource must keep working even when the
-    // backend stores no directory marker for its parent.
-    let op = Operator::new(opendal::services::Memory::default())?;
+    // backend cannot detect the parent collection (no directory marker and no
+    // list support, as on Memcached).
+    let op = memory_without_stat_dir_simulation()?.layer(
+        opendal_core::layers::CapabilityOverrideLayer::new(|cap| cap.with_list(false)),
+    );
     op.write("p/file.txt", Bytes::from_static(b"old")).await?;
     let dav = DavHandler::builder()
         .filesystem(OpendalFs::new(op.clone()))

@@ -104,6 +104,7 @@ set(GTEST_SRCS
     tests/read.cpp
     tests/reader.cpp
     tests/reader_options.cpp
+    tests/restore.cpp
     tests/stat.cpp
     tests/write_options.cpp
 )

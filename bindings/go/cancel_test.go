@@ -92,6 +92,7 @@ func TestPreCanceledOperatorAndHandleMethodsShortCircuit(t *testing.T) {
 				},
 				"Stat":           func() error { _, err := op.Stat(ctx, "file.txt"); return err },
 				"StatWithOpts":   func() error { _, err := op.Stat(ctx, "file.txt", StatWithVersion("v")); return err },
+				"Restore":        func() error { return op.Restore(ctx, "file.txt", RestoreWithVersion("v")) },
 				"Delete":         func() error { return op.Delete(ctx, "file.txt") },
 				"DeleteWithOpts": func() error { return op.Delete(ctx, "file.txt", DeleteWithVersion("v")) },
 				"Copy":           func() error { return op.Copy(ctx, "a.txt", "b.txt") },

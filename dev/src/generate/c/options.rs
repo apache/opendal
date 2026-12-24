@@ -23,8 +23,8 @@
 //! setters retain their core defaults.
 //!
 //! C and Go release `ListOptions`, `StatOptions`, `DeleteOptions`,
-//! `DeleterOptions`, `ReadOptions`, `ReaderOptions`, `WriteOptions`, and
-//! `CopyOptions`, and no other core option struct.
+//! `DeleterOptions`, `ReadOptions`, `ReaderOptions`, `WriteOptions`,
+//! `CopyOptions`, and `RestoreOptions`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -436,6 +436,7 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
             ("if_none_match", Repr::String, "ifNoneMatch"),
             ("if_version_match", Repr::String, "ifVersionMatch"),
             ("if_version_not_match", Repr::String, "ifVersionNotMatch"),
+            ("if_not_changed", Repr::Metadata, "metadata"),
             ("source_version", Repr::String, "sourceVersion"),
             ("source_content_length_hint", Repr::OptionalU64, "length"),
             ("content_type", Repr::String, "contentType"),
@@ -484,6 +485,16 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
                      from `Operator.Copier`.",
             },
         ],
+    },
+    OptionsSpec {
+        core: "RestoreOptions",
+        fields: &[
+            ("version", Repr::String, "version"),
+            ("if_not_exists", Repr::Bool, "ifNotExists"),
+        ],
+        binding_note: None,
+        docs: &[],
+        rewrites: &[],
     },
 ];
 
@@ -1789,16 +1800,16 @@ mod tests {
     /// written, so `test_docs_name_the_generated_surface` rejects it.
     #[test]
     fn test_binding_doc_names_self_fields() {
-        let lines = ["Select an immutable [`Self::source_version`], not `Self::if_not_changed`."]
+        let lines = ["Select an immutable [`Self::source_version`], not `Self::unreleased_field`."]
             .map(String::from);
         let spec = spec("CopyOptions");
         assert_eq!(
             binding_doc(&lines, spec, &names(), Lang::C),
-            ["Select an immutable `source_version`, not `Self::if_not_changed`."]
+            ["Select an immutable `source_version`, not `Self::unreleased_field`."]
         );
         assert_eq!(
             binding_doc(&lines, spec, &names(), Lang::Go),
-            ["Select an immutable `CopyWithSourceVersion`, not `Self::if_not_changed`."]
+            ["Select an immutable `CopyWithSourceVersion`, not `Self::unreleased_field`."]
         );
     }
 
@@ -2053,6 +2064,7 @@ mod tests {
                 "ReaderWith",
                 "WriteWith",
                 "CopyWith",
+                "RestoreWith",
             ]
             .iter()
             .any(|prefix| code.starts_with(prefix))
@@ -2080,6 +2092,30 @@ mod tests {
                  single task."
             );
         }
+    }
+
+    #[test]
+    fn test_restore_condition_docs_name_version_and_errors() {
+        let (c, go) = render(&core_options());
+        let setter = doc_above(
+            &c,
+            "    ///",
+            "    pub unsafe extern \"C\" fn opendal_restore_options_set_if_not_exists(",
+        );
+        let option = doc_above(&go, "//", "func RestoreWithIfNotExists(");
+        assert_eq!(
+            paragraphs(setter)[3],
+            "This option requires `version`; setting it without a version returns \
+             `OPENDAL_CONFIG_INVALID`. The operation returns `OPENDAL_UNSUPPORTED` when the \
+             service does not advertise `OPENDAL_CAP_RESTORE_WITH_IF_NOT_EXISTS`."
+        );
+        assert_eq!(
+            paragraphs(option)[3],
+            "This option requires `RestoreWithVersion`; setting it without a version returns \
+             an `*Error` whose `Code()` is `CodeConfigInvalid`. The operation returns an `*Error` \
+             whose `Code()` is `CodeUnsupported` when the service does not advertise \
+             `Capability.RestoreWithIfNotExists`."
+        );
     }
 
     #[test]
@@ -2249,6 +2285,7 @@ mod tests {
             ("CopyWithSourceContentLengthHint", false),
             ("CopyWithConcurrent", true),
             ("CopyWithChunk", true),
+            ("RestoreWithIfNotExists", false),
         ] {
             let doc = doc_above(&go, "//", &format!("func {option}(")).join(" ");
             assert_eq!(
@@ -2598,8 +2635,11 @@ mod tests {
             ("WriteOptions", "if_version_match"),
             ("WriteOptions", "if_version_not_match"),
             ("WriteOptions", "if_not_changed"),
+            ("CopyOptions", "if_not_changed"),
             ("CopyOptions", "source_version"),
             ("CopyOptions", "source_content_length_hint"),
+            ("RestoreOptions", "version"),
+            ("RestoreOptions", "if_not_exists"),
         ] {
             let mut parsed = core_options();
             let options = parsed.iter_mut().find(|o| o.name == core).unwrap();

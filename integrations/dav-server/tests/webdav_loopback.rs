@@ -582,3 +582,60 @@ async fn fs_responses_omit_etag_when_only_last_modified_is_available() -> Result
     }
     Ok(())
 }
+
+/// A client that disconnects during PUT must not leave the staged upload behind.
+#[tokio::test]
+async fn interrupted_put_discards_staged_upload() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let staging = tempfile::tempdir()?;
+    let fs = Fs::default()
+        .root(root.path().to_str().context("non-UTF-8 test root")?)
+        .atomic_write_dir(staging.path().to_str().context("non-UTF-8 staging dir")?);
+    std::fs::write(root.path().join("file.txt"), "original")?;
+    let handler = DavHandler::builder()
+        .filesystem(OpendalFs::new(Operator::new(fs)?))
+        .build_handler();
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+    let addr = listener.local_addr()?;
+    let staged_files = || std::fs::read_dir(staging.path()).map(|entries| entries.count());
+
+    let serve = async {
+        let (stream, _) = listener.accept().await?;
+        let service =
+            service_fn(|request| async { Ok::<_, Infallible>(handler.handle(request).await) });
+        // The connection ends with an error because the request is incomplete.
+        let _ = server::conn::http1::Builder::new()
+            .serve_connection(TokioIo::new(stream), service)
+            .await;
+        Ok::<_, anyhow::Error>(())
+    };
+    let interrupt = async {
+        let stream = TcpStream::connect(addr).await?;
+        let request = format!(
+            "PUT /file.txt HTTP/1.1\r\nHost: {addr}\r\nContent-Length: 1024\r\n\r\npartial"
+        );
+        stream.writable().await?;
+        assert_eq!(stream.try_write(request.as_bytes())?, request.len());
+        while staged_files()? == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        drop(stream);
+        Ok(())
+    };
+    timeout(Duration::from_secs(15), async {
+        tokio::try_join!(serve, interrupt)
+    })
+    .await
+    .context("interrupted PUT timed out")??;
+
+    timeout(Duration::from_secs(5), async {
+        while staged_files()? != 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        Ok::<_, anyhow::Error>(())
+    })
+    .await
+    .context("the staged upload was left behind")??;
+    assert_eq!(std::fs::read(root.path().join("file.txt"))?, b"original");
+    Ok(())
+}

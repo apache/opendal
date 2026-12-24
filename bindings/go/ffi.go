@@ -86,6 +86,7 @@ type bindings struct {
 	cOperatorRead               func(op *opendalOperator, path *byte, opts *opendalReadOptions, cancel *opendalCancelToken, data *opendalBytes) *opendalError
 	cOperatorReader             func(op *opendalOperator, path *byte, opts *opendalReaderOptions, cancel *opendalCancelToken, reader **opendalReader) *opendalError
 	cOperatorRename             func(op *opendalOperator, src, dest *byte, cancel *opendalCancelToken) *opendalError
+	cOperatorRestore            func(op *opendalOperator, path *byte, opts *opendalRestoreOptions, cancel *opendalCancelToken) *opendalError
 	cOperatorStat               func(op *opendalOperator, path *byte, opts *opendalStatOptions, cancel *opendalCancelToken, meta **opendalMetadata) *opendalError
 	cOperatorWriteWithMetadata  func(op *opendalOperator, path *byte, bytes *opendalBytes, opts *opendalWriteOptions, cancel *opendalCancelToken, meta **opendalMetadata) *opendalError
 	cOperatorWriter             func(op *opendalOperator, path *byte, opts *opendalWriteOptions, cancel *opendalCancelToken, writer **opendalWriter) *opendalError
@@ -206,6 +207,7 @@ func (ffi *bindings) operationSymbols() []ffiSymbol {
 		{"opendal_operator_read_with_cancel", &ffi.cOperatorRead},
 		{"opendal_operator_reader_with_cancel", &ffi.cOperatorReader},
 		{"opendal_operator_rename_with_cancel", &ffi.cOperatorRename},
+		{"opendal_operator_restore_with_cancel", &ffi.cOperatorRestore},
 		{"opendal_operator_stat_with_cancel", &ffi.cOperatorStat},
 		{"opendal_operator_write_with_cancel", &ffi.cOperatorWriteWithMetadata},
 		{"opendal_operator_writer_with_cancel", &ffi.cOperatorWriter},

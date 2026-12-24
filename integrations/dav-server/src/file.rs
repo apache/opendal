@@ -147,6 +147,30 @@ impl OpendalFile {
     }
 }
 
+impl Drop for OpendalFile {
+    /// Abort a write that was never flushed.
+    ///
+    /// dav-server has no hook for a failed request. It drops the file when the
+    /// client disconnects or the request body ends with an error.
+    fn drop(&mut self) {
+        let (State::Writing(mut writer) | State::Appending { mut writer, .. }) =
+            std::mem::replace(&mut self.state, State::Closed)
+        else {
+            return;
+        };
+
+        // Without a running executor there is nothing left to run the cleanup.
+        let _ = self
+            .op
+            .context()
+            .executor()
+            .inner()
+            .try_execute(Box::pin(async move {
+                let _ = writer.abort().await;
+            }));
+    }
+}
+
 impl DavFile for OpendalFile {
     fn metadata(&mut self) -> FsFuture<'_, Box<dyn DavMetaData>> {
         async move {

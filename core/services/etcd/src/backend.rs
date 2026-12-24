@@ -186,7 +186,12 @@ impl Builder for EtcdBuilder {
                 .as_str(),
         );
 
-        let core = EtcdCore::new(endpoints, options, self.config.max_decoding_message_size);
+        let core = EtcdCore::new(
+            endpoints,
+            options,
+            &root,
+            self.config.max_decoding_message_size,
+        );
         Ok(EtcdBackend::new(core, &root))
     }
 }

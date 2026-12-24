@@ -37,6 +37,7 @@ pub mod constants {
 pub struct Manager {
     endpoints: Vec<String>,
     options: ConnectOptions,
+    probe_key: String,
 }
 
 impl ManageObject for Manager {
@@ -59,7 +60,7 @@ impl ManageObject for Manager {
         let options = etcd_client::GetOptions::new()
             .with_keys_only()
             .with_serializable();
-        match o.get("/", Some(options)).await {
+        match o.get(self.probe_key.as_str(), Some(options)).await {
             Ok(_) => Ok(()),
             // The token is valid even if the user may not read the probed key.
             Err(EtcdError::GRpcStatus(status)) if status.code() == Code::PermissionDenied => Ok(()),
@@ -88,6 +89,7 @@ impl EtcdCore {
     pub fn new(
         endpoints: Vec<String>,
         options: ConnectOptions,
+        root: &str,
         max_decoding_message_size: Option<usize>,
     ) -> Self {
         let client = bounded::Pool::new(
@@ -95,6 +97,7 @@ impl EtcdCore {
             Manager {
                 endpoints: endpoints.clone(),
                 options,
+                probe_key: probe_key(root),
             },
         );
 
@@ -179,6 +182,17 @@ impl EtcdCore {
     }
 }
 
+/// Returns the key under `root` that is read to check an idle client.
+fn probe_key(root: &str) -> String {
+    let key = build_absolute_path(root, "/");
+    if key.is_empty() {
+        // etcd rejects an empty key before it checks the token.
+        "/".to_string()
+    } else {
+        key
+    }
+}
+
 pub fn format_etcd_error(e: EtcdError) -> Error {
     if let EtcdError::GRpcStatus(status) = &e
         && matches!(
@@ -205,51 +219,63 @@ mod tests {
     use etcd_client::Permission;
     use tonic::Status;
 
+    #[test]
+    fn probe_key_stays_under_root() {
+        for (root, expected) in [("/", "/"), ("/app/", "app/"), ("/a/b/", "a/b/")] {
+            assert_eq!(probe_key(root), expected);
+        }
+    }
+
     #[tokio::test]
     #[ignore = "requires an isolated etcd with JWT auth and root credentials in OPENDAL_ETCD_*"]
     async fn pooled_clients_survive_auth_changes() {
-        const NAME: &str = "opendal_pooled_client";
-        const KEY: &str = "opendal_pooled_client/file";
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        // Unique, so that the test only touches what it creates.
+        let name = format!("opendal_{}_{nanos}", std::process::id());
+        let name = name.as_str();
+        let key = format!("{name}/file");
 
         let setting = |name| std::env::var(format!("OPENDAL_ETCD_{name}")).unwrap();
         let endpoints = vec![setting("ENDPOINTS")];
         let root = Manager {
             endpoints: endpoints.clone(),
             options: ConnectOptions::new().with_user(setting("USERNAME"), setting("PASSWORD")),
+            probe_key: probe_key("/"),
         };
 
         // Every auth change invalidates the tokens issued before it, including root's.
         let admin = async || root.create().await.unwrap();
-        let _ = admin().await.user_delete(NAME).await;
-        let _ = admin().await.role_delete(NAME).await;
-        admin().await.role_add(NAME).await.unwrap();
+        admin().await.role_add(name).await.unwrap();
         admin()
             .await
-            .role_grant_permission(NAME, Permission::read_write(KEY))
+            .role_grant_permission(name, Permission::read_write(key.as_str()))
             .await
             .unwrap();
-        admin().await.user_add(NAME, NAME, None).await.unwrap();
-        admin().await.user_grant_role(NAME, NAME).await.unwrap();
+        admin().await.user_add(name, name, None).await.unwrap();
+        admin().await.user_grant_role(name, name).await.unwrap();
 
-        let options = ConnectOptions::new().with_user(NAME, NAME);
-        let core = EtcdCore::new(endpoints, options, None);
-        core.set(KEY, Buffer::from("before")).await.unwrap();
+        let options = ConnectOptions::new().with_user(name, name);
+        let core = EtcdCore::new(endpoints, options, &format!("/{name}/"), None);
+        core.set(&key, Buffer::from("before")).await.unwrap();
         // The user cannot read the probed key, but its client must stay pooled.
-        core.get(KEY).await.unwrap();
+        core.get(&key).await.unwrap();
         assert_eq!(core.client.status().idle_count, 1);
         core.client.retain(|_, status| {
             assert_eq!(status.recycle_count(), 1);
             true
         });
 
-        admin().await.user_revoke_role(NAME, NAME).await.unwrap();
-        admin().await.user_grant_role(NAME, NAME).await.unwrap();
+        admin().await.user_revoke_role(name, name).await.unwrap();
+        admin().await.user_grant_role(name, name).await.unwrap();
 
-        let value = core.get(KEY).await;
-        let written = core.set(KEY, Buffer::from("after")).await;
-        core.delete(KEY).await.ok();
-        admin().await.user_delete(NAME).await.unwrap();
-        admin().await.role_delete(NAME).await.unwrap();
+        let value = core.get(&key).await;
+        let written = core.set(&key, Buffer::from("after")).await;
+        admin().await.delete(key.as_str(), None).await.unwrap();
+        admin().await.user_delete(name).await.unwrap();
+        admin().await.role_delete(name).await.unwrap();
         assert_eq!(value.unwrap().unwrap().to_vec(), b"before");
         written.unwrap();
     }

@@ -54,8 +54,15 @@ impl ManageObject for Manager {
         o: &mut Self::Object,
         _: &ObjectStatus,
     ) -> Result<(), Self::Error> {
-        match o.status().await {
+        // Auth changes can invalidate a client's token while `Status` still accepts it.
+        // Probe with a KV read, which rejects such tokens the same way as real operations.
+        let options = etcd_client::GetOptions::new()
+            .with_keys_only()
+            .with_serializable();
+        match o.get("/", Some(options)).await {
             Ok(_) => Ok(()),
+            // The token is valid even if the user may not read the probed key.
+            Err(EtcdError::GRpcStatus(status)) if status.code() == Code::PermissionDenied => Ok(()),
             Err(err) => Err(format_etcd_error(err)),
         }
     }
@@ -195,7 +202,57 @@ pub fn format_etcd_error(e: EtcdError) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use etcd_client::Permission;
     use tonic::Status;
+
+    #[tokio::test]
+    #[ignore = "requires an isolated etcd with JWT auth and root credentials in OPENDAL_ETCD_*"]
+    async fn pooled_clients_survive_auth_changes() {
+        const NAME: &str = "opendal_pooled_client";
+        const KEY: &str = "opendal_pooled_client/file";
+
+        let setting = |name| std::env::var(format!("OPENDAL_ETCD_{name}")).unwrap();
+        let endpoints = vec![setting("ENDPOINTS")];
+        let root = Manager {
+            endpoints: endpoints.clone(),
+            options: ConnectOptions::new().with_user(setting("USERNAME"), setting("PASSWORD")),
+        };
+
+        // Every auth change invalidates the tokens issued before it, including root's.
+        let admin = async || root.create().await.unwrap();
+        let _ = admin().await.user_delete(NAME).await;
+        let _ = admin().await.role_delete(NAME).await;
+        admin().await.role_add(NAME).await.unwrap();
+        admin()
+            .await
+            .role_grant_permission(NAME, Permission::read_write(KEY))
+            .await
+            .unwrap();
+        admin().await.user_add(NAME, NAME, None).await.unwrap();
+        admin().await.user_grant_role(NAME, NAME).await.unwrap();
+
+        let options = ConnectOptions::new().with_user(NAME, NAME);
+        let core = EtcdCore::new(endpoints, options, None);
+        core.set(KEY, Buffer::from("before")).await.unwrap();
+        // The user cannot read the probed key, but its client must stay pooled.
+        core.get(KEY).await.unwrap();
+        assert_eq!(core.client.status().idle_count, 1);
+        core.client.retain(|_, status| {
+            assert_eq!(status.recycle_count(), 1);
+            true
+        });
+
+        admin().await.user_revoke_role(NAME, NAME).await.unwrap();
+        admin().await.user_grant_role(NAME, NAME).await.unwrap();
+
+        let value = core.get(KEY).await;
+        let written = core.set(KEY, Buffer::from("after")).await;
+        core.delete(KEY).await.ok();
+        admin().await.user_delete(NAME).await.unwrap();
+        admin().await.role_delete(NAME).await.unwrap();
+        assert_eq!(value.unwrap().unwrap().to_vec(), b"before");
+        written.unwrap();
+    }
 
     #[test]
     fn authentication_and_authorization_errors_are_permanent() {

@@ -359,6 +359,10 @@ mod tests {
                     .unwrap());
             }
 
+            assert_eq!(
+                req.headers()["x-upyun-copy-source"].as_bytes(),
+                "/test-bucket/src/测试.txt".as_bytes()
+            );
             let attempt = self.put_attempts.fetch_add(1, Ordering::SeqCst);
             let (status, body) = if attempt == 0 {
                 (
@@ -377,6 +381,33 @@ mod tests {
                 ))
                 .unwrap())
         }
+    }
+
+    #[tokio::test]
+    async fn rename_preserves_source_bytes() {
+        struct MoveTransport;
+
+        impl HttpTransport for MoveTransport {
+            async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
+                assert_eq!(
+                    req.headers()["x-upyun-move-source"].as_bytes(),
+                    "/bucket/src/测试.txt".as_bytes()
+                );
+                Ok(Response::new(HttpBody::new(stream::empty(), Some(0))))
+            }
+        }
+
+        let backend = UpyunBuilder::default()
+            .bucket("bucket")
+            .operator("op")
+            .password("secret")
+            .build()
+            .unwrap();
+        let ctx = OperationContext::new().with_http_transport(HttpTransporter::new(MoveTransport));
+        backend
+            .rename(&ctx, "src/测试.txt", "dst/目标.txt", OpRename::default())
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

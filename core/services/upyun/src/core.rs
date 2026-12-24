@@ -248,7 +248,7 @@ impl UpyunCore {
 
         req = req.header(header::CONTENT_LENGTH, "0");
 
-        req = req.header(X_UPYUN_COPY_SOURCE, from);
+        req = req.header(X_UPYUN_COPY_SOURCE, from.as_bytes());
 
         req = req.header(X_UPYUN_METADATA_DIRECTIVE, "copy");
 
@@ -281,7 +281,7 @@ impl UpyunCore {
 
         req = req.header(header::CONTENT_LENGTH, "0");
 
-        req = req.header(X_UPYUN_MOVE_SOURCE, from);
+        req = req.header(X_UPYUN_MOVE_SOURCE, from.as_bytes());
 
         req = req.header(X_UPYUN_METADATA_DIRECTIVE, "copy");
 

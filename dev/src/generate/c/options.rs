@@ -170,10 +170,12 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
             ("if_none_match", Repr::String, "ifNoneMatch"),
             ("if_version_match", Repr::String, "ifVersionMatch"),
             ("if_version_not_match", Repr::String, "ifVersionNotMatch"),
+            ("if_not_changed", Repr::Metadata, "metadata"),
         ],
         binding_note: Some(
             "{binding} supports the ETag conditions `if_match` and `if_none_match` \
              and the version conditions `if_version_match` and `if_version_not_match`. \
+             `if_not_changed` derives a condition from metadata. \
              `recursive` controls traversal. Selecting a version with `version` fails with \
              [`crate::ErrorKind::Unsupported`] if the operator lacks \
              [`crate::Capability::delete_with_version`], even if the path is missing.",
@@ -356,20 +358,17 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
             ("if_version_match", Repr::String, "ifVersionMatch"),
             ("if_version_not_match", Repr::String, "ifVersionNotMatch"),
             ("expires", Repr::DurationNanos, "expires"),
+            ("if_not_changed", Repr::Metadata, "metadata"),
         ],
         binding_note: None,
         docs: &[],
         // C and Go write through `opendal_operator_write_with()` and
-        // `Operator.Write`, or through a writer, and have no
-        // `if_not_changed` or reader metadata. Each rewrite starts its
-        // own line, so it wraps as the lines around it.
+        // `Operator.Write`, or through a writer, and have no reader metadata.
         rewrites: &[
             Rewrite {
                 core: " Creating a writer does not access storage, so\n\
                        depending on the service, a check against the stored file fails while\n\
-                       writing or when closing the writer. Combining `if_not_changed` with a\n\
-                       conflicting `if_match` or `if_version_match` fails before the writer\n\
-                       exists, without accessing storage.",
+                       writing or when closing the writer.",
                 c: "\n`opendal_operator_writer_with()` does not access storage, so depending on the\n\
                     service, a check against the stored file fails `opendal_writer_write()` or\n\
                     `opendal_writer_close()` on the returned writer.",
@@ -1655,11 +1654,13 @@ mod tests {
             "DeleteOptions" => Some((
                 "C supports the ETag conditions `if_match` and `if_none_match` \
                  and the version conditions `if_version_match` and `if_version_not_match`. \
+                 `if_not_changed` derives a condition from metadata. \
                  `recursive` controls traversal. Selecting a version with `version` fails with \
                  `OPENDAL_UNSUPPORTED` if the operator lacks `OPENDAL_CAP_DELETE_WITH_VERSION`, \
                  even if the path is missing.",
                 "Go supports the ETag conditions `DeleteWithIfMatch` and `DeleteWithIfNoneMatch` \
                  and the version conditions `DeleteWithIfVersionMatch` and `DeleteWithIfVersionNotMatch`. \
+                 `DeleteWithIfNotChanged` derives a condition from metadata. \
                  `DeleteWithRecursive` controls traversal. Selecting a version with `DeleteWithVersion` \
                  fails with an `*Error` whose `Code()` is `CodeUnsupported` if the operator lacks \
                  `Capability.DeleteWithVersion`, even if the path is missing.",
@@ -2548,6 +2549,7 @@ mod tests {
             ("StatOptions", "if_version_match"),
             ("StatOptions", "if_version_not_match"),
             ("DeleteOptions", "recursive"),
+            ("DeleteOptions", "if_not_changed"),
             ("ReadOptions", "range"),
             ("ReadOptions", "limit"),
             ("ReadOptions", "if_version_match"),
@@ -2561,6 +2563,7 @@ mod tests {
             ("WriteOptions", "content_language"),
             ("WriteOptions", "if_version_match"),
             ("WriteOptions", "if_version_not_match"),
+            ("WriteOptions", "if_not_changed"),
             ("CopyOptions", "if_not_changed"),
             ("CopyOptions", "source_version"),
             ("CopyOptions", "source_content_length_hint"),

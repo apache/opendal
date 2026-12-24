@@ -20,6 +20,7 @@ package opendal_test
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/apache/opendal/bindings/go"
 	"github.com/google/uuid"
@@ -39,6 +40,10 @@ func testsDelete(cap *opendal.Capability) []behaviorTest {
 		testDeleterDeleteNotExisting,
 		testRemoveFiles,
 	}
+	if isCapEnabled(cap.DeleteWithIfMatch, "delete_with_if_match") ||
+		isCapEnabled(cap.DeleteWithIfVersionMatch, "delete_with_if_version_match") {
+		tests = append(tests, testDeleteWithIfNotChanged)
+	}
 	if cap.DeleteWithRecursive() {
 		tests = append(tests, testDeleteWithRecursive, testDeleterDeleteWithRecursive)
 	}
@@ -57,6 +62,45 @@ func testDeleteFile(ctx context.Context, assert *require.Assertions, op *opendal
 	assert.Nil(op.Delete(ctx, path))
 
 	assert.False(op.IsExist(ctx, path))
+}
+
+func testDeleteWithIfNotChanged(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
+	path := fixture.NewFilePath()
+	_, err := op.Write(ctx, path, []byte("first"))
+	assert.NoError(err)
+	stale, err := op.Stat(ctx, path)
+	assert.NoError(err)
+	_, err = op.Write(ctx, path, []byte("replacement"))
+	assert.NoError(err)
+
+	// Some services return a weak ETag immediately after a write.
+	weakOnly := func(meta *opendal.Metadata) bool {
+		_, versioned := meta.Version()
+		etag, _ := meta.ETag()
+		return !versioned && strings.HasPrefix(etag, `W/"`)
+	}
+	err = op.Delete(ctx, path, opendal.DeleteWithIfNotChanged(stale))
+	assert.Error(err)
+	if weakOnly(stale) {
+		assert.Equal(opendal.CodeConfigInvalid, assertErrorCode(err))
+	} else {
+		assert.Equal(opendal.CodeConditionNotMatch, assertErrorCode(err))
+	}
+
+	current, err := op.Stat(ctx, path)
+	assert.NoError(err)
+	condition := opendal.DeleteWithIfNotChanged(current)
+	err = op.Delete(ctx, path, condition)
+	if weakOnly(current) {
+		assert.Error(err)
+		assert.Equal(opendal.CodeConfigInvalid, assertErrorCode(err))
+		assert.True(op.IsExist(ctx, path))
+		return
+	}
+	assert.NoError(err)
+	err = op.Delete(ctx, path, condition)
+	assert.Error(err)
+	assert.Equal(opendal.CodeConditionNotMatch, assertErrorCode(err))
 }
 
 func testDeleteEmptyDir(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {

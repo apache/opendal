@@ -86,25 +86,29 @@ mod tests {
     // The bodies are what Kubo returns for `files/read` with status 500.
     #[tokio::test]
     async fn test_read_error_kind() -> Result<()> {
-        for (body, kind) in [
+        for (offset, body, kind) in [
             // Kubo 0.36 and later.
             (
+                0,
                 r#"{"Message":"/dir/missing: file does not exist","Code":0,"Type":"error"}"#,
                 ErrorKind::NotFound,
             ),
             // Kubo before 0.36.
             (
+                0,
                 r#"{"Message":"file does not exist","Code":0,"Type":"error"}"#,
                 ErrorKind::NotFound,
             ),
             // The path contains the message, but the error is a different one.
             (
+                0,
                 r#"{"Message":"/dir/a: file does not exist was not a file","Code":0,"Type":"error"}"#,
                 ErrorKind::Unexpected,
             ),
             (
+                100,
                 r#"{"Message":"offset was past end of file (100 \u003e 3)","Code":0,"Type":"error"}"#,
-                ErrorKind::Unexpected,
+                ErrorKind::RangeNotSatisfied,
             ),
         ] {
             let op = Operator::new(IpmfsBuilder::default().endpoint("http://127.0.0.1:5001"))?
@@ -113,7 +117,11 @@ mod tests {
                         .with_http_transport(HttpTransporter::new(StaticTransport(body))),
                 );
 
-            let err = op.read("dir/missing").await.unwrap_err();
+            let err = op
+                .read_with("dir/missing")
+                .range(offset..)
+                .await
+                .unwrap_err();
             assert_eq!(err.kind(), kind, "{body}");
         }
         Ok(())

@@ -460,7 +460,7 @@ dependencies = [
  "bytes",
  "fastrand",
  "hex",
- "http 1.5.0",
+ "http 1.6.0",
  "sha1 0.10.7",
  "time",
  "tokio",
@@ -522,7 +522,7 @@ dependencies = [
  "bytes",
  "bytes-utils",
  "fastrand",
- "http 1.5.0",
+ "http 1.6.0",
  "http-body 1.1.0",
  "percent-encoding",
  "pin-project-lite",
@@ -556,7 +556,7 @@ dependencies = [
  "fastrand",
  "hex",
  "hmac 0.13.0",
- "http 1.5.0",
+ "http 1.6.0",
  "http-body 1.1.0",
  "lru 0.18.5",
  "percent-encoding",
@@ -586,7 +586,7 @@ dependencies = [
  "aws-types",
  "bytes",
  "fastrand",
- "http 1.5.0",
+ "http 1.6.0",
  "regex-lite",
  "tracing",
 ]
@@ -635,7 +635,7 @@ dependencies = [
  "aws-smithy-xml",
  "aws-types",
  "fastrand",
- "http 1.5.0",
+ "http 1.6.0",
  "regex-lite",
  "tracing",
 ]
@@ -657,7 +657,7 @@ dependencies = [
  "form_urlencoded",
  "hex",
  "hmac 0.13.0",
- "http 1.5.0",
+ "http 1.6.0",
  "p256",
  "percent-encoding",
  "sha2 0.11.2",
@@ -689,7 +689,7 @@ dependencies = [
  "bytes",
  "crc-fast",
  "hex",
- "http 1.5.0",
+ "http 1.6.0",
  "http-body 1.1.0",
  "http-body-util",
  "md-5",
@@ -723,7 +723,7 @@ dependencies = [
  "bytes-utils",
  "futures-core",
  "futures-util",
- "http 1.5.0",
+ "http 1.6.0",
  "http-body 1.1.0",
  "http-body-util",
  "percent-encoding",
@@ -743,7 +743,7 @@ dependencies = [
  "h2 0.3.27",
  "h2 0.4.21",
  "http 0.2.12",
- "http 1.5.0",
+ "http 1.6.0",
  "http-body 0.4.6",
  "hyper 0.14.32",
  "hyper 1.13.1",
@@ -811,7 +811,7 @@ dependencies = [
  "aws-smithy-types",
  "bytes",
  "fastrand",
- "http 1.5.0",
+ "http 1.6.0",
  "http-body 1.1.0",
  "http-body-util",
  "pin-project-lite",
@@ -830,7 +830,7 @@ dependencies = [
  "aws-smithy-types",
  "bytes",
  "http 0.2.12",
- "http 1.5.0",
+ "http 1.6.0",
  "pin-project-lite",
  "tokio",
  "tracing",
@@ -856,7 +856,7 @@ checksum = "f7ef30d39e131651359b60a1c560de9a9502a4c3754172ab2d6e8734fe21bcba"
 dependencies = [
  "aws-smithy-runtime-api",
  "aws-smithy-types",
- "http 1.5.0",
+ "http 1.6.0",
 ]
 
 [[package]]
@@ -870,7 +870,7 @@ dependencies = [
  "bytes-utils",
  "futures-core",
  "http 0.2.12",
- "http 1.5.0",
+ "http 1.6.0",
  "http-body 0.4.6",
  "http-body 1.1.0",
  "http-body-util",
@@ -948,7 +948,7 @@ dependencies = [
  "axum-core 0.5.6",
  "bytes",
  "futures-util",
- "http 1.5.0",
+ "http 1.6.0",
  "http-body 1.1.0",
  "http-body-util",
  "itoa",
@@ -989,7 +989,7 @@ checksum = "08c78f31d7b1291f7ee735c1c6780ccde7785daae9a9206026862dab7d8792d1"
 dependencies = [
  "bytes",
  "futures-core",
- "http 1.5.0",
+ "http 1.6.0",
  "http-body 1.1.0",
  "http-body-util",
  "mime",
@@ -2257,7 +2257,7 @@ dependencies = [
  "cyper-core",
  "encoding_rs",
  "futures-util",
- "http 1.5.0",
+ "http 1.6.0",
  "http-body-util",
  "hyper 1.13.1",
  "hyper-util",
@@ -2767,7 +2767,7 @@ dependencies = [
  "futures",
  "getrandom 0.4.3",
  "gloo-timers",
- "http 1.5.0",
+ "http 1.6.0",
  "opendal",
  "rand 0.10.4",
  "reqwest",
@@ -2894,7 +2894,7 @@ version = "0.21.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c46b85f82f5189ce66d901425833ee2d94440a571e8071252db5776cc66dea63"
 dependencies = [
- "http 1.5.0",
+ "http 1.6.0",
  "prost 0.14.6",
  "tokio",
  "tokio-stream",
@@ -4860,7 +4860,7 @@ dependencies = [
  "fnv",
  "futures-core",
  "futures-sink",
- "http 1.5.0",
+ "http 1.6.0",
  "indexmap 2.14.2",
  "slab",
  "tokio",
@@ -5132,7 +5132,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "bytes",
- "http 1.5.0",
+ "http 1.6.0",
  "more-asserts",
  "serde",
  "serde_json",
@@ -5284,9 +5284,9 @@ dependencies = [
 
 [[package]]
 name = "http"
-version = "1.5.0"
+version = "1.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "918d3568bebf352712bc2ef3d46a8bcf1a75b373be6539de198e9105cbbf9ce0"
+checksum = "a07dc2d082802d1782faa5b3c8ac252f3a4fc89f51e76c3f37dc2d1a5b857c05"
 dependencies = [
  "bytes",
  "itoa",
@@ -5310,7 +5310,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca2a8f2913ee65f60facd6a5905613afaa448497a0230cc41ce022d93290bc2c"
 dependencies = [
  "bytes",
- "http 1.5.0",
+ "http 1.6.0",
 ]
 
 [[package]]
@@ -5321,7 +5321,7 @@ checksum = "23169fe34a5fbcdd3f3862e78fb9b6fccd5f02a6dc6f732547005d45631ce71c"
 dependencies = [
  "bytes",
  "futures-core",
- "http 1.5.0",
+ "http 1.6.0",
  "http-body 1.1.0",
  "pin-project-lite",
 ]
@@ -5397,7 +5397,7 @@ dependencies = [
  "futures-channel",
  "futures-core",
  "h2 0.4.21",
- "http 1.5.0",
+ "http 1.6.0",
  "http-body 1.1.0",
  "httparse",
  "httpdate",
@@ -5429,7 +5429,7 @@ version = "0.27.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dfa8e654703247911e29c23fbeaa261834bd9bb74efba2f9acddc37bfb127f53"
 dependencies = [
- "http 1.5.0",
+ "http 1.6.0",
  "hyper 1.13.1",
  "hyper-util",
  "rustls 0.23.46",
@@ -5490,7 +5490,7 @@ dependencies = [
  "bytes",
  "futures-channel",
  "futures-util",
- "http 1.5.0",
+ "http 1.6.0",
  "http-body 1.1.0",
  "httparse",
  "hyper 1.13.1",
@@ -7102,7 +7102,7 @@ dependencies = [
  "ctor",
  "divan",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "libtest-mimic",
  "log",
  "logforth",
@@ -7252,7 +7252,7 @@ dependencies = [
  "base64 0.23.1",
  "bytes",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "jiff",
  "log",
  "logforth",
@@ -7312,7 +7312,7 @@ dependencies = [
  "compio",
  "futures",
  "futures-timer",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "opendal-core",
  "opendal-layer-retry",
@@ -7354,7 +7354,7 @@ dependencies = [
  "compio",
  "cyper",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "opendal-core",
  "opendal-service-http",
  "rustls 0.23.46",
@@ -7367,7 +7367,7 @@ version = "0.60.0"
 dependencies = [
  "bytes",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "opendal-core",
  "reqwest",
  "rustls 0.23.46",
@@ -7381,7 +7381,7 @@ version = "0.60.0"
 dependencies = [
  "asyncband 0.8.1",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "opendal-core",
  "opendal-layer-retry",
  "opendal-service-http",
@@ -7394,7 +7394,7 @@ version = "0.60.0"
 dependencies = [
  "async-backtrace",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "opendal-core",
  "opendal-service-http",
 ]
@@ -7405,7 +7405,7 @@ version = "0.60.0"
 dependencies = [
  "await-tree",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "opendal-core",
 ]
 
@@ -7415,7 +7415,7 @@ version = "0.60.0"
 dependencies = [
  "bytes",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "opendal-core",
  "opendal-executor-tokio",
  "opendal-layer-checksum",
@@ -7458,7 +7458,7 @@ version = "0.60.0"
 dependencies = [
  "asyncband 0.8.1",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "opendal-core",
  "opendal-executor-tokio",
  "tokio",
@@ -7470,7 +7470,7 @@ version = "0.60.0"
 dependencies = [
  "bytes",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "opendal-core",
  "probe",
  "tokio",
@@ -7496,7 +7496,7 @@ dependencies = [
  "fastrace",
  "fastrace-jaeger",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "opendal-core",
  "opendal-service-http",
  "tokio",
@@ -7534,7 +7534,7 @@ version = "0.60.0"
 dependencies = [
  "futures",
  "hotpath",
- "http 1.5.0",
+ "http 1.6.0",
  "opendal-core",
  "tokio",
 ]
@@ -7556,7 +7556,7 @@ name = "opendal-layer-logging"
 version = "0.60.0"
 dependencies = [
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "opendal-core",
 ]
@@ -7565,7 +7565,7 @@ dependencies = [
 name = "opendal-layer-metrics"
 version = "0.60.0"
 dependencies = [
- "http 1.5.0",
+ "http 1.6.0",
  "metrics",
  "opendal-core",
  "opendal-layer-observe-metrics-common",
@@ -7586,7 +7586,7 @@ name = "opendal-layer-observe-metrics-common"
 version = "0.60.0"
 dependencies = [
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "opendal-core",
  "tokio",
 ]
@@ -7595,7 +7595,7 @@ dependencies = [
 name = "opendal-layer-otelmetrics"
 version = "0.60.0"
 dependencies = [
- "http 1.5.0",
+ "http 1.6.0",
  "opendal-core",
  "opendal-layer-observe-metrics-common",
  "opentelemetry",
@@ -7607,7 +7607,7 @@ name = "opendal-layer-oteltrace"
 version = "0.60.0"
 dependencies = [
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "opendal-core",
  "opendal-service-http",
  "opentelemetry",
@@ -7644,7 +7644,7 @@ dependencies = [
  "backon",
  "bytes",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "logforth",
  "opendal-core",
@@ -7708,7 +7708,7 @@ dependencies = [
  "anyhow",
  "dotenvy",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "opendal-core",
  "opendal-http-transport-reqwest",
  "opentelemetry",
@@ -7727,7 +7727,7 @@ version = "0.60.0"
 dependencies = [
  "asyncband 0.8.1",
  "bytes",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "opendal-core",
  "reqsign-aliyun-drive",
@@ -7745,7 +7745,7 @@ dependencies = [
  "bytes",
  "crc-fast",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "opendal-core",
  "opendal-executor-tokio",
@@ -7772,7 +7772,7 @@ dependencies = [
  "base64 0.23.1",
  "bytes",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "opendal-core",
  "opendal-service-azure-common",
@@ -7792,7 +7792,7 @@ version = "0.60.0"
 dependencies = [
  "bytes",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "opendal-core",
  "opendal-service-azure-common",
@@ -7809,7 +7809,7 @@ dependencies = [
 name = "opendal-service-azure-common"
 version = "0.60.0"
 dependencies = [
- "http 1.5.0",
+ "http 1.6.0",
  "opendal-core",
 ]
 
@@ -7820,7 +7820,7 @@ dependencies = [
  "asyncband 0.8.1",
  "bytes",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "opendal-core",
  "opendal-executor-tokio",
@@ -7841,7 +7841,7 @@ dependencies = [
  "form_urlencoded",
  "futures",
  "hex",
- "http 1.5.0",
+ "http 1.6.0",
  "md-5",
  "opendal-core",
  "reqsign-baidu-netdisk",
@@ -7866,7 +7866,7 @@ version = "0.60.0"
 dependencies = [
  "bytes",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "opendal-core",
  "reqsign-cloudflare",
  "reqsign-core",
@@ -7896,7 +7896,7 @@ dependencies = [
  "bytes",
  "crc-fast",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "opendal-core",
  "quick-xml",
@@ -7913,7 +7913,7 @@ version = "0.60.0"
 dependencies = [
  "bytes",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "opendal-core",
  "reqsign-cloudflare",
  "serde",
@@ -7939,7 +7939,7 @@ dependencies = [
  "base64 0.23.1",
  "bytes",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "opendal-core",
  "serde",
@@ -7954,7 +7954,7 @@ dependencies = [
  "asyncband 0.8.1",
  "bytes",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "opendal-core",
  "reqsign-core",
  "reqsign-dropbox",
@@ -8024,7 +8024,7 @@ version = "0.60.0"
 dependencies = [
  "asyncband 0.8.1",
  "bytes",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "opendal-core",
  "rustls-native-certs",
@@ -8043,7 +8043,7 @@ dependencies = [
  "bytes",
  "crc-fast",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "opendal-core",
  "opendal-executor-tokio",
@@ -8066,7 +8066,7 @@ dependencies = [
  "bytes",
  "crc-fast",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "opendal-core",
  "percent-encoding",
@@ -8090,7 +8090,7 @@ dependencies = [
  "asyncband 0.8.1",
  "bytes",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "opendal-core",
  "reqsign-command-execute-tokio",
@@ -8109,7 +8109,7 @@ dependencies = [
  "bytes",
  "futures",
  "ghac",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "opendal-core",
  "opendal-service-azblob",
@@ -8129,7 +8129,7 @@ dependencies = [
  "bytes",
  "futures",
  "gix",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "opendal-core",
  "reqwest",
@@ -8148,7 +8148,7 @@ dependencies = [
  "base64 0.23.1",
  "bytes",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "opendal-core",
  "reqsign-core",
@@ -8221,7 +8221,7 @@ dependencies = [
  "bytes",
  "futures",
  "hf-xet",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "opendal-core",
  "opendal-executor-tokio",
@@ -8253,7 +8253,7 @@ name = "opendal-service-http"
 version = "0.60.0"
 dependencies = [
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "opendal-core",
  "serde",
@@ -8266,7 +8266,7 @@ version = "0.60.0"
 dependencies = [
  "bytes",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "opendal-core",
  "prost 0.14.6",
@@ -8280,7 +8280,7 @@ version = "0.60.0"
 dependencies = [
  "bytes",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "opendal-core",
  "serde",
@@ -8294,7 +8294,7 @@ version = "0.60.0"
 dependencies = [
  "asyncband 0.8.1",
  "bytes",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "opendal-core",
  "reqsign-koofr",
@@ -8308,7 +8308,7 @@ name = "opendal-service-lakefs"
 version = "0.60.0"
 dependencies = [
  "bytes",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "opendal-core",
  "serde",
@@ -8394,7 +8394,7 @@ name = "opendal-service-obs"
 version = "0.60.0"
 dependencies = [
  "bytes",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "opendal-core",
  "quick-xml",
@@ -8412,7 +8412,7 @@ dependencies = [
  "asyncband 0.8.1",
  "bytes",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "opendal-core",
  "reqsign-core",
@@ -8443,7 +8443,7 @@ dependencies = [
  "bytes",
  "crc-fast",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "opendal-core",
  "percent-encoding",
@@ -8461,7 +8461,7 @@ name = "opendal-service-pcloud"
 version = "0.60.0"
 dependencies = [
  "bytes",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "opendal-core",
  "serde",
@@ -8507,7 +8507,7 @@ version = "0.60.0"
 dependencies = [
  "asyncband 0.8.1",
  "bytes",
- "http 1.5.0",
+ "http 1.6.0",
  "opendal-core",
  "redis",
  "serde",
@@ -8519,7 +8519,7 @@ name = "opendal-service-remotestorage"
 version = "0.60.0"
 dependencies = [
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "opendal-core",
  "opendal-executor-tokio",
@@ -8548,7 +8548,7 @@ dependencies = [
  "bytes",
  "crc-fast",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "md-5",
  "opendal-core",
@@ -8571,7 +8571,7 @@ dependencies = [
  "asyncband 0.8.1",
  "bytes",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "opendal-core",
  "reqsign-core",
@@ -8641,7 +8641,7 @@ dependencies = [
  "bytes",
  "futures",
  "hmac 0.13.0",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "opendal-core",
  "percent-encoding",
@@ -8674,7 +8674,7 @@ dependencies = [
  "bytes",
  "crc-fast",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "opendal-core",
  "quick-xml",
  "reqsign-core",
@@ -8691,7 +8691,7 @@ version = "0.60.0"
 dependencies = [
  "bytes",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "opendal-core",
  "quick-xml",
@@ -8708,7 +8708,7 @@ dependencies = [
  "anyhow",
  "bytes",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "opendal-core",
  "reqsign-core",
@@ -8724,7 +8724,7 @@ version = "0.60.0"
 dependencies = [
  "bytes",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "opendal-core",
  "quick-xml",
@@ -8742,7 +8742,7 @@ dependencies = [
  "anyhow",
  "bytes",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "opendal-core",
  "quick-xml",
@@ -8758,7 +8758,7 @@ dependencies = [
  "asyncband 0.8.1",
  "bytes",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "opendal-core",
  "serde",
@@ -8772,7 +8772,7 @@ name = "opendal-service-yandex-disk"
 version = "0.60.0"
 dependencies = [
  "bytes",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "opendal-core",
  "quick-xml",
@@ -8862,7 +8862,7 @@ version = "0.33.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0756af24841e367128ef31c831999937b8b5c5197d47914590d8f4e2e88c2e1a"
 dependencies = [
- "http 1.5.0",
+ "http 1.6.0",
  "opentelemetry",
  "opentelemetry-proto",
  "opentelemetry_sdk",
@@ -10203,7 +10203,7 @@ checksum = "efc3f8fa0b86464d283337d142bd721706f40a64058c40deb094634405868c14"
 dependencies = [
  "asyncband 0.8.1",
  "bytes",
- "http 1.5.0",
+ "http 1.6.0",
  "jiff",
  "reqsign-core",
  "serde",
@@ -10218,7 +10218,7 @@ checksum = "757ad86ae5e3787d5832f8b37d2a3388b1ca515c2697b601e4164701c2c930a2"
 dependencies = [
  "anyhow",
  "form_urlencoded",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "percent-encoding",
  "reqsign-core",
@@ -10238,7 +10238,7 @@ dependencies = [
  "form_urlencoded",
  "futures",
  "futures-timer",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "percent-encoding",
  "quick-xml",
@@ -10256,7 +10256,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "35fec0b4efcf7863132c3834e751b83efc1c3c8cf4e5e8ed3afeea28c2315241"
 dependencies = [
  "bytes",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "quick-xml",
  "reqsign-aws-core",
@@ -10275,7 +10275,7 @@ dependencies = [
  "base64 0.23.1",
  "bytes",
  "form_urlencoded",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "pem",
  "percent-encoding",
@@ -10291,7 +10291,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "73fefd60df644d5375d0c18a047dcc8e18f64d26b866b14919a627723929eb2d"
 dependencies = [
  "bytes",
- "http 1.5.0",
+ "http 1.6.0",
  "jiff",
  "log",
  "reqsign-core",
@@ -10306,7 +10306,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5ec06d236458fef3a11f5c1a7a6900a5ef003caf88156fd937d6dbedc812ce80"
 dependencies = [
  "form_urlencoded",
- "http 1.5.0",
+ "http 1.6.0",
  "reqsign-core",
 ]
 
@@ -10316,7 +10316,7 @@ version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d79a1ed29fe66b9d13ae33170eb5bf473912ffdf361964a2d3627853eab794ee"
 dependencies = [
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "reqsign-core",
 ]
@@ -10342,7 +10342,7 @@ dependencies = [
  "base64 0.23.1",
  "bytes",
  "hex",
- "http 1.5.0",
+ "http 1.6.0",
  "jiff",
  "log",
  "percent-encoding",
@@ -10372,7 +10372,7 @@ version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06546e657ece280412a2ef28e0ba9407aebf0e34d048e44cc232f4e422c31b8b"
 dependencies = [
- "http 1.5.0",
+ "http 1.6.0",
  "jiff",
  "reqsign-core",
  "reqsign-oauth2",
@@ -10395,7 +10395,7 @@ version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "45e92c073a233ebb9f55a768f8b43cffaa1cc6b0622be40aa126b5817cdcda45"
 dependencies = [
- "http 1.5.0",
+ "http 1.6.0",
  "reqsign-core",
 ]
 
@@ -10410,7 +10410,7 @@ dependencies = [
  "bytes",
  "form_urlencoded",
  "hex",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "percent-encoding",
  "reqsign-aws-v4",
@@ -10427,7 +10427,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0cf0a739c18f41381637815e414451188904a2a747b23c021d66c9cb16794d31"
 dependencies = [
  "anyhow",
- "http 1.5.0",
+ "http 1.6.0",
  "jiff",
  "log",
  "percent-encoding",
@@ -10442,7 +10442,7 @@ version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3d35c0c2e394257dfaee75101cf128372f83355133ebe50f11306a7e941bc3a"
 dependencies = [
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "reqsign-core",
  "serde",
@@ -10457,7 +10457,7 @@ checksum = "427d46a092190fdad55876b44f06402e264855c000ae162b50aeda5f49e39d27"
 dependencies = [
  "asyncband 0.8.1",
  "form_urlencoded",
- "http 1.5.0",
+ "http 1.6.0",
  "jiff",
  "reqsign-core",
  "serde",
@@ -10470,7 +10470,7 @@ version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "476ceee7a17178ea44e58b504652565f74ce6af4b2d6b37d428bae53d9ef8cc5"
 dependencies = [
- "http 1.5.0",
+ "http 1.6.0",
  "jiff",
  "reqsign-core",
  "reqsign-oauth2",
@@ -10482,7 +10482,7 @@ version = "4.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ffc8092c287b5e44c1fed568996dce1a571309258b69f5747f36bd9d30b020d9"
 dependencies = [
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "percent-encoding",
  "reqsign-core",
@@ -10498,7 +10498,7 @@ checksum = "a1c7b12b00df31702ee64f3b23d4390fe9181036a6ac2dfd540371662bca0b7d"
 dependencies = [
  "bytes",
  "form_urlencoded",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "reqsign-core",
  "rust-ini",
@@ -10513,7 +10513,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "59f31f346998c4a851d430d14b13d0753d9f60d4b973c8bd50c50c4b78acf71b"
 dependencies = [
  "anyhow",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "percent-encoding",
  "reqsign-core",
@@ -10528,7 +10528,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1e27b6cd0082e4ef662ad177d3eba5c5d45e4d59c8f5eca60521dcebbe28c515"
 dependencies = [
  "hex",
- "http 1.5.0",
+ "http 1.6.0",
  "jiff",
  "log",
  "reqsign-core",
@@ -10542,7 +10542,7 @@ version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "427c0029e669122f8743c96d7451fc845263831f1bc25efd0d2b31186602e3e8"
 dependencies = [
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "reqsign-core",
 ]
@@ -10554,7 +10554,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7a880b84ebd0f67164da9bb6a72f17007ef671b878e4dd62377bff8c59b47d99"
 dependencies = [
  "anyhow",
- "http 1.5.0",
+ "http 1.6.0",
  "log",
  "percent-encoding",
  "reqsign-core",
@@ -10568,7 +10568,7 @@ version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c01191f02ede1ba335114719cda7c46525457bc377890a44dd7a02c17a1e515a"
 dependencies = [
- "http 1.5.0",
+ "http 1.6.0",
  "jiff",
  "reqsign-core",
 ]
@@ -10586,7 +10586,7 @@ dependencies = [
  "futures-core",
  "futures-util",
  "h2 0.4.21",
- "http 1.5.0",
+ "http 1.6.0",
  "http-body 1.1.0",
  "http-body-util",
  "hyper 1.13.1",
@@ -10629,7 +10629,7 @@ checksum = "07bc3f1384cffa4f274dad2d4ddd73aed32fed8f786d96c6be8aa4e5fd3c3b58"
 dependencies = [
  "anyhow",
  "async-trait",
- "http 1.5.0",
+ "http 1.6.0",
  "reqwest",
  "thiserror 2.0.21",
  "tower-service",
@@ -12248,7 +12248,7 @@ dependencies = [
  "getrandom 0.3.4",
  "half",
  "hex",
- "http 1.5.0",
+ "http 1.6.0",
  "num-bigint 0.4.8",
  "num-traits",
  "papaya",
@@ -12743,7 +12743,7 @@ dependencies = [
  "bytes",
  "futures-channel",
  "futures-util",
- "http 1.5.0",
+ "http 1.6.0",
  "httparse",
  "js-sys",
  "thiserror 2.0.21",
@@ -12865,7 +12865,7 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "h2 0.4.21",
- "http 1.5.0",
+ "http 1.6.0",
  "http-body 1.1.0",
  "http-body-util",
  "hyper 1.13.1",
@@ -12984,7 +12984,7 @@ dependencies = [
  "bitflags 2.13.2",
  "bytes",
  "futures-util",
- "http 1.5.0",
+ "http 1.6.0",
  "http-body 1.1.0",
  "pin-project-lite",
  "tower 0.5.3",
@@ -13154,7 +13154,7 @@ checksum = "6c01152af293afb9c7c2a57e4b559c5620b421f6d133261c60dd2d0cdb38e6b8"
 dependencies = [
  "bytes",
  "data-encoding",
- "http 1.5.0",
+ "http 1.6.0",
  "httparse",
  "log",
  "native-tls",
@@ -14082,7 +14082,7 @@ dependencies = [
  "crc-fast",
  "crc32fast",
  "futures",
- "http 1.5.0",
+ "http 1.6.0",
  "hyper 1.13.1",
  "jiff",
  "more-asserts",
@@ -14151,7 +14151,7 @@ dependencies = [
  "async-trait",
  "bytes",
  "gearhash",
- "http 1.5.0",
+ "http 1.6.0",
  "itertools 0.14.0",
  "jiff",
  "more-asserts",

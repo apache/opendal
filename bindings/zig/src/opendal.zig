@@ -105,7 +105,14 @@ pub const Operator = struct {
     }
 
     pub fn delete(self: *const Operator, path: [:0]const u8) !void {
-        if (c.opendal_operator_delete(self.inner, path.ptr)) |err| {
+        return self.deleteWith(path, null);
+    }
+
+    /// Deletes `path` with the supplied options, or the defaults for `null`.
+    /// The caller owns the options and must keep them valid and unchanged
+    /// until this call returns.
+    pub fn deleteWith(self: *const Operator, path: [:0]const u8, options: ?*const c.opendal_delete_options) !void {
+        if (c.opendal_operator_delete_with(self.inner, path.ptr, options)) |err| {
             defer c.opendal_error_free(err);
             return errorFromCode(err.*.code);
         }
@@ -534,6 +541,36 @@ test "operator advanced operations" {
     // Test delete operation
     // try op.delete("/testdir/renamed.txt");
     try testing.expect(!try op.exists("/testdir/renamed.txt"));
+}
+
+test "deleteWith scopes recursive deletion to the directory" {
+    var op = try Operator.init("memory", null);
+    defer op.deinit();
+
+    try op.write("logs/nested/file.txt", "remove");
+    try op.write("logs-archive/file.txt", "keep");
+    try testing.expectError(error.Unexpected, op.delete("logs/"));
+    try testing.expect(try op.exists("logs/nested/file.txt"));
+
+    const options = c.opendal_delete_options_new();
+    defer c.opendal_delete_options_free(options);
+    c.opendal_delete_options_set_recursive(options, true);
+    try op.deleteWith("logs/", options);
+
+    try testing.expect(!try op.exists("logs/nested/file.txt"));
+    try testing.expect(try op.exists("logs-archive/file.txt"));
+}
+
+test "deleteWith preserves the file when a condition is unsupported" {
+    var op = try Operator.init("memory", null);
+    defer op.deinit();
+    try op.write("file.txt", "keep");
+
+    const options = c.opendal_delete_options_new();
+    defer c.opendal_delete_options_free(options);
+    c.opendal_delete_options_set_if_match(options, "\"etag\"");
+    try testing.expectError(error.Unsupported, op.deleteWith("file.txt", options));
+    try testing.expect(try op.exists("file.txt"));
 }
 
 test "operator info" {

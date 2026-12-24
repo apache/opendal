@@ -301,6 +301,12 @@ TEST_F(OpendalCancelTest, PreCancelledTokenReturnsCancelledAndZeroesOutputs)
     // 7. rename
     expect_cancelled(opendal_operator_rename_with_cancel(this->op, "seed.txt", "dst.txt", token));
 
+    opendal_rename_options* rename_opts = opendal_rename_options_new();
+    opendal_rename_options_set_if_not_exists(rename_opts, true);
+    expect_cancelled(opendal_operator_rename_with_options_and_cancel(
+        this->op, "seed.txt", "dst.txt", rename_opts, token));
+    opendal_rename_options_free(rename_opts);
+
     // 8. copy
     expect_cancelled(
         opendal_operator_copy_with_cancel(this->op, "seed.txt", "dst.txt", nullptr, token));

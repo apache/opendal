@@ -720,6 +720,29 @@ typedef struct opendal_read_options opendal_read_options;
 typedef struct opendal_reader_options opendal_reader_options;
 
 /**
+ * \brief Options for rename operations.
+ *
+ * The condition checks the destination file, never the source. A missing
+ * source fails the rename with `OPENDAL_NOT_FOUND`; when a
+ * condition error applies at the same time, which error the rename returns
+ * is unspecified.
+ *
+ * See the conditional operation specification
+ * for the complete cross-operation contract.
+ *
+ * Allocate with `opendal_rename_options_new()` and release with
+ * `opendal_rename_options_free()`. Pass NULL to an operation to use its default
+ * options. The handle can be reused across operations. Keep it valid and unchanged
+ * until each call using it returns.
+ *
+ * @see opendal_operator_rename_with
+ * @see opendal_rename_options_new
+ * @see opendal_rename_options_free
+ * @see opendal_rename_options_set_if_not_exists
+ */
+typedef struct opendal_rename_options opendal_rename_options;
+
+/**
  * \brief Options for restore operations.
  *
  * The condition checks the file currently stored at the restore path. The
@@ -2541,6 +2564,40 @@ struct opendal_error *opendal_operator_rename_with_cancel(const struct opendal_o
                                                           const char *src,
                                                           const char *dest,
                                                           const struct opendal_cancel_token *cancel);
+
+/**
+ * \brief Rename `src` to `dest` with optional destination conditions.
+ *
+ * Pass NULL for `opts` to use the defaults of `opendal_operator_rename`.
+ * Returns NULL on success. Free any returned error with `opendal_error_free`.
+ *
+ * # Safety
+ *
+ * `src` and `dest` must be valid NUL-terminated UTF-8 strings. Keep the paths
+ * and any non-NULL options handle valid and unchanged until the call returns.
+ */
+struct opendal_error *opendal_operator_rename_with(const struct opendal_operator *op,
+                                                   const char *src,
+                                                   const char *dest,
+                                                   const struct opendal_rename_options *opts);
+
+/**
+ * \brief Rename `src` to `dest` with options and optional cancellation.
+ *
+ * Pass NULL for `opts` to use defaults and NULL for `cancel` to run without
+ * cancellation. Returns NULL on success. Free any error with `opendal_error_free`.
+ *
+ * # Safety
+ *
+ * `src` and `dest` must be valid NUL-terminated UTF-8 strings. Keep the paths
+ * and any non-NULL options handle valid and unchanged until the call returns.
+ * A non-NULL cancellation token must remain valid for the duration of the call.
+ */
+struct opendal_error *opendal_operator_rename_with_options_and_cancel(const struct opendal_operator *op,
+                                                                      const char *src,
+                                                                      const char *dest,
+                                                                      const struct opendal_rename_options *opts,
+                                                                      const struct opendal_cancel_token *cancel);
 
 /**
  * \brief Blocking copy the object in `path`.
@@ -4995,6 +5052,39 @@ void opendal_copy_options_set_replace_metadata(struct opendal_copy_options *opts
  * @param opts A handle returned by opendal_copy_options_new(), or NULL.
  */
 void opendal_copy_options_free(struct opendal_copy_options *opts);
+
+/**
+ * \brief Allocate an opaque opendal_rename_options handle with default options.
+ *
+ * @return A handle to release with opendal_rename_options_free().
+ */
+struct opendal_rename_options *opendal_rename_options_new(void);
+
+/**
+ * \brief Set `if_not_exists`.
+ *
+ * Rename only when no file exists at the destination path.
+ *
+ * The condition succeeds when the destination path is empty. An
+ * existing destination file fails the rename with
+ * `OPENDAL_CONDITION_NOT_MATCH`.
+ *
+ * The operation returns `OPENDAL_UNSUPPORTED` when the
+ * service does not advertise
+ * `OPENDAL_CAP_RENAME_WITH_IF_NOT_EXISTS`.
+ *
+ * @param opts The opendal_rename_options to modify, or NULL for a no-op.
+ * @param if_not_exists The value to set.
+ */
+void opendal_rename_options_set_if_not_exists(struct opendal_rename_options *opts,
+                                              bool if_not_exists);
+
+/**
+ * \brief Release a opendal_rename_options handle.
+ *
+ * @param opts A handle returned by opendal_rename_options_new(), or NULL.
+ */
+void opendal_rename_options_free(struct opendal_rename_options *opts);
 
 /**
  * \brief Allocate an opaque opendal_restore_options handle with default options.

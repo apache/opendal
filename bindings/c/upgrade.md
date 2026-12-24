@@ -1,5 +1,14 @@
 # Unreleased
 
+## Conditional rename
+
+Use `opendal_operator_rename_with` or `opendal_operator_rename_with_options_and_cancel`
+with an `opendal_rename_options` handle from `opendal_rename_options_new`.
+Set `opendal_rename_options_set_if_not_exists(opts, true)` to require an absent
+destination, then release the handle with `opendal_rename_options_free`.
+The new symbols extend the ABI. Existing callers can keep using
+`opendal_operator_rename` and `opendal_operator_rename_with_cancel`.
+
 ## Restore a file
 
 `opendal_operator_restore` recovers a deleted file. To select a version,

@@ -164,6 +164,13 @@ var (
 	_ func(chunk uint) WithCopyFn                     = CopyWithChunk
 )
 
+var (
+	_ func(*Operator, context.Context, string, string) error                  = (*Operator).Rename
+	_ func(*Operator, context.Context, string, string, ...WithRenameFn) error = (*Operator).RenameWithOptions
+	_ func(*renameOptions)                                                    = WithRenameFn(nil)
+	_ func(bool) WithRenameFn                                                 = RenameWithIfNotExists
+)
+
 // exportedFuncs returns the sorted package-level functions whose names start
 // with prefix.
 func exportedFuncs(t *testing.T, prefix string) []string {
@@ -292,6 +299,51 @@ func TestCopyOptionsExportedSet(t *testing.T) {
 	}
 	if !slices.Equal(options, want) {
 		t.Fatalf("exported copy options = %v, want %v", options, want)
+	}
+}
+
+func TestRenameOptionsExportedSet(t *testing.T) {
+	options := exportedFuncs(t, "RenameWith")
+	want := []string{"RenameWithIfNotExists"}
+	if !slices.Equal(options, want) {
+		t.Fatalf("exported rename options = %v, want %v", options, want)
+	}
+}
+
+func TestRenameOptionsOnFs(t *testing.T) {
+	requireLocalCLibrary(t)
+	op, err := NewOperator("fs", OperatorOptions{"root": t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer op.Close()
+	ctx := t.Context()
+	if _, err := op.Write(ctx, "dest", []byte("original")); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		src  string
+		opts []WithRenameFn
+	}{
+		{"omitted", nil},
+		{"explicit-false", []WithRenameFn{RenameWithIfNotExists(false)}},
+		{"last-wins", []WithRenameFn{RenameWithIfNotExists(true), nil, RenameWithIfNotExists(false)}},
+	} {
+		if _, err := op.Write(ctx, tc.src, []byte(tc.src)); err != nil {
+			t.Fatal(err)
+		}
+		if err := op.RenameWithOptions(ctx, tc.src, "dest", tc.opts...); err != nil {
+			t.Fatal(err)
+		}
+		if data, err := op.Read(ctx, "dest"); err != nil || string(data) != tc.src {
+			t.Fatalf("Read(dest) = %q, %v, want %q", data, err, tc.src)
+		}
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	err = op.RenameWithOptions(cancelled, "dest", "other", RenameWithIfNotExists(true))
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("RenameWithOptions = %v, want context.Canceled", err)
 	}
 }
 

@@ -2596,6 +2596,57 @@ func newOpendalCopyOptions(ffi *bindings, o *copyOptions) (*opendalCopyOptions, 
 	return cOpts, nil
 }
 
+// WithRenameFn is a functional option for rename operations.
+//
+// The condition checks the destination file, never the source. A missing
+// source fails the rename with an `*Error` whose `Code()` is `CodeNotFound`; when a
+// condition error applies at the same time, which error the rename returns
+// is unspecified.
+//
+// See the conditional operation specification
+// for the complete cross-operation contract.
+type WithRenameFn func(*renameOptions)
+
+// RenameWithIfNotExists sets the if_not_exists option.
+//
+// Rename only when no file exists at the destination path.
+//
+// The condition succeeds when the destination path is empty. An
+// existing destination file fails the rename with
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.RenameWithIfNotExists`.
+func RenameWithIfNotExists(ifNotExists bool) WithRenameFn {
+	return func(o *renameOptions) {
+		o.ifNotExists = ifNotExists
+	}
+}
+
+type renameOptions struct {
+	ifNotExists bool
+}
+
+func parseRenameOptions(opts ...WithRenameFn) *renameOptions {
+	o := &renameOptions{}
+	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
+		opt(o)
+	}
+	return o
+}
+
+// newOpendalRenameOptions builds the C options from o. On error it frees
+// them. On success, the caller frees the handle, which owns copies of its inputs.
+func newOpendalRenameOptions(ffi *bindings, o *renameOptions) (*opendalRenameOptions, error) {
+	cOpts := ffi.cRenameOptionsNew()
+	ffi.cRenameOptionsSetIfNotExists(cOpts, o.ifNotExists)
+	return cOpts, nil
+}
+
 // WithRestoreFn is a functional option for restore operations.
 //
 // The condition checks the file currently stored at the restore path. The
@@ -2776,6 +2827,9 @@ type optionsBindings struct {
 	cCopyOptionsSetChunk                      func(*opendalCopyOptions, uint)
 	cCopyOptionsSetReplaceMetadata            func(*opendalCopyOptions, bool)
 	cCopyOptionsFree                          func(*opendalCopyOptions)
+	cRenameOptionsNew                         func() *opendalRenameOptions
+	cRenameOptionsSetIfNotExists              func(*opendalRenameOptions, bool)
+	cRenameOptionsFree                        func(*opendalRenameOptions)
 	cRestoreOptionsNew                        func() *opendalRestoreOptions
 	cRestoreOptionsSetVersion                 func(*opendalRestoreOptions, *byte)
 	cRestoreOptionsSetIfNotExists             func(*opendalRestoreOptions, bool)
@@ -2883,6 +2937,9 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_copy_options_set_chunk", &ffi.cCopyOptionsSetChunk},
 		{"opendal_copy_options_set_replace_metadata", &ffi.cCopyOptionsSetReplaceMetadata},
 		{"opendal_copy_options_free", &ffi.cCopyOptionsFree},
+		{"opendal_rename_options_new", &ffi.cRenameOptionsNew},
+		{"opendal_rename_options_set_if_not_exists", &ffi.cRenameOptionsSetIfNotExists},
+		{"opendal_rename_options_free", &ffi.cRenameOptionsFree},
 		{"opendal_restore_options_new", &ffi.cRestoreOptionsNew},
 		{"opendal_restore_options_set_version", &ffi.cRestoreOptionsSetVersion},
 		{"opendal_restore_options_set_if_not_exists", &ffi.cRestoreOptionsSetIfNotExists},

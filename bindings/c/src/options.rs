@@ -3020,6 +3020,77 @@ impl opendal_copy_options {
     }
 }
 
+/// \brief Options for rename operations.
+///
+/// The condition checks the destination file, never the source. A missing
+/// source fails the rename with `OPENDAL_NOT_FOUND`; when a
+/// condition error applies at the same time, which error the rename returns
+/// is unspecified.
+///
+/// See the conditional operation specification
+/// for the complete cross-operation contract.
+///
+/// Allocate with `opendal_rename_options_new()` and release with
+/// `opendal_rename_options_free()`. Pass NULL to an operation to use its default
+/// options. The handle can be reused across operations. Keep it valid and unchanged
+/// until each call using it returns.
+///
+/// @see opendal_operator_rename_with
+/// @see opendal_rename_options_new
+/// @see opendal_rename_options_free
+/// @see opendal_rename_options_set_if_not_exists
+#[derive(Default)]
+pub struct opendal_rename_options {
+    inner: options::RenameOptions,
+}
+
+impl opendal_rename_options {
+    /// \brief Allocate an opaque opendal_rename_options handle with default options.
+    ///
+    /// @return A handle to release with opendal_rename_options_free().
+    #[no_mangle]
+    pub extern "C" fn opendal_rename_options_new() -> *mut Self {
+        Box::into_raw(Box::new(Self::default()))
+    }
+
+    /// \brief Set `if_not_exists`.
+    ///
+    /// Rename only when no file exists at the destination path.
+    ///
+    /// The condition succeeds when the destination path is empty. An
+    /// existing destination file fails the rename with
+    /// `OPENDAL_CONDITION_NOT_MATCH`.
+    ///
+    /// The operation returns `OPENDAL_UNSUPPORTED` when the
+    /// service does not advertise
+    /// `OPENDAL_CAP_RENAME_WITH_IF_NOT_EXISTS`.
+    ///
+    /// @param opts The opendal_rename_options to modify, or NULL for a no-op.
+    /// @param if_not_exists The value to set.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_rename_options_set_if_not_exists(
+        opts: *mut opendal_rename_options,
+        if_not_exists: bool,
+    ) {
+        if let Some(opts) = opts.as_mut() {
+            opts.inner.if_not_exists = if_not_exists;
+        }
+    }
+
+    /// \brief Release a opendal_rename_options handle.
+    ///
+    /// @param opts A handle returned by opendal_rename_options_new(), or NULL.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_rename_options_free(opts: *mut opendal_rename_options) {
+        if !opts.is_null() {
+            drop(Box::from_raw(opts));
+        }
+    }
+    pub(crate) fn to_core(&self) -> options::RenameOptions {
+        self.inner.clone()
+    }
+}
+
 /// \brief Options for restore operations.
 ///
 /// The condition checks the file currently stored at the restore path. The

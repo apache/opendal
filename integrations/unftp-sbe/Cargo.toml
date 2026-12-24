@@ -36,7 +36,7 @@ unftp-core = "0.1.1"
 
 [dev-dependencies]
 anyhow = "1"
-libunftp = "0.25.1"
+libunftp = "0.27.2"
 opendal = { version = "0.60.0", path = "../../rust/opendal", features = [
   "services-fs",
   "services-s3",

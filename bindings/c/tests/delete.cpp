@@ -33,6 +33,8 @@ ASSERT_SIGNATURE(opendal_delete_options_set_if_match,
     void (*)(struct opendal_delete_options*, const char*));
 ASSERT_SIGNATURE(opendal_delete_options_set_if_none_match,
     void (*)(struct opendal_delete_options*, const char*));
+ASSERT_SIGNATURE(opendal_delete_options_set_if_not_changed,
+    void (*)(struct opendal_delete_options*, const struct opendal_metadata*));
 ASSERT_SIGNATURE(opendal_delete_options_set_if_version_match,
     void (*)(struct opendal_delete_options*, const char*));
 ASSERT_SIGNATURE(opendal_delete_options_set_if_version_not_match,
@@ -55,6 +57,7 @@ ASSERT_SIGNATURE(opendal_deleter_options_free, void (*)(opendal_deleter_options*
 
 TEST(OpendalDeleteOptionsTest, NullPointerGuards)
 {
+    opendal_delete_options_set_if_not_changed(nullptr, nullptr);
     opendal_deleter_options_set_concurrent(nullptr, 4);
     opendal_deleter_options_free(nullptr);
     opendal_delete_options_set_if_match(nullptr, "value");
@@ -171,6 +174,33 @@ TEST_F(OpendalDeleteOptionsMemoryTest, ETagAndVersionConditions)
         EXPECT_FALSE(exists("file"));
         opendal_delete_options_free(opts);
     }
+}
+
+TEST_F(OpendalDeleteOptionsMemoryTest, IfNotChangedCopiesAndClearsMetadata)
+{
+    write("file");
+    opendal_metadata* meta = nullptr;
+    ASSERT_EQ(opendal_operator_stat(p, "file", &meta), nullptr);
+    opendal_delete_options* opts = opendal_delete_options_new();
+    opendal_delete_options_set_if_not_changed(opts, meta);
+    opendal_metadata_free(meta);
+    // Memory returns neither a version nor an ETag.
+    EXPECT_EQ(delete_code("file", opts), OPENDAL_CONFIG_INVALID);
+
+    meta = opendal_metadata_new_for_condition(nullptr, "\"original\"");
+    ASSERT_NE(meta, nullptr);
+    opendal_delete_options_set_if_not_changed(opts, meta);
+    opendal_metadata_free(meta);
+    opendal_delete_options_set_if_match(opts, "\"other\"");
+    EXPECT_EQ(delete_code("file", opts), OPENDAL_CONDITION_NOT_MATCH);
+    opendal_delete_options_set_if_match(opts, nullptr);
+    EXPECT_EQ(delete_code("file", opts), OPENDAL_UNSUPPORTED);
+    EXPECT_TRUE(exists("file"));
+
+    opendal_delete_options_set_if_not_changed(opts, nullptr);
+    EXPECT_EQ(delete_code("file", opts), -1);
+    EXPECT_FALSE(exists("file"));
+    opendal_delete_options_free(opts);
 }
 
 // Deleting a missing path succeeds with no options and with recursive.

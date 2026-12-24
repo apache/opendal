@@ -535,10 +535,10 @@ typedef struct opendal_copy_options opendal_copy_options;
  * \brief Options for delete operations.
  *
  * C supports the ETag conditions `if_match` and `if_none_match` and the version
- * conditions `if_version_match` and `if_version_not_match`. `recursive` controls
- * traversal. Selecting a version with `version` fails with `OPENDAL_UNSUPPORTED`
- * if the operator lacks `OPENDAL_CAP_DELETE_WITH_VERSION`, even if the path is
- * missing.
+ * conditions `if_version_match` and `if_version_not_match`. `if_not_changed`
+ * derives a condition from metadata. `recursive` controls traversal. Selecting a
+ * version with `version` fails with `OPENDAL_UNSUPPORTED` if the operator lacks
+ * `OPENDAL_CAP_DELETE_WITH_VERSION`, even if the path is missing.
  *
  * Each condition checks the file currently stored at the delete path, and
  * every condition must hold for the delete to proceed:
@@ -572,6 +572,7 @@ typedef struct opendal_copy_options opendal_copy_options;
  * @see opendal_delete_options_set_if_none_match
  * @see opendal_delete_options_set_if_version_match
  * @see opendal_delete_options_set_if_version_not_match
+ * @see opendal_delete_options_set_if_not_changed
  */
 typedef struct opendal_delete_options opendal_delete_options;
 
@@ -764,7 +765,9 @@ typedef struct opendal_stat_options opendal_stat_options;
  *   visible file unchanged.
  *   `opendal_operator_writer_with()` does not access storage, so depending on the
  *   service, a check against the stored file fails `opendal_writer_write()` or
- *   `opendal_writer_close()` on the returned writer.
+ *   `opendal_writer_close()` on the returned writer. Combining `if_not_changed` with a
+ *   conflicting `if_match` or `if_version_match` fails before the writer
+ *   exists, without accessing storage.
  * - A condition the service does not advertise through its capability fails
  *   the write with `OPENDAL_UNSUPPORTED`; OpenDAL never
  *   silently drops a condition. A service that cannot preserve a
@@ -798,6 +801,7 @@ typedef struct opendal_stat_options opendal_stat_options;
  * @see opendal_write_options_set_if_version_match
  * @see opendal_write_options_set_if_version_not_match
  * @see opendal_write_options_set_expires
+ * @see opendal_write_options_set_if_not_changed
  */
 typedef struct opendal_write_options opendal_write_options;
 
@@ -1346,6 +1350,20 @@ void opendal_operator_layers_add_timeout(struct opendal_operator_layers *layers,
  * \brief Free the allocated memory used by opendal_operator_layers.
  */
 void opendal_operator_layers_free(struct opendal_operator_layers *ptr);
+
+/**
+ * \brief Reconstruct metadata for a condition from a saved version and ETag.
+ *
+ * Pass NULL for each absent field. An empty string is an explicit value.
+ * The function copies both strings before returning. If both are absent,
+ * the operation checks the resulting metadata for a usable identity.
+ *
+ * @param version A readable NUL-terminated UTF-8 version, or NULL.
+ * @param etag A readable NUL-terminated UTF-8 ETag, or NULL.
+ * @return Metadata to release with opendal_metadata_free(), or NULL on
+ * invalid UTF-8 or oversized input. Check for NULL before setting a condition.
+ */
+struct opendal_metadata *opendal_metadata_new_for_condition(const char *version, const char *etag);
 
 /**
  * \brief Free the heap-allocated metadata used by opendal_metadata
@@ -3505,6 +3523,32 @@ void opendal_delete_options_set_if_version_not_match(struct opendal_delete_optio
                                                      const char *if_version_not_match);
 
 /**
+ * \brief Set `if_not_changed`.
+ *
+ * Delete only when the file at the delete path still has the identity
+ * recorded in this metadata.
+ *
+ * Pass metadata previously returned by OpenDAL for the same path.
+ * OpenDAL derives a version match when the service supports version
+ * conditions and the metadata contains a version. Otherwise it uses a
+ * non-weak ETag if present. A changed or missing file fails the delete
+ * with `OPENDAL_CONDITION_NOT_MATCH`, as does combining this
+ * option with a conflicting `if_match` or `if_version_match` value.
+ *
+ * The operation returns `OPENDAL_UNSUPPORTED` when the
+ * service does not support the derived primitive condition, and
+ * `OPENDAL_CONFIG_INVALID` when the metadata contains neither
+ * a version nor a non-weak ETag.
+ *
+ * The setter copies the metadata before returning. The caller retains ownership.
+ *
+ * @param opts The opendal_delete_options to modify, or NULL for a no-op.
+ * @param if_not_changed A valid `opendal_metadata` for the duration of the call, or NULL to clear.
+ */
+void opendal_delete_options_set_if_not_changed(struct opendal_delete_options *opts,
+                                               const struct opendal_metadata *if_not_changed);
+
+/**
  * \brief Release a opendal_delete_options handle.
  *
  * @param opts A handle returned by opendal_delete_options_new(), or NULL.
@@ -4534,6 +4578,32 @@ void opendal_write_options_set_if_version_not_match(struct opendal_write_options
  * @param expires Lifetime in nanoseconds. Zero is an explicit value.
  */
 void opendal_write_options_set_expires(struct opendal_write_options *opts, uint64_t expires);
+
+/**
+ * \brief Set `if_not_changed`.
+ *
+ * Write only when the file at the write path still has the identity
+ * recorded in this metadata.
+ *
+ * Pass metadata previously returned by OpenDAL for the same path.
+ * OpenDAL derives a version match when the service supports version
+ * conditions and the metadata contains a version. Otherwise it uses a
+ * non-weak ETag if present. A changed or missing file fails the write
+ * with `OPENDAL_CONDITION_NOT_MATCH`, as does combining this
+ * option with a conflicting `if_match` or `if_version_match` value.
+ *
+ * The operation returns `OPENDAL_UNSUPPORTED` when the
+ * service does not support the derived primitive condition, and
+ * `OPENDAL_CONFIG_INVALID` when the metadata contains neither
+ * a version nor a non-weak ETag.
+ *
+ * The setter copies the metadata before returning. The caller retains ownership.
+ *
+ * @param opts The opendal_write_options to modify, or NULL for a no-op.
+ * @param if_not_changed A valid `opendal_metadata` for the duration of the call, or NULL to clear.
+ */
+void opendal_write_options_set_if_not_changed(struct opendal_write_options *opts,
+                                              const struct opendal_metadata *if_not_changed);
 
 /**
  * \brief Release a opendal_write_options handle.

@@ -138,18 +138,19 @@ var (
 // The copy options released before options.go was generated from core.
 // The generator must keep each of them with this exact signature.
 var (
-	_ func(*copyOptions)                        = WithCopyFn(nil)
-	_ func(ifNotExists bool) WithCopyFn         = CopyWithIfNotExists
-	_ func(ifNoneMatch string) WithCopyFn       = CopyWithIfNoneMatch
-	_ func(ifVersionMatch string) WithCopyFn    = CopyWithIfVersionMatch
-	_ func(ifVersionNotMatch string) WithCopyFn = CopyWithIfVersionNotMatch
-	_ func(contentType string) WithCopyFn       = CopyWithContentType
-	_ func(contentLanguage string) WithCopyFn   = CopyWithContentLanguage
-	_ func(ifMatch string) WithCopyFn           = CopyWithIfMatch
-	_ func(sourceVersion string) WithCopyFn     = CopyWithSourceVersion
-	_ func(length uint64) WithCopyFn            = CopyWithSourceContentLengthHint
-	_ func(concurrent uint) WithCopyFn          = CopyWithConcurrent
-	_ func(chunk uint) WithCopyFn               = CopyWithChunk
+	_ func(*copyOptions)                              = WithCopyFn(nil)
+	_ func(userMetadata map[string]string) WithCopyFn = CopyWithUserMetadata
+	_ func(ifNotExists bool) WithCopyFn               = CopyWithIfNotExists
+	_ func(ifNoneMatch string) WithCopyFn             = CopyWithIfNoneMatch
+	_ func(ifVersionMatch string) WithCopyFn          = CopyWithIfVersionMatch
+	_ func(ifVersionNotMatch string) WithCopyFn       = CopyWithIfVersionNotMatch
+	_ func(contentType string) WithCopyFn             = CopyWithContentType
+	_ func(contentLanguage string) WithCopyFn         = CopyWithContentLanguage
+	_ func(ifMatch string) WithCopyFn                 = CopyWithIfMatch
+	_ func(sourceVersion string) WithCopyFn           = CopyWithSourceVersion
+	_ func(length uint64) WithCopyFn                  = CopyWithSourceContentLengthHint
+	_ func(concurrent uint) WithCopyFn                = CopyWithConcurrent
+	_ func(chunk uint) WithCopyFn                     = CopyWithChunk
 )
 
 // exportedFuncs returns the sorted package-level functions whose names start
@@ -269,6 +270,7 @@ func TestCopyOptionsExportedSet(t *testing.T) {
 		"CopyWithContentType", "CopyWithIfMatch", "CopyWithIfNoneMatch",
 		"CopyWithIfNotExists", "CopyWithIfVersionMatch", "CopyWithIfVersionNotMatch",
 		"CopyWithReplaceMetadata", "CopyWithSourceContentLengthHint", "CopyWithSourceVersion",
+		"CopyWithUserMetadata",
 	}
 	if !slices.Equal(options, want) {
 		t.Fatalf("exported copy options = %v, want %v", options, want)
@@ -1724,6 +1726,9 @@ func TestCopyOptionsOnFs(t *testing.T) {
 		name string
 		opts []WithCopyFn
 	}{
+		{"unset_metadata", []WithCopyFn{
+			CopyWithUserMetadata(map[string]string{"channel": "stable"}), CopyWithUserMetadata(nil),
+		}},
 		{"execution", []WithCopyFn{CopyWithChunk(3), CopyWithConcurrent(4), CopyWithSourceContentLengthHint(10)}},
 		{"zero_values", []WithCopyFn{
 			CopyWithIfNotExists(false), CopyWithConcurrent(0), CopyWithChunk(0),
@@ -1746,8 +1751,10 @@ func TestCopyOptionsOnFs(t *testing.T) {
 	}
 
 	for name, option := range map[string]WithCopyFn{
-		"content_type":     CopyWithContentType("text/html"),
-		"content_language": CopyWithContentLanguage("fr-CA"),
+		"content_type":        CopyWithContentType("text/html"),
+		"content_language":    CopyWithContentLanguage("fr-CA"),
+		"user_metadata":       CopyWithUserMetadata(map[string]string{"channel": "stable"}),
+		"empty_user_metadata": CopyWithUserMetadata(map[string]string{}),
 	} {
 		if err := op.Copy(ctx, "file", "dest", option); err == nil || code(err) != CodeConfigInvalid {
 			t.Fatalf("Copy with %s and no replacement = %v, want CodeConfigInvalid", name, err)
@@ -1832,6 +1839,16 @@ func TestCopyOptionsReachC(t *testing.T) {
 	ffi.cCopyOptionsSetIfNotExists = func(_ *opendalCopyOptions, value bool) {
 		got["if_not_exists"] = value
 	}
+	ffi.cCopyOptionsSetUserMetadata = func(_ *opendalCopyOptions, pairs *opendalWriteUserMetadataPair, length uint) {
+		if pairs == nil {
+			t.Fatal("a supplied map requires a non-NULL pointer")
+		}
+		metadata := map[string]string{}
+		for _, pair := range unsafe.Slice(pairs, length) {
+			metadata[BytePtrToString(pair.key)] = BytePtrToString(pair.value)
+		}
+		got["user_metadata"] = metadata
+	}
 	ffi.cCopyOptionsSetReplaceMetadata = func(_ *opendalCopyOptions, value bool) {
 		got["replace_metadata"] = value
 	}
@@ -1855,6 +1872,7 @@ func TestCopyOptionsReachC(t *testing.T) {
 		CopyWithIfVersionNotMatch("v3"),
 		CopyWithContentType("text/html"),
 		CopyWithContentLanguage("fr-CA"),
+		CopyWithUserMetadata(map[string]string{"channel": "stable", "release": "2026.12"}),
 		CopyWithSourceVersion("v1"),
 		CopyWithSourceContentLengthHint(4096),
 		CopyWithConcurrent(4),
@@ -1874,6 +1892,7 @@ func TestCopyOptionsReachC(t *testing.T) {
 		"content_language":           "fr-CA",
 		"source_version":             "v1",
 		"replace_metadata":           true,
+		"user_metadata":              map[string]string{"channel": "stable", "release": "2026.12"},
 		"source_content_length_hint": uint64(4096),
 		"concurrent":                 uint(4),
 		"chunk":                      uint(1024),
@@ -1890,13 +1909,15 @@ func TestCopyOptionsReachC(t *testing.T) {
 		CopyWithIfVersionNotMatch(""),
 		CopyWithContentType(""),
 		CopyWithContentLanguage(""),
+		CopyWithUserMetadata(map[string]string{}),
 		CopyWithSourceVersion(""),
 		CopyWithConcurrent(0),
 		CopyWithChunk(0),
 	))
 	want = map[string]any{"if_not_exists": false, "replace_metadata": false, "if_match": "", "source_version": "",
 		"if_none_match": "", "if_version_match": "", "if_version_not_match": "",
-		"content_type": "", "content_language": "",
+		"user_metadata": map[string]string{},
+		"content_type":  "", "content_language": "",
 	}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("zero options reached C setters %v, err %v, want %v", got, err, want)
@@ -1923,6 +1944,12 @@ func TestCopyOptionsRejectInvalidStrings(t *testing.T) {
 		"content_type":         CopyWithContentType,
 		"content_language":     CopyWithContentLanguage,
 		"source_version":       CopyWithSourceVersion,
+		"user_metadata_key": func(key string) WithCopyFn {
+			return CopyWithUserMetadata(map[string]string{key: "v"})
+		},
+		"user_metadata_value": func(value string) WithCopyFn {
+			return CopyWithUserMetadata(map[string]string{"k": value})
+		},
 	}
 	for name, opt := range options {
 		for _, value := range []string{"a\x00b", "\xff"} {
@@ -1946,6 +1973,9 @@ func TestCopyOptionsRejectInvalidStrings(t *testing.T) {
 					*setter = func(*opendalCopyOptions, *byte) {
 						setterCalled = true
 					}
+				}
+				ffi.cCopyOptionsSetUserMetadata = func(*opendalCopyOptions, *opendalWriteUserMetadataPair, uint) {
+					setterCalled = true
 				}
 				ffi.cCopyOptionsSetConcurrent = func(*opendalCopyOptions, uint) {
 					setterCalled = true

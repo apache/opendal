@@ -2407,6 +2407,7 @@ impl opendal_write_options {
 /// @see opendal_copy_options_set_source_content_length_hint
 /// @see opendal_copy_options_set_content_type
 /// @see opendal_copy_options_set_content_language
+/// @see opendal_copy_options_set_user_metadata
 /// @see opendal_copy_options_set_concurrent
 /// @see opendal_copy_options_set_chunk
 /// @see opendal_copy_options_set_replace_metadata
@@ -2699,6 +2700,46 @@ impl opendal_copy_options {
                 Some(copy_option_string(content_language, field_name))
             };
         }
+    }
+
+    /// \brief Set `user_metadata`.
+    ///
+    /// Store these entries as the destination's complete user metadata.
+    ///
+    /// Requires `replace_metadata`. The operation returns
+    /// `OPENDAL_UNSUPPORTED` without
+    /// `OPENDAL_CAP_COPY_WITH_USER_METADATA`, even for an empty map.
+    ///
+    /// The setter copies the array and its strings before returning. It skips pairs
+    /// with a NULL key or value and keeps the last value for a duplicate key.
+    ///
+    /// @param opts The opendal_copy_options to modify, or NULL for a no-op.
+    /// @param pairs Pairs with nul-terminated UTF-8 strings. NULL clears the option.
+    /// @param len The number of pairs. With non-NULL pairs, 0 sets an empty map.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_copy_options_set_user_metadata(
+        opts: *mut opendal_copy_options,
+        pairs: *const opendal_write_user_metadata_pair,
+        len: usize,
+    ) {
+        let Some(opts) = opts.as_mut() else {
+            return;
+        };
+        if pairs.is_null() {
+            opts.inner.user_metadata = None;
+            return;
+        }
+        let pairs = std::slice::from_raw_parts(pairs, len);
+        let mut metadata = HashMap::with_capacity(pairs.len());
+        for pair in pairs {
+            if pair.key.is_null() || pair.value.is_null() {
+                continue;
+            }
+            let key = copy_option_string(pair.key, "user metadata key");
+            let value = copy_option_string(pair.value, "user metadata value");
+            metadata.insert(key, value);
+        }
+        opts.inner.user_metadata = Some(metadata);
     }
 
     /// \brief Set `concurrent`.

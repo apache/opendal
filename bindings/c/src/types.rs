@@ -22,11 +22,11 @@ use std::os::raw::c_char;
 use opendal::raw::Timestamp;
 use opendal::{Error, ErrorKind};
 
-/// \brief A key-value pair for write user metadata.
+/// \brief A key-value pair for write and copy user metadata.
 ///
-/// Pass an array of these pairs to `opendal_write_options_set_user_metadata()`,
-/// which copies the array and its strings before returning. A pair whose
-/// `key` or `value` is NULL is skipped.
+/// `opendal_write_options_set_user_metadata()` and `opendal_copy_options_set_user_metadata()`
+/// copy the array and its strings before returning. Both setters skip pairs
+/// whose `key` or `value` is NULL.
 #[repr(C)]
 pub struct opendal_write_user_metadata_pair {
     /// The metadata key as a nul-terminated UTF-8 string.
@@ -620,6 +620,18 @@ mod option_tests {
                 opts,
                 c"fr-CA".as_ptr(),
             );
+            let pairs = [
+                (c"channel".as_ptr(), c"staging".as_ptr()),
+                (c"channel".as_ptr(), c"stable".as_ptr()),
+                (c"ignored".as_ptr(), std::ptr::null()),
+                (std::ptr::null(), c"ignored".as_ptr()),
+            ]
+            .map(|(key, value)| opendal_write_user_metadata_pair { key, value });
+            opendal_copy_options::opendal_copy_options_set_user_metadata(
+                opts,
+                pairs.as_ptr(),
+                pairs.len(),
+            );
             assert_eq!(
                 (*opts).to_core(),
                 options::CopyOptions {
@@ -627,6 +639,10 @@ mod option_tests {
                     if_match: Some("\"m\"".to_string()),
                     source_version: Some("v1".to_string()),
                     replace_metadata: true,
+                    user_metadata: Some(HashMap::from([(
+                        "channel".to_string(),
+                        "stable".to_string()
+                    )])),
                     source_content_length_hint: Some(4096),
                     concurrent: 4,
                     chunk: Some(1024),
@@ -638,6 +654,11 @@ mod option_tests {
                     ..Default::default()
                 }
             );
+
+            opendal_copy_options::opendal_copy_options_set_user_metadata(opts, pairs.as_ptr(), 0);
+            assert_eq!((*opts).to_core().user_metadata, Some(HashMap::new()));
+            opendal_copy_options::opendal_copy_options_set_user_metadata(opts, std::ptr::null(), 0);
+            assert_eq!((*opts).to_core().user_metadata, None);
 
             // A zero hint and a zero chunk are still set.
             opendal_copy_options::opendal_copy_options_set_source_content_length_hint(opts, 0);

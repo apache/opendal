@@ -60,6 +60,11 @@ The C list, stat, delete, read, reader, write, and copy options are now opaque
 handles that own their strings and write metadata. Go callers continue to use
 the existing functional options.
 
+`StatWithIfVersionMatch` and `StatWithIfVersionNotMatch` condition `Stat` on
+an object's version. The first operator resolves both native setters even if
+callers omit these options. Rebuild or upgrade an external `libopendal_c` to
+match the Go binding. Bundled releases include the matching library.
+
 `WriteWithContentLanguage("fr-CA, en")` sets the best-effort Content-Language
 header. If you supply `libopendal_c` externally, upgrade or rebuild it to match
 the Go binding. The first operator resolves `opendal_write_options_set_content_language`

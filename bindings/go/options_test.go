@@ -47,13 +47,14 @@ var (
 	_ func(glob string) WithListFn       = ListWithGlob
 )
 
-// The stat options released before options.go was generated from core.
-// The generator must keep each of them with this exact signature.
+// The generator must keep these stat option signatures.
 var (
 	_ func(*statOptions)                         = WithStatFn(nil)
 	_ func(version string) WithStatFn            = StatWithVersion
 	_ func(ifMatch string) WithStatFn            = StatWithIfMatch
 	_ func(ifNoneMatch string) WithStatFn        = StatWithIfNoneMatch
+	_ func(ifVersionMatch string) WithStatFn     = StatWithIfVersionMatch
+	_ func(ifVersionNotMatch string) WithStatFn  = StatWithIfVersionNotMatch
 	_ func(t time.Time) WithStatFn               = StatWithIfModifiedSince
 	_ func(t time.Time) WithStatFn               = StatWithIfUnmodifiedSince
 	_ func(contentType string) WithStatFn        = StatWithOverrideContentType
@@ -178,6 +179,7 @@ func TestStatOptionsExportedSet(t *testing.T) {
 	options := exportedFuncs(t, "StatWith")
 	want := []string{
 		"StatWithIfMatch", "StatWithIfModifiedSince", "StatWithIfNoneMatch", "StatWithIfUnmodifiedSince",
+		"StatWithIfVersionMatch", "StatWithIfVersionNotMatch",
 		"StatWithOverrideCacheControl", "StatWithOverrideContentDisposition", "StatWithOverrideContentType",
 		"StatWithVersion",
 	}
@@ -416,6 +418,10 @@ func TestStatOptionsOnMemory(t *testing.T) {
 		{"empty_if_match", StatWithIfMatch(""), CodeUnsupported},
 		{"if_none_match", StatWithIfNoneMatch(`"etag"`), CodeUnsupported},
 		{"empty_if_none_match", StatWithIfNoneMatch(""), CodeUnsupported},
+		{"if_version_match", StatWithIfVersionMatch("v1"), CodeUnsupported},
+		{"empty_if_version_match", StatWithIfVersionMatch(""), CodeUnsupported},
+		{"if_version_not_match", StatWithIfVersionNotMatch("v1"), CodeUnsupported},
+		{"empty_if_version_not_match", StatWithIfVersionNotMatch(""), CodeUnsupported},
 		{"if_modified_since", StatWithIfModifiedSince(now), CodeUnsupported},
 		{"if_unmodified_since", StatWithIfUnmodifiedSince(now), CodeUnsupported},
 		{"out_of_range_time", StatWithIfModifiedSince(time.Date(100000, 1, 1, 0, 0, 0, 0, time.UTC)), CodeConfigInvalid},
@@ -440,6 +446,8 @@ func TestStatOptionsReachC(t *testing.T) {
 		"version":                      &ffi.cStatOptionsSetVersion,
 		"if_match":                     &ffi.cStatOptionsSetIfMatch,
 		"if_none_match":                &ffi.cStatOptionsSetIfNoneMatch,
+		"if_version_match":             &ffi.cStatOptionsSetIfVersionMatch,
+		"if_version_not_match":         &ffi.cStatOptionsSetIfVersionNotMatch,
 		"override_content_type":        &ffi.cStatOptionsSetOverrideContentType,
 		"override_cache_control":       &ffi.cStatOptionsSetOverrideCacheControl,
 		"override_content_disposition": &ffi.cStatOptionsSetOverrideContentDisposition,
@@ -464,6 +472,8 @@ func TestStatOptionsReachC(t *testing.T) {
 		StatWithVersion("v1"),
 		StatWithIfMatch(`"m"`),
 		StatWithIfNoneMatch(`"n"`),
+		StatWithIfVersionMatch("v2"),
+		StatWithIfVersionNotMatch("v3"),
 		StatWithIfModifiedSince(time.UnixMilli(1700000000123)),
 		StatWithIfUnmodifiedSince(time.UnixMilli(1700000000456).Add(999*time.Microsecond)),
 		StatWithOverrideContentType("text/plain"),
@@ -477,6 +487,8 @@ func TestStatOptionsReachC(t *testing.T) {
 		"version":                      "v1",
 		"if_match":                     `"m"`,
 		"if_none_match":                `"n"`,
+		"if_version_match":             "v2",
+		"if_version_not_match":         "v3",
 		"if_modified_since":            int64(1700000000123),
 		"if_unmodified_since":          int64(1700000000456),
 		"override_content_type":        "text/plain",
@@ -492,12 +504,15 @@ func TestStatOptionsReachC(t *testing.T) {
 		StatWithVersion(""),
 		StatWithIfMatch(""),
 		StatWithIfNoneMatch(""),
+		StatWithIfVersionMatch(""),
+		StatWithIfVersionNotMatch(""),
 		StatWithOverrideContentType(""),
 		StatWithOverrideCacheControl(""),
 		StatWithOverrideContentDisposition(""),
 	))
 	want = map[string]any{
 		"version": "", "if_match": "", "if_none_match": "",
+		"if_version_match": "", "if_version_not_match": "",
 		"override_content_type": "", "override_cache_control": "", "override_content_disposition": "",
 	}
 	if err != nil || !reflect.DeepEqual(got, want) {

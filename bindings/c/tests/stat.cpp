@@ -36,6 +36,10 @@ ASSERT_SIGNATURE(opendal_stat_options_set_if_match,
     void (*)(struct opendal_stat_options*, const char*));
 ASSERT_SIGNATURE(opendal_stat_options_set_if_none_match,
     void (*)(struct opendal_stat_options*, const char*));
+ASSERT_SIGNATURE(opendal_stat_options_set_if_version_match,
+    void (*)(struct opendal_stat_options*, const char*));
+ASSERT_SIGNATURE(opendal_stat_options_set_if_version_not_match,
+    void (*)(struct opendal_stat_options*, const char*));
 ASSERT_SIGNATURE(opendal_stat_options_set_if_modified_since,
     void (*)(struct opendal_stat_options*, int64_t));
 ASSERT_SIGNATURE(opendal_stat_options_set_if_unmodified_since,
@@ -112,11 +116,17 @@ TEST_F(OpendalStatOptionsMemoryTest, StatWithEachOption)
         opendal_stat_options_set_version,
         opendal_stat_options_set_if_match,
         opendal_stat_options_set_if_none_match,
+        opendal_stat_options_set_if_version_match,
+        opendal_stat_options_set_if_version_not_match,
     };
     for (auto set : string_setters) {
         opts = opendal_stat_options_new();
         set(opts, "\"x\"");
         EXPECT_EQ(stat_code(opts), OPENDAL_UNSUPPORTED);
+        set(opts, "");
+        EXPECT_EQ(stat_code(opts), OPENDAL_UNSUPPORTED);
+        set(opts, nullptr);
+        EXPECT_EQ(stat_code(opts), -1);
         opendal_stat_options_free(opts);
     }
 

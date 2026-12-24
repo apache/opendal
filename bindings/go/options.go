@@ -257,6 +257,46 @@ func StatWithIfNoneMatch(ifNoneMatch string) WithStatFn {
 	}
 }
 
+// StatWithIfVersionMatch sets the if_version_match option.
+//
+// Stat only when the file has this exact version.
+//
+// The condition succeeds when the file exists and its version equals
+// this value. A file with a different version returns
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`; a missing file returns
+// an `*Error` whose `Code()` is `CodeNotFound`.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.StatWithIfVersionMatch`.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func StatWithIfVersionMatch(ifVersionMatch string) WithStatFn {
+	return func(o *statOptions) {
+		o.ifVersionMatch = &ifVersionMatch
+	}
+}
+
+// StatWithIfVersionNotMatch sets the if_version_not_match option.
+//
+// Stat only when the file does not have this version.
+//
+// The condition succeeds when the file exists with a different version.
+// A file whose version equals this value returns
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`; a missing file returns
+// an `*Error` whose `Code()` is `CodeNotFound`.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.StatWithIfVersionNotMatch`.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func StatWithIfVersionNotMatch(ifVersionNotMatch string) WithStatFn {
+	return func(o *statOptions) {
+		o.ifVersionNotMatch = &ifVersionNotMatch
+	}
+}
+
 // StatWithIfModifiedSince sets the if_modified_since option.
 //
 // Stat only when the file was modified after this timestamp.
@@ -339,6 +379,8 @@ type statOptions struct {
 	version                    *string
 	ifMatch                    *string
 	ifNoneMatch                *string
+	ifVersionMatch             *string
+	ifVersionNotMatch          *string
 	ifModifiedSince            *time.Time
 	ifUnmodifiedSince          *time.Time
 	overrideContentType        *string
@@ -386,6 +428,24 @@ func newOpendalStatOptions(ffi *bindings, o *statOptions) (*opendalStatOptions, 
 			return nil, err
 		}
 		ffi.cStatOptionsSetIfNoneMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.ifVersionMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifVersionMatch)
+		if err != nil {
+			ffi.cStatOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cStatOptionsSetIfVersionMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.ifVersionNotMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifVersionNotMatch)
+		if err != nil {
+			ffi.cStatOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cStatOptionsSetIfVersionNotMatch(cOpts, ptr)
 		runtime.KeepAlive(ptr)
 	}
 	if o.ifModifiedSince != nil {
@@ -1879,6 +1939,8 @@ type optionsBindings struct {
 	cStatOptionsSetVersion                    func(*opendalStatOptions, *byte)
 	cStatOptionsSetIfMatch                    func(*opendalStatOptions, *byte)
 	cStatOptionsSetIfNoneMatch                func(*opendalStatOptions, *byte)
+	cStatOptionsSetIfVersionMatch             func(*opendalStatOptions, *byte)
+	cStatOptionsSetIfVersionNotMatch          func(*opendalStatOptions, *byte)
 	cStatOptionsSetIfModifiedSince            func(*opendalStatOptions, int64)
 	cStatOptionsSetIfUnmodifiedSince          func(*opendalStatOptions, int64)
 	cStatOptionsSetOverrideContentType        func(*opendalStatOptions, *byte)
@@ -1957,6 +2019,8 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_stat_options_set_version", &ffi.cStatOptionsSetVersion},
 		{"opendal_stat_options_set_if_match", &ffi.cStatOptionsSetIfMatch},
 		{"opendal_stat_options_set_if_none_match", &ffi.cStatOptionsSetIfNoneMatch},
+		{"opendal_stat_options_set_if_version_match", &ffi.cStatOptionsSetIfVersionMatch},
+		{"opendal_stat_options_set_if_version_not_match", &ffi.cStatOptionsSetIfVersionNotMatch},
 		{"opendal_stat_options_set_if_modified_since", &ffi.cStatOptionsSetIfModifiedSince},
 		{"opendal_stat_options_set_if_unmodified_since", &ffi.cStatOptionsSetIfUnmodifiedSince},
 		{"opendal_stat_options_set_override_content_type", &ffi.cStatOptionsSetOverrideContentType},

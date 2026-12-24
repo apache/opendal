@@ -817,7 +817,7 @@ type WithReadFn func(*readOptions)
 // `length` requires the full requested range.
 func ReadWithRange(offset, length uint64) WithReadFn {
 	return func(o *readOptions) {
-		o.hasRange = true
+		o.hasRangeOffset = true
 		o.hasRangeLength = true
 		o.rangeOffset = offset
 		o.rangeLength = length
@@ -834,10 +834,25 @@ func ReadWithRange(offset, length uint64) WithReadFn {
 // on the service and on `ReadWithChunk`.
 func ReadWithRangeFrom(offset uint64) WithReadFn {
 	return func(o *readOptions) {
-		o.hasRange = true
+		o.hasRangeOffset = true
 		o.hasRangeLength = false
 		o.rangeOffset = offset
 		o.rangeLength = 0
+	}
+}
+
+// ReadWithRangeSuffix reads the last length bytes of the file.
+//
+// If the file is shorter, the read returns the whole file. A length of zero
+// returns an empty buffer after option and capability validation without
+// accessing storage. The last range setting wins. A read limit applies from
+// the start of the selected suffix.
+func ReadWithRangeSuffix(length uint64) WithReadFn {
+	return func(o *readOptions) {
+		o.hasRangeOffset = false
+		o.hasRangeLength = true
+		o.rangeOffset = 0
+		o.rangeLength = length
 	}
 }
 
@@ -1028,9 +1043,12 @@ func ReadWithConcurrent(concurrent uint) WithReadFn {
 // based on their own needs.
 // `0` has the same behavior as leaving it unset.
 //
-// A chunked open-ended read stats the file to learn its length unless
-// `ReadWithContentLengthHint` is set. The stat carries the requested version and
-// conditions and requires their corresponding stat capabilities.
+// A chunked open-ended or nonempty suffix read can stat the file to learn
+// its length. The stat carries the requested version and conditions and
+// requires their corresponding capabilities. A configured
+// `ReadWithContentLengthHint` supplies the length directly. If a native suffix
+// read cannot obtain a length, OpenDAL streams the requested suffix in a
+// single request.
 //
 // A value of 0 leaves it unset.
 func ReadWithChunk(chunk uint) WithReadFn {
@@ -1101,7 +1119,7 @@ func ReadWithOverrideContentDisposition(contentDisposition string) WithReadFn {
 }
 
 type readOptions struct {
-	hasRange                   bool
+	hasRangeOffset             bool
 	hasRangeLength             bool
 	rangeOffset                uint64
 	rangeLength                uint64
@@ -1137,12 +1155,13 @@ func parseReadOptions(opts ...WithReadFn) *readOptions {
 // them. On success, the caller frees the handle, which owns copies of its inputs.
 func newOpendalReadOptions(ffi *bindings, o *readOptions) (*opendalReadOptions, error) {
 	cOpts := ffi.cReadOptionsNew()
-	if o.hasRange {
-		if o.hasRangeLength {
-			ffi.cReadOptionsSetRange(cOpts, o.rangeOffset, o.rangeLength)
-		} else {
-			ffi.cReadOptionsSetRangeFrom(cOpts, o.rangeOffset)
-		}
+	switch {
+	case o.hasRangeOffset && o.hasRangeLength:
+		ffi.cReadOptionsSetRange(cOpts, o.rangeOffset, o.rangeLength)
+	case o.hasRangeOffset:
+		ffi.cReadOptionsSetRangeFrom(cOpts, o.rangeOffset)
+	case o.hasRangeLength:
+		ffi.cReadOptionsSetRangeSuffix(cOpts, o.rangeLength)
 	}
 	if o.limit != nil {
 		ffi.cReadOptionsSetLimit(cOpts, *o.limit)
@@ -2763,6 +2782,7 @@ type optionsBindings struct {
 	cReadOptionsNew                           func() *opendalReadOptions
 	cReadOptionsSetRange                      func(*opendalReadOptions, uint64, uint64)
 	cReadOptionsSetRangeFrom                  func(*opendalReadOptions, uint64)
+	cReadOptionsSetRangeSuffix                func(*opendalReadOptions, uint64)
 	cReadOptionsSetLimit                      func(*opendalReadOptions, uint64)
 	cReadOptionsSetVersion                    func(*opendalReadOptions, *byte)
 	cReadOptionsSetIfMatch                    func(*opendalReadOptions, *byte)
@@ -2873,6 +2893,7 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_read_options_new", &ffi.cReadOptionsNew},
 		{"opendal_read_options_set_range", &ffi.cReadOptionsSetRange},
 		{"opendal_read_options_set_range_from", &ffi.cReadOptionsSetRangeFrom},
+		{"opendal_read_options_set_range_suffix", &ffi.cReadOptionsSetRangeSuffix},
 		{"opendal_read_options_set_limit", &ffi.cReadOptionsSetLimit},
 		{"opendal_read_options_set_version", &ffi.cReadOptionsSetVersion},
 		{"opendal_read_options_set_if_match", &ffi.cReadOptionsSetIfMatch},

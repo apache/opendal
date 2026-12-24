@@ -466,6 +466,11 @@ mod option_tests {
                 (core.chunk, core.gap, core.content_length_hint),
                 (Some(0), Some(0), Some(0))
             );
+            opendal_read_options::opendal_read_options_set_range_suffix(opts, u64::MAX);
+            assert_eq!(
+                (*opts).to_core().unwrap().range,
+                BytesRange::suffix(u64::MAX)
+            );
             opendal_read_options::opendal_read_options_set_range_from(opts, 0);
             assert_eq!((*opts).to_core().unwrap().range, BytesRange::default());
             opendal_read_options::opendal_read_options_set_range(opts, 0, 0);

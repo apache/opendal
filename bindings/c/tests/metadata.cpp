@@ -18,6 +18,7 @@
  */
 
 #include <cstring>
+#include <string>
 #include <type_traits>
 #include "gtest/gtest.h"
 
@@ -30,6 +31,8 @@ extern "C" {
 #define ASSERT_SIGNATURE(fn, type) \
     static_assert(std::is_same<decltype(&fn), type>::value, #fn " changed its signature")
 
+ASSERT_SIGNATURE(opendal_metadata_new_for_condition,
+    struct opendal_metadata* (*)(const char*, const char*));
 ASSERT_SIGNATURE(opendal_metadata_free, void (*)(struct opendal_metadata*));
 ASSERT_SIGNATURE(opendal_metadata_mode, uint8_t (*)(const struct opendal_metadata*));
 ASSERT_SIGNATURE(opendal_metadata_content_length, uint64_t (*)(const struct opendal_metadata*));
@@ -139,4 +142,23 @@ TEST_F(OpendalMetadataTest, StatReturnsWrittenMetadata)
     ASSERT_NE(read_data.data, nullptr);
     EXPECT_EQ(std::string(reinterpret_cast<const char*>(read_data.data), read_data.len), content);
     opendal_bytes_free(&read_data);
+}
+
+TEST(OpendalConditionMetadataTest, CopiesAndValidatesIdentity)
+{
+    char version[] = "v1";
+    opendal_metadata* meta = opendal_metadata_new_for_condition(version, "");
+    ASSERT_NE(meta, nullptr);
+    version[1] = '2';
+    char* saved = opendal_metadata_version(meta);
+    EXPECT_STREQ(saved, "v1");
+    opendal_string_free(saved);
+    char* etag = opendal_metadata_etag(meta);
+    EXPECT_STREQ(etag, "");
+    opendal_string_free(etag);
+    opendal_metadata_free(meta);
+
+    EXPECT_EQ(opendal_metadata_new_for_condition(nullptr, "\xff"), nullptr);
+    std::string large(32768, 'x');
+    EXPECT_EQ(opendal_metadata_new_for_condition(large.c_str(), large.c_str()), nullptr);
 }

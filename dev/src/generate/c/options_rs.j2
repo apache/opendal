@@ -26,8 +26,11 @@ use opendal::options;
 {%- if uses_bytes_range %}
 use opendal::BytesRange;
 {%- endif %}
-{%- if pair_types or uses_optional_timestamp %}
-{% for pair in pair_types %}
+{%- if pair_types or uses_optional_timestamp or uses_metadata %}
+{% if uses_metadata %}
+use crate::opendal_metadata;
+{%- endif %}
+{%- for pair in pair_types %}
 use crate::types::{{ pair }};
 {%- endfor %}
 {%- if uses_optional_timestamp %}
@@ -119,6 +122,8 @@ impl {{ o.c_name }} {
             } else {
                 Some(copy_option_string({{ f.name }}, field_name))
             };
+{%- elif f.repr == "metadata" %}
+            opts.inner.{{ f.name }} = {{ f.name }}.as_ref().map(|meta| meta.deref().clone());
 {%- elif f.repr == "millis" %}
             opts.{{ f.name }} = Some({{ f.name }});
 {%- elif f.repr in ["optional_usize", "optional_u64"] %}

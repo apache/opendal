@@ -68,6 +68,7 @@ var (
 	_ func(*deleteOptions)                        = WithDeleteFn(nil)
 	_ func(ifMatch string) WithDeleteFn           = DeleteWithIfMatch
 	_ func(ifNoneMatch string) WithDeleteFn       = DeleteWithIfNoneMatch
+	_ func(metadata *Metadata) WithDeleteFn       = DeleteWithIfNotChanged
 	_ func(ifVersionMatch string) WithDeleteFn    = DeleteWithIfVersionMatch
 	_ func(ifVersionNotMatch string) WithDeleteFn = DeleteWithIfVersionNotMatch
 	_ func(version string) WithDeleteFn           = DeleteWithVersion
@@ -207,9 +208,9 @@ func TestStatOptionsExportedSet(t *testing.T) {
 func TestDeleteOptionsExportedSet(t *testing.T) {
 	options := exportedFuncs(t, "DeleteWith")
 	want := []string{
-		"DeleteWithIfMatch", "DeleteWithIfNoneMatch", "DeleteWithIfVersionMatch",
-		"DeleteWithIfVersionNotMatch", "DeleteWithRecursive",
-		"DeleteWithVersion",
+		"DeleteWithIfMatch", "DeleteWithIfNoneMatch", "DeleteWithIfNotChanged",
+		"DeleteWithIfVersionMatch", "DeleteWithIfVersionNotMatch",
+		"DeleteWithRecursive", "DeleteWithVersion",
 	}
 	if !slices.Equal(options, want) {
 		t.Fatalf("exported delete options = %v, want %v", options, want)
@@ -607,6 +608,51 @@ func TestDeleteOptionsOnMemory(t *testing.T) {
 		if !exists("file") {
 			t.Fatalf("unsupported %s removed file", name)
 		}
+	}
+
+	// A Stat result without a usable identity must still reach core.
+	stat, err := op.Stat(ctx, "file")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deleter, err := op.Deleter(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer deleter.Discard()
+	version, etag, weak := "v1", `"original"`, `W/"weak"`
+	for _, tc := range []struct {
+		name     string
+		metadata *Metadata
+		explicit WithDeleteFn
+		want     ErrorCode
+	}{
+		{"stat", stat, nil, CodeConfigInvalid},
+		{"weak", &Metadata{etag: &weak}, nil, CodeConfigInvalid},
+		{"unsupported", &Metadata{etag: &etag}, nil, CodeUnsupported},
+		{"etag_conflict", &Metadata{version: &version, etag: &etag}, DeleteWithIfMatch(`"other"`), CodeConditionNotMatch},
+		{"version_conflict", &Metadata{version: &version, etag: &weak}, DeleteWithIfVersionMatch("v2"), CodeConditionNotMatch},
+	} {
+		t.Run("if_not_changed_"+tc.name, func(t *testing.T) {
+			check := func(call string, err error) {
+				t.Helper()
+				var opErr *Error
+				if !errors.As(err, &opErr) || opErr.Code() != tc.want {
+					t.Errorf("%s = %v, want error code %d", call, err, tc.want)
+				}
+			}
+			option := DeleteWithIfNotChanged(tc.metadata)
+			check("Delete", op.Delete(ctx, "file", option, tc.explicit))
+			check("Deleter.Delete", deleter.Delete(ctx, "file", tc.explicit, option))
+			_, err := op.PresignDelete(ctx, "file", time.Minute, option, tc.explicit)
+			check("PresignDelete", err)
+		})
+	}
+	if !exists("file") {
+		t.Fatal("rejected conditional delete removed file")
+	}
+	if err := op.Delete(ctx, "file", DeleteWithIfNotChanged(stat), DeleteWithIfNotChanged(nil)); err != nil || exists("file") {
+		t.Fatalf("Delete after clearing if_not_changed = %v, want file removed", err)
 	}
 
 	for _, opts := range [][]WithDeleteFn{nil, {DeleteWithRecursive(true)}} {

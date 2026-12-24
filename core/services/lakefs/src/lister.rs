@@ -92,6 +92,7 @@ impl oio::PageList for LakefsLister {
         for status in decoded_response.results {
             let entry_type = match status.path_type.as_str() {
                 "common_prefix" => EntryMode::DIR,
+                "object" if status.path.ends_with('/') => EntryMode::DIR,
                 "object" => EntryMode::FILE,
                 _ => EntryMode::Unknown,
             };

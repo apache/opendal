@@ -403,6 +403,44 @@ pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn delete_preserves_directory_keys() -> Result<()> {
+        use std::sync::{Arc, Mutex};
+
+        #[derive(Default, Clone)]
+        struct Capture(Arc<Mutex<Vec<String>>>);
+
+        impl HttpTransport for Capture {
+            async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
+                assert_eq!(req.method(), http::Method::DELETE);
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push(req.uri().query().unwrap().to_owned());
+                Err(Error::new(ErrorKind::Unexpected, "request captured"))
+            }
+        }
+
+        let capture = Capture::default();
+        let op = Operator::new(
+            crate::Lakefs::default()
+                .endpoint("http://localhost")
+                .repository("repo")
+                .branch("main")
+                .username("user")
+                .password("secret")
+                .root("/sub/"),
+        )?
+        .with_context(
+            OperationContext::new().with_http_transport(HttpTransporter::new(capture.clone())),
+        );
+
+        op.delete("a/").await.unwrap_err();
+        op.delete("/").await.unwrap_err();
+        assert_eq!(*capture.0.lock().unwrap(), ["path=sub/a/", "path=sub/"]);
+        Ok(())
+    }
+
     #[test]
     fn test_parse_error() -> Result<()> {
         let resp = r#"

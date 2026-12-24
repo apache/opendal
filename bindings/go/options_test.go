@@ -80,6 +80,8 @@ var (
 	_ func(version string) WithReadFn            = ReadWithVersion
 	_ func(ifMatch string) WithReadFn            = ReadWithIfMatch
 	_ func(ifNoneMatch string) WithReadFn        = ReadWithIfNoneMatch
+	_ func(ifVersionMatch string) WithReadFn     = ReadWithIfVersionMatch
+	_ func(ifVersionNotMatch string) WithReadFn  = ReadWithIfVersionNotMatch
 	_ func(t time.Time) WithReadFn               = ReadWithIfModifiedSince
 	_ func(t time.Time) WithReadFn               = ReadWithIfUnmodifiedSince
 	_ func(concurrent uint) WithReadFn           = ReadWithConcurrent
@@ -205,7 +207,7 @@ func TestReadOptionsExportedSet(t *testing.T) {
 	want := []string{
 		"ReadWithChunk", "ReadWithConcurrent", "ReadWithContentLengthHint", "ReadWithGap",
 		"ReadWithIfMatch", "ReadWithIfModifiedSince", "ReadWithIfNoneMatch", "ReadWithIfUnmodifiedSince",
-		"ReadWithLimit",
+		"ReadWithIfVersionMatch", "ReadWithIfVersionNotMatch", "ReadWithLimit",
 		"ReadWithOverrideCacheControl", "ReadWithOverrideContentDisposition", "ReadWithOverrideContentType",
 		"ReadWithRange", "ReadWithRangeFrom", "ReadWithVersion",
 	}
@@ -716,6 +718,8 @@ func TestReadOptionsOnMemory(t *testing.T) {
 		{"empty_if_match", "file", []WithReadFn{ReadWithIfMatch("")}, CodeUnsupported},
 		{"if_none_match", "file", []WithReadFn{ReadWithIfNoneMatch(`"etag"`)}, CodeUnsupported},
 		{"empty_if_none_match", "file", []WithReadFn{ReadWithIfNoneMatch("")}, CodeUnsupported},
+		{"if_version_match", "file", []WithReadFn{ReadWithIfVersionMatch("v1")}, CodeUnsupported},
+		{"if_version_not_match", "file", []WithReadFn{ReadWithIfVersionNotMatch("v1")}, CodeUnsupported},
 		{"if_modified_since", "file", []WithReadFn{ReadWithIfModifiedSince(now)}, CodeUnsupported},
 		{"if_unmodified_since", "file", []WithReadFn{ReadWithIfUnmodifiedSince(now)}, CodeUnsupported},
 		{"empty_range_if_match", "missing", []WithReadFn{ReadWithRange(0, 0), ReadWithIfMatch(`"etag"`)}, CodeUnsupported},
@@ -759,6 +763,8 @@ func TestReadOptionsReachC(t *testing.T) {
 		"version":                      &ffi.cReadOptionsSetVersion,
 		"if_match":                     &ffi.cReadOptionsSetIfMatch,
 		"if_none_match":                &ffi.cReadOptionsSetIfNoneMatch,
+		"if_version_match":             &ffi.cReadOptionsSetIfVersionMatch,
+		"if_version_not_match":         &ffi.cReadOptionsSetIfVersionNotMatch,
 		"override_content_type":        &ffi.cReadOptionsSetOverrideContentType,
 		"override_cache_control":       &ffi.cReadOptionsSetOverrideCacheControl,
 		"override_content_disposition": &ffi.cReadOptionsSetOverrideContentDisposition,
@@ -801,6 +807,8 @@ func TestReadOptionsReachC(t *testing.T) {
 		ReadWithVersion("v1"),
 		ReadWithIfMatch(`"m"`),
 		ReadWithIfNoneMatch(`"n"`),
+		ReadWithIfVersionMatch("v2"),
+		ReadWithIfVersionNotMatch("v3"),
 		ReadWithIfModifiedSince(time.UnixMilli(1700000000123)),
 		ReadWithIfUnmodifiedSince(time.UnixMilli(1700000000456).Add(999*time.Microsecond)),
 		ReadWithConcurrent(4),
@@ -820,6 +828,8 @@ func TestReadOptionsReachC(t *testing.T) {
 		"version":                      "v1",
 		"if_match":                     `"m"`,
 		"if_none_match":                `"n"`,
+		"if_version_match":             "v2",
+		"if_version_not_match":         "v3",
 		"if_modified_since":            int64(1700000000123),
 		"if_unmodified_since":          int64(1700000000456),
 		"concurrent":                   uint(4),
@@ -843,6 +853,8 @@ func TestReadOptionsReachC(t *testing.T) {
 		ReadWithVersion(""),
 		ReadWithIfMatch(""),
 		ReadWithIfNoneMatch(""),
+		ReadWithIfVersionMatch(""),
+		ReadWithIfVersionNotMatch(""),
 		ReadWithConcurrent(0),
 		ReadWithChunk(0),
 		ReadWithGap(0),
@@ -854,6 +866,7 @@ func TestReadOptionsReachC(t *testing.T) {
 	want = map[string]any{
 		"range_from": uint64(0), "content_length_hint": uint64(0), "limit": uint64(0),
 		"version": "", "if_match": "", "if_none_match": "",
+		"if_version_match": "", "if_version_not_match": "",
 		"override_content_type": "", "override_cache_control": "", "override_content_disposition": "",
 	}
 	if err != nil || !reflect.DeepEqual(got, want) {
@@ -877,6 +890,8 @@ func TestReadOptionsRejectInvalidStrings(t *testing.T) {
 		"version":                {func(ffi *bindings) *func(*opendalReadOptions, *byte) { return &ffi.cReadOptionsSetVersion }, ReadWithVersion},
 		"if_match":               {func(ffi *bindings) *func(*opendalReadOptions, *byte) { return &ffi.cReadOptionsSetIfMatch }, ReadWithIfMatch},
 		"if_none_match":          {func(ffi *bindings) *func(*opendalReadOptions, *byte) { return &ffi.cReadOptionsSetIfNoneMatch }, ReadWithIfNoneMatch},
+		"if_version_match":       {func(ffi *bindings) *func(*opendalReadOptions, *byte) { return &ffi.cReadOptionsSetIfVersionMatch }, ReadWithIfVersionMatch},
+		"if_version_not_match":   {func(ffi *bindings) *func(*opendalReadOptions, *byte) { return &ffi.cReadOptionsSetIfVersionNotMatch }, ReadWithIfVersionNotMatch},
 		"override_content_type":  {func(ffi *bindings) *func(*opendalReadOptions, *byte) { return &ffi.cReadOptionsSetOverrideContentType }, ReadWithOverrideContentType},
 		"override_cache_control": {func(ffi *bindings) *func(*opendalReadOptions, *byte) { return &ffi.cReadOptionsSetOverrideCacheControl }, ReadWithOverrideCacheControl},
 		"override_content_disposition": {func(ffi *bindings) *func(*opendalReadOptions, *byte) {

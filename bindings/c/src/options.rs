@@ -738,6 +738,8 @@ impl opendal_delete_options {
 /// @see opendal_read_options_set_version
 /// @see opendal_read_options_set_if_match
 /// @see opendal_read_options_set_if_none_match
+/// @see opendal_read_options_set_if_version_match
+/// @see opendal_read_options_set_if_version_not_match
 /// @see opendal_read_options_set_if_modified_since
 /// @see opendal_read_options_set_if_unmodified_since
 /// @see opendal_read_options_set_concurrent
@@ -931,6 +933,72 @@ impl opendal_read_options {
                 None
             } else {
                 Some(copy_option_string(if_none_match, field_name))
+            };
+        }
+    }
+
+    /// \brief Set `if_version_match`.
+    ///
+    /// Read only when the file has this exact version.
+    ///
+    /// The condition succeeds when the file exists and its version equals
+    /// this value. A file with a different version returns
+    /// `OPENDAL_CONDITION_NOT_MATCH`; a missing file returns
+    /// `OPENDAL_NOT_FOUND`.
+    ///
+    /// The operation returns `OPENDAL_UNSUPPORTED` when the
+    /// service does not advertise
+    /// `OPENDAL_CAP_READ_WITH_IF_VERSION_MATCH`.
+    ///
+    /// The setter copies the string before returning. An empty string is an explicit
+    /// value.
+    ///
+    /// @param opts The opendal_read_options to modify, or NULL for a no-op.
+    /// @param if_version_match A readable NUL-terminated UTF-8 string, or NULL to clear.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_read_options_set_if_version_match(
+        opts: *mut opendal_read_options,
+        if_version_match: *const c_char,
+    ) {
+        if let Some(opts) = opts.as_mut() {
+            let field_name = "if_version_match";
+            opts.inner.if_version_match = if if_version_match.is_null() {
+                None
+            } else {
+                Some(copy_option_string(if_version_match, field_name))
+            };
+        }
+    }
+
+    /// \brief Set `if_version_not_match`.
+    ///
+    /// Read only when the file does not have this version.
+    ///
+    /// The condition succeeds when the file exists with a different version.
+    /// A file whose version equals this value returns
+    /// `OPENDAL_CONDITION_NOT_MATCH`; a missing file returns
+    /// `OPENDAL_NOT_FOUND`.
+    ///
+    /// The operation returns `OPENDAL_UNSUPPORTED` when the
+    /// service does not advertise
+    /// `OPENDAL_CAP_READ_WITH_IF_VERSION_NOT_MATCH`.
+    ///
+    /// The setter copies the string before returning. An empty string is an explicit
+    /// value.
+    ///
+    /// @param opts The opendal_read_options to modify, or NULL for a no-op.
+    /// @param if_version_not_match A readable NUL-terminated UTF-8 string, or NULL to clear.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_read_options_set_if_version_not_match(
+        opts: *mut opendal_read_options,
+        if_version_not_match: *const c_char,
+    ) {
+        if let Some(opts) = opts.as_mut() {
+            let field_name = "if_version_not_match";
+            opts.inner.if_version_not_match = if if_version_not_match.is_null() {
+                None
+            } else {
+                Some(copy_option_string(if_version_not_match, field_name))
             };
         }
     }

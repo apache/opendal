@@ -320,6 +320,11 @@ mod option_tests {
                 opts,
                 if_none_match.as_ptr(),
             );
+            opendal_read_options::opendal_read_options_set_if_version_match(opts, c"v2".as_ptr());
+            opendal_read_options::opendal_read_options_set_if_version_not_match(
+                opts,
+                c"v3".as_ptr(),
+            );
             opendal_read_options::opendal_read_options_set_if_modified_since(
                 opts,
                 1_700_000_000_123,
@@ -349,8 +354,8 @@ mod option_tests {
                     version: Some("v1".to_string()),
                     if_match: Some("\"m\"".to_string()),
                     if_none_match: Some("\"n\"".to_string()),
-                    if_version_match: None,
-                    if_version_not_match: None,
+                    if_version_match: Some("v2".to_string()),
+                    if_version_not_match: Some("v3".to_string()),
                     if_modified_since: Some(
                         Timestamp::from_millisecond(1_700_000_000_123).unwrap()
                     ),

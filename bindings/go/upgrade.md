@@ -26,10 +26,11 @@ The first operator initializes the library for the process. Restart the process
 to change the library or retry a failed load.
 See the [source build instructions](CONTRIBUTING.md#run-the-guide).
 
-The Go binding resolves the native read limit setter when the first operator
-initializes, even if no caller sets a read limit. Rebuild or upgrade any
-externally supplied `libopendal_c` to match the Go binding, whether you set
-`OPENDAL_C_LIB_PATH` or use the system loader.
+The first operator resolves the native setters for `ReadWithLimit`,
+`ReadWithIfVersionMatch`, and `ReadWithIfVersionNotMatch` even if you omit
+these options. Rebuild or upgrade any externally supplied `libopendal_c` to
+match the Go binding, whether you set `OPENDAL_C_LIB_PATH` or use the system
+loader.
 
 #### `opendal_capability` layout
 

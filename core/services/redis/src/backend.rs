@@ -382,6 +382,12 @@ fn redact_endpoint(endpoint: &str) -> String {
     if !is_unix_path_only {
         let authority_start = redacted
             .split_once("://")
+            // Without a scheme, "://" can only come from a nested value.
+            .filter(|(scheme, _)| {
+                scheme
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+            })
             .map(|(scheme, _)| scheme.len() + 3)
             .or_else(|| redacted.starts_with("//").then_some(2))
             .unwrap_or(0);
@@ -737,6 +743,10 @@ mod tests {
             (
                 "test-user:test-secret@[malformed-ipv6",
                 "[REDACTED]@[malformed-ipv6",
+            ),
+            (
+                "test-user:test-secret@[malformed-ipv6?url=https://example.invalid",
+                "[REDACTED]@[malformed-ipv6?url=https://example.invalid",
             ),
         ];
 

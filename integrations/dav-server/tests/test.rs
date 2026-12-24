@@ -1184,16 +1184,10 @@ async fn test_put_and_open_on_implicit_collection_rejected() -> Result<()> {
         .filesystem(OpendalFs::new(op.clone()))
         .build_handler();
 
-    // Create only a nested file without MKCOL /implicit/ to form an implicit prefix.
-    let (status, _) = dav_request(
-        &dav,
-        Request::builder()
-            .method(Method::PUT)
-            .uri("/implicit/child.txt")
-            .body(Body::from(Bytes::from_static(b"keep")))?,
-    )
-    .await?;
-    assert_eq!(status, StatusCode::CREATED);
+    // Seed a nested object directly in the backend without a directory marker
+    // to form an implicit prefix.
+    op.write("implicit/child.txt", Bytes::from_static(b"keep"))
+        .await?;
 
     let (status, _) = dav_request(
         &dav,
@@ -1380,18 +1374,11 @@ async fn test_delete_collection_depth_zero_and_missing() -> Result<()> {
 async fn test_delete_implicit_collection_depth_zero_and_infinity() -> Result<()> {
     let op = Operator::new(opendal::services::Memory::default())?;
     let dav = DavHandler::builder()
-        .filesystem(OpendalFs::new(op))
+        .filesystem(OpendalFs::new(op.clone()))
         .build_handler();
 
-    let (status, _) = dav_request(
-        &dav,
-        Request::builder()
-            .method(Method::PUT)
-            .uri("/implicit/child.txt")
-            .body(Body::from(Bytes::from_static(b"keep")))?,
-    )
-    .await?;
-    assert_eq!(status, StatusCode::CREATED);
+    op.write("implicit/child.txt", Bytes::from_static(b"keep"))
+        .await?;
 
     // Depth: 0 must refuse an implicit non-empty collection.
     let (status, _) = dav_request(
@@ -1448,15 +1435,8 @@ async fn test_delete_implicit_collection_depth_zero_and_infinity() -> Result<()>
     )
     .await?;
     assert_eq!(status, StatusCode::CREATED);
-    let (status, _) = dav_request(
-        &dav,
-        Request::builder()
-            .method(Method::PUT)
-            .uri("/outer/sub/child.txt")
-            .body(Body::from(Bytes::from_static(b"deep")))?,
-    )
-    .await?;
-    assert_eq!(status, StatusCode::CREATED);
+    op.write("outer/sub/child.txt", Bytes::from_static(b"deep"))
+        .await?;
 
     let (status, _) = dav_request(
         &dav,
@@ -2084,5 +2064,112 @@ async fn test_path_below_file_is_not_found() -> Result<()> {
         assert_eq!(op.read("file").await?.to_bytes().as_ref(), b"content");
         assert!(!op.exists("dst").await?, "{label}");
     }
+    Ok(())
+}
+
+async fn assert_put_missing_parent_returns_conflict(op: Operator, label: &str) -> Result<()> {
+    let dav = DavHandler::builder()
+        .filesystem(OpendalFs::new(op.clone()))
+        .build_handler();
+
+    for uri in ["/missing/file.txt", "/x/y/z.txt"] {
+        let (status, _) = dav_request(
+            &dav,
+            Request::builder()
+                .method(Method::PUT)
+                .uri(uri)
+                .body(Body::from(Bytes::from_static(b"content")))?,
+        )
+        .await?;
+        assert_eq!(
+            status,
+            StatusCode::CONFLICT,
+            "{label}: PUT {uri} with missing parent must return 409 Conflict"
+        );
+    }
+
+    assert!(
+        !op.exists("missing/").await?,
+        "{label}: missing/ collection must not be created"
+    );
+    assert!(
+        !op.exists("missing/file.txt").await?,
+        "{label}: missing/file.txt must not be created"
+    );
+    assert!(
+        !op.exists("x/").await?,
+        "{label}: x/ collection must not be created"
+    );
+
+    // Once the parent collection exists, PUT succeeds normally.
+    let (status, _) = dav_request(
+        &dav,
+        Request::builder()
+            .method("MKCOL")
+            .uri("/present/")
+            .body(Body::empty())?,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::CREATED, "{label}: MKCOL /present/");
+
+    let (status, _) = dav_request(
+        &dav,
+        Request::builder()
+            .method(Method::PUT)
+            .uri("/present/file.txt")
+            .body(Body::from(Bytes::from_static(b"ok")))?,
+    )
+    .await?;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "{label}: PUT /present/file.txt"
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_put_under_missing_parent_returns_conflict() -> Result<()> {
+    let memory = Operator::new(opendal::services::Memory::default())?;
+    assert_put_missing_parent_returns_conflict(memory, "memory").await?;
+
+    let root = tempfile::tempdir()?;
+    let fs_op = Operator::new(Fs::default().root(root.path().to_str().unwrap()))?;
+    assert_put_missing_parent_returns_conflict(fs_op, "fs").await?;
+    assert!(
+        !root.path().join("missing").exists(),
+        "fs: missing directory must not exist on disk"
+    );
+    assert!(
+        !root.path().join("x").exists(),
+        "fs: x directory must not exist on disk"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_put_overwrites_existing_nested_file() -> Result<()> {
+    // Replacing an existing nested resource must keep working even when the
+    // backend cannot detect the parent collection (no directory marker and no
+    // list support, as on Memcached).
+    let op = memory_without_stat_dir_simulation()?.layer(
+        opendal_core::layers::CapabilityOverrideLayer::new(|cap| cap.with_list(false)),
+    );
+    op.write("p/file.txt", Bytes::from_static(b"old")).await?;
+    let dav = DavHandler::builder()
+        .filesystem(OpendalFs::new(op.clone()))
+        .build_handler();
+
+    let (status, _) = dav_request(
+        &dav,
+        Request::builder()
+            .method(Method::PUT)
+            .uri("/p/file.txt")
+            .body(Body::from(Bytes::from_static(b"new")))?,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NO_CONTENT, "PUT /p/file.txt overwrite");
+    assert_eq!(op.read("p/file.txt").await?.to_bytes(), "new");
     Ok(())
 }

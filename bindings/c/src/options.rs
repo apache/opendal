@@ -591,10 +591,11 @@ impl opendal_stat_options {
 
 /// \brief Options for delete operations.
 ///
-/// C supports the ETag conditions `if_match` and `if_none_match`. `recursive`
-/// controls traversal. Selecting a version with `version` fails with
-/// `OPENDAL_UNSUPPORTED` if the operator lacks `OPENDAL_CAP_DELETE_WITH_VERSION`,
-/// even if the path is missing.
+/// C supports the ETag conditions `if_match` and `if_none_match` and the version
+/// conditions `if_version_match` and `if_version_not_match`. `recursive` controls
+/// traversal. Selecting a version with `version` fails with `OPENDAL_UNSUPPORTED`
+/// if the operator lacks `OPENDAL_CAP_DELETE_WITH_VERSION`, even if the path is
+/// missing.
 ///
 /// Each condition checks the file currently stored at the delete path, and
 /// every condition must hold for the delete to proceed:
@@ -626,6 +627,8 @@ impl opendal_stat_options {
 /// @see opendal_delete_options_set_recursive
 /// @see opendal_delete_options_set_if_match
 /// @see opendal_delete_options_set_if_none_match
+/// @see opendal_delete_options_set_if_version_match
+/// @see opendal_delete_options_set_if_version_not_match
 #[derive(Default)]
 pub struct opendal_delete_options {
     inner: options::DeleteOptions,
@@ -760,6 +763,72 @@ impl opendal_delete_options {
                 None
             } else {
                 Some(copy_option_string(if_none_match, field_name))
+            };
+        }
+    }
+
+    /// \brief Set `if_version_match`.
+    ///
+    /// Delete only when the file at the delete path has this exact version.
+    ///
+    /// The condition succeeds when the file exists and its version equals
+    /// this value. A file with a different version, or a missing file, fails
+    /// the delete with `OPENDAL_CONDITION_NOT_MATCH`.
+    ///
+    /// The operation returns `OPENDAL_UNSUPPORTED` when the
+    /// service does not advertise
+    /// `OPENDAL_CAP_DELETE_WITH_IF_VERSION_MATCH`.
+    ///
+    /// The setter copies the string before returning. An empty string is an explicit
+    /// value.
+    ///
+    /// @param opts The opendal_delete_options to modify, or NULL for a no-op.
+    /// @param if_version_match A readable NUL-terminated UTF-8 string, or NULL to clear.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_delete_options_set_if_version_match(
+        opts: *mut opendal_delete_options,
+        if_version_match: *const c_char,
+    ) {
+        if let Some(opts) = opts.as_mut() {
+            let field_name = "if_version_match";
+            opts.inner.if_version_match = if if_version_match.is_null() {
+                None
+            } else {
+                Some(copy_option_string(if_version_match, field_name))
+            };
+        }
+    }
+
+    /// \brief Set `if_version_not_match`.
+    ///
+    /// Delete only when the file at the delete path does not have this
+    /// version.
+    ///
+    /// The condition succeeds when the file exists with a different version.
+    /// A file whose version equals this value fails the delete with
+    /// `OPENDAL_CONDITION_NOT_MATCH`. When no file exists at the
+    /// delete path, no portable behavior is defined.
+    ///
+    /// The operation returns `OPENDAL_UNSUPPORTED` when the
+    /// service does not advertise
+    /// `OPENDAL_CAP_DELETE_WITH_IF_VERSION_NOT_MATCH`.
+    ///
+    /// The setter copies the string before returning. An empty string is an explicit
+    /// value.
+    ///
+    /// @param opts The opendal_delete_options to modify, or NULL for a no-op.
+    /// @param if_version_not_match A readable NUL-terminated UTF-8 string, or NULL to clear.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_delete_options_set_if_version_not_match(
+        opts: *mut opendal_delete_options,
+        if_version_not_match: *const c_char,
+    ) {
+        if let Some(opts) = opts.as_mut() {
+            let field_name = "if_version_not_match";
+            opts.inner.if_version_not_match = if if_version_not_match.is_null() {
+                None
+            } else {
+                Some(copy_option_string(if_version_not_match, field_name))
             };
         }
     }

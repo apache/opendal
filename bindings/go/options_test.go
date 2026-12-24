@@ -65,11 +65,13 @@ var (
 // The delete options released before options.go was generated from core.
 // The generator must keep each of them with this exact signature.
 var (
-	_ func(*deleteOptions)                  = WithDeleteFn(nil)
-	_ func(ifMatch string) WithDeleteFn     = DeleteWithIfMatch
-	_ func(ifNoneMatch string) WithDeleteFn = DeleteWithIfNoneMatch
-	_ func(version string) WithDeleteFn     = DeleteWithVersion
-	_ func(recursive bool) WithDeleteFn     = DeleteWithRecursive
+	_ func(*deleteOptions)                        = WithDeleteFn(nil)
+	_ func(ifMatch string) WithDeleteFn           = DeleteWithIfMatch
+	_ func(ifNoneMatch string) WithDeleteFn       = DeleteWithIfNoneMatch
+	_ func(ifVersionMatch string) WithDeleteFn    = DeleteWithIfVersionMatch
+	_ func(ifVersionNotMatch string) WithDeleteFn = DeleteWithIfVersionNotMatch
+	_ func(version string) WithDeleteFn           = DeleteWithVersion
+	_ func(recursive bool) WithDeleteFn           = DeleteWithRecursive
 )
 
 // The read options released before options.go was generated from core.
@@ -205,7 +207,8 @@ func TestStatOptionsExportedSet(t *testing.T) {
 func TestDeleteOptionsExportedSet(t *testing.T) {
 	options := exportedFuncs(t, "DeleteWith")
 	want := []string{
-		"DeleteWithIfMatch", "DeleteWithIfNoneMatch", "DeleteWithRecursive",
+		"DeleteWithIfMatch", "DeleteWithIfNoneMatch", "DeleteWithIfVersionMatch",
+		"DeleteWithIfVersionNotMatch", "DeleteWithRecursive",
 		"DeleteWithVersion",
 	}
 	if !slices.Equal(options, want) {
@@ -587,8 +590,10 @@ func TestDeleteOptionsOnMemory(t *testing.T) {
 	}
 
 	for name, option := range map[string]func(string) WithDeleteFn{
-		"if_match":      DeleteWithIfMatch,
-		"if_none_match": DeleteWithIfNoneMatch,
+		"if_match":             DeleteWithIfMatch,
+		"if_none_match":        DeleteWithIfNoneMatch,
+		"if_version_match":     DeleteWithIfVersionMatch,
+		"if_version_not_match": DeleteWithIfVersionNotMatch,
 	} {
 		for _, value := range []string{"v2", ""} {
 			for _, path := range []string{"file", "missing"} {
@@ -638,14 +643,16 @@ func TestDeleteOptionsOnMemory(t *testing.T) {
 	}
 }
 
-func TestDeleteETagConditionsReachC(t *testing.T) {
+func TestDeleteConditionsReachC(t *testing.T) {
 	ffi := &bindings{}
 	ffi.cDeleteOptionsNew = func() *opendalDeleteOptions { return &opendalDeleteOptions{} }
 	ffi.cDeleteOptionsSetRecursive = func(*opendalDeleteOptions, bool) {}
 	got := map[string]string{}
 	for name, setter := range map[string]*func(*opendalDeleteOptions, *byte){
-		"if_match":      &ffi.cDeleteOptionsSetIfMatch,
-		"if_none_match": &ffi.cDeleteOptionsSetIfNoneMatch,
+		"if_match":             &ffi.cDeleteOptionsSetIfMatch,
+		"if_none_match":        &ffi.cDeleteOptionsSetIfNoneMatch,
+		"if_version_match":     &ffi.cDeleteOptionsSetIfVersionMatch,
+		"if_version_not_match": &ffi.cDeleteOptionsSetIfVersionNotMatch,
 	} {
 		*setter = func(_ *opendalDeleteOptions, value *byte) {
 			if value == nil {
@@ -661,6 +668,8 @@ func TestDeleteETagConditionsReachC(t *testing.T) {
 		{nil, map[string]string{}},
 		{[]WithDeleteFn{DeleteWithIfMatch("\"a\""), DeleteWithIfNoneMatch("\"b\"")}, map[string]string{"if_match": "\"a\"", "if_none_match": "\"b\""}},
 		{[]WithDeleteFn{DeleteWithIfMatch(""), DeleteWithIfNoneMatch("")}, map[string]string{"if_match": "", "if_none_match": ""}},
+		{[]WithDeleteFn{DeleteWithIfVersionMatch("v2"), DeleteWithIfVersionNotMatch("v3")}, map[string]string{"if_version_match": "v2", "if_version_not_match": "v3"}},
+		{[]WithDeleteFn{DeleteWithIfVersionMatch(""), DeleteWithIfVersionNotMatch("")}, map[string]string{"if_version_match": "", "if_version_not_match": ""}},
 	} {
 		clear(got)
 		_, err := newOpendalDeleteOptions(ffi, parseDeleteOptions(tc.opts...))

@@ -33,6 +33,10 @@ ASSERT_SIGNATURE(opendal_delete_options_set_if_match,
     void (*)(struct opendal_delete_options*, const char*));
 ASSERT_SIGNATURE(opendal_delete_options_set_if_none_match,
     void (*)(struct opendal_delete_options*, const char*));
+ASSERT_SIGNATURE(opendal_delete_options_set_if_version_match,
+    void (*)(struct opendal_delete_options*, const char*));
+ASSERT_SIGNATURE(opendal_delete_options_set_if_version_not_match,
+    void (*)(struct opendal_delete_options*, const char*));
 ASSERT_SIGNATURE(opendal_delete_options_set_version,
     void (*)(struct opendal_delete_options*, const char*));
 ASSERT_SIGNATURE(opendal_delete_options_set_recursive,
@@ -43,6 +47,8 @@ TEST(OpendalDeleteOptionsTest, NullPointerGuards)
 {
     opendal_delete_options_set_if_match(nullptr, "value");
     opendal_delete_options_set_if_none_match(nullptr, "value");
+    opendal_delete_options_set_if_version_match(nullptr, "value");
+    opendal_delete_options_set_if_version_not_match(nullptr, "value");
     opendal_delete_options_set_version(nullptr, "value");
     opendal_delete_options_set_recursive(nullptr, true);
 }
@@ -113,11 +119,13 @@ TEST_F(OpendalDeleteOptionsMemoryTest, DeleteWithVersion)
     opendal_delete_options_free(opts);
 }
 
-TEST_F(OpendalDeleteOptionsMemoryTest, ETagConditions)
+TEST_F(OpendalDeleteOptionsMemoryTest, ETagAndVersionConditions)
 {
     for (auto set : {
         opendal_delete_options_set_if_match,
         opendal_delete_options_set_if_none_match,
+        opendal_delete_options_set_if_version_match,
+        opendal_delete_options_set_if_version_not_match,
     }) {
         write("file");
         opendal_delete_options* opts = opendal_delete_options_new();

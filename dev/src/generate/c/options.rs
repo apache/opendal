@@ -162,9 +162,12 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
             ("recursive", Repr::Bool, "recursive"),
             ("if_match", Repr::String, "ifMatch"),
             ("if_none_match", Repr::String, "ifNoneMatch"),
+            ("if_version_match", Repr::String, "ifVersionMatch"),
+            ("if_version_not_match", Repr::String, "ifVersionNotMatch"),
         ],
         binding_note: Some(
-            "{binding} supports the ETag conditions `if_match` and `if_none_match`. \
+            "{binding} supports the ETag conditions `if_match` and `if_none_match` \
+             and the version conditions `if_version_match` and `if_version_not_match`. \
              `recursive` controls traversal. Selecting a version with `version` fails with \
              [`crate::ErrorKind::Unsupported`] if the operator lacks \
              [`crate::Capability::delete_with_version`], even if the path is missing.",
@@ -1625,11 +1628,13 @@ mod tests {
     fn binding_notes(core: &str) -> Option<(&'static str, &'static str)> {
         match core {
             "DeleteOptions" => Some((
-                "C supports the ETag conditions `if_match` and `if_none_match`. \
+                "C supports the ETag conditions `if_match` and `if_none_match` \
+                 and the version conditions `if_version_match` and `if_version_not_match`. \
                  `recursive` controls traversal. Selecting a version with `version` fails with \
                  `OPENDAL_UNSUPPORTED` if the operator lacks `OPENDAL_CAP_DELETE_WITH_VERSION`, \
                  even if the path is missing.",
-                "Go supports the ETag conditions `DeleteWithIfMatch` and `DeleteWithIfNoneMatch`. \
+                "Go supports the ETag conditions `DeleteWithIfMatch` and `DeleteWithIfNoneMatch` \
+                 and the version conditions `DeleteWithIfVersionMatch` and `DeleteWithIfVersionNotMatch`. \
                  `DeleteWithRecursive` controls traversal. Selecting a version with `DeleteWithVersion` \
                  fails with an `*Error` whose `Code()` is `CodeUnsupported` if the operator lacks \
                  `Capability.DeleteWithVersion`, even if the path is missing.",

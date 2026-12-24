@@ -78,6 +78,11 @@ header. If you supply `libopendal_c` externally, upgrade or rebuild it to match
 the Go binding. The first operator resolves `opendal_write_options_set_content_language`
 even when you omit this option. Bundled releases include the matching library.
 
+`DeleteWithIfVersionMatch` and `DeleteWithIfVersionNotMatch` check the
+current version at deletion time. `DeleteWithVersion` selects a stored version.
+The first operator resolves both new setters even for unconditional deletes.
+Rebuild or upgrade an external `libopendal_c` to match the Go binding.
+
 `Write` and `Writer` accept `WriteWithIfVersionMatch` and
 `WriteWithIfVersionNotMatch`. If you supply `libopendal_c` externally, rebuild
 or upgrade it alongside the Go binding. The first operator resolves

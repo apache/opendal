@@ -283,6 +283,14 @@ mod option_tests {
                 opts,
                 c"\"b\"".as_ptr(),
             );
+            opendal_delete_options::opendal_delete_options_set_if_version_match(
+                opts,
+                c"v2".as_ptr(),
+            );
+            opendal_delete_options::opendal_delete_options_set_if_version_not_match(
+                opts,
+                c"v3".as_ptr(),
+            );
             assert_eq!(
                 (*opts).to_core(),
                 options::DeleteOptions {
@@ -290,8 +298,8 @@ mod option_tests {
                     recursive: true,
                     if_match: Some("\"a\"".to_string()),
                     if_none_match: Some("\"b\"".to_string()),
-                    if_version_match: None,
-                    if_version_not_match: None,
+                    if_version_match: Some("v2".to_string()),
+                    if_version_not_match: Some("v3".to_string()),
                     if_not_changed: None,
                 }
             );

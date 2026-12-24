@@ -486,11 +486,12 @@ func newOpendalStatOptions(ffi *bindings, o *statOptions) (*opendalStatOptions, 
 
 // WithDeleteFn is a functional option for delete operations.
 //
-// Go supports the ETag conditions `DeleteWithIfMatch` and `DeleteWithIfNoneMatch`.
-// `DeleteWithRecursive` controls traversal. Selecting a version with
-// `DeleteWithVersion` fails with an `*Error` whose `Code()` is `CodeUnsupported`
-// if the operator lacks `Capability.DeleteWithVersion`, even if the path is
-// missing.
+// Go supports the ETag conditions `DeleteWithIfMatch` and `DeleteWithIfNoneMatch`
+// and the version conditions `DeleteWithIfVersionMatch` and
+// `DeleteWithIfVersionNotMatch`. `DeleteWithRecursive` controls traversal.
+// Selecting a version with `DeleteWithVersion` fails with an `*Error` whose
+// `Code()` is `CodeUnsupported` if the operator lacks
+// `Capability.DeleteWithVersion`, even if the path is missing.
 //
 // Each condition checks the file currently stored at the delete path, and
 // every condition must hold for the delete to proceed:
@@ -589,11 +590,53 @@ func DeleteWithIfNoneMatch(ifNoneMatch string) WithDeleteFn {
 	}
 }
 
+// DeleteWithIfVersionMatch sets the if_version_match option.
+//
+// Delete only when the file at the delete path has this exact version.
+//
+// The condition succeeds when the file exists and its version equals
+// this value. A file with a different version, or a missing file, fails
+// the delete with an `*Error` whose `Code()` is `CodeConditionNotMatch`.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.DeleteWithIfVersionMatch`.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func DeleteWithIfVersionMatch(ifVersionMatch string) WithDeleteFn {
+	return func(o *deleteOptions) {
+		o.ifVersionMatch = &ifVersionMatch
+	}
+}
+
+// DeleteWithIfVersionNotMatch sets the if_version_not_match option.
+//
+// Delete only when the file at the delete path does not have this
+// version.
+//
+// The condition succeeds when the file exists with a different version.
+// A file whose version equals this value fails the delete with
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`. When no file exists at the
+// delete path, no portable behavior is defined.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.DeleteWithIfVersionNotMatch`.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func DeleteWithIfVersionNotMatch(ifVersionNotMatch string) WithDeleteFn {
+	return func(o *deleteOptions) {
+		o.ifVersionNotMatch = &ifVersionNotMatch
+	}
+}
+
 type deleteOptions struct {
-	version     *string
-	recursive   bool
-	ifMatch     *string
-	ifNoneMatch *string
+	version           *string
+	recursive         bool
+	ifMatch           *string
+	ifNoneMatch       *string
+	ifVersionMatch    *string
+	ifVersionNotMatch *string
 }
 
 func parseDeleteOptions(opts ...WithDeleteFn) *deleteOptions {
@@ -637,6 +680,24 @@ func newOpendalDeleteOptions(ffi *bindings, o *deleteOptions) (*opendalDeleteOpt
 			return nil, err
 		}
 		ffi.cDeleteOptionsSetIfNoneMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.ifVersionMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifVersionMatch)
+		if err != nil {
+			ffi.cDeleteOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cDeleteOptionsSetIfVersionMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.ifVersionNotMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifVersionNotMatch)
+		if err != nil {
+			ffi.cDeleteOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cDeleteOptionsSetIfVersionNotMatch(cOpts, ptr)
 		runtime.KeepAlive(ptr)
 	}
 	return cOpts, nil
@@ -2339,6 +2400,8 @@ type optionsBindings struct {
 	cDeleteOptionsSetRecursive                func(*opendalDeleteOptions, bool)
 	cDeleteOptionsSetIfMatch                  func(*opendalDeleteOptions, *byte)
 	cDeleteOptionsSetIfNoneMatch              func(*opendalDeleteOptions, *byte)
+	cDeleteOptionsSetIfVersionMatch           func(*opendalDeleteOptions, *byte)
+	cDeleteOptionsSetIfVersionNotMatch        func(*opendalDeleteOptions, *byte)
 	cDeleteOptionsFree                        func(*opendalDeleteOptions)
 	cReadOptionsNew                           func() *opendalReadOptions
 	cReadOptionsSetRange                      func(*opendalReadOptions, uint64, uint64)
@@ -2432,6 +2495,8 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_delete_options_set_recursive", &ffi.cDeleteOptionsSetRecursive},
 		{"opendal_delete_options_set_if_match", &ffi.cDeleteOptionsSetIfMatch},
 		{"opendal_delete_options_set_if_none_match", &ffi.cDeleteOptionsSetIfNoneMatch},
+		{"opendal_delete_options_set_if_version_match", &ffi.cDeleteOptionsSetIfVersionMatch},
+		{"opendal_delete_options_set_if_version_not_match", &ffi.cDeleteOptionsSetIfVersionNotMatch},
 		{"opendal_delete_options_free", &ffi.cDeleteOptionsFree},
 		{"opendal_read_options_new", &ffi.cReadOptionsNew},
 		{"opendal_read_options_set_range", &ffi.cReadOptionsSetRange},

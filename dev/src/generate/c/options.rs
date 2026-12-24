@@ -52,6 +52,8 @@ enum Repr {
     /// `Option<Timestamp>` as milliseconds since the Unix epoch. The operation
     /// converts the stored milliseconds and rejects out-of-range values.
     Millis,
+    /// `Option<Duration>` as nanoseconds. Zero requests an explicit TTL.
+    DurationNanos,
     /// `usize`, with a default of `0`. Go skips `0`.
     Usize,
     /// `Option<usize>` as `usize`. C can set `0`. Go skips `0`.
@@ -73,6 +75,7 @@ impl Repr {
             Repr::UsizeZeroUnset | Repr::OptionalUsize => OptionKind::OptionUsize,
             Repr::String => OptionKind::OptionString,
             Repr::Millis => OptionKind::OptionTimestamp,
+            Repr::DurationNanos => OptionKind::OptionDuration,
             Repr::Usize => OptionKind::Usize,
             Repr::OptionalU64 => OptionKind::OptionU64,
             Repr::Range => OptionKind::BytesRange,
@@ -349,6 +352,7 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
             ("content_language", Repr::String, "contentLanguage"),
             ("if_version_match", Repr::String, "ifVersionMatch"),
             ("if_version_not_match", Repr::String, "ifVersionNotMatch"),
+            ("expires", Repr::DurationNanos, "expires"),
         ],
         binding_note: None,
         docs: &[],
@@ -656,7 +660,7 @@ fn render_context(models: &[OptionsModel]) -> minijinja::Value {
     if has(Repr::String) || has(Repr::MetadataPairs) {
         go_imports.push("runtime");
     }
-    if has(Repr::Millis) {
+    if has(Repr::Millis) || has(Repr::DurationNanos) {
         go_imports.push("time");
     }
     let pair_types: Vec<String> = models
@@ -788,6 +792,7 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
                 Some("An out-of-range value fails the operation with `OPENDAL_CONFIG_INVALID`."),
                 "Milliseconds since the Unix epoch.",
             ),
+            Repr::DurationNanos => (None, "Lifetime in nanoseconds. Zero is an explicit value."),
             Repr::Usize => (None, "The value to set. The default is 0."),
             Repr::MetadataPairs => (
                 Some(
@@ -820,6 +825,11 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
                  earlier value of this option."
                     .to_owned(),
             ),
+            Repr::DurationNanos => Some(
+                "Go passes the duration in nanoseconds, including zero. A negative duration \
+                 fails the operation with an `*Error` whose `Code()` is `CodeConfigInvalid`."
+                    .to_owned(),
+            ),
             Repr::Millis => Some(format!(
                 "Go passes `{go_param}.UnixMilli()`. A time out of range fails the operation \
                      with an `*Error` whose `Code()` is `CodeConfigInvalid`."
@@ -833,6 +843,7 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
             }
             Repr::String => ("*const c_char", "string", "*string", ""),
             Repr::Millis => ("i64", "time.Time", "*time.Time", "int64"),
+            Repr::DurationNanos => ("u64", "time.Duration", "*time.Duration", "uint64"),
             Repr::OptionalU64 => ("u64", "uint64", "*uint64", "uint64"),
             Repr::MetadataPairs => ("", "map[string]string", "map[string]string", ""),
             Repr::Range => unreachable!("handled above"),
@@ -2117,6 +2128,21 @@ mod tests {
                             "{go_option}"
                         );
                     }
+                    Repr::DurationNanos => {
+                        assert!(setter.contains("Lifetime in nanoseconds."), "{setter}");
+                        assert!(
+                            setter.contains("`OPENDAL_CAP_WRITE_WITH_EXPIRES`"),
+                            "{setter}"
+                        );
+                        assert!(
+                            go_option.contains("`Capability.WriteWithExpires`"),
+                            "{go_option}"
+                        );
+                        assert!(
+                            go_option.contains("nanoseconds, including zero"),
+                            "{go_option}"
+                        );
+                    }
                     Repr::Millis => {
                         assert!(setter.contains("`OPENDAL_CONFIG_INVALID`"), "{setter}");
                         assert!(
@@ -2149,6 +2175,7 @@ mod tests {
             ("WriteWithIfNotExists", false),
             ("WriteWithConcurrent", true),
             ("WriteWithChunk", true),
+            ("WriteWithExpires", false),
             ("CopyWithIfNotExists", false),
             ("CopyWithSourceContentLengthHint", false),
             ("CopyWithConcurrent", true),
@@ -2495,6 +2522,7 @@ mod tests {
             ("ReaderOptions", "prefetch"),
             ("WriteOptions", "if_not_exists"),
             ("WriteOptions", "user_metadata"),
+            ("WriteOptions", "expires"),
             ("WriteOptions", "content_language"),
             ("WriteOptions", "if_version_match"),
             ("WriteOptions", "if_version_not_match"),
@@ -2657,6 +2685,12 @@ mod tests {
                 "chunk",
                 OptionKind::OptionU64,
                 "`chunk` has kind OptionU64",
+            ),
+            (
+                "WriteOptions",
+                "expires",
+                OptionKind::OptionU64,
+                "`expires` has kind OptionU64",
             ),
             (
                 "WriteOptions",

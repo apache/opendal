@@ -1876,6 +1876,28 @@ func WriteWithIfVersionNotMatch(ifVersionNotMatch string) WithWriteFn {
 	}
 }
 
+// WriteWithExpires sets the expires option.
+//
+// Sets how long the new file lives after the write commits.
+//
+// A supplied duration overrides the service's default TTL. When unset,
+// the service uses its usual expiration policy. Services round positive
+// durations up to their supported precision.
+//
+// Returns an `*Error` whose `Code()` is `CodeUnsupported` when the service does not
+// advertise `Capability.WriteWithExpires`. With that capability,
+// a zero duration returns an `*Error` whose `Code()` is `CodeConfigInvalid` before the
+// writer opens. Durations outside the service's supported range return
+// the same error during the write.
+//
+// Go passes the duration in nanoseconds, including zero. A negative duration fails
+// the operation with an `*Error` whose `Code()` is `CodeConfigInvalid`.
+func WriteWithExpires(expires time.Duration) WithWriteFn {
+	return func(o *writeOptions) {
+		o.expires = &expires
+	}
+}
+
 type writeOptions struct {
 	append             bool
 	cacheControl       *string
@@ -1891,6 +1913,7 @@ type writeOptions struct {
 	contentLanguage    *string
 	ifVersionMatch     *string
 	ifVersionNotMatch  *string
+	expires            *time.Duration
 }
 
 func parseWriteOptions(opts ...WithWriteFn) *writeOptions {
@@ -2014,6 +2037,13 @@ func newOpendalWriteOptions(ffi *bindings, o *writeOptions) (*opendalWriteOption
 		}
 		ffi.cWriteOptionsSetIfVersionNotMatch(cOpts, ptr)
 		runtime.KeepAlive(ptr)
+	}
+	if o.expires != nil {
+		if *o.expires < 0 {
+			ffi.cWriteOptionsFree(cOpts)
+			return nil, &Error{code: CodeConfigInvalid, message: "expires cannot be negative"}
+		}
+		ffi.cWriteOptionsSetExpires(cOpts, uint64(*o.expires))
 	}
 	return cOpts, nil
 }
@@ -2451,6 +2481,7 @@ type optionsBindings struct {
 	cWriteOptionsSetContentLanguage           func(*opendalWriteOptions, *byte)
 	cWriteOptionsSetIfVersionMatch            func(*opendalWriteOptions, *byte)
 	cWriteOptionsSetIfVersionNotMatch         func(*opendalWriteOptions, *byte)
+	cWriteOptionsSetExpires                   func(*opendalWriteOptions, uint64)
 	cWriteOptionsFree                         func(*opendalWriteOptions)
 	cCopyOptionsNew                           func() *opendalCopyOptions
 	cCopyOptionsSetIfNotExists                func(*opendalCopyOptions, bool)
@@ -2546,6 +2577,7 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_write_options_set_content_language", &ffi.cWriteOptionsSetContentLanguage},
 		{"opendal_write_options_set_if_version_match", &ffi.cWriteOptionsSetIfVersionMatch},
 		{"opendal_write_options_set_if_version_not_match", &ffi.cWriteOptionsSetIfVersionNotMatch},
+		{"opendal_write_options_set_expires", &ffi.cWriteOptionsSetExpires},
 		{"opendal_write_options_free", &ffi.cWriteOptionsFree},
 		{"opendal_copy_options_new", &ffi.cCopyOptionsNew},
 		{"opendal_copy_options_set_if_not_exists", &ffi.cCopyOptionsSetIfNotExists},

@@ -83,6 +83,11 @@ current version at deletion time. `DeleteWithVersion` selects a stored version.
 The first operator resolves both new setters even for unconditional deletes.
 Rebuild or upgrade an external `libopendal_c` to match the Go binding.
 
+`Write` and `Writer` accept `WriteWithExpires(time.Duration)` to override
+the service's default TTL for one write. Rebuild or upgrade an external
+`libopendal_c` to match the Go binding. The first operator resolves
+`opendal_write_options_set_expires` even when you omit the option.
+
 `Write` and `Writer` accept `WriteWithIfVersionMatch` and
 `WriteWithIfVersionNotMatch`. If you supply `libopendal_c` externally, rebuild
 or upgrade it alongside the Go binding. The first operator resolves

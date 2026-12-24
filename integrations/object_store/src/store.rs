@@ -2351,7 +2351,10 @@ mod tests {
     async fn test_local_object_store_rejects_explicit_write_attributes() -> anyhow::Result<()> {
         let root = tempfile::tempdir()?;
         let local = object_store::local::LocalFileSystem::new_with_prefix(root.path())?;
-        let op = Operator::new(crate::ObjectStoreBuilder::new(Arc::new(local)))?;
+        // Clear the minimum so that the small parts below use a multipart upload.
+        let layer =
+            opendal::layers::CapabilityOverrideLayer::from_overrides("write_multi_min_size=none")?;
+        let op = Operator::new(crate::ObjectStoreBuilder::new(Arc::new(local)))?.layer(layer);
         let store = OpendalStore::new(op);
 
         for multipart in [false, true] {

@@ -278,6 +278,14 @@ mod option_tests {
             opendal_delete_options::opendal_delete_options_set_version(opts, version.as_ptr());
             drop(version);
             opendal_delete_options::opendal_delete_options_set_recursive(opts, true);
+            opendal_delete_options::opendal_delete_options_set_if_version_match(
+                opts,
+                c"v2".as_ptr(),
+            );
+            opendal_delete_options::opendal_delete_options_set_if_version_not_match(
+                opts,
+                c"v3".as_ptr(),
+            );
             assert_eq!(
                 (*opts).to_core(),
                 options::DeleteOptions {
@@ -285,8 +293,8 @@ mod option_tests {
                     recursive: true,
                     if_match: None,
                     if_none_match: None,
-                    if_version_match: None,
-                    if_version_not_match: None,
+                    if_version_match: Some("v2".to_string()),
+                    if_version_not_match: Some("v3".to_string()),
                     if_not_changed: None,
                 }
             );

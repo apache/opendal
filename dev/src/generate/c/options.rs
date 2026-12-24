@@ -160,13 +160,13 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
         fields: &[
             ("version", Repr::String, "version"),
             ("recursive", Repr::Bool, "recursive"),
+            ("if_version_match", Repr::String, "ifVersionMatch"),
+            ("if_version_not_match", Repr::String, "ifVersionNotMatch"),
         ],
-        // Core's struct doc is about delete conditions, which C and Go do not
-        // expose yet.
         binding_note: Some(
-            "{binding} exposes only `version` and `recursive`, and neither is a condition, \
-             so the conditions below cannot be used from {binding} yet. Selecting a version \
-             with `version` fails with [`crate::ErrorKind::Unsupported`] if the operator lacks \
+            "{binding} supports the version conditions `if_version_match` and `if_version_not_match`. \
+             `recursive` controls traversal. Selecting a version with `version` fails with \
+             [`crate::ErrorKind::Unsupported`] if the operator lacks \
              [`crate::Capability::delete_with_version`], even if the path is missing.",
         ),
         docs: &[],
@@ -1632,14 +1632,13 @@ mod tests {
     fn binding_notes(core: &str) -> Option<(&'static str, &'static str)> {
         match core {
             "DeleteOptions" => Some((
-                "C exposes only `version` and `recursive`, and neither is a condition, so \
-                 the conditions below cannot be used from C yet. Selecting a version with \
-                 `version` fails with `OPENDAL_UNSUPPORTED` if the operator lacks \
-                 `OPENDAL_CAP_DELETE_WITH_VERSION`, even if the path is missing.",
-                "Go exposes only `DeleteWithVersion` and `DeleteWithRecursive`, and neither \
-                 is a condition, so the conditions below cannot be used from Go yet. \
-                 Selecting a version with `DeleteWithVersion` fails with an `*Error` whose \
-                 `Code()` is `CodeUnsupported` if the operator lacks \
+                "C supports the version conditions `if_version_match` and `if_version_not_match`. \
+                 `recursive` controls traversal. Selecting a version with `version` fails with \
+                 `OPENDAL_UNSUPPORTED` if the operator lacks `OPENDAL_CAP_DELETE_WITH_VERSION`, \
+                 even if the path is missing.",
+                "Go supports the version conditions `DeleteWithIfVersionMatch` and `DeleteWithIfVersionNotMatch`. \
+                 `DeleteWithRecursive` controls traversal. Selecting a version with `DeleteWithVersion` \
+                 fails with an `*Error` whose `Code()` is `CodeUnsupported` if the operator lacks \
                  `Capability.DeleteWithVersion`, even if the path is missing.",
             )),
             _ => None,

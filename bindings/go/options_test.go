@@ -65,9 +65,11 @@ var (
 // The delete options released before options.go was generated from core.
 // The generator must keep each of them with this exact signature.
 var (
-	_ func(*deleteOptions)              = WithDeleteFn(nil)
-	_ func(version string) WithDeleteFn = DeleteWithVersion
-	_ func(recursive bool) WithDeleteFn = DeleteWithRecursive
+	_ func(*deleteOptions)                        = WithDeleteFn(nil)
+	_ func(ifVersionMatch string) WithDeleteFn    = DeleteWithIfVersionMatch
+	_ func(ifVersionNotMatch string) WithDeleteFn = DeleteWithIfVersionNotMatch
+	_ func(version string) WithDeleteFn           = DeleteWithVersion
+	_ func(recursive bool) WithDeleteFn           = DeleteWithRecursive
 )
 
 // The read options released before options.go was generated from core.
@@ -192,11 +194,13 @@ func TestStatOptionsExportedSet(t *testing.T) {
 	}
 }
 
-// TestDeleteOptionsExportedSet fails when the generator adds or drops a
-// delete option, such as exposing `if_match` as DeleteWithIfMatch.
+// TestDeleteOptionsExportedSet fails when the generator adds or drops a delete option.
 func TestDeleteOptionsExportedSet(t *testing.T) {
 	options := exportedFuncs(t, "DeleteWith")
-	want := []string{"DeleteWithRecursive", "DeleteWithVersion"}
+	want := []string{
+		"DeleteWithIfVersionMatch", "DeleteWithIfVersionNotMatch", "DeleteWithRecursive",
+		"DeleteWithVersion",
+	}
 	if !slices.Equal(options, want) {
 		t.Fatalf("exported delete options = %v, want %v", options, want)
 	}
@@ -573,6 +577,24 @@ func TestDeleteOptionsOnMemory(t *testing.T) {
 		t.Fatal("Delete with a version removed file")
 	}
 
+	for name, option := range map[string]func(string) WithDeleteFn{
+		"if_version_match":     DeleteWithIfVersionMatch,
+		"if_version_not_match": DeleteWithIfVersionNotMatch,
+	} {
+		for _, value := range []string{"v2", ""} {
+			for _, path := range []string{"file", "missing"} {
+				err := op.Delete(ctx, path, option(value))
+				var opErr *Error
+				if !errors.As(err, &opErr) || opErr.Code() != CodeUnsupported {
+					t.Fatalf("Delete(%q, %s=%q) = %v, want Unsupported", path, name, value, err)
+				}
+			}
+		}
+		if !exists("file") {
+			t.Fatalf("unsupported %s removed file", name)
+		}
+	}
+
 	for _, opts := range [][]WithDeleteFn{nil, {DeleteWithRecursive(true)}} {
 		if err := op.Delete(ctx, "missing", opts...); err != nil {
 			t.Fatalf("Delete(missing) with %d options = %v", len(opts), err)
@@ -604,6 +626,38 @@ func TestDeleteOptionsOnMemory(t *testing.T) {
 	}
 	if exists("a/x") || exists("ab/z") {
 		t.Fatal("Delete(a) with recursive must remove a/x and ab/z on memory")
+	}
+}
+
+func TestDeleteVersionConditionsReachC(t *testing.T) {
+	ffi := &bindings{}
+	ffi.cDeleteOptionsNew = func() *opendalDeleteOptions { return &opendalDeleteOptions{} }
+	ffi.cDeleteOptionsSetRecursive = func(*opendalDeleteOptions, bool) {}
+	got := map[string]string{}
+	for name, setter := range map[string]*func(*opendalDeleteOptions, *byte){
+		"if_version_match":     &ffi.cDeleteOptionsSetIfVersionMatch,
+		"if_version_not_match": &ffi.cDeleteOptionsSetIfVersionNotMatch,
+	} {
+		*setter = func(_ *opendalDeleteOptions, value *byte) {
+			if value == nil {
+				t.Fatalf("%s got a null pointer", name)
+			}
+			got[name] = BytePtrToString(value)
+		}
+	}
+	for _, tc := range []struct {
+		opts []WithDeleteFn
+		want map[string]string
+	}{
+		{nil, map[string]string{}},
+		{[]WithDeleteFn{DeleteWithIfVersionMatch("v2"), DeleteWithIfVersionNotMatch("v3")}, map[string]string{"if_version_match": "v2", "if_version_not_match": "v3"}},
+		{[]WithDeleteFn{DeleteWithIfVersionMatch(""), DeleteWithIfVersionNotMatch("")}, map[string]string{"if_version_match": "", "if_version_not_match": ""}},
+	} {
+		clear(got)
+		_, err := newOpendalDeleteOptions(ffi, parseDeleteOptions(tc.opts...))
+		if err != nil || !reflect.DeepEqual(got, tc.want) {
+			t.Fatalf("C setters got %v, err %v, want %v", got, err, tc.want)
+		}
 	}
 }
 

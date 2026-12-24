@@ -437,7 +437,6 @@ impl Service for WebhdfsBackend {
             ));
         }
 
-        let path = path.trim_end_matches('/');
         let l = WebhdfsLister::new(self.core.clone(), ctx.clone(), path);
         Ok(oio::PageLister::new(l))
     }

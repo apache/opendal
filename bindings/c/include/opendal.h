@@ -528,10 +528,10 @@ typedef struct opendal_copy_options opendal_copy_options;
 /**
  * \brief Options for delete operations.
  *
- * C exposes only `version` and `recursive`, and neither is a condition, so the
- * conditions below cannot be used from C yet. Selecting a version with `version`
- * fails with `OPENDAL_UNSUPPORTED` if the operator lacks
- * `OPENDAL_CAP_DELETE_WITH_VERSION`, even if the path is missing.
+ * C supports the ETag conditions `if_match` and `if_none_match`. `recursive`
+ * controls traversal. Selecting a version with `version` fails with
+ * `OPENDAL_UNSUPPORTED` if the operator lacks `OPENDAL_CAP_DELETE_WITH_VERSION`,
+ * even if the path is missing.
  *
  * Each condition checks the file currently stored at the delete path, and
  * every condition must hold for the delete to proceed:
@@ -561,6 +561,8 @@ typedef struct opendal_copy_options opendal_copy_options;
  * @see opendal_delete_options_free
  * @see opendal_delete_options_set_version
  * @see opendal_delete_options_set_recursive
+ * @see opendal_delete_options_set_if_match
+ * @see opendal_delete_options_set_if_none_match
  */
 typedef struct opendal_delete_options opendal_delete_options;
 
@@ -3355,6 +3357,53 @@ void opendal_delete_options_set_version(struct opendal_delete_options *opts, con
  * @param recursive The value to set.
  */
 void opendal_delete_options_set_recursive(struct opendal_delete_options *opts, bool recursive);
+
+/**
+ * \brief Set `if_match`.
+ *
+ * Delete only when the file at the delete path has this exact ETag.
+ *
+ * The condition succeeds when the file exists and its ETag equals this
+ * value. A file with a different ETag, or a missing file, fails the
+ * delete with `OPENDAL_CONDITION_NOT_MATCH`. Only concrete
+ * ETag values are portable; a wildcard such as `"*"` has no portable
+ * meaning here.
+ *
+ * The operation returns `OPENDAL_UNSUPPORTED` when the
+ * service does not advertise `OPENDAL_CAP_DELETE_WITH_IF_MATCH`.
+ *
+ * The setter copies the string before returning. An empty string is an explicit
+ * value.
+ *
+ * @param opts The opendal_delete_options to modify, or NULL for a no-op.
+ * @param if_match A readable NUL-terminated UTF-8 string, or NULL to clear.
+ */
+void opendal_delete_options_set_if_match(struct opendal_delete_options *opts, const char *if_match);
+
+/**
+ * \brief Set `if_none_match`.
+ *
+ * Delete only when the file at the delete path does not have this ETag.
+ *
+ * With a concrete ETag value, the condition succeeds when the file has
+ * a different ETag or does not exist; deleting a missing file is then a
+ * successful no-op. A file whose ETag equals this value fails the
+ * delete with `OPENDAL_CONDITION_NOT_MATCH`. Only concrete
+ * ETag values are portable; a wildcard such as `"*"` has no portable
+ * meaning here.
+ *
+ * The operation returns `OPENDAL_UNSUPPORTED` when the
+ * service does not advertise
+ * `OPENDAL_CAP_DELETE_WITH_IF_NONE_MATCH`.
+ *
+ * The setter copies the string before returning. An empty string is an explicit
+ * value.
+ *
+ * @param opts The opendal_delete_options to modify, or NULL for a no-op.
+ * @param if_none_match A readable NUL-terminated UTF-8 string, or NULL to clear.
+ */
+void opendal_delete_options_set_if_none_match(struct opendal_delete_options *opts,
+                                              const char *if_none_match);
 
 /**
  * \brief Release a opendal_delete_options handle.

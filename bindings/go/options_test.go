@@ -126,6 +126,7 @@ var (
 	_ func(contentEncoding string) WithWriteFn         = WriteWithContentEncoding
 	_ func(contentLanguage string) WithWriteFn         = WriteWithContentLanguage
 	_ func(userMetadata map[string]string) WithWriteFn = WriteWithUserMetadata
+	_ func(expires time.Duration) WithWriteFn          = WriteWithExpires
 	_ func(ifMatch string) WithWriteFn                 = WriteWithIfMatch
 	_ func(ifNoneMatch string) WithWriteFn             = WriteWithIfNoneMatch
 	_ func(ifVersionMatch string) WithWriteFn          = WriteWithIfVersionMatch
@@ -254,7 +255,7 @@ func TestWriteOptionsExportedSet(t *testing.T) {
 	want := []string{
 		"WriteWithAppend", "WriteWithCacheControl", "WriteWithChunk", "WriteWithConcurrent",
 		"WriteWithContentDisposition", "WriteWithContentEncoding", "WriteWithContentLanguage", "WriteWithContentType",
-		"WriteWithIfMatch", "WriteWithIfNoneMatch", "WriteWithIfNotExists",
+		"WriteWithExpires", "WriteWithIfMatch", "WriteWithIfNoneMatch", "WriteWithIfNotExists",
 		"WriteWithIfVersionMatch", "WriteWithIfVersionNotMatch", "WriteWithUserMetadata",
 	}
 	if !slices.Equal(options, want) {
@@ -1447,6 +1448,8 @@ func TestWriteOptionsOnMemory(t *testing.T) {
 		name string
 		opt  WithWriteFn
 	}{
+		{"expires", WriteWithExpires(time.Nanosecond)},
+		{"zero_expires", WriteWithExpires(0)},
 		{"append", WriteWithAppend(true)},
 		{"if_match", WriteWithIfMatch(`"x"`)},
 		{"empty_if_match", WriteWithIfMatch("")},
@@ -1466,6 +1469,15 @@ func TestWriteOptionsOnMemory(t *testing.T) {
 					t.Fatalf("Writer(%s) errors %v, want CodeUnsupported from Operator.Writer", path, errs)
 				}
 			})
+		}
+	}
+
+	for _, ttl := range []time.Duration{-1, -1 << 63} {
+		if _, err := op.Write(ctx, "file", []byte("x"), WriteWithExpires(ttl)); err == nil || code(err) != CodeConfigInvalid {
+			t.Errorf("Write with TTL %v = %v, want CodeConfigInvalid", ttl, err)
+		}
+		if errs := writer("file", WriteWithExpires(ttl)); errs[0] == nil || code(errs[0]) != CodeConfigInvalid {
+			t.Errorf("Writer with TTL %v = %v, want CodeConfigInvalid on open", ttl, errs)
 		}
 	}
 
@@ -1526,6 +1538,9 @@ func TestWriteOptionsReachC(t *testing.T) {
 			got[name] = value
 		}
 	}
+	ffi.cWriteOptionsSetExpires = func(_ *opendalWriteOptions, nanos uint64) {
+		got["expires"] = nanos
+	}
 	ffi.cWriteOptionsSetUserMetadata = func(_ *opendalWriteOptions, pairs *opendalWriteUserMetadataPair, length uint) {
 		metadata := map[string]string{}
 		for _, pair := range unsafe.Slice(pairs, length) {
@@ -1549,6 +1564,7 @@ func TestWriteOptionsReachC(t *testing.T) {
 		WriteWithIfNotExists(true),
 		WriteWithConcurrent(4),
 		WriteWithChunk(1024),
+		WriteWithExpires(1<<63-1),
 	))
 	if err != nil {
 		t.Fatal(err)
@@ -1560,6 +1576,7 @@ func TestWriteOptionsReachC(t *testing.T) {
 		"content_disposition":  "attachment",
 		"content_encoding":     "gzip",
 		"content_language":     "fr-CA, en",
+		"expires":              uint64(1<<63 - 1),
 		"user_metadata":        map[string]string{"a": "1", "b": "2"},
 		"if_match":             `"m"`,
 		"if_none_match":        `"n"`,
@@ -1588,9 +1605,11 @@ func TestWriteOptionsReachC(t *testing.T) {
 		WriteWithIfVersionNotMatch(""),
 		WriteWithConcurrent(0),
 		WriteWithChunk(0),
+		WriteWithExpires(time.Second),
+		WriteWithExpires(0),
 	))
 	want = map[string]any{
-		"append": false, "if_not_exists": false,
+		"append": false, "if_not_exists": false, "expires": uint64(0),
 		"cache_control": "", "content_type": "", "content_disposition": "", "content_encoding": "",
 		"content_language": "", "if_match": "", "if_none_match": "",
 		"if_version_match": "", "if_version_not_match": "",

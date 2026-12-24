@@ -121,6 +121,8 @@ impl {{ o.c_name }} {
             };
 {%- elif f.repr == "millis" %}
             opts.{{ f.name }} = Some({{ f.name }});
+{%- elif f.repr == "duration_nanos" %}
+            opts.inner.{{ f.name }} = Some(std::time::Duration::from_nanos({{ f.name }}));
 {%- elif f.repr in ["optional_usize", "optional_u64"] %}
             opts.inner.{{ f.name }} = Some({{ f.name }});
 {%- elif f.repr == "usize_zero_unset" %}

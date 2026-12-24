@@ -1830,6 +1830,7 @@ impl opendal_reader_options {
 /// @see opendal_write_options_set_content_language
 /// @see opendal_write_options_set_if_version_match
 /// @see opendal_write_options_set_if_version_not_match
+/// @see opendal_write_options_set_expires
 #[derive(Default)]
 pub struct opendal_write_options {
     inner: options::WriteOptions,
@@ -2354,6 +2355,32 @@ impl opendal_write_options {
             } else {
                 Some(copy_option_string(if_version_not_match, field_name))
             };
+        }
+    }
+
+    /// \brief Set `expires`.
+    ///
+    /// Sets how long the new file lives after the write commits.
+    ///
+    /// A supplied duration overrides the service's default TTL. When unset,
+    /// the service uses its usual expiration policy. Services round positive
+    /// durations up to their supported precision.
+    ///
+    /// Returns `OPENDAL_UNSUPPORTED` when the service does not
+    /// advertise `OPENDAL_CAP_WRITE_WITH_EXPIRES`. With that capability,
+    /// a zero duration returns `OPENDAL_CONFIG_INVALID` before the
+    /// writer opens. Durations outside the service's supported range return
+    /// the same error during the write.
+    ///
+    /// @param opts The opendal_write_options to modify, or NULL for a no-op.
+    /// @param expires Lifetime in nanoseconds. Zero is an explicit value.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_write_options_set_expires(
+        opts: *mut opendal_write_options,
+        expires: u64,
+    ) {
+        if let Some(opts) = opts.as_mut() {
+            opts.inner.expires = Some(std::time::Duration::from_nanos(expires));
         }
     }
 

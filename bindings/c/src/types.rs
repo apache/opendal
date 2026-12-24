@@ -565,6 +565,14 @@ mod option_tests {
                 }
             );
 
+            for nanos in [1, u64::MAX, 0] {
+                opendal_write_options::opendal_write_options_set_expires(opts, nanos);
+                assert_eq!(
+                    (*opts).to_core().expires.unwrap().as_nanos(),
+                    u128::from(nanos)
+                );
+            }
+
             // A zero chunk is still set, and pairs that are all skipped still
             // set an empty map.
             opendal_write_options::opendal_write_options_set_chunk(opts, 0);

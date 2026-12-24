@@ -25,7 +25,7 @@ on:
       - "**/*.rs"
       - "dev/**"
       - "justfile"
-      - "core/services/gcs-grpc/proto/**"
+      - "rust/services/gcs-grpc/proto/**"
       - ".github/actions/setup/action.yaml"
       - ".github/workflows/ci_odev.yml"
       - ".github/workflows/release_go*.yml"

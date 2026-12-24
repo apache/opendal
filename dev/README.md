@@ -6,7 +6,7 @@ The root justfile runs the Rust tools in `dev/src/` and the [maintenance scripts
 | Command | Purpose |
 | --- | --- |
 | `just generate python` | Regenerate Python bindings. See `just --list` for other targets. |
-| `just fmt` | Format Rust packages under `core/`, `integrations/` and `bindings/`. |
+| `just fmt` | Format Rust packages under `rust/`, `integrations/` and `bindings/`. |
 | `just fmt --check` | Check the same packages without writing changes. |
 | `just dependencies check` | Check package licenses with cargo-deny. |
 | `just dependencies generate` | Regenerate package dependency lists. |

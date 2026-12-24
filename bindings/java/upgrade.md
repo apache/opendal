@@ -41,7 +41,7 @@ accept duration strings.
 
 The Java binding removes `ServiceConfig.Alluxio` and the `alluxio` scheme.
 If you use this service, see the
-[Alluxio service migration guidance](https://github.com/apache/opendal/blob/main/core/core/src/docs/upgrade.md#native-alluxio-service-removal).
+[Alluxio service migration guidance](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-alluxio-service-removal).
 
 ## `RouteLayer` target overloads
 

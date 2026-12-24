@@ -25,11 +25,11 @@ on:
     branches:
       - main
     paths:
-      - "core/layers/concurrent-limit/**"
-      - "core/layers/retry/**"
-      - "core/layers/throttle/**"
-      - "core/layers/timeout/**"
-      - "core/core/src/types/metadata.rs"
+      - "rust/layers/concurrent-limit/**"
+      - "rust/layers/retry/**"
+      - "rust/layers/throttle/**"
+      - "rust/layers/timeout/**"
+      - "rust/core/src/types/metadata.rs"
       - "dev/src/generate/**"
       - "bindings/ruby/**"
       - ".github/actions/setup/**"

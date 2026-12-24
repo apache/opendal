@@ -38,7 +38,7 @@ pub fn generate(workspace_dir: &Path) -> Result<()> {
 }
 
 fn generate_capability(workspace_dir: &Path) -> Result<()> {
-    let source = workspace_dir.join("core/core/src/types/capability.rs");
+    let source = workspace_dir.join("rust/core/src/types/capability.rs");
     let manifest = capability::parse_manifest(&source)?;
     for (name, rust_type, entries) in [
         ("capability", "Capability", manifest.fields),
@@ -93,7 +93,7 @@ fn render_capability_view(
 }
 
 fn generate_metadata(workspace_dir: &Path) -> Result<()> {
-    let source = workspace_dir.join("core/core/src/types/metadata.rs");
+    let source = workspace_dir.join("rust/core/src/types/metadata.rs");
     let accessors = metadata_accessors(metadata::parse(&source)?)?;
 
     let mut env = Environment::new();
@@ -272,7 +272,7 @@ mod tests {
 
     #[test]
     fn test_metadata_accessors_keep_derived_after_mode() {
-        let path = crate::workspace_dir().join("core/core/src/types/metadata.rs");
+        let path = crate::workspace_dir().join("rust/core/src/types/metadata.rs");
         let accessors = metadata_accessors(metadata::parse(&path).unwrap()).unwrap();
 
         let names: Vec<&str> = accessors.iter().map(|a| a.name.as_str()).collect();

@@ -18,7 +18,7 @@ reader passed to `AsyncReader::new` to split merged ranges, or increase
 For sequential single-range reads, call `AsyncReader::get_bytes` with an
 unchunked `Reader`. That path acquires quota as it delivers bytes and can
 stream ranges larger than `burst`.
-See the [core throttle migration](https://github.com/apache/opendal/blob/main/core/core/src/docs/upgrade.md#throttlelayer-read-admission).
+See the [core throttle migration](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#throttlelayer-read-admission).
 
 ## Upgrade Arrow and Parquet to v60.2
 

@@ -22,22 +22,23 @@ on:
     branches:
       - main
     paths:
-      - "core/Cargo.toml"
-      - "core/Cargo.lock"
-      - "core/core/Cargo.toml"
-      - "core/core/src/**"
-      - "core/layers/**"
-      - "core/testkit/**"
-      - "!core/core/src/docs/**"
-      - "core/edge/file_write_on_full_disk/**"
-      - "core/edge/memory_behavior_on_wasm/**"
-      - "core/edge/opfs_wasm32/**"
-      - "core/edge/s3_read_on_wasm/**"
-      - "core/services/fs/**"
-      - "core/services/opfs/**"
-      - "core/services/s3/**"
-      - "core/src/**"
-      - "core/tests/behavior/**"
+      - "rust/Cargo.toml"
+      - "rust/opendal/Cargo.toml"
+      - "rust/Cargo.lock"
+      - "rust/core/Cargo.toml"
+      - "rust/core/src/**"
+      - "rust/layers/**"
+      - "rust/testkit/**"
+      - "!rust/core/src/docs/**"
+      - "rust/edge/file_write_on_full_disk/**"
+      - "rust/edge/memory_behavior_on_wasm/**"
+      - "rust/edge/opfs_wasm32/**"
+      - "rust/edge/s3_read_on_wasm/**"
+      - "rust/services/fs/**"
+      - "rust/services/opfs/**"
+      - "rust/services/s3/**"
+      - "rust/opendal/src/**"
+      - "rust/opendal/tests/behavior/**"
       - "rust-toolchain.toml"
       - ".github/actions/setup/**"
       - ".github/actions/setup-wasm-pack/**"
@@ -73,7 +74,7 @@ jobs:
         run: sudo chmod a+wr /tmp/test_dir
 
       - name: Test
-        working-directory: core/edge/file_write_on_full_disk
+        working-directory: rust/edge/file_write_on_full_disk
         run: cargo run
         env:
           OPENDAL_FS_ROOT: /tmp/test_dir
@@ -83,7 +84,7 @@ jobs:
     timeout-minutes: 15
     defaults:
       run:
-        working-directory: core/edge/opfs_wasm32
+        working-directory: rust/edge/opfs_wasm32
 
     steps:
       - uses: actions/checkout@v7
@@ -105,7 +106,7 @@ jobs:
     timeout-minutes: 15
     defaults:
       run:
-        working-directory: core/edge/memory_behavior_on_wasm
+        working-directory: rust/edge/memory_behavior_on_wasm
 
     steps:
       - uses: actions/checkout@v7
@@ -124,7 +125,7 @@ jobs:
     timeout-minutes: 15
     defaults:
       run:
-        working-directory: core/edge/s3_read_on_wasm
+        working-directory: rust/edge/s3_read_on_wasm
 
     steps:
       - uses: actions/checkout@v7

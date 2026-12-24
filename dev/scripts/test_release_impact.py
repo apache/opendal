@@ -61,7 +61,7 @@ class ImpactTests(unittest.TestCase):
         self.assertEqual(
             declaration,
             {
-                "packages": ["bindings/java", "core"],
+                "packages": ["bindings/java", "rust"],
                 "migration": "- Replace `old()` with `new()`.",
             },
         )
@@ -86,6 +86,7 @@ class ImpactTests(unittest.TestCase):
             (valid, False),
             (valid.replace("core", "bindings/unknown"), True),
             (valid.replace("core", "core, core"), True),
+            (valid.replace("core", "core, rust"), True),
             (valid.replace("Use the new API.", ""), True),
             (valid.replace("Use the new API.", "TODO"), True),
             (valid + "\n# Breaking changes\n", True),
@@ -253,7 +254,7 @@ class ImpactTests(unittest.TestCase):
             patch.object(release, "pages", return_value=[unrelated, pull]),
         ):
             plan = impact.collect_plan("v0.59.1", sha, impact.package_names())
-            self.assertEqual(plan["pulls"][0]["breaking"]["packages"], ["core"])
+            self.assertEqual(plan["pulls"][0]["breaking"]["packages"], ["rust"])
         with (
             patch.object(impact, "source_commits", return_value=(sha, [sha])),
             patch.object(release, "pages", return_value=[]),
@@ -305,7 +306,7 @@ class ImpactTests(unittest.TestCase):
             plan = impact.collect_plan("v0.59.5", sha, packages)
             self.assertEqual(
                 plan["pulls"][0]["breaking"],
-                {"packages": ["core"], "migration": migration},
+                {"packages": ["rust"], "migration": migration},
             )
             for associations, error in (
                 ([pull | {"body": ""}], "PR #8480: breaking-changes requires"),
@@ -473,7 +474,7 @@ class ImpactTests(unittest.TestCase):
 
             def run(args, **kwargs):
                 self.assertEqual(args.count("--breaking"), 1)
-                self.assertEqual(args[-2:], ["--breaking", "core"])
+                self.assertEqual(args[-2:], ["--breaking", "rust"])
                 Path(args[args.index("--report") + 1]).write_text(
                     "[]", encoding="utf-8"
                 )
@@ -575,7 +576,7 @@ class ImpactTests(unittest.TestCase):
         with patch.object(impact, "configured_core_version", return_value="0.60.0"):
             with self.assertRaisesRegex(
                 ValueError,
-                r"core breaking changes are closed on the 0\.60\.x release line.*bump core to 0\.61\.0",
+                r"core breaking changes are closed on the 0\.60\.x release line.*bump rust to 0\.61\.0",
             ):
                 impact.check_pull(core_pull, baseline="v0.60.0", base_ref="origin/main")
             self.assertEqual(
@@ -589,7 +590,7 @@ class ImpactTests(unittest.TestCase):
                 impact.check_pull(core_pull, baseline="v0.60.0", base_ref="origin/main")[
                     "packages"
                 ],
-                ["core"],
+                ["rust"],
             )
 
     def test_prepare_blocks_core_breaking_when_window_is_closed(self):
@@ -726,6 +727,29 @@ class ImpactTests(unittest.TestCase):
             self.assertEqual(open_declared["core_declared"], "true")
             self.assertEqual(open_declared["should_run"], "false")
             self.assertEqual(plan("HEAD^", "v0.60.0", core_pull)["should_run"], "true")
+
+            git("mv", "core", "rust")
+            write(impact.INVENTORY_PATH, 'make_package("rust", "0.60.0")\n')
+            write(
+                "rust/Cargo.toml",
+                '[workspace]\nmembers = ["opendal", "core", "layers/*", "services/*"]\n',
+            )
+            write("rust/opendal/Cargo.toml", '[package]\nname = "opendal"\nversion = "0.60.0"\n')
+            git("mv", "rust/src", "rust/opendal/src")
+            git("add", "rust", "dev")
+            git("commit", "-qm", "Move Rust workspace and split the facade")
+            moved = plan("HEAD^", "v0.60.0")
+            self.assertEqual(
+                moved["packages"],
+                "opendal opendal-core opendal-layer-mime-guess opendal-layer-new "
+                "opendal-layer-new-name opendal-layer-unchanged opendal-service-rocksdb",
+            )
+            for path in ("rust/Cargo.toml", "rust/opendal/src/lib.rs", "rust/core/src/lib.rs"):
+                with self.subTest(path=path):
+                    file = root / path
+                    write(path, file.read_text() + "\n")
+                    git("commit", "-qam", f"Edit {path}")
+                    self.assertEqual(plan("HEAD^", "v0.60.0")["packages"], "opendal opendal-core")
 
     def test_semver_command_and_failure_messages(self):
         self.assertIn(

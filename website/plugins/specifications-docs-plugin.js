@@ -24,7 +24,7 @@ const { execFileSync } = require("child_process");
 const REPOSITORY_DIR = path.resolve(__dirname, "../..");
 const SPECIFICATIONS_DIR = path.resolve(
   REPOSITORY_DIR,
-  "core/core/src/docs/specs"
+  "rust/core/src/docs/specs"
 );
 const SPECIFICATION_PAGES_DIR = path.resolve(
   __dirname,

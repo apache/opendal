@@ -83,6 +83,6 @@ cache-keys = [
   { file = "pyproject.toml" },
   { file = "Cargo.toml" },
   { file = "src/**/*.rs" },
-  { file = "../../core/**/*.rs" },
+  { file = "../../rust/**/*.rs" },
 ]
 package = false

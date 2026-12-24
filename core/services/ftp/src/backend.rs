@@ -215,20 +215,32 @@ impl Service for FtpBackend {
         let paths: Vec<&str> = path.split_inclusive('/').collect();
 
         let mut curr_path = String::new();
+        let mut unavailable = None;
 
         for path in paths {
             curr_path.push_str(path);
-            match ftp_stream.mkdir(&curr_path).await {
-                // Do nothing if status is FileUnavailable or OK(()) is return.
-                Err(FtpError::UnexpectedResponse(Response {
-                    status: Status::FileUnavailable,
-                    ..
-                }))
-                | Ok(()) => (),
+            unavailable = match ftp_stream.mkdir(&curr_path).await {
+                Ok(()) => None,
+                Err(
+                    err @ FtpError::UnexpectedResponse(Response {
+                        status: Status::FileUnavailable,
+                        ..
+                    }),
+                ) => Some(err),
                 Err(e) => {
                     return Err(format_ftp_error(e));
                 }
             }
+        }
+
+        // Servers reply 550 both when the directory already exists and when it
+        // cannot be created, such as without write permission.
+        if let Some(err) = unavailable
+            && !self.core.ftp_dir_exists(ftp_stream, &curr_path).await?
+        {
+            return Err(
+                Error::new(ErrorKind::Unexpected, "failed to create directory").set_source(err),
+            );
         }
 
         Ok(RpCreateDir::default())
@@ -423,6 +435,7 @@ mod protocol_tests {
         listings: HashMap<String, Vec<String>>,
         mkd_calls: Vec<String>,
         reject_login: bool,
+        reject_mkd: bool,
     }
 
     impl MockFtpState {
@@ -432,6 +445,7 @@ mod protocol_tests {
                 listings: HashMap::new(),
                 mkd_calls: Vec::new(),
                 reject_login: false,
+                reject_mkd: false,
             }
         }
     }
@@ -487,13 +501,14 @@ mod protocol_tests {
                                 }
                             }
                             "MKD" => {
-                                let existed = {
+                                let rejected = {
                                     let mut guard = state.lock().unwrap();
                                     guard.mkd_calls.push(arg.clone());
-                                    !guard.dirs.insert(arg)
+                                    guard.reject_mkd || !guard.dirs.insert(arg)
                                 };
-                                if existed {
-                                    let _ = writer.write_all(b"550 Already exists\r\n").await;
+                                if rejected {
+                                    let _ =
+                                        writer.write_all(b"550 Create directory failed\r\n").await;
                                 } else {
                                     let _ = writer.write_all(b"257 Created\r\n").await;
                                 }
@@ -650,6 +665,29 @@ mod protocol_tests {
         op.delete("missing_parent/file.txt")
             .await
             .expect("delete under missing parent must be idempotent");
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn test_create_dir_550_distinguishes_existing_from_failed() {
+        let state = Arc::new(Mutex::new(MockFtpState::new()));
+        let (endpoint, server) = spawn_mock_ftp(state.clone()).await;
+        let op = Operator::new(FtpBuilder::default().endpoint(&endpoint).root("/")).unwrap();
+
+        op.create_dir("dir/sub/").await.unwrap();
+
+        state.lock().unwrap().reject_mkd = true;
+        op.create_dir("dir/sub/")
+            .await
+            .expect("an existing directory must succeed on 550");
+        for path in ["dir/new/", "new/", "new/sub/"] {
+            let err = op
+                .create_dir(path)
+                .await
+                .expect_err("a directory that was not created must not succeed on 550");
+            assert_eq!(err.kind(), ErrorKind::Unexpected);
+        }
 
         server.abort();
     }

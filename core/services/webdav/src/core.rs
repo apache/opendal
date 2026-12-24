@@ -455,16 +455,21 @@ impl WebdavCore {
     /// # Notes
     ///
     /// We only expose this method to the backend since there are dependencies on input path.
-    pub async fn webdav_mkcol(&self, ctx: &OperationContext, path: &str) -> Result<()> {
+    ///
+    /// Returns whether the dir is known to exist. It is `false` if the path exists as a
+    /// file, or if the server answered the last `MKCOL` with 405.
+    pub async fn webdav_mkcol(&self, ctx: &OperationContext, path: &str) -> Result<bool> {
         let path = build_rooted_absolute_path(&self.root, path);
         let mut path = path.as_str();
 
         let mut dirs = VecDeque::default();
+        let mut exists = false;
 
         loop {
             match self.webdav_stat_rooted_abs_path(ctx, path).await {
-                // Dir exists, break the loop.
-                Ok(_) => {
+                // Path exists, break the loop.
+                Ok(meta) => {
+                    exists = meta.is_dir();
                     break;
                 }
                 // Dir not found, keep going.
@@ -482,21 +487,21 @@ impl WebdavCore {
         }
 
         for dir in dirs {
-            self.webdav_mkcol_rooted_abs_path(ctx, dir).await?;
+            exists = self.webdav_mkcol_rooted_abs_path(ctx, dir).await?;
         }
-        Ok(())
+        Ok(exists)
     }
 
     /// Create a dir
     ///
-    /// Input path must be `rooted_abs_path`
+    /// Input path must be `rooted_abs_path`. Returns `false` on 405.
     ///
     /// Reference: [RFC4918: 9.3.1.  MKCOL Status Codes](https://datatracker.ietf.org/doc/html/rfc4918#section-9.3.1)
     async fn webdav_mkcol_rooted_abs_path(
         &self,
         ctx: &OperationContext,
         rooted_abs_path: &str,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let url = format!("{}{}", self.endpoint, percent_encode_path(rooted_abs_path));
 
         let mut req = Request::builder().method("MKCOL").uri(&url);
@@ -516,15 +521,12 @@ impl WebdavCore {
 
         match status {
             // 201 (Created) - The collection was created.
-            StatusCode::CREATED
+            StatusCode::CREATED => Ok(true),
             // 405 (Method Not Allowed) - MKCOL can only be executed on an unmapped URL.
             //
-            // The MKCOL method can only be performed on a deleted or non-existent resource.
-            // This error means the directory already exists which is allowed by create_dir.
-            | StatusCode::METHOD_NOT_ALLOWED => {
-
-                Ok(())
-            }
+            // The path already exists, as a directory or a file, or the server does not
+            // allow MKCOL at all.
+            StatusCode::METHOD_NOT_ALLOWED => Ok(false),
             _ => Err(parse_error(
                 ErrorContext::new(ServiceOperation("Mkcol")),
                 resp,

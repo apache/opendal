@@ -287,7 +287,26 @@ impl Service for WebdavBackend {
         path: &str,
         _: OpCreateDir,
     ) -> Result<RpCreateDir> {
-        self.core.webdav_mkcol(ctx, path).await?;
+        // `write`, `copy` and `rename` skip this check, since they report on their own
+        // whether the target was stored.
+        if !self.core.webdav_mkcol(ctx, path).await? {
+            match self.core.webdav_stat(ctx, path).await {
+                Ok(meta) if meta.is_dir() => {}
+                Ok(_) => {
+                    return Err(Error::new(
+                        ErrorKind::NotADirectory,
+                        "path exists and is not a directory",
+                    ));
+                }
+                Err(err) if err.kind() == ErrorKind::NotFound => {
+                    return Err(Error::new(
+                        ErrorKind::Unexpected,
+                        "server rejected MKCOL with 405 and the directory does not exist",
+                    ));
+                }
+                Err(err) => return Err(err),
+            }
+        }
         Ok(RpCreateDir::default())
     }
 
@@ -431,6 +450,7 @@ impl Service for WebdavBackend {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::VecDeque;
     use std::sync::Mutex;
 
     use bytes::Bytes;
@@ -579,6 +599,55 @@ mod tests {
                 ("MKCOL".to_string(), "/nested/dir/".to_string()),
             ]
         );
+        Ok(())
+    }
+
+    struct ScriptedTransport(Mutex<VecDeque<(&'static str, StatusCode, &'static str)>>);
+
+    impl HttpTransport for ScriptedTransport {
+        async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
+            let (method, status, body) = self.0.lock().unwrap().pop_front().unwrap();
+            assert_eq!(req.method(), method);
+            let data = Bytes::from_static(body.as_bytes());
+            let size = data.len() as u64;
+            Ok(Response::builder()
+                .status(status)
+                .body(HttpBody::new(
+                    stream::iter([Ok(Buffer::from(data))]),
+                    Some(size),
+                ))
+                .unwrap())
+        }
+    }
+
+    #[tokio::test]
+    async fn create_dir_checks_the_directory_after_method_not_allowed() -> Result<()> {
+        const DIR: &str = r#"<D:multistatus xmlns:D="DAV:"><D:response><D:href>/path/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>"#;
+        const FILE: &str = r#"<D:multistatus xmlns:D="DAV:"><D:response><D:href>/path</D:href><D:propstat><D:prop><D:getcontentlength>1</D:getcontentlength><D:resourcetype/></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>"#;
+
+        let missing = ("PROPFIND", StatusCode::NOT_FOUND, "");
+        let dir = ("PROPFIND", StatusCode::MULTI_STATUS, DIR);
+        let rejected = ("MKCOL", StatusCode::METHOD_NOT_ALLOWED, "");
+        let run = |responses: Vec<(&'static str, StatusCode, &'static str)>| async move {
+            let transport = ScriptedTransport(Mutex::new(responses.into()));
+            let op = Operator::new(WebdavBuilder::default().endpoint("http://localhost:8080"))?
+                .with_context(
+                    OperationContext::new().with_http_transport(HttpTransporter::new(transport)),
+                );
+            op.create_dir("path/").await
+        };
+
+        // The server does not allow MKCOL.
+        let err = run(vec![missing, rejected, missing]).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+
+        // Another client created the directory first.
+        run(vec![missing, rejected, dir]).await?;
+
+        // The path is a file.
+        let file = ("PROPFIND", StatusCode::MULTI_STATUS, FILE);
+        let err = run(vec![file, file]).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::NotADirectory);
         Ok(())
     }
 

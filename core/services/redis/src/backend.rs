@@ -224,7 +224,7 @@ impl Builder for RedisBuilder {
                 Client::open(self.get_connection_info(endpoint.clone())?).map_err(|e| {
                     Error::new(ErrorKind::ConfigInvalid, "invalid or unsupported scheme")
                         .with_context("service", REDIS_SCHEME)
-                        .with_context("endpoint", endpoint.clone())
+                        .with_context("endpoint", redact_endpoint(&endpoint))
                         .with_context("db", self.config.db.to_string())
                         .set_source(e)
                 })?;
@@ -271,7 +271,7 @@ impl RedisBuilder {
                 let ep_url = endpoint.parse::<Uri>().map_err(|e| {
                     Error::new(ErrorKind::ConfigInvalid, "endpoint is invalid")
                         .with_context("service", REDIS_SCHEME)
-                        .with_context("endpoint", endpoint.clone())
+                        .with_context("endpoint", redact_endpoint(&endpoint))
                         .set_source(e)
                 })?;
                 if ep_url.path().is_empty() {
@@ -280,7 +280,7 @@ impl RedisBuilder {
                         "unix socket path is missing",
                     )
                     .with_context("service", REDIS_SCHEME)
-                    .with_context("endpoint", endpoint));
+                    .with_context("endpoint", redact_endpoint(&endpoint)));
                 }
                 PathBuf::from(ep_url.path())
             };
@@ -293,7 +293,7 @@ impl RedisBuilder {
                 return Err(
                     Error::new(ErrorKind::ConfigInvalid, "unix socket path is missing")
                         .with_context("service", REDIS_SCHEME)
-                        .with_context("endpoint", endpoint),
+                        .with_context("endpoint", redact_endpoint(&endpoint)),
                 );
             }
             ConnectionAddr::Unix(PathBuf::from(path))
@@ -301,7 +301,7 @@ impl RedisBuilder {
             let ep_url = endpoint.parse::<Uri>().map_err(|e| {
                 Error::new(ErrorKind::ConfigInvalid, "endpoint is invalid")
                     .with_context("service", REDIS_SCHEME)
-                    .with_context("endpoint", endpoint.clone())
+                    .with_context("endpoint", redact_endpoint(&endpoint))
                     .set_source(e)
             })?;
 
@@ -317,7 +317,7 @@ impl RedisBuilder {
                     .ok_or_else(|| {
                         Error::new(ErrorKind::ConfigInvalid, "endpoint host is missing")
                             .with_context("service", REDIS_SCHEME)
-                            .with_context("endpoint", endpoint.clone())
+                            .with_context("endpoint", redact_endpoint(&endpoint))
                     })?;
                 Ok(host.to_string())
             };
@@ -371,6 +371,34 @@ impl RedisBuilder {
 
         Ok(connection_info)
     }
+}
+
+fn redact_endpoint(endpoint: &str) -> String {
+    let mut redacted = endpoint.to_string();
+    let is_unix_path_only = endpoint
+        .strip_prefix("unix:")
+        .or_else(|| endpoint.strip_prefix("redis+unix:"))
+        .is_some_and(|rest| !rest.starts_with("//") || rest.starts_with("///"));
+    if !is_unix_path_only {
+        let authority_start = redacted
+            .split_once("://")
+            // Without a scheme, "://" can only come from a nested value.
+            .filter(|(scheme, _)| {
+                scheme
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+            })
+            .map(|(scheme, _)| scheme.len() + 3)
+            .or_else(|| redacted.starts_with("//").then_some(2))
+            .unwrap_or(0);
+        let end = redacted[authority_start..]
+            .find(['/', '?', '#'])
+            .map_or(redacted.len(), |offset| authority_start + offset);
+        if let Some(offset) = redacted[authority_start..end].rfind('@') {
+            redacted.replace_range(authority_start..authority_start + offset, "[REDACTED]");
+        }
+    }
+    HttpUri::new(redacted).redacted_uri().to_string()
 }
 
 /// RedisBackend implements [`Service`] for Redis-compatible key-value stores.
@@ -686,5 +714,63 @@ mod tests {
             .build()
             .expect_err("zero pool size from URI must return ConfigInvalid");
         assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    }
+
+    #[test]
+    fn invalid_endpoint_errors_redact_credentials() {
+        let builder = RedisBuilder::default();
+        let cases = [
+            (
+                "redis://test-user:test-secret@[malformed-ipv6",
+                "redis://[REDACTED]@[malformed-ipv6",
+            ),
+            (
+                "rediss://test-user:test-secret@:6379",
+                "rediss://[REDACTED]@:6379",
+            ),
+            (
+                "redis://test-user:p@ssword@:6379?password=query-secret",
+                "redis://[REDACTED]@:6379?password=[REDACTED]",
+            ),
+            (
+                "redis+unix://test-user:test-secret@",
+                "redis+unix://[REDACTED]@",
+            ),
+            (
+                "redis+unix://test-user:test-secret@[malformed-ipv6",
+                "redis+unix://[REDACTED]@[malformed-ipv6",
+            ),
+            (
+                "test-user:test-secret@[malformed-ipv6",
+                "[REDACTED]@[malformed-ipv6",
+            ),
+            (
+                "test-user:test-secret@[malformed-ipv6?url=https://example.invalid",
+                "[REDACTED]@[malformed-ipv6?url=https://example.invalid",
+            ),
+        ];
+
+        for (endpoint, expected) in cases {
+            let err = builder
+                .get_connection_info(endpoint.to_string())
+                .expect_err(&format!("invalid endpoint {endpoint:?} must fail"));
+            assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+
+            for rendered in [err.to_string(), format!("{err:?}")] {
+                assert!(rendered.contains(expected), "{rendered}");
+                for secret in ["test-user", "test-secret", "p@ssword", "query-secret"] {
+                    assert!(!rendered.contains(secret), "{rendered}");
+                }
+            }
+        }
+
+        assert_eq!(
+            redact_endpoint("unix:///tmp/redis@dir/redis.sock"),
+            "unix:///tmp/redis@dir/redis.sock"
+        );
+        assert_eq!(
+            redact_endpoint("redis://127.0.0.1:6379"),
+            "redis://127.0.0.1:6379"
+        );
     }
 }

@@ -470,7 +470,15 @@ impl<'a, I: RetryInterceptor> RetryLoop<'a, I> {
     }
 
     fn reserve_retry(&mut self) -> Option<(Duration, RetryBudgetPermit<'a>)> {
+        // Advance the capped sequence on every retry to preserve its attempt limit
+        // and growth. Since backon 1.7 also caps the first delay, draw that delay
+        // separately without the cap so jitter uses the full minimum delay.
         let delay = self.backoff.next()?;
+        let delay = if self.attempt == 0 {
+            self.policy.builder.without_max_delay().build().next()?
+        } else {
+            delay
+        };
         let budget = self.policy.budget.as_deref();
         if budget.is_some_and(|budget| !budget.try_reserve(self.op)) {
             return None;
@@ -1345,6 +1353,26 @@ mod tests {
         let op = Operator::new(builder)?;
         let context = op.base_context().with_executor(test_executor());
         Ok(op.with_context(context))
+    }
+
+    #[test]
+    fn max_delay_only_caps_retries_after_the_first() {
+        let min = Duration::from_secs(10);
+        for max in [Duration::from_secs(1), Duration::ZERO] {
+            let layer = RetryLayer::new()
+                .with_min_delay(min)
+                .with_max_delay(max)
+                .with_max_times(3);
+            let mut retry = layer.policy.retry_loop(RetryOperation::Stat);
+            let err = Error::new(ErrorKind::RateLimited, "retry").set_temporary();
+            for expected in [min, max, max] {
+                let (delay, permit) = retry.reserve_retry().unwrap();
+                assert_eq!(delay, expected);
+                retry.notify_retry(&err, delay);
+                permit.commit();
+            }
+            assert!(retry.reserve_retry().is_none());
+        }
     }
 
     #[test]

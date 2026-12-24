@@ -88,6 +88,11 @@ with the object's version or ETag. Rebuild or upgrade an external `libopendal_c`
 to match the Go binding. The first operator resolves `opendal_metadata_new_for_condition`
 and `opendal_delete_options_set_if_not_changed` even if you omit the option.
 
+`Write` and `Writer` accept `WriteWithExpires(time.Duration)` to override
+the service's default TTL for one write. Rebuild or upgrade an external
+`libopendal_c` to match the Go binding. The first operator resolves
+`opendal_write_options_set_expires` even when you omit the option.
+
 `Write` and `Writer` accept `WriteWithIfVersionMatch` and
 `WriteWithIfVersionNotMatch`. If you supply `libopendal_c` externally, rebuild
 or upgrade it alongside the Go binding. The first operator resolves
@@ -108,6 +113,13 @@ Use `CopyWithContentType` and `CopyWithContentLanguage` with
 apply them on a best-effort basis. Rebuild or upgrade an external `libopendal_c`
 to match the Go binding. The first operator resolves both setters even when
 you omit these options.
+
+Use `CopyWithUserMetadata` with `CopyWithReplaceMetadata(true)` to supply the
+complete destination user metadata for `Copy` or `Copier`. A nil map leaves
+this option unset. An empty, non-nil map requires `CopyWithUserMetadata()`
+support. Rebuild or upgrade an external `libopendal_c` alongside the Go binding.
+The first operator resolves `opendal_copy_options_set_user_metadata` even if
+you omit the option.
 
 If you supply your own `libopendal_c`, rebuild or upgrade it to match the Go
 binding. The first operator loads `opendal_list_options_set_glob` even if you

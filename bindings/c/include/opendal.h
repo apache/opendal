@@ -524,6 +524,7 @@ typedef enum opendal_code {
  * @see opendal_copy_options_set_source_content_length_hint
  * @see opendal_copy_options_set_content_type
  * @see opendal_copy_options_set_content_language
+ * @see opendal_copy_options_set_user_metadata
  * @see opendal_copy_options_set_concurrent
  * @see opendal_copy_options_set_chunk
  * @see opendal_copy_options_set_replace_metadata
@@ -779,6 +780,7 @@ typedef struct opendal_stat_options opendal_stat_options;
  * @see opendal_write_options_set_content_language
  * @see opendal_write_options_set_if_version_match
  * @see opendal_write_options_set_if_version_not_match
+ * @see opendal_write_options_set_expires
  */
 typedef struct opendal_write_options opendal_write_options;
 
@@ -1170,11 +1172,11 @@ typedef struct opendal_http_header_pair {
 } opendal_http_header_pair;
 
 /**
- * \brief A key-value pair for write user metadata.
+ * \brief A key-value pair for write and copy user metadata.
  *
- * Pass an array of these pairs to `opendal_write_options_set_user_metadata()`,
- * which copies the array and its strings before returning. A pair whose
- * `key` or `value` is NULL is skipped.
+ * `opendal_write_options_set_user_metadata()` and `opendal_copy_options_set_user_metadata()`
+ * copy the array and its strings before returning. Both setters skip pairs
+ * whose `key` or `value` is NULL.
  */
 typedef struct opendal_write_user_metadata_pair {
   /**
@@ -4484,6 +4486,26 @@ void opendal_write_options_set_if_version_not_match(struct opendal_write_options
                                                     const char *if_version_not_match);
 
 /**
+ * \brief Set `expires`.
+ *
+ * Sets how long the new file lives after the write commits.
+ *
+ * A supplied duration overrides the service's default TTL. When unset,
+ * the service uses its usual expiration policy. Services round positive
+ * durations up to their supported precision.
+ *
+ * Returns `OPENDAL_UNSUPPORTED` when the service does not
+ * advertise `OPENDAL_CAP_WRITE_WITH_EXPIRES`. With that capability,
+ * a zero duration returns `OPENDAL_CONFIG_INVALID` before the
+ * writer opens. Durations outside the service's supported range return
+ * the same error during the write.
+ *
+ * @param opts The opendal_write_options to modify, or NULL for a no-op.
+ * @param expires Lifetime in nanoseconds. Zero is an explicit value.
+ */
+void opendal_write_options_set_expires(struct opendal_write_options *opts, uint64_t expires);
+
+/**
  * \brief Release a opendal_write_options handle.
  *
  * @param opts A handle returned by opendal_write_options_new(), or NULL.
@@ -4691,6 +4713,26 @@ void opendal_copy_options_set_content_type(struct opendal_copy_options *opts,
  */
 void opendal_copy_options_set_content_language(struct opendal_copy_options *opts,
                                                const char *content_language);
+
+/**
+ * \brief Set `user_metadata`.
+ *
+ * Store these entries as the destination's complete user metadata.
+ *
+ * Requires `replace_metadata`. The operation returns
+ * `OPENDAL_UNSUPPORTED` without
+ * `OPENDAL_CAP_COPY_WITH_USER_METADATA`, even for an empty map.
+ *
+ * The setter copies the array and its strings before returning. It skips pairs
+ * with a NULL key or value and keeps the last value for a duplicate key.
+ *
+ * @param opts The opendal_copy_options to modify, or NULL for a no-op.
+ * @param pairs Pairs with nul-terminated UTF-8 strings. NULL clears the option.
+ * @param len The number of pairs. With non-NULL pairs, 0 sets an empty map.
+ */
+void opendal_copy_options_set_user_metadata(struct opendal_copy_options *opts,
+                                            const struct opendal_write_user_metadata_pair *pairs,
+                                            uintptr_t len);
 
 /**
  * \brief Set `concurrent`.

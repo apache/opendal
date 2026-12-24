@@ -161,7 +161,8 @@ mod option_tests {
     };
     use crate::{
         opendal_bytes, opendal_copy_options, opendal_delete_options, opendal_list_options,
-        opendal_read_options, opendal_reader_options, opendal_stat_options, opendal_write_options,
+        opendal_read_options, opendal_reader_options, opendal_restore_options,
+        opendal_stat_options, opendal_write_options,
     };
 
     #[test]
@@ -263,6 +264,32 @@ mod option_tests {
             opendal_stat_options::opendal_stat_options_free(opts);
             assert_eq!(version.to_str().unwrap(), "v1");
             assert_eq!(content_disposition.to_str().unwrap(), "attachment");
+        }
+    }
+
+    #[test]
+    fn test_restore_options_to_core() {
+        let opts = opendal_restore_options::opendal_restore_options_new();
+        // SAFETY: The handle stays live until free and the setters copy their inputs.
+        unsafe {
+            assert_eq!((*opts).to_core(), options::RestoreOptions::default());
+            let version = CString::new("v1").unwrap();
+            opendal_restore_options::opendal_restore_options_set_version(opts, version.as_ptr());
+            drop(version);
+            opendal_restore_options::opendal_restore_options_set_if_not_exists(opts, true);
+            assert_eq!(
+                (*opts).to_core(),
+                options::RestoreOptions {
+                    version: Some("v1".to_owned()),
+                    if_not_exists: true,
+                }
+            );
+            opendal_restore_options::opendal_restore_options_set_version(opts, c"".as_ptr());
+            assert_eq!((*opts).to_core().version.as_deref(), Some(""));
+            opendal_restore_options::opendal_restore_options_set_version(opts, std::ptr::null());
+            opendal_restore_options::opendal_restore_options_set_if_not_exists(opts, false);
+            assert_eq!((*opts).to_core(), options::RestoreOptions::default());
+            opendal_restore_options::opendal_restore_options_free(opts);
         }
     }
 

@@ -1,5 +1,17 @@
 # Unreleased
 
+## Restore a file
+
+`opendal_operator_restore` recovers a deleted file. To select a version,
+allocate an opaque handle with `opendal_restore_options_new()`, set the
+version with `opendal_restore_options_set_version()` and pass the handle to
+`opendal_operator_restore_with()` or `opendal_operator_restore_with_cancel()`.
+Set `opendal_restore_options_set_if_not_exists(opts, true)` to protect a
+recreated file. Release the handle with `opendal_restore_options_free()`.
+
+These functions extend ABI 2 without changing existing layouts. Use a matching
+header and library when calling them.
+
 ## Output parameters replace result structs
 
 Functions that returned an `opendal_result_*` struct now return an

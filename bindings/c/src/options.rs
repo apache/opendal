@@ -2957,6 +2957,110 @@ impl opendal_copy_options {
     }
 }
 
+/// \brief Options for restore operations.
+///
+/// The condition checks the file currently stored at the restore path. The
+/// selected version remains the source of the restore, and the restore may
+/// still fail because that version does not exist.
+///
+/// See the conditional operation specification
+/// for the complete cross-operation contract.
+///
+/// Allocate with `opendal_restore_options_new()` and release with
+/// `opendal_restore_options_free()`. Pass NULL to an operation to use its default
+/// options. The handle can be reused across operations. Keep it valid and unchanged
+/// until each call using it returns.
+///
+/// @see opendal_operator_restore_with
+/// @see opendal_restore_options_new
+/// @see opendal_restore_options_free
+/// @see opendal_restore_options_set_version
+/// @see opendal_restore_options_set_if_not_exists
+#[derive(Default)]
+pub struct opendal_restore_options {
+    inner: options::RestoreOptions,
+}
+
+impl opendal_restore_options {
+    /// \brief Allocate an opaque opendal_restore_options handle with default options.
+    ///
+    /// @return A handle to release with opendal_restore_options_free().
+    #[no_mangle]
+    pub extern "C" fn opendal_restore_options_new() -> *mut Self {
+        Box::into_raw(Box::new(Self::default()))
+    }
+
+    /// \brief Set `version`.
+    ///
+    /// Restore this historical version as the current version.
+    ///
+    /// This selects which stored version the restore promotes; it is not a
+    /// condition on the file at the restore path.
+    ///
+    /// Check `OPENDAL_CAP_RESTORE_WITH_VERSION` before using this
+    /// option.
+    ///
+    /// The setter copies the string before returning. An empty string is an explicit
+    /// value.
+    ///
+    /// @param opts The opendal_restore_options to modify, or NULL for a no-op.
+    /// @param version A readable NUL-terminated UTF-8 string, or NULL to clear.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_restore_options_set_version(
+        opts: *mut opendal_restore_options,
+        version: *const c_char,
+    ) {
+        if let Some(opts) = opts.as_mut() {
+            let field_name = "version";
+            opts.inner.version = if version.is_null() {
+                None
+            } else {
+                Some(copy_option_string(version, field_name))
+            };
+        }
+    }
+
+    /// \brief Set `if_not_exists`.
+    ///
+    /// Restore the selected version only when no file currently exists at
+    /// the restore path.
+    ///
+    /// The condition succeeds when the restore path is empty. An existing
+    /// file fails the restore with `OPENDAL_CONDITION_NOT_MATCH`,
+    /// which protects recovery workflows from overwriting a file recreated
+    /// after the version to restore was selected.
+    ///
+    /// This option requires `version`; setting it without
+    /// a version returns `OPENDAL_CONFIG_INVALID`. The operation
+    /// returns `OPENDAL_UNSUPPORTED` when the service does not
+    /// advertise `OPENDAL_CAP_RESTORE_WITH_IF_NOT_EXISTS`.
+    ///
+    /// @param opts The opendal_restore_options to modify, or NULL for a no-op.
+    /// @param if_not_exists The value to set.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_restore_options_set_if_not_exists(
+        opts: *mut opendal_restore_options,
+        if_not_exists: bool,
+    ) {
+        if let Some(opts) = opts.as_mut() {
+            opts.inner.if_not_exists = if_not_exists;
+        }
+    }
+
+    /// \brief Release a opendal_restore_options handle.
+    ///
+    /// @param opts A handle returned by opendal_restore_options_new(), or NULL.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_restore_options_free(opts: *mut opendal_restore_options) {
+        if !opts.is_null() {
+            drop(Box::from_raw(opts));
+        }
+    }
+    pub(crate) fn to_core(&self) -> options::RestoreOptions {
+        self.inner.clone()
+    }
+}
+
 /// Copy a readable, nul-terminated UTF-8 string supplied to a setter.
 unsafe fn copy_option_string(ptr: *const c_char, name: &str) -> String {
     CStr::from_ptr(ptr)

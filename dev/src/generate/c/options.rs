@@ -23,8 +23,7 @@
 //! setters retain their core defaults.
 //!
 //! C and Go release `ListOptions`, `StatOptions`, `DeleteOptions`,
-//! `ReadOptions`, `ReaderOptions`, `WriteOptions`, and `CopyOptions`, and no
-//! other core option struct.
+//! `ReadOptions`, `ReaderOptions`, `WriteOptions`, `CopyOptions`, and `RestoreOptions`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -474,6 +473,16 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
                      from `Operator.Copier`.",
             },
         ],
+    },
+    OptionsSpec {
+        core: "RestoreOptions",
+        fields: &[
+            ("version", Repr::String, "version"),
+            ("if_not_exists", Repr::Bool, "ifNotExists"),
+        ],
+        binding_note: None,
+        docs: &[],
+        rewrites: &[],
     },
 ];
 
@@ -2040,6 +2049,7 @@ mod tests {
                 "ReaderWith",
                 "WriteWith",
                 "CopyWith",
+                "RestoreWith",
             ]
             .iter()
             .any(|prefix| code.starts_with(prefix))
@@ -2048,6 +2058,30 @@ mod tests {
                 assert!(go.contains(&format!("\nfunc {name}(")), "{code}");
             }
         }
+    }
+
+    #[test]
+    fn test_restore_condition_docs_name_version_and_errors() {
+        let (c, go) = render(&core_options());
+        let setter = doc_above(
+            &c,
+            "    ///",
+            "    pub unsafe extern \"C\" fn opendal_restore_options_set_if_not_exists(",
+        );
+        let option = doc_above(&go, "//", "func RestoreWithIfNotExists(");
+        assert_eq!(
+            paragraphs(setter)[3],
+            "This option requires `version`; setting it without a version returns \
+             `OPENDAL_CONFIG_INVALID`. The operation returns `OPENDAL_UNSUPPORTED` when the \
+             service does not advertise `OPENDAL_CAP_RESTORE_WITH_IF_NOT_EXISTS`."
+        );
+        assert_eq!(
+            paragraphs(option)[3],
+            "This option requires `RestoreWithVersion`; setting it without a version returns \
+             an `*Error` whose `Code()` is `CodeConfigInvalid`. The operation returns an `*Error` \
+             whose `Code()` is `CodeUnsupported` when the service does not advertise \
+             `Capability.RestoreWithIfNotExists`."
+        );
     }
 
     #[test]
@@ -2216,6 +2250,7 @@ mod tests {
             ("CopyWithSourceContentLengthHint", false),
             ("CopyWithConcurrent", true),
             ("CopyWithChunk", true),
+            ("RestoreWithIfNotExists", false),
         ] {
             let doc = doc_above(&go, "//", &format!("func {option}(")).join(" ");
             assert_eq!(
@@ -2567,6 +2602,8 @@ mod tests {
             ("CopyOptions", "if_not_changed"),
             ("CopyOptions", "source_version"),
             ("CopyOptions", "source_content_length_hint"),
+            ("RestoreOptions", "version"),
+            ("RestoreOptions", "if_not_exists"),
         ] {
             let mut parsed = core_options();
             let options = parsed.iter_mut().find(|o| o.name == core).unwrap();

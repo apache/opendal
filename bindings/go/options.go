@@ -2549,6 +2549,86 @@ func newOpendalCopyOptions(ffi *bindings, o *copyOptions) (*opendalCopyOptions, 
 	return cOpts, nil
 }
 
+// WithRestoreFn is a functional option for restore operations.
+//
+// The condition checks the file currently stored at the restore path. The
+// selected version remains the source of the restore, and the restore may
+// still fail because that version does not exist.
+//
+// See the conditional operation specification
+// for the complete cross-operation contract.
+type WithRestoreFn func(*restoreOptions)
+
+// RestoreWithVersion sets the version option.
+//
+// Restore this historical version as the current version.
+//
+// This selects which stored version the restore promotes; it is not a
+// condition on the file at the restore path.
+//
+// Check `Capability.RestoreWithVersion` before using this
+// option.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func RestoreWithVersion(version string) WithRestoreFn {
+	return func(o *restoreOptions) {
+		o.version = &version
+	}
+}
+
+// RestoreWithIfNotExists sets the if_not_exists option.
+//
+// Restore the selected version only when no file currently exists at
+// the restore path.
+//
+// The condition succeeds when the restore path is empty. An existing
+// file fails the restore with an `*Error` whose `Code()` is `CodeConditionNotMatch`,
+// which protects recovery workflows from overwriting a file recreated
+// after the version to restore was selected.
+//
+// This option requires `RestoreWithVersion`; setting it without
+// a version returns an `*Error` whose `Code()` is `CodeConfigInvalid`. The operation
+// returns an `*Error` whose `Code()` is `CodeUnsupported` when the service does not
+// advertise `Capability.RestoreWithIfNotExists`.
+func RestoreWithIfNotExists(ifNotExists bool) WithRestoreFn {
+	return func(o *restoreOptions) {
+		o.ifNotExists = ifNotExists
+	}
+}
+
+type restoreOptions struct {
+	version     *string
+	ifNotExists bool
+}
+
+func parseRestoreOptions(opts ...WithRestoreFn) *restoreOptions {
+	o := &restoreOptions{}
+	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
+		opt(o)
+	}
+	return o
+}
+
+// newOpendalRestoreOptions builds the C options from o. On error it frees
+// them. On success, the caller frees the handle, which owns copies of its inputs.
+func newOpendalRestoreOptions(ffi *bindings, o *restoreOptions) (*opendalRestoreOptions, error) {
+	cOpts := ffi.cRestoreOptionsNew()
+	if o.version != nil {
+		ptr, err := BytePtrFromString(*o.version)
+		if err != nil {
+			ffi.cRestoreOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cRestoreOptionsSetVersion(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	ffi.cRestoreOptionsSetIfNotExists(cOpts, o.ifNotExists)
+	return cOpts, nil
+}
+
 type optionsBindings struct {
 	cListOptionsNew                           func() *opendalListOptions
 	cListOptionsSetRecursive                  func(*opendalListOptions, bool)
@@ -2646,6 +2726,10 @@ type optionsBindings struct {
 	cCopyOptionsSetChunk                      func(*opendalCopyOptions, uint)
 	cCopyOptionsSetReplaceMetadata            func(*opendalCopyOptions, bool)
 	cCopyOptionsFree                          func(*opendalCopyOptions)
+	cRestoreOptionsNew                        func() *opendalRestoreOptions
+	cRestoreOptionsSetVersion                 func(*opendalRestoreOptions, *byte)
+	cRestoreOptionsSetIfNotExists             func(*opendalRestoreOptions, bool)
+	cRestoreOptionsFree                       func(*opendalRestoreOptions)
 }
 
 func (ffi *optionsBindings) symbols() []ffiSymbol {
@@ -2746,5 +2830,9 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_copy_options_set_chunk", &ffi.cCopyOptionsSetChunk},
 		{"opendal_copy_options_set_replace_metadata", &ffi.cCopyOptionsSetReplaceMetadata},
 		{"opendal_copy_options_free", &ffi.cCopyOptionsFree},
+		{"opendal_restore_options_new", &ffi.cRestoreOptionsNew},
+		{"opendal_restore_options_set_version", &ffi.cRestoreOptionsSetVersion},
+		{"opendal_restore_options_set_if_not_exists", &ffi.cRestoreOptionsSetIfNotExists},
+		{"opendal_restore_options_free", &ffi.cRestoreOptionsFree},
 	}
 }

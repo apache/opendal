@@ -2241,6 +2241,7 @@
       "native": {
         "create_dir": true,
         "delete": true,
+        "delete_with_recursive": true,
         "dir_stat": true,
         "list": true,
         "read": true,

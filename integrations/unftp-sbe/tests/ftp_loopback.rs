@@ -246,6 +246,50 @@ async fn cwd_rejects_regular_file() -> Result<()> {
     .await
 }
 
+/// `MKD` must fail when the path already names a directory or a file. Memory
+/// keeps `file.bin` and `file.bin/` as separate keys, so creating the
+/// directory there would leave two entries with the same name.
+#[tokio::test]
+async fn mkd_rejects_existing_path() -> Result<()> {
+    let root = tempdir()?;
+    let fs = services::Fs::default().root(root.path().to_str().context("non-UTF-8 test root")?);
+    for op in [
+        Operator::new(fs)?,
+        Operator::new(services::Memory::default())?,
+    ] {
+        with_ftp_client_for(op, async |ftp| {
+            ftp.put_file("file.bin", &mut "abc".as_bytes())
+                .await
+                .context("STOR file.bin")?;
+            ftp.put_file("implicit/file.bin", &mut "abc".as_bytes())
+                .await
+                .context("STOR implicit/file.bin")?;
+            ftp.mkdir("dir").await.context("MKD dir")?;
+
+            for path in ["dir", "dir/", "implicit", "file.bin", "file.bin/", "/"] {
+                assert_reply(
+                    ftp.mkdir(path).await,
+                    Status::FileUnavailable,
+                    &format!("MKD {path}"),
+                );
+            }
+
+            let mut names = ftp.nlst(None).await.context("NLST")?;
+            names.sort();
+            assert_eq!(names, ["dir", "file.bin", "implicit"]);
+            assert_eq!(retrieve(ftp, "file.bin").await?, b"abc");
+
+            // A sibling that only shares a prefix is a different path.
+            ftp.mkdir("di").await.context("MKD di")?;
+            ftp.mkdir("dir/sub").await.context("MKD dir/sub")?;
+            ftp.cwd("dir/sub").await.context("CWD dir/sub")?;
+            Ok(())
+        })
+        .await?;
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn restart_is_unsupported() -> Result<()> {
     with_ftp_client(async |ftp| {

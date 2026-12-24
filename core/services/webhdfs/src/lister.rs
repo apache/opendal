@@ -43,6 +43,14 @@ impl WebhdfsLister {
     }
 }
 
+/// Listing a file returns only the file itself, with an empty path suffix.
+fn is_file_itself(statuses: &[FileStatus]) -> bool {
+    match statuses {
+        [status] => status.path_suffix.is_empty() && status.ty != FileStatusType::Directory,
+        _ => false,
+    }
+}
+
 impl oio::PageList for WebhdfsLister {
     async fn next_page(&self, ctx: &mut oio::PageContext) -> Result<()> {
         let file_status = if self.core.disable_list_batch {
@@ -50,16 +58,24 @@ impl oio::PageList for WebhdfsLister {
             match resp.status() {
                 StatusCode::OK => {
                     ctx.done = true;
+
+                    let bs = resp.into_body();
+                    let file_statuses =
+                        serde_json::from_reader::<_, FileStatusesWrapper>(bs.reader())
+                            .map_err(new_json_deserialize_error)?
+                            .file_statuses
+                            .file_status;
+                    // A file listed as a directory has no entries.
+                    if is_file_itself(&file_statuses) {
+                        return Ok(());
+                    }
+
                     ctx.entries.push_back(oio::Entry::new(
                         format!("{}/", self.path).as_str(),
                         MetadataBuilder::dir().build(),
                     ));
 
-                    let bs = resp.into_body();
-                    serde_json::from_reader::<_, FileStatusesWrapper>(bs.reader())
-                        .map_err(new_json_deserialize_error)?
-                        .file_statuses
-                        .file_status
+                    file_statuses
                 }
                 StatusCode::NOT_FOUND => {
                     ctx.done = true;
@@ -86,12 +102,16 @@ impl oio::PageList for WebhdfsLister {
                     let file_statuses = directory_listing.partial_listing.file_statuses.file_status;
 
                     if directory_listing.remaining_entries == 0 {
+                        ctx.done = true;
+                        // A file listed as a directory has no entries.
+                        if is_file_itself(&file_statuses) {
+                            return Ok(());
+                        }
+
                         ctx.entries.push_back(oio::Entry::new(
                             format!("{}/", self.path).as_str(),
                             MetadataBuilder::dir().build(),
                         ));
-
-                        ctx.done = true;
                     } else {
                         let Some(last) = file_statuses.last() else {
                             return Err(Error::new(
@@ -321,6 +341,40 @@ mod tests {
         assert_eq!(file_entry.path(), "dir/file.txt");
         assert_eq!(file_entry.metadata().mode(), EntryMode::FILE);
 
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn next_page_returns_no_entries_for_file() -> Result<()> {
+        let statuses = r#""FileStatuses": {
+            "FileStatus": [{
+                "length": 5,
+                "modificationTime": 1700000000000,
+                "pathSuffix": "",
+                "type": "FILE"
+            }]
+        }"#;
+        let batch = format!(
+            r#"{{"DirectoryListing": {{"partialListing": {{{statuses}}}, "remainingEntries": 0}}}}"#
+        );
+
+        for (disable_list_batch, body) in [(false, batch), (true, format!("{{{statuses}}}"))] {
+            let mut lister = lister_with_body(&body);
+            Arc::get_mut(&mut lister.core).unwrap().disable_list_batch = disable_list_batch;
+            let mut page_ctx = oio::PageContext {
+                done: false,
+                token: String::new(),
+                entries: VecDeque::new(),
+            };
+
+            lister.next_page(&mut page_ctx).await?;
+            assert!(page_ctx.done);
+            let paths: Vec<_> = page_ctx.entries.iter().map(|e| e.path()).collect();
+            assert!(
+                paths.is_empty(),
+                "disable_list_batch={disable_list_batch}: {paths:?}"
+            );
+        }
         Ok(())
     }
 }

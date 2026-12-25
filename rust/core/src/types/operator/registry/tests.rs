@@ -53,15 +53,60 @@ fn unsupported_components_list_registered_names() {
     ] {
         let err = registry.load(uri).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::Unsupported);
-        let message = err.to_string();
-        assert!(
-            message.contains(&format!("{kind} is not registered")),
-            "{message}"
-        );
-        assert!(message.contains("missing"), "{message}");
-        assert!(message.contains("available"), "{message}");
-        assert!(message.contains(available), "{message}");
-        assert!(!message.contains("dummy-value"), "{message}");
+        for message in [err.to_string(), format!("{err:?}")] {
+            assert!(message.contains("at OperatorRegistry::load"), "{message}");
+            assert!(
+                message.contains(&format!("{kind} is not registered")),
+                "{message}"
+            );
+            assert!(message.contains("missing"), "{message}");
+            assert!(message.contains("available"), "{message}");
+            assert!(message.contains(available), "{message}");
+            assert!(!message.contains("dummy-value"), "{message}");
+        }
+    }
+}
+
+#[test]
+fn registry_diagnostics_identify_invalid_options_without_echoing_input() {
+    let registry = memory_registry();
+    for (key, value, detail) in [
+        (
+            "context.alpha.",
+            "private",
+            "expected: context.alpha.<field>",
+        ),
+        (
+            "layer.private\x1b[31m.field",
+            "secret",
+            "expected: layer.<name>.<field>",
+        ),
+        ("layers", "alpha,private\x1b[31m", "entry: 2"),
+        ("layers", "alpha,beta,", "entry: 3"),
+        ("layers", "alpha,beta, ALPHA", "duplicate: alpha"),
+    ] {
+        let err = registry.load(("missing", [(key, value)])).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        for message in [err.to_string(), format!("{err:?}")] {
+            assert!(message.contains("at OperatorRegistry::load"), "{message}");
+            assert!(message.contains(detail), "{message}");
+            assert!(!message.contains("private") && !message.contains("secret"));
+            assert!(!message.contains('\x1b'));
+        }
+    }
+}
+
+#[test]
+fn bare_scheme_redaction_only_affects_diagnostics() {
+    let registry = memory_registry();
+    registry.register::<Memory>("custom\x1b[31m");
+    registry.load("custom\x1b[31m").unwrap();
+    let err = registry.load("private\x1b[31m").unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Unsupported);
+    for message in [err.to_string(), format!("{err:?}")] {
+        assert!(message.contains("scheme is not registered"));
+        assert!(message.contains("custom"));
+        assert!(!message.contains("private") && !message.contains('\x1b'));
     }
 }
 

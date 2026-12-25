@@ -75,7 +75,7 @@ internal sealed class ReadBuffer : IDisposable
         var error = result.GetError();
         if (error.IsError)
         {
-            var exception = new OpenDALException(error);
+            var exception = OpenDALException.FromError(error);
             result.Release();
             throw exception;
         }
@@ -98,7 +98,7 @@ internal sealed class ReadBuffer : IDisposable
             return ReadOnlySequence<byte>.Empty;
         }
 
-        var count = (int)NativeMethods.read_buffer_chunks(buffer.Handle, null, 0);
+        var count = (int)CountOrFillChunks(buffer.Handle, null, 0);
         if (count == 0)
         {
             return ReadOnlySequence<byte>.Empty;
@@ -107,7 +107,7 @@ internal sealed class ReadBuffer : IDisposable
         var chunks = new OpenDALChunk[count];
         fixed (OpenDALChunk* chunksPtr = chunks)
         {
-            _ = NativeMethods.read_buffer_chunks(buffer.Handle, chunksPtr, (nuint)count);
+            _ = CountOrFillChunks(buffer.Handle, chunksPtr, (nuint)count);
         }
 
         if (count == 1)
@@ -131,6 +131,12 @@ internal sealed class ReadBuffer : IDisposable
         }
 
         return new ReadOnlySequence<byte>(first!, 0, previous!, previous!.Memory.Length);
+    }
+
+    private static unsafe nuint CountOrFillChunks(IntPtr handle, OpenDALChunk* chunks, nuint cap)
+    {
+        var result = NativeMethods.read_buffer_chunks(handle, chunks, cap);
+        return Operator.ToValueOrThrowAndRelease<nuint, OpenDALSizeResult>(result);
     }
 
     public void Dispose()

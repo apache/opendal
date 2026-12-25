@@ -18,6 +18,7 @@
  */
 
 using System.Runtime.InteropServices;
+using OpenDAL.Interop.Result;
 
 namespace OpenDAL.Interop.NativeObject;
 
@@ -52,6 +53,7 @@ internal struct OpenDALReadBuffer
     /// The number of bytes copied; 0 when the offset is at or past the end of the
     /// payload or when there is no payload.
     /// </returns>
+    /// <exception cref="OpenDALException">The native copy fails.</exception>
     public readonly unsafe int CopyTo(nuint sourceOffset, Span<byte> destination)
     {
         if (Handle == IntPtr.Zero || destination.Length == 0)
@@ -61,8 +63,9 @@ internal struct OpenDALReadBuffer
 
         fixed (byte* dest = destination)
         {
-            return checked((int)NativeMethods.read_buffer_copy_to(
-                Handle, sourceOffset, dest, (nuint)destination.Length));
+            var result = NativeMethods.read_buffer_copy_to(
+                Handle, sourceOffset, dest, (nuint)destination.Length);
+            return checked((int)Operator.ToValueOrThrowAndRelease<nuint, OpenDALSizeResult>(result));
         }
     }
 }

@@ -1756,7 +1756,7 @@ public partial class Operator : SafeHandle
             var error = result.GetError();
             if (error.IsError)
             {
-                throw new OpenDALException(error);
+                throw OpenDALException.FromError(error);
             }
 
             return result.ToValue();
@@ -1781,7 +1781,7 @@ public partial class Operator : SafeHandle
             var error = result.GetError();
             if (error.IsError)
             {
-                throw new OpenDALException(error);
+                throw OpenDALException.FromError(error);
             }
         }
         finally
@@ -1853,7 +1853,7 @@ public partial class Operator : SafeHandle
 
             if (result.GetError().IsError)
             {
-                state.Completion.TrySetException(new OpenDALException(result.GetError()));
+                state.Completion.TrySetException(OpenDALException.FromError(result.GetError()));
                 return;
             }
 
@@ -1886,7 +1886,7 @@ public partial class Operator : SafeHandle
             var error = result.GetError();
             if (error.IsError)
             {
-                state.Completion.TrySetException(new OpenDALException(error));
+                state.Completion.TrySetException(OpenDALException.FromError(error));
                 return;
             }
 

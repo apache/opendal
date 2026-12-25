@@ -21,6 +21,43 @@ import XCTest
 @testable import OpenDAL
 
 final class BlockingDeleterTests: XCTestCase {
+    func testSerialOptionsReportErrorsOnDelete() throws {
+        let op = try Operator(scheme: "memory")
+        var data = Data([1])
+        try op.blockingWrite(&data, to: "directory/child")
+
+        XCTAssertEqual(DeleterOptions().concurrent, 0)
+        for options in [DeleterOptions(), DeleterOptions(concurrent: 1)] {
+            let deleter = try op.blockingDeleter(options: options)
+            XCTAssertThrowsError(try deleter.delete("directory/")) { error in
+                XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_UNEXPECTED.rawValue)
+            }
+        }
+    }
+
+    func testConcurrentDeleterReportsTaskFailureOnFlushAndRetries() throws {
+        let op = try Operator(scheme: "memory")
+        var data = Data([1])
+        try op.blockingCreateDirectory("directory/")
+        try op.blockingWrite(&data, to: "directory/child")
+        try op.blockingWrite(&data, to: "file")
+
+        let deleter = try op.blockingDeleter(options: DeleterOptions(concurrent: 2))
+        try deleter.delete("directory/")
+        XCTAssertThrowsError(try deleter.flush()) { error in
+            XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_UNEXPECTED.rawValue)
+        }
+        XCTAssertEqual(try op.blockingRead("directory/child"), data)
+
+        try op.blockingDelete("directory/child")
+        XCTAssertTrue(try op.blockingExists("directory/"))
+        try deleter.flush()
+        XCTAssertFalse(try op.blockingExists("directory/"))
+        try deleter.delete("file")
+        try deleter.flush()
+        XCTAssertFalse(try op.blockingExists("file"))
+    }
+
     func testDeletesMultiplePathsAndReusesDeleterAfterFlush() throws {
         let op = try Operator(scheme: "memory")
         let paths = ["logs/first", "文档/café-🦀"]
@@ -80,7 +117,8 @@ final class BlockingDeleterTests: XCTestCase {
             operatorReference = op
             var data = Data([1])
             try op.blockingWrite(&data, to: "file")
-            deleter = try op.blockingDeleter()
+            let open = op.blockingDeleter
+            deleter = try open()
         }
         XCTAssertNil(operatorReference)
         try deleter.delete("file")

@@ -119,6 +119,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_deleter_options_surface_and_docs() {
+        let workspace = crate::workspace_dir();
+        let options = core_options::parse(&workspace.join("rust/core/src/types/options.rs"))
+            .unwrap()
+            .into_iter()
+            .find(|item| item.name == "DeleterOptions")
+            .unwrap();
+        let swift = render(&options).unwrap();
+        let members: Vec<_> = swift
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("public var "))
+            .collect();
+        assert_eq!(members, ["concurrent: UInt"]);
+        assert!(swift.contains("concurrent: UInt = 0"));
+
+        let docs: Vec<_> = swift
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("///"))
+            .map(str::trim_start)
+            .collect();
+        let expected = options
+            .doc
+            .iter()
+            .chain(&options.fields[0].doc)
+            .map(|line| line.replace("[`crate::Deleter`]", "`BlockingDeleter`"))
+            .collect::<Vec<_>>();
+        assert_eq!(docs, expected);
+    }
+
+    #[test]
     fn test_list_options_surface_and_docs() {
         let workspace = crate::workspace_dir();
         let options = core_options::parse(&workspace.join("rust/core/src/types/options.rs"))

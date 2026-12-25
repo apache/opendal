@@ -85,6 +85,13 @@ impl oio::OneShotWrite for AzfileWriter {
             }
         }
 
+        // Create File already set the length to zero. Put Range requires a nonempty range.
+        if size == 0 {
+            let mut meta = Self::parse_metadata(resp.headers())?.into_builder();
+            meta.set_file(0);
+            return Ok(meta.build());
+        }
+
         let resp = self
             .core
             .azfile_update(&self.ctx, &self.path, size as u64, 0, bs)
@@ -138,5 +145,49 @@ impl oio::AppendWrite for AzfileWriter {
                     .with_operation("Backend::azfile_update"),
             ),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use http::{Request, Response};
+
+    struct CreateOnly;
+
+    impl HttpTransport for CreateOnly {
+        async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
+            let response = match req.extensions().get::<ServiceOperation>().unwrap().0 {
+                "GetDirectoryProperties" => Response::builder().status(StatusCode::OK),
+                "CreateFile" => {
+                    assert_eq!(req.headers()["x-ms-content-length"], "0");
+                    Response::builder()
+                        .status(StatusCode::CREATED)
+                        .header("etag", "\"created\"")
+                }
+                operation => panic!("unexpected operation: {operation}"),
+            };
+            Ok(response
+                .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                .unwrap())
+        }
+    }
+
+    #[tokio::test]
+    async fn empty_write_returns_create_file_metadata_without_put_range() -> Result<()> {
+        let op = Operator::new(
+            crate::Azfile::default()
+                .endpoint("https://example.file.core.windows.net")
+                .share_name("share")
+                .skip_signature(),
+        )?
+        .with_context(
+            OperationContext::new().with_http_transport(HttpTransporter::new(CreateOnly)),
+        );
+        let meta = op.write("empty", "").await?;
+        assert!(meta.is_file());
+        assert_eq!(meta.content_length(), 0);
+        assert_eq!(meta.etag(), Some("\"created\""));
+        Ok(())
     }
 }

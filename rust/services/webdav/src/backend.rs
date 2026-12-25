@@ -50,7 +50,7 @@ impl Debug for WebdavBuilder {
 }
 
 impl WebdavBuilder {
-    /// Set endpoint for http backend.
+    /// Set the WebDAV base URL without a query or fragment.
     ///
     /// For example: `https://example.com`
     pub fn endpoint(mut self, endpoint: &str) -> Self {
@@ -188,6 +188,14 @@ impl Builder for WebdavBuilder {
                     .with_context("service", WEBDAV_SCHEME));
             }
         };
+        if endpoint.contains(['?', '#']) {
+            return Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "endpoint must not contain a query or fragment",
+            )
+            .with_context("service", WEBDAV_SCHEME));
+        }
+
         // Some services might return the path with suffix `/remote.php/webdav/`, we need to trim them.
         let server_path = http::Uri::from_str(endpoint)
             .map_err(|err| {
@@ -533,6 +541,23 @@ mod tests {
 
     fn test_operator(disable_create_dir: bool) -> Result<(Operator, RecordingHttpTransport)> {
         test_operator_with_endpoint("http://localhost:8080", disable_create_dir)
+    }
+
+    #[test]
+    fn endpoint_rejects_queries_and_fragments() -> Result<()> {
+        WebdavBuilder::default()
+            .endpoint("http://localhost:8080/dav%3Fpart%23name/")
+            .build()?;
+
+        for suffix in ["?token=abc", "#part", "?", "#"] {
+            let endpoint = format!("http://localhost:8080/dav{suffix}");
+            let err = WebdavBuilder::default()
+                .endpoint(&endpoint)
+                .build()
+                .expect_err("WebDAV endpoint with a query or fragment must be rejected");
+            assert_eq!(err.kind(), ErrorKind::ConfigInvalid, "{suffix}");
+        }
+        Ok(())
     }
 
     #[test]

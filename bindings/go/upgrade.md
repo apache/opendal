@@ -44,10 +44,14 @@ Bundled releases already pair the two. Use `Operator.RenameWithOptions` with
 #### Full-file checksum metadata
 
 Rebuild or upgrade an external `libopendal_c` with the Go binding. The first
-operator resolves `opendal_metadata_checksum` even if you never call
-`Metadata.Checksum()`. Bundled releases include the matching library.
+operator resolves both `opendal_stat_options_set_checksum` and
+`opendal_metadata_checksum` even if you never request a checksum.
+Bundled releases include the matching library.
 
-Use `algorithm, digest, ok := meta.Checksum()` to read a full-file checksum.
+Use `op.Stat(ctx, path, opendal.StatWithChecksum(true))` to request a stored
+full-file checksum. The hint defaults to `false`. Services can ignore it or
+return a checksum by default. After a successful stat, call
+`algorithm, digest, ok := meta.Checksum()`.
 When `ok` is true, `digest` is a Go-owned copy of the raw bytes.
 
 #### Deleter concurrency

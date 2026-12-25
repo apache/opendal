@@ -261,6 +261,7 @@ impl opendal_list_options {
 /// @see opendal_stat_options_set_override_content_type
 /// @see opendal_stat_options_set_override_cache_control
 /// @see opendal_stat_options_set_override_content_disposition
+/// @see opendal_stat_options_set_checksum
 #[derive(Default)]
 pub struct opendal_stat_options {
     inner: options::StatOptions,
@@ -567,6 +568,27 @@ impl opendal_stat_options {
             } else {
                 Some(copy_option_string(override_content_disposition, field_name))
             };
+        }
+    }
+
+    /// \brief Set `checksum`.
+    ///
+    /// Request full-file checksum metadata when the service can provide it.
+    ///
+    /// This hint defaults to `false`. Services can ignore it or return checksum
+    /// metadata by default. OpenDAL does not read object data to obtain it.
+    ///
+    /// See the checksum specification.
+    ///
+    /// @param opts The opendal_stat_options to modify, or NULL for a no-op.
+    /// @param checksum The value to set.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_stat_options_set_checksum(
+        opts: *mut opendal_stat_options,
+        checksum: bool,
+    ) {
+        if let Some(opts) = opts.as_mut() {
+            opts.inner.checksum = checksum;
         }
     }
 

@@ -830,6 +830,12 @@ func TestPresignStatWithOptions(t *testing.T) {
 	}
 	ffi.cStatOptionsSetOverrideCacheControl = noopStatOptionsSetString
 	ffi.cStatOptionsSetOverrideContentDisposition = noopStatOptionsSetString
+	ffi.cStatOptionsSetChecksum = func(opts *opendalStatOptions, checksum bool) {
+		assertStatOptionsPointer(t, cOpts, opts)
+		if checksum {
+			t.Fatal("PresignStat requested a checksum by default")
+		}
+	}
 	ffi.cOperatorPresignStat = func(op *opendalOperator, path *byte, expire uint64, opts *opendalStatOptions, _ *opendalCancelToken, req **opendalPresignedRequest) *opendalError {
 		assertPresignCall(t, opInner, op, "file.txt", BytePtrToString(path), uint64(60), expire)
 		assertStatOptionsPointer(t, cOpts, opts)

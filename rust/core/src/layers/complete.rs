@@ -133,7 +133,19 @@ impl Service for CompleteService {
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        let lister = self.inner.list(ctx, path, args)?;
+        let lister: oio::Lister = if let Some(prefix) = args.prefix() {
+            let inner = self.inner.list(ctx, path, args.clone())?;
+            Box::new(oio::PrefixLister::new(inner, prefix))
+        } else if !path.ends_with('/')
+            && !args.recursive()
+            && args.glob().is_none()
+            && !self.inner.capability().list_with_recursive()
+        {
+            let inner = self.inner.list(ctx, get_parent(path), args)?;
+            Box::new(oio::PrefixLister::new(inner, path))
+        } else {
+            self.inner.list(ctx, path, args)?
+        };
         Ok(CompleteLister::new(ctx.clone(), self.inner.clone(), lister))
     }
 
@@ -1072,6 +1084,7 @@ mod tests {
     #[derive(Debug)]
     struct UnknownEntryService {
         capability: Capability,
+        expected_path: &'static str,
         entries: Vec<oio::Entry>,
         stat_actions: std::sync::Arc<std::sync::Mutex<VecDeque<UnknownStatAction>>>,
         observed_stats: ObservedUnknownStats,
@@ -1105,7 +1118,8 @@ mod tests {
             Hints::new()
         }
 
-        fn list(&self, _: &OperationContext, _: &str, _: OpList) -> Result<Self::Lister> {
+        fn list(&self, _: &OperationContext, path: &str, _: OpList) -> Result<Self::Lister> {
+            assert_eq!(path, self.expected_path);
             Ok(VecLister(self.entries.clone().into()))
         }
 
@@ -1168,6 +1182,60 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn prefix_listing_filters_before_stat() -> Result<()> {
+        use crate::layers::SimulateLayer;
+        use futures::TryStreamExt;
+
+        for (native_recursive, layer) in [
+            (false, None),
+            (false, Some(SimulateLayer::default())),
+            (
+                false,
+                Some(SimulateLayer::default().with_list_recursive(false)),
+            ),
+            (true, None),
+        ] {
+            let observed_stats = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let srv = Arc::new(UnknownEntryService {
+                capability: Capability::new()
+                    .with_list(true)
+                    .with_stat(true)
+                    .with_list_with_recursive(native_recursive),
+                expected_path: if native_recursive { "dir/rep" } else { "dir/" },
+                entries: if native_recursive {
+                    vec!["dir/report.txt"]
+                } else {
+                    vec!["dir/other", "dir/report.txt", "dir/rest"]
+                }
+                .into_iter()
+                .map(|path| oio::Entry::new(path, MetadataBuilder::unknown().build()))
+                .collect(),
+                stat_actions: Arc::new(std::sync::Mutex::new(VecDeque::from([
+                    UnknownStatAction::Return(Ok(MetadataBuilder::file(42).build())),
+                    UnknownStatAction::Return(Ok(MetadataBuilder::file(42).build())),
+                ]))),
+                observed_stats: observed_stats.clone(),
+            });
+            let mut op = Operator::assemble(srv, OperationContext::new(), vec![]);
+            if let Some(layer) = layer {
+                op = op.layer(layer);
+            }
+            let listed = op.list("dir/rep").await?;
+            let streamed = op.lister("dir/rep").await?.try_collect::<Vec<_>>().await?;
+            for entries in [listed, streamed] {
+                assert_eq!(entries.len(), 1);
+                assert_eq!(entries[0].path(), "dir/report.txt");
+                assert_eq!(entries[0].metadata().content_length(), 42);
+            }
+            assert_eq!(
+                *observed_stats.lock().unwrap(),
+                vec![("dir/report.txt".to_string(), None); 2]
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn test_complete_lister_stats_the_listed_version() -> Result<()> {
         let ctx = OperationContext::new();
 
@@ -1182,6 +1250,7 @@ mod tests {
                 .with_list_with_versions(true)
                 .with_stat(true)
                 .with_stat_with_version(true),
+            expected_path: "/",
             entries: vec![versioned_entry],
             stat_actions: Arc::new(std::sync::Mutex::new(VecDeque::from([
                 UnknownStatAction::Return(Ok(MetadataBuilder::file(42).build())),
@@ -1239,6 +1308,7 @@ mod tests {
                 .with_list_with_versions(true)
                 .with_stat(true)
                 .with_stat_with_version(true),
+            expected_path: "/",
             entries,
             stat_actions,
             observed_stats: observed_stats.clone(),

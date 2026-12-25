@@ -24,8 +24,9 @@ import XCTest
 final class PresignedRequestTests: XCTestCase {
     func testPresignErrors() throws {
         let op = try Operator(scheme: "memory")
+        let signRead = op.blockingPresignRead
         let operations = [
-            op.blockingPresignRead, op.blockingPresignWrite,
+            signRead, op.blockingPresignWrite,
             op.blockingPresignStat, op.blockingPresignDelete,
         ]
         for sign in operations {
@@ -70,6 +71,21 @@ final class PresignedRequestTests: XCTestCase {
             } catch let error as OperatorError where error.code == OPENDAL_UNSUPPORTED.rawValue {
                 throw XCTSkip("Build with OPENDAL_FEATURES=opendal/services-s3 to exercise signing.")
             }
+            let options = ReadOptions(
+                range: .suffix(8), ifMatch: "tag", ifModifiedSince: 1000,
+                overrideContentType: "text/plain", overrideCacheControl: "private",
+                overrideContentDisposition: "attachment"
+            )
+            let read = try op.blockingPresignRead("a file", expiresInSeconds: 123, options: options)
+            XCTAssertEqual(read.headers.first { $0.name == "range" }?.value, Data("bytes=-8".utf8))
+            XCTAssertEqual(read.headers.first { $0.name == "if-match" }?.value, Data("tag".utf8))
+            XCTAssertEqual(
+                read.headers.first { $0.name == "if-modified-since" }?.value,
+                Data("Thu, 01 Jan 1970 00:00:01 GMT".utf8)
+            )
+            XCTAssertTrue(read.uri.removingPercentEncoding?.contains("response-content-type=text/plain") == true)
+            XCTAssertTrue(read.uri.contains("response-cache-control=private"))
+            XCTAssertTrue(read.uri.contains("response-content-disposition=attachment"))
             return try [
                 op.blockingPresignRead("a file", expiresInSeconds: 123),
                 op.blockingPresignWrite("a file", expiresInSeconds: 123),

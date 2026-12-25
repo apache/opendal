@@ -40,7 +40,7 @@ members = [
 [workspace.package]
 authors = ["Apache OpenDAL <dev@opendal.apache.org>"]
 categories = ["filesystem"]
-description = "Apache OpenDAL™: One Layer, All Storage."
+description = "Async Rust storage client for S3 and more, with byte-range reads, range coalescing, concurrent multipart uploads, and optional retry and timeout layers."
 edition = "2024"
 homepage = "https://opendal.apache.org/"
 license = "Apache-2.0"

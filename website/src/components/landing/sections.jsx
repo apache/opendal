@@ -54,9 +54,9 @@ export function Hero() {
               <span className={styles.heroTitleAccent}>All Storage.</span>
             </h1>
             <p className={styles.heroLede}>
-              Write clean storage code from simple reads and writes to
-              streaming, byte-range reads, and concurrent uploads — on a single
-              S3 bucket or across 50+ backends.
+              Read just the bytes you need from an S3 object, stream a file
+              from disk, or upload a large backup in parallel. Start with one
+              bucket or local directory.
             </p>
             <div className={styles.heroActions}>
               <Link
@@ -153,12 +153,12 @@ export function ValueProps() {
         <div className={styles.sectionHead}>
           <span className="odl-eyebrow">Why OpenDAL</span>
           <h2 className={styles.sectionTitle}>
-            Clean application code, from the first file to heavy I/O.
+            Read and write files by path.
           </h2>
           <p className={styles.sectionLede}>
-            Adopt OpenDAL for one bucket or local directory today, then add
-            large transfers, resilience policies, and more backends while your
-            storage code keeps the same shape.
+            Reuse one operator for your bucket or directory. If your binding
+            supports retry and timeout layers, add them to the operator to
+            share policies across calls.
           </p>
         </div>
         <div className={`${styles.valueGrid} ${styles.reveal}`}>

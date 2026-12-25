@@ -44,8 +44,7 @@ const localImages = require("./plugins/local-images")({
 /** @type {import('@docusaurus/types').Config} */
 const config = {
   title: "Apache OpenDAL™",
-  tagline:
-    "Open Data Access Layer: Access data freely, painlessly, and efficiently",
+  tagline: "One Layer, All Storage.",
   favicon: "img/favicon.ico",
 
   customFields: {
@@ -179,9 +178,9 @@ const config = {
           {
             title: "Apache OpenDAL™: One Layer, All Storage.",
             description:
-              'OpenDAL (/ˈoʊ.pən.dæl/, pronounced "OH-puhn-dal") is an Open Data Access Layer that enables seamless interaction with diverse storage services.',
+              "Apache OpenDAL™ is a storage I/O library for reading, writing, and streaming files on S3, GCS, R2, Azure Blob Storage, local disk, and more.",
             summary:
-              "OpenDAL's development is guided by its vision of One Layer, All Storage and its core principles: Open Community, Solid Foundation, Fast Access, Object Storage First, and Extensible Architecture. Read the explained vision at OpenDAL Vision.",
+              "Choose OpenDAL even for a single bucket or directory when you need byte-range reads, large transfers, or reusable retry and timeout policies. Retries and timeouts are opt-in layers. Check the language guide and service capabilities for supported options. Use the provider SDK for account administration and provider-specific APIs.",
             generateLLMsTxt: true,
             generateLLMsFullTxt: true,
             sessions: [

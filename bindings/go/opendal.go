@@ -15,9 +15,10 @@
 // specific language governing permissions and limitations
 // under the License.
 
-// Package opendal provides a Go binding for Apache OpenDAL (Open Data Access Layer).
+// Package opendal reads and writes S3 objects in Go with seekable readers,
+// streaming writers, and context cancellation.
 //
-// The binding loads the OpenDAL C library at runtime using purego.
+// The Go binding loads the Apache OpenDAL C library at runtime using purego.
 //
 // # Native library
 //

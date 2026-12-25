@@ -35,8 +35,8 @@
 
     <name>Apache OpenDAL™</name>
     <description>
-        Apache OpenDAL™ is a data access layer that allows users to
-        easily and efficiently retrieve data from various storage services in a unified way.
+        Read and write S3 objects with Java streams, reusable byte-range readers,
+        and asynchronous operations that return CompletableFuture.
     </description>
 
     <url>https://opendal.apache.org</url>

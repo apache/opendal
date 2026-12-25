@@ -32,6 +32,8 @@ mod operator;
 mod operator_info;
 mod options;
 mod panic;
+#[cfg(feature = "test-native-panics")]
+mod panic_test;
 mod presign;
 mod result;
 mod utils;

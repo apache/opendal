@@ -56,9 +56,9 @@ export declare class BlockingWriter {
    *
    * ### Example
    * ```javascript
-   * const writer = await op.writer("path/to/file");
-   * await writer.write(Buffer.from("hello world"));
-   * await writer.close();
+   * const writer = op.writerSync("path/to/file");
+   * writer.write(Buffer.from("hello world"));
+   * writer.close();
    * ```
    */
   write(content: Buffer | string): void

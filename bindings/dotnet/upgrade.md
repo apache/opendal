@@ -1,5 +1,11 @@
 # Unreleased
 
+## Native TiKV service removal
+
+The default .NET build drops the `tikv` scheme and removes
+`OpenDAL.ServiceConfig.TikvServiceConfig`.
+See the [TiKV migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-tikv-service-removal).
+
 ## Native IPFS and IPMFS service removal
 
 The .NET binding removes `IpfsServiceConfig` and `IpmfsServiceConfig` from

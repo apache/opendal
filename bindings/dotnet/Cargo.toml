@@ -123,7 +123,6 @@ opendal = { version = ">=0", path = "../../rust/opendal", features = [
   # "services-rocksdb",
   "services-sftp",
   "services-sled",
-  "services-tikv",
   "services-vercel-artifacts",
   "services-mongodb",
   "services-gridfs",

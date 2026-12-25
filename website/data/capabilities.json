@@ -4062,19 +4062,6 @@
       }
     },
     {
-      "name": "tikv",
-      "scheme": "tikv",
-      "native": {
-        "delete": true,
-        "file_and_dir_coexist": true,
-        "read": true,
-        "shared": true,
-        "stat": true,
-        "write": true,
-        "write_can_empty": true
-      }
-    },
-    {
       "name": "tos",
       "scheme": "tos",
       "native": {

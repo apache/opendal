@@ -239,9 +239,6 @@ services-surrealdb = [
 services-swift = ["opendal/services-swift"]
 services-swift-s3api = ["opendal/services-swift-s3api"]
 services-tigris = ["opendal/services-tigris"]
-services-tikv = [
-  "opendal/services-tikv",
-] # FIXME EXCLUDED: this service needs protoc
 services-tos = ["opendal/services-tos"]
 services-tos-s3 = ["opendal/services-tos-s3"]
 services-upyun = ["opendal/services-upyun"]

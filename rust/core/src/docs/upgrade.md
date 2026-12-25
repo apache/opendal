@@ -1,5 +1,16 @@
 # Unreleased
 
+## Native TiKV service removal
+
+OpenDAL removes the `services-tikv` feature, the `opendal-service-tikv` crate,
+and the `Tikv` builder and `TikvConfig` in `opendal::services`. The default
+registry returns `ErrorKind::Unsupported` for the `tikv` scheme.
+
+Use a TiKV RawKV client to access existing data. Configure the same PD
+endpoints and TLS settings. OpenDAL used absolute paths rooted at `/` as
+keys. Verify the leading slash and key bytes against existing records before
+writing. To defer migration, pin a release that includes the service.
+
 ## Native IPFS and IPMFS service removal
 
 OpenDAL removes the `ipfs` gateway reader and the `ipmfs` service for Kubo's

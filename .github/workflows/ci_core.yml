@@ -254,7 +254,6 @@ jobs:
             services-sftp
             services-sled
             services-swift
-            services-tikv
             services-vercel-artifacts
             services-webdav
             services-webhdfs

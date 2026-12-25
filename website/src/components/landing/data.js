@@ -378,7 +378,6 @@ export const serviceGroups = [
       { name: "etcd", icon: "/img/services/etcd.png" },
       { name: "rocksdb", icon: "/img/services/rocksdb.png" },
       { name: "memcached", icon: "/img/services/memcached.png" },
-      { name: "tikv", icon: "/img/services/tikv.png" },
       { name: "foundationdb", icon: "/img/services/foundationdb.png" },
     ],
   },

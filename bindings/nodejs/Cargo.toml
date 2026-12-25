@@ -107,8 +107,6 @@ services-all = [
   "services-sled",
   "services-swift",
   "services-tos",
-  # FIXME this service need protoc
-  # "services-tikv",
   "services-vercel-artifacts",
   "services-mongodb",
   "services-gridfs",
@@ -202,7 +200,6 @@ services-sled = ["opendal/services-sled"]
 services-sqlite = ["opendal/services-sqlite"]
 services-swift = ["opendal/services-swift"]
 services-swift-s3api = ["opendal/services-swift-s3api"]
-services-tikv = ["opendal/services-tikv"]
 services-tos = ["opendal/services-tos"]
 services-tos-s3 = ["opendal/services-tos-s3"]
 services-upyun = ["opendal/services-upyun"]

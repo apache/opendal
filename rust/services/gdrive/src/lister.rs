@@ -27,7 +27,6 @@ use super::core::GdriveFile;
 use super::core::GdriveFileList;
 use super::core::GdriveRecentPathState;
 use super::core::metadata_from_gdrive_file;
-use super::core::normalize_dir_path;
 use super::core::parse_error;
 use super::core::{ErrorContext, GdriveCore};
 use opendal_core::raw::*;
@@ -387,15 +386,8 @@ impl GdriveFlatLister {
         if let GdriveRecentPathState::Deleted =
             self.core.recent_entry_for_path(&self.root_path).await
         {
-            // Directory deletions also cover the slashless alias. A deleted file
-            // only hides that entry, so its siblings can still match the prefix.
-            let dir = normalize_dir_path(&self.root_path);
-            if dir == self.root_path
-                || matches!(
-                    self.core.recent_entry_for_path(&dir).await,
-                    GdriveRecentPathState::Deleted
-                )
-            {
+            // A slashless prefix can still match siblings of a deleted file or directory.
+            if self.root_path.ends_with('/') {
                 self.done = true;
                 return Ok(());
             }
@@ -748,29 +740,31 @@ mod tests {
 
     #[tokio::test]
     async fn test_recursive_prefix_after_recent_delete() -> Result<()> {
-        let core = mock_gdrive_core();
-        core.cache_dir_id("parent/", "parent-id").await;
-        core.record_recent_upsert("parent/prefix-child", MetadataBuilder::file(7).build())
-            .await;
-        core.record_recent_delete("parent/prefix", EntryMode::FILE)
-            .await;
+        for (target, mode) in [
+            ("parent/prefix", EntryMode::FILE),
+            ("parent/prefix/", EntryMode::DIR),
+        ] {
+            let core = mock_gdrive_core();
+            core.cache_dir_id("parent/", "parent-id").await;
+            core.record_recent_upsert("parent/prefix-child", MetadataBuilder::file(7).build())
+                .await;
+            core.record_recent_delete(target, mode).await;
 
-        let mut lister = GdriveFlatLister::new(
-            "parent/prefix".into(),
-            core.clone(),
-            mock_operation_context(),
-        );
-        let entry = oio::List::next(&mut lister)
-            .await?
-            .expect("matching sibling");
-        assert_eq!(entry.path(), "parent/prefix-child");
+            let mut lister = GdriveFlatLister::new(
+                "parent/prefix".into(),
+                core.clone(),
+                mock_operation_context(),
+            );
+            let entry = oio::List::next(&mut lister)
+                .await?
+                .expect("matching sibling");
+            assert_eq!(entry.path(), "parent/prefix-child");
 
-        core.record_recent_delete("parent/prefix/", EntryMode::DIR)
-            .await;
-        for path in ["parent/prefix", "parent/prefix/"] {
-            let mut lister =
-                GdriveFlatLister::new(path.into(), core.clone(), mock_operation_context());
-            assert!(oio::List::next(&mut lister).await?.is_none());
+            if mode.is_dir() {
+                let mut lister =
+                    GdriveFlatLister::new(target.into(), core, mock_operation_context());
+                assert!(oio::List::next(&mut lister).await?.is_none());
+            }
         }
         Ok(())
     }

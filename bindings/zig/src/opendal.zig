@@ -393,6 +393,15 @@ pub const Operator = struct {
     /// var lister = try op.listWith("docs/", opts);
     /// defer lister.deinit();
     /// ```
+    ///
+    /// To distinguish versions of the same path, read `Entry.metadata()`
+    /// on each result. On services with `OPENDAL_CAP_LIST_WITH_VERSIONS`
+    /// and `OPENDAL_CAP_LIST_WITH_DELETED`, request both before listing:
+    ///
+    /// ```zig
+    /// opendal.c.opendal_list_options_set_versions(opts, true);
+    /// opendal.c.opendal_list_options_set_deleted(opts, true);
+    /// ```
     pub fn listWith(self: *const Operator, path: [:0]const u8, opts: *const c.opendal_list_options) !Lister {
         var lister: [*c]c.opendal_lister = null;
         if (c.opendal_operator_list_with(self.inner, path.ptr, opts, &lister)) |err| {
@@ -854,6 +863,12 @@ pub const Entry = struct {
     pub fn name(self: *const Entry) OwnedString {
         return .{ .ptr = c.opendal_entry_name(self.inner) };
     }
+
+    /// Returns a copy of the metadata supplied by the listing. It can outlive
+    /// the entry and lister. Release it with `Metadata.deinit()`.
+    pub fn metadata(self: *const Entry) Metadata {
+        return .{ .inner = c.opendal_entry_metadata(self.inner) };
+    }
 };
 
 /// Submits paths for deletion, using batches when the service supports them.
@@ -909,6 +924,28 @@ pub const Metadata = struct {
 
     pub fn isFile(self: *const Metadata) bool {
         return c.opendal_metadata_is_file(self.inner);
+    }
+
+    /// Returns the service-specific version ID or `null` if absent.
+    /// Release each returned string with `OwnedString.deinit()`.
+    pub fn version(self: *const Metadata) ?OwnedString {
+        const ptr = c.opendal_metadata_version(self.inner);
+        if (ptr == null) return null;
+        return .{ .ptr = ptr };
+    }
+
+    /// Returns whether this version is current, or `null` if unknown.
+    pub fn isCurrent(self: *const Metadata) ?bool {
+        return switch (c.opendal_metadata_is_current(self.inner)) {
+            0 => false,
+            1 => true,
+            else => null,
+        };
+    }
+
+    /// Returns whether this metadata describes a deleted object or delete marker.
+    pub fn isDeleted(self: *const Metadata) bool {
+        return c.opendal_metadata_is_deleted(self.inner);
     }
 
     pub fn contentLength(self: *const Metadata) u64 {
@@ -1554,6 +1591,51 @@ test "listWith snapshots recursive and glob options before iteration" {
 
     try expectOnlyPath(&recursive, "docs/sub/b.txt");
     try expectOnlyPath(&filtered, "docs/sub/a.log");
+}
+
+test "listed metadata outlives the entry and lister" {
+    var op = try Operator.init("memory", null);
+    defer op.deinit();
+    const data = "report";
+    try op.write("docs/report.csv", data);
+
+    var meta = blk: {
+        var lister = try op.list("docs/");
+        defer lister.deinit();
+        var entry = (try lister.next()) orelse return error.TestExpectedEntry;
+        defer entry.deinit();
+        break :blk entry.metadata();
+    };
+    defer meta.deinit();
+    try testing.expect(meta.isFile());
+    try testing.expectEqual(@as(u64, data.len), meta.contentLength());
+    try testing.expect(meta.version() == null);
+    try testing.expect(meta.isCurrent() == null);
+    try testing.expect(!meta.isDeleted());
+}
+
+test "version strings outlive their metadata" {
+    var version = blk: {
+        const inner = c.opendal_metadata_new_for_condition("v1", null) orelse return error.TestExpectedMetadata;
+        var meta = Metadata{ .inner = inner };
+        defer meta.deinit();
+        break :blk meta.version() orelse return error.TestExpectedVersion;
+    };
+    defer version.deinit();
+    try testing.expectEqualStrings("v1", version.slice());
+}
+
+test "listWith reports unsupported versions and delete markers independently" {
+    var op = try Operator.init("memory", null);
+    defer op.deinit();
+    const opts = c.opendal_list_options_new() orelse return error.OutOfMemory;
+    defer c.opendal_list_options_free(opts);
+
+    c.opendal_list_options_set_versions(opts, true);
+    try testing.expectError(error.Unsupported, op.listWith("docs/", opts));
+    c.opendal_list_options_set_versions(opts, false);
+    c.opendal_list_options_set_deleted(opts, true);
+    try testing.expectError(error.Unsupported, op.listWith("docs/", opts));
 }
 
 test "listWith propagates invalid glob errors" {

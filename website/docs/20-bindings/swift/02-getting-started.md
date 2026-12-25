@@ -44,6 +44,15 @@ let bytes = try op.blockingRead("file.txt")
 print(String(data: bytes, encoding: .utf8)!) // hello
 ```
 
+Pass operation options at the call site. For example, select the last four
+bytes and read up to two bytes from the start of that range:
+
+```swift
+let selection: BytesRange = .suffix(4)
+let part = try op.blockingRead("file.txt", options: .init(range: selection, limit: 2))
+print(String(decoding: part, as: UTF8.self)) // el
+```
+
 ## Pointing at a real backend
 
 The default build includes only the Memory service. To enable S3, run the

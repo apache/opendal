@@ -29,15 +29,15 @@ be built from source. It is not published to any package registry.
 
 | Capability | Status |
 |---|---|
-| Blocking read | Supported |
+| Blocking read | Ranges, limits, and service-dependent conditions via `ReadOptions` |
 | Blocking write | Supported |
 | Blocking existence check (`blockingExists`) | Supported |
 | Blocking delete (`blockingDelete`) | Supported |
 | Blocking directory creation (`blockingCreateDirectory`) | Supported on services with directory creation |
 | Blocking object copy (`blockingCopy`) | Supported on services with copy |
-| Blocking object rename (`blockingRename`) | Supported on services with rename |
+| Blocking object rename (`blockingRename`) | Pass `ifNotExists: true` on services with conditional rename |
 | Blocking stat (`blockingStat`) | Entry type, content length, and modification date when available |
-| Blocking list (`blockingLister`) | Nonrecursive cursor on services with listing |
+| Blocking list (`blockingLister`) | Nonrecursive by default, with traversal and filtering via `ListOptions` |
 | Async read/write | Not yet |
 | Presigned requests | Read, write, stat, and delete on services that support signing the requested operation |
 

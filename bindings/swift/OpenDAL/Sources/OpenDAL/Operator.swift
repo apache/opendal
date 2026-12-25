@@ -85,10 +85,17 @@ public class Operator {
         return Hints(opendal_operator_info_get_hints(info))
     }
 
-    /// Signs a read request for a service that supports `presignRead`.
-    /// Throws `OperatorError` if signing fails or the path contains a NUL character.
-    public func blockingPresignRead(_ path: String, expiresInSeconds: UInt64) throws -> PresignedRequest {
-        try blockingPresignRead(path, expiresInSeconds: expiresInSeconds, options: ReadOptions())
+    /// Signs a read with a byte range, conditions, or response header overrides.
+    /// Requires `presignRead`. Throws `OperatorError` if signing fails or the path
+    /// or a string option contains a NUL character.
+    public func blockingPresignRead(
+        _ path: String, expiresInSeconds: UInt64, options: PresignReadOptions = .init()
+    ) throws -> PresignedRequest {
+        try options.readOptions.withNativeOptions { nativeOptions in
+            try presign(path) { path, request in
+                opendal_operator_presign_read_with(nativeOp, path, expiresInSeconds, nativeOptions, &request)
+            }
+        }
     }
 
     /// Signs a write request for a service that supports `presignWrite`.
@@ -195,10 +202,22 @@ public class Operator {
         return BlockingWriter(consuming: writer)
     }
 
-    /// Reads an entire file. The service must support read.
-    /// Throws `OperatorError` if the read fails or the path contains a NUL character.
-    public func blockingRead(_ path: String) throws -> Data {
-        try blockingRead(path, options: ReadOptions())
+    /// Reads a file with the selected range, byte limit, and conditions.
+    /// The service must support read. Throws `OperatorError` if the read fails
+    /// or the path or a string option contains a NUL character.
+    ///
+    /// ```swift
+    /// let tail = try op.blockingRead("events.log", options: .init(range: .suffix(4096)))
+    /// ```
+    public func blockingRead(_ path: String, options: ReadOptions = .init()) throws -> Data {
+        try Self.validatePath(path)
+        return try options.withNativeOptions { nativeOptions in
+            var data = opendal_bytes()
+            if let err = opendal_operator_read_with(nativeOp, path, nativeOptions, &data) {
+                throw OperatorError(consuming: err)
+            }
+            return Data(openDALBytes: data)
+        }
     }
 
     /// Opens a seekable reader for a file. The service must support read.
@@ -235,11 +254,10 @@ public class Operator {
         return Metadata(consuming: metadata)
     }
 
-    /// Opens a cursor for a nonrecursive listing at the given path.
-    /// Use a trailing slash to list a named directory. Some services also
-    /// return an entry for the directory itself. The service must support list.
-    /// Throws `OperatorError` if opening the cursor fails or the path contains
-    /// a NUL character (U+0000). Advancing the cursor can also throw.
+    /// Opens a listing, nonrecursive by default. Use a trailing slash to list a named directory.
+    /// The service must support list and may return the directory itself. Both `nil` and `0` leave
+    /// the per-request limit unset. Opening or advancing the cursor can throw `OperatorError`.
+    /// The path, `startAfter` and `glob` must not contain NUL characters.
     ///
     /// ```swift
     /// let lister = try op.blockingLister("logs/")
@@ -247,16 +265,7 @@ public class Operator {
     ///     print(entry.path)
     /// }
     /// ```
-    public func blockingLister(_ path: String) throws -> BlockingLister {
-        try blockingLister(path, options: ListOptions())
-    }
-
-    /// Opens a listing with traversal, pagination, versioning, and glob options.
-    /// Both `nil` and `0` leave the per-request limit unset.
-    /// Throws `OperatorError` if the path, `startAfter`, or `glob` contains a NUL
-    /// character or if the service cannot open the cursor.
-    @_disfavoredOverload
-    public func blockingLister(_ path: String, options: ListOptions) throws -> BlockingLister {
+    public func blockingLister(_ path: String, options: ListOptions = .init()) throws -> BlockingLister {
         try Self.validatePath(path)
         if options.startAfter?.utf8.contains(0) == true {
             throw OperatorError(
@@ -358,23 +367,15 @@ public class Operator {
         }
     }
 
-    /// Opens a reusable deleter for multiple paths. The service must support delete.
+    /// Opens a reusable deleter. The service must support delete.
+    /// Both `0` and `1` run one backend task at a time. Each task deletes one path
+    /// or one batch. Call the deleter's methods serially and call `flush()` to
+    /// finish pending deletions and surface errors before releasing it.
     /// Throws `OperatorError` if opening the deleter fails.
-    /// Call `flush()` to complete pending deletions before releasing the deleter.
-    public func blockingDeleter() throws -> BlockingDeleter {
-        try blockingDeleter(options: DeleterOptions())
-    }
-
-    /// Opens a reusable deleter with a limit on concurrent backend tasks.
-    /// The service must support delete. Call the deleter's methods serially
-    /// and call `flush()` to finish pending deletions and surface errors.
-    /// Throws `OperatorError` if opening the deleter fails.
-    // Keep untyped references like `let open = op.blockingDeleter` unambiguous.
-    @_disfavoredOverload
-    public func blockingDeleter(options: DeleterOptions) throws -> BlockingDeleter {
+    public func blockingDeleter(concurrent: UInt = 0) throws -> BlockingDeleter {
         let nativeOptions = opendal_deleter_options_new()
         defer { opendal_deleter_options_free(nativeOptions) }
-        opendal_deleter_options_set_concurrent(nativeOptions, options.concurrent)
+        opendal_deleter_options_set_concurrent(nativeOptions, concurrent)
 
         var result: UnsafeMutablePointer<opendal_deleter>? = nil
         if let err = opendal_operator_deleter_with_options(nativeOp, nativeOptions, nil, &result) {
@@ -429,35 +430,23 @@ public class Operator {
         return BlockingCopier(consuming: copier)
     }
 
-    /// Moves a file within this operator, overwriting an existing destination file.
-    /// The service must support rename. Throws `OperatorError` on failure, including
-    /// directory paths, identical normalized paths, or embedded NUL characters
-    /// (U+0000) in either path.
-    public func blockingRename(_ source: String, to destination: String) throws {
-        try Self.validatePath(source)
-        try Self.validatePath(destination)
-
-        if let err = opendal_operator_rename(nativeOp, source, destination) {
-            throw OperatorError(consuming: err)
-        }
-    }
-
-    /// Moves a file within this operator according to `options`.
+    /// Moves a file, overwriting an existing destination by default. With `ifNotExists`,
+    /// the service must support `renameWithIfNotExists` and an existing destination
+    /// fails with `OPENDAL_CONDITION_NOT_MATCH`.
     /// The service must support rename. Throws `OperatorError` on failure,
     /// including directory paths, identical normalized paths, or embedded NUL
     /// characters (U+0000) in either path.
-    @_disfavoredOverload
     public func blockingRename(
         _ source: String,
         to destination: String,
-        options: RenameOptions
+        ifNotExists: Bool = false
     ) throws {
         try Self.validatePath(source)
         try Self.validatePath(destination)
 
         let nativeOptions = opendal_rename_options_new()
         defer { opendal_rename_options_free(nativeOptions) }
-        opendal_rename_options_set_if_not_exists(nativeOptions, options.ifNotExists)
+        opendal_rename_options_set_if_not_exists(nativeOptions, ifNotExists)
 
         if let err = opendal_operator_rename_with(nativeOp, source, destination, nativeOptions) {
             throw OperatorError(consuming: err)
@@ -471,42 +460,6 @@ public class Operator {
                 code: OPENDAL_UNEXPECTED,
                 message: "Path contains a NUL character (U+0000)."
             )
-        }
-    }
-}
-
-// Keep the original method slots intact for existing callers.
-extension Operator {
-    /// Signs a read with a byte range, conditions, or response header overrides.
-    /// Throws `OperatorError` if `limit` is set, the path or a string option
-    /// contains a NUL character, or signing fails.
-    @_disfavoredOverload
-    public func blockingPresignRead(
-        _ path: String, expiresInSeconds: UInt64, options: ReadOptions
-    ) throws -> PresignedRequest {
-        try options.withNativeOptions { nativeOptions in
-            try presign(path) { path, request in
-                opendal_operator_presign_read_with(nativeOp, path, expiresInSeconds, nativeOptions, &request)
-            }
-        }
-    }
-
-    /// Reads a file with the selected range, byte limit, and conditions.
-    /// Throws `OperatorError` if the read fails or the path or a string option
-    /// contains a NUL character.
-    ///
-    /// ```swift
-    /// let tail = try op.blockingRead("events.log", options: ReadOptions(range: .suffix(4096)))
-    /// ```
-    @_disfavoredOverload
-    public func blockingRead(_ path: String, options: ReadOptions) throws -> Data {
-        try Self.validatePath(path)
-        return try options.withNativeOptions { nativeOptions in
-            var data = opendal_bytes()
-            if let err = opendal_operator_read_with(nativeOp, path, nativeOptions, &data) {
-                throw OperatorError(consuming: err)
-            }
-            return Data(openDALBytes: data)
         }
     }
 }

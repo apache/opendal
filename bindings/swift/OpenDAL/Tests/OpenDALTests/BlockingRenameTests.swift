@@ -22,21 +22,13 @@ import XCTest
 @testable import OpenDAL
 
 final class BlockingRenameTests: XCTestCase {
-    func testRenameOptionsDefaultsAndMutation() {
-        var options = RenameOptions()
-        XCTAssertFalse(options.ifNotExists)
-
-        options.ifNotExists = true
-        XCTAssertTrue(options.ifNotExists)
-    }
-
-    func testRenameOptionsValidatesBeforeCheckingServiceSupport() throws {
+    func testRenameValidatesBeforeCheckingServiceSupport() throws {
         let op = try Operator(scheme: "memory")
         var contents = Data([1, 2, 3])
         try op.blockingWrite(&contents, to: "source")
 
         XCTAssertThrowsError(
-            try op.blockingRename("source", to: "destination", options: RenameOptions())
+            try op.blockingRename("source", to: "destination")
         ) { error in
             XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_UNSUPPORTED.rawValue)
         }
@@ -44,7 +36,7 @@ final class BlockingRenameTests: XCTestCase {
             try op.blockingRename(
                 "source",
                 to: "destination",
-                options: RenameOptions(ifNotExists: true)
+                ifNotExists: true
             )
         ) { error in
             XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_UNSUPPORTED.rawValue)
@@ -54,11 +46,10 @@ final class BlockingRenameTests: XCTestCase {
 
     func testRenameRejectsEmbeddedNulBeforeAllocatingOptions() throws {
         let op = try Operator(scheme: "memory")
-        let options = RenameOptions(ifNotExists: true)
 
         for (source, destination) in [("a\0b", "c"), ("a", "b\0c")] {
             XCTAssertThrowsError(
-                try op.blockingRename(source, to: destination, options: options)
+                try op.blockingRename(source, to: destination, ifNotExists: true)
             ) { error in
                 XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_UNEXPECTED.rawValue)
             }
@@ -85,7 +76,7 @@ final class BlockingRenameTests: XCTestCase {
         try op.blockingRename(
             "source",
             to: "destination",
-            options: RenameOptions(ifNotExists: true)
+            ifNotExists: true
         )
         XCTAssertEqual(try op.blockingRead("destination"), contents)
         XCTAssertFalse(try op.blockingExists("source"))
@@ -96,12 +87,15 @@ final class BlockingRenameTests: XCTestCase {
             try op.blockingRename(
                 "source",
                 to: "destination",
-                options: RenameOptions(ifNotExists: true)
+                ifNotExists: true
             )
         ) { error in
             XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_CONDITION_NOT_MATCH.rawValue)
         }
         XCTAssertEqual(try op.blockingRead("source"), replacement)
         XCTAssertEqual(try op.blockingRead("destination"), contents)
+        try op.blockingRename("source", to: "destination")
+        XCTAssertEqual(try op.blockingRead("destination"), replacement)
+        XCTAssertFalse(try op.blockingExists("source"))
     }
 }

@@ -26,9 +26,9 @@ final class BlockingDeleterTests: XCTestCase {
         var data = Data([1])
         try op.blockingWrite(&data, to: "directory/child")
 
-        XCTAssertEqual(DeleterOptions().concurrent, 0)
-        for options in [DeleterOptions(), DeleterOptions(concurrent: 1)] {
-            let deleter = try op.blockingDeleter(options: options)
+        for deleter in try [
+            op.blockingDeleter(), op.blockingDeleter(concurrent: 0), op.blockingDeleter(concurrent: 1),
+        ] {
             XCTAssertThrowsError(try deleter.delete("directory/")) { error in
                 XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_UNEXPECTED.rawValue)
             }
@@ -42,7 +42,7 @@ final class BlockingDeleterTests: XCTestCase {
         try op.blockingWrite(&data, to: "directory/child")
         try op.blockingWrite(&data, to: "file")
 
-        let deleter = try op.blockingDeleter(options: DeleterOptions(concurrent: 2))
+        let deleter = try op.blockingDeleter(concurrent: 2)
         try deleter.delete("directory/")
         XCTAssertThrowsError(try deleter.flush()) { error in
             XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_UNEXPECTED.rawValue)
@@ -117,8 +117,7 @@ final class BlockingDeleterTests: XCTestCase {
             operatorReference = op
             var data = Data([1])
             try op.blockingWrite(&data, to: "file")
-            let open = op.blockingDeleter
-            deleter = try open()
+            deleter = try op.blockingDeleter(concurrent: 4)
         }
         XCTAssertNil(operatorReference)
         try deleter.delete("file")

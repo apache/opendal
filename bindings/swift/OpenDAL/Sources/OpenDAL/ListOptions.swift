@@ -26,7 +26,7 @@
 ///
 /// The operation fails with `OPENDAL_UNSUPPORTED` when an option
 /// requires a capability that the operator lacks.
-public struct ListOptions {
+public struct ListOptions: Sendable, Equatable {
     /// Maximum results per request (backend hint) to control memory and throttling.
     public var limit: UInt?
 

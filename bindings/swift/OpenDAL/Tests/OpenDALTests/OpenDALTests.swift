@@ -254,8 +254,7 @@ final class OpenDALTests: XCTestCase {
             return result.sorted()
         }
 
-        let legacy = op.blockingLister
-        let shallow = try paths(legacy("文档/"))
+        let shallow = try paths(op.blockingLister("文档/"))
         XCTAssertTrue(shallow.contains("文档/top"))
         XCTAssertFalse(shallow.contains("文档/sub/deep"))
 

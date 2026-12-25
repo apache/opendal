@@ -100,7 +100,10 @@ fn redact_url(input: &str) -> Option<String> {
 /// userinfo, queries, fragments, whitespace, controls and backslashes with
 /// `ConfigInvalid`. Errors never include the input or parser diagnostics.
 pub fn validate_http_endpoint(endpoint: &str) -> Result<()> {
-    if endpoint.contains("://") {
+    if endpoint
+        .split_once("://")
+        .is_some_and(|(scheme, _)| !scheme.contains('/'))
+    {
         parse_http_endpoint(endpoint)?;
     } else {
         parse_http_endpoint(&format!("http://{endpoint}"))?;
@@ -114,9 +117,15 @@ pub fn validate_http_endpoint(endpoint: &str) -> Result<()> {
 /// original port and path. A missing scheme yields `ConfigInvalid`.
 pub fn parse_http_endpoint(endpoint: &str) -> Result<http::Uri> {
     checked_http_url(endpoint)?;
-    endpoint
-        .parse()
-        .map_err(|_| Error::new(ErrorKind::ConfigInvalid, "invalid HTTP endpoint"))
+    let invalid = || Error::new(ErrorKind::ConfigInvalid, "invalid HTTP endpoint");
+    let uri = endpoint.parse::<http::Uri>().map_err(|_| invalid())?;
+    if uri
+        .authority()
+        .is_some_and(|authority| authority.as_str().contains('%'))
+    {
+        return Err(invalid());
+    }
+    Ok(uri)
 }
 
 /// Validates an absolute HTTP base URL before applying URL normalization.
@@ -142,9 +151,18 @@ fn checked_http_url(endpoint: &str) -> Result<Url> {
         || endpoint.contains(|c: char| c.is_control() || c.is_whitespace())
         || authority.is_empty()
         || authority.ends_with(':')
-        || authority.contains(['@', '%', ','])
+        || authority.contains(['@', ','])
     {
         return Err(invalid());
+    }
+    // Only allow escapes for non-ASCII UTF-8 bytes in internationalized hosts.
+    // URL parsing checks the complete encoding. Never decode ASCII delimiters.
+    for escape in authority.split('%').skip(1) {
+        let hex = escape.get(..2).ok_or_else(invalid)?;
+        let byte = u8::from_str_radix(hex, 16).map_err(|_| invalid())?;
+        if byte.is_ascii() {
+            return Err(invalid());
+        }
     }
     let url = Url::parse(endpoint).map_err(|_| invalid())?;
     if !url.has_host() {
@@ -161,12 +179,20 @@ mod tests {
     fn normalized_endpoint_must_be_usable_as_an_http_uri() {
         let input = "https://例子.example/base";
         assert!(parse_http_endpoint(input).is_err());
+        assert!(parse_http_endpoint("https://%E4%BE%8B%E5%AD%90.example").is_err());
         assert_eq!(
             parse_http_endpoint_url(input).unwrap().host_str(),
             Some("xn--fsqu00a.example")
         );
         for invalid in [
             "https://{bad}.example",
+            "https://user%40example.org",
+            "https://bad%2Fhost.example",
+            "https://bad%2Chost.example",
+            "https://bad%FF.example",
+            "https://bad%E4.example",
+            "https://bad%ZZ.example",
+            "ftp://例子.example",
             "https://user@例子.example",
             "https://例子.example\n",
             "https://例子.example?query",
@@ -282,6 +308,7 @@ mod tests {
         for input in [
             "host",
             "localhost:9000/base",
+            "proxy.example:9443/route/https://origin.example",
             "[::1]:9000",
             "http://host:80",
             "https://host:443/base/%2F/",

@@ -274,10 +274,9 @@ impl RedisBuilder {
             .or_else(|| endpoint.strip_prefix("redis+unix:"));
         // Before the first path separator, unix:pass@host is ambiguous with userinfo.
         let socket_path = unix.is_some_and(|path| {
-            (!path.starts_with("//") || path.starts_with("///"))
-                && path
-                    .split_once('/')
-                    .is_some_and(|(first, _)| !first.contains('@'))
+            let rest = path.strip_prefix("//").unwrap_or(path);
+            rest.split_once('/')
+                .is_some_and(|(first, _)| !first.contains('@'))
         });
         if (endpoint.contains('@') && !socket_path) || endpoint.contains(['?', '#']) {
             return Err(Error::new(
@@ -643,6 +642,14 @@ mod tests {
                 "unix:/tmp/redis@dir/redis.sock",
                 "/tmp/redis@dir/redis.sock",
             ),
+            (
+                "unix://localhost/tmp/redis@dir/redis.sock",
+                "/tmp/redis@dir/redis.sock",
+            ),
+            (
+                "redis+unix://localhost/tmp/redis@dir/redis.sock",
+                "/tmp/redis@dir/redis.sock",
+            ),
             ("unix:redis.sock", "redis.sock"),
             ("redis+unix:run/redis.sock", "run/redis.sock"),
             ("redis+unix:run/a@b.sock", "run/a@b.sock"),
@@ -706,6 +713,8 @@ mod tests {
             "unix:test-secret@host/run/redis.sock",
             "redis+unix:test-secret@127.0.0.1:6379",
             "redis+unix://test-secret@host/tmp/redis.sock",
+            "unix://test-secret@localhost/tmp/redis@dir/redis.sock",
+            "unix://localhost/tmp/redis@dir/redis.sock?test-secret",
             "rediss://host?token=test-secret",
             "unix:/tmp/redis.sock#test-secret",
         ] {

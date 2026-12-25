@@ -610,7 +610,10 @@ impl S3Builder {
 
     /// S3 defaults bare hosts to HTTPS and uses the normalized URL for requests.
     fn parse_endpoint(endpoint: &str) -> Result<Url> {
-        if endpoint.contains("://") {
+        if endpoint
+            .split_once("://")
+            .is_some_and(|(scheme, _)| !scheme.contains('/'))
+        {
             parse_http_endpoint_url(endpoint)
         } else {
             parse_http_endpoint_url(&format!("https://{endpoint}"))

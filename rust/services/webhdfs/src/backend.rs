@@ -191,6 +191,12 @@ fn normalize_endpoint(endpoint: Option<String>) -> Result<String> {
     validate_http_endpoint(&endpoint)?;
     let endpoint = endpoint.trim_end_matches('/');
     Ok(if let Some((scheme, rest)) = endpoint.split_once("://") {
+        if scheme.contains('/') {
+            return Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "invalid WebHDFS endpoint scheme",
+            ));
+        }
         format!("{}://{rest}", scheme.to_ascii_lowercase())
     } else {
         format!("http://{endpoint}")
@@ -490,6 +496,7 @@ mod tests {
             "",
             "   ",
             "ftp://host:9870",
+            "proxy.example:9443/route/https://origin.example",
             "http://",
             "http://host:9870?a=1",
         ] {

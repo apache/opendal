@@ -311,7 +311,11 @@ impl AzdlsBuilder {
             .client_secret
             .as_deref()
             .filter(|v| !v.is_empty());
-        let authority_host = self.config.authority_host.as_deref();
+        let authority_host = self
+            .config
+            .authority_host
+            .as_deref()
+            .filter(|v| !v.is_empty());
 
         let mut client_secret = ClientSecretCredentialProvider::new();
         if let Some(v) = tenant_id {
@@ -938,35 +942,49 @@ mod tests {
 
     #[tokio::test]
     async fn explicit_client_secret_precedes_azure_cli() {
-        let backend = AzdlsBuilder::default()
-            .filesystem("test")
-            .endpoint("https://myaccount.dfs.core.windows.net")
-            .client_id("client-123")
-            .client_secret("secret-123")
-            .tenant_id("tenant-123")
-            .authority_host("https://custom.authority.example")
-            .build_backend()
-            .unwrap();
+        let builder = || {
+            AzdlsBuilder::default()
+                .filesystem("test")
+                .endpoint("https://myaccount.dfs.core.windows.net")
+                .client_id("client-123")
+                .client_secret("secret-123")
+                .tenant_id("tenant-123")
+        };
+        let mut empty = builder();
+        empty.config.authority_host = Some(String::new());
+        let custom = "https://custom.authority.example";
+        for (builder, expected) in [
+            (empty, "https://login.microsoftonline.com"),
+            (builder().authority_host(custom), custom),
+        ] {
+            let backend = builder.build_backend().unwrap();
 
-        let http = MockTokenHttpSend::default();
-        let az_cli = MockAzCli::default();
-        let ctx = opendal_core::raw::reqsign_context()
-            .with_env(reqsign_core::StaticEnv::default())
-            .with_http_send(http.clone())
-            .with_command_execute(az_cli.clone());
-        let signer = backend.core.signer_with_context(ctx);
+            let http = MockTokenHttpSend::default();
+            let az_cli = MockAzCli::default();
+            let ctx = opendal_core::raw::reqsign_context()
+                .with_env(reqsign_core::StaticEnv::default())
+                .with_http_send(http.clone())
+                .with_command_execute(az_cli.clone());
+            let signer = backend.core.signer_with_context(ctx);
 
-        let (mut parts, _) = http::Request::get("https://myaccount.dfs.core.windows.net/test/a")
-            .body(())
-            .unwrap()
-            .into_parts();
-        signer.sign(&mut parts, None).await.unwrap();
+            let (mut parts, _) =
+                http::Request::get("https://myaccount.dfs.core.windows.net/test/a")
+                    .body(())
+                    .unwrap()
+                    .into_parts();
+            signer.sign(&mut parts, None).await.unwrap();
 
-        assert_eq!(
-            parts.headers[http::header::AUTHORIZATION],
-            "Bearer azdls-bearer-token"
-        );
-        assert_eq!(az_cli.calls.load(std::sync::atomic::Ordering::SeqCst), 0);
-        assert_eq!(http.captured.lock().unwrap().len(), 1);
+            assert_eq!(
+                parts.headers[http::header::AUTHORIZATION],
+                "Bearer azdls-bearer-token"
+            );
+            assert_eq!(az_cli.calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+            let captured = http.captured.lock().unwrap();
+            assert_eq!(captured.len(), 1);
+            assert_eq!(
+                captured[0].0,
+                format!("{expected}/tenant-123/oauth2/v2.0/token")
+            );
+        }
     }
 }

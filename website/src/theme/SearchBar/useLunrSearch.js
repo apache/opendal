@@ -128,13 +128,15 @@ export default function useLunrSearch({ inputSelector, disabled }) {
     ])
       .then(([searchDocFile, searchIndex, { default: DocSearch }]) => {
         const { searchDocs = [], options = {} } = searchDocFile || {};
-        if (searchDocs.length === 0) {
+        if (
+          searchDocs.length === 0 ||
+          !initSearch(searchDocs, searchIndex, DocSearch, options)
+        ) {
+          initialized.current = false;
           return;
         }
 
-        if (initSearch(searchDocs, searchIndex, DocSearch, options)) {
-          setIndexReady(true);
-        }
+        setIndexReady(true);
       })
       .catch(() => {
         initialized.current = false;

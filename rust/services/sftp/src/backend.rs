@@ -81,6 +81,8 @@ impl SftpBuilder {
     /// `ssh://[user@]hostname[:port]`, and the port defaults to 22. A username
     /// in the endpoint overrides the one set in the builder, but does not
     /// change the builder.
+    ///
+    /// Passwords, queries, and fragments are invalid in the endpoint.
     pub fn endpoint(mut self, endpoint: &str) -> Self {
         self.config.endpoint = if endpoint.is_empty() {
             None
@@ -176,11 +178,11 @@ impl Builder for SftpBuilder {
     type Config = SftpConfig;
 
     fn build(mut self) -> Result<impl Service> {
-        debug!("sftp backend build started: {:?}", self);
         let endpoint = match self.config.endpoint.as_deref() {
             Some(v) => SshEndpoint::parse(v)?,
             None => return Err(Error::new(ErrorKind::ConfigInvalid, "endpoint is empty")),
         };
+        debug!("sftp backend build started: {:?}", self);
         let authentication = match (self.config.key.as_deref(), self.config.password.take()) {
             (Some(_), Some(_)) => {
                 return Err(Error::new(

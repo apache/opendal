@@ -213,6 +213,13 @@ fn interceptor_records_operation_and_http_metrics_with_expected_kinds() {
         (observe::LABEL_OPERATION.to_owned(), "read".to_owned()),
     ];
 
+    let mut http_labels = expected_labels.clone();
+    http_labels.push((
+        observe::LABEL_SERVICE_OPERATION.to_owned(),
+        "GetObject".to_owned(),
+    ));
+    http_labels.push((observe::LABEL_HTTP_METHOD.to_owned(), "GET".to_owned()));
+
     let values = [
         observe::MetricValue::OperationBytes(128),
         observe::MetricValue::OperationBytesRate(256.0),
@@ -222,6 +229,8 @@ fn interceptor_records_operation_and_http_metrics_with_expected_kinds() {
         observe::MetricValue::OperationErrorsTotal,
         observe::MetricValue::OperationExecuting(1),
         observe::MetricValue::OperationTtfbSeconds(Duration::from_millis(250)),
+    ];
+    let http_values = [
         observe::MetricValue::HttpExecuting(-1),
         observe::MetricValue::HttpRequestBytes(64),
         observe::MetricValue::HttpRequestBytesRate(128.0),
@@ -236,6 +245,12 @@ fn interceptor_records_operation_and_http_metrics_with_expected_kinds() {
     with_local_recorder(&recorder, || {
         for value in values {
             MetricsInterceptor.observe(base_labels(), value);
+        }
+        for value in http_values {
+            let mut labels = base_labels();
+            labels.service_operation = Some("GetObject");
+            labels.http_method = Some("GET");
+            MetricsInterceptor.observe(labels, value);
         }
     });
 
@@ -284,47 +299,47 @@ fn interceptor_records_operation_and_http_metrics_with_expected_kinds() {
             },
             RecordedMetric::Gauge {
                 name: "opendal_http_executing".to_owned(),
-                labels: expected_labels.clone(),
+                labels: http_labels.clone(),
                 delta: -1.0,
             },
             RecordedMetric::Histogram {
                 name: "opendal_http_request_bytes".to_owned(),
-                labels: expected_labels.clone(),
+                labels: http_labels.clone(),
                 value: 64.0,
             },
             RecordedMetric::Histogram {
                 name: "opendal_http_request_bytes_rate".to_owned(),
-                labels: expected_labels.clone(),
+                labels: http_labels.clone(),
                 value: 128.0,
             },
             RecordedMetric::Histogram {
                 name: "opendal_http_request_duration_seconds".to_owned(),
-                labels: expected_labels.clone(),
+                labels: http_labels.clone(),
                 value: 0.1,
             },
             RecordedMetric::Histogram {
                 name: "opendal_http_response_bytes".to_owned(),
-                labels: expected_labels.clone(),
+                labels: http_labels.clone(),
                 value: 512.0,
             },
             RecordedMetric::Histogram {
                 name: "opendal_http_response_bytes_rate".to_owned(),
-                labels: expected_labels.clone(),
+                labels: http_labels.clone(),
                 value: 1024.0,
             },
             RecordedMetric::Histogram {
                 name: "opendal_http_response_duration_seconds".to_owned(),
-                labels: expected_labels.clone(),
+                labels: http_labels.clone(),
                 value: 0.4,
             },
             RecordedMetric::Counter {
                 name: "opendal_http_connection_errors_total".to_owned(),
-                labels: expected_labels.clone(),
+                labels: http_labels.clone(),
                 delta: 1,
             },
             RecordedMetric::Counter {
                 name: "opendal_http_status_errors_total".to_owned(),
-                labels: expected_labels,
+                labels: http_labels,
                 delta: 1,
             },
         ]

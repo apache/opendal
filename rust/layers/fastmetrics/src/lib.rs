@@ -520,6 +520,7 @@ impl LabelSetSchema for OperationLabels {
             observe::LABEL_ERROR,
             observe::LABEL_STATUS_CODE,
             observe::LABEL_SERVICE_OPERATION,
+            observe::LABEL_HTTP_METHOD,
         ];
         Some(NAMES)
     }
@@ -541,6 +542,9 @@ impl EncodeLabelSet for OperationLabels {
         }
         if let Some(service_operation) = self.labels.service_operation {
             encoder.encode(&(observe::LABEL_SERVICE_OPERATION, service_operation))?;
+        }
+        if let Some(http_method) = self.labels.http_method {
+            encoder.encode(&(observe::LABEL_HTTP_METHOD, http_method))?;
         }
         Ok(())
     }
@@ -674,6 +678,7 @@ mod tests {
         let http_labels = || {
             let mut labels = base_labels();
             labels.service_operation = Some("GetObject");
+            labels.http_method = Some("GET");
             labels
         };
         for value in [
@@ -701,8 +706,8 @@ mod tests {
         let op_lbl = r#"scheme="s3",namespace="bucket",root="/prefix/",operation="read""#;
         let op_err_lbl =
             r#"scheme="s3",namespace="bucket",root="/prefix/",operation="read",error="NotFound""#;
-        let http_lbl = r#"scheme="s3",namespace="bucket",root="/prefix/",operation="read",service_operation="GetObject""#;
-        let http_status_lbl = r#"scheme="s3",namespace="bucket",root="/prefix/",operation="read",status_code="404",service_operation="GetObject""#;
+        let http_lbl = r#"scheme="s3",namespace="bucket",root="/prefix/",operation="read",service_operation="GetObject",http_method="GET""#;
+        let http_status_lbl = r#"scheme="s3",namespace="bucket",root="/prefix/",operation="read",status_code="404",service_operation="GetObject",http_method="GET""#;
 
         for (name, sum) in [
             ("opendal_operation_bytes", "128.0"),

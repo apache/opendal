@@ -166,7 +166,7 @@ struct OperationLabels(observe::MetricLabels);
 
 impl OperationLabels {
     fn into_labels(self) -> Vec<Label> {
-        let mut labels = Vec::with_capacity(6);
+        let mut labels = Vec::with_capacity(7);
 
         labels.extend([
             Label::new(observe::LABEL_SCHEME, self.0.scheme),
@@ -191,6 +191,10 @@ impl OperationLabels {
                 observe::LABEL_SERVICE_OPERATION,
                 service_operation,
             ));
+        }
+
+        if let Some(http_method) = self.0.http_method {
+            labels.push(Label::new(observe::LABEL_HTTP_METHOD, http_method));
         }
 
         labels

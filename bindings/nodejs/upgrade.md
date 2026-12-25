@@ -2,6 +2,19 @@
 
 ## Breaking change
 
+### Capabilities and storage hints
+
+Read `op.hints().shared` in place of `op.capability().shared`. The `Hints`
+snapshot also exposes `fileAndDirCoexist` and `dirStat`. Wrappers that
+implement `Operator` structurally can forward `hints()` to the wrapped
+operator.
+
+Capability size limits are `bigint | null` and preserve the full unsigned
+64-bit range. Submit presentation headers, response overrides, and listing
+page limits directly through their options. Services can ignore these options,
+and their capability getters have been removed. A write with `userMetadata`,
+including an empty map, requires `writeWithUserMetadata`.
+
 ### Native TiKV service removal
 
 Custom builds can no longer enable `services-tikv`. If you enabled it,
@@ -19,19 +32,6 @@ See the [monoiofs migration guide](https://github.com/apache/opendal/blob/main/r
 The Node.js binding drops the `ipfs` and `ipmfs` schemes. Remove
 `services-ipfs` and `services-ipmfs` from custom Cargo builds.
 See the [IPFS and IPMFS migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-ipfs-and-ipmfs-service-removal).
-
-### Capabilities and storage hints
-
-Read `op.hints().shared` in place of `op.capability().shared`. The `Hints`
-snapshot also exposes `fileAndDirCoexist` and `dirStat`. Wrappers that
-implement `Operator` structurally can forward `hints()` to the wrapped
-operator.
-
-Capability size limits are `bigint | null` and preserve the full unsigned
-64-bit range. Submit presentation headers, response overrides, and listing
-page limits directly through their options. Services can ignore these options,
-and their capability getters have been removed. A write with `userMetadata`,
-including an empty map, requires `writeWithUserMetadata`.
 
 ### Structural `Metadata` and `Capability` implementations
 

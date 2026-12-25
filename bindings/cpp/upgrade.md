@@ -1,17 +1,5 @@
 # Unreleased
 
-## Native IPFS, IPMFS, TiKV, and monoiofs service removal
-
-If you enabled these services in a custom C++ build, remove
-`opendal/services-ipfs`, `opendal/services-ipmfs`, `opendal/services-tikv`,
-and `opendal/services-monoiofs` from `OPENDAL_FEATURES`. For ordinary local
-file I/O, enable `opendal/services-fs`. Reconfigure CMake and rebuild. The
-default C++ build is unchanged.
-
-See the migration guides for [IPFS and IPMFS](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-ipfs-and-ipmfs-service-removal),
-[TiKV](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-tikv-service-removal),
-and [monoiofs](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-monoiofs-service-removal).
-
 ## Capabilities and storage hints
 
 `Operator::Info()` returns the supported operations and their constraints as
@@ -28,6 +16,18 @@ Submit presentation headers, response overrides, and page-size hints directly
 through their operation options. Services can ignore these options, and their
 capability flags have been removed. A write with `user_metadata`, including
 an empty map, requires `write_with_user_metadata`.
+
+## Native IPFS, IPMFS, TiKV, and monoiofs service removal
+
+If you enabled these services in a custom C++ build, remove
+`opendal/services-ipfs`, `opendal/services-ipmfs`, `opendal/services-tikv`,
+and `opendal/services-monoiofs` from `OPENDAL_FEATURES`. For ordinary local
+file I/O, enable `opendal/services-fs`. Reconfigure CMake and rebuild. The
+default C++ build is unchanged.
+
+See the migration guides for [IPFS and IPMFS](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-ipfs-and-ipmfs-service-removal),
+[TiKV](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-tikv-service-removal),
+and [monoiofs](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-monoiofs-service-removal).
 
 ## Replacing metadata during copy
 

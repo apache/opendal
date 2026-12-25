@@ -377,7 +377,9 @@ impl PrometheusLayerBuilder {
             .map_err(parse_prometheus_error)?
         };
 
-        let http_labels = OperationLabels::names().with_service_operation();
+        let http_labels = OperationLabels::names()
+            .with_service_operation()
+            .with_http_method();
         let http_executing = {
             let metric = observe::MetricValue::HttpExecuting(0);
             register_int_gauge_vec_with_registry!(
@@ -467,6 +469,7 @@ impl PrometheusLayerBuilder {
 
         let http_labels_with_status_code = OperationLabels::names()
             .with_service_operation()
+            .with_http_method()
             .with_status_code();
         let http_status_errors_total = {
             let metric = observe::MetricValue::HttpStatusErrorsTotal;
@@ -661,6 +664,11 @@ impl OperationLabelNames {
         self.0.push(observe::LABEL_SERVICE_OPERATION);
         self
     }
+
+    fn with_http_method(mut self) -> Self {
+        self.0.push(observe::LABEL_HTTP_METHOD);
+        self
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -698,6 +706,7 @@ impl OperationLabels {
             self.0.root.as_ref(),
             self.0.operation,
             self.0.service_operation.unwrap_or("unknown"),
+            self.0.http_method.unwrap_or("unknown"),
         ];
 
         if let Some(status_code) = &self.0.status_code {

@@ -527,6 +527,9 @@ impl EncodeLabelSet for OperationLabels {
         if let Some(service_operation) = self.labels.service_operation {
             (observe::LABEL_SERVICE_OPERATION, service_operation).encode(encoder.encode_label())?;
         }
+        if let Some(http_method) = self.labels.http_method {
+            (observe::LABEL_HTTP_METHOD, http_method).encode(encoder.encode_label())?;
+        }
         Ok(())
     }
 }
@@ -773,8 +776,12 @@ mod tests {
             ),
         ];
 
-        for (value, _, _, _, _) in cases {
-            layer.interceptor.observe(labels.clone(), value);
+        for (value, type_name, _, _, _) in cases {
+            let mut labels = labels.clone();
+            if type_name.starts_with("opendal_http_") {
+                labels.http_method = Some("PROPFIND");
+            }
+            layer.interceptor.observe(labels, value);
         }
 
         let output = encode_registry(&registry);
@@ -787,7 +794,12 @@ mod tests {
                 "missing {type_line} in:\n{output}"
             );
 
-            let sample_line = format!("{sample_name}{{{label_str}}} {expected_val}");
+            let method = if type_name.starts_with("opendal_http_") {
+                r#",http_method="PROPFIND""#
+            } else {
+                ""
+            };
+            let sample_line = format!("{sample_name}{{{label_str}{method}}} {expected_val}");
             assert!(
                 output.contains(&sample_line),
                 "missing {sample_line} in:\n{output}"
@@ -810,6 +822,7 @@ mod tests {
         let mut status_labels = base_labels();
         status_labels.status_code = Some(404u16.try_into().unwrap());
         status_labels.service_operation = Some("HeadObject");
+        status_labels.http_method = Some("HEAD");
         layer
             .interceptor
             .observe(status_labels, observe::MetricValue::HttpStatusErrorsTotal);
@@ -819,7 +832,7 @@ mod tests {
             r#"opendal_operation_errors_total{scheme="s3",namespace="bucket",root="/prefix",operation="read",error="NotFound",service_operation="GetObject"} 1"#
         ));
         assert!(output.contains(
-            r#"opendal_http_status_errors_total{scheme="s3",namespace="bucket",root="/prefix",operation="read",status_code="404",service_operation="HeadObject"} 1"#
+            r#"opendal_http_status_errors_total{scheme="s3",namespace="bucket",root="/prefix",operation="read",status_code="404",service_operation="HeadObject",http_method="HEAD"} 1"#
         ));
     }
 

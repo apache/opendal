@@ -33,7 +33,8 @@ accepted values, defaults, and environment interaction.
 
 Each built service owns one `hdfs-native` client. The service creates the
 client when it is built and reuses it for every operation. The client opens
-NameNode connections, and authenticates them, on first use.
+NameNode connections, and authenticates them, on first use. DataNode
+connections also belong to the client, and the client closes idle ones.
 
 ### Hadoop configuration
 
@@ -58,6 +59,7 @@ The client reads files from only one directory, so `config_dir` replaces
 | --- | --- |
 | `simple` or unset | `user`, then `HADOOP_USER_NAME`, then the operating system user. |
 | `kerberos` | The principal from `kerberos_principal`, or the default principal of the default credential cache. With `user`, or else `HADOOP_PROXY_USER`, the principal impersonates that user. |
+| Either, with a token for the NameNode in `HADOOP_TOKEN_FILE_LOCATION` and no `kerberos_*` settings | The token's owner, when the NameNode accepts tokens. `user`, `HADOOP_USER_NAME` and `HADOOP_PROXY_USER` do not change the NameNode caller. With the `kms` features, the KMS still receives the user from the rows above. |
 
 To use Kerberos, set `hadoop.security.authentication` to `kerberos`.
 `kerberos_keytab` and `kerberos_cache` require `kerberos_principal`. With any
@@ -75,8 +77,16 @@ cache that belongs to this service, so services with different principals in
 one process do not share tickets.
 
 The Kerberos library reads `KRB5_CONFIG` and `KRB5CCNAME` for the whole
-process. Services without `kerberos_*` settings can also authenticate with the
-delegation tokens in `HADOOP_TOKEN_FILE_LOCATION`.
+process.
+
+These Hadoop properties control how the client authenticates the NameNode
+connection:
+
+| Property | Effect |
+| --- | --- |
+| `dfs.namenode.kerberos.principal` | With Kerberos, the principal that the NameNode must have. `_HOST` becomes the NameNode's hostname: the reverse DNS name of its address when a forward lookup confirms it, else the hostname in the address. When the property is unset, the client accepts the principal that the NameNode advertises if it matches `dfs.namenode.kerberos.principal.pattern` (default `*`). |
+| `ipc.client.fallback-to-simple-auth-allowed` | With `kerberos` authentication, `true` lets the client connect to a NameNode that offers only simple authentication. The default is `false`. |
+| `hadoop.rpc.protection` | The comma-separated protection levels that the client accepts: `authentication`, `integrity` and `privacy`. When the property is unset, the client accepts all three and prefers the strongest. Simple authentication requires `authentication` in this list. An unknown value makes every operation fail. |
 
 ```rust,no_run
 use opendal_core::Operator;
@@ -92,6 +102,21 @@ let op = Operator::new(builder)?;
 # Ok(())
 # }
 ```
+
+### New files and directories
+
+The client applies the umask from `fs.permissions.umask-mode`, or else
+`dfs.umaskmode`, to new files and directories. The default umask is `022`.
+Directories, from `create_dir` or the missing parents that `rename` creates,
+request mode `0777`. Files from `write` request mode `0666`. With the default
+umask, directories get `0755` and files get `0644`.
+
+A new file takes its block size from `dfs.blocksize`, or else `dfs.block.size`,
+and its replication from `dfs.replication`. When the Hadoop configuration does
+not set them, the NameNode's defaults apply.
+
+Building the service fails with [`ErrorKind::ConfigInvalid`] when the umask,
+block size or replication property holds a value that the client cannot parse.
 
 ## Encryption zones
 
@@ -113,4 +138,5 @@ cargo add opendal-service-hdfs-native --features kms-rustls-tls
 ```
 
 The KMS endpoint comes from `hadoop.security.key.provider.path`, set in
-`core-site.xml` or in `options`.
+`core-site.xml` or in `options`. When the client configuration does not set
+it, the client uses the KMS URI that the NameNode reports.

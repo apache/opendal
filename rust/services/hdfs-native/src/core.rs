@@ -278,7 +278,7 @@ pub fn parse_hdfs_error(hdfs_error: HdfsError) -> Error {
         HdfsError::UrlParseError(err) => (ErrorKind::Unexpected, false, err.to_string()),
         HdfsError::AlreadyExists(msg) => (ErrorKind::AlreadyExists, false, msg.clone()),
         HdfsError::OperationFailed(msg) => (ErrorKind::Unexpected, false, msg.clone()),
-        HdfsError::RPCError(msg0, msg1) => {
+        HdfsError::RPCError(msg0, msg1) | HdfsError::FatalRPCError(msg0, msg1) => {
             if msg0.contains("java.io.FileNotFoundException") {
                 (ErrorKind::NotFound, false, msg1.clone())
             } else if msg0.contains("org.apache.hadoop.security.AccessControlException") {
@@ -288,6 +288,7 @@ pub fn parse_hdfs_error(hdfs_error: HdfsError) -> Error {
             }
         }
         HdfsError::FileNotFound(msg) => (ErrorKind::NotFound, false, msg.clone()),
+        HdfsError::PermissionDenied(msg) => (ErrorKind::PermissionDenied, false, msg.clone()),
         HdfsError::BlocksNotFound(msg) => (ErrorKind::NotFound, false, msg.clone()),
         HdfsError::IsADirectoryError(msg) => (ErrorKind::IsADirectory, false, msg.clone()),
         _ => (
@@ -312,17 +313,35 @@ mod tests {
 
     #[test]
     fn parse_hdfs_error_maps_access_control_exception_to_permission_denied() {
-        // Class and message as a MiniDFS NameNode returns them for a denied read.
-        let err = parse_hdfs_error(HdfsError::RPCError(
-            "org.apache.hadoop.security.AccessControlException".to_string(),
-            "Permission denied: user=bob, access=READ, inode=\"/od9038/alice-secret.txt\":alice:supergroup:-rw-------".to_string(),
-        ));
+        const ACCESS_CONTROL_EXCEPTION: &str = "org.apache.hadoop.security.AccessControlException";
+        let denied_read = "Permission denied: user=bob, access=READ, inode=\"/od9038/alice-secret.txt\":alice:supergroup:-rw-------";
+        let simple_refused = "SIMPLE authentication is not enabled.  Available:[TOKEN, KERBEROS]";
 
-        assert_eq!(err.kind(), ErrorKind::PermissionDenied);
-        assert_eq!(
-            err.message(),
-            "Permission denied: user=bob, access=READ, inode=\"/od9038/alice-secret.txt\":alice:supergroup:-rw-------"
-        );
-        assert!(!err.is_temporary());
+        for (hdfs_error, msg) in [
+            (
+                HdfsError::PermissionDenied(denied_read.to_string()),
+                denied_read,
+            ),
+            (
+                HdfsError::RPCError(
+                    ACCESS_CONTROL_EXCEPTION.to_string(),
+                    denied_read.to_string(),
+                ),
+                denied_read,
+            ),
+            (
+                HdfsError::FatalRPCError(
+                    ACCESS_CONTROL_EXCEPTION.to_string(),
+                    simple_refused.to_string(),
+                ),
+                simple_refused,
+            ),
+        ] {
+            let err = parse_hdfs_error(hdfs_error);
+
+            assert_eq!(err.kind(), ErrorKind::PermissionDenied);
+            assert_eq!(err.message(), msg);
+            assert!(!err.is_temporary());
+        }
     }
 }

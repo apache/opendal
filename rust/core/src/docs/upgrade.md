@@ -1,5 +1,58 @@
 # Unreleased
 
+## HTTP metrics include `http_method`
+
+The `metrics`, `prometheus`, `prometheus-client`, `fastmetrics`, and
+`otelmetrics` layers add an `http_method` label to all nine HTTP metrics. The label
+holds the request method, such as `GET` or `PROPFIND`. The
+[`opendal-layer-observe-metrics-common`](https://docs.rs/opendal-layer-observe-metrics-common)
+docs list the reported methods. Each other method reports as `_OTHER`.
+Operation metrics keep their labels. Update metrics consumers and dashboards
+that assume the previous HTTP metric label set.
+
+Before you upgrade, remove or rename each registry-wide constant label named
+`http_method`. With such a label, `prometheus` and `prometheus-client` export
+`http_method` twice in each HTTP sample, and `FastmetricsLayer` registration
+returns an error.
+
+`opendal_layer_observe_metrics_common::MetricLabels` has a new public field,
+`http_method: Option<&'static str>`. Storage operations set it to `None`.
+A struct literal or pattern that names every field and has no
+`..` no longer compiles. In a literal, add `http_method: None` or end it with
+`..Default::default()`. In a pattern, add `http_method` or end it with `..`.
+
+## Zig operation options
+
+Pass a Zig value as the final argument to operations that take options,
+including `Deleter.delete`. Use `.{}` for defaults. `Operator.init` still takes
+C service options.
+
+```diff
+-var data = try op.read(path);
++var data = try op.read(path, .{});
+-try op.renameWith(src, dest, opts);
++try op.rename(src, dest, .{ .if_not_exists = true });
+```
+
+`write` returns void. For the owned metadata from the write itself, call
+`op.writeWithMetadata(path, data, .{})` or `writer.closeWithMetadata()` and
+release the result with `deinit()`.
+
+## S3 custom endpoints in path-style mode
+
+`services::S3` no longer strips a leading `<bucket>.` label from non-AWS custom
+endpoint hostnames when using the default path-style addressing (`build_endpoint`
+and the fallback `HEAD` request in `S3::detect_region`). Host, port, and base
+path are preserved as configured so endpoints whose leading DNS label matches
+the bucket name (for example `https://probe.store.test:9100` with bucket
+`probe`) are addressed as given.
+
+Users who previously passed a bucket-prefixed non-AWS custom endpoint in
+path-style mode and relied on prefix stripping should set `endpoint` directly to
+the parent host (for example `https://store.test:9100`). Virtual-hosted-style
+mode, standard AWS S3 endpoint normalization, and region detection for AWS, R2,
+OSS, and Neon are unchanged.
+
 ## Native TiKV service removal
 
 OpenDAL removes the `services-tikv` feature, the `opendal-service-tikv` crate,
@@ -40,38 +93,6 @@ operations. To defer migration, pin a previous release that includes the
 service. Python users who store integer scheme values should first follow the
 [Python upgrade guide](https://github.com/apache/opendal/blob/main/bindings/python/upgrade.md#native-ipfs-and-ipmfs-service-removal).
 
-## Zig operation options
-
-Pass a Zig value as the final argument to operations that take options,
-including `Deleter.delete`. Use `.{}` for defaults. `Operator.init` still takes
-C service options.
-
-```diff
--var data = try op.read(path);
-+var data = try op.read(path, .{});
--try op.renameWith(src, dest, opts);
-+try op.rename(src, dest, .{ .if_not_exists = true });
-```
-
-`write` returns void. For the owned metadata from the write itself, call
-`op.writeWithMetadata(path, data, .{})` or `writer.closeWithMetadata()` and
-release the result with `deinit()`.
-
-## S3 custom endpoints in path-style mode
-
-`services::S3` no longer strips a leading `<bucket>.` label from non-AWS custom
-endpoint hostnames when using the default path-style addressing (`build_endpoint`
-and the fallback `HEAD` request in `S3::detect_region`). Host, port, and base
-path are preserved as configured so endpoints whose leading DNS label matches
-the bucket name (for example `https://probe.store.test:9100` with bucket
-`probe`) are addressed as given.
-
-Users who previously passed a bucket-prefixed non-AWS custom endpoint in
-path-style mode and relied on prefix stripping should set `endpoint` directly to
-the parent host (for example `https://store.test:9100`). Virtual-hosted-style
-mode, standard AWS S3 endpoint normalization, and region detection for AWS, R2,
-OSS, and Neon are unchanged.
-
 ## Removed `docs::rfcs` module
 
 OpenDAL removes the doc-only `opendal::docs::rfcs` (`opendal_core::docs::rfcs`)
@@ -80,6 +101,43 @@ carries only living documentation (`DESIGN.md`, [`crate::docs::specs`], and API
 documentation). Historical RFCs remain available on their original GitHub pull
 requests and in git history; new design proposals live in
 [GitHub Discussions (Proposals)](https://github.com/apache/opendal/discussions/categories/proposals).
+
+## HDFS Native uses hdfs-native 0.16
+
+`services-hdfs-native` uses `hdfs-native` 0.16. These changes affect existing
+users:
+
+- The client applies its umask to new files and directories, including the
+  parent directories that `rename` creates. With the default umask `022`,
+  directories get mode `0755` instead of `0777`, and files keep `0644`. With
+  another umask, file modes change too: umask `002` gives `0664` files. To keep
+  `0777` directories, set `fs.permissions.umask-mode` to `000`. Files then get
+  `0666`.
+- New files take `dfs.blocksize` and `dfs.replication` from the client's Hadoop
+  configuration. To keep the NameNode's defaults, remove these keys from
+  `options` and from the client's configuration files.
+- Building the service fails with `ConfigInvalid` when the umask, block size or
+  replication value cannot be parsed.
+- For a service without `kerberos_*` settings, a token for the NameNode in
+  `HADOOP_TOKEN_FILE_LOCATION` now takes precedence over the Kerberos ticket
+  cache, and over `user` with simple authentication. The NameNode then treats
+  the token's owner as the caller.
+- When `dfs.namenode.kerberos.principal` is set, the NameNode must have that
+  principal. Correct a wrong value, or remove it. With `_HOST` and a NameNode IP
+  address that has no reverse DNS name, set the exact principal.
+- With `kerberos` authentication, the client no longer falls back to simple
+  authentication. Set `ipc.client.fallback-to-simple-auth-allowed` to `true` to
+  allow it.
+- The client enforces `hadoop.rpc.protection`. Include the level that the
+  NameNode requires, or remove the property. With simple authentication, the
+  list must include `authentication`.
+- An `AccessControlException` that ends the NameNode connection, for example
+  when the NameNode rejects simple authentication, now fails with
+  `PermissionDenied` instead of `Unexpected`.
+
+The
+[`HdfsNative` documentation](https://docs.rs/opendal-service-hdfs-native/latest/opendal_service_hdfs_native/struct.HdfsNative.html)
+describes these rules.
 
 # Upgrade to v0.60
 

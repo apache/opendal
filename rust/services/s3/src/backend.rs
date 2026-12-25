@@ -127,11 +127,7 @@ impl S3Builder {
     /// If user inputs endpoint without scheme like "s3.amazonaws.com", we
     /// will prepend "https://" before it.
     pub fn endpoint(mut self, endpoint: &str) -> Self {
-        if !endpoint.is_empty() {
-            // Trim trailing `/` so that we can accept `http://127.0.0.1:9000/`
-            self.config.endpoint = Some(endpoint.trim_end_matches('/').to_string())
-        }
-
+        self.config.endpoint = Some(endpoint.trim_end_matches('/').to_string());
         self
     }
 
@@ -442,9 +438,7 @@ impl S3Builder {
     /// This setting configures the ECS slot in the default credential chain. It
     /// does not move that slot ahead of earlier default providers.
     pub fn container_credentials_relative_uri(mut self, uri: &str) -> Self {
-        if !uri.is_empty() {
-            self.config.container_credentials_relative_uri = Some(uri.to_string());
-        }
+        self.config.container_credentials_relative_uri = Some(uri.to_string());
         self
     }
 
@@ -453,9 +447,7 @@ impl S3Builder {
     /// This endpoint takes precedence over the relative URI and both ambient
     /// container credential URI forms.
     pub fn container_credentials_endpoint(mut self, endpoint: &str) -> Self {
-        if !endpoint.is_empty() {
-            self.config.container_credentials_endpoint = Some(endpoint.to_string());
-        }
+        self.config.container_credentials_endpoint = Some(endpoint.to_string());
         self
     }
 
@@ -488,9 +480,7 @@ impl S3Builder {
     /// The override affects relative URIs only and does not alter a configured
     /// or ambient full URI. The override alone does not select an endpoint.
     pub fn container_metadata_uri_override(mut self, uri: &str) -> Self {
-        if !uri.is_empty() {
-            self.config.container_metadata_uri_override = Some(uri.to_string());
-        }
+        self.config.container_metadata_uri_override = Some(uri.to_string());
         self
     }
 
@@ -965,6 +955,7 @@ impl S3Builder {
         bucket: &str,
         client: &HttpTransporter,
     ) -> Option<String> {
+        validate_http_endpoint(endpoint).ok()?;
         // Remove the possible trailing `/` in endpoint.
         let endpoint = endpoint.trim_end_matches('/');
 
@@ -1181,6 +1172,23 @@ impl S3Builder {
         };
         debug!("backend use region: {region}");
 
+        if let Some(path) = &config.container_credentials_relative_uri {
+            // Reqsign appends the relative URI directly to the metadata endpoint.
+            if !path.starts_with('/') || path.starts_with("//") {
+                return Err(Error::new(
+                    ErrorKind::ConfigInvalid,
+                    "expected a relative container credential path",
+                ));
+            }
+            parse_http_endpoint(&format!("http://localhost{path}"))?;
+        }
+        if let Some(endpoint) = &config.container_credentials_endpoint {
+            parse_http_endpoint(endpoint)?;
+        }
+        if let Some(endpoint) = &config.container_metadata_uri_override {
+            parse_http_endpoint(endpoint)?;
+        }
+
         let (endpoint, s3_express_config) = if let Some(endpoint) = resolved_endpoint {
             (endpoint, None)
         } else {
@@ -1195,6 +1203,9 @@ impl S3Builder {
                 }
             }
 
+            if let Some(endpoint) = config.endpoint.as_deref() {
+                validate_http_endpoint(endpoint)?;
+            }
             let s3_express_config = Self::resolve_s3_express_config(&config, &region)?;
             let endpoint = match &s3_express_config {
                 Some(config) => config.endpoint().to_string(),
@@ -2014,6 +2025,28 @@ mod tests {
             ]
         );
         Ok(())
+    }
+
+    #[test]
+    fn rejects_invalid_storage_and_container_endpoints() {
+        let builder = || {
+            S3Builder::default()
+                .bucket("example")
+                .region("us-west-2")
+                .disable_config_load()
+        };
+        let invalid = "https://test-user:{{PASSWORD_5pjqqgs9}}@example.com";
+        for builder in [
+            builder().endpoint(""),
+            builder().endpoint(invalid),
+            builder().container_credentials_endpoint(invalid),
+            builder().container_metadata_uri_override(invalid),
+            builder().container_credentials_relative_uri("@secret.example/credentials"),
+        ] {
+            let err = builder.build().unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+            assert!(!format!("{err} {err:?}").contains("secret"));
+        }
     }
 
     #[test]

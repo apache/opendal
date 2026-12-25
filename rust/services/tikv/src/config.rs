@@ -42,7 +42,14 @@ pub struct TikvConfig {
 impl Debug for TikvConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TikvConfig")
-            .field("endpoints", &self.endpoints)
+            .field(
+                "endpoints",
+                &self.endpoints.as_ref().map(|list| {
+                    list.iter()
+                        .map(|s| opendal_core::raw::RedactedEndpoint(s))
+                        .collect::<Vec<_>>()
+                }),
+            )
             .field("insecure", &self.insecure)
             .field("ca_path", &self.ca_path)
             .field("cert_path", &self.cert_path)
@@ -65,13 +72,8 @@ impl opendal_core::Configurator for TikvConfig {
         }
 
         if let Some(path) = uri.root() {
-            for segment in path.split('/') {
-                for endpoint in segment.split(',') {
-                    let trimmed = endpoint.trim();
-                    if !trimmed.is_empty() {
-                        endpoints.push(trimmed.to_string());
-                    }
-                }
+            for segment in path.split('/').filter(|segment| !segment.is_empty()) {
+                endpoints.extend(segment.split(',').map(str::to_owned));
             }
         }
 

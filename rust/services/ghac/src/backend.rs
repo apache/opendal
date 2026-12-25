@@ -97,9 +97,7 @@ impl GhacBuilder {
     ///
     /// Default: the value of the `ACTIONS_CACHE_URL` environment variable.
     pub fn endpoint(mut self, endpoint: &str) -> Self {
-        if !endpoint.is_empty() {
-            self.config.endpoint = Some(endpoint.to_string())
-        }
+        self.config.endpoint = Some(endpoint.to_string());
         self
     }
 
@@ -151,6 +149,8 @@ impl Builder for GhacBuilder {
                 "cache url for ghac not found, maybe not in github action environment?".to_string(),
             ));
         }
+
+        validate_http_endpoint(&cache_url)?;
 
         let core = GhacCore {
             info: ServiceInfo::new(GHAC_SCHEME, &root, &version),

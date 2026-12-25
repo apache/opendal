@@ -59,7 +59,13 @@ pub struct LakefsConfig {
 impl Debug for LakefsConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LakefsConfig")
-            .field("endpoint", &self.endpoint)
+            .field(
+                "endpoint",
+                &self
+                    .endpoint
+                    .as_deref()
+                    .map(opendal_core::raw::RedactedEndpoint),
+            )
             .field("root", &self.root)
             .field("repository", &self.repository)
             .field("branch", &self.branch)

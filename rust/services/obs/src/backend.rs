@@ -79,10 +79,7 @@ impl ObsBuilder {
     /// - `obs.cn-north-4.myhuaweicloud.com` (https by default)
     /// - `https://custom.obs.com` (port should not be set)
     pub fn endpoint(mut self, endpoint: &str) -> Self {
-        if !endpoint.is_empty() {
-            self.config.endpoint = Some(endpoint.trim_end_matches('/').to_string());
-        }
-
+        self.config.endpoint = Some(endpoint.trim_end_matches('/').to_string());
         self
     }
 
@@ -197,11 +194,13 @@ impl Builder for ObsBuilder {
         debug!("backend use bucket {}", bucket);
 
         let uri = match &self.config.endpoint {
-            Some(endpoint) => endpoint.parse::<Uri>().map_err(|err| {
-                Error::new(ErrorKind::ConfigInvalid, "endpoint is invalid")
-                    .with_context("service", OBS_SCHEME)
-                    .set_source(err)
-            }),
+            Some(endpoint) => {
+                validate_http_endpoint(endpoint)?;
+                endpoint.parse::<Uri>().map_err(|_| {
+                    Error::new(ErrorKind::ConfigInvalid, "endpoint is invalid")
+                        .with_context("service", OBS_SCHEME)
+                })
+            }
             None => Err(Error::new(ErrorKind::ConfigInvalid, "endpoint is empty")
                 .with_context("service", OBS_SCHEME)),
         }?;

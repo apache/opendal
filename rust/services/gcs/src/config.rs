@@ -124,7 +124,13 @@ impl Debug for GcsConfig {
         f.debug_struct("GcsConfig")
             .field("root", &self.root)
             .field("bucket", &self.bucket)
-            .field("endpoint", &self.endpoint)
+            .field(
+                "endpoint",
+                &self
+                    .endpoint
+                    .as_deref()
+                    .map(opendal_core::raw::RedactedEndpoint),
+            )
             .field("scope", &self.scope)
             .finish_non_exhaustive()
     }

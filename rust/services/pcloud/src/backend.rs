@@ -113,11 +113,7 @@ impl Builder for PcloudBuilder {
         debug!("backend use root {}", root);
 
         // Handle endpoint.
-        if self.config.endpoint.is_empty() {
-            return Err(Error::new(ErrorKind::ConfigInvalid, "endpoint is empty")
-                .with_operation("Builder::build")
-                .with_context("service", PCLOUD_SCHEME));
-        }
+        validate_http_endpoint(&self.config.endpoint)?;
 
         debug!("backend use endpoint {}", self.config.endpoint);
 

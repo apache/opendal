@@ -70,11 +70,7 @@ impl SwiftBuilder {
     /// With Keystone authentication, omitting the endpoint selects the public
     /// object-store endpoint from the service catalog.
     pub fn endpoint(mut self, endpoint: &str) -> Self {
-        self.config.endpoint = if endpoint.is_empty() {
-            None
-        } else {
-            Some(endpoint.trim_end_matches('/').to_string())
-        };
+        self.config.endpoint = Some(endpoint.to_string());
         self
     }
 
@@ -117,9 +113,7 @@ impl SwiftBuilder {
     /// Select Keystone v3 authentication with an identity URL such as
     /// `https://keystone.example.com/v3`.
     pub fn auth_url(mut self, auth_url: &str) -> Self {
-        if !auth_url.is_empty() {
-            self.config.auth_url = Some(auth_url.to_string());
-        }
+        self.config.auth_url = Some(auth_url.to_string());
         self
     }
 
@@ -213,16 +207,14 @@ impl Builder for SwiftBuilder {
         let root = normalize_root(&self.config.root.unwrap_or_default());
         debug!("backend use root {root}");
 
+        if let Some(auth_url) = &self.config.auth_url {
+            parse_http_endpoint(auth_url)?;
+        }
         let endpoint = match self.config.endpoint {
             Some(endpoint) => {
+                validate_http_endpoint(&endpoint)?;
                 let endpoint = endpoint.trim_end_matches('/');
-                if endpoint.is_empty() {
-                    return Err(Error::new(
-                        ErrorKind::ConfigInvalid,
-                        "missing endpoint for Swift",
-                    ));
-                }
-                if endpoint.starts_with("http://") || endpoint.starts_with("https://") {
+                if endpoint.contains("://") {
                     Some(endpoint.to_string())
                 } else {
                     Some(format!("https://{endpoint}"))
@@ -244,7 +236,7 @@ impl Builder for SwiftBuilder {
         let credential_provider: Option<Arc<dyn ProvideCredentialDyn<Credential = Credential>>> =
             if let Some(provider) = self.credential_provider {
                 Some(provider)
-            } else if let Some(auth_url) = self.config.auth_url.filter(|url| !url.is_empty()) {
+            } else if let Some(auth_url) = self.config.auth_url {
                 let (Some(username), Some(password), Some(project_name)) = (
                     self.config.username.filter(|name| !name.is_empty()),
                     self.config.password.filter(|value| !value.is_empty()),

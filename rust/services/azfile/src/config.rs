@@ -57,7 +57,13 @@ impl Debug for AzfileConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AzfileConfig")
             .field("root", &self.root)
-            .field("endpoint", &self.endpoint)
+            .field(
+                "endpoint",
+                &self
+                    .endpoint
+                    .as_deref()
+                    .map(opendal_core::raw::RedactedEndpoint),
+            )
             .field("share_name", &self.share_name)
             .finish_non_exhaustive()
     }

@@ -49,9 +49,7 @@ impl LakefsBuilder {
     /// - `http://127.0.0.1:8000` (lakefs daemon in local)
     /// - `https://my-lakefs.example.com` (lakefs server)
     pub fn endpoint(mut self, endpoint: &str) -> Self {
-        if !endpoint.is_empty() {
-            self.config.endpoint = Some(endpoint.to_string());
-        }
+        self.config.endpoint = Some(endpoint.to_string());
         self
     }
 
@@ -119,6 +117,7 @@ impl Builder for LakefsBuilder {
                 .with_operation("Builder::build")
                 .with_context("service", LAKEFS_SCHEME)),
         }?;
+        validate_http_endpoint(&endpoint)?;
         debug!("backend use endpoint: {:?}", endpoint);
 
         let repository = match &self.config.repository {

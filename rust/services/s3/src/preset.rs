@@ -165,21 +165,8 @@ impl Connection {
                 "endpoint must be an HTTP(S) base URL without credentials, a query, or a fragment",
             )
         };
-        let (_, authority_and_path) = self
-            .endpoint
-            .split_once("://")
-            .ok_or_else(invalid_endpoint)?;
+        opendal_core::raw::parse_http_endpoint(&self.endpoint).map_err(|_| invalid_endpoint())?;
         let mut endpoint = Url::parse(&self.endpoint).map_err(|_| invalid_endpoint())?;
-        if authority_and_path.starts_with(['/', '\\'])
-            || !matches!(endpoint.scheme(), "http" | "https")
-            || !endpoint.has_host()
-            || !endpoint.username().is_empty()
-            || endpoint.password().is_some()
-            || endpoint.query().is_some()
-            || endpoint.fragment().is_some()
-        {
-            return Err(invalid_endpoint());
-        }
 
         // Preset endpoints are base URLs. The first host label can be a location
         // or namespace that happens to match the bucket name.

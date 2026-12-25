@@ -54,12 +54,7 @@ impl WebdavBuilder {
     ///
     /// For example: `https://example.com`
     pub fn endpoint(mut self, endpoint: &str) -> Self {
-        self.config.endpoint = if endpoint.is_empty() {
-            None
-        } else {
-            Some(endpoint.to_string())
-        };
-
+        self.config.endpoint = Some(endpoint.to_string());
         self
     }
 
@@ -188,13 +183,7 @@ impl Builder for WebdavBuilder {
                     .with_context("service", WEBDAV_SCHEME));
             }
         };
-        if endpoint.contains(['?', '#']) {
-            return Err(Error::new(
-                ErrorKind::ConfigInvalid,
-                "endpoint must not contain a query or fragment",
-            )
-            .with_context("service", WEBDAV_SCHEME));
-        }
+        validate_http_endpoint(endpoint)?;
 
         // Some services might return the path with suffix `/remote.php/webdav/`, we need to trim them.
         let server_path = http::Uri::from_str(endpoint)

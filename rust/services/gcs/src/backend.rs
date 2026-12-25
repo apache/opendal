@@ -135,9 +135,7 @@ impl GcsBuilder {
 
     /// set the endpoint GCS service uses
     pub fn endpoint(mut self, endpoint: &str) -> Self {
-        if !endpoint.is_empty() {
-            self.config.endpoint = Some(endpoint.to_string())
-        };
+        self.config.endpoint = Some(endpoint.to_string());
         self
     }
 
@@ -293,6 +291,7 @@ impl GcsBuilder {
             .endpoint
             .clone()
             .unwrap_or_else(|| DEFAULT_GCS_ENDPOINT.to_string());
+        validate_http_endpoint(&endpoint)?;
         let endpoint = endpoint.trim_end_matches('/').to_string();
         debug!("backend use endpoint: {endpoint}");
 

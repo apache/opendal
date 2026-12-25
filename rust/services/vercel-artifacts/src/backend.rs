@@ -64,9 +64,7 @@ impl VercelArtifactsBuilder {
     ///
     /// Default: `https://api.vercel.com`
     pub fn endpoint(mut self, endpoint: &str) -> Self {
-        if !endpoint.is_empty() {
-            self.config.endpoint = Some(endpoint.trim_end_matches('/').to_string());
-        }
+        self.config.endpoint = Some(endpoint.trim_end_matches('/').to_string());
         self
     }
 
@@ -111,6 +109,7 @@ impl Builder for VercelArtifactsBuilder {
             .config
             .endpoint
             .unwrap_or_else(|| "https://api.vercel.com".to_string());
+        validate_http_endpoint(&endpoint)?;
 
         let mut query = QueryPairsWriter::new("");
         if let Some(team_id) = self.config.team_id.as_deref() {

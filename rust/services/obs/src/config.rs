@@ -90,7 +90,13 @@ impl Debug for ObsConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ObsConfig")
             .field("root", &self.root)
-            .field("endpoint", &self.endpoint)
+            .field(
+                "endpoint",
+                &self
+                    .endpoint
+                    .as_deref()
+                    .map(opendal_core::raw::RedactedEndpoint),
+            )
             .field("bucket", &self.bucket)
             .field(
                 "security_token",

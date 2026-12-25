@@ -84,9 +84,7 @@ impl TosBuilder {
     /// If user inputs endpoint without scheme like "tos-cn-beijing.volces.com", we
     /// will prepend "https://" before it.
     pub fn endpoint(mut self, endpoint: &str) -> Self {
-        if !endpoint.is_empty() {
-            self.config.endpoint = Some(endpoint.trim_end_matches('/').to_string());
-        }
+        self.config.endpoint = Some(endpoint.trim_end_matches('/').to_string());
         self
     }
 
@@ -160,6 +158,7 @@ impl Builder for TosBuilder {
         }
 
         let endpoint = config.endpoint.clone().unwrap();
+        validate_http_endpoint(&endpoint)?;
         let bucket = config.bucket.clone();
         let root = normalize_root(&config.root.clone().unwrap_or_default());
 

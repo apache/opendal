@@ -52,11 +52,7 @@ impl RemoteStorageBuilder {
     /// This is the `href` of the `remotestorage` link in the user's
     /// WebFinger record, for example `https://storage.example.com/alice`.
     pub fn endpoint(mut self, endpoint: &str) -> Self {
-        self.config.endpoint = if endpoint.is_empty() {
-            None
-        } else {
-            Some(endpoint.to_string())
-        };
+        self.config.endpoint = Some(endpoint.to_string());
         self
     }
 
@@ -109,27 +105,8 @@ impl Builder for RemoteStorageBuilder {
             return Err(Error::new(ErrorKind::ConfigInvalid, "endpoint is empty")
                 .with_context("service", REMOTESTORAGE_SCHEME));
         };
-        let uri = endpoint.parse::<http::Uri>().map_err(|err| {
-            Error::new(ErrorKind::ConfigInvalid, "endpoint is invalid")
-                .with_context("service", REMOTESTORAGE_SCHEME)
-                .set_source(err)
-        })?;
-        let is_http_scheme = matches!(
-            uri.scheme(),
-            Some(scheme)
-                if *scheme == http::uri::Scheme::HTTP || *scheme == http::uri::Scheme::HTTPS
-        );
-        if !is_http_scheme
-            || uri.host().is_none_or(str::is_empty)
-            || uri.query().is_some()
-            || endpoint.contains('#')
-        {
-            return Err(Error::new(
-                ErrorKind::ConfigInvalid,
-                "endpoint must be an http or https URL with a host and no query or fragment",
-            )
-            .with_context("service", REMOTESTORAGE_SCHEME));
-        }
+        parse_http_endpoint(endpoint)?;
+
         let endpoint = endpoint.trim_end_matches('/').to_string();
 
         let root = normalize_root(&self.config.root.unwrap_or_default());
@@ -145,14 +122,8 @@ impl Builder for RemoteStorageBuilder {
         let origin = match self.config.origin.as_deref() {
             None => None,
             Some(origin) => {
-                let uri = origin.parse::<http::Uri>().ok();
-                let is_origin = uri.as_ref().is_some_and(|uri| {
-                    matches!(uri.scheme_str(), Some("http" | "https"))
-                        && uri.host().is_some_and(|host| !host.is_empty())
-                        && matches!(uri.path(), "" | "/")
-                        && uri.query().is_none()
-                });
-                if !is_origin {
+                let uri = parse_http_endpoint(origin)?;
+                if !matches!(uri.path(), "" | "/") {
                     return Err(Error::new(
                         ErrorKind::ConfigInvalid,
                         "origin must be a scheme and host such as https://app.example.com",

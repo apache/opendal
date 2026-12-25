@@ -77,9 +77,7 @@ impl WebhdfsBuilder {
     /// If user inputs endpoint without scheme, we will
     /// prepend `http://` to it.
     pub fn endpoint(mut self, endpoint: &str) -> Self {
-        if !endpoint.is_empty() {
-            self.config.endpoint = Some(endpoint.to_string());
-        }
+        self.config.endpoint = Some(endpoint.to_string());
         self
     }
 
@@ -188,52 +186,13 @@ fn normalize_endpoint(endpoint: Option<String>) -> Result<String> {
         return Ok(WEBHDFS_DEFAULT_ENDPOINT.to_string());
     };
 
-    let endpoint = endpoint.trim();
-    if endpoint.is_empty() {
-        return Err(Error::new(
-            ErrorKind::ConfigInvalid,
-            "endpoint must not be empty",
-        ));
-    }
-
-    let normalized = if let Some((scheme, rest)) = endpoint.split_once("://") {
-        if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
-            return Err(Error::new(
-                ErrorKind::ConfigInvalid,
-                format!("endpoint scheme must be http or https, got: {scheme}"),
-            ));
-        }
-        let rest = rest.trim_end_matches('/');
-        if rest.is_empty() {
-            return Err(Error::new(
-                ErrorKind::ConfigInvalid,
-                "endpoint authority is missing",
-            ));
-        }
+    validate_http_endpoint(&endpoint)?;
+    let endpoint = endpoint.trim_end_matches('/');
+    Ok(if let Some((scheme, rest)) = endpoint.split_once("://") {
         format!("{}://{rest}", scheme.to_ascii_lowercase())
     } else {
-        let rest = endpoint.trim_end_matches('/');
-        if rest.is_empty() {
-            return Err(Error::new(
-                ErrorKind::ConfigInvalid,
-                "endpoint must not be empty",
-            ));
-        }
-        format!("http://{rest}")
-    };
-
-    let uri = normalized.parse::<http::Uri>().map_err(|err| {
-        Error::new(ErrorKind::ConfigInvalid, "endpoint is invalid").set_source(err)
-    })?;
-
-    if uri.host().is_none_or(str::is_empty) || uri.query().is_some() {
-        return Err(Error::new(
-            ErrorKind::ConfigInvalid,
-            "endpoint must be a valid http or https base URI",
-        ));
-    }
-
-    Ok(normalized)
+        format!("http://{endpoint}")
+    })
 }
 
 fn normalize_atomic_write_dir(dir: Option<String>) -> Result<Option<String>> {

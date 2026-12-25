@@ -133,7 +133,13 @@ impl Debug for OssConfig {
         f.debug_struct("Builder")
             .field("root", &self.root)
             .field("bucket", &self.bucket)
-            .field("endpoint", &self.endpoint)
+            .field(
+                "endpoint",
+                &self
+                    .endpoint
+                    .as_deref()
+                    .map(opendal_core::raw::RedactedEndpoint),
+            )
             .field("skip_signature", &self.skip_signature)
             .finish_non_exhaustive()
     }

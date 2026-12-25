@@ -42,7 +42,13 @@ impl Debug for GhacConfig {
         f.debug_struct("GhacConfig")
             .field("root", &self.root)
             .field("version", &self.version)
-            .field("endpoint", &self.endpoint)
+            .field(
+                "endpoint",
+                &self
+                    .endpoint
+                    .as_deref()
+                    .map(opendal_core::raw::RedactedEndpoint),
+            )
             .finish_non_exhaustive()
     }
 }

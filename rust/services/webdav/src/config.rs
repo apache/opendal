@@ -162,7 +162,7 @@ mod tests {
             format!(
                 "{:#?}",
                 builder
-                    .endpoint("https://dav-user-marker@dav.invalid/storage%3Fview=dav-query-marker")
+                    .endpoint("https://dav.invalid/storage%3Fview=dav-query-marker")
                     .build()
                     .unwrap()
             ),

@@ -54,7 +54,13 @@ impl Debug for RemoteStorageConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RemoteStorageConfig")
             .field("root", &self.root)
-            .field("origin", &self.origin)
+            .field(
+                "origin",
+                &self
+                    .origin
+                    .as_deref()
+                    .map(opendal_core::raw::RedactedEndpoint),
+            )
             .finish_non_exhaustive()
     }
 }
@@ -118,7 +124,13 @@ mod tests {
         for rendered in [
             format!("{:?}", builder.config),
             format!("{builder:#?}"),
-            format!("{:#?}", builder.build().unwrap()),
+            format!(
+                "{:#?}",
+                builder
+                    .endpoint("https://storage.invalid/account")
+                    .build()
+                    .unwrap()
+            ),
         ] {
             assert!(rendered.contains("/diagnostics/"), "{rendered}");
             assert!(!rendered.contains("storage-user-marker"), "{rendered}");

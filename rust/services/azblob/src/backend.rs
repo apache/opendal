@@ -120,11 +120,7 @@ impl AzblobBuilder {
     /// - Azblob: `https://accountname.blob.core.windows.net`
     /// - Azurite: `http://127.0.0.1:10000/devstoreaccount1`
     pub fn endpoint(mut self, endpoint: &str) -> Self {
-        if !endpoint.is_empty() {
-            // Trim trailing `/` so that we can accept `http://127.0.0.1:9000/`
-            self.config.endpoint = Some(endpoint.trim_end_matches('/').to_string());
-        }
-
+        self.config.endpoint = Some(endpoint.to_string());
         self
     }
 
@@ -298,10 +294,7 @@ impl AzblobBuilder {
     /// - If not, we will try to load it from environment.
     /// - Defaults to `https://login.microsoftonline.com`.
     pub fn authority_host(mut self, authority_host: &str) -> Self {
-        if !authority_host.is_empty() {
-            self.config.authority_host = Some(authority_host.to_string());
-        }
-
+        self.config.authority_host = Some(authority_host.to_string());
         self
     }
 
@@ -393,12 +386,15 @@ impl AzblobBuilder {
         debug!("backend use container {}", container);
 
         let endpoint = match &self.config.endpoint {
-            Some(endpoint) => Ok(endpoint.trim_end_matches('/').to_string()),
+            Some(endpoint) => {
+                validate_http_endpoint(endpoint)?;
+                Ok(endpoint.trim_end_matches('/').to_string())
+            }
             None => Err(Error::new(ErrorKind::ConfigInvalid, "endpoint is empty")
                 .with_operation("Builder::build")
                 .with_context("service", AZBLOB_SCHEME)),
         }?;
-        debug!("backend use endpoint {}", container);
+        debug!("backend use endpoint {}", endpoint);
 
         let account_name = self
             .config
@@ -487,11 +483,7 @@ impl AzblobBuilder {
             .client_secret
             .as_deref()
             .filter(|v| !v.is_empty());
-        let authority_host = self
-            .config
-            .authority_host
-            .as_deref()
-            .filter(|v| !v.is_empty());
+        let authority_host = self.config.authority_host.as_deref();
 
         let mut client_secret = ClientSecretCredentialProvider::new();
         if let Some(v) = tenant_id {
@@ -504,6 +496,7 @@ impl AzblobBuilder {
             client_secret = client_secret.with_client_secret(v);
         }
         if let Some(v) = authority_host {
+            parse_http_endpoint(v)?;
             client_secret = client_secret.with_authority_host(v);
         }
 

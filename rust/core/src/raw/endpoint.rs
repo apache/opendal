@@ -100,34 +100,33 @@ fn redact_url(input: &str) -> Option<String> {
 /// userinfo, queries, fragments, whitespace, controls and backslashes with
 /// `ConfigInvalid`. Errors never include the input or parser diagnostics.
 pub fn validate_http_endpoint(endpoint: &str) -> Result<()> {
-    let invalid = || Error::new(ErrorKind::ConfigInvalid, "invalid HTTP endpoint");
-    if endpoint.contains(['@', '?', '#', '\\'])
-        || endpoint.contains(|c: char| c.is_control() || c.is_whitespace())
-    {
-        return Err(invalid());
-    }
-    let (authority_path, url) = match endpoint.split_once("://") {
-        Some((scheme, rest))
-            if scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https") =>
-        {
-            (rest, endpoint.into())
-        }
-        Some(_) => return Err(invalid()),
-        None => (
-            endpoint,
-            std::borrow::Cow::Owned(format!("http://{endpoint}")),
-        ),
-    };
-    let authority = authority_path.split('/').next().unwrap_or_default();
-    if authority.is_empty()
-        || authority.ends_with(':')
-        || authority.contains(['%', ','])
-        || !Url::parse(&url).is_ok_and(|url| url.has_host())
-        || url.parse::<http::Uri>().is_err()
-    {
-        return Err(invalid());
+    if endpoint.contains("://") {
+        parse_http_endpoint(endpoint)?;
+    } else {
+        parse_http_endpoint(&format!("http://{endpoint}"))?;
     }
     Ok(())
+}
+
+/// Parses an HTTP base URL for services that require an explicit scheme.
+///
+/// Applies the same checks as [`validate_http_endpoint`] and preserves the
+/// original port and path. A missing scheme yields `ConfigInvalid`.
+pub fn parse_http_endpoint(endpoint: &str) -> Result<http::Uri> {
+    let invalid = || Error::new(ErrorKind::ConfigInvalid, "invalid HTTP endpoint");
+    let (scheme, rest) = endpoint.split_once("://").ok_or_else(invalid)?;
+    let authority = rest.split('/').next().unwrap_or_default();
+    if !(scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+        || endpoint.contains(['?', '#', '\\'])
+        || endpoint.contains(|c: char| c.is_control() || c.is_whitespace())
+        || authority.is_empty()
+        || authority.ends_with(':')
+        || authority.contains(['@', '%', ','])
+        || !Url::parse(endpoint).is_ok_and(|url| url.has_host())
+    {
+        return Err(invalid());
+    }
+    endpoint.parse().map_err(|_| invalid())
 }
 
 #[cfg(test)]
@@ -191,6 +190,15 @@ mod tests {
             "redis+unix://test-user:{{PASSWORD_5pjqqgs9}}@",
             "unix://test-user:{{PASSWORD_5pjqqgs9}}@",
             "unix:///tmp/a@b?secret",
+            "unix:///tmp/a@b,test-user:{{PASSWORD_5pjqqgs9}}@host",
+            "redis+unix:///tmp/a@b,redis://test-user:{{PASSWORD_5pjqqgs9}}@host",
+            "https://test-user:{{PASSWORD_5pjqqgs9}}@host/bad path?security-token=secret",
+            "https://test-user:{{PASSWORD_5pjqqgs9}}@host/bad path?x-cos-security-token=secret",
+            " https://test-user:{{PASSWORD_5pjqqgs9}}@[malformed-ipv6",
+            "\thttps://test-user:{{PASSWORD_5pjqqgs9}}@host?token=secret",
+            "https://host/dav/alice@example.org/",
+            "https://secret?part@host",
+            "https://secret#part@host",
             " redis://test-user:{{PASSWORD_5pjqqgs9}}@host",
             "\u{1}t\tcp:/\n/test-user:se\rcret@host",
             "re dis://test-user:{{PASSWORD_5pjqqgs9}}@host",
@@ -221,12 +229,15 @@ mod tests {
 
     #[test]
     fn http_endpoint_accepts_optional_scheme_port_and_path() {
+        let endpoint = "https://host:443/dav%3Fpart%23name/alice@example.org/";
+        assert_eq!(parse_http_endpoint(endpoint).unwrap().to_string(), endpoint);
         for input in [
             "host",
             "localhost:9000/base",
             "[::1]:9000",
             "http://host:80",
             "https://host:443/base/%2F/",
+            "https://host/remote.php/dav/files/alice@example.org/",
         ] {
             validate_http_endpoint(input).unwrap();
         }
@@ -249,6 +260,7 @@ mod tests {
             "host:",
             "host:65536",
             "https://@host",
+            "https://user:secret/part@host",
             "test-user:{{PASSWORD_5pjqqgs9}}@host",
             "host?secret",
             "host#secret",

@@ -40,9 +40,7 @@ pub struct TikvBuilder {
 impl TikvBuilder {
     /// Set the network address of the TiKV service.
     pub fn endpoints(mut self, endpoints: Vec<String>) -> Self {
-        if !endpoints.is_empty() {
-            self.config.endpoints = Some(endpoints)
-        }
+        self.config.endpoints = Some(endpoints);
         self
     }
 
@@ -88,6 +86,16 @@ impl Builder for TikvBuilder {
             )
             .with_context("service", TIKV_SCHEME)
         })?;
+
+        if endpoints.is_empty() {
+            return Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "endpoints must not be empty",
+            ));
+        }
+        for endpoint in &endpoints {
+            validate_http_endpoint(endpoint)?;
+        }
 
         if self.config.insecure
             && (self.config.ca_path.is_some()

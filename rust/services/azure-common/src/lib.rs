@@ -52,10 +52,22 @@ impl Debug for AzureStorageConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AzureStorageConfig")
             .field("account_name", &self.account_name)
-            .field("endpoint", &self.endpoint)
+            .field(
+                "endpoint",
+                &self
+                    .endpoint
+                    .as_deref()
+                    .map(opendal_core::raw::RedactedEndpoint),
+            )
             .field("client_id", &self.client_id)
             .field("tenant_id", &self.tenant_id)
-            .field("authority_host", &self.authority_host)
+            .field(
+                "authority_host",
+                &self
+                    .authority_host
+                    .as_deref()
+                    .map(opendal_core::raw::RedactedEndpoint),
+            )
             .finish_non_exhaustive()
     }
 }
@@ -166,7 +178,7 @@ fn parse_connection_string(conn_str: &str) -> Result<HashMap<String, String>> {
         .map(|field| {
             let (key, value) = field.trim().split_once('=').ok_or(Error::new(
                 ErrorKind::ConfigInvalid,
-                format!("Invalid connection string, expected '=' in field: {field}"),
+                "Invalid connection string, expected '=' in field",
             ))?;
             Ok((key.to_string(), value.to_string()))
         })
@@ -276,7 +288,7 @@ fn collect_endpoint_from_parts(
     if protocol != "http" && protocol != "https" {
         return Err(Error::new(
             ErrorKind::ConfigInvalid,
-            format!("Invalid DefaultEndpointsProtocol: {protocol}"),
+            "Invalid DefaultEndpointsProtocol",
         ));
     }
 

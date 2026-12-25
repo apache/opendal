@@ -398,7 +398,13 @@ impl Debug for S3Config {
         f.debug_struct("S3Config")
             .field("root", &self.root)
             .field("bucket", &self.bucket)
-            .field("endpoint", &self.endpoint)
+            .field(
+                "endpoint",
+                &self
+                    .endpoint
+                    .as_deref()
+                    .map(opendal_core::raw::RedactedEndpoint),
+            )
             .field("region", &self.region)
             .finish_non_exhaustive()
     }

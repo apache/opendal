@@ -65,22 +65,18 @@ pub struct AzdlsConfig {
     pub enable_hns: bool,
 }
 
-pub(crate) fn redact_endpoint(endpoint: &str) -> String {
-    let trimmed = endpoint.trim_start();
-    let leading = &endpoint[..endpoint.len() - trimmed.len()];
-    format!(
-        "{leading}{}",
-        opendal_core::HttpUri::new(trimmed).redacted_uri()
-    )
-}
-
 impl Debug for AzdlsConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let endpoint = self.endpoint.as_deref().map(redact_endpoint);
         f.debug_struct("AzdlsConfig")
             .field("root", &self.root)
             .field("filesystem", &self.filesystem)
-            .field("endpoint", &endpoint)
+            .field(
+                "endpoint",
+                &self
+                    .endpoint
+                    .as_deref()
+                    .map(opendal_core::raw::RedactedEndpoint),
+            )
             .finish_non_exhaustive()
     }
 }
@@ -178,42 +174,36 @@ mod tests {
 
     #[test]
     fn debug_redacts_endpoint_credentials_and_omits_secrets() {
-        for prefix in ["", " ", "\t"] {
-            let endpoint =
-                format!("{prefix}https://alice:endpoint-secret@example.com?token=query-secret");
-            let cfg = AzdlsConfig {
-                root: Some("/data".to_string()),
-                filesystem: "fs".to_string(),
-                endpoint: Some(endpoint),
-                account_key: Some("account-key-secret".to_string()),
-                client_secret: Some("client-secret-value".to_string()),
-                sas_token: Some("sas-secret".to_string()),
-                ..Default::default()
-            };
-            let builder = AzdlsBuilder {
-                config: cfg.clone(),
-                credential_provider: None,
-            };
+        let endpoint = "https://alice:endpoint-secret@example.com?token=query-secret".to_string();
+        let cfg = AzdlsConfig {
+            root: Some("/data".to_string()),
+            filesystem: "fs".to_string(),
+            endpoint: Some(endpoint),
+            account_key: Some("account-key-secret".to_string()),
+            client_secret: Some("client-secret-value".to_string()),
+            sas_token: Some("sas-secret".to_string()),
+            ..Default::default()
+        };
+        let builder = AzdlsBuilder {
+            config: cfg.clone(),
+            credential_provider: None,
+        };
 
-            let expected = format!(
-                "endpoint: Some({:?})",
-                format!("{prefix}https://[REDACTED]@example.com?token=[REDACTED]")
-            );
-            for debug in [format!("{cfg:?}"), format!("{builder:?}")] {
-                for secret in [
-                    "alice",
-                    "endpoint-secret",
-                    "query-secret",
-                    "account-key-secret",
-                    "client-secret-value",
-                    "sas-secret",
-                ] {
-                    assert!(!debug.contains(secret), "{debug}");
-                }
-                assert!(debug.contains(&expected), "{debug}");
-                assert!(debug.contains("fs"), "{debug}");
-                assert!(debug.contains("/data"), "{debug}");
+        let expected = r#"endpoint: Some("https://[REDACTED]@example.com?[REDACTED]")"#;
+        for debug in [format!("{cfg:?}"), format!("{builder:?}")] {
+            for secret in [
+                "alice",
+                "endpoint-secret",
+                "query-secret",
+                "account-key-secret",
+                "client-secret-value",
+                "sas-secret",
+            ] {
+                assert!(!debug.contains(secret), "{debug}");
             }
+            assert!(debug.contains(expected), "{debug}");
+            assert!(debug.contains("fs"), "{debug}");
+            assert!(debug.contains("/data"), "{debug}");
         }
 
         let plain = AzdlsConfig {

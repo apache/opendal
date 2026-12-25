@@ -77,7 +77,7 @@ impl GcsGrpcBuilder {
 
     /// Set the gRPC endpoint.
     pub fn endpoint(mut self, endpoint: &str) -> Self {
-        self.config.endpoint = (!endpoint.is_empty()).then(|| endpoint.to_string());
+        self.config.endpoint = Some(endpoint.to_string());
         self
     }
 
@@ -278,28 +278,17 @@ impl Builder for GcsGrpcBuilder {
 }
 
 fn build_endpoint(endpoint: &str) -> Result<Endpoint> {
-    let mut endpoint_builder = Endpoint::from_shared(endpoint.to_string()).map_err(|err| {
-        Error::new(ErrorKind::ConfigInvalid, "invalid GCS gRPC endpoint").set_source(err)
-    })?;
-    match endpoint_builder.uri().scheme() {
-        Some(scheme) if scheme == &http::uri::Scheme::HTTPS => {
-            endpoint_builder = endpoint_builder
-                .tls_config(ClientTlsConfig::new().with_webpki_roots())
-                .map_err(|err| {
-                    Error::new(
-                        ErrorKind::ConfigInvalid,
-                        "invalid GCS gRPC TLS configuration",
-                    )
-                    .set_source(err)
-                })?;
-        }
-        Some(scheme) if scheme == &http::uri::Scheme::HTTP => {}
-        _ => {
-            return Err(Error::new(
-                ErrorKind::ConfigInvalid,
-                "GCS gRPC endpoint must use http or https",
-            ));
-        }
+    let mut endpoint_builder = Endpoint::from(parse_http_endpoint(endpoint)?);
+    if endpoint_builder.uri().scheme() == Some(&http::uri::Scheme::HTTPS) {
+        endpoint_builder = endpoint_builder
+            .tls_config(ClientTlsConfig::new().with_webpki_roots())
+            .map_err(|err| {
+                Error::new(
+                    ErrorKind::ConfigInvalid,
+                    "invalid GCS gRPC TLS configuration",
+                )
+                .set_source(err)
+            })?;
     }
     Ok(endpoint_builder)
 }

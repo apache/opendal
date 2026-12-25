@@ -105,11 +105,7 @@ impl IpmfsBuilder {
     ///
     /// Default: http://localhost:5001
     pub fn endpoint(mut self, endpoint: &str) -> Self {
-        self.config.endpoint = if endpoint.is_empty() {
-            None
-        } else {
-            Some(endpoint.to_string())
-        };
+        self.config.endpoint = Some(endpoint.to_string());
         self
     }
 }
@@ -125,6 +121,7 @@ impl Builder for IpmfsBuilder {
             .config
             .endpoint
             .unwrap_or_else(|| "http://localhost:5001".to_string());
+        validate_http_endpoint(&endpoint)?;
 
         let info = ServiceInfo::new(IPMFS_SCHEME, &root, "");
         let capability = Capability::new()

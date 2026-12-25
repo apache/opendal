@@ -45,9 +45,7 @@ impl EtcdBuilder {
     ///
     /// default: "http://127.0.0.1:2379"
     pub fn endpoints(mut self, endpoints: &str) -> Self {
-        if !endpoints.is_empty() {
-            self.config.endpoints = Some(endpoints.to_owned());
-        }
+        self.config.endpoints = Some(endpoints.to_string());
         self
     }
 
@@ -143,6 +141,10 @@ impl Builder for EtcdBuilder {
             .unwrap_or_else(|| DEFAULT_ETCD_ENDPOINTS.to_string());
 
         let endpoints: Vec<String> = endpoints.split(',').map(|s| s.to_string()).collect();
+
+        for endpoint in &endpoints {
+            validate_http_endpoint(endpoint)?;
+        }
 
         let mut options = ConnectOptions::new();
 

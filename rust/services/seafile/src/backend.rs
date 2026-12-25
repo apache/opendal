@@ -72,12 +72,7 @@ impl SeafileBuilder {
     ///
     /// It is required. e.g. `http://127.0.0.1:80`
     pub fn endpoint(mut self, endpoint: &str) -> Self {
-        self.config.endpoint = if endpoint.is_empty() {
-            None
-        } else {
-            Some(endpoint.to_string())
-        };
-
+        self.config.endpoint = Some(endpoint.to_string());
         self
     }
 
@@ -159,6 +154,7 @@ impl Builder for SeafileBuilder {
                 .with_operation("Builder::build")
                 .with_context("service", SEAFILE_SCHEME)
         })?;
+        validate_http_endpoint(&endpoint)?;
         let endpoint = endpoint.trim_end_matches('/').to_string();
 
         let credential_provider = match self.credential_provider {

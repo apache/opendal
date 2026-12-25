@@ -148,6 +148,47 @@ pub const Operator = struct {
         return .{ .inner = data };
     }
 
+    /// Opens a streaming reader with default options. Call `deinit()` when done.
+    /// A missing file can surface on the first read or end-relative seek.
+    pub fn reader(self: *const Operator, path: [:0]const u8) !Reader {
+        return self.readerWith(path, null);
+    }
+
+    /// Opens a streaming reader with the generated C reader options, or defaults
+    /// for `null`. The caller can reuse or free `options` when this call returns.
+    /// A positive `chunk` without a content length hint triggers a stat here.
+    ///
+    /// A Parquet scanner that knows the file size from a manifest can seek to
+    /// the final eight bytes without a separate stat. Reads can be short.
+    ///
+    /// ```zig
+    /// const opts = opendal.c.opendal_reader_options_new() orelse return error.OutOfMemory;
+    /// defer opendal.c.opendal_reader_options_free(opts);
+    /// opendal.c.opendal_reader_options_set_content_length_hint(opts, file_size);
+    /// var stream = try op.readerWith("data.parquet", opts);
+    /// defer stream.deinit();
+    /// _ = try stream.seek(-8, .end);
+    /// var footer: [8]u8 = undefined;
+    /// var filled: usize = 0;
+    /// while (filled < footer.len) {
+    ///     const n = try stream.read(footer[filled..]);
+    ///     if (n == 0) return error.EndOfStream;
+    ///     filled += n;
+    /// }
+    /// ```
+    pub fn readerWith(
+        self: *const Operator,
+        path: [:0]const u8,
+        options: ?*const c.opendal_reader_options,
+    ) !Reader {
+        var stream: [*c]c.opendal_reader = null;
+        if (c.opendal_operator_reader_with(self.inner, path.ptr, options, &stream)) |err| {
+            defer c.opendal_error_free(err);
+            return errorFromCode(err.*.code);
+        }
+        return .{ .inner = stream };
+    }
+
     pub fn delete(self: *const Operator, path: [:0]const u8) !void {
         return self.deleteWith(path, null);
     }
@@ -382,6 +423,42 @@ pub const Hints = struct {
     }
 };
 
+/// Owns a seekable stream. Keep a single owner and call `deinit()` once.
+pub const Reader = struct {
+    inner: *c.opendal_reader,
+
+    pub const Origin = enum(i32) {
+        start = c.OPENDAL_SEEK_SET,
+        current = c.OPENDAL_SEEK_CUR,
+        end = c.OPENDAL_SEEK_END,
+    };
+
+    pub fn deinit(self: *Reader) void {
+        c.opendal_reader_free(self.inner);
+    }
+
+    /// Reads up to `buf.len` bytes. Returns zero at EOF or for an empty buffer.
+    pub fn read(self: *Reader, buf: []u8) !usize {
+        if (buf.len == 0) return 0;
+        var count: usize = 0;
+        if (c.opendal_reader_read(self.inner, buf.ptr, buf.len, &count)) |err| {
+            defer c.opendal_error_free(err);
+            return errorFromCode(err.*.code);
+        }
+        return count;
+    }
+
+    /// Moves by `offset` bytes relative to `origin` and returns the absolute position.
+    pub fn seek(self: *Reader, offset: i64, origin: Origin) !u64 {
+        var position: u64 = 0;
+        if (c.opendal_reader_seek(self.inner, offset, @intFromEnum(origin), &position)) |err| {
+            defer c.opendal_error_free(err);
+            return errorFromCode(err.*.code);
+        }
+        return position;
+    }
+};
+
 pub const Lister = struct {
     inner: *c.opendal_lister,
 
@@ -588,6 +665,7 @@ test "Semantic Analyzer" {
     testing.refAllDecls(Bytes);
     testing.refAllDecls(Operator);
     testing.refAllDecls(OperatorInfo);
+    testing.refAllDecls(Reader);
     testing.refAllDecls(Lister);
     testing.refAllDecls(Entry);
     testing.refAllDecls(Metadata);
@@ -651,6 +729,71 @@ test "readWith applies the limit from the start of the suffix" {
 
     c.opendal_read_options_set_chunk(opts, 2);
     try testing.expectError(error.ConfigInvalid, op.readWith("data.parquet", opts));
+}
+
+test "reader streams into a reusable buffer and seeks after EOF" {
+    var stream = blk: {
+        var op = try Operator.init("memory", null);
+        defer op.deinit();
+        try op.write("file", "ab\x00de");
+        break :blk try op.reader("file");
+    };
+    defer stream.deinit();
+
+    var buf: [3]u8 = undefined;
+    try testing.expectEqual(0, try stream.read(buf[0..0]));
+    try testing.expectEqual(3, try stream.read(&buf));
+    try testing.expectEqualStrings("ab\x00", &buf);
+    try testing.expectEqual(2, try stream.read(&buf));
+    try testing.expectEqualStrings("de", buf[0..2]);
+    try testing.expectEqual(0, try stream.read(&buf));
+    try testing.expectEqual(0, try stream.read(&buf));
+
+    try testing.expectEqual(1, try stream.seek(1, .start));
+    try testing.expectEqual(3, try stream.seek(2, .current));
+    try testing.expectEqual(2, try stream.read(&buf));
+    try testing.expectEqualStrings("de", buf[0..2]);
+    try testing.expectEqual(4, try stream.seek(-1, .end));
+    try testing.expectEqual(1, try stream.read(&buf));
+    try testing.expectEqual('e', buf[0]);
+    try testing.expectError(error.Unexpected, stream.seek(-1, .start));
+}
+
+test "reader returns EOF for an empty file and preserves deferred errors" {
+    var op = try Operator.init("memory", null);
+    defer op.deinit();
+    try op.write("empty", "");
+    var empty = try op.reader("empty");
+    defer empty.deinit();
+    var buf: [1]u8 = undefined;
+    try testing.expectEqual(0, try empty.read(&buf));
+
+    var missing = try op.reader("missing");
+    defer missing.deinit();
+    try testing.expectEqual(0, try missing.read(buf[0..0]));
+    try testing.expectError(error.NotFound, missing.seek(0, .end));
+    try testing.expectError(error.NotFound, missing.read(&buf));
+}
+
+test "readerWith snapshots the length hint and checks chunked reads at open" {
+    var op = try Operator.init("memory", null);
+    defer op.deinit();
+    var stream = blk: {
+        const opts = c.opendal_reader_options_new() orelse return error.OutOfMemory;
+        defer c.opendal_reader_options_free(opts);
+        c.opendal_reader_options_set_chunk(opts, 4);
+        try testing.expectError(error.NotFound, op.readerWith("missing", opts));
+
+        c.opendal_reader_options_set_content_length_hint(opts, 12);
+        const result = try op.readerWith("missing", opts);
+        c.opendal_reader_options_set_content_length_hint(opts, 20);
+        break :blk result;
+    };
+    defer stream.deinit();
+
+    try testing.expectEqual(4, try stream.seek(-8, .end));
+    var buf: [8]u8 = undefined;
+    try testing.expectError(error.NotFound, stream.read(&buf));
 }
 
 test "renameWith respects the destination condition and rename overwrites by default" {

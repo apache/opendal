@@ -257,7 +257,7 @@ final class OpenDALTests: XCTestCase {
         XCTAssertFalse(try op.blockingExists(path))
     }
 
-    func testBlockingExistsAndDeleteRejectNulPath() throws {
+    func testBlockingOperationsRejectNulPath() throws {
         let op = try Operator(scheme: "memory")
         let path = "文档/café-🦀"
         let invalidPath = path + "\0suffix"
@@ -275,6 +275,9 @@ final class OpenDALTests: XCTestCase {
             XCTAssertTrue(message.contains("U+0000"), "unexpected error message: \(message)")
         }
 
+        var replacement = Data([9, 8, 7])
+        XCTAssertThrowsError(try op.blockingRead(invalidPath), "read", assertInvalidPath)
+        XCTAssertThrowsError(try op.blockingWrite(&replacement, to: invalidPath), "write", assertInvalidPath)
         XCTAssertThrowsError(try op.blockingExists(invalidPath), "exists", assertInvalidPath)
         XCTAssertThrowsError(try op.blockingDelete(invalidPath), "delete", assertInvalidPath)
         XCTAssertEqual(try op.blockingRead(path), contents)

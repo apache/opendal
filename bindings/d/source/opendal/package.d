@@ -70,12 +70,67 @@ version (unittest)
 		}
 	}
 
+	@("Copies share the operator and keep parallel operations usable")
+	@safe unittest
+	{
+		import std.exception: collectException;
+		import std.algorithm: canFind;
+
+		foreach (parallel; [false, true])
+		{
+			auto options = new OperatorOptions();
+			auto op = Operator("memory", options);
+			Metadata retained;
+			{
+				auto original = Operator("memory", options, parallel);
+				op = original;
+				auto copy = op;
+				copy.writeParallel("file", [1, 2, 3]);
+				auto meta = original.stat("file");
+				retained = meta;
+			}
+			assert(retained.isFile());
+			assert(retained.contentLength() == 3);
+			assert(op.readParallel("file") == [1, 2, 3]);
+			auto error = collectException(op.readParallel("missing"));
+			assert(error !is null);
+			assert(error.msg.canFind("OPENDAL_NOT_FOUND"));
+			assert(error.msg.canFind("missing"));
+		}
+	}
+
+	@("Listed entries survive value iteration and destruction of other copies")
+	unittest
+	{
+		foreach (parallel; [false, true])
+		{
+			Entry retained;
+			string path, name;
+			{
+				auto op = Operator("memory", new OperatorOptions(), parallel);
+				op.write("dir/file", [42]);
+				auto entries = op.listParallel("dir/");
+				assert(entries.length == 1);
+				foreach (entry; entries)
+				{
+					retained = entry;
+					path = entry.path();
+					name = entry.name();
+				}
+				assert(entries[0].path() == "dir/file");
+				entries[0] = Entry.init;
+			}
+			assert(retained.name() == "file");
+			retained = Entry.init;
+			assert(path == "dir/file");
+			assert(name == "file");
+		}
+	}
+
 	@("Benchmark parallel and normal functions")
 	@safe unittest
 	{
 		import std.exception: assertNotThrown;
-		import std.file: tempDir;
-		import std.path: buildPath;
 		import std.datetime.stopwatch: StopWatch;
 		import std.stdio: writeln;
 		import std.process: environment;

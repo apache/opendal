@@ -104,9 +104,7 @@ public class Operator {
     /// Signs a metadata request for a service that supports `presignStat`.
     /// Throws `OperatorError` if signing fails or the path contains a NUL character.
     public func blockingPresignStat(_ path: String, expiresInSeconds: UInt64) throws -> PresignedRequest {
-        try presign(path) { path, request in
-            opendal_operator_presign_stat(nativeOp, path, expiresInSeconds, &request)
-        }
+        try blockingPresignStat(path, expiresInSeconds: expiresInSeconds, options: StatOptions())
     }
 
     /// Signs a delete request for a service that supports `presignDelete`.
@@ -232,16 +230,7 @@ public class Operator {
     /// Throws `OperatorError` on failure, including a missing path or a path
     /// containing a NUL character (U+0000).
     public func blockingStat(_ path: String) throws -> Metadata {
-        try Self.validatePath(path)
-
-        var result: UnsafeMutablePointer<opendal_metadata>? = nil
-        if let err = opendal_operator_stat(nativeOp, path, &result) {
-            throw OperatorError(consuming: err)
-        }
-        guard let metadata = result else {
-            throw OperatorError(code: OPENDAL_UNEXPECTED, message: "Stat returned no metadata.")
-        }
-        return Metadata(consuming: metadata)
+        try blockingStat(path, options: StatOptions())
     }
 
     /// Opens a cursor for a nonrecursive listing at the given path.
@@ -459,5 +448,72 @@ public class Operator {
                 message: "Path contains a NUL character (U+0000)."
             )
         }
+    }
+}
+
+// Keep new overloads out of the existing Operator vtable.
+extension Operator {
+    /// Returns metadata for the selected version when all supplied conditions hold.
+    /// Throws `OperatorError` if stat fails or the path or a string option contains a NUL character.
+    @_disfavoredOverload
+    public func blockingStat(_ path: String, options: StatOptions) throws -> Metadata {
+        try Self.validatePath(path)
+        return try options.withNativeOptions { nativeOptions in
+            var result: UnsafeMutablePointer<opendal_metadata>? = nil
+            if let err = opendal_operator_stat_with(nativeOp, path, nativeOptions, &result) {
+                throw OperatorError(consuming: err)
+            }
+            guard let metadata = result else {
+                throw OperatorError(code: OPENDAL_UNEXPECTED, message: "Stat returned no metadata.")
+            }
+            return Metadata(consuming: metadata)
+        }
+    }
+
+    /// Signs a metadata request with the given stat options.
+    /// Throws `OperatorError` if signing fails or the path or a string option contains a NUL character.
+    @_disfavoredOverload
+    public func blockingPresignStat(
+        _ path: String, expiresInSeconds: UInt64, options: StatOptions
+    ) throws -> PresignedRequest {
+        try options.withNativeOptions { nativeOptions in
+            try presign(path) { path, request in
+                opendal_operator_presign_stat_with(nativeOp, path, expiresInSeconds, nativeOptions, &request)
+            }
+        }
+    }
+}
+
+private extension StatOptions {
+    func withNativeOptions<T>(_ body: (OpaquePointer?) throws -> T) throws -> T {
+        let strings = [
+            version, ifMatch, ifNoneMatch, ifVersionMatch, ifVersionNotMatch,
+            overrideContentType, overrideCacheControl, overrideContentDisposition,
+        ]
+        if strings.contains(where: { $0?.utf8.contains(0) == true }) {
+            throw OperatorError(
+                code: OPENDAL_UNEXPECTED,
+                message: "A stat option contains a NUL character (U+0000)."
+            )
+        }
+
+        let options = opendal_stat_options_new()
+        defer { opendal_stat_options_free(options) }
+        opendal_stat_options_set_version(options, version)
+        opendal_stat_options_set_if_match(options, ifMatch)
+        opendal_stat_options_set_if_none_match(options, ifNoneMatch)
+        opendal_stat_options_set_if_version_match(options, ifVersionMatch)
+        opendal_stat_options_set_if_version_not_match(options, ifVersionNotMatch)
+        if let ifModifiedSince {
+            opendal_stat_options_set_if_modified_since(options, ifModifiedSince)
+        }
+        if let ifUnmodifiedSince {
+            opendal_stat_options_set_if_unmodified_since(options, ifUnmodifiedSince)
+        }
+        opendal_stat_options_set_override_content_type(options, overrideContentType)
+        opendal_stat_options_set_override_cache_control(options, overrideCacheControl)
+        opendal_stat_options_set_override_content_disposition(options, overrideContentDisposition)
+        opendal_stat_options_set_checksum(options, checksum)
+        return try body(options)
     }
 }

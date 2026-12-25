@@ -53,27 +53,57 @@ final class PresignedRequestTests: XCTestCase {
         XCTAssertEqual(headers.map(\.value), [Data([0xff]), Data()])
     }
 
+    private func s3Operator() throws -> Operator {
+        do {
+            return try Operator(scheme: "s3", options: [
+                "endpoint": "http://127.0.0.1:9000",
+                "region": "us-east-1",
+                "bucket": "test-bucket",
+                "access_key_id": "test-key",
+                "secret_access_key": "test-secret",
+                "disable_config_load": "true",
+                "disable_ec2_metadata": "true",
+                "server_side_encryption": "AES256",
+            ])
+        } catch let error as OperatorError where error.code == OPENDAL_UNSUPPORTED.rawValue {
+            throw XCTSkip("Build with OPENDAL_FEATURES=opendal/services-s3 to exercise signing.")
+        }
+    }
+
+    func testS3PresignStatOptions() throws {
+        let op = try s3Operator()
+        let options = StatOptions(
+            version: "v1", ifMatch: "\"tag\"", overrideContentType: "text/plain",
+            overrideCacheControl: "private", overrideContentDisposition: "inline"
+        )
+        let request = try op.blockingPresignStat("file", expiresInSeconds: 123, options: options)
+        XCTAssertEqual(request.method, "HEAD")
+        let query = try XCTUnwrap(URLComponents(string: request.uri)?.queryItems)
+        XCTAssertTrue(query.contains(URLQueryItem(name: "X-Amz-Expires", value: "123")))
+        XCTAssertTrue(query.contains(URLQueryItem(name: "versionId", value: "v1")))
+        XCTAssertTrue(query.contains(URLQueryItem(name: "response-content-type", value: "text/plain")))
+        XCTAssertTrue(query.contains(URLQueryItem(name: "response-cache-control", value: "private")))
+        XCTAssertTrue(query.contains(URLQueryItem(name: "response-content-disposition", value: "inline")))
+        XCTAssertEqual(request.headers.first { $0.name == "if-match" }?.value, Data("\"tag\"".utf8))
+
+        for (condition, name, value) in [
+            (StatOptions(ifNoneMatch: "\"other\""), "if-none-match", "\"other\""),
+            (StatOptions(ifModifiedSince: 0), "if-modified-since", "Thu, 01 Jan 1970 00:00:00 GMT"),
+            (StatOptions(ifUnmodifiedSince: -1000), "if-unmodified-since", "Wed, 31 Dec 1969 23:59:59 GMT"),
+        ] {
+            let signed = try op.blockingPresignStat("file", expiresInSeconds: 60, options: condition)
+            XCTAssertEqual(signed.headers.first { $0.name == name }?.value, Data(value.utf8))
+        }
+    }
+
     func testS3PresignAfterOperatorRelease() throws {
         func signRequests() throws -> [PresignedRequest] {
-            let op: Operator
-            do {
-                op = try Operator(scheme: "s3", options: [
-                    "endpoint": "http://127.0.0.1:9000",
-                    "region": "us-east-1",
-                    "bucket": "test-bucket",
-                    "access_key_id": "test-key",
-                    "secret_access_key": "test-secret",
-                    "disable_config_load": "true",
-                    "disable_ec2_metadata": "true",
-                    "server_side_encryption": "AES256",
-                ])
-            } catch let error as OperatorError where error.code == OPENDAL_UNSUPPORTED.rawValue {
-                throw XCTSkip("Build with OPENDAL_FEATURES=opendal/services-s3 to exercise signing.")
-            }
+            let op = try s3Operator()
+            let signStat = op.blockingPresignStat
             return try [
                 op.blockingPresignRead("a file", expiresInSeconds: 123),
                 op.blockingPresignWrite("a file", expiresInSeconds: 123),
-                op.blockingPresignStat("a file", expiresInSeconds: 123),
+                signStat("a file", 123),
                 op.blockingPresignDelete("a file", expiresInSeconds: 123),
             ]
         }

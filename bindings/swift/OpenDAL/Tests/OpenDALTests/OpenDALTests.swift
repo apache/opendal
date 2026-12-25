@@ -187,6 +187,48 @@ final class OpenDALTests: XCTestCase {
         XCTAssertNil(root.lastModified)
     }
 
+    func testBlockingStatOptions() throws {
+        let op = try Operator(scheme: "memory")
+        var data = Data([1, 2, 3])
+        try op.blockingWrite(&data, to: "file")
+
+        let stat = op.blockingStat
+        XCTAssertEqual(try stat("file").contentLength, 3)
+        XCTAssertEqual(try op.blockingStat("file", options: StatOptions(checksum: true)).contentLength, 3)
+        for options in [
+            StatOptions(version: "v1"), StatOptions(ifMatch: "tag"), StatOptions(ifNoneMatch: "tag"),
+            StatOptions(ifVersionMatch: "v1"), StatOptions(ifVersionNotMatch: "v1"),
+            StatOptions(ifModifiedSince: 0), StatOptions(ifUnmodifiedSince: -1),
+        ] {
+            XCTAssertThrowsError(try op.blockingStat("file", options: options)) { error in
+                XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_UNSUPPORTED.rawValue)
+            }
+        }
+        for options in [StatOptions(ifModifiedSince: .max), StatOptions(ifUnmodifiedSince: .min)] {
+            XCTAssertThrowsError(try op.blockingStat("file", options: options)) { error in
+                XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_CONFIG_INVALID.rawValue)
+            }
+        }
+    }
+
+    func testStatOptionsRejectEmbeddedNULs() throws {
+        let op = try Operator(scheme: "memory")
+        let value = "a\0b"
+        for options in [
+            StatOptions(version: value), StatOptions(ifMatch: value), StatOptions(ifNoneMatch: value),
+            StatOptions(ifVersionMatch: value), StatOptions(ifVersionNotMatch: value),
+            StatOptions(overrideContentType: value), StatOptions(overrideCacheControl: value),
+            StatOptions(overrideContentDisposition: value),
+        ] {
+            XCTAssertThrowsError(try op.blockingStat("file", options: options)) { error in
+                XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_UNEXPECTED.rawValue)
+            }
+            XCTAssertThrowsError(try op.blockingPresignStat("file", expiresInSeconds: 60, options: options)) { error in
+                XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_UNEXPECTED.rawValue)
+            }
+        }
+    }
+
     func testBlockingStatErrors() throws {
         let op = try Operator(scheme: "memory")
         let path = "file"

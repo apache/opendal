@@ -57,11 +57,18 @@ fn render(options: &OptionsStruct) -> Result<String> {
     );
     let mut fields = Vec::new();
     for field in &options.fields {
+        let mut doc = swift_docs(&field.doc);
         let (ty, default) = match field.kind {
             OptionKind::Bool => ("Bool", "false"),
             OptionKind::Usize => ("UInt", "0"),
             OptionKind::OptionUsize => ("UInt?", "nil"),
             OptionKind::OptionString => ("String?", "nil"),
+            OptionKind::OptionTimestamp => {
+                doc.push(String::new());
+                doc.push("Use milliseconds since the Unix epoch. An out-of-range value".into());
+                doc.push("fails the operation with `OPENDAL_CONFIG_INVALID`.".into());
+                ("Int64?", "nil")
+            }
             kind => anyhow::bail!(
                 "unsupported Swift option {}.{}: {kind:?}",
                 options.name,
@@ -72,7 +79,7 @@ fn render(options: &OptionsStruct) -> Result<String> {
             name: lower_first(&to_pascal(&field.name)),
             ty,
             default,
-            doc: swift_docs(&field.doc),
+            doc,
         });
     }
     let rendered = Environment::new().render_str(
@@ -192,6 +199,67 @@ mod tests {
             "Capability.listWithDeleted",
             "OPENDAL_UNSUPPORTED",
             "OPENDAL_CONFIG_INVALID",
+        ] {
+            assert!(swift.contains(&format!("`{token}`")), "missing {token}");
+        }
+    }
+
+    #[test]
+    fn test_stat_options_surface_and_docs() {
+        let workspace = crate::workspace_dir();
+        let options = core_options::parse(&workspace.join("rust/core/src/types/options.rs"))
+            .unwrap()
+            .into_iter()
+            .find(|item| item.name == "StatOptions")
+            .unwrap();
+        let swift = render(&options).unwrap();
+        let members: Vec<_> = swift
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("public var "))
+            .collect();
+        assert_eq!(
+            members,
+            [
+                "version: String?",
+                "ifMatch: String?",
+                "ifNoneMatch: String?",
+                "ifVersionMatch: String?",
+                "ifVersionNotMatch: String?",
+                "ifModifiedSince: Int64?",
+                "ifUnmodifiedSince: Int64?",
+                "overrideContentType: String?",
+                "overrideCacheControl: String?",
+                "overrideContentDisposition: String?",
+                "checksum: Bool",
+            ]
+        );
+        let docs: Vec<_> = swift
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("///"))
+            .map(str::trim_start)
+            .collect();
+        let mut expected = swift_docs(&options.doc);
+        for field in &options.fields {
+            expected.extend(swift_docs(&field.doc));
+            if field.kind == OptionKind::OptionTimestamp {
+                expected.push(String::new());
+                expected
+                    .push("Use milliseconds since the Unix epoch. An out-of-range value".into());
+                expected.push("fails the operation with `OPENDAL_CONFIG_INVALID`.".into());
+            }
+        }
+        assert_eq!(docs, expected);
+        for token in [
+            "Capability.statWithVersion",
+            "Capability.statWithIfMatch",
+            "Capability.statWithIfNoneMatch",
+            "Capability.statWithIfVersionMatch",
+            "Capability.statWithIfVersionNotMatch",
+            "Capability.statWithIfModifiedSince",
+            "Capability.statWithIfUnmodifiedSince",
+            "OPENDAL_NOT_FOUND",
+            "OPENDAL_CONDITION_NOT_MATCH",
+            "OPENDAL_UNSUPPORTED",
         ] {
             assert!(swift.contains(&format!("`{token}`")), "missing {token}");
         }

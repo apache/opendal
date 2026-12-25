@@ -124,6 +124,17 @@ has a `name` and a raw `Data` value. Preserve repeated names and keep the signed
 URI private. `blockingPresignWrite`, `blockingPresignStat`, and
 `blockingPresignDelete` also return a `PresignedRequest`.
 
+To check a cached report, pass its ETag to `blockingStat` or sign a conditional
+`HEAD` request with `blockingPresignStat`. The service must support
+`statWithIfNoneMatch`. For time conditions, `ifModifiedSince` and
+`ifUnmodifiedSince` take milliseconds since the Unix epoch.
+
+```swift
+let options = StatOptions(ifNoneMatch: cachedETag)
+let metadata = try op.blockingStat("reports/june.csv", options: options)
+let head = try op.blockingPresignStat("reports/june.csv", expiresInSeconds: 300, options: options)
+```
+
 See the [user guide](https://opendal.apache.org/docs/bindings/swift) for more
 examples, and [Services](https://opendal.apache.org/services) for the full list
 of backends and their configuration keys.

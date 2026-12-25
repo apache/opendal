@@ -250,6 +250,20 @@ op.rename("old.txt", "new.txt");
 Both require a service that supports them; see
 [capability checks](./05-production.md#capability-checks).
 
+To publish a staged file only if the destination is free, pass `RenameOptions`
+to `Operator.rename` or `AsyncOperator.rename`.
+
+```java
+import org.apache.opendal.RenameOptions;
+
+RenameOptions options = RenameOptions.builder().ifNotExists(true).build();
+op.rename("report.tmp", "report.csv", options);
+```
+
+An existing `report.csv` causes `ConditionNotMatch`. If
+`op.info.capability.renameWithIfNotExists` is false, the request fails with
+`Unsupported`. The two-argument call and the default options allow replacement.
+
 ## Generate a presigned URL
 
 Hand a time-limited URL to a third party so they can access an object without

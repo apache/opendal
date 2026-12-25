@@ -337,8 +337,22 @@ public class Operator {
     /// Throws `OperatorError` if opening the deleter fails.
     /// Call `flush()` to complete pending deletions before releasing the deleter.
     public func blockingDeleter() throws -> BlockingDeleter {
+        try blockingDeleter(options: DeleterOptions())
+    }
+
+    /// Opens a reusable deleter with a limit on concurrent backend tasks.
+    /// The service must support delete. Call the deleter's methods serially
+    /// and call `flush()` to finish pending deletions and surface errors.
+    /// Throws `OperatorError` if opening the deleter fails.
+    // Keep untyped references like `let open = op.blockingDeleter` unambiguous.
+    @_disfavoredOverload
+    public func blockingDeleter(options: DeleterOptions) throws -> BlockingDeleter {
+        let nativeOptions = opendal_deleter_options_new()
+        defer { opendal_deleter_options_free(nativeOptions) }
+        opendal_deleter_options_set_concurrent(nativeOptions, options.concurrent)
+
         var result: UnsafeMutablePointer<opendal_deleter>? = nil
-        if let err = opendal_operator_deleter(nativeOp, &result) {
+        if let err = opendal_operator_deleter_with_options(nativeOp, nativeOptions, nil, &result) {
             throw OperatorError(consuming: err)
         }
         guard let deleter = result else {

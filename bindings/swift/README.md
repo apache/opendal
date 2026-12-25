@@ -243,11 +243,13 @@ remain usable after releasing the cursor and operator.
 
 ## Delete multiple paths
 
-Use `blockingDeleter()` to submit paths one at a time. OpenDAL batches
-nonrecursive deletions when the service supports it.
+`blockingDeleter()` runs one backend task at a time. To let a log cleanup
+job run up to four tasks concurrently, pass `DeleterOptions(concurrent: 4)`.
+Each task deletes one path or one batch on services that support batching.
+Call the deleter's methods serially even when backend tasks run concurrently.
 
 ```swift
-let deleter = try op.blockingDeleter()
+let deleter = try op.blockingDeleter(options: DeleterOptions(concurrent: 4))
 try deleter.delete("logs/first.log")
 try deleter.delete("logs/second.log")
 try deleter.flush()

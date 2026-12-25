@@ -15,7 +15,8 @@ checks** for the rest.
 
 A layer wraps an operator to add cross-cutting behavior without touching your
 storage code. Construct a layer, configure it, then apply it with
-`op.layer(layer.build())`, which returns an operator with the layer applied:
+`op.layer(layer.build())`, which returns an operator with the layer applied.
+For S3, use your bucket and region and [configure credentials](./03-connecting.md#credentials).
 
 ```javascript
 import { Operator, RetryLayer } from "opendal";

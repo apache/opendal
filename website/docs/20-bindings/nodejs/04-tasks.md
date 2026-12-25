@@ -15,7 +15,8 @@ A few conventions used throughout:
 - Paths are relative to the operator's root; a trailing `/` means a directory
   (`logs/app/` is a directory, `logs/app` is a file).
 - `read` returns a `Buffer`; `write` takes a `string` or a `Buffer`.
-- Every verb has a `*Sync` variant (`readSync`, `writeSync`, …) for blocking code.
+- Most operations have blocking variants such as `readSync` and `writeSync`.
+  The `presign*` methods return promises only.
 
 ## Read a whole file
 
@@ -140,10 +141,15 @@ remain at the destination.
 
 ## Upload concurrently
 
-For large objects on services with multipart support, upload parts in parallel:
+Use an S3 operator with your bucket, region, and AWS credentials.
+Set `chunk` to split a single 32 MiB buffer into four 8 MiB parts.
+`concurrent` limits how many parts can upload in parallel. On S3,
+setting only the concurrency limit sends this buffer in a single PUT.
 
 ```javascript
-await op.write("big.bin", data, { concurrent: 8 });
+const chunk = 8 * 1024 * 1024;
+const data = Buffer.alloc(4 * chunk);
+await op.write("big.bin", data, { chunk: BigInt(chunk), concurrent: 4 });
 ```
 
 ## Check existence and metadata
@@ -220,9 +226,18 @@ Both require a service that supports them; see
 ## Generate a presigned URL
 
 Give a third party temporary access to an object without sharing your
-credentials. Pass the lifetime in seconds. On services that support response
-header overrides, you can suggest a download filename without changing the
-stored object:
+credentials. In npm version 0.50.0, `presignRead`, `presignWrite`, `presignStat`,
+and `presignDelete` take two arguments, the path and the lifetime in seconds.
+
+```javascript
+const req = await op.presignRead("reports/latest", 3600);
+```
+
+### Request options in source builds
+
+Build from `main` to pass an optional third argument with the corresponding
+operation's request options. On services that support response header overrides,
+you can suggest a download filename without changing the stored object:
 
 ```javascript
 const req = await op.presignRead("reports/latest", 3600, {
@@ -230,8 +245,6 @@ const req = await op.presignRead("reports/latest", 3600, {
 });
 ```
 
-`presignRead`, `presignWrite`, `presignStat`, and `presignDelete` accept an
-optional third argument with the corresponding operation's request options.
 Support varies by service. Local transfer settings such as `chunk` and
 `concurrent` do not apply. Presigned requests cannot use a read `limit`,
 append data, set the object's expiration, or delete recursively.

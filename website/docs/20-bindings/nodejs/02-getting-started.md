@@ -61,9 +61,8 @@ Rust layer requires Node.js binding code.
 
 ## Async and sync {#blocking-vs-async}
 
-OpenDAL's Node.js API is promise-based: every operation returns a `Promise` you
-`await`. For synchronous code, each verb has a `*Sync` variant that blocks and
-returns the value directly:
+Use `await` with the promise-based API. Most operations also have a `*Sync`
+variant that blocks and returns the value directly:
 
 ```javascript
 import { Operator } from "opendal";
@@ -75,6 +74,5 @@ const bs = op.readSync("hello.txt");
 console.log(bs.toString());
 ```
 
-The sync variants cover the same operations (`statSync`, `listSync`,
-`deleteSync`, …). Use the async API in servers and request handlers; reach for
-the sync variants only in scripts and startup code where blocking is acceptable.
+Presigning is async only. Use the async API in servers and request handlers.
+Reserve blocking calls for scripts and startup code where blocking is acceptable.

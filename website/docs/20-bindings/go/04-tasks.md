@@ -6,8 +6,7 @@ description: Task-oriented recipes for OpenDAL in Go — read, write, stream, li
 
 # Common tasks
 
-Recipes for the things you actually do with storage. Each works on every
-service. They assume an `op` built as in
+These recipes assume an `op` built as in
 [Getting started](./02-getting-started.md). For full signatures, see the
 [API reference](https://pkg.go.dev/github.com/apache/opendal/bindings/go).
 
@@ -162,10 +161,18 @@ OpenDAL copy method.
 
 ## Upload concurrently
 
-For large objects on services with multipart support, upload parts in parallel:
+Use an S3 operator with your bucket, region, and AWS credentials.
+Set `WriteWithChunk` to split a single 32 MiB buffer into four 8 MiB parts.
+`WriteWithConcurrent` limits how many parts can upload in parallel. On S3,
+setting only the concurrency limit sends this buffer in a single PUT.
 
 ```go
-_, err := op.Write(ctx, "big.bin", data, opendal.WriteWithConcurrent(8))
+const chunk = 8 * 1024 * 1024
+data := make([]byte, 4*chunk)
+if _, err := op.Write(ctx, "big.bin", data,
+	opendal.WriteWithChunk(chunk), opendal.WriteWithConcurrent(4)); err != nil {
+	log.Fatal(err)
+}
 ```
 
 ## Check existence and metadata

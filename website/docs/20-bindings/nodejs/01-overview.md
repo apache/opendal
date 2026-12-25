@@ -25,9 +25,9 @@ Released and stable, published to [npm](https://www.npmjs.com/package/opendal).
 
 ## Capabilities
 
-- **Promise-based async API** — every operation returns a `Promise`; `await` it.
-- **Synchronous variants** — each verb has a `*Sync` form (`readSync`,
-  `writeSync`, …) for blocking code.
+- **Promise-based async API** — use `await` for asynchronous operations.
+- **Synchronous variants** — most operations have a blocking form such as
+  `readSync` or `writeSync`. Presigning is async only.
 - **Streaming** reads and writes via Node `Readable`/`Writable` streams for data
   that does not fit in memory.
 - **Services** — the [included services](./02-getting-started.md#build-with-additional-services)

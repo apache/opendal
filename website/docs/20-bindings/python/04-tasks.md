@@ -71,10 +71,15 @@ file raises an exception. Closing can commit the bytes already written.
 
 ## Upload concurrently
 
-For large objects on services with multipart support, upload parts in parallel:
+Use an S3 operator with your bucket, region, and AWS credentials.
+Set `chunk` to split a single 32 MiB buffer into four 8 MiB parts.
+`concurrent` limits how many parts can upload in parallel. On S3,
+setting only the concurrency limit sends this buffer in a single PUT.
 
 ```python
-op.write("big.bin", data, concurrent=8)
+chunk = 8 * 1024 * 1024
+data = bytes(4 * chunk)
+op.write("big.bin", data, chunk=chunk, concurrent=4)
 ```
 
 ## Check existence and metadata
@@ -153,7 +158,7 @@ your connection before querying `opendal:///summary.csv`. See the
 ## Generate a presigned URL
 
 Hand a time-limited URL to a third party so they can access an object without
-your credentials. Use a service that supports presigning.
+your credentials. For S3, configure AWS credentials and use your bucket and region.
 
 Call `presign_read` on `opendal.Operator` to get the request directly.
 

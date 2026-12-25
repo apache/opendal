@@ -287,13 +287,19 @@ An existing `report.csv` causes `ConditionNotMatch`. If
 ## Generate a presigned URL
 
 Hand a time-limited URL to a third party so they can access an object without
-your credentials. Presigning is part of the **async** API:
+your credentials. Presigning is part of the **async** API. Configure AWS
+credentials and use your bucket and region in `conf`.
 
 ```java
 import java.time.Duration;
+import java.util.HashMap;
+import java.util.Map;
 import org.apache.opendal.AsyncOperator;
 import org.apache.opendal.PresignedRequest;
 
+Map<String, String> conf = new HashMap<>();
+conf.put("bucket", "my-bucket");
+conf.put("region", "us-west-2");
 try (AsyncOperator op = AsyncOperator.of("s3", conf)) {
     PresignedRequest req =
         op.presignRead("path/to/file", Duration.ofHours(1)).join();

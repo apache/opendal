@@ -116,11 +116,15 @@ let _meta = writer.close().await?;
 
 ## Upload concurrently
 
-For large objects on services with multipart support, upload parts in parallel:
+Use an S3 operator with your bucket, region, and AWS credentials.
+Set `chunk` to split a single 32 MiB buffer into four 8 MiB parts.
+`concurrent` limits how many parts can upload in parallel. On S3,
+setting only the concurrency limit sends this buffer in a single PUT.
 
 ```rust
-let mut writer = op.writer_with("big.bin").concurrent(8).await?;
-writer.write(data).await?;
+let chunk = 8 * 1024 * 1024;
+let mut writer = op.writer_with("big.bin").chunk(chunk).concurrent(4).await?;
+writer.write(vec![0; 4 * chunk]).await?;
 writer.close().await?;
 ```
 

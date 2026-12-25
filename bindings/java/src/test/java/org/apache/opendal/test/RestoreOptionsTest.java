@@ -76,6 +76,8 @@ public class RestoreOptionsTest {
         server.createContext("/bucket/file", exchange -> {
             try {
                 if ("HEAD".equals(exchange.getRequestMethod())) {
+                    // JDK 8 and 11 can close the HEAD connection before the copy request arrives.
+                    exchange.getResponseHeaders().set("Connection", "close");
                     exchange.getResponseHeaders().set("Content-Length", "7");
                     exchange.sendResponseHeaders(200, -1);
                     return;

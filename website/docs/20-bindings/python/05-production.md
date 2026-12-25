@@ -40,6 +40,28 @@ op = (
 )
 ```
 
+## Multiprocessing
+
+Use `multiprocessing.get_context("spawn")` to start workers after OpenDAL
+has initialized its Tokio runtime. Each worker starts a fresh interpreter
+and can build its own operator.
+
+On Unix, a child that tries to use a runtime inherited through `fork()`
+gets a `RuntimeError`, even if it creates a new operator. If you need
+`fork`, start the workers before creating a blocking `Operator` or running
+an async OpenDAL operation. Initialize OpenDAL in each worker.
+
+### Passing operators with pickle
+
+Python's `pickle` reconstructs an `Operator` or `AsyncOperator` from its
+scheme or URI and configuration. It does not copy live connections or
+objects stored in the memory service. The configuration can contain
+credentials, so protect the serialized bytes and only unpickle trusted data.
+
+Layers declared with `from_config(..., layers=...)` survive the round trip.
+Layers added with `.layer(...)` are silently dropped. Reapply them in the
+worker before performing any storage operations.
+
 ## Error handling
 
 OpenDAL raises typed exceptions from `opendal.exceptions`. Catch the specific

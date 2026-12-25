@@ -18,6 +18,11 @@ Use Python 3.11 or later and install from PyPI:
 pip install opendal
 ```
 
+For free-threaded CPython 3.14, run `python3.14t -m pip install opendal`.
+Pip selects a wheel with the `cp314t` ABI tag when one is available for your
+platform. Check the [files on PyPI](https://pypi.org/project/opendal/#files)
+for supported targets.
+
 Or install from Anaconda main:
 
 ```shell

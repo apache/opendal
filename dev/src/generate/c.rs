@@ -95,6 +95,7 @@ pub fn generate(workspace_dir: &Path) -> Result<()> {
             "DeleteOptions",
             "DeleterOptions",
             "ListOptions",
+            "ReadOptions",
             "RenameOptions",
         ],
     )?;

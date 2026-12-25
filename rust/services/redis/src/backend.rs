@@ -272,15 +272,11 @@ impl RedisBuilder {
         let unix = endpoint
             .strip_prefix("unix:")
             .or_else(|| endpoint.strip_prefix("redis+unix:"));
-        let has_userinfo = match unix {
-            Some(path) => path.strip_prefix("//").is_some_and(|rest| {
-                rest.split('/')
-                    .next()
-                    .is_some_and(|host| host.contains('@'))
-            }),
-            None => endpoint.contains('@'),
-        };
-        if has_userinfo || endpoint.contains(['?', '#']) {
+        // A relative socket path like unix:pass@host is ambiguous with bare credentials.
+        let absolute_socket = unix.is_some_and(|path| {
+            path.starts_with('/') && (!path.starts_with("//") || path.starts_with("///"))
+        });
+        if (endpoint.contains('@') && !absolute_socket) || endpoint.contains(['?', '#']) {
             return Err(Error::new(
                 ErrorKind::ConfigInvalid,
                 "Redis endpoint must not contain userinfo, a query, or a fragment",
@@ -631,26 +627,27 @@ mod tests {
             );
         }
 
-        for endpoint in [
-            "unix:///tmp/redis.sock",
-            "redis+unix:///tmp/redis.sock",
-            "unix:/tmp/redis.sock",
-            "redis+unix:/tmp/redis.sock",
+        for (endpoint, path) in [
+            ("unix:///tmp/redis.sock", "/tmp/redis.sock"),
+            ("redis+unix:///tmp/redis.sock", "/tmp/redis.sock"),
+            ("unix:/tmp/redis.sock", "/tmp/redis.sock"),
+            ("redis+unix:/tmp/redis.sock", "/tmp/redis.sock"),
+            (
+                "redis+unix:///tmp/redis@dir/redis.sock",
+                "/tmp/redis@dir/redis.sock",
+            ),
+            (
+                "unix:/tmp/redis@dir/redis.sock",
+                "/tmp/redis@dir/redis.sock",
+            ),
+            ("unix:redis.sock", "redis.sock"),
+            ("redis+unix:run/redis.sock", "run/redis.sock"),
         ] {
-            let info = builder.get_connection_info(endpoint)?;
             assert_eq!(
-                info.addr(),
-                &ConnectionAddr::Unix(PathBuf::from("/tmp/redis.sock")),
-                "unexpected Unix address for endpoint {endpoint}"
+                builder.get_connection_info(endpoint)?.addr(),
+                &ConnectionAddr::Unix(PathBuf::from(path))
             );
         }
-
-        assert_eq!(
-            builder
-                .get_connection_info("redis+unix:///tmp/redis@dir/redis.sock")?
-                .addr(),
-            &ConnectionAddr::Unix(PathBuf::from("/tmp/redis@dir/redis.sock"))
-        );
 
         for invalid in [
             "",
@@ -700,6 +697,8 @@ mod tests {
         for endpoint in [
             "redis://user:test-secret@host",
             "test-secret@host:6379",
+            "unix:test-secret@127.0.0.1:6379",
+            "redis+unix:test-secret@127.0.0.1:6379",
             "redis+unix://test-secret@host/tmp/redis.sock",
             "rediss://host?token=test-secret",
             "unix:/tmp/redis.sock#test-secret",

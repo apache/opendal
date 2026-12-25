@@ -1,11 +1,43 @@
 ---
 sidebar_label: Overview
 slug: /
+description: Read byte ranges, stream large files, and configure multipart uploads to S3 with Apache OpenDAL.
 ---
 
 # Welcome to Apache OpenDAL™
 
-OpenDAL represents **Open** **D**ata **A**ccess **L**ayer. Our vision is [**One Layer, All Storage.**](./02-vision.md)
+Use Apache OpenDAL to read and write files in a single S3 bucket or local
+directory. Start by creating an operator from a storage URI. Pass file paths
+relative to its root to read, write, or list files.
+
+Follow the quickstart for [Rust](./10-core/02-getting-started.md),
+[Python](./20-bindings/python/02-getting-started.md),
+[Node.js](./20-bindings/nodejs/02-getting-started.md),
+[Java](./20-bindings/java/02-getting-started.md), or
+[Go](./20-bindings/go/02-getting-started.md).
+
+## Common storage tasks
+
+- **Read part of a file.** Request a byte range to inspect a header without
+  downloading the whole object. Stream the file in chunks when you need it all.
+- **Upload a large file.** Stream data into a writer. For S3 multipart uploads
+  in Rust or Python, set `chunk` for the part size and `concurrent` to limit
+  how many parts upload at once. Larger parts and more parallel uploads can
+  increase memory use. Check your service's part size limits.
+- **Handle temporary failures.** Opt in to retry and timeout layers on the
+  operator to share policies across calls. Available layers and transfer
+  options vary by language.
+- **Test application logic.** Create an operator with `memory://` and reuse it
+  within a test. Verify permissions, multipart uploads, and other provider
+  behavior against the service you deploy to.
+
+## Explore 50+ storage services
+
+Browse the [service catalog](/services/) for configuration and supported
+operations. Use your provider's SDK for account administration and
+provider-specific APIs.
+
+OpenDAL stands for **Open** **D**ata **A**ccess **L**ayer. Our vision is [**One Layer, All Storage.**](./02-vision.md)
 
 ![OpenDAL Architecture](/img/architectural.png)
 

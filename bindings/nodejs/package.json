@@ -6,7 +6,7 @@
   "main": "index.cjs",
   "module": "index.mjs",
   "types": "index.d.ts",
-  "description": "Apache OpenDAL: One Layer, All Storage.",
+  "description": "Read and write S3 objects with Node.js streams and promises, byte-range reads, and configurable retries.",
   "repository": {
     "type": "git",
     "url": "git+ssh://git@github.com/apache/opendal.git"

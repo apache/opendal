@@ -26,10 +26,10 @@ export const DOCS_URL = "/docs/";
 export const DISCORD_URL = "https://discord.gg/XQy8yGR2dg";
 
 export const heroStats = [
-  { value: "50+", label: "services" },
   { value: "17", label: "languages" },
   { value: "5k+", label: "stars" },
   { value: "10M+", label: "downloads" },
+  { value: "50+", label: "services" },
 ];
 
 // One operator model across ecosystems. Each binding follows its own API style.
@@ -163,18 +163,18 @@ std::string data = op.Read("hello.txt");`,
 export const valueProps = [
   {
     index: "01",
-    title: "Ergonomic for a single backend",
-    body: "Read, write, stat, list, copy, and delete through one Operator, even when your application only uses S3 or a local directory. Paths, metadata, and error kinds follow one model across operations.",
+    title: "Read a slice of a file",
+    body: "Read a Parquet footer with a byte-range request. If you need the whole file, stream it and process each chunk as it arrives.",
   },
   {
     index: "02",
-    title: "Built for demanding I/O",
-    body: "Stream large objects, read only the byte ranges you need, and upload parts concurrently on services with multipart or block writes. Add retries, timeouts, and concurrency limits as layers.",
+    title: "Tune a multipart upload",
+    body: "Stream a backup to S3. In Rust, set “chunk” to choose the part size and “concurrent” to limit how many parts upload at once. More parts in flight can use more memory.",
   },
   {
     index: "03",
-    title: "Portable across 50+ services",
-    body: "Use memory in tests, the local file system in development, and S3, GCS, Azure Blob, HDFS, or a database in production. Capability checks show where services differ.",
+    title: "Test your application",
+    body: "Use memory:// to test your application's storage logic without credentials. Verify permissions, multipart uploads, and other service-specific behavior against your target storage.",
   },
 ];
 

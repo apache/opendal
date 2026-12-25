@@ -273,6 +273,20 @@ impl oio::Write for FixtureWriter {
 }
 
 #[tokio::test]
+async fn oversized_checksum_injection_fails_before_opening_a_writer() -> Result<()> {
+    let fixture = Fixture::new(true, None);
+    let op = fixture.operator()?.layer(ChecksumLayer::new());
+    let err = op
+        .writer_with("target")
+        .if_match(&"x".repeat(65_531))
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    assert!(fixture.take_calls().factories.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn write_policy_uses_native_support_or_forwards_unchanged() -> Result<()> {
     let supported = Fixture::new(true, None);
     for (layer, checksum) in [

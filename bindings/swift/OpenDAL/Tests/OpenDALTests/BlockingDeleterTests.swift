@@ -38,6 +38,7 @@ final class BlockingDeleterTests: XCTestCase {
     func testConcurrentDeleterReportsTaskFailureOnFlushAndRetries() throws {
         let op = try Operator(scheme: "memory")
         var data = Data([1])
+        try op.blockingCreateDirectory("directory/")
         try op.blockingWrite(&data, to: "directory/child")
         try op.blockingWrite(&data, to: "file")
 
@@ -49,7 +50,9 @@ final class BlockingDeleterTests: XCTestCase {
         XCTAssertEqual(try op.blockingRead("directory/child"), data)
 
         try op.blockingDelete("directory/child")
+        XCTAssertTrue(try op.blockingExists("directory/"))
         try deleter.flush()
+        XCTAssertFalse(try op.blockingExists("directory/"))
         try deleter.delete("file")
         try deleter.flush()
         XCTAssertFalse(try op.blockingExists("file"))
@@ -114,7 +117,8 @@ final class BlockingDeleterTests: XCTestCase {
             operatorReference = op
             var data = Data([1])
             try op.blockingWrite(&data, to: "file")
-            deleter = try op.blockingDeleter()
+            let open = op.blockingDeleter
+            deleter = try open()
         }
         XCTAssertNil(operatorReference)
         try deleter.delete("file")

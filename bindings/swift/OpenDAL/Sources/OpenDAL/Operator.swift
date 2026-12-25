@@ -344,6 +344,8 @@ public class Operator {
     /// The service must support delete. Call the deleter's methods serially
     /// and call `flush()` to finish pending deletions and surface errors.
     /// Throws `OperatorError` if opening the deleter fails.
+    // Keep untyped references like `let open = op.blockingDeleter` unambiguous.
+    @_disfavoredOverload
     public func blockingDeleter(options: DeleterOptions) throws -> BlockingDeleter {
         let nativeOptions = opendal_deleter_options_new()
         defer { opendal_deleter_options_free(nativeOptions) }

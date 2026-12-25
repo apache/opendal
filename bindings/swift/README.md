@@ -225,6 +225,29 @@ After `next()` returns `nil` or throws, later calls return `nil`. You can break
 out of the loop early. Releasing the cursor closes the listing, and entries
 remain usable after releasing the cursor and operator.
 
+## Delete a directory recursively
+
+Pass `DeleteOptions` to `blockingDelete` or to individual calls on a
+`BlockingDeleter`. Include the trailing slash to keep similarly named paths
+such as `logs/old-backup/` outside the deletion.
+
+```swift
+if op.capability().deleteWithRecursive {
+    let options = DeleteOptions(recursive: true)
+    try op.blockingDelete("logs/old/", options: options)
+
+    let deleter = try op.blockingDeleter()
+    try deleter.delete("logs/expired/", options: options)
+    try deleter.delete("logs/debug.log")
+    try deleter.flush()
+}
+```
+
+`version` selects a stored version. To guard a delete against concurrent
+changes, pass `ifNotChanged` with metadata from `blockingStat` for that path.
+The metadata must contain a version or a strong ETag, and the service must
+support the corresponding condition.
+
 ## Delete multiple paths
 
 `blockingDeleter()` runs one backend task at a time. To let a log cleanup

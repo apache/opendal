@@ -21,6 +21,81 @@ import XCTest
 @testable import OpenDAL
 
 final class BlockingDeleterTests: XCTestCase {
+    func testDeleteOptionsAreScopedToEachPath() throws {
+        let op = try Operator(scheme: "memory")
+        let deleter = try op.blockingDeleter()
+        let remove = op.blockingDelete
+        let submit = deleter.delete
+        var data = Data([1])
+        for path in ["logs/old/file", "logs/older/file", "tmp/sub/file", "tmp2/file"] {
+            try op.blockingWrite(&data, to: path)
+        }
+
+        let recursive = DeleteOptions(recursive: true)
+        try op.blockingDelete("logs/old/", options: recursive)
+        try deleter.delete("tmp/", options: recursive)
+        try deleter.flush()
+        XCTAssertFalse(try op.blockingExists("logs/old/file"))
+        XCTAssertFalse(try op.blockingExists("tmp/sub/file"))
+
+        XCTAssertThrowsError(try remove("logs/older/"))
+        XCTAssertThrowsError(try submit("tmp2/"))
+        XCTAssertThrowsError(try op.blockingDelete("logs/older/", options: DeleteOptions()))
+        XCTAssertThrowsError(try deleter.delete("tmp2/", options: DeleteOptions()))
+        XCTAssertEqual(try op.blockingRead("logs/older/file"), data)
+        XCTAssertEqual(try op.blockingRead("tmp2/file"), data)
+    }
+
+    func testDeleteOptionsPreserveFileOnError() throws {
+        let op = try Operator(scheme: "memory")
+        let deleter = try op.blockingDeleter()
+        var data = Data([1])
+        try op.blockingWrite(&data, to: "file")
+        let unchanged = DeleteOptions(ifNotChanged: try op.blockingStat("file"))
+
+        for delete in [op.blockingDelete(_:options:), deleter.delete(_:options:)] {
+            for options in [
+                DeleteOptions(version: "v1"), DeleteOptions(ifMatch: "etag"),
+                DeleteOptions(ifNoneMatch: "etag"), DeleteOptions(ifVersionMatch: "v1"),
+                DeleteOptions(ifVersionNotMatch: "v1"),
+            ] {
+                XCTAssertThrowsError(try delete("file", options)) { error in
+                    XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_UNSUPPORTED.rawValue)
+                }
+            }
+            // Memory metadata has neither a version nor a strong ETag.
+            XCTAssertThrowsError(try delete("file", unchanged)) { error in
+                XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_CONFIG_INVALID.rawValue)
+            }
+        }
+        try deleter.flush()
+        XCTAssertEqual(try op.blockingRead("file"), data)
+    }
+
+    func testDeleteOptionsRejectEmbeddedNul() throws {
+        let op = try Operator(scheme: "memory")
+        let deleter = try op.blockingDeleter()
+        var data = Data([1])
+        try op.blockingWrite(&data, to: "file")
+        let invalid = "value\0suffix"
+        for delete in [op.blockingDelete(_:options:), deleter.delete(_:options:)] {
+            XCTAssertThrowsError(try delete("file\0suffix", DeleteOptions())) { error in
+                XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_UNEXPECTED.rawValue)
+            }
+            for options in [
+                DeleteOptions(version: invalid), DeleteOptions(ifMatch: invalid),
+                DeleteOptions(ifNoneMatch: invalid), DeleteOptions(ifVersionMatch: invalid),
+                DeleteOptions(ifVersionNotMatch: invalid),
+            ] {
+                XCTAssertThrowsError(try delete("file", options)) { error in
+                    XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_UNEXPECTED.rawValue)
+                }
+            }
+        }
+        try deleter.flush()
+        XCTAssertEqual(try op.blockingRead("file"), data)
+    }
+
     func testSerialOptionsReportErrorsOnDelete() throws {
         let op = try Operator(scheme: "memory")
         var data = Data([1])

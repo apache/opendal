@@ -62,6 +62,7 @@ fn render(options: &OptionsStruct) -> Result<String> {
             OptionKind::Usize => ("UInt", "0"),
             OptionKind::OptionUsize => ("UInt?", "nil"),
             OptionKind::OptionString => ("String?", "nil"),
+            OptionKind::OptionMetadata => ("Metadata?", "nil"),
             kind => anyhow::bail!(
                 "unsupported Swift option {}.{}: {kind:?}",
                 options.name,
@@ -99,6 +100,10 @@ fn swift_docs(lines: &[String]) -> Vec<String> {
                     match path {
                         "Deleter" => "BlockingDeleter",
                         "Self::recursive" => "recursive",
+                        "if_match" => "ifMatch",
+                        "if_version_match" => "ifVersionMatch",
+                        "ErrorKind::Conflict" => "OPENDAL_CONFLICT",
+                        "Unsupported" => "OPENDAL_UNSUPPORTED",
                         "start_after" => "startAfter",
                         "layers::SimulateLayer" => "SimulateLayer",
                         "ErrorKind::NotFound" => "OPENDAL_NOT_FOUND",
@@ -117,6 +122,59 @@ fn swift_docs(lines: &[String]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_delete_options_surface_and_docs() {
+        let workspace = crate::workspace_dir();
+        let options = core_options::parse(&workspace.join("rust/core/src/types/options.rs"))
+            .unwrap()
+            .into_iter()
+            .find(|item| item.name == "DeleteOptions")
+            .unwrap();
+        let swift = render(&options).unwrap();
+        let members: Vec<_> = swift
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("public var "))
+            .collect();
+        assert_eq!(
+            members,
+            [
+                "version: String?",
+                "recursive: Bool",
+                "ifMatch: String?",
+                "ifNoneMatch: String?",
+                "ifVersionMatch: String?",
+                "ifVersionNotMatch: String?",
+                "ifNotChanged: Metadata?",
+            ]
+        );
+        let docs: Vec<_> = swift
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("///"))
+            .map(str::trim_start)
+            .collect();
+        let expected = std::iter::once(&options.doc)
+            .chain(options.fields.iter().map(|field| &field.doc))
+            .flat_map(|lines| swift_docs(lines))
+            .collect::<Vec<_>>();
+        assert_eq!(docs, expected);
+        for token in [
+            "Capability.deleteWithVersion",
+            "Capability.deleteWithRecursive",
+            "Capability.deleteWithIfMatch",
+            "Capability.deleteWithIfNoneMatch",
+            "Capability.deleteWithIfVersionMatch",
+            "Capability.deleteWithIfVersionNotMatch",
+            "ifMatch",
+            "ifVersionMatch",
+            "OPENDAL_UNSUPPORTED",
+            "OPENDAL_CONFIG_INVALID",
+            "OPENDAL_CONDITION_NOT_MATCH",
+            "OPENDAL_CONFLICT",
+        ] {
+            assert!(swift.contains(&format!("`{token}`")), "missing {token}");
+        }
+    }
 
     #[test]
     fn test_deleter_options_surface_and_docs() {

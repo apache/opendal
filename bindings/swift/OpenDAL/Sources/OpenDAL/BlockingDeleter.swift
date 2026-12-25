@@ -41,11 +41,57 @@ public final class BlockingDeleter {
         }
     }
 
+    /// Submits one path with its own delete options. Call `flush()` to finish pending work.
+    /// Throws `OperatorError` on failure or if the path or an option contains a NUL character.
+    @_disfavoredOverload
+    public func delete(_ path: String, options: DeleteOptions) throws {
+        try Operator.validatePath(path)
+        try options.withNativeOptions { opendal_deleter_delete_with(nativeDeleter, path, $0) }
+    }
+
     /// Waits for pending deletions to complete. You can submit more paths afterward.
     /// Throws `OperatorError` on failure. If a batch fails, call `flush()` again
     /// to retry pending paths.
     public func flush() throws {
         if let err = opendal_deleter_flush(nativeDeleter) {
+            throw OperatorError(consuming: err)
+        }
+    }
+}
+
+extension DeleteOptions {
+    func withNativeOptions(_ delete: (OpaquePointer?) -> UnsafeMutablePointer<opendal_error>?) throws {
+        for (name, value) in [
+            ("version", version), ("ifMatch", ifMatch), ("ifNoneMatch", ifNoneMatch),
+            ("ifVersionMatch", ifVersionMatch), ("ifVersionNotMatch", ifVersionNotMatch),
+        ] where value?.utf8.contains(0) == true {
+            throw OperatorError(
+                code: OPENDAL_UNEXPECTED,
+                message: "\(name) contains a NUL character (U+0000)."
+            )
+        }
+
+        let options = opendal_delete_options_new()
+        defer { opendal_delete_options_free(options) }
+        if let version {
+            opendal_delete_options_set_version(options, version)
+        }
+        opendal_delete_options_set_recursive(options, recursive)
+        if let ifMatch {
+            opendal_delete_options_set_if_match(options, ifMatch)
+        }
+        if let ifNoneMatch {
+            opendal_delete_options_set_if_none_match(options, ifNoneMatch)
+        }
+        if let ifVersionMatch {
+            opendal_delete_options_set_if_version_match(options, ifVersionMatch)
+        }
+        if let ifVersionNotMatch {
+            opendal_delete_options_set_if_version_not_match(options, ifVersionNotMatch)
+        }
+        ifNotChanged?.withNativeMetadata { opendal_delete_options_set_if_not_changed(options, $0) }
+
+        if let err = delete(options) {
             throw OperatorError(consuming: err)
         }
     }

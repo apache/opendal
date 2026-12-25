@@ -89,7 +89,10 @@ struct MetadataAccessor {
 pub fn generate(workspace_dir: &Path) -> Result<()> {
     generate_capability(workspace_dir)?;
     generate_metadata(workspace_dir)?;
-    swift_options::generate(workspace_dir, &["DeleterOptions", "ListOptions"])?;
+    swift_options::generate(
+        workspace_dir,
+        &["DeleteOptions", "DeleterOptions", "ListOptions"],
+    )?;
     options::generate(workspace_dir)
 }
 

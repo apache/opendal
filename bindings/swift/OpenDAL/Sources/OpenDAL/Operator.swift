@@ -367,6 +367,15 @@ public class Operator {
         }
     }
 
+    /// Deletes a path with optional recursion, version selection, and conditions.
+    /// Use a trailing slash to scope recursive deletion to a directory.
+    /// Throws `OperatorError` on failure or if the path or an option contains a NUL character.
+    @_disfavoredOverload
+    public func blockingDelete(_ path: String, options: DeleteOptions) throws {
+        try Self.validatePath(path)
+        try options.withNativeOptions { opendal_operator_delete_with(nativeOp, path, $0) }
+    }
+
     /// Opens a reusable deleter for multiple paths. The service must support delete.
     /// Throws `OperatorError` if opening the deleter fails.
     /// Call `flush()` to complete pending deletions before releasing the deleter.

@@ -34,8 +34,27 @@ public struct Metadata {
     /// Unix epoch also returns `nil` because C reserves that value.
     public let lastModified: Date?
 
+    // Copies share the original metadata, including the identity used by ifNotChanged.
+    private final class Storage {
+        let pointer: UnsafeMutablePointer<opendal_metadata>
+
+        init(_ pointer: UnsafeMutablePointer<opendal_metadata>) {
+            self.pointer = pointer
+        }
+
+        deinit {
+            opendal_metadata_free(pointer)
+        }
+    }
+
+    private let storage: Storage
+
+    func withNativeMetadata(_ body: (UnsafePointer<opendal_metadata>) -> Void) {
+        withExtendedLifetime(storage) { body(UnsafePointer(storage.pointer)) }
+    }
+
     init(consuming metadata: UnsafeMutablePointer<opendal_metadata>) {
-        defer { opendal_metadata_free(metadata) }
+        self.storage = Storage(metadata)
         let lastModifiedMilliseconds = opendal_metadata_last_modified_ms(metadata)
         self.isFile = opendal_metadata_is_file(metadata)
         self.isDirectory = opendal_metadata_is_dir(metadata)

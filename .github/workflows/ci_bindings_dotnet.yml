@@ -25,6 +25,10 @@ on:
     branches:
       - main
     paths:
+      # The panicking operator in bindings/dotnet/src/panic_test.rs implements
+      # the traits that these files define.
+      - "rust/core/src/raw/**"
+      - "rust/core/src/types/capability.rs"
       - "rust/layers/concurrent-limit/**"
       - "rust/layers/logging/**"
       - "rust/layers/mime-guess/**"
@@ -64,7 +68,9 @@ jobs:
 
       - name: Clippy Check
         working-directory: "bindings/dotnet"
-        run: cargo clippy -- -D warnings
+        # The release profile makes this fail if it stops unwinding, because the
+        # binding rejects panic = "abort" at compile time.
+        run: cargo clippy --release --all-targets --all-features -- -D warnings
 
   test:
     runs-on: ${{ matrix.os }}
@@ -92,6 +98,10 @@ jobs:
           need-rocksdb: true
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Test native library
+        working-directory: "bindings/dotnet"
+        run: cargo test
+
       - name: Build native library
         working-directory: "bindings/dotnet"
         run: cargo build
@@ -111,3 +121,15 @@ jobs:
         run: |
           dotnet run --project examples/GettingStarted -f net8.0
           dotnet run --project examples/GettingStarted -f net10.0
+
+      # Run last, so that the steps above use the library without the feature.
+      - name: Test native panics
+        working-directory: "bindings/dotnet"
+        shell: bash
+        run: |
+          cargo build --features test-native-panics
+          dotnet test --filter FullyQualifiedName~NativePanicTest
+        env:
+          OPENDAL_TEST_NATIVE_PANICS: "true"
+          # The tests panic on purpose, so keep the backtraces out of the log.
+          RUST_BACKTRACE: "0"

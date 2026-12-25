@@ -22,7 +22,6 @@
 
 const { themes } = require("prism-react-renderer");
 const {
-  addRustdocLlmSessions,
   applyGeneratedConfig,
   createLegacyDocsRedirect,
   getWebsiteSettings,
@@ -172,7 +171,7 @@ const config = {
     require.resolve("./plugins/contributors-plugin"),
     localImages.plugin,
     [
-      "docusaurus-plugin-llms-builder",
+      require.resolve("./plugins/llms"),
       /** @type {import("docusaurus-plugin-llms-builder").PluginOptions} */
       ({
         version: websiteVersion,
@@ -185,11 +184,6 @@ const config = {
               "OpenDAL's development is guided by its vision of One Layer, All Storage and its core principles: Open Community, Solid Foundation, Fast Access, Object Storage First, and Extensible Architecture. Read the explained vision at OpenDAL Vision.",
             generateLLMsTxt: true,
             generateLLMsFullTxt: true,
-            hooks: {
-              "generate:prepare": (ctx) => {
-                addRustdocLlmSessions(ctx, baseUrl);
-              },
-            },
             sessions: [
               {
                 type: "docs",

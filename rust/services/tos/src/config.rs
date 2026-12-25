@@ -89,12 +89,22 @@ pub struct TosConfig {
     pub skip_signature: bool,
 }
 
+pub(crate) fn redact_endpoint(endpoint: &str) -> String {
+    let trimmed = endpoint.trim_start();
+    let leading = &endpoint[..endpoint.len() - trimmed.len()];
+    format!(
+        "{leading}{}",
+        opendal_core::HttpUri::new(trimmed).redacted_uri()
+    )
+}
+
 impl Debug for TosConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let endpoint = self.endpoint.as_deref().map(redact_endpoint);
         f.debug_struct("TosConfig")
             .field("root", &self.root)
             .field("bucket", &self.bucket)
-            .field("endpoint", &self.endpoint)
+            .field("endpoint", &endpoint)
             .field("region", &self.region)
             .finish_non_exhaustive()
     }
@@ -201,5 +211,38 @@ mod tests {
             cfg.endpoint.as_deref(),
             Some("https://custom-tos-endpoint.com")
         );
+    }
+
+    #[test]
+    fn debug_redacts_endpoint_credentials() {
+        for prefix in ["", " ", "\t"] {
+            let endpoint =
+                format!("{prefix}https://alice:endpoint-secret@example.com?token=query-secret");
+            let cfg = TosConfig {
+                root: Some("/prefix".to_string()),
+                bucket: "example-bucket".to_string(),
+                endpoint: Some(endpoint),
+                region: Some("cn-beijing".to_string()),
+                access_key_id: Some("field-access-key".to_string()),
+                secret_access_key: Some("field-secret-key".to_string()),
+                security_token: Some("field-session-token".to_string()),
+                ..Default::default()
+            };
+
+            let debug = format!("{cfg:?}");
+            for secret in [
+                "alice",
+                "endpoint-secret",
+                "query-secret",
+                "field-access-key",
+                "field-secret-key",
+                "field-session-token",
+            ] {
+                assert!(!debug.contains(secret), "{debug}");
+            }
+            assert!(debug.contains("https://[REDACTED]@example.com"), "{debug}");
+            assert!(debug.contains("example-bucket"), "{debug}");
+            assert!(debug.contains("/prefix"), "{debug}");
+        }
     }
 }

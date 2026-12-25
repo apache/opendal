@@ -88,7 +88,7 @@ impl Debug for TosCore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TosCore")
             .field("bucket", &self.bucket)
-            .field("endpoint", &self.endpoint)
+            .field("endpoint", &crate::config::redact_endpoint(&self.endpoint))
             .field("root", &self.root)
             .finish_non_exhaustive()
     }

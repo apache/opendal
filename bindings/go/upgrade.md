@@ -4,11 +4,16 @@
 
 ### Breaking Changes
 
-#### Native IPFS and IPMFS service removal
+#### Native IPFS, IPMFS, TiKV, and monoiofs service removal
 
-The C libraries built for Go no longer include `ipfs` or `ipmfs`. Replace
-these schemes in operator configuration and URIs before upgrading the library.
+The bundled C libraries no longer include `ipfs` or `ipmfs`. Replace these
+schemes in operator configuration and URIs before upgrading the library.
 See the [IPFS and IPMFS migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-ipfs-and-ipmfs-service-removal).
+
+If you load a custom C library, including through `OPENDAL_C_LIB_PATH` or
+a build with `-tags opendal_external_lib`, follow the
+[C upgrade guide](https://github.com/apache/opendal/blob/main/bindings/c/upgrade.md#native-ipfs-ipmfs-tikv-and-monoiofs-service-removal)
+to remove any of the four retired features and rebuild the library.
 
 #### Construct operators from a scheme or URI
 

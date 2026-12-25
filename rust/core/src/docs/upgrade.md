@@ -7,9 +7,10 @@ and the `Tikv` builder and `TikvConfig` in `opendal::services`. The default
 registry returns `ErrorKind::Unsupported` for the `tikv` scheme.
 
 Use a TiKV RawKV client to access existing data. Configure the same PD
-endpoints and TLS settings. OpenDAL used absolute paths rooted at `/` as
-keys. Verify the leading slash and key bytes against existing records before
-writing. To defer migration, pin a release that includes the service.
+endpoints and TLS settings. OpenDAL used the normalized path without a
+leading slash as the key. For example, the path `dir/file` maps to the
+RawKV key `dir/file`. Read a known key to verify the mapping before writing.
+To defer migration, pin a release that includes the service.
 
 ## Native monoiofs service removal
 

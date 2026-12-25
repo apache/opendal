@@ -86,11 +86,21 @@ pub struct ObsConfig {
     pub enable_versioning: bool,
 }
 
+pub(crate) fn redact_endpoint(endpoint: &str) -> String {
+    let trimmed = endpoint.trim_start();
+    let leading = &endpoint[..endpoint.len() - trimmed.len()];
+    format!(
+        "{leading}{}",
+        opendal_core::HttpUri::new(trimmed).redacted_uri()
+    )
+}
+
 impl Debug for ObsConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let endpoint = self.endpoint.as_deref().map(redact_endpoint);
         f.debug_struct("ObsConfig")
             .field("root", &self.root)
-            .field("endpoint", &self.endpoint)
+            .field("endpoint", &endpoint)
             .field("bucket", &self.bucket)
             .field(
                 "security_token",
@@ -141,6 +151,25 @@ mod tests {
         let debug = format!("{cfg:?}");
         assert!(!debug.contains("super-secret-token"), "{debug}");
         assert!(debug.contains("<redacted>"), "{debug}");
+    }
+
+    #[test]
+    fn debug_redacts_endpoint_credentials() {
+        for prefix in ["", " ", "\t"] {
+            let endpoint =
+                format!("{prefix}https://alice:endpoint-secret@example.com?token=query-secret");
+            let builder = ObsBuilder::default().endpoint(&endpoint);
+            for debug in [format!("{builder:?}"), format!("{:?}", builder.config)] {
+                for secret in ["alice", "endpoint-secret", "query-secret"] {
+                    assert!(!debug.contains(secret), "{debug}");
+                }
+                let expected = format!(
+                    "endpoint: Some({:?})",
+                    format!("{prefix}https://[REDACTED]@example.com?token=[REDACTED]")
+                );
+                assert!(debug.contains(&expected), "{debug}");
+            }
+        }
     }
 
     #[test]

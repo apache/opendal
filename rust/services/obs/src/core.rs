@@ -60,7 +60,7 @@ impl Debug for ObsCore {
         f.debug_struct("ObsCore")
             .field("root", &self.root)
             .field("bucket", &self.bucket)
-            .field("endpoint", &self.endpoint)
+            .field("endpoint", &crate::config::redact_endpoint(&self.endpoint))
             .finish_non_exhaustive()
     }
 }

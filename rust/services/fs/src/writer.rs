@@ -38,7 +38,7 @@ use opendal_core::raw::*;
 use opendal_core::*;
 
 enum FsLazyState {
-    Append(FsWriter<tokio::fs::File>),
+    Append(FsWriter<Option<tokio::fs::File>>),
     Position {
         writer: oio::PositionWriter<FsWriter<Arc<PositionFile>>>,
         file: Arc<PositionFile>,
@@ -519,7 +519,7 @@ pub struct FsWriter<F> {
     user_metadata_applied: AtomicBool,
 }
 
-impl FsWriter<tokio::fs::File> {
+impl FsWriter<Option<tokio::fs::File>> {
     async fn create_append(core: &FsCore, path: &str, op: &OpWrite) -> Result<Self> {
         let prepared = prepare_write(core, path, op).await?;
         let open_path = prepared
@@ -531,7 +531,7 @@ impl FsWriter<tokio::fs::File> {
             target_path: prepared.target_path,
             temp_path: prepared.temp_path,
             if_not_exists: op.if_not_exists(),
-            f,
+            f: Some(f),
             #[cfg(target_os = "linux")]
             direct_io: None,
             #[cfg(unix)]
@@ -540,6 +540,17 @@ impl FsWriter<tokio::fs::File> {
             overwrite_in_place: prepared.overwrite_in_place,
             #[cfg(unix)]
             user_metadata_applied: AtomicBool::new(false),
+        })
+    }
+
+    // Taking the file prevents reuse if cancellation leaves a write running
+    // or discards the only report of a writeback error.
+    fn take_append_file(&mut self) -> Result<tokio::fs::File> {
+        self.f.take().ok_or_else(|| {
+            Error::new(
+                ErrorKind::Unexpected,
+                "append writer is closed or a previous operation did not complete",
+            )
         })
     }
 }
@@ -729,43 +740,72 @@ impl<F> FsWriter<F> {
     }
 }
 
-impl oio::Write for FsWriter<tokio::fs::File> {
+impl oio::Write for FsWriter<Option<tokio::fs::File>> {
     async fn write(&mut self, mut bs: Buffer) -> Result<()> {
-        while bs.has_remaining() {
-            let n = self.f.write(bs.chunk()).await.map_err(new_std_io_error)?;
-            bs.advance(n);
+        let mut f = self.take_append_file()?;
+        let result = async {
+            f.write_all_buf(&mut bs).await?;
+            // Tokio reports the error of the last background write on flush.
+            f.flush().await
+        }
+        .await;
+        if let Err(err) = result {
+            drop(f);
+            // Part of the data may be stored, so a retry could append it twice.
+            let err = new_std_io_error(err).set_permanent();
+            return Err(self.cleanup_staged_on_permanent_error(err).await);
         }
 
+        self.f = Some(f);
         Ok(())
     }
 
     async fn close(&mut self) -> Result<Metadata> {
-        if let Err(err) = self.f.flush().await.map_err(new_std_io_error) {
-            return Err(self.cleanup_staged_on_permanent_error(err).await);
-        }
-        #[cfg(unix)]
-        if let Err(err) = self.update_user_metadata() {
-            return Err(self.cleanup_staged_on_permanent_error(err).await);
-        }
-        if let Err(err) = self.f.sync_all().await.map_err(new_std_io_error) {
-            return Err(self.cleanup_staged_on_permanent_error(err).await);
-        }
+        let f = self.take_append_file()?;
+        let result: Result<Metadata> = async {
+            #[cfg(unix)]
+            self.update_user_metadata()?;
+            f.sync_all().await.map_err(|err| {
+                let permanent = !is_retryable_sync_error(&err);
+                new_std_io_error(err).with_permanent(permanent)
+            })?;
 
-        self.commit_staged_file().await?;
+            // Read metadata before publication so a retry still has a staging file.
+            let file_meta = f.metadata().await.map_err(new_std_io_error)?;
+            let mut meta = MetadataBuilder::file(file_meta.len());
+            meta.last_modified(Timestamp::try_from(
+                file_meta.modified().map_err(new_std_io_error)?,
+            )?);
+            Ok(meta.build())
+        }
+        .await;
 
-        let file_meta = self.f.metadata().await.map_err(new_std_io_error)?;
-        let mut meta = MetadataBuilder::file(file_meta.len());
-        meta.last_modified(Timestamp::try_from(
-            file_meta.modified().map_err(new_std_io_error)?,
-        )?);
-        Ok(meta.build())
+        match result {
+            Ok(meta) => {
+                drop(f);
+                self.commit_staged_file().await?;
+                Ok(meta)
+            }
+            Err(err) if err.is_temporary() => {
+                self.f = Some(f);
+                Err(err)
+            }
+            Err(err) => {
+                drop(f);
+                Err(self.cleanup_staged_on_permanent_error(err).await)
+            }
+        }
     }
 
     async fn abort(&mut self) -> Result<()> {
         if let Some(temp_path) = &self.temp_path {
-            tokio::fs::remove_file(temp_path)
-                .await
-                .map_err(new_std_io_error)
+            self.f = None;
+            match tokio::fs::remove_file(temp_path).await {
+                Ok(()) => Ok(()),
+                // A permanent failure may already have removed the staged file.
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(err) => Err(new_std_io_error(err)),
+            }
         } else {
             Err(Error::new(
                 ErrorKind::Unsupported,
@@ -891,6 +931,40 @@ mod tests {
             None => builder,
         };
         Operator::new(builder).unwrap()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn test_append_keeps_write_failure() {
+        // Every write to /dev/full fails with ENOSPC.
+        let op = operator(Path::new("/dev"), None);
+        let mut writer = op.writer_with("full").append(true).await.unwrap();
+
+        let err = writer.write("data").await.unwrap_err();
+        let kind = std::error::Error::source(&err)
+            .and_then(|e| e.downcast_ref::<std::io::Error>())
+            .map(std::io::Error::kind);
+        assert_eq!(kind, Some(std::io::ErrorKind::StorageFull));
+        assert!(err.is_permanent(), "{err:?}");
+        writer.write("data").await.unwrap_err();
+        writer.close().await.unwrap_err();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn test_append_keeps_sync_failure() {
+        // Syncing /dev/full fails with EINVAL.
+        let op = operator(Path::new("/dev"), None);
+        let mut writer = op.writer_with("full").append(true).await.unwrap();
+
+        let err = writer.close().await.unwrap_err();
+        let kind = std::error::Error::source(&err)
+            .and_then(|e| e.downcast_ref::<std::io::Error>())
+            .map(std::io::Error::kind);
+        assert_eq!(kind, Some(std::io::ErrorKind::InvalidInput));
+        assert!(err.is_permanent(), "{err:?}");
+        let err = writer.close().await.unwrap_err();
+        assert!(err.is_permanent(), "{err:?}");
     }
 
     #[cfg(unix)]
@@ -1224,6 +1298,10 @@ mod tests {
                 HashMap::from([("owner".to_string(), "winner".to_string())])
             );
             assert!(staging_is_empty(&staging));
+            if append {
+                loser.write("more").await.unwrap_err();
+                loser.abort().await.unwrap();
+            }
         }
     }
 
@@ -1287,6 +1365,47 @@ mod tests {
             direct_io: false,
             buf_pool: oio::PooledBuf::new(1),
         })
+    }
+
+    #[test]
+    fn test_cancelled_append_requires_abort() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let root = tempfile::tempdir().unwrap();
+            let staging = root.path().join("staging");
+            let op = operator(root.path(), Some(&staging));
+            for (path, cancel_close) in [("close", true), ("write", false)] {
+                let mut writer = op
+                    .writer_with(path)
+                    .append(true)
+                    .if_not_exists(true)
+                    .await
+                    .unwrap();
+                writer.write("first").await.unwrap();
+
+                // Poll on the only blocking worker so the file operation stays queued.
+                let mut writer = tokio::task::spawn_blocking(move || {
+                    if cancel_close {
+                        assert!(poll_once(&mut Box::pin(writer.close())).is_pending());
+                    } else {
+                        assert!(poll_once(&mut Box::pin(writer.write("more"))).is_pending());
+                    }
+                    writer
+                })
+                .await
+                .unwrap();
+
+                assert!(writer.close().await.unwrap_err().is_permanent());
+                assert!(writer.write("more").await.unwrap_err().is_permanent());
+                writer.abort().await.unwrap();
+                assert!(!root.path().join(path).exists());
+                assert!(staging_is_empty(&staging));
+            }
+        });
     }
 
     #[test]

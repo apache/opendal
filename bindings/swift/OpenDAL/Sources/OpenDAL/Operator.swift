@@ -189,6 +189,45 @@ public class Operator {
         return exists
     }
 
+    /// Restores a file from its latest deleted state. If the file already
+    /// exists, the default restore succeeds without changing it.
+    ///
+    /// Pass `version` to make a historical version current. Set `ifNotExists`
+    /// to `true` to fail if the file has been recreated. This requires a version.
+    /// Check `capability().restore`, `restoreWithVersion`, and
+    /// `restoreWithIfNotExists` for support.
+    ///
+    /// Throws `OperatorError` on failure, including a directory path, an
+    /// unsupported operation or option, or a NUL character (U+0000) in the
+    /// path or version.
+    ///
+    /// ```swift
+    /// try op.blockingRestore("notes.txt")
+    /// try op.blockingRestore("report.csv", version: savedVersion, ifNotExists: true)
+    /// ```
+    public func blockingRestore(
+        _ path: String,
+        version: String? = nil,
+        ifNotExists: Bool = false
+    ) throws {
+        try Self.validatePath(path)
+        if version?.utf8.contains(0) == true {
+            throw OperatorError(
+                code: OPENDAL_UNEXPECTED,
+                message: "Version contains a NUL character (U+0000)."
+            )
+        }
+
+        let options = opendal_restore_options_new()
+        defer { opendal_restore_options_free(options) }
+        opendal_restore_options_set_version(options, version)
+        opendal_restore_options_set_if_not_exists(options, ifNotExists)
+
+        if let err = opendal_operator_restore_with(nativeOp, path, options) {
+            throw OperatorError(consuming: err)
+        }
+    }
+
     /// Deletes the path without recursion. Deleting a missing file succeeds.
     /// The service must support delete. Throws `OperatorError` on failure or
     /// if the path contains a NUL character (U+0000).

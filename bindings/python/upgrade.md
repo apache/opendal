@@ -6,6 +6,12 @@ Custom builds can no longer enable `services-tikv`. If you enabled it,
 replace operators that use the `tikv` scheme.
 See the [TiKV migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-tikv-service-removal).
 
+## Native monoiofs service removal
+
+Custom builds can no longer enable `services-monoiofs`. Use `fs` for
+ordinary local file I/O.
+See the [monoiofs migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-monoiofs-service-removal).
+
 ## Native IPFS and IPMFS service removal
 
 The Python binding removes the `ipfs` and `ipmfs` schemes, `Scheme.Ipfs` and

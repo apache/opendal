@@ -279,9 +279,6 @@ fn init_default_registry_inner(registry: &OperatorRegistry) {
     #[cfg(feature = "services-mongodb")]
     opendal_service_mongodb::register_mongodb_service(registry);
 
-    #[cfg(feature = "services-monoiofs")]
-    opendal_service_monoiofs::register_monoiofs_service(registry);
-
     #[cfg(feature = "services-mysql")]
     opendal_service_mysql::register_mysql_service(registry);
 
@@ -573,8 +570,6 @@ pub mod services {
     pub use opendal_service_moka::*;
     #[cfg(feature = "services-mongodb")]
     pub use opendal_service_mongodb::*;
-    #[cfg(feature = "services-monoiofs")]
-    pub use opendal_service_monoiofs::*;
     #[cfg(feature = "services-mysql")]
     pub use opendal_service_mysql::*;
     #[cfg(feature = "services-obs")]

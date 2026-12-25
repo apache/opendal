@@ -194,9 +194,6 @@ services-mini-moka = ["opendal/services-mini-moka"]
 services-minio = ["opendal/services-minio"]
 services-moka = ["opendal/services-moka"]
 services-mongodb = ["opendal/services-mongodb"]
-services-monoiofs = [
-  "opendal/services-monoiofs",
-] # FIXME EXCLUDED: Needs tests/ maintenance
 services-mysql = ["opendal/services-mysql"]
 services-neon = ["opendal/services-neon"]
 services-obs = ["opendal/services-obs"]

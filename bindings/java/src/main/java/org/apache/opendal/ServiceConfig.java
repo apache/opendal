@@ -3410,35 +3410,6 @@ public interface ServiceConfig {
     }
 
     /**
-     * Configuration for service monoiofs.
-     */
-    @Builder
-    @Data
-    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-    class Monoiofs implements ServiceConfig {
-        /**
-         * <p>The Root of this backend.</p>
-         * <p>All operations will happen under this root.</p>
-         * <p>Building the operator will return error if not set.</p>
-         */
-        public final String root;
-
-        @Override
-        public String scheme() {
-            return "monoiofs";
-        }
-
-        @Override
-        public Map<String, String> configMap() {
-            final HashMap<String, String> map = new HashMap<>();
-            if (root != null) {
-                map.put("root", root);
-            }
-            return map;
-        }
-    }
-
-    /**
      * Configuration for service mysql.
      */
     @Builder

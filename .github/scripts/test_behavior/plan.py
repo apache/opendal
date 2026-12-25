@@ -307,7 +307,6 @@ def _filter_binding_cases(
                 "hf",
                 "hdfs",
                 "hdfs_native",
-                "monoiofs",
                 "rocksdb",
             ]
         ]

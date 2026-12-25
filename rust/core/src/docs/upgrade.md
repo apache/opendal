@@ -11,6 +11,17 @@ endpoints and TLS settings. OpenDAL used absolute paths rooted at `/` as
 keys. Verify the leading slash and key bytes against existing records before
 writing. To defer migration, pin a release that includes the service.
 
+## Native monoiofs service removal
+
+OpenDAL removes the `services-monoiofs` feature, the `opendal-service-monoiofs`
+crate, and `opendal::services::{Monoiofs, MonoiofsConfig}`. The default
+registry returns `ErrorKind::Unsupported` for the `monoiofs` scheme.
+
+For ordinary local file I/O, enable `services-fs` and use `opendal::services::Fs`
+or the `fs` scheme with the same root. The `fs` service does not reproduce
+the `monoio` runtime’s I/O behavior. If you rely on that behavior, use
+`monoio` directly or pin an earlier release that includes `monoiofs`.
+
 ## Native IPFS and IPMFS service removal
 
 OpenDAL removes the `ipfs` gateway reader and the `ipmfs` service for Kubo's
@@ -59,15 +70,6 @@ path-style mode and relied on prefix stripping should set `endpoint` directly to
 the parent host (for example `https://store.test:9100`). Virtual-hosted-style
 mode, standard AWS S3 endpoint normalization, and region detection for AWS, R2,
 OSS, and Neon are unchanged.
-
-## `monoiofs` deprecation
-
-OpenDAL now marks `monoiofs` as deprecated in the documentation. For ordinary
-local file I/O, enable `services-fs` and use `opendal::services::Fs`. The `fs`
-service does not reproduce the `monoio` runtime's I/O behavior.
-
-The `services-monoiofs` feature and the existing API remain available.
-No removal version has been set.
 
 ## Removed `docs::rfcs` module
 

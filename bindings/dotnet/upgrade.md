@@ -6,6 +6,13 @@ The default .NET build drops the `tikv` scheme and removes
 `OpenDAL.ServiceConfig.TikvServiceConfig`.
 See the [TiKV migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-tikv-service-removal).
 
+## Native monoiofs service removal
+
+The .NET binding removes `OpenDAL.ServiceConfig.MonoiofsServiceConfig`.
+Unix builds also lose the `monoiofs` scheme. Use `FsServiceConfig` for
+ordinary local file I/O.
+See the [monoiofs migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-monoiofs-service-removal).
+
 ## Native IPFS and IPMFS service removal
 
 The .NET binding removes `IpfsServiceConfig` and `IpmfsServiceConfig` from

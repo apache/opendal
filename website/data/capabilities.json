@@ -2484,23 +2484,6 @@
       }
     },
     {
-      "name": "monoiofs",
-      "scheme": "monoiofs",
-      "native": {
-        "copy": true,
-        "create_dir": true,
-        "delete": true,
-        "dir_stat": true,
-        "read": true,
-        "rename": true,
-        "rename_with_if_not_exists": "Linux only",
-        "shared": true,
-        "stat": true,
-        "write": true,
-        "write_can_append": true
-      }
-    },
-    {
       "name": "mysql",
       "scheme": "mysql",
       "native": {

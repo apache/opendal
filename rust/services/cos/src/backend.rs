@@ -594,14 +594,8 @@ fn redact_endpoint(endpoint: &str) -> String {
     let rest = &redacted[trimmed_start..];
     let authority_start = rest
         .split_once("://")
-        // Without a valid scheme, "://" can only come from a nested value.
-        .filter(|(scheme, _)| {
-            !scheme.is_empty()
-                && scheme.as_bytes()[0].is_ascii_alphabetic()
-                && scheme
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
-        })
+        // Ignore "://" that only appears inside a path, query, or fragment.
+        .filter(|(scheme, _)| !scheme.contains(['/', '?', '#']))
         .map(|(scheme, _)| trimmed_start + scheme.len() + 3)
         .or_else(|| rest.starts_with("//").then_some(trimmed_start + 2))
         .unwrap_or(trimmed_start);
@@ -809,6 +803,10 @@ mod tests {
             (
                 "//test-user:test-secret@cos.example.com?token=query-secret",
                 "//[REDACTED]@cos.example.com?token=[REDACTED]",
+            ),
+            (
+                "not_a_scheme://test-user:test-secret@cos.example.com?token=query-secret",
+                "not_a_scheme://[REDACTED]@cos.example.com?token=[REDACTED]",
             ),
             (
                 "/just/a/path?password=query-secret",

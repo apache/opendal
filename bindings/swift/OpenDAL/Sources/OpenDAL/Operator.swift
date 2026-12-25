@@ -460,6 +460,28 @@ public class Operator {
         }
     }
 
+    /// Moves a file within this operator according to `options`.
+    /// The service must support rename. Throws `OperatorError` on failure,
+    /// including directory paths, identical normalized paths, or embedded NUL
+    /// characters (U+0000) in either path.
+    @_disfavoredOverload
+    public func blockingRename(
+        _ source: String,
+        to destination: String,
+        options: RenameOptions
+    ) throws {
+        try Self.validatePath(source)
+        try Self.validatePath(destination)
+
+        let nativeOptions = opendal_rename_options_new()
+        defer { opendal_rename_options_free(nativeOptions) }
+        opendal_rename_options_set_if_not_exists(nativeOptions, options.ifNotExists)
+
+        if let err = opendal_operator_rename_with(nativeOp, source, destination, nativeOptions) {
+            throw OperatorError(consuming: err)
+        }
+    }
+
     static func validatePath(_ path: String) throws {
         // The C API treats the first NUL byte as the end of the path.
         if path.utf8.contains(0) {

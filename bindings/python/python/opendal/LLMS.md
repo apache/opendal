@@ -57,12 +57,14 @@ whether the object existed.
 import asyncio
 import opendal
 
+
 async def main():
     op = opendal.AsyncOperator.from_uri("memory://")
     await op.write("hello.txt", b"Hello")
     async with await op.open("hello.txt", "rb") as source:
         assert await source.read() == b"Hello"
     await op.delete("hello.txt")
+
 
 asyncio.run(main())
 ```

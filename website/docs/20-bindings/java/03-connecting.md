@@ -14,6 +14,50 @@ for the services included in the release and how to enable others.
 
 ## Build an operator
 
+### From an operator URI
+
+Pass a trusted URI to `Operator.fromUri` or `AsyncOperator.fromUri`. Both accept an
+optional `Map<String, String>` of extra options.
+
+```java
+import java.util.Collections;
+import org.apache.opendal.AsyncExecutor;
+import org.apache.opendal.AsyncOperator;
+import org.apache.opendal.Operator;
+
+try (Operator op = Operator.fromUri("memory://")) {
+    op.write("example.txt", "Hello, OpenDAL!");
+}
+
+try (AsyncExecutor executor = AsyncExecutor.createTokioExecutor(2);
+     AsyncOperator op = AsyncOperator.fromUri(
+         "memory:///?layers=timeout&layer.timeout.timeout=5s",
+         Collections.singletonMap("layer.timeout.timeout", "2s"), executor)) {
+    op.write("example.txt", "Hello, OpenDAL!").join();
+}
+```
+
+For a dedicated executor without extra options, use `AsyncOperator.fromUri(uri, executor)`.
+Keep the executor open until the operator finishes its work. For the default
+executor, omit the executor argument. A bare `null` second argument is ambiguous
+between the map and executor overloads.
+
+OpenDAL decodes query keys and values and compares keys ignoring ASCII case.
+The last query value wins. Map values override matching keys, even with an
+empty string. Use one spelling per key in the map. Each service decides how
+URI components such as the bucket and path interact with options.
+
+Use `context.<name>.<field>` to configure runtime resources such as
+`context.http.connect_timeout`. List layers from inner to outer in `layers`
+and configure each with `layer.<name>.<field>`. In the example, the map changes
+the timeout to two seconds and the URI still selects the timeout layer.
+
+Only use trusted URIs and options. Unmatched query options remain active.
+For external URLs, build a new configuration from validated, allowlisted
+components and supply your own credentials, context and layers.
+See [Operator configuration](../../04-specifications/04-operator-configuration.mdx)
+for precedence and errors.
+
 ### From a scheme and map
 
 The first argument is the service scheme; configuration follows as a

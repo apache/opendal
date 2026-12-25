@@ -21,6 +21,7 @@ package org.apache.opendal;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -60,6 +61,32 @@ public class Operator extends NativeObject {
         try (final AsyncOperator operator = AsyncOperator.of(scheme, map)) {
             return operator.blocking();
         }
+    }
+
+    /**
+     * Creates a blocking operator from a trusted URI such as {@code memory://}.
+     *
+     * @see #fromUri(String, Map)
+     */
+    public static Operator fromUri(String uri) {
+        return of(uri, Collections.emptyMap());
+    }
+
+    /**
+     * Creates a blocking operator from a trusted URI and extra options.
+     *
+     * <p>OpenDAL decodes query options and compares keys ignoring ASCII case. The last query value
+     * wins, then the map overrides matching keys only. Services resolve conflicts with URI components.
+     * Use {@code context.<name>.<field>} for runtime resources, {@code layers} for the comma-separated
+     * list of layers (inner to outer), and {@code layer.<name>.<field>} for their options.</p>
+     *
+     * @param uri a trusted operator URI
+     * @param options trusted extra options, with one spelling per key
+     * @throws OpenDALException with code {@code ConfigInvalid} for URI parse errors or malformed
+     *     scoped keys, or {@code Unsupported} for unregistered services, context providers or listed layers
+     */
+    public static Operator fromUri(String uri, Map<String, String> options) {
+        return of(uri, options);
     }
 
     Operator(long nativeHandle, OperatorInfo info) {

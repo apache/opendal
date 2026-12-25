@@ -123,6 +123,20 @@ public class Main {
 Use the synchronous `Operator` for blocking calls, or `AsyncOperator` for
 `CompletableFuture`-based calls.
 
+## Connect with a URI
+
+Use `Operator.fromUri` or `AsyncOperator.fromUri` with a trusted operator URI.
+An optional `Map<String, String>` overrides matching query options only.
+
+```java
+try (Operator op = Operator.fromUri("memory://")) {
+    op.write("example.txt", "Hello, OpenDAL!");
+}
+```
+
+See [Connecting to your storage](../../website/docs/20-bindings/java/03-connecting.md#from-an-operator-uri)
+for executor, layer and context options.
+
 ## Reuse a reader
 
 `Operator.createReader(path, readerOptions)` creates an `OperatorReader` for repeated

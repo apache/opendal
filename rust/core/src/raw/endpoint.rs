@@ -1,0 +1,265 @@
+// Licensed to the Apache Software Foundation (ASF) under one
+// or more contributor license agreements.  See the NOTICE file
+// distributed with this work for additional information
+// regarding copyright ownership.  The ASF licenses this file
+// to you under the Apache License, Version 2.0 (the
+// "License"); you may not use this file except in compliance
+// with the License.  You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+use std::fmt::{self, Debug};
+
+use url::Url;
+
+use crate::{Error, ErrorKind, Result};
+
+/// Formats an unvalidated endpoint in a service configuration's `Debug` output.
+///
+/// Plain values pass through without allocation. For URLs, hide userinfo,
+/// the entire query and the fragment. Hide ambiguous inputs in full. Absolute
+/// Unix socket paths may contain literal @ signs. Paths and hosts otherwise
+/// remain visible, so never use this for opaque credentials or connection strings.
+/// Validate endpoints before using them in a service.
+pub struct RedactedEndpoint<'a>(pub &'a str);
+
+impl Debug for RedactedEndpoint<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let input = self.0;
+        if input.contains(|c: char| c.is_control() || c.is_whitespace()) {
+            return Debug::fmt("[REDACTED]", f);
+        }
+        if !input.contains(['?', '#']) {
+            if !input.contains('@') {
+                return Debug::fmt(input, f);
+            }
+            if let Some(path) = input
+                .strip_prefix("unix:")
+                .or_else(|| input.strip_prefix("redis+unix:"))
+                && path.starts_with('/')
+                && (!path.starts_with("//") || path.starts_with("///"))
+                && !path.contains([',', '\\'])
+                && !path.contains("://")
+            {
+                return Debug::fmt(input, f);
+            }
+        }
+        Debug::fmt(&redact_url(input).unwrap_or_else(|| "[REDACTED]".into()), f)
+    }
+}
+
+fn redact_url(input: &str) -> Option<String> {
+    // Check boundaries before URL parsing can normalize slashes or dot segments.
+    let (base, fragment) = input
+        .split_once('#')
+        .map_or((input, ""), |(s, _)| (s, "#[REDACTED]"));
+    let (base, query) = base
+        .split_once('?')
+        .map_or((base, ""), |(s, _)| (s, "?[REDACTED]"));
+    let (prefix, rest, url) = if let Some(rest) = base.strip_prefix("//") {
+        ("//", rest, Url::parse(&format!("http:{input}")))
+    } else if let Some((scheme, rest)) = base.split_once("://") {
+        (&base[..scheme.len() + 3], rest, Url::parse(input))
+    } else {
+        ("", base, Url::parse(&format!("http://{input}")))
+    };
+    let url = url.ok()?;
+    let authority = rest.split('/').next()?;
+    if !url.has_host()
+        || authority.is_empty()
+        || rest.contains([',', '\\'])
+        || rest.contains("://")
+        || input[prefix.len() + authority.len()..].contains('@')
+    {
+        return None;
+    }
+    let credentials = if authority.contains('@') {
+        "[REDACTED]@"
+    } else {
+        ""
+    };
+    let port = url.port().map(|p| format!(":{p}")).unwrap_or_default();
+    let path = if rest.contains('/') { url.path() } else { "" };
+    Some(format!(
+        "{prefix}{credentials}{}{port}{path}{query}{fragment}",
+        url.host_str()?
+    ))
+}
+
+/// Checks an HTTP service base endpoint without changing its spelling.
+///
+/// Accepts a host with optional port and base path, optionally prefixed by
+/// http:// or https://. The service chooses its own default scheme. Rejects
+/// userinfo, queries, fragments, whitespace, controls and backslashes with
+/// `ConfigInvalid`. Errors never include the input or parser diagnostics.
+pub fn validate_http_endpoint(endpoint: &str) -> Result<()> {
+    let invalid = || Error::new(ErrorKind::ConfigInvalid, "invalid HTTP endpoint");
+    if endpoint.contains(['@', '?', '#', '\\'])
+        || endpoint.contains(|c: char| c.is_control() || c.is_whitespace())
+    {
+        return Err(invalid());
+    }
+    let (authority_path, url) = match endpoint.split_once("://") {
+        Some((scheme, rest))
+            if scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https") =>
+        {
+            (rest, endpoint.into())
+        }
+        Some(_) => return Err(invalid()),
+        None => (
+            endpoint,
+            std::borrow::Cow::Owned(format!("http://{endpoint}")),
+        ),
+    };
+    let authority = authority_path.split('/').next().unwrap_or_default();
+    if authority.is_empty()
+        || authority.ends_with(':')
+        || authority.contains(['%', ','])
+        || !Url::parse(&url).is_ok_and(|url| url.has_host())
+        || url.parse::<http::Uri>().is_err()
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn endpoint_debug_preserves_plain_values_and_socket_paths() {
+        for input in [
+            "https://host:443/path",
+            "redis://127.0.0.1:6379/0",
+            "unix:/tmp/a@b",
+            "unix:///tmp/a@b",
+            "redis+unix:/tmp/a@b",
+            "redis+unix:///tmp/a@b",
+        ] {
+            assert_eq!(
+                format!("{:?}", Some(RedactedEndpoint(input))),
+                format!("{:?}", Some(input))
+            );
+        }
+    }
+
+    #[test]
+    fn endpoint_debug_hides_credentials_and_entire_parameters() {
+        for (input, expected) in [
+            (
+                "https://test-user:{{PASSWORD_5pjqqgs9}}@example.com/static?token=secret#secret",
+                "https://[REDACTED]@example.com/static?[REDACTED]#[REDACTED]",
+            ),
+            (
+                "//test-user:{{PASSWORD_5pjqqgs9}}@host?secret",
+                "//[REDACTED]@host?[REDACTED]",
+            ),
+            (
+                "test-user:{{PASSWORD_5pjqqgs9}}@[::1]:123",
+                "[REDACTED]@[::1]:123",
+            ),
+            (
+                "tcp://test-user:{{PASSWORD_5pjqqgs9}}@127.0.0.1?password=secret",
+                "tcp://[REDACTED]@127.0.0.1?[REDACTED]",
+            ),
+            ("host#secret", "host#[REDACTED]"),
+            (
+                "unix://test-user:{{PASSWORD_5pjqqgs9}}@host",
+                "unix://[REDACTED]@host",
+            ),
+        ] {
+            assert_eq!(
+                format!("{:?}", RedactedEndpoint(input)),
+                format!("{expected:?}")
+            );
+        }
+    }
+
+    #[test]
+    fn endpoint_debug_hides_ambiguous_values_in_full() {
+        for input in [
+            "test-user:{{PASSWORD_5pjqqgs9}}@[malformed-ipv6?url=https://example.invalid",
+            "redis://test-user:{{PASSWORD_5pjqqgs9}}@:6379?password=secret",
+            "redis+unix://test-user:{{PASSWORD_5pjqqgs9}}@",
+            "unix://test-user:{{PASSWORD_5pjqqgs9}}@",
+            "unix:///tmp/a@b?secret",
+            " redis://test-user:{{PASSWORD_5pjqqgs9}}@host",
+            "\u{1}t\tcp:/\n/test-user:se\rcret@host",
+            "re dis://test-user:{{PASSWORD_5pjqqgs9}}@host",
+            "redis:/ /test-user:{{PASSWORD_5pjqqgs9}}@host",
+            "re_dis://test-user:{{PASSWORD_5pjqqgs9}}@host",
+            "redis://:/secret@host",
+            "redis://test-user:{{PASSWORD_zjq4zlw3}}?secret@host",
+            "redis://test-user:{{PASSWORD_zjq4zlw3}}#secret@host",
+            "redis://test-user:p@ss/secret@host/..",
+            "redis://[malformed-ipv6?x=secret@a&token=secret",
+            "redis://test-user:{{PASSWORD_5pjqqgs9}},rest://x@host",
+            "redis://one,redis://test-user:{{PASSWORD_5pjqqgs9}}@two",
+            "https://one/path,test-user:{{PASSWORD_5pjqqgs9}}@two",
+            "host/path://secret?x",
+            "https:///test-user:{{PASSWORD_5pjqqgs9}}@host",
+            "https://test-user:{{PASSWORD_5pjqqgs9}}\\@host",
+            "/just/a/path?password=secret",
+            "bad host",
+            "host\0",
+        ] {
+            assert_eq!(
+                format!("{:?}", RedactedEndpoint(input)),
+                r#""[REDACTED]""#,
+                "{input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn http_endpoint_accepts_optional_scheme_port_and_path() {
+        for input in [
+            "host",
+            "localhost:9000/base",
+            "[::1]:9000",
+            "http://host:80",
+            "https://host:443/base/%2F/",
+        ] {
+            validate_http_endpoint(input).unwrap();
+        }
+    }
+
+    #[test]
+    fn http_endpoint_errors_never_echo_input() {
+        for input in [
+            "",
+            " secret",
+            "host/secret path",
+            "host\n",
+            "host\\secret",
+            "/secret",
+            "//host",
+            "http:///host",
+            "https://",
+            "ftp://host",
+            "https://:443",
+            "host:",
+            "host:65536",
+            "https://@host",
+            "test-user:{{PASSWORD_5pjqqgs9}}@host",
+            "host?secret",
+            "host#secret",
+            "https://test-user:{{PASSWORD_5pjqqgs9}}@[malformed-ipv6",
+            "oss://test-user:{{PASSWORD_5pjqqgs9}}@[malformed-ipv6?x-oss-security-token=secret",
+            "cos://test-user:{{PASSWORD_5pjqqgs9}}@[malformed-ipv6?q-signature=secret",
+            "not_a_scheme://test-user:{{PASSWORD_5pjqqgs9}}@host?token=secret",
+        ] {
+            let err = validate_http_endpoint(input).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+            assert!(!format!("{err} {err:?}").contains("secret"));
+        }
+    }
+}

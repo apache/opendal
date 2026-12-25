@@ -71,6 +71,43 @@ documentation). Historical RFCs remain available on their original GitHub pull
 requests and in git history; new design proposals live in
 [GitHub Discussions (Proposals)](https://github.com/apache/opendal/discussions/categories/proposals).
 
+## HDFS Native uses hdfs-native 0.16
+
+`services-hdfs-native` uses `hdfs-native` 0.16. These changes affect existing
+users:
+
+- The client applies its umask to new files and directories, including the
+  parent directories that `rename` creates. With the default umask `022`,
+  directories get mode `0755` instead of `0777`, and files keep `0644`. With
+  another umask, file modes change too: umask `002` gives `0664` files. To keep
+  `0777` directories, set `fs.permissions.umask-mode` to `000`. Files then get
+  `0666`.
+- New files take `dfs.blocksize` and `dfs.replication` from the client's Hadoop
+  configuration. To keep the NameNode's defaults, remove these keys from
+  `options` and from the client's configuration files.
+- Building the service fails with `ConfigInvalid` when the umask, block size or
+  replication value cannot be parsed.
+- For a service without `kerberos_*` settings, a token for the NameNode in
+  `HADOOP_TOKEN_FILE_LOCATION` now takes precedence over the Kerberos ticket
+  cache, and over `user` with simple authentication. The NameNode then treats
+  the token's owner as the caller.
+- When `dfs.namenode.kerberos.principal` is set, the NameNode must have that
+  principal. Correct a wrong value, or remove it. With `_HOST` and a NameNode IP
+  address that has no reverse DNS name, set the exact principal.
+- With `kerberos` authentication, the client no longer falls back to simple
+  authentication. Set `ipc.client.fallback-to-simple-auth-allowed` to `true` to
+  allow it.
+- The client enforces `hadoop.rpc.protection`. Include the level that the
+  NameNode requires, or remove the property. With simple authentication, the
+  list must include `authentication`.
+- An `AccessControlException` that ends the NameNode connection, for example
+  when the NameNode rejects simple authentication, now fails with
+  `PermissionDenied` instead of `Unexpected`.
+
+The
+[`HdfsNative` documentation](https://docs.rs/opendal-service-hdfs-native/latest/opendal_service_hdfs_native/struct.HdfsNative.html)
+describes these rules.
+
 # Upgrade to v0.60
 
 This guide covers the upgrade from OpenDAL core 0.59.5 to 0.60.0. Bindings and

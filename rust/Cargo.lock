@@ -85,15 +85,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
 
 [[package]]
-name = "android_system_properties"
-version = "0.1.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ae221649c9976a6f6c56ae1facf410f3ddb33cc661c4b7b61020a912d4237fbc"
-dependencies = [
- "libc",
-]
-
-[[package]]
 name = "anes"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1445,12 +1436,10 @@ version = "0.4.45"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
 dependencies = [
- "iana-time-zone",
  "js-sys",
  "num-traits",
  "serde",
  "wasm-bindgen",
- "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -4870,17 +4859,17 @@ dependencies = [
 
 [[package]]
 name = "hadoop-native"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a5efbb02ecd9d527240824f7007d58727a272b0253a84eef9356cb06e49715fb"
+checksum = "57a3a6c7b9d629417768ead7a528b6ed5ff05530593a01ff37314942341547ba"
 dependencies = [
  "base64 0.23.1",
  "bumpalo",
  "bytes",
  "cbc",
- "chrono",
  "cipher",
  "des",
+ "dns-lookup",
  "hex",
  "hmac 0.13.0",
  "libloading 0.9.1",
@@ -4892,6 +4881,7 @@ dependencies = [
  "regex",
  "roxmltree",
  "socket2 0.6.5",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "uuid",
@@ -4990,14 +4980,13 @@ dependencies = [
 
 [[package]]
 name = "hdfs-native"
-version = "0.15.1"
+version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "89a1f466ea97a0d46da199e0fcb1683c4bed13b3972e7b19fcad98bc2bd54f90"
+checksum = "7d8ea9b9b6096d0ea4517616b156aac736a01adcfa2a5c824389c627eef78d3e"
 dependencies = [
  "aes",
  "base64 0.23.1",
  "bytes",
- "chrono",
  "cipher",
  "crc",
  "crc32c",
@@ -5008,7 +4997,6 @@ dependencies = [
  "hadoop-native",
  "log",
  "num-traits",
- "once_cell",
  "prost 0.14.6",
  "rand 0.10.5",
  "regex",
@@ -5547,30 +5535,6 @@ name = "i_tree"
 version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "35e6d558e6d4c7b82bc51d9c771e7a927862a161a7d87bf2b0541450e0e20915"
-
-[[package]]
-name = "iana-time-zone"
-version = "0.1.65"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e31bc9ad994ba00e440a8aa5c9ef0ec67d5cb5e5cb0cc7f8b744a35b389cc470"
-dependencies = [
- "android_system_properties",
- "core-foundation-sys",
- "iana-time-zone-haiku",
- "js-sys",
- "log",
- "wasm-bindgen",
- "windows-core 0.62.2",
-]
-
-[[package]]
-name = "iana-time-zone-haiku"
-version = "0.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f31827a206f56af32e590ba56d5d2d085f558508192593743f16b2306495269f"
-dependencies = [
- "cc",
-]
 
 [[package]]
 name = "icu_collections"
@@ -10721,9 +10685,9 @@ dependencies = [
 
 [[package]]
 name = "roxmltree"
-version = "0.21.2"
+version = "0.21.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9da7f59328b09405b181fee1018925fad50f157afb43c0c0f5c522c256dd5907"
+checksum = "4a9cd7b33b8883867a277a43930e18c9ba8a6e0c4950fddc95e4bab50609787a"
 dependencies = [
  "memchr",
 ]

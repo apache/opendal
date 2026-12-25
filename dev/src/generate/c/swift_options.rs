@@ -57,24 +57,50 @@ fn render(options: &OptionsStruct) -> Result<String> {
     );
     let mut fields = Vec::new();
     for field in &options.fields {
-        let mut doc = swift_docs(&field.doc);
+        // The C reader exposes no metadata to inspect the checksum hint (#9316).
+        if options.name == "ReadOptions" && field.name == "checksum" {
+            continue;
+        }
         let (ty, default) = match field.kind {
+            OptionKind::BytesRange => ("BytesRange", ".from(0)"),
+            OptionKind::OptionU64 => ("UInt64?", "nil"),
+            OptionKind::OptionTimestamp => ("Int64?", "nil"),
             OptionKind::Bool => ("Bool", "false"),
             OptionKind::Usize => ("UInt", "0"),
             OptionKind::OptionUsize => ("UInt?", "nil"),
             OptionKind::OptionString => ("String?", "nil"),
-            OptionKind::OptionTimestamp => {
-                doc.push(String::new());
-                doc.push("Use milliseconds since the Unix epoch. An out-of-range value".into());
-                doc.push("fails the operation with `OPENDAL_CONFIG_INVALID`.".into());
-                ("Int64?", "nil")
-            }
             kind => anyhow::bail!(
                 "unsupported Swift option {}.{}: {kind:?}",
                 options.name,
                 field.name
             ),
         };
+        let mut doc =
+            match (options.name.as_str(), field.name.as_str()) {
+                ("ReadOptions", "range") => vec![
+                    "Select the bytes to read. The default `.from(0)` reads the whole file.".into(),
+                    "Use `.bounded(offset: 0, length: 1024)` for the first 1024 bytes,".into(),
+                    "`.from(1024)` for the rest, or `.suffix(1024)` for up to the last 1024 bytes."
+                        .into(),
+                ],
+                ("ReadOptions", "limit") => {
+                    // Swift has no Writer::copy_from_options.
+                    let limit = field.doc.strip_suffix(&[
+                    String::new(),
+                    "[`crate::Writer::copy_from_options`] copies at most the same number of".into(),
+                    "bytes from the start of the selected range.".into(),
+                ]).context("review the Swift ReadOptions.limit documentation")?;
+                    swift_docs(limit)
+                }
+                ("ReadOptions", "gap") => {
+                    vec!["A read selects a single range, so `gap` has no effect.".into()]
+                }
+                _ => swift_docs(&field.doc),
+            };
+        if field.kind == OptionKind::OptionTimestamp {
+            doc.push(String::new());
+            doc.push("Use milliseconds since the Unix epoch. Out-of-range values fail with `OPENDAL_CONFIG_INVALID`.".into());
+        }
         fields.push(Field {
             name: lower_first(&to_pascal(&field.name)),
             ty,
@@ -107,6 +133,10 @@ fn swift_docs(lines: &[String]) -> Vec<String> {
                         "Deleter" => "BlockingDeleter",
                         "Self::recursive" => "recursive",
                         "start_after" => "startAfter",
+                        "content_length_hint" => "contentLengthHint",
+                        "Some(0)" => "0",
+                        "None" => "nil",
+                        "ErrorKind::RangeNotSatisfied" => "OPENDAL_RANGE_NOT_SATISFIED",
                         "layers::SimulateLayer" => "SimulateLayer",
                         "ErrorKind::NotFound" => "OPENDAL_NOT_FOUND",
                         "ErrorKind::ConditionNotMatch" => "OPENDAL_CONDITION_NOT_MATCH",
@@ -243,9 +273,7 @@ mod tests {
             expected.extend(swift_docs(&field.doc));
             if field.kind == OptionKind::OptionTimestamp {
                 expected.push(String::new());
-                expected
-                    .push("Use milliseconds since the Unix epoch. An out-of-range value".into());
-                expected.push("fails the operation with `OPENDAL_CONFIG_INVALID`.".into());
+                expected.push("Use milliseconds since the Unix epoch. Out-of-range values fail with `OPENDAL_CONFIG_INVALID`.".into());
             }
         }
         assert_eq!(docs, expected);
@@ -260,6 +288,84 @@ mod tests {
             "OPENDAL_NOT_FOUND",
             "OPENDAL_CONDITION_NOT_MATCH",
             "OPENDAL_UNSUPPORTED",
+        ] {
+            assert!(swift.contains(&format!("`{token}`")), "missing {token}");
+        }
+    }
+
+    #[test]
+    fn test_read_options_surface_and_docs() {
+        let workspace = crate::workspace_dir();
+        let options = core_options::parse(&workspace.join("rust/core/src/types/options.rs"))
+            .unwrap()
+            .into_iter()
+            .find(|item| item.name == "ReadOptions")
+            .unwrap();
+        let swift = render(&options).unwrap();
+        let members: Vec<_> = swift
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("public var "))
+            .collect();
+        assert_eq!(
+            members,
+            [
+                "range: BytesRange",
+                "limit: UInt64?",
+                "version: String?",
+                "ifMatch: String?",
+                "ifNoneMatch: String?",
+                "ifVersionMatch: String?",
+                "ifVersionNotMatch: String?",
+                "ifModifiedSince: Int64?",
+                "ifUnmodifiedSince: Int64?",
+                "contentLengthHint: UInt64?",
+                "concurrent: UInt",
+                "chunk: UInt?",
+                "gap: UInt?",
+                "overrideContentType: String?",
+                "overrideCacheControl: String?",
+                "overrideContentDisposition: String?",
+            ]
+        );
+        let docs: Vec<_> = swift
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("///"))
+            .map(str::trim_start)
+            .collect();
+        let mut expected = swift_docs(&options.doc);
+        for field in &options.fields {
+            match field.name.as_str() {
+                "checksum" => continue,
+                "range" => expected.extend([
+                    "Select the bytes to read. The default `.from(0)` reads the whole file."
+                        .to_string(),
+                    "Use `.bounded(offset: 0, length: 1024)` for the first 1024 bytes,".into(),
+                    "`.from(1024)` for the rest, or `.suffix(1024)` for up to the last 1024 bytes."
+                        .into(),
+                ]),
+                "gap" => {
+                    expected.push("A read selects a single range, so `gap` has no effect.".into())
+                }
+                "limit" => {
+                    let end = field.doc.iter().rposition(String::is_empty).unwrap();
+                    expected.extend(swift_docs(&field.doc[..end]));
+                }
+                _ => expected.extend(swift_docs(&field.doc)),
+            }
+            if field.kind == OptionKind::OptionTimestamp {
+                expected.push(String::new());
+                expected.push("Use milliseconds since the Unix epoch. Out-of-range values fail with `OPENDAL_CONFIG_INVALID`.".into());
+            }
+        }
+        assert_eq!(docs, expected);
+        for token in [
+            "Capability.readWithIfMatch",
+            "Capability.readWithIfVersionNotMatch",
+            "Capability.readWithIfUnmodifiedSince",
+            "contentLengthHint",
+            "OPENDAL_RANGE_NOT_SATISFIED",
+            "OPENDAL_CONFIG_INVALID",
+            "nil",
         ] {
             assert!(swift.contains(&format!("`{token}`")), "missing {token}");
         }

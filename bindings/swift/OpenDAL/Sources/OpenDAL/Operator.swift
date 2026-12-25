@@ -88,9 +88,7 @@ public class Operator {
     /// Signs a read request for a service that supports `presignRead`.
     /// Throws `OperatorError` if signing fails or the path contains a NUL character.
     public func blockingPresignRead(_ path: String, expiresInSeconds: UInt64) throws -> PresignedRequest {
-        try presign(path) { path, request in
-            opendal_operator_presign_read(nativeOp, path, expiresInSeconds, &request)
-        }
+        try blockingPresignRead(path, expiresInSeconds: expiresInSeconds, options: ReadOptions())
     }
 
     /// Signs a write request for a service that supports `presignWrite`.
@@ -198,14 +196,7 @@ public class Operator {
     /// Reads an entire file. The service must support read.
     /// Throws `OperatorError` if the read fails or the path contains a NUL character.
     public func blockingRead(_ path: String) throws -> Data {
-        try Self.validatePath(path)
-
-        var data = opendal_bytes()
-        if let err = opendal_operator_read(nativeOp, path, &data) {
-            throw OperatorError(consuming: err)
-        }
-
-        return Data(openDALBytes: data)
+        try blockingRead(path, options: ReadOptions())
     }
 
     /// Opens a seekable reader for a file. The service must support read.
@@ -473,8 +464,41 @@ public class Operator {
     }
 }
 
-// Keep new overloads out of the existing Operator vtable.
+// Keep the original method slots intact for existing callers.
 extension Operator {
+    /// Signs a read with a byte range, conditions, or response header overrides.
+    /// Throws `OperatorError` if `limit` is set, the path or a string option
+    /// contains a NUL character, or signing fails.
+    @_disfavoredOverload
+    public func blockingPresignRead(
+        _ path: String, expiresInSeconds: UInt64, options: ReadOptions
+    ) throws -> PresignedRequest {
+        try options.withNativeOptions { nativeOptions in
+            try presign(path) { path, request in
+                opendal_operator_presign_read_with(nativeOp, path, expiresInSeconds, nativeOptions, &request)
+            }
+        }
+    }
+
+    /// Reads a file with the selected range, byte limit, and conditions.
+    /// Throws `OperatorError` if the read fails or the path or a string option
+    /// contains a NUL character.
+    ///
+    /// ```swift
+    /// let tail = try op.blockingRead("events.log", options: ReadOptions(range: .suffix(4096)))
+    /// ```
+    @_disfavoredOverload
+    public func blockingRead(_ path: String, options: ReadOptions) throws -> Data {
+        try Self.validatePath(path)
+        return try options.withNativeOptions { nativeOptions in
+            var data = opendal_bytes()
+            if let err = opendal_operator_read_with(nativeOp, path, nativeOptions, &data) {
+                throw OperatorError(consuming: err)
+            }
+            return Data(openDALBytes: data)
+        }
+    }
+
     /// Returns metadata for the selected version when all supplied conditions hold.
     /// Throws `OperatorError` if stat fails or the path or a string option contains a NUL character.
     @_disfavoredOverload

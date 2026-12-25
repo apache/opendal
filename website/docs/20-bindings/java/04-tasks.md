@@ -234,6 +234,28 @@ Pass a trailing slash to limit recursive deletion to the directory. On
 prefix-based services, `"a"` can also match entries under `"ab/"`. You can also
 use `op.removeAll("a/")` for recursive deletion.
 
+## Restore a file
+
+On services with `op.info.capability.restore`, `op.restore("report.csv")`
+recovers the latest deletion. It succeeds if the file is already live.
+
+To recover a specific version and protect a file recreated at the same path,
+check `restoreWithVersion` and `restoreWithIfNotExists` first.
+
+```java
+import org.apache.opendal.RestoreOptions;
+
+RestoreOptions options = RestoreOptions.builder()
+        .version(versionId)
+        .ifNotExists(true)
+        .build();
+op.restore("report.csv", options);
+```
+
+`ifNotExists(true)` requires a version. A live file at the restore path
+causes `ConditionNotMatch`. `AsyncOperator.restore` accepts the same options
+and returns a `CompletableFuture<Void>`.
+
 ## Create a directory
 
 ```java

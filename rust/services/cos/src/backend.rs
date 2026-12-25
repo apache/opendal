@@ -185,7 +185,7 @@ impl Builder for CosBuilder {
             Some(endpoint) => endpoint.parse::<Uri>().map_err(|err| {
                 Error::new(ErrorKind::ConfigInvalid, "endpoint is invalid")
                     .with_context("service", COS_SCHEME)
-                    .with_context("endpoint", endpoint)
+                    .with_context("endpoint", redact_endpoint(endpoint))
                     .set_source(err)
             }),
             None => Err(Error::new(ErrorKind::ConfigInvalid, "endpoint is empty")
@@ -572,7 +572,7 @@ fn build_endpoint(uri: &Uri, bucket: &str) -> Result<String> {
     let host = uri.host().ok_or_else(|| {
         Error::new(ErrorKind::ConfigInvalid, "endpoint host is empty")
             .with_context("service", COS_SCHEME)
-            .with_context("endpoint", uri.to_string())
+            .with_context("endpoint", redact_endpoint(&uri.to_string()))
     })?;
 
     // If the endpoint already carries the bucket as its leftmost label, don't add it twice.
@@ -584,6 +584,28 @@ fn build_endpoint(uri: &Uri, bucket: &str) -> Result<String> {
         Some(port) => format!("{scheme}://{bucket}.{host}:{port}"),
         None => format!("{scheme}://{bucket}.{host}"),
     })
+}
+
+fn redact_endpoint(endpoint: &str) -> String {
+    let mut redacted = endpoint.to_string();
+    let trimmed_start = redacted
+        .find(|c: char| !c.is_ascii_whitespace())
+        .unwrap_or(redacted.len());
+    let rest = &redacted[trimmed_start..];
+    let authority_start = rest
+        .split_once("://")
+        // Ignore "://" that only appears inside a path, query, or fragment.
+        .filter(|(scheme, _)| !scheme.contains(['/', '?', '#']))
+        .map(|(scheme, _)| trimmed_start + scheme.len() + 3)
+        .or_else(|| rest.starts_with("//").then_some(trimmed_start + 2))
+        .unwrap_or(trimmed_start);
+    let end = redacted[authority_start..]
+        .find(['/', '?', '#'])
+        .map_or(redacted.len(), |offset| authority_start + offset);
+    if let Some(offset) = redacted[authority_start..end].rfind('@') {
+        redacted.replace_range(authority_start..authority_start + offset, "[REDACTED]");
+    }
+    HttpUri::new(redacted).redacted_uri().to_string()
 }
 
 #[cfg(test)]
@@ -756,6 +778,56 @@ mod tests {
                 build_endpoint(&uri, "b").is_err(),
                 "expected an error for {raw}"
             );
+        }
+    }
+
+    #[test]
+    fn invalid_endpoint_errors_redact_credentials() {
+        let cases = [
+            (
+                "https://test-user:test-secret@[malformed-ipv6",
+                "https://[REDACTED]@[malformed-ipv6",
+            ),
+            (
+                "https://test-user:p@ssword@cos.example.com/bad path?x-cos-security-token=query-secret",
+                "https://[REDACTED]@cos.example.com/bad path?x-cos-security-token=[REDACTED]",
+            ),
+            (
+                "cos://test-user:test-secret@[malformed-ipv6?q-signature=query-secret",
+                "cos://[REDACTED]@[malformed-ipv6?q-signature=[REDACTED]",
+            ),
+            (
+                " https://test-user:test-secret@[malformed-ipv6",
+                " https://[REDACTED]@[malformed-ipv6",
+            ),
+            (
+                "//test-user:test-secret@cos.example.com?token=query-secret",
+                "//[REDACTED]@cos.example.com?token=[REDACTED]",
+            ),
+            (
+                "not_a_scheme://test-user:test-secret@cos.example.com?token=query-secret",
+                "not_a_scheme://[REDACTED]@cos.example.com?token=[REDACTED]",
+            ),
+            (
+                "/just/a/path?password=query-secret",
+                "/just/a/path?password=[REDACTED]",
+            ),
+        ];
+
+        for (endpoint, expected) in cases {
+            let err = CosBuilder::default()
+                .bucket("examplebucket-1250000000")
+                .endpoint(endpoint)
+                .build()
+                .expect_err(&format!("invalid endpoint {endpoint:?} must fail"));
+            assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+
+            for rendered in [err.to_string(), format!("{err:?}")] {
+                assert!(rendered.contains(expected), "{rendered}");
+                for secret in ["test-user", "test-secret", "p@ssword", "query-secret"] {
+                    assert!(!rendered.contains(secret), "{rendered}");
+                }
+            }
         }
     }
 }

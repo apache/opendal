@@ -46,8 +46,8 @@ use crate::make_metadata;
 use crate::make_operator_info;
 use crate::make_presigned_request;
 use crate::{
-    make_delete_options, make_entry, make_list_options, make_read_options, make_stat_options,
-    make_write_options,
+    make_delete_options, make_entry, make_list_options, make_read_options, make_restore_options,
+    make_stat_options, make_write_options,
 };
 
 #[unsafe(no_mangle)]
@@ -251,6 +251,41 @@ fn intern_delete(
         env,
         executor,
         async move { op.delete_options(&path, options).await },
+        |_, _| Ok(JObject::null()),
+    )
+}
+
+/// # Safety
+///
+/// This function should not be called before the Operator is ready.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_apache_opendal_AsyncOperator_restore<'local>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    op: *const Operator,
+    executor: *const Executor,
+    path: JString<'local>,
+    options: JObject<'local>,
+) -> jlong {
+    env.with_env(|env| intern_restore(env, op, executor, path, options))
+        .resolve::<ThrowException>()
+}
+
+fn intern_restore(
+    env: &mut Env,
+    op: *const Operator,
+    executor: *const Executor,
+    path: JString,
+    options: JObject,
+) -> Result<jlong> {
+    let op = unsafe { &*op }.clone();
+    let path = jstring_to_string(env, &path)?;
+    let options = make_restore_options(env, &options)?;
+
+    spawn_operation(
+        env,
+        executor,
+        async move { op.restore_options(&path, options).await },
         |_, _| Ok(JObject::null()),
     )
 }

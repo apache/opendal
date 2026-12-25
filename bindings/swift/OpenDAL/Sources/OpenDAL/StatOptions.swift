@@ -101,8 +101,7 @@ public struct StatOptions {
     /// service does not advertise
     /// `Capability.statWithIfModifiedSince`.
     ///
-    /// Use milliseconds since the Unix epoch. An out-of-range value
-    /// fails the operation with `OPENDAL_CONFIG_INVALID`.
+    /// Use milliseconds since the Unix epoch. Out-of-range values fail with `OPENDAL_CONFIG_INVALID`.
     public var ifModifiedSince: Int64?
 
     /// Stat only when the file was not modified after this timestamp.
@@ -116,8 +115,7 @@ public struct StatOptions {
     /// service does not advertise
     /// `Capability.statWithIfUnmodifiedSince`.
     ///
-    /// Use milliseconds since the Unix epoch. An out-of-range value
-    /// fails the operation with `OPENDAL_CONFIG_INVALID`.
+    /// Use milliseconds since the Unix epoch. Out-of-range values fail with `OPENDAL_CONFIG_INVALID`.
     public var ifUnmodifiedSince: Int64?
 
     /// Request a `content-type` response header override from services that

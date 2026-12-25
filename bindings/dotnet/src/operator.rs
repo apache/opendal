@@ -75,7 +75,7 @@ pub(crate) struct OperatorHandle {
 
 impl OperatorHandle {
     /// Build a handle around a derived operator (layered or duplicated), keeping the same executor.
-    fn with_operator(&self, op: opendal::Operator) -> OperatorHandle {
+    pub(crate) fn with_operator(&self, op: opendal::Operator) -> OperatorHandle {
         OperatorHandle {
             op,
             executor: self.executor.clone(),
@@ -83,7 +83,7 @@ impl OperatorHandle {
     }
 
     /// Clone the inner opendal operator into an owned value, e.g. to move it into a spawned task.
-    fn operator(&self) -> opendal::Operator {
+    pub(crate) fn operator(&self) -> opendal::Operator {
         self.op.clone()
     }
 }

@@ -240,6 +240,40 @@ final class OpenDALTests: XCTestCase {
         }
     }
 
+    func testBlockingListerAcceptsListOptions() throws {
+        let op = try Operator(scheme: "memory")
+        var data = Data([1])
+        try op.blockingWrite(&data, to: "文档/top")
+        try op.blockingWrite(&data, to: "文档/sub/deep")
+
+        func paths(_ lister: BlockingLister) throws -> [String] {
+            var result: [String] = []
+            while let entry = try lister.next() {
+                result.append(entry.path)
+            }
+            return result.sorted()
+        }
+
+        let legacy = op.blockingLister
+        let shallow = try paths(legacy("文档/"))
+        XCTAssertTrue(shallow.contains("文档/top"))
+        XCTAssertFalse(shallow.contains("文档/sub/deep"))
+
+        let recursive = try op.blockingLister("文档/", options: ListOptions(recursive: true))
+        XCTAssertEqual(try paths(recursive), ["文档/sub/deep", "文档/top"])
+        let filtered = try op.blockingLister("文档/", options: ListOptions(limit: 1, glob: "t*"))
+        XCTAssertEqual(try paths(filtered), ["文档/top"])
+    }
+
+    func testBlockingListerRejectsNulInListOptions() throws {
+        let op = try Operator(scheme: "memory")
+        for options in [ListOptions(startAfter: "a\0b"), ListOptions(glob: "*.txt\0suffix")] {
+            XCTAssertThrowsError(try op.blockingLister("文档/", options: options)) { error in
+                XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_UNEXPECTED.rawValue)
+            }
+        }
+    }
+
     func testBlockingExistsAndDelete() throws {
         let op = try Operator(scheme: "memory")
         let path = "文档/café-🦀"

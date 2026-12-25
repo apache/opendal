@@ -85,14 +85,22 @@ impl IpmfsCore {
         ctx.http_transport().fetch(req).await
     }
 
-    pub async fn ipmfs_rm(&self, ctx: &OperationContext, path: &str) -> Result<Response<Buffer>> {
+    pub async fn ipmfs_rm(
+        &self,
+        ctx: &OperationContext,
+        path: &str,
+        recursive: bool,
+    ) -> Result<Response<Buffer>> {
         let p = build_rooted_absolute_path(&self.root, path);
 
-        let url = format!(
+        let mut url = format!(
             "{}/api/v0/files/rm?arg={}",
             self.endpoint,
             percent_encode_path(&p)
         );
+        if recursive {
+            url.push_str("&recursive=true");
+        }
 
         let req = Request::post(url)
             .extension(Operation::Delete)
@@ -256,4 +264,31 @@ pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
     }
 
     err
+}
+
+/// Parse the error that `files/rm` reports in the body of a 200 response.
+///
+/// If the removal fails, Kubo writes the error as normal output, so the status is
+/// 200 and the body is a JSON string such as `"/dir: file does not exist"`. The
+/// body is empty if the path was removed.
+pub(crate) fn parse_rm_error(ctx: ErrorContext, resp: Response<Buffer>) -> Option<Error> {
+    let (parts, body) = resp.into_parts();
+    let bs = body.to_bytes();
+    if bs.is_empty() {
+        return None;
+    }
+
+    let message =
+        de::from_slice::<String>(&bs).unwrap_or_else(|_| String::from_utf8_lossy(&bs).into_owned());
+
+    let kind = if message.ends_with(": file does not exist") {
+        ErrorKind::NotFound
+    } else if message.ends_with("is a directory, use -r to remove directories") {
+        ErrorKind::IsADirectory
+    } else {
+        ErrorKind::Unexpected
+    };
+
+    let err = Error::new(kind, message).with_context("service_operation", ctx.service_operation.0);
+    Some(with_error_response_context(err, parts))
 }

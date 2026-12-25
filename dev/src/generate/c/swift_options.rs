@@ -57,11 +57,17 @@ fn render(options: &OptionsStruct) -> Result<String> {
     );
     let mut fields = Vec::new();
     for field in &options.fields {
+        // The C reader exposes no metadata to inspect the checksum hint (#9316).
+        if options.name == "ReadOptions" && field.name == "checksum" {
+            continue;
+        }
         let (ty, default) = match field.kind {
+            OptionKind::BytesRange => ("BytesRange", ".from(0)"),
+            OptionKind::OptionU64 => ("UInt64?", "nil"),
+            OptionKind::OptionTimestamp => ("Int64?", "nil"),
             OptionKind::Bool => ("Bool", "false"),
             OptionKind::Usize => ("UInt", "0"),
             OptionKind::OptionUsize => ("UInt?", "nil"),
-            OptionKind::OptionU64 => ("UInt64?", "nil"),
             OptionKind::OptionStringMap => ("[String: String]?", "nil"),
             OptionKind::OptionMetadata => ("Metadata?", "nil"),
             OptionKind::OptionString => ("String?", "nil"),
@@ -71,11 +77,37 @@ fn render(options: &OptionsStruct) -> Result<String> {
                 field.name
             ),
         };
+        let mut doc =
+            match (options.name.as_str(), field.name.as_str()) {
+                ("ReadOptions", "range") => vec![
+                    "Select the bytes to read. The default `.from(0)` reads the whole file.".into(),
+                    "Use `.bounded(offset: 0, length: 1024)` for the first 1024 bytes,".into(),
+                    "`.from(1024)` for the rest, or `.suffix(1024)` for up to the last 1024 bytes."
+                        .into(),
+                ],
+                ("ReadOptions", "limit") => {
+                    // Swift has no Writer::copy_from_options.
+                    let limit = field.doc.strip_suffix(&[
+                    String::new(),
+                    "[`crate::Writer::copy_from_options`] copies at most the same number of".into(),
+                    "bytes from the start of the selected range.".into(),
+                ]).context("review the Swift ReadOptions.limit documentation")?;
+                    swift_docs(limit)
+                }
+                ("ReadOptions", "gap") => {
+                    vec!["A read selects a single range, so `gap` has no effect.".into()]
+                }
+                _ => swift_docs(&field.doc),
+            };
+        if field.kind == OptionKind::OptionTimestamp {
+            doc.push(String::new());
+            doc.push("Use milliseconds since the Unix epoch. Out-of-range values fail with `OPENDAL_CONFIG_INVALID`.".into());
+        }
         fields.push(Field {
             name: lower_first(&to_pascal(&field.name)),
             ty,
             default,
-            doc: swift_docs(&field.doc),
+            doc,
         });
     }
     let rendered = Environment::new().render_str(
@@ -106,10 +138,12 @@ fn swift_docs(lines: &[String]) -> Vec<String> {
                         "Self::source_version" => "sourceVersion",
                         "if_match" => "ifMatch",
                         "if_version_match" => "ifVersionMatch",
-                        "Some(0)" => "0",
-                        "None" => "nil",
                         "ErrorKind::Conflict" => "OPENDAL_CONFLICT",
                         "start_after" => "startAfter",
+                        "content_length_hint" => "contentLengthHint",
+                        "Some(0)" => "0",
+                        "None" => "nil",
+                        "ErrorKind::RangeNotSatisfied" => "OPENDAL_RANGE_NOT_SATISFIED",
                         "layers::SimulateLayer" => "SimulateLayer",
                         "ErrorKind::NotFound" => "OPENDAL_NOT_FOUND",
                         "ErrorKind::ConditionNotMatch" => "OPENDAL_CONDITION_NOT_MATCH",
@@ -127,6 +161,64 @@ fn swift_docs(lines: &[String]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_copy_options_surface_and_docs() {
+        let workspace = crate::workspace_dir();
+        let options = core_options::parse(&workspace.join("rust/core/src/types/options.rs"))
+            .unwrap()
+            .into_iter()
+            .find(|item| item.name == "CopyOptions")
+            .unwrap();
+        let swift = render(&options).unwrap();
+        let members: Vec<_> = swift
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("public var "))
+            .collect();
+        assert_eq!(
+            members,
+            [
+                "ifNotExists: Bool",
+                "ifMatch: String?",
+                "ifNoneMatch: String?",
+                "ifVersionMatch: String?",
+                "ifVersionNotMatch: String?",
+                "ifNotChanged: Metadata?",
+                "sourceVersion: String?",
+                "replaceMetadata: Bool",
+                "userMetadata: [String: String]?",
+                "contentType: String?",
+                "contentLanguage: String?",
+                "sourceContentLengthHint: UInt64?",
+                "concurrent: UInt",
+                "chunk: UInt?",
+            ]
+        );
+        let docs: Vec<_> = swift
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("///"))
+            .map(str::trim_start)
+            .collect();
+        let expected = std::iter::once(&options.doc)
+            .chain(options.fields.iter().map(|field| &field.doc))
+            .flat_map(|lines| swift_docs(lines))
+            .collect::<Vec<_>>();
+        assert_eq!(docs, expected);
+        for token in [
+            "ifMatch",
+            "ifVersionMatch",
+            "replaceMetadata",
+            "sourceVersion",
+            "Capability.copyWithIfNotExists",
+            "Capability.copyWithUserMetadata",
+            "Capability.copyMultiMinSize",
+            "OPENDAL_CONDITION_NOT_MATCH",
+            "OPENDAL_CONFLICT",
+            "nil",
+        ] {
+            assert!(swift.contains(&format!("`{token}`")), "missing {token}");
+        }
+    }
 
     #[test]
     fn test_deleter_options_surface_and_docs() {
@@ -208,12 +300,12 @@ mod tests {
     }
 
     #[test]
-    fn test_copy_options_surface_and_docs() {
+    fn test_read_options_surface_and_docs() {
         let workspace = crate::workspace_dir();
         let options = core_options::parse(&workspace.join("rust/core/src/types/options.rs"))
             .unwrap()
             .into_iter()
-            .find(|item| item.name == "CopyOptions")
+            .find(|item| item.name == "ReadOptions")
             .unwrap();
         let swift = render(&options).unwrap();
         let members: Vec<_> = swift
@@ -223,20 +315,22 @@ mod tests {
         assert_eq!(
             members,
             [
-                "ifNotExists: Bool",
+                "range: BytesRange",
+                "limit: UInt64?",
+                "version: String?",
                 "ifMatch: String?",
                 "ifNoneMatch: String?",
                 "ifVersionMatch: String?",
                 "ifVersionNotMatch: String?",
-                "ifNotChanged: Metadata?",
-                "sourceVersion: String?",
-                "replaceMetadata: Bool",
-                "userMetadata: [String: String]?",
-                "contentType: String?",
-                "contentLanguage: String?",
-                "sourceContentLengthHint: UInt64?",
+                "ifModifiedSince: Int64?",
+                "ifUnmodifiedSince: Int64?",
+                "contentLengthHint: UInt64?",
                 "concurrent: UInt",
                 "chunk: UInt?",
+                "gap: UInt?",
+                "overrideContentType: String?",
+                "overrideCacheControl: String?",
+                "overrideContentDisposition: String?",
             ]
         );
         let docs: Vec<_> = swift
@@ -244,21 +338,39 @@ mod tests {
             .filter_map(|line| line.trim().strip_prefix("///"))
             .map(str::trim_start)
             .collect();
-        let expected = std::iter::once(&options.doc)
-            .chain(options.fields.iter().map(|field| &field.doc))
-            .flat_map(|lines| swift_docs(lines))
-            .collect::<Vec<_>>();
+        let mut expected = swift_docs(&options.doc);
+        for field in &options.fields {
+            match field.name.as_str() {
+                "checksum" => continue,
+                "range" => expected.extend([
+                    "Select the bytes to read. The default `.from(0)` reads the whole file."
+                        .to_string(),
+                    "Use `.bounded(offset: 0, length: 1024)` for the first 1024 bytes,".into(),
+                    "`.from(1024)` for the rest, or `.suffix(1024)` for up to the last 1024 bytes."
+                        .into(),
+                ]),
+                "gap" => {
+                    expected.push("A read selects a single range, so `gap` has no effect.".into())
+                }
+                "limit" => {
+                    let end = field.doc.iter().rposition(String::is_empty).unwrap();
+                    expected.extend(swift_docs(&field.doc[..end]));
+                }
+                _ => expected.extend(swift_docs(&field.doc)),
+            }
+            if field.kind == OptionKind::OptionTimestamp {
+                expected.push(String::new());
+                expected.push("Use milliseconds since the Unix epoch. Out-of-range values fail with `OPENDAL_CONFIG_INVALID`.".into());
+            }
+        }
         assert_eq!(docs, expected);
         for token in [
-            "ifMatch",
-            "ifVersionMatch",
-            "replaceMetadata",
-            "sourceVersion",
-            "Capability.copyWithIfNotExists",
-            "Capability.copyWithUserMetadata",
-            "Capability.copyMultiMinSize",
-            "OPENDAL_CONDITION_NOT_MATCH",
-            "OPENDAL_CONFLICT",
+            "Capability.readWithIfMatch",
+            "Capability.readWithIfVersionNotMatch",
+            "Capability.readWithIfUnmodifiedSince",
+            "contentLengthHint",
+            "OPENDAL_RANGE_NOT_SATISFIED",
+            "OPENDAL_CONFIG_INVALID",
             "nil",
         ] {
             assert!(swift.contains(&format!("`{token}`")), "missing {token}");

@@ -217,6 +217,10 @@ const JAVA_OPTIONS_FIELDS: &[OptionsSpec] = {
             ],
         },
         OptionsSpec {
+            name: "RestoreOptions",
+            fields: &[("version", OptionString), ("if_not_exists", Bool)],
+        },
+        OptionsSpec {
             name: "WriteOptions",
             fields: &[
                 ("content_type", OptionString),
@@ -754,7 +758,7 @@ fn options_class<'a>(
             "ReaderOptions" => "Configures version selection, read conditions, and execution options for an {@link OperatorReader}.".to_owned(),
             _ => option_javadoc(&options.doc, spec, None, metadata_fields),
         },
-        details: if spec.name == "RenameOptions" {
+        details: if matches!(spec.name, "RenameOptions" | "RestoreOptions") {
             options.doc.split(|line| line.is_empty()).skip(1)
                 .filter(|paragraph| !paragraph.is_empty())
                 .map(|paragraph| option_javadoc(paragraph, spec, None, metadata_fields))
@@ -808,6 +812,7 @@ fn option_field_javadoc(
     let mut details = Vec::new();
     match (spec.name, name) {
         ("RenameOptions", "if_not_exists")
+        | ("RestoreOptions", _)
         | ("DeleteOptions" | "WriteOptions", "if_not_changed") => details.extend(paragraphs()
             .skip(1)
             .filter(|paragraph| !paragraph.is_empty())
@@ -1255,6 +1260,7 @@ mod tests {
                 "StatOptions",
                 "ifMatch ifNoneMatch ifVersionMatch ifVersionNotMatch ifModifiedSince ifUnmodifiedSince version overrideContentType overrideCacheControl overrideContentDisposition",
             ),
+            ("RestoreOptions", "version ifNotExists"),
             (
                 "WriteOptions",
                 "contentType contentDisposition cacheControl contentEncoding ifMatch ifNoneMatch userMetadata append ifNotExists concurrent chunk contentLanguage expires ifVersionMatch ifVersionNotMatch ifNotChanged",
@@ -1290,7 +1296,9 @@ mod tests {
             let rendered = template.render(context! { class => Serde(class) }).unwrap();
             let (declaration, modifiers) = match name {
                 "StatOptions" => ("public class", "private"),
-                "ReaderOptions" | "RenameOptions" => ("public final class", "public final"),
+                "ReaderOptions" | "RenameOptions" | "RestoreOptions" => {
+                    ("public final class", "public final")
+                }
                 _ => ("public class", "public final"),
             };
             assert!(rendered.contains(&format!("{declaration} {name} {{")));
@@ -1342,6 +1350,47 @@ mod tests {
                 let (_, javadoc) = preceding.rsplit_once("/**").unwrap();
                 assert_doc(field, javadoc, notices);
             };
+
+            if class.name == "RestoreOptions" {
+                let core = structs.iter().find(|s| s.name == class.name).unwrap();
+                let spec = JAVA_OPTIONS_FIELDS
+                    .iter()
+                    .find(|s| s.name == class.name)
+                    .unwrap();
+                assert_eq!(core.fields.len(), 2);
+                assert!(!core.has_unmirrored_fields);
+                let paragraphs = |lines: &[String], field: Option<&str>| {
+                    lines
+                        .split(|line| line.is_empty())
+                        .map(|p| option_javadoc(p, spec, field, &metadata_fields))
+                        .collect::<Vec<_>>()
+                };
+                for paragraph in paragraphs(&core.doc, None) {
+                    assert_doc("class", class_doc, &[&paragraph]);
+                }
+                assert_doc(
+                    "class",
+                    class_doc,
+                    &["https://opendal.apache.org/docs/specifications/conditional-operations/"],
+                );
+                for field in &core.fields {
+                    for paragraph in paragraphs(&field.doc, Some(&field.name)) {
+                        assert_field(&case_java_field_name(&field.name), &[&paragraph]);
+                    }
+                }
+                assert_field("version", &["@see Capability#restoreWithVersion"]);
+                assert_field(
+                    "ifNotExists",
+                    &[
+                        "{@link RestoreOptions#version}",
+                        "{@link OpenDALException.Code#ConditionNotMatch}",
+                        "{@link OpenDALException.Code#ConfigInvalid}",
+                        "{@link OpenDALException.Code#Unsupported}",
+                        "@see Capability#restoreWithIfNotExists",
+                    ],
+                );
+                continue;
+            }
 
             if class.name == "RenameOptions" {
                 assert_doc(
@@ -1880,6 +1929,7 @@ mod tests {
             ("reader", &["gap: None,", "checksum: false,"]),
             ("rename", &[]),
             ("stat", &["checksum: false,"]),
+            ("restore", &[]),
             ("write", &[]),
         ];
         let converters: Vec<_> = rendered.split("pub(crate) fn make_").skip(1).collect();
@@ -1900,6 +1950,16 @@ mod tests {
             );
             if class.has_unmirrored_fields {
                 assert!(!converter.contains("checksum:"));
+            }
+            if name == "restore" {
+                assert!(
+                    converter.contains(
+                        "version: convert::read_string_field(env, options, \"version\")?,"
+                    )
+                );
+                assert!(converter.contains(
+                    "if_not_exists: convert::read_bool_field(env, options, \"ifNotExists\")?,"
+                ));
             }
             if name == "read" {
                 assert!(converter.contains(concat!(

@@ -92,10 +92,11 @@ pub fn generate(workspace_dir: &Path) -> Result<()> {
     swift_options::generate(
         workspace_dir,
         &[
+            "CopyOptions",
             "DeleterOptions",
             "ListOptions",
+            "ReadOptions",
             "RenameOptions",
-            "CopyOptions",
         ],
     )?;
     options::generate(workspace_dir)

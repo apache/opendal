@@ -109,6 +109,16 @@ impl R2Builder {
     }
 }
 
+/// Whether `value` can be used as one DNS label of the endpoint host.
+fn is_dns_label(value: &str) -> bool {
+    value.len() <= 63
+        && !value.starts_with('-')
+        && !value.ends_with('-')
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
 impl Builder for R2Builder {
     type Config = R2Config;
 
@@ -143,6 +153,12 @@ impl Builder for R2Builder {
         )?;
 
         let endpoint = match (account_id.as_deref(), endpoint) {
+            (Some(account_id), None) if !is_dns_label(account_id) => {
+                return Err(preset::config_error(
+                    R2_SCHEME,
+                    "account_id must contain only ASCII letters, digits and hyphens",
+                ));
+            }
             (Some(account_id), None) => match jurisdiction.as_deref() {
                 None => format!("https://{account_id}.r2.cloudflarestorage.com"),
                 Some(jurisdiction @ ("eu" | "fedramp" | "us")) => {
@@ -224,6 +240,37 @@ mod tests {
                 Operator::new(builder).unwrap_err().kind(),
                 ErrorKind::ConfigInvalid
             );
+        }
+    }
+
+    #[test]
+    fn rejects_account_id_that_is_not_a_dns_label() {
+        let too_long = "a".repeat(64);
+        for account_id in [
+            "attacker.example/x",
+            "127.0.0.1:8080/x",
+            "user@attacker.example",
+            "attacker?x",
+            "attacker#x",
+            "a.b",
+            "a b",
+            " account",
+            "-account",
+            "account-",
+            too_long.as_str(),
+        ] {
+            let err = Operator::new(R2Builder::default().bucket("bucket").account_id(account_id))
+                .unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ConfigInvalid, "{account_id:?}");
+            assert!(
+                err.to_string().contains("account_id must"),
+                "{account_id:?}"
+            );
+        }
+
+        for account_id in ["0123456789abcdef0123456789ABCDEF", "account-1", "a"] {
+            Operator::new(R2Builder::default().bucket("bucket").account_id(account_id))
+                .unwrap_or_else(|err| panic!("{account_id:?}: {err}"));
         }
     }
 

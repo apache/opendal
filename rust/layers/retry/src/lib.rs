@@ -133,8 +133,10 @@ fn parse_delay(option: &'static str, value: &str) -> Result<Duration> {
 ///
 /// Layer order controls which deadline `TimeoutLayer` enforces when composed with `RetryLayer`:
 ///
-/// - Adding `TimeoutLayer` before `RetryLayer` applies the timeout to each individual attempt so
-///   `RetryLayer` can retry timed-out attempts.
+/// - Adding `TimeoutLayer` before `RetryLayer` applies the timeout to each individual attempt.
+///   `RetryLayer` does not replay `write`, `copy_from`, or `close` when `TimeoutLayer` or
+///   `TailCutLayer` cancels the writer call. It still retries temporary errors returned by
+///   the writer, including recoverable part timeouts.
 /// - Adding `TimeoutLayer` after `RetryLayer` bounds total time across all retries of a single
 ///   call.
 ///
@@ -161,7 +163,7 @@ fn parse_delay(option: &'static str, value: &str) -> Result<Duration> {
 /// #
 /// # fn main() -> Result<()> {
 /// let op = Operator::new(services::Memory::default())?
-///     // Time out each retry attempt so RetryLayer can retry it.
+///     // Apply a deadline to each attempt.
 ///     .layer(TimeoutLayer::default().with_io_timeout(Duration::from_secs(10)))
 ///     .layer(RetryLayer::default())
 ///     // Optional outer deadline across all retries of one call.

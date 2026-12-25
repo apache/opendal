@@ -328,7 +328,7 @@ fn extract_typed_config(
         .extract::<String>()?;
 
     // Core matches the scheme and option keys case-insensitively.
-    let map_fields = crate::services::map_config_fields(&scheme.to_ascii_lowercase());
+    let map_fields = crate::services::map_config_fields(&normalize_scheme(&scheme));
     let mut map = HashMap::with_capacity(dict.len());
     for (k, v) in dict.iter() {
         let key = k.extract::<String>()?;

@@ -258,6 +258,20 @@ def test_from_config_s3_session_tags_from_dict(operator_type):
         assert restored_args[1]["assume_role_session_tags"] == '{"Team":"x"}'
 
 
+@pytest.mark.parametrize("operator_type", [opendal.Operator, opendal.AsyncOperator])
+def test_from_config_map_option_with_unnormalized_scheme(operator_type):
+    op = operator_type.from_config(
+        {
+            "scheme": " S3 ",
+            "bucket": "b",
+            "region": "us-east-1",
+            "assume_role_session_tags": {"Team": "x"},
+        }  # type: ignore[arg-type]
+    )
+    _, args = op.__reduce__()
+    assert args[1]["assume_role_session_tags"] == '{"Team":"x"}'
+
+
 @pytest.mark.skipif(
     not hasattr(opendal.services.Scheme, "HdfsNative"),
     reason="requires the services-hdfs-native feature",

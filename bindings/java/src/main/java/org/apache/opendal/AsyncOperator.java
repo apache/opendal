@@ -407,6 +407,31 @@ public class AsyncOperator extends NativeObject {
         return AsyncRegistry.take(requestId);
     }
 
+    /**
+     * Restores the latest recoverable deletion. An already live file needs no action.
+     * Requires {@link Capability#restore}.
+     *
+     * @param path the file to restore
+     * @return a future that completes when the restore succeeds
+     * @see #restore(String, RestoreOptions)
+     */
+    public CompletableFuture<Void> restore(String path) {
+        return restore(path, RestoreOptions.builder().build());
+    }
+
+    /**
+     * Restores the given path from its latest deleted state or from the selected version.
+     *
+     * @param path the path to restore
+     * @param options the restore options
+     * @return a future that completes exceptionally with an {@link OpenDALException}
+     *     if an option is unsupported, a condition fails, or restoration fails
+     */
+    public CompletableFuture<Void> restore(String path, RestoreOptions options) {
+        final long requestId = withOperatorAndExecutor((op, exec) -> restore(op, exec, path, options));
+        return AsyncRegistry.take(requestId);
+    }
+
     public CompletableFuture<Void> createDir(String path) {
         final long requestId = withOperatorAndExecutor((op, exec) -> createDir(op, exec, path));
         return AsyncRegistry.take(requestId);
@@ -472,6 +497,8 @@ public class AsyncOperator extends NativeObject {
     private static native long append(long nativeHandle, long executorHandle, String path, byte[] content);
 
     private static native long delete(long nativeHandle, long executorHandle, String path, DeleteOptions options);
+
+    private static native long restore(long nativeHandle, long executorHandle, String path, RestoreOptions options);
 
     private static native long stat(long nativeHandle, long executorHandle, String path, StatOptions options);
 

@@ -215,6 +215,28 @@ public class Operator extends NativeObject {
         useHandle(handle -> delete(handle, path, options));
     }
 
+    /**
+     * Restores the latest recoverable deletion. An already live file needs no action.
+     * Requires {@link Capability#restore}.
+     *
+     * @param path the file to restore
+     * @see #restore(String, RestoreOptions)
+     */
+    public void restore(String path) {
+        restore(path, RestoreOptions.builder().build());
+    }
+
+    /**
+     * Restores the given path from its latest deleted state or from the selected version.
+     *
+     * @param path the path to restore
+     * @param options the restore options
+     * @throws OpenDALException if an option is unsupported, a condition fails, or restoration fails
+     */
+    public void restore(String path, RestoreOptions options) {
+        useHandle(handle -> restore(handle, path, options));
+    }
+
     public Metadata stat(String path) {
         return stat(path, StatOptions.builder().build());
     }
@@ -268,6 +290,8 @@ public class Operator extends NativeObject {
     private static native byte[] read(long op, String path, ReadOptions options);
 
     private static native void delete(long op, String path, DeleteOptions options);
+
+    private static native void restore(long op, String path, RestoreOptions options);
 
     private static native Metadata stat(long op, String path, StatOptions options);
 

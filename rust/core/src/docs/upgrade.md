@@ -21,6 +21,35 @@ A struct literal or pattern that names every field and has no
 `..` no longer compiles. In a literal, add `http_method: None` or end it with
 `..Default::default()`. In a pattern, add `http_method` or end it with `..`.
 
+## Use `BufferCursor` to seek within a `Buffer`
+
+In Rust 0.61, `Buffer` no longer implements `std::io::Seek`. Reading consumes
+bytes, so `Buffer` could report the wrong position and could not rewind.
+Sequential reads need no changes. For random access, wrap the buffer in
+`opendal::BufferCursor` before the first read. Position zero refers to the start
+of the remaining data. The cursor cannot recover bytes already consumed.
+
+```rust
+use opendal::{Buffer, BufferCursor};
+use std::io::{Read, Seek, SeekFrom};
+
+let buffer = Buffer::from("abcdef");
+let mut cursor = BufferCursor::new(buffer);
+let mut bytes = [0; 2];
+cursor.read_exact(&mut bytes)?;
+assert_eq!(cursor.stream_position()?, 2);
+assert_eq!(cursor.seek(SeekFrom::Start(7))?, 7);
+assert_eq!(cursor.read(&mut bytes)?, 0);
+cursor.rewind()?;
+cursor.read_exact(&mut bytes)?;
+assert_eq!(&bytes, b"ab");
+# Ok::<(), std::io::Error>(())
+```
+
+`Buffer::seek` rejected positions past EOF. `BufferCursor` accepts them and
+reads return `Ok(0)` until you seek back into the data. If you need an upper
+bound, save `buffer.len()` before wrapping the buffer and check the target.
+
 ## Set the merge gap on each multi-range fetch
 
 Remove `gap` from `ReadOptions` and `ReaderOptions`. It had no effect on

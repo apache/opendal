@@ -194,10 +194,26 @@ impl Builder for RedisBuilder {
             let parts: Vec<&str> = endpoints.split(',').collect();
             for (i, endpoint) in parts.iter().enumerate() {
                 // A comma in a password splits it, so the "@" that ends the
-                // credentials may be in a later part that has no scheme.
+                // credentials may be in a later part that has no supported scheme.
                 let splits_credentials = parts[i + 1..]
                     .iter()
-                    .take_while(|part| !part.contains("://"))
+                    .take_while(|part| {
+                        let trimmed =
+                            part.trim_start_matches(|c: char| c.is_whitespace() || c.is_control());
+                        ![
+                            "tcp://",
+                            "redis://",
+                            "rediss://",
+                            "unix://",
+                            "redis+unix://",
+                        ]
+                        .iter()
+                        .any(|scheme| {
+                            trimmed
+                                .get(..scheme.len())
+                                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(scheme))
+                        })
+                    })
                     .any(|part| part.contains('@'));
                 let redacted = if splits_credentials {
                     "[REDACTED]".to_string()
@@ -853,6 +869,11 @@ mod tests {
             // The comma in the password splits it into two endpoints.
             (
                 "redis://test-user:test-secret ,rest@127.0.0.1",
+                "[REDACTED]",
+            ),
+            // A later fragment of the password may contain "://" before "@".
+            (
+                "redis://test-user:test-secret ,rest://x@127.0.0.1",
                 "[REDACTED]",
             ),
             // The next endpoint has its own credentials.

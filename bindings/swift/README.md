@@ -149,6 +149,23 @@ After `next()` returns `nil` or throws, later calls return `nil`. You can break
 out of the loop early. Releasing the cursor closes the listing, and entries
 remain usable after releasing the cursor and operator.
 
+## Delete multiple paths
+
+Use `blockingDeleter()` to submit paths one at a time. OpenDAL batches
+nonrecursive deletions when the service supports it.
+
+```swift
+let deleter = try op.blockingDeleter()
+try deleter.delete("logs/first.log")
+try deleter.delete("logs/second.log")
+try deleter.flush()
+```
+
+Each `delete(_:)` can take effect immediately. Call `flush()` to finish
+pending deletions before reusing or releasing the deleter. Releasing it
+discards any paths still queued. Opening the deleter, submitting a path,
+and flushing can each throw `OperatorError`.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for how to set up the development

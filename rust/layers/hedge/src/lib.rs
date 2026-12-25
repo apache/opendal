@@ -90,8 +90,9 @@ pub fn register_hedge_layer(registry: &OperatorRegistry) {
 /// one additional attempt per request. Use [`Self::with_max_hedges`] to change
 /// the limit or set it to zero to disable hedging and its timers. Use
 /// [`Self::without_stat_hedge`] or [`Self::without_read_hedge`] to disable hedging
-/// for a single operation. Enabled operations use the context executor for
-/// timers and fall back to Tokio if the executor does not provide one.
+/// for a single operation. If the context executor provides no timer, a pending
+/// attempt that needs a hedge delay returns [`ErrorKind::ConfigInvalid`] on
+/// `wasm32-unknown-unknown`. Other targets fall back to Tokio timers.
 ///
 /// A success or an error for which [`Error::is_temporary`] is false ends the
 /// race immediately. A temporary error stops new attempts and lets any attempts
@@ -378,14 +379,22 @@ async fn hedge<T, F: Future<Output = Result<T>>>(
             // Poll attempts before creating or polling the timer so that a
             // ready response takes precedence. Each launch gets a fresh delay.
             let timer = pin!(async {
-                executor
-                    .sleep(delay)
-                    .unwrap_or_else(|| Box::pin(tokio::time::sleep(delay)))
-                    .await
+                let timer = executor.sleep(delay);
+                #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+                let timer = timer.or_else(|| Some(Box::pin(tokio::time::sleep(delay))));
+                let timer = timer.ok_or_else(|| {
+                    Error::new(
+                        ErrorKind::ConfigInvalid,
+                        "HedgeLayer requires Execute::sleep to return a timer on wasm32-unknown-unknown",
+                    )
+                })?;
+                timer.await;
+                Ok::<_, Error>(())
             });
             match select(attempts.next(), timer).await {
                 Either::Left((result, _)) => result,
-                Either::Right(_) => {
+                Either::Right((elapsed, _)) => {
+                    elapsed?;
                     attempts.push(attempt());
                     remaining_hedges -= 1;
                     continue;

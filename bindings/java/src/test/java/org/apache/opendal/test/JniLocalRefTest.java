@@ -24,6 +24,7 @@ import java.util.HashMap;
 import java.util.Map;
 import org.apache.opendal.AsyncOperator;
 import org.apache.opendal.Operator;
+import org.apache.opendal.OperatorLister;
 import org.apache.opendal.ServiceConfig;
 import org.apache.opendal.WriteOptions;
 import org.junit.jupiter.api.Test;
@@ -53,6 +54,14 @@ public class JniLocalRefTest {
                 op.write("blocking/file-" + i, "x", options);
             }
             assertThat(op.list("blocking/")).hasSize(ENTRY_COUNT);
+            try (OperatorLister lister = op.createLister("blocking/")) {
+                int count = 0;
+                while (lister.hasNext()) {
+                    assertThat(lister.next().getPath()).startsWith("blocking/file-");
+                    count++;
+                }
+                assertThat(count).isEqualTo(ENTRY_COUNT);
+            }
         }
     }
 

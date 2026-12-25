@@ -85,6 +85,12 @@ Codes include `NotFound`, `PermissionDenied`, `AlreadyExists`,
 `ConditionNotMatch`, `RateLimited`, and `Unsupported`. Note that `delete` is
 idempotent — deleting a missing path succeeds rather than throwing `NotFound`.
 
+For [incremental listings](./04-tasks.md#list-entries-incrementally), handle
+`OpenDALException` around the entire try-with-resources block. Opening the
+lister, `hasNext()` and `next()` can each fail. A listing error ends iteration.
+After a native panic (`OpenDALPanicException`), close the operator and its
+derived resources before creating a new operator.
+
 With `AsyncOperator`, the `OpenDALException` surfaces as the cause of the
 `CompletionException` thrown by `join()` / `get()`.
 

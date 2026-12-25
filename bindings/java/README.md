@@ -161,6 +161,25 @@ covers streams and resource lifetimes.
 See [ReaderOptions](src/main/java/org/apache/opendal/ReaderOptions.java) for all
 supported options, defaults, and constraints.
 
+## List entries incrementally
+
+`Operator.list` and `AsyncOperator.list` collect all entries. With a source build,
+use `Operator.createLister` to process entries as they arrive or stop early.
+
+```java
+try (OperatorLister lister = op.createLister("logs/")) {
+    while (lister.hasNext()) {
+        System.out.println(lister.next().getPath());
+    }
+}
+```
+
+Close the lister separately from the operator. The lister keeps working after
+its operator closes. Both `createLister(path, options)` and `list(path, options)`
+accept the same [ListOptions](src/main/java/org/apache/opendal/ListOptions.java).
+The [Java task guide](../../website/docs/20-bindings/java/04-tasks.md#list-entries-incrementally)
+shows how to stop before fetching more pages.
+
 ## Documentation
 
 The full user guide — getting started, connecting to services, common tasks, and

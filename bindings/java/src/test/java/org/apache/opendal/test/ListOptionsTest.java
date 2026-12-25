@@ -26,6 +26,7 @@ import org.apache.opendal.Entry;
 import org.apache.opendal.ListOptions;
 import org.apache.opendal.OpenDALException.Code;
 import org.apache.opendal.Operator;
+import org.apache.opendal.OperatorLister;
 import org.apache.opendal.ServiceConfig;
 import org.apache.opendal.test.condition.OpenDALExceptionCondition;
 import org.junit.jupiter.api.Test;
@@ -45,6 +46,12 @@ public class ListOptionsTest {
             op.write("outside.txt", "outside");
             ListOptions options = ListOptions.builder().glob("**/*.txt").build();
 
+            try (OperatorLister lister = op.createLister("dir/", options)) {
+                assertThat(lister)
+                        .toIterable()
+                        .extracting(Entry::getPath)
+                        .containsExactlyInAnyOrder("dir/one.txt", "dir/nested/two.txt");
+            }
             assertThat(op.list("dir/", options))
                     .extracting(Entry::getPath)
                     .containsExactlyInAnyOrder("dir/one.txt", "dir/nested/two.txt");
@@ -76,6 +83,8 @@ public class ListOptionsTest {
             ListOptions options = ListOptions.builder().limit(limit).build();
             assertThatThrownBy(() -> op.list("/", options)).is(OpenDALExceptionCondition.ofSync(Code.ConfigInvalid));
             assertThatThrownBy(() -> async.list("/", options)).is(OpenDALExceptionCondition.ofSync(Code.ConfigInvalid));
+            assertThatThrownBy(() -> op.createLister("/", options))
+                    .is(OpenDALExceptionCondition.ofSync(Code.ConfigInvalid));
         }
     }
 

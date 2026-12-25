@@ -35,6 +35,7 @@ mod layer;
 mod metadata;
 mod operator;
 mod operator_input_stream;
+mod operator_lister;
 mod operator_output_stream;
 mod operator_reader;
 mod options;

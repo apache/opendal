@@ -42,6 +42,7 @@ import org.apache.opendal.ListOptions;
 import org.apache.opendal.Metadata;
 import org.apache.opendal.Metadata.EntryMode;
 import org.apache.opendal.Operator;
+import org.apache.opendal.OperatorLister;
 import org.apache.opendal.ServiceConfig;
 import org.apache.opendal.WriteOptions;
 import org.junit.jupiter.api.Test;
@@ -421,6 +422,12 @@ public class MetadataTest {
 
             final ListOptions options =
                     ListOptions.builder().versions(true).deleted(true).build();
+            try (OperatorLister lister = op.createLister("dir/", options)) {
+                assertThat(lister)
+                        .toIterable()
+                        .extracting(entry -> entry.getMetadata().getVersion())
+                        .containsExactlyInAnyOrder("v2", "v1", "dm-2", "dm-1");
+            }
             assertThat(op.list("dir/", options))
                     .extracting(
                             Entry::getPath,

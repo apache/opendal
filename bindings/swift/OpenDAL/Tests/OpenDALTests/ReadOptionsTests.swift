@@ -26,11 +26,11 @@ final class ReadOptionsTests: XCTestCase {
         let op = try Operator(scheme: "memory")
         var data = Data([0, 1, 2, 3, 4, 5])
         try op.blockingWrite(&data, to: "file")
-        let read = op.blockingRead
-        XCTAssertEqual(try read("file"), data)
+        XCTAssertEqual(try op.blockingRead("file"), data)
         XCTAssertEqual(try op.blockingRead("file", options: ReadOptions()), data)
 
-        let middle = ReadOptions(range: .bounded(offset: 1, length: 3))
+        let range: OpenDAL.BytesRange = .bounded(offset: 1, length: 3)
+        let middle = ReadOptions(range: range)
         XCTAssertEqual(try op.blockingRead("file", options: middle), Data([1, 2, 3]))
         let tail = ReadOptions(range: .from(4), limit: 10)
         XCTAssertEqual(try op.blockingRead("file", options: tail), Data([4, 5]))
@@ -45,19 +45,47 @@ final class ReadOptionsTests: XCTestCase {
         }
     }
 
+    func testFileModificationConditions() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let op: Operator
+        do {
+            op = try Operator(scheme: "fs", options: ["root": root.path])
+        } catch let error as OperatorError where error.code == OPENDAL_UNSUPPORTED.rawValue {
+            throw XCTSkip("Build with OPENDAL_FEATURES=opendal/services-fs to test conditional reads.")
+        }
+        var data = Data([1, 2, 3])
+        try op.blockingWrite(&data, to: "file")
+        let modified = try XCTUnwrap(op.blockingStat("file").lastModified)
+        let before = modified.addingTimeInterval(-0.002)
+        let after = modified.addingTimeInterval(0.002)
+        let options = ReadOptions(ifModifiedSince: before, ifUnmodifiedSince: after)
+        XCTAssertEqual(try op.blockingRead("file", options: options), data)
+        for condition in [ReadOptions(ifModifiedSince: after), ReadOptions(ifUnmodifiedSince: before)] {
+            XCTAssertThrowsError(try op.blockingRead("file", options: condition)) {
+                XCTAssertEqual(($0 as? OperatorError)?.code, OPENDAL_CONDITION_NOT_MATCH.rawValue)
+            }
+        }
+    }
+
     func testReadOptionErrors() throws {
         let op = try Operator(scheme: "memory")
         for options in [
             ReadOptions(limit: 1, chunk: 1), ReadOptions(limit: 0, concurrent: 2),
-            ReadOptions(ifModifiedSince: .max), ReadOptions(ifUnmodifiedSince: .min),
         ] {
             XCTAssertThrowsError(try op.blockingRead("file", options: options)) {
                 XCTAssertEqual(($0 as? OperatorError)?.code, OPENDAL_CONFIG_INVALID.rawValue)
             }
         }
-        for limit: UInt64 in [0, 1] {
-            let options = ReadOptions(limit: limit)
-            XCTAssertThrowsError(try op.blockingPresignRead("file", expiresInSeconds: 60, options: options)) {
+        for seconds: TimeInterval in [.nan, .infinity, -.infinity, 1e16, -1e16, 1e12, -1e12] {
+            let date = Date(timeIntervalSince1970: seconds)
+            XCTAssertThrowsError(try op.blockingRead("file", options: .init(ifModifiedSince: date))) {
+                XCTAssertEqual(($0 as? OperatorError)?.code, OPENDAL_CONFIG_INVALID.rawValue)
+            }
+            XCTAssertThrowsError(
+                try op.blockingPresignRead("file", expiresInSeconds: 60, options: .init(ifUnmodifiedSince: date))
+            ) {
                 XCTAssertEqual(($0 as? OperatorError)?.code, OPENDAL_CONFIG_INVALID.rawValue)
             }
         }
@@ -82,6 +110,13 @@ final class ReadOptionsTests: XCTestCase {
             XCTAssertThrowsError(try op.blockingRead("file", options: options)) {
                 XCTAssertEqual(($0 as? OperatorError)?.code, OPENDAL_UNEXPECTED.rawValue)
             }
+        }
+        for options in [
+            PresignReadOptions(version: invalid), PresignReadOptions(ifMatch: invalid), PresignReadOptions(ifNoneMatch: invalid),
+            PresignReadOptions(ifVersionMatch: invalid), PresignReadOptions(ifVersionNotMatch: invalid),
+            PresignReadOptions(overrideContentType: invalid), PresignReadOptions(overrideCacheControl: invalid),
+            PresignReadOptions(overrideContentDisposition: invalid),
+        ] {
             XCTAssertThrowsError(try op.blockingPresignRead("file", expiresInSeconds: 60, options: options)) {
                 XCTAssertEqual(($0 as? OperatorError)?.code, OPENDAL_UNEXPECTED.rawValue)
             }

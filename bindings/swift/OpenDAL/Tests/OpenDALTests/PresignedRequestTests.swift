@@ -24,9 +24,9 @@ import XCTest
 final class PresignedRequestTests: XCTestCase {
     func testPresignErrors() throws {
         let op = try Operator(scheme: "memory")
-        let signRead = op.blockingPresignRead
-        let operations = [
-            signRead, op.blockingPresignWrite,
+        let operations: [(String, UInt64) throws -> PresignedRequest] = [
+            { try op.blockingPresignRead($0, expiresInSeconds: $1) },
+            op.blockingPresignWrite,
             op.blockingPresignStat, op.blockingPresignDelete,
         ]
         for sign in operations {
@@ -71,8 +71,9 @@ final class PresignedRequestTests: XCTestCase {
             } catch let error as OperatorError where error.code == OPENDAL_UNSUPPORTED.rawValue {
                 throw XCTSkip("Build with OPENDAL_FEATURES=opendal/services-s3 to exercise signing.")
             }
-            let options = ReadOptions(
-                range: .suffix(8), ifMatch: "tag", ifModifiedSince: 1000,
+            let options = PresignReadOptions(
+                range: .suffix(8), version: "v1", ifMatch: "tag", ifModifiedSince: Date(timeIntervalSince1970: 1),
+                ifUnmodifiedSince: Date(timeIntervalSince1970: -1),
                 overrideContentType: "text/plain", overrideCacheControl: "private",
                 overrideContentDisposition: "attachment"
             )
@@ -83,7 +84,12 @@ final class PresignedRequestTests: XCTestCase {
                 read.headers.first { $0.name == "if-modified-since" }?.value,
                 Data("Thu, 01 Jan 1970 00:00:01 GMT".utf8)
             )
+            XCTAssertEqual(
+                read.headers.first { $0.name == "if-unmodified-since" }?.value,
+                Data("Wed, 31 Dec 1969 23:59:59 GMT".utf8)
+            )
             XCTAssertTrue(read.uri.removingPercentEncoding?.contains("response-content-type=text/plain") == true)
+            XCTAssertTrue(read.uri.contains("versionId=v1"))
             XCTAssertTrue(read.uri.contains("response-cache-control=private"))
             XCTAssertTrue(read.uri.contains("response-content-disposition=attachment"))
             return try [

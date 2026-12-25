@@ -16,18 +16,19 @@
 // under the License.
 
 import COpenDAL
+import Foundation
+
+/// A byte selection relative to the beginning or end of the file.
+public enum BytesRange: Sendable, Equatable {
+    /// Read from the offset to the end of the file.
+    case from(UInt64)
+    /// Read the requested number of bytes starting at the offset.
+    case bounded(offset: UInt64, length: UInt64)
+    /// Read the last bytes, or the whole file if it is shorter.
+    case suffix(UInt64)
+}
 
 extension ReadOptions {
-    /// A byte selection relative to the beginning or end of the file.
-    public enum BytesRange {
-        /// Read from the offset to the end of the file.
-        case from(UInt64)
-        /// Read the requested number of bytes starting at the offset.
-        case bounded(offset: UInt64, length: UInt64)
-        /// Read the last bytes, or the whole file if it is shorter.
-        case suffix(UInt64)
-    }
-
     func withNativeOptions<T>(_ body: (OpaquePointer?) throws -> T) throws -> T {
         let options = opendal_read_options_new()
         defer { opendal_read_options_free(options) }
@@ -43,11 +44,18 @@ extension ReadOptions {
         if let limit {
             opendal_read_options_set_limit(options, limit)
         }
+        // Round to recover milliseconds from Metadata.lastModified despite floating-point error.
+        func milliseconds(_ date: Date) throws -> Int64 {
+            guard let value = Int64(exactly: (date.timeIntervalSince1970 * 1000).rounded()) else {
+                throw OperatorError(code: OPENDAL_CONFIG_INVALID, message: "Invalid read condition date.")
+            }
+            return value
+        }
         if let ifModifiedSince {
-            opendal_read_options_set_if_modified_since(options, ifModifiedSince)
+            opendal_read_options_set_if_modified_since(options, try milliseconds(ifModifiedSince))
         }
         if let ifUnmodifiedSince {
-            opendal_read_options_set_if_unmodified_since(options, ifUnmodifiedSince)
+            opendal_read_options_set_if_unmodified_since(options, try milliseconds(ifUnmodifiedSince))
         }
         if let contentLengthHint {
             opendal_read_options_set_content_length_hint(options, contentLengthHint)
@@ -55,9 +63,6 @@ extension ReadOptions {
         opendal_read_options_set_concurrent(options, concurrent)
         if let chunk {
             opendal_read_options_set_chunk(options, chunk)
-        }
-        if let gap {
-            opendal_read_options_set_gap(options, gap)
         }
 
         // The C setters copy NUL-terminated strings, including explicit empty values.

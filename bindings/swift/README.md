@@ -113,10 +113,14 @@ let op = try Operator(
 ```
 
 With signing credentials configured, use `blockingPresignRead` to let an HTTP
-client read a file. The expiration interval is in seconds.
+client read a file. The expiration interval is in seconds. Use
+`PresignReadOptions` to sign a range, version, conditions, or response header
+overrides. Only `blockingRead` accepts byte limits and chunk scheduling.
 
 ```swift
-let request = try op.blockingPresignRead("reports/june.csv", expiresInSeconds: 300)
+let request = try op.blockingPresignRead(
+    "reports/june.csv", expiresInSeconds: 300, options: .init(range: .from(1024))
+)
 ```
 
 Send the returned `method` and `uri` with every field in `headers`. Each field
@@ -127,6 +131,27 @@ URI private. `blockingPresignWrite`, `blockingPresignStat`, and
 See the [user guide](https://opendal.apache.org/docs/bindings/swift) for more
 examples, and [Services](https://opendal.apache.org/services) for the full list
 of backends and their configuration keys.
+
+## Operation options
+
+Small operations use labeled arguments with defaults, as in Foundation's
+[FileManager.createDirectory](https://developer.apple.com/documentation/foundation/filemanager/createdirectory(at:withintermediatedirectories:attributes:)).
+Reads, listings, and presigned reads group related arguments in value types,
+similar to the AWS SDK for Swift's
+[GetObjectInput](https://docs.aws.amazon.com/sdk-for-swift/latest/api/awss3/documentation/awss3/getobjectinput/).
+Omit `options` to use the defaults.
+
+`ReadOptions.limit` counts bytes from the start of the selected `BytesRange`.
+This example reads up to four bytes from the beginning of the last 4096 bytes.
+
+```swift
+let tail = try op.blockingRead("events.log", options: .init(range: .suffix(4096), limit: 4))
+```
+
+On services with `readWithIfModifiedSince`, pass a saved `Metadata.lastModified`
+as `ifModifiedSince`. Both date conditions accept Foundation `Date` values and
+round to the nearest millisecond. A failed condition throws `OperatorError`
+with `OPENDAL_CONDITION_NOT_MATCH`.
 
 ## Write in chunks
 
@@ -210,24 +235,23 @@ stop early or a step fails. Releasing the copier only frees its handle.
 
 ## Rename without replacing a destination
 
-Use `RenameOptions.ifNotExists` when a rename must leave an existing destination
+Use `ifNotExists: true` when a rename must leave an existing destination
 untouched. Check `op.capability().renameWithIfNotExists` before using the
 conditional form.
 
 ```swift
-var options = RenameOptions()
-options.ifNotExists = true
-try op.blockingRename("report.csv", to: "archive/report.csv", options: options)
+try op.blockingRename("report.csv", to: "archive/report.csv", ifNotExists: true)
 ```
 
-The two-argument `blockingRename(_:to:)` method keeps the default overwrite
-behavior. A conditional rename throws `OperatorError` with
-`OPENDAL_CONDITION_NOT_MATCH` when the destination already exists.
+`blockingRename` overwrites the destination by default. A conditional rename
+throws `OperatorError` with `OPENDAL_CONDITION_NOT_MATCH` when the destination
+already exists.
 
 ## List entries
 
 Use `blockingLister` to open a nonrecursive listing. Use a trailing slash
-for a named directory.
+for a named directory. Pass `options: .init(recursive: true)` to include
+nested files on services that support recursive listing.
 
 ```swift
 let lister = try op.blockingLister("logs/")
@@ -244,12 +268,12 @@ remain usable after releasing the cursor and operator.
 ## Delete multiple paths
 
 `blockingDeleter()` runs one backend task at a time. To let a log cleanup
-job run up to four tasks concurrently, pass `DeleterOptions(concurrent: 4)`.
+job run up to four tasks concurrently, pass `concurrent: 4`.
 Each task deletes one path or one batch on services that support batching.
 Call the deleter's methods serially even when backend tasks run concurrently.
 
 ```swift
-let deleter = try op.blockingDeleter(options: DeleterOptions(concurrent: 4))
+let deleter = try op.blockingDeleter(concurrent: 4)
 try deleter.delete("logs/first.log")
 try deleter.delete("logs/second.log")
 try deleter.flush()

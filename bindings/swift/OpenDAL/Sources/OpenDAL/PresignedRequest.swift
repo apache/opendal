@@ -19,7 +19,7 @@ import COpenDAL
 import Foundation
 
 /// A signed HTTP request that remains usable after the operator is released.
-public struct PresignedRequest {
+public struct PresignedRequest: CustomStringConvertible, CustomDebugStringConvertible {
     /// A single HTTP header field.
     public struct Header {
         public let name: String
@@ -36,6 +36,15 @@ public struct PresignedRequest {
 
     /// All header fields in the order returned by OpenDAL, including repeated names.
     public let headers: [Header]
+
+    /// Omit the signed URI and headers because they may contain credentials.
+    public var description: String {
+        "PresignedRequest(method: \(method))"
+    }
+
+    public var debugDescription: String {
+        description
+    }
 
     init(consuming request: UnsafeMutablePointer<opendal_presigned_request>) {
         // All accessors borrow storage from the same request.

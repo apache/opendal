@@ -84,6 +84,8 @@ final class PresignedRequestTests: XCTestCase {
             XCTAssertTrue(request.uri.contains("/test-bucket/a%20file?"))
             XCTAssertTrue(request.uri.contains("X-Amz-Expires=123"))
             XCTAssertTrue(request.uri.contains("X-Amz-Signature="))
+            XCTAssertFalse(String(describing: request).contains("X-Amz-Signature="))
+            XCTAssertFalse(String(reflecting: request).contains("X-Amz-Signature="))
         }
         let encryption = requests[1].headers.first { $0.name == "x-amz-server-side-encryption" }
         XCTAssertEqual(encryption?.value, Data("AES256".utf8))

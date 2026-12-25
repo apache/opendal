@@ -91,7 +91,12 @@ pub fn generate(workspace_dir: &Path) -> Result<()> {
     generate_metadata(workspace_dir)?;
     swift_options::generate(
         workspace_dir,
-        &["DeleterOptions", "ListOptions", "CopyOptions"],
+        &[
+            "DeleterOptions",
+            "ListOptions",
+            "RenameOptions",
+            "CopyOptions",
+        ],
     )?;
     options::generate(workspace_dir)
 }

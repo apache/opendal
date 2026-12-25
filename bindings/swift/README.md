@@ -222,6 +222,22 @@ An existing destination fails this conditional copy with `OPENDAL_CONDITION_NOT_
 Use `sourceVersion` to select a source version. Set `replaceMetadata` to `true`
 when passing `userMetadata`, `contentType` or `contentLanguage`.
 
+## Rename without replacing a destination
+
+Use `RenameOptions.ifNotExists` when a rename must leave an existing destination
+untouched. Check `op.capability().renameWithIfNotExists` before using the
+conditional form.
+
+```swift
+var options = RenameOptions()
+options.ifNotExists = true
+try op.blockingRename("report.csv", to: "archive/report.csv", options: options)
+```
+
+The two-argument `blockingRename(_:to:)` method keeps the default overwrite
+behavior. A conditional rename throws `OperatorError` with
+`OPENDAL_CONDITION_NOT_MATCH` when the destination already exists.
+
 ## List entries
 
 Use `blockingLister` to open a nonrecursive listing. Use a trailing slash

@@ -260,10 +260,52 @@ fn lookup_factory<F: Clone>(
     }
     let mut available: Vec<_> = factories.keys().map(String::as_str).collect();
     available.sort_unstable();
+    // Bare schemes can contain arbitrary input. Restrict only what we print,
+    // since applications can register their own schemes.
+    let name = if !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'.' | b'-' | b'_'))
+    {
+        name
+    } else {
+        "<redacted>"
+    };
+    let hint = match (kind, name) {
+        ("scheme", "<redacted>") => "Check the scheme or register a custom service".to_owned(),
+        ("scheme", scheme) => {
+            let service = match scheme {
+                "file" => "fs",
+                "https" => "http",
+                "cosn" => "cos",
+                _ => scheme,
+            };
+            format!(
+                "For built-ins, check Cargo feature `services-{service}` if available and \
+                 `opendal::install_default()`, or register custom services directly"
+            )
+        }
+        ("layer", "capability_override") => {
+            "Check `opendal::install_default()` or register the layer directly".to_owned()
+        }
+        ("layer", layer) => {
+            let feature = layer.replace('_', "-");
+            format!(
+                "For built-ins, check Cargo feature `layers-{feature}` if available and \
+                 `opendal::install_default()`, or register custom layers directly"
+            )
+        }
+        ("context", "http") => "Check `opendal::install_default()` with an \
+            `http-transport-reqwest*` feature or use `OperatorRegistry::register_context`"
+            .to_owned(),
+        _ => "Register the provider with `OperatorRegistry::register_context`".to_owned(),
+    };
     Err(
         Error::new(ErrorKind::Unsupported, format!("{kind} is not registered"))
-            .with_context(kind, name.to_owned())
-            .with_context("available", available.join(", ")),
+            .with_operation("OperatorRegistry::load")
+            .with_context(kind, name)
+            .with_context("available", available.join(", ").escape_debug())
+            .with_context("hint", hint),
     )
 }
 
@@ -280,16 +322,20 @@ fn valid_name(name: &str) -> bool {
 }
 
 fn scoped_option<'a>(key: &'a str, kind: &str) -> Result<(&'a str, &'a str)> {
-    if let Some((name, field)) = key.split_once('.')
-        && valid_name(name)
-        && !field.is_empty()
-    {
+    let (name, field) = key.split_once('.').unwrap_or((key, ""));
+    let name = if !valid_name(name) {
+        "<name>"
+    } else if field.is_empty() {
+        name
+    } else {
         return Ok((name, field));
-    }
+    };
     Err(Error::new(
         ErrorKind::ConfigInvalid,
         format!("invalid {kind} option key"),
-    ))
+    )
+    .with_operation("OperatorRegistry::load")
+    .with_context("expected", format!("{kind}.{name}.<field>")))
 }
 
 fn parse_layer_names(value: &str) -> Result<Vec<String>> {
@@ -302,18 +348,25 @@ fn parse_layer_names(value: &str) -> Result<Vec<String>> {
         .map(|name| name.trim_ascii().to_ascii_lowercase())
         .collect();
     let mut seen = HashSet::new();
-    for name in &names {
+    for (index, name) in names.iter().enumerate() {
         if !valid_name(name) {
-            return Err(Error::new(
-                ErrorKind::ConfigInvalid,
-                "invalid name in layers list",
-            ));
+            return Err(
+                Error::new(ErrorKind::ConfigInvalid, "invalid name in layers list")
+                    .with_operation("OperatorRegistry::load")
+                    .with_context("entry", index + 1)
+                    .with_context(
+                        "expected",
+                        "one or more ASCII letters, digits, underscores or hyphens",
+                    ),
+            );
         }
         if !seen.insert(name) {
-            return Err(Error::new(
-                ErrorKind::ConfigInvalid,
-                "duplicate name in layers list",
-            ));
+            return Err(
+                Error::new(ErrorKind::ConfigInvalid, "duplicate name in layers list")
+                    .with_operation("OperatorRegistry::load")
+                    .with_context("entry", index + 1)
+                    .with_context("duplicate", name),
+            );
         }
     }
     Ok(names)

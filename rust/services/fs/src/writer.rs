@@ -744,7 +744,12 @@ impl oio::Write for FsWriter<Option<tokio::fs::File>> {
     async fn write(&mut self, mut bs: Buffer) -> Result<()> {
         let mut f = self.take_append_file()?;
         let result = async {
-            f.write_all_buf(&mut bs).await?;
+            // `write_all_buf` builds an `IoSlice` for each whole chunk, which panics
+            // on Windows for chunks above `u32::MAX` bytes.
+            while bs.has_remaining() {
+                let n = f.write(bs.chunk()).await?;
+                bs.advance(n);
+            }
             // Tokio reports the error of the last background write on flush.
             f.flush().await
         }

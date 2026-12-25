@@ -37,12 +37,22 @@ pub struct GhacConfig {
     pub runtime_token: Option<String>,
 }
 
+fn redact_endpoint(endpoint: &str) -> String {
+    let trimmed = endpoint.trim_start();
+    let leading = &endpoint[..endpoint.len() - trimmed.len()];
+    format!(
+        "{leading}{}",
+        opendal_core::HttpUri::new(trimmed).redacted_uri()
+    )
+}
+
 impl Debug for GhacConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let endpoint = self.endpoint.as_deref().map(redact_endpoint);
         f.debug_struct("GhacConfig")
             .field("root", &self.root)
             .field("version", &self.version)
-            .field("endpoint", &self.endpoint)
+            .field("endpoint", &endpoint)
             .finish_non_exhaustive()
     }
 }
@@ -116,5 +126,32 @@ mod tests {
         let cfg = GhacConfig::from_uri(&uri).unwrap();
         assert_eq!(cfg.version.as_deref(), Some("v2"));
         assert_eq!(cfg.root.as_deref(), Some("cache-prefix"));
+    }
+
+    #[test]
+    fn debug_redacts_endpoint_credentials() {
+        for prefix in ["", " ", "\t"] {
+            let cfg = GhacConfig {
+                root: Some("cache-prefix".to_string()),
+                version: Some("v1".to_string()),
+                endpoint: Some(format!(
+                    "{prefix}https://alice:endpoint-secret@example.com?token=query-secret"
+                )),
+                runtime_token: Some("runtime-token-secret".to_string()),
+            };
+
+            let debug = format!("{cfg:?}");
+            for secret in [
+                "alice",
+                "endpoint-secret",
+                "query-secret",
+                "runtime-token-secret",
+            ] {
+                assert!(!debug.contains(secret), "{debug}");
+            }
+            assert!(debug.contains("https://[REDACTED]@example.com"), "{debug}");
+            assert!(debug.contains("cache-prefix"), "{debug}");
+            assert!(debug.contains("v1"), "{debug}");
+        }
     }
 }

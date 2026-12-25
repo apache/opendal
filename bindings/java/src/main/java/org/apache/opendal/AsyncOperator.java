@@ -375,6 +375,18 @@ public class AsyncOperator extends NativeObject {
         return AsyncRegistry.take(requestId);
     }
 
+    /**
+     * Renames a file with the supplied destination condition.
+     *
+     * @see RenameOptions#ifNotExists
+     */
+    public CompletableFuture<Void> rename(String sourcePath, String targetPath, RenameOptions options) {
+        Objects.requireNonNull(options, "options");
+        final long requestId =
+                withOperatorAndExecutor((op, exec) -> renameWithOptions(op, exec, sourcePath, targetPath, options));
+        return AsyncRegistry.take(requestId);
+    }
+
     public CompletableFuture<Void> removeAll(String path) {
         final long requestId = withOperatorAndExecutor((op, exec) -> removeAll(op, exec, path));
         return AsyncRegistry.take(requestId);
@@ -434,6 +446,9 @@ public class AsyncOperator extends NativeObject {
     private static native long copy(long nativeHandle, long executorHandle, String sourcePath, String targetPath);
 
     private static native long rename(long nativeHandle, long executorHandle, String sourcePath, String targetPath);
+
+    private static native long renameWithOptions(
+            long nativeHandle, long executorHandle, String sourcePath, String targetPath, RenameOptions options);
 
     private static native long removeAll(long nativeHandle, long executorHandle, String path);
 

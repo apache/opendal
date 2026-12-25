@@ -208,6 +208,16 @@ public class Operator extends NativeObject {
         useHandle(handle -> rename(handle, sourcePath, targetPath));
     }
 
+    /**
+     * Renames a file with the supplied destination condition.
+     *
+     * @see RenameOptions#ifNotExists
+     */
+    public void rename(String sourcePath, String targetPath, RenameOptions options) {
+        Objects.requireNonNull(options, "options");
+        useHandle(handle -> renameWithOptions(handle, sourcePath, targetPath, options));
+    }
+
     public void removeAll(String path) {
         useHandle(handle -> removeAll(handle, path));
     }
@@ -239,6 +249,8 @@ public class Operator extends NativeObject {
     private static native void copy(long op, String sourcePath, String targetPath);
 
     private static native void rename(long op, String sourcePath, String targetPath);
+
+    private static native void renameWithOptions(long op, String sourcePath, String targetPath, RenameOptions options);
 
     private static native void removeAll(long op, String path);
 

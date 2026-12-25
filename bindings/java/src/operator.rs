@@ -254,7 +254,27 @@ pub unsafe extern "system" fn Java_org_apache_opendal_Operator_rename<'local>(
 ) {
     env.with_env(|env| {
         let op_ref = unsafe { &*op };
-        intern_rename(env, op_ref, source_path, target_path)
+        intern_rename(env, op_ref, source_path, target_path, Default::default())
+    })
+    .resolve::<ThrowException>()
+}
+
+/// # Safety
+///
+/// This function should not be called before the Operator is ready.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_apache_opendal_Operator_renameWithOptions<'local>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    op: *const blocking::Operator,
+    source_path: JString<'local>,
+    target_path: JString<'local>,
+    options: JObject<'local>,
+) {
+    env.with_env(|env| {
+        let op_ref = unsafe { &*op };
+        let options = crate::options::make_rename_options(env, &options)?;
+        intern_rename(env, op_ref, source_path, target_path, options)
     })
     .resolve::<ThrowException>()
 }
@@ -264,11 +284,12 @@ fn intern_rename<'local>(
     op: &blocking::Operator,
     source_path: JString<'local>,
     target_path: JString<'local>,
+    options: opendal::options::RenameOptions,
 ) -> Result<()> {
     let source_path = jstring_to_string(env, &source_path)?;
     let target_path = jstring_to_string(env, &target_path)?;
 
-    Ok(op.rename(&source_path, &target_path)?)
+    Ok(op.rename_options(&source_path, &target_path, options)?)
 }
 
 /// # Safety

@@ -198,6 +198,10 @@ const JAVA_OPTIONS_FIELDS: &[OptionsSpec] = {
             ],
         },
         OptionsSpec {
+            name: "RenameOptions",
+            fields: &[("if_not_exists", Bool)],
+        },
+        OptionsSpec {
             name: "StatOptions",
             fields: &[
                 ("if_match", OptionString),
@@ -750,7 +754,14 @@ fn options_class<'a>(
             "ReaderOptions" => "Configures version selection, read conditions, and execution options for an {@link OperatorReader}.".to_owned(),
             _ => option_javadoc(&options.doc, spec, None, metadata_fields),
         },
-        details: option_class_details(spec.name),
+        details: if spec.name == "RenameOptions" {
+            options.doc.split(|line| line.is_empty()).skip(1)
+                .filter(|paragraph| !paragraph.is_empty())
+                .map(|paragraph| option_javadoc(paragraph, spec, None, metadata_fields))
+                .collect()
+        } else {
+            option_class_details(spec.name)
+        },
         imports,
         properties,
         rs_name: heck::AsSnakeCase(options.name.as_str()).to_string(),
@@ -796,7 +807,8 @@ fn option_field_javadoc(
     let mut summary = render(&field.doc);
     let mut details = Vec::new();
     match (spec.name, name) {
-        ("DeleteOptions" | "WriteOptions", "if_not_changed") => details.extend(paragraphs()
+        ("RenameOptions", "if_not_exists")
+        | ("DeleteOptions" | "WriteOptions", "if_not_changed") => details.extend(paragraphs()
             .skip(1)
             .filter(|paragraph| !paragraph.is_empty())
             .map(render)),
@@ -939,7 +951,7 @@ fn option_rs_expr(options: &str, field: &OptionField) -> String {
     let name = field.name.as_str();
     let camel = case_java_field_name(name);
     let (converter, suffix) = match field.kind {
-        OptionKind::Bool if options != "DeleteOptions" => {
+        OptionKind::Bool if matches!(options, "ListOptions" | "WriteOptions") => {
             ("read_bool_field", ".unwrap_or_default()")
         }
         OptionKind::Bool => ("read_bool_field", "?"),
@@ -1053,6 +1065,9 @@ fn option_javadoc_token(
                 || format!("{{@code {path}}}"),
                 |metadata_field| format!("{{@link Metadata#{}}}", metadata_field.camel),
             ),
+        ("docs", "specs::conditional_operations") => {
+            r#"<a href="https://opendal.apache.org/docs/specifications/conditional-operations/">conditional operation specification</a>"#.to_owned()
+        }
         ("ErrorKind", "") => "{@link OpenDALException.Code}".to_owned(),
         ("ErrorKind", variant) => format!("{{@link OpenDALException.Code#{variant}}}"),
         (ty, "") if JAVA_OPTIONS_FIELDS.iter().any(|spec| spec.name == ty) => {
@@ -1235,6 +1250,7 @@ mod tests {
                 "ReaderOptions",
                 "version ifMatch ifNoneMatch ifVersionMatch ifVersionNotMatch ifModifiedSince ifUnmodifiedSince concurrent chunk prefetch contentLengthHint",
             ),
+            ("RenameOptions", "ifNotExists"),
             (
                 "StatOptions",
                 "ifMatch ifNoneMatch ifVersionMatch ifVersionNotMatch ifModifiedSince ifUnmodifiedSince version overrideContentType overrideCacheControl overrideContentDisposition",
@@ -1274,7 +1290,7 @@ mod tests {
             let rendered = template.render(context! { class => Serde(class) }).unwrap();
             let (declaration, modifiers) = match name {
                 "StatOptions" => ("public class", "private"),
-                "ReaderOptions" => ("public final class", "public final"),
+                "ReaderOptions" | "RenameOptions" => ("public final class", "public final"),
                 _ => ("public class", "public final"),
             };
             assert!(rendered.contains(&format!("{declaration} {name} {{")));
@@ -1326,6 +1342,28 @@ mod tests {
                 let (_, javadoc) = preceding.rsplit_once("/**").unwrap();
                 assert_doc(field, javadoc, notices);
             };
+
+            if class.name == "RenameOptions" {
+                assert_doc(
+                    "class",
+                    class_doc,
+                    &[
+                        "Options for rename operations.",
+                        "<p>The condition checks the destination file, never the source. A missing source fails the rename with {@link OpenDALException.Code#NotFound}; when a condition error applies at the same time, which error the rename returns is unspecified.",
+                        r#"<p>See the <a href="https://opendal.apache.org/docs/specifications/conditional-operations/">conditional operation specification</a> for the complete cross-operation contract."#,
+                    ],
+                );
+                assert_field(
+                    "ifNotExists",
+                    &[
+                        "Rename only when no file exists at the destination path.",
+                        "<p>The condition succeeds when the destination path is empty. An existing destination file fails the rename with {@link OpenDALException.Code#ConditionNotMatch}.",
+                        "<p>The operation returns {@link OpenDALException.Code#Unsupported} when the service does not advertise {@link Capability#renameWithIfNotExists}.",
+                        "@see Capability#renameWithIfNotExists",
+                    ],
+                );
+                continue;
+            }
 
             assert_doc(
                 "class",
@@ -1840,6 +1878,7 @@ mod tests {
             ("list", &[]),
             ("read", &["gap: None,", "checksum: false,"]),
             ("reader", &["gap: None,", "checksum: false,"]),
+            ("rename", &[]),
             ("stat", &["checksum: false,"]),
             ("write", &[]),
         ];

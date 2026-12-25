@@ -25,6 +25,7 @@
 #include <ctime>
 #include <random>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 #include <algorithm>
@@ -33,6 +34,7 @@
 #include <numeric>
 
 #include "gtest/gtest.h"
+#include "helpers/mock_operator.hpp"
 #include "layer.hpp"
 #include "opendal.hpp"
 
@@ -60,6 +62,9 @@ public:
     
     const std::string& service_name() const { return service_name_; }
     const std::unordered_map<std::string, std::string>& config() const { return config_; }
+    const std::string& capability_overrides() const {
+        return capability_overrides_;
+    }
     bool disable_random_root() const { return disable_random_root_; }
     
     void initialize() {
@@ -101,6 +106,14 @@ public:
         // Check if random root is disabled
         const char* disable_random = std::getenv("OPENDAL_DISABLE_RANDOM_ROOT");
         disable_random_root_ = (disable_random && std::string(disable_random) == "true");
+
+        const char* capability_overrides =
+            std::getenv("OPENDAL_TEST_CAPABILITY_OVERRIDES");
+        if (capability_overrides != nullptr) {
+            capability_overrides_ = capability_overrides;
+        } else {
+            capability_overrides_.clear();
+        }
         
         if (!disable_random_root_) {
             // Add random root path to avoid conflicts
@@ -114,6 +127,7 @@ public:
 private:
     std::string service_name_;
     std::unordered_map<std::string, std::string> config_;
+    std::string capability_overrides_;
     bool disable_random_root_ = false;
     
     std::string generate_uuid() {
@@ -230,8 +244,15 @@ protected:
         rng_.seed(std::time(nullptr));
         
         try {
-            op_ = opendal::Operator(config.service_name(), config.config(),
-                                    opendal::DefaultBehaviorLayerOptions());
+            if (!config.capability_overrides().empty()) {
+                op_ = NewOperatorWithCapabilityOverrides(
+                    config.service_name(), config.config(),
+                    opendal::DefaultBehaviorLayerOptions(),
+                    config.capability_overrides());
+            } else {
+                op_ = opendal::Operator(config.service_name(), config.config(),
+                                        opendal::DefaultBehaviorLayerOptions());
+            }
             ASSERT_TRUE(op_.Available()) << "Operator not available for service: " << config.service_name();
             capability_ = op_.Info();
         } catch (const std::exception& e) {

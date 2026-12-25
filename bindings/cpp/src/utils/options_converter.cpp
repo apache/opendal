@@ -205,4 +205,11 @@ ffi::options::FfiDeleterOptions ToFfiOptions(const DeleterOptions &options) {
   };
 }
 
+ffi::options::FfiRestoreOptions ToFfiOptions(const RestoreOptions &options) {
+  return ffi::options::FfiRestoreOptions{
+      ToFfiOptionalString(options.version),
+      options.if_not_exists,
+  };
+}
+
 }  // namespace opendal::utils

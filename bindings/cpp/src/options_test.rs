@@ -17,9 +17,9 @@
 
 //! The generated `ListOptions`, `StatOptions`, `DeleteOptions`,
 //! `ReadOptions`, `ReaderOptions`, `WriteOptions`, `CopyOptions`,
-//! `RenameOptions`, and `DeleterOptions` conversions in `options.rs` carry
-//! every bridge field to the core field of the same name, and absent values
-//! stay absent.
+//! `RenameOptions`, `DeleterOptions`, and `RestoreOptions` conversions in
+//! `options.rs` carry every bridge field to the core field of the same name,
+//! and absent values stay absent.
 
 use std::collections::HashMap;
 
@@ -31,6 +31,7 @@ use opendal::options::ListOptions;
 use opendal::options::ReadOptions;
 use opendal::options::ReaderOptions;
 use opendal::options::RenameOptions;
+use opendal::options::RestoreOptions;
 use opendal::options::StatOptions;
 use opendal::options::WriteOptions;
 use opendal::raw::Timestamp;
@@ -623,4 +624,29 @@ fn test_deleter_options_carry_every_field() {
             "concurrent={concurrent}"
         );
     }
+}
+
+#[test]
+fn test_restore_options_carry_every_field() {
+    let opts = ffi::FfiRestoreOptions {
+        version: bridge_string(Some("version")),
+        if_not_exists: true,
+    };
+
+    let expected = RestoreOptions {
+        version: Some("version".to_string()),
+        if_not_exists: true,
+    };
+    assert_eq!(RestoreOptions::from(opts), expected);
+}
+
+#[test]
+fn test_restore_options_keep_absent_values_absent() {
+    // C++ sends a value behind `has_value == false`; it must not reach core.
+    let opts = ffi::FfiRestoreOptions {
+        version: bridge_string(None),
+        if_not_exists: false,
+    };
+
+    assert_eq!(RestoreOptions::from(opts), RestoreOptions::default());
 }

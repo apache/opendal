@@ -149,6 +149,15 @@ void Operator::Rename(std::string_view src, std::string_view dst,
       utils::rust_str(src), utils::rust_str(dst), utils::ToFfiOptions(options));
 }
 
+void Operator::Restore(std::string_view path) {
+  CheckedOperator(operator_).restore(utils::rust_str(path));
+}
+
+void Operator::Restore(std::string_view path, const RestoreOptions &options) {
+  CheckedOperator(operator_).restore_options(utils::rust_str(path),
+                                             utils::ToFfiOptions(options));
+}
+
 void Operator::Remove(std::string_view path) {
   CheckedOperator(operator_).remove(utils::rust_str(path));
 }

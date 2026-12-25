@@ -33,7 +33,8 @@ public struct OpenDALError
     public byte HasError;
 
     /// <summary>
-    /// Numeric error code defined by <see cref="ErrorCode"/>.
+    /// Numeric error code defined by <see cref="ErrorCode"/>, or -1 for a panic
+    /// in native code.
     /// </summary>
     public int Code;
 

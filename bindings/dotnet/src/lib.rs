@@ -31,6 +31,7 @@ mod metadata;
 mod operator;
 mod operator_info;
 mod options;
+mod panic;
 mod presign;
 mod result;
 mod utils;

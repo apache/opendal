@@ -484,6 +484,9 @@ mod tests {
                 req.extensions().get::<ServiceOperation>().unwrap().0,
                 operation
             );
+            if matches!(operation, "PutObject" | "InitiateMultipartUpload") {
+                assert_eq!(req.headers()[http::header::CONTENT_ENCODING], "gzip");
+            }
             let mut response = Response::builder().header(http::header::ETAG, "\"part\"");
             if let Some(crc) = crc {
                 response = response.header(constants::X_COS_HASH_CRC64ECMA, crc);
@@ -510,6 +513,7 @@ mod tests {
             &service.capability(),
             WriteOptions {
                 checksum: Some(WriteChecksum::Fast),
+                content_encoding: Some("gzip".to_owned()),
                 ..Default::default()
             },
         )

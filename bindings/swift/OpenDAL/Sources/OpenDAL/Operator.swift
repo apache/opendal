@@ -200,6 +200,20 @@ public class Operator {
         }
     }
 
+    /// Opens a reusable deleter for multiple paths. The service must support delete.
+    /// Throws `OperatorError` if opening the deleter fails.
+    /// Call `flush()` to complete pending deletions before releasing the deleter.
+    public func blockingDeleter() throws -> BlockingDeleter {
+        var result: UnsafeMutablePointer<opendal_deleter>? = nil
+        if let err = opendal_operator_deleter(nativeOp, &result) {
+            throw OperatorError(consuming: err)
+        }
+        guard let deleter = result else {
+            throw OperatorError(code: OPENDAL_UNEXPECTED, message: "Open returned no deleter.")
+        }
+        return BlockingDeleter(consuming: deleter)
+    }
+
     /// Creates the directory and any missing parents. Succeeds if the directory already exists.
     /// Use a trailing slash for a named directory (for example, `logs/archive/`).
     /// The service must support directory creation. Throws `OperatorError` on failure or
@@ -256,7 +270,7 @@ public class Operator {
         }
     }
 
-    private static func validatePath(_ path: String) throws {
+    static func validatePath(_ path: String) throws {
         // The C API treats the first NUL byte as the end of the path.
         if path.utf8.contains(0) {
             throw OperatorError(

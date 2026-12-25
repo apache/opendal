@@ -799,6 +799,7 @@ typedef struct opendal_restore_options opendal_restore_options;
  * @see opendal_stat_options_set_override_content_type
  * @see opendal_stat_options_set_override_cache_control
  * @see opendal_stat_options_set_override_content_disposition
+ * @see opendal_stat_options_set_checksum
  */
 typedef struct opendal_stat_options opendal_stat_options;
 
@@ -3522,6 +3523,21 @@ void opendal_stat_options_set_override_cache_control(struct opendal_stat_options
  */
 void opendal_stat_options_set_override_content_disposition(struct opendal_stat_options *opts,
                                                            const char *override_content_disposition);
+
+/**
+ * \brief Set `checksum`.
+ *
+ * Request full-file checksum metadata when the service can provide it.
+ *
+ * This hint defaults to `false`. Services can ignore it or return checksum
+ * metadata by default. OpenDAL does not read object data to obtain it.
+ *
+ * See the checksum specification.
+ *
+ * @param opts The opendal_stat_options to modify, or NULL for a no-op.
+ * @param checksum The value to set.
+ */
+void opendal_stat_options_set_checksum(struct opendal_stat_options *opts, bool checksum);
 
 /**
  * \brief Release a opendal_stat_options handle.

@@ -375,6 +375,20 @@ func StatWithOverrideContentDisposition(contentDisposition string) WithStatFn {
 	}
 }
 
+// StatWithChecksum sets the checksum option.
+//
+// Request full-file checksum metadata when the service can provide it.
+//
+// This hint defaults to `false`. Services can ignore it or return checksum
+// metadata by default. OpenDAL does not read object data to obtain it.
+//
+// See the checksum specification.
+func StatWithChecksum(checksum bool) WithStatFn {
+	return func(o *statOptions) {
+		o.checksum = checksum
+	}
+}
+
 type statOptions struct {
 	version                    *string
 	ifMatch                    *string
@@ -386,6 +400,7 @@ type statOptions struct {
 	overrideContentType        *string
 	overrideCacheControl       *string
 	overrideContentDisposition *string
+	checksum                   bool
 }
 
 func parseStatOptions(opts ...WithStatFn) *statOptions {
@@ -481,6 +496,7 @@ func newOpendalStatOptions(ffi *bindings, o *statOptions) (*opendalStatOptions, 
 		ffi.cStatOptionsSetOverrideContentDisposition(cOpts, ptr)
 		runtime.KeepAlive(ptr)
 	}
+	ffi.cStatOptionsSetChecksum(cOpts, o.checksum)
 	return cOpts, nil
 }
 
@@ -2766,6 +2782,7 @@ type optionsBindings struct {
 	cStatOptionsSetOverrideContentType        func(*opendalStatOptions, *byte)
 	cStatOptionsSetOverrideCacheControl       func(*opendalStatOptions, *byte)
 	cStatOptionsSetOverrideContentDisposition func(*opendalStatOptions, *byte)
+	cStatOptionsSetChecksum                   func(*opendalStatOptions, bool)
 	cStatOptionsFree                          func(*opendalStatOptions)
 	cDeleteOptionsNew                         func() *opendalDeleteOptions
 	cDeleteOptionsSetVersion                  func(*opendalDeleteOptions, *byte)
@@ -2877,6 +2894,7 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_stat_options_set_override_content_type", &ffi.cStatOptionsSetOverrideContentType},
 		{"opendal_stat_options_set_override_cache_control", &ffi.cStatOptionsSetOverrideCacheControl},
 		{"opendal_stat_options_set_override_content_disposition", &ffi.cStatOptionsSetOverrideContentDisposition},
+		{"opendal_stat_options_set_checksum", &ffi.cStatOptionsSetChecksum},
 		{"opendal_stat_options_free", &ffi.cStatOptionsFree},
 		{"opendal_delete_options_new", &ffi.cDeleteOptionsNew},
 		{"opendal_delete_options_set_version", &ffi.cDeleteOptionsSetVersion},

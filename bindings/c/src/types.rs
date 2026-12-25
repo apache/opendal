@@ -242,6 +242,7 @@ mod option_tests {
                 opts,
                 content_disposition.as_ptr(),
             );
+            opendal_stat_options::opendal_stat_options_set_checksum(opts, true);
             assert_eq!(
                 (*opts).to_core().unwrap(),
                 options::StatOptions {
@@ -257,10 +258,12 @@ mod option_tests {
                     override_content_type: Some("text/plain".to_string()),
                     override_cache_control: Some("no-cache".to_string()),
                     override_content_disposition: Some("attachment".to_string()),
-                    checksum: false,
+                    checksum: true,
                 }
             );
 
+            opendal_stat_options::opendal_stat_options_set_checksum(opts, false);
+            assert!(!(*opts).to_core().unwrap().checksum);
             opendal_stat_options::opendal_stat_options_free(opts);
             assert_eq!(version.to_str().unwrap(), "v1");
             assert_eq!(content_disposition.to_str().unwrap(), "attachment");

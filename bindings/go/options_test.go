@@ -60,6 +60,7 @@ var (
 	_ func(contentType string) WithStatFn        = StatWithOverrideContentType
 	_ func(cacheControl string) WithStatFn       = StatWithOverrideCacheControl
 	_ func(contentDisposition string) WithStatFn = StatWithOverrideContentDisposition
+	_ func(checksum bool) WithStatFn             = StatWithChecksum
 )
 
 // The delete options released before options.go was generated from core.
@@ -208,13 +209,12 @@ func TestListOptionsExportedSet(t *testing.T) {
 	}
 }
 
-// TestStatOptionsExportedSet fails when the generator adds or drops a stat
-// option, such as exposing `checksum` as StatWithChecksum.
+// TestStatOptionsExportedSet fails when the generator adds or drops a stat option.
 func TestStatOptionsExportedSet(t *testing.T) {
 	options := exportedFuncs(t, "StatWith")
 	want := []string{
-		"StatWithIfMatch", "StatWithIfModifiedSince", "StatWithIfNoneMatch", "StatWithIfUnmodifiedSince",
-		"StatWithIfVersionMatch", "StatWithIfVersionNotMatch",
+		"StatWithChecksum", "StatWithIfMatch", "StatWithIfModifiedSince", "StatWithIfNoneMatch",
+		"StatWithIfUnmodifiedSince", "StatWithIfVersionMatch", "StatWithIfVersionNotMatch",
 		"StatWithOverrideCacheControl", "StatWithOverrideContentDisposition", "StatWithOverrideContentType",
 		"StatWithVersion",
 	}
@@ -532,6 +532,7 @@ func TestStatOptionsOnMemory(t *testing.T) {
 		opts []WithStatFn
 	}{
 		{"none", nil},
+		{"checksum", []WithStatFn{StatWithChecksum(true)}},
 		{"overrides", []WithStatFn{
 			StatWithOverrideContentType("text/plain"),
 			StatWithOverrideCacheControl("no-cache"),
@@ -578,11 +579,14 @@ func TestStatOptionsOnMemory(t *testing.T) {
 }
 
 // TestStatOptionsReachC checks the values passed to C, including empty
-// strings and timestamps in Unix milliseconds. Omitted options skip setters.
+// strings, timestamps in Unix milliseconds and the default checksum hint.
 func TestStatOptionsReachC(t *testing.T) {
 	got := map[string]any{}
 	ffi := &bindings{}
 	ffi.cStatOptionsNew = func() *opendalStatOptions { return &opendalStatOptions{} }
+	ffi.cStatOptionsSetChecksum = func(_ *opendalStatOptions, value bool) {
+		got["checksum"] = value
+	}
 	for name, setter := range map[string]*func(*opendalStatOptions, *byte){
 		"version":                      &ffi.cStatOptionsSetVersion,
 		"if_match":                     &ffi.cStatOptionsSetIfMatch,
@@ -620,6 +624,7 @@ func TestStatOptionsReachC(t *testing.T) {
 		StatWithOverrideContentType("text/plain"),
 		StatWithOverrideCacheControl("no-cache"),
 		StatWithOverrideContentDisposition("attachment"),
+		StatWithChecksum(true),
 	))
 	if err != nil {
 		t.Fatal(err)
@@ -635,6 +640,7 @@ func TestStatOptionsReachC(t *testing.T) {
 		"override_content_type":        "text/plain",
 		"override_cache_control":       "no-cache",
 		"override_content_disposition": "attachment",
+		"checksum":                     true,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("C setters got %v, want %v", got, want)
@@ -650,19 +656,23 @@ func TestStatOptionsReachC(t *testing.T) {
 		StatWithOverrideContentType(""),
 		StatWithOverrideCacheControl(""),
 		StatWithOverrideContentDisposition(""),
+		StatWithChecksum(true), StatWithChecksum(false),
 	))
 	want = map[string]any{
 		"version": "", "if_match": "", "if_none_match": "",
 		"if_version_match": "", "if_version_not_match": "",
 		"override_content_type": "", "override_cache_control": "", "override_content_disposition": "",
+		"checksum": false,
 	}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("empty strings reached C setters %v, err %v, want %v", got, err, want)
 	}
 
 	clear(got)
-	if _, err := newOpendalStatOptions(ffi, parseStatOptions()); err != nil || len(got) != 0 {
-		t.Fatalf("no options reached C setters %v, err %v", got, err)
+	_, err = newOpendalStatOptions(ffi, parseStatOptions())
+	want = map[string]any{"checksum": false}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("default options reached C setters %v, err %v, want %v", got, err, want)
 	}
 }
 

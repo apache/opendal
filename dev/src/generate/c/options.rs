@@ -156,6 +156,7 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
                 Repr::String,
                 "contentDisposition",
             ),
+            ("checksum", Repr::Bool, "checksum"),
         ],
         binding_note: None,
         docs: &[],
@@ -2117,6 +2118,26 @@ mod tests {
     }
 
     #[test]
+    fn test_stat_checksum_docs() {
+        let (c, go) = render(&core_options());
+        let setter = "    pub unsafe extern \"C\" fn opendal_stat_options_set_checksum(";
+        for doc in [
+            paragraphs(doc_above(&c, "    ///", setter)),
+            paragraphs(doc_above(&go, "//", "func StatWithChecksum(")),
+        ] {
+            assert_eq!(
+                doc[1..=3],
+                [
+                    "Request full-file checksum metadata when the service can provide it.",
+                    "This hint defaults to `false`. Services can ignore it or return checksum \
+                     metadata by default. OpenDAL does not read object data to obtain it.",
+                    "See the checksum specification.",
+                ]
+            );
+        }
+    }
+
+    #[test]
     fn test_deleter_concurrency_docs() {
         let (c, go) = render(&core_options());
         let setter = "    pub unsafe extern \"C\" fn opendal_deleter_options_set_concurrent(";
@@ -2732,6 +2753,7 @@ mod tests {
             ("StatOptions", "if_modified_since"),
             ("StatOptions", "if_version_match"),
             ("StatOptions", "if_version_not_match"),
+            ("StatOptions", "checksum"),
             ("DeleteOptions", "recursive"),
             ("DeleteOptions", "if_not_changed"),
             ("DeleterOptions", "concurrent"),
@@ -2786,6 +2808,12 @@ mod tests {
                 "glob",
                 OptionKind::Bool,
                 "`glob` has kind Bool",
+            ),
+            (
+                "StatOptions",
+                "checksum",
+                OptionKind::OptionString,
+                "`checksum` has kind OptionString",
             ),
             (
                 "StatOptions",

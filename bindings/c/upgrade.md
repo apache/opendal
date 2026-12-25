@@ -1,5 +1,12 @@
 # Unreleased
 
+## Native IPFS and IPMFS service removal
+
+Libraries built with `services-go-common` or its platform features no longer
+include `ipfs` or `ipmfs`. Remove `opendal/services-ipfs` and
+`opendal/services-ipmfs` from custom feature lists.
+See the [IPFS and IPMFS migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-ipfs-and-ipmfs-service-removal).
+
 ## Full-file checksum metadata
 
 Use a matching header and library for two new ABI 2 functions. To request a

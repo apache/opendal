@@ -1,5 +1,11 @@
 # Unreleased
 
+## Native IPFS and IPMFS service removal
+
+The .NET binding removes `IpfsServiceConfig` and `IpmfsServiceConfig` from
+`OpenDAL.ServiceConfig` and drops the `ipfs` and `ipmfs` schemes.
+See the [IPFS and IPMFS migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-ipfs-and-ipmfs-service-removal).
+
 ## Full-file checksum metadata
 
 `Metadata.Checksum` returns an optional `(string Algorithm, byte[] Value)`

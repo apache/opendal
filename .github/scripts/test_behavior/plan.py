@@ -338,7 +338,6 @@ def _filter_binding_cases(
                 "gcs",
                 "ghac",
                 "http",
-                "ipmfs",
                 "memory",
                 "obs",
                 "oss",

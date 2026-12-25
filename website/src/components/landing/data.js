@@ -337,7 +337,6 @@ export const serviceGroups = [
       { name: "hdfs", icon: "/img/services/hadoop.ico" },
       { name: "goosefs", icon: "/img/services/goosefs.svg" },
       { name: "lakefs", icon: "/img/services/lakefs.ico" },
-      { name: "ipfs", icon: "/img/services/ipfs.ico" },
       { name: "dbfs", icon: "/img/services/databricks.png" },
     ],
   },

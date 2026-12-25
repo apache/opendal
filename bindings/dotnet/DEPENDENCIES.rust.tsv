@@ -361,8 +361,6 @@ opendal-service-goosefs@0.60.0		X
 opendal-service-gridfs@0.60.0		X															
 opendal-service-hf@0.60.0		X															
 opendal-service-http@0.60.0		X															
-opendal-service-ipfs@0.60.0		X															
-opendal-service-ipmfs@0.60.0		X															
 opendal-service-koofr@0.60.0		X															
 opendal-service-memcached@0.60.0		X															
 opendal-service-mini-moka@0.60.0		X															

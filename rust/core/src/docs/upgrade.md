@@ -1,5 +1,22 @@
 # Unreleased
 
+## Native IPFS and IPMFS service removal
+
+OpenDAL removes the `ipfs` gateway reader and the `ipmfs` service for Kubo's
+mutable file system (MFS). Remove the `services-ipfs` and `services-ipmfs` Cargo
+features and dependencies on `opendal-service-ipfs` and `opendal-service-ipmfs`.
+`opendal::services` no longer exports `Ipfs`, `Ipmfs`, their configuration types,
+scheme constants, or registration functions. With the default registry,
+`Operator::via_iter` and `Operator::from_uri` return `ErrorKind::Unsupported`
+for either scheme. Bindings that included these services also reject those schemes.
+
+For reads by content ID, use an IPFS gateway client and verify how it handles
+paths, directory listings, and byte ranges. For mutable paths, use a client
+that supports Kubo's MFS API. An HTTP gateway URL alone cannot replace MFS
+operations. To defer migration, pin a previous release that includes the
+service. Python users who store integer scheme values should first follow the
+[Python upgrade guide](https://github.com/apache/opendal/blob/main/bindings/python/upgrade.md#native-ipfs-and-ipmfs-service-removal).
+
 ## Zig operation options
 
 Pass a Zig value as the final argument to operations that take options,

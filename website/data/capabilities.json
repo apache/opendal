@@ -2224,32 +2224,6 @@
       }
     },
     {
-      "name": "ipfs",
-      "scheme": "ipfs",
-      "native": {
-        "dir_stat": true,
-        "list": true,
-        "read": true,
-        "read_with_suffix": true,
-        "shared": true,
-        "stat": true
-      }
-    },
-    {
-      "name": "ipmfs",
-      "scheme": "ipmfs",
-      "native": {
-        "create_dir": true,
-        "delete": true,
-        "dir_stat": true,
-        "list": true,
-        "read": true,
-        "shared": true,
-        "stat": true,
-        "write": true
-      }
-    },
-    {
       "name": "koofr",
       "scheme": "koofr",
       "native": {

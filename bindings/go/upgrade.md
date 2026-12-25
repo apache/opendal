@@ -4,6 +4,12 @@
 
 ### Breaking Changes
 
+#### Native IPFS and IPMFS service removal
+
+The C libraries built for Go no longer include `ipfs` or `ipmfs`. Replace
+these schemes in operator configuration and URIs before upgrading the library.
+See the [IPFS and IPMFS migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-ipfs-and-ipmfs-service-removal).
+
 #### Construct operators from a scheme or URI
 
 Remove imports and module dependencies from `github.com/apache/opendal-go-services`.

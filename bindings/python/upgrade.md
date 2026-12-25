@@ -1,5 +1,18 @@
 # Unreleased
 
+## Native IPFS and IPMFS service removal
+
+The Python binding removes the `ipfs` and `ipmfs` schemes, `Scheme.Ipfs` and
+`Scheme.Ipmfs` from `opendal.services`, and `IpfsConfig` and `IpmfsConfig`
+from `opendal.config`. Remove `services-ipfs` and `services-ipmfs` from custom
+Cargo builds.
+
+Removing enum members shifts the integer values of later members in builds
+that included them. Before upgrading, use the same version and feature set
+that wrote any stored integers to map `int(member)` to `member.value`. Store
+the scheme strings and compare named members instead of integer literals.
+See the [IPFS and IPMFS migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-ipfs-and-ipmfs-service-removal).
+
 ## Capabilities and storage hints
 
 Use `op.hints().shared` in place of `op.capability().shared` on both

@@ -2,6 +2,12 @@
 
 ## Breaking change
 
+### Native IPFS and IPMFS service removal
+
+The Node.js binding drops the `ipfs` and `ipmfs` schemes. Remove
+`services-ipfs` and `services-ipmfs` from custom Cargo builds.
+See the [IPFS and IPMFS migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-ipfs-and-ipmfs-service-removal).
+
 ### Capabilities and storage hints
 
 Read `op.hints().shared` in place of `op.capability().shared`. The `Hints`

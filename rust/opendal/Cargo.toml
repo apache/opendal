@@ -156,8 +156,6 @@ services-huggingface = ["services-hf"]
 services-ibm-cos = ["dep:opendal-service-s3"]
 services-idrive-e2 = ["dep:opendal-service-s3"]
 services-ionos = ["dep:opendal-service-s3"]
-services-ipfs = ["dep:opendal-service-ipfs"]
-services-ipmfs = ["dep:opendal-service-ipmfs"]
 services-koofr = ["dep:opendal-service-koofr"]
 services-lakefs = ["dep:opendal-service-lakefs"]
 services-lakefs-s3 = ["dep:opendal-service-s3"]
@@ -298,8 +296,6 @@ opendal-service-hdfs-native = { path = "../services/hdfs-native", version = "0.6
 opendal-service-hf = { path = "../services/hf", version = "0.60.0", optional = true, default-features = false }
 opendal-service-hf3fs = { path = "../services/hf3fs", version = "0.60.0", optional = true, default-features = false }
 opendal-service-http = { path = "../services/http", version = "0.60.0", optional = true, default-features = false }
-opendal-service-ipfs = { path = "../services/ipfs", version = "0.60.0", optional = true, default-features = false }
-opendal-service-ipmfs = { path = "../services/ipmfs", version = "0.60.0", optional = true, default-features = false }
 opendal-service-koofr = { path = "../services/koofr", version = "0.60.0", optional = true, default-features = false }
 opendal-service-lakefs = { path = "../services/lakefs", version = "0.60.0", optional = true, default-features = false }
 opendal-service-memcached = { path = "../services/memcached", version = "0.60.0", optional = true, default-features = false }

@@ -236,8 +236,6 @@ jobs:
             services-http
             services-hf
             services-hf3fs
-            services-ipfs
-            services-ipmfs
             services-memcached
             services-memory
             services-mini-moka

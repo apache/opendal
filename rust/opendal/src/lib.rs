@@ -258,12 +258,6 @@ fn init_default_registry_inner(registry: &OperatorRegistry) {
     #[cfg(all(feature = "services-hf3fs", target_os = "linux"))]
     opendal_service_hf3fs::register_hf3fs_service(registry);
 
-    #[cfg(feature = "services-ipfs")]
-    opendal_service_ipfs::register_ipfs_service(registry);
-
-    #[cfg(feature = "services-ipmfs")]
-    opendal_service_ipmfs::register_ipmfs_service(registry);
-
     #[cfg(feature = "services-koofr")]
     opendal_service_koofr::register_koofr_service(registry);
 
@@ -570,10 +564,6 @@ pub mod services {
     pub use opendal_service_hf3fs::*;
     #[cfg(feature = "services-http")]
     pub use opendal_service_http::*;
-    #[cfg(feature = "services-ipfs")]
-    pub use opendal_service_ipfs::*;
-    #[cfg(feature = "services-ipmfs")]
-    pub use opendal_service_ipmfs::*;
     #[cfg(feature = "services-koofr")]
     pub use opendal_service_koofr::*;
     #[cfg(feature = "services-lakefs")]

@@ -38,7 +38,6 @@ default = [
   "services-ghac",
   "services-github",
   "services-http",
-  "services-ipmfs",
   "services-memory",
   "services-minio",
   "services-obs",
@@ -94,7 +93,6 @@ services-all = [
   'services-gridfs',
   'services-hdfs-native',
   'services-hf',
-  'services-ipfs',
   'services-koofr',
   'services-memcached',
   'services-mini-moka',
@@ -185,8 +183,6 @@ services-huggingface = ["services-hf"]
 services-ibm-cos = ["opendal/services-ibm-cos"]
 services-idrive-e2 = ["opendal/services-idrive-e2"]
 services-ionos = ["opendal/services-ionos"]
-services-ipfs = ["opendal/services-ipfs"]
-services-ipmfs = ["opendal/services-ipmfs"]
 services-koofr = ["opendal/services-koofr"]
 services-lakefs = [
   "opendal/services-lakefs",

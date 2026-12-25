@@ -3310,8 +3310,6 @@ dependencies = [
  "opendal-service-hdfs-native",
  "opendal-service-hf",
  "opendal-service-http",
- "opendal-service-ipfs",
- "opendal-service-ipmfs",
  "opendal-service-koofr",
  "opendal-service-memcached",
  "opendal-service-mini-moka",
@@ -3784,30 +3782,6 @@ dependencies = [
  "log",
  "opendal-core",
  "serde",
-]
-
-[[package]]
-name = "opendal-service-ipfs"
-version = "0.60.0"
-dependencies = [
- "bytes",
- "http",
- "log",
- "opendal-core",
- "prost",
- "serde",
-]
-
-[[package]]
-name = "opendal-service-ipmfs"
-version = "0.60.0"
-dependencies = [
- "bytes",
- "http",
- "log",
- "opendal-core",
- "serde",
- "serde_json",
 ]
 
 [[package]]

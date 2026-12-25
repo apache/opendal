@@ -21,6 +21,31 @@ A struct literal or pattern that names every field and has no
 `..` no longer compiles. In a literal, add `http_method: None` or end it with
 `..Default::default()`. In a pattern, add `http_method` or end it with `..`.
 
+## Set the merge gap on each multi-range fetch
+
+Remove `gap` from `ReadOptions` and `ReaderOptions`. It had no effect on
+single-range reads, streams, or presigned requests. Remove calls to
+`FutureReader::gap` and `raw::OpReader::{with_gap, gap}`. Pass the threshold to
+`Reader::fetch_with` or `Reader::fetch_options` instead.
+
+```diff
+-let reader = op.reader_with(path).gap(0).await?;
+-let buffers = reader.fetch(ranges).await?;
++let reader = op.reader(path).await?;
++let buffers = reader.fetch_with(ranges).gap(0).await?;
+```
+
+Equivalently, use `reader.fetch_options(ranges, options::FetchOptions { gap: 0 }).await?`.
+Zero merges only overlapping or adjacent ranges. Plain `reader.fetch(ranges)`
+still merges gaps of up to 1 MiB.
+
+## C ABI 3 and the Go loader
+
+Remove calls to `opendal_read_options_set_gap` and `opendal_reader_options_set_gap`.
+Rebuild native callers with the matching ABI 3 header and library. The Go
+binding in this checkout requires ABI 3. Go v0.2.0 and its bundled v0.60.0
+library remain on ABI 2. See the [C migration guide](https://github.com/apache/opendal/blob/main/bindings/c/upgrade.md#c-abi-3).
+
 ## Zig operation options
 
 Pass a Zig value as the final argument to operations that take options,

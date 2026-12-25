@@ -1,5 +1,11 @@
 # Unreleased
 
+## Remove the unused read gap
+
+Remove the `gap` keyword from `read()` and `open()` and from any option
+dictionaries passed to them. It had no effect on single-range reads. This
+applies to both `Operator` and `AsyncOperator`.
+
 ## Capabilities and storage hints
 
 Use `op.hints().shared` in place of `op.capability().shared` on both

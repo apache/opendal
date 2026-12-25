@@ -335,9 +335,6 @@ struct ReadOptions {
   /// read cannot obtain a length, OpenDAL streams the requested suffix in a
   /// single request.
   std::optional<std::size_t> chunk;
-  /// Each call to `opendal::Operator::Read` reads a single byte range, so `gap`
-  /// has no effect.
-  std::optional<std::size_t> gap;
   /// Request a `content-type` response header override from services that
   /// support it.
   std::optional<std::string> override_content_type;
@@ -461,9 +458,6 @@ struct ReaderOptions {
   /// `opendal::Reader::Read` and `opendal::Reader::ReadAt` read a range with an
   /// end, so a positive `chunk` does not make them stat the file.
   std::optional<std::size_t> chunk;
-  /// Each call to `opendal::Reader::Read` or `opendal::Reader::ReadAt` reads a
-  /// single byte range, so `gap` has no effect.
-  std::optional<std::size_t> gap;
   /// Controls read-ahead during concurrent range reads.
   ///
   /// Up to `prefetch` finished reads can each free a slot for another range

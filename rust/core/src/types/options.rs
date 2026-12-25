@@ -362,23 +362,6 @@ pub struct ReadOptions {
     /// Refer to the [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance)
     /// for more details.
     pub chunk: Option<usize>,
-    /// Controls the optimization strategy for range reads in [`crate::Reader::fetch`].
-    ///
-    /// When performing range reads, if the gap between two requested ranges is less than or
-    /// equal to the configured `gap` size, OpenDAL will merge these ranges into a single read request
-    /// and discard the unrequested data in between. This helps reduce the number of API calls
-    /// to remote storage services.
-    ///
-    /// Set to `0` to disable merging ranges separated by a gap. Overlapping or adjacent ranges
-    /// are still merged.
-    ///
-    /// This optimization is particularly useful when performing multiple small range reads
-    /// that are close to each other, as it reduces the overhead of multiple network requests
-    /// at the cost of transferring some additional data.
-    ///
-    /// Refer to the [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance)
-    /// for more details.
-    pub gap: Option<usize>,
 
     /// Request a `content-type` response header override from services that
     /// support it, including for presigned read requests.
@@ -529,23 +512,6 @@ pub struct ReaderOptions {
     /// Refer to the [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance)
     /// for more details.
     pub chunk: Option<usize>,
-    /// Controls the optimization strategy for range reads in [`crate::Reader::fetch`].
-    ///
-    /// When performing range reads, if the gap between two requested ranges is less than or
-    /// equal to the configured `gap` size, OpenDAL will merge these ranges into a single read request
-    /// and discard the unrequested data in between. This helps reduce the number of API calls
-    /// to remote storage services.
-    ///
-    /// Set to `0` to disable merging ranges separated by a gap. Overlapping or adjacent ranges
-    /// are still merged.
-    ///
-    /// This optimization is particularly useful when performing multiple small range reads
-    /// that are close to each other, as it reduces the overhead of multiple network requests
-    /// at the cost of transferring some additional data.
-    ///
-    /// Refer to the [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance)
-    /// for more details.
-    pub gap: Option<usize>,
     /// Controls read-ahead during concurrent range reads.
     ///
     /// Up to `prefetch` finished reads can each free a slot for another range
@@ -563,6 +529,27 @@ pub struct ReaderOptions {
     /// This hint defaults to `false` and follows the same rules as
     /// [`ReadOptions::checksum`].
     pub checksum: bool,
+}
+
+const DEFAULT_FETCH_GAP: usize = 1024 * 1024;
+
+/// Options for multi-range fetches on a [`crate::Reader`].
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub struct FetchOptions {
+    /// Maximum number of unrequested bytes between ranges to merge, inclusive.
+    ///
+    /// Defaults to 1 MiB. Merging nearby ranges can reduce the number of reads
+    /// at the cost of transferring and discarding the bytes between them.
+    /// Set this to zero to merge only overlapping or adjacent ranges.
+    pub gap: usize,
+}
+
+impl Default for FetchOptions {
+    fn default() -> Self {
+        Self {
+            gap: DEFAULT_FETCH_GAP,
+        }
+    }
 }
 
 /// Options for stat operations.

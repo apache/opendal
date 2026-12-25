@@ -131,10 +131,6 @@ class ReadKwargs(TypedDict, total=False):
     for `if_modified_since`. Missing stat support raises
     `opendal.exceptions.Unsupported`.
     """
-    gap: int
-    """Each call to `read()` reads a single byte range, and so does each read
-    from a file that `open()` returns, so `gap` has no effect.
-    """
     offset: int
     """Read from this byte offset instead of from the start of the file.
 
@@ -1251,7 +1247,6 @@ class OpenKwargs(TypedDict, total=False):
     version: str
     concurrent: int
     chunk: int
-    gap: int
     offset: int
     prefetch: int
     size: int

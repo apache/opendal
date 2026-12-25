@@ -52,11 +52,12 @@ for dependency versions and licenses.
 
 ## ABI handshake
 
-A dynamic loader can call `opendal_c_abi_version()` before using any C types.
-Check that the library reports ABI version 2 and that
-`opendal_c_capability_size()` is at least `sizeof(opendal_capability)`.
-Pass `sizeof(opendal_capability)` when requesting a snapshot. Rebuild
-ABI 1 consumers with the ABI 2 header and library.
+Before resolving operation symbols, check that `opendal_c_abi_version()`
+returns 3 and that `opendal_c_capability_size()` is at least
+`sizeof(opendal_capability)`. Pass `sizeof(opendal_capability)` when requesting
+a snapshot. ABI 3 removes two read gap setters from ABI 2. Rebuild callers
+with the matching header and library after [migrating](upgrade.md#c-abi-3).
+
 `opendal_c_version()` returns a borrowed NUL-terminated string with the
 compiled OpenDAL core version.
 

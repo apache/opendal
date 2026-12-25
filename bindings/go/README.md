@@ -29,7 +29,9 @@ build with `CGO_ENABLED=0` to embed the native library for your platform.
 The first operator loads it automatically.
 
 To [run the guide from source](CONTRIBUTING.md#run-the-guide), build the
-matching C library first.
+matching C library first. This checkout requires C ABI 3. The published
+v0.2.0 module and its v0.60.0 companions use ABI 2. Mixing these versions
+fails the ABI check before the loader resolves operation symbols.
 
 ### Use your own native library
 

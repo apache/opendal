@@ -85,7 +85,6 @@ pub(crate) fn make_read_options(
         content_length_hint,
         concurrent,
         chunk,
-        gap: None,
         override_content_type: convert::read_string_field(env, options, "overrideContentType")?,
         override_cache_control: convert::read_string_field(env, options, "overrideCacheControl")?,
         override_content_disposition: convert::read_string_field(
@@ -127,7 +126,6 @@ pub(crate) fn make_reader_options(
         content_length_hint,
         concurrent,
         chunk,
-        gap: None,
         prefetch,
         checksum: false,
     })

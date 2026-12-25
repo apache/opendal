@@ -416,7 +416,6 @@ mod option_tests {
             opendal_read_options::opendal_read_options_set_if_unmodified_since(opts, -1);
             opendal_read_options::opendal_read_options_set_concurrent(opts, 4);
             opendal_read_options::opendal_read_options_set_chunk(opts, 1024);
-            opendal_read_options::opendal_read_options_set_gap(opts, 512);
             opendal_read_options::opendal_read_options_set_content_length_hint(opts, 4096);
             opendal_read_options::opendal_read_options_set_override_content_type(
                 opts,
@@ -447,7 +446,6 @@ mod option_tests {
                     content_length_hint: Some(4096),
                     concurrent: 4,
                     chunk: Some(1024),
-                    gap: Some(512),
                     override_content_type: Some("text/plain".to_string()),
                     override_cache_control: Some("no-cache".to_string()),
                     override_content_disposition: Some("attachment".to_string()),
@@ -455,20 +453,16 @@ mod option_tests {
                 }
             );
 
-            // A range from an offset has no length, and a zero chunk, gap, or
+            // A range from an offset has no length, and a zero chunk or
             // content length hint is still set.
             opendal_read_options::opendal_read_options_set_range_from(opts, 7);
             opendal_read_options::opendal_read_options_set_chunk(opts, 0);
-            opendal_read_options::opendal_read_options_set_gap(opts, 0);
             opendal_read_options::opendal_read_options_set_content_length_hint(opts, 0);
             opendal_read_options::opendal_read_options_set_limit(opts, 0);
             let core = (*opts).to_core().unwrap();
             assert_eq!(core.range, BytesRange::new(7, None));
             assert_eq!(core.limit, Some(0));
-            assert_eq!(
-                (core.chunk, core.gap, core.content_length_hint),
-                (Some(0), Some(0), Some(0))
-            );
+            assert_eq!((core.chunk, core.content_length_hint), (Some(0), Some(0)));
             opendal_read_options::opendal_read_options_set_range_suffix(opts, u64::MAX);
             assert_eq!(
                 (*opts).to_core().unwrap().range,
@@ -520,7 +514,6 @@ mod option_tests {
             opendal_reader_options::opendal_reader_options_set_content_length_hint(opts, 4096);
             opendal_reader_options::opendal_reader_options_set_concurrent(opts, 4);
             opendal_reader_options::opendal_reader_options_set_chunk(opts, 1024);
-            opendal_reader_options::opendal_reader_options_set_gap(opts, 512);
             opendal_reader_options::opendal_reader_options_set_prefetch(opts, 3);
             assert_eq!(
                 (*opts).to_core().unwrap(),
@@ -537,21 +530,16 @@ mod option_tests {
                     content_length_hint: Some(4096),
                     concurrent: 4,
                     chunk: Some(1024),
-                    gap: Some(512),
                     prefetch: 3,
                     checksum: false,
                 }
             );
 
-            // A zero chunk, gap, or content length hint is still set.
+            // A zero chunk or content length hint is still set.
             opendal_reader_options::opendal_reader_options_set_chunk(opts, 0);
-            opendal_reader_options::opendal_reader_options_set_gap(opts, 0);
             opendal_reader_options::opendal_reader_options_set_content_length_hint(opts, 0);
             let core = (*opts).to_core().unwrap();
-            assert_eq!(
-                (core.chunk, core.gap, core.content_length_hint),
-                (Some(0), Some(0), Some(0))
-            );
+            assert_eq!((core.chunk, core.content_length_hint), (Some(0), Some(0)));
             opendal_reader_options::opendal_reader_options_set_version(opts, std::ptr::null());
             assert_eq!((*opts).to_core().unwrap().version, None);
 

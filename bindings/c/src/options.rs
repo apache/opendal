@@ -1002,7 +1002,6 @@ impl opendal_deleter_options {
 /// @see opendal_read_options_set_if_unmodified_since
 /// @see opendal_read_options_set_concurrent
 /// @see opendal_read_options_set_chunk
-/// @see opendal_read_options_set_gap
 /// @see opendal_read_options_set_content_length_hint
 /// @see opendal_read_options_set_override_content_type
 /// @see opendal_read_options_set_override_cache_control
@@ -1386,23 +1385,6 @@ impl opendal_read_options {
         }
     }
 
-    /// \brief Set `gap`.
-    ///
-    /// A read selects one byte range, so `gap`, which merges nearby ranges, has
-    /// no effect.
-    ///
-    /// @param opts The opendal_read_options to modify, or NULL for a no-op.
-    /// @param gap The value to set.
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_read_options_set_gap(
-        opts: *mut opendal_read_options,
-        gap: usize,
-    ) {
-        if let Some(opts) = opts.as_mut() {
-            opts.inner.gap = Some(gap);
-        }
-    }
-
     /// \brief Set `content_length_hint`.
     ///
     /// Known content length of the object.
@@ -1561,7 +1543,6 @@ impl opendal_read_options {
 /// @see opendal_reader_options_set_content_length_hint
 /// @see opendal_reader_options_set_concurrent
 /// @see opendal_reader_options_set_chunk
-/// @see opendal_reader_options_set_gap
 /// @see opendal_reader_options_set_prefetch
 #[derive(Default)]
 pub struct opendal_reader_options {
@@ -1863,23 +1844,6 @@ impl opendal_reader_options {
     ) {
         if let Some(opts) = opts.as_mut() {
             opts.inner.chunk = Some(chunk);
-        }
-    }
-
-    /// \brief Set `gap`.
-    ///
-    /// The reader reads the whole file as one range, so `gap`, which merges nearby
-    /// ranges, has no effect.
-    ///
-    /// @param opts The opendal_reader_options to modify, or NULL for a no-op.
-    /// @param gap The value to set.
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_reader_options_set_gap(
-        opts: *mut opendal_reader_options,
-        gap: usize,
-    ) {
-        if let Some(opts) = opts.as_mut() {
-            opts.inner.gap = Some(gap);
         }
     }
 

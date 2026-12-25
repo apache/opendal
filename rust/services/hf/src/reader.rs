@@ -759,13 +759,13 @@ mod tests {
                 )),
         );
         let path = "full/train-00000-of-00001.parquet";
-        let reader = op.reader_with(path).concurrent(3).gap(0).await.unwrap();
+        let reader = op.reader_with(path).concurrent(3).await.unwrap();
         let ranges = vec![0..4, 16..20, 32..36];
-        let bufs = reader.fetch(ranges.clone()).await.unwrap();
+        let bufs = reader.fetch_with(ranges.clone()).gap(0).await.unwrap();
         assert_eq!(bufs[0].to_vec(), PARQUET_MAGIC);
         assert!(bufs.iter().all(|buf| buf.len() == 4));
         let first_resolves = transport.resolves.load(Ordering::SeqCst);
-        let repeated = reader.fetch(ranges.clone()).await.unwrap();
+        let repeated = reader.fetch_with(ranges.clone()).gap(0).await.unwrap();
         for (first, second) in bufs.iter().zip(repeated) {
             assert_eq!(first.to_vec(), second.to_vec());
         }

@@ -108,12 +108,13 @@ pub use copier::opendal_copier;
 mod deleter;
 pub use deleter::opendal_deleter;
 
-/// Returns the C ABI version. Released ABI versions change on incompatible
-/// changes, including changes to exported struct layouts. Pre-release builds
-/// can report the same version across incompatible changes.
+/// Returns the C ABI version (3). Check it before resolving operation symbols.
+/// Released ABI versions change on incompatible changes, including removed
+/// symbols and changes to exported struct layouts. Pre-release builds can
+/// report the same version across incompatible changes.
 #[no_mangle]
 pub extern "C" fn opendal_c_abi_version() -> u32 {
-    2
+    3
 }
 
 /// Returns the size in bytes of the library's `opendal_capability` struct.

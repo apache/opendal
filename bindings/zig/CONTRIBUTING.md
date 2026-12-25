@@ -48,8 +48,7 @@ zig build libopendal_c
 The following differences reflect what callers can use through this binding.
 
 - `read` selects one range. `reader` opens a seekable stream and supports
-  prefetch. Neither merges multiple ranges, so both omit `gap`. Only `read`
-  takes a range, limit and response overrides.
+  prefetch. Only `read` takes a range, limit and response overrides.
 - C exposes the checksum hint for `stat`. It has no read or reader checksum
   setter and no write checksum option.
 - Presigned reads and writes omit local chunking and concurrency. Presigned

@@ -61,9 +61,13 @@ at runtime. The operator accepts `[:0]const u8` for these inputs.
 
 See the [User Guide](https://opendal.apache.org/docs/bindings/zig) for more. If you
 already use the binding, see the [Zig migration notes](../../rust/core/src/docs/upgrade.md#zig-operation-options)
-and the [C binding ABI migration](../c/upgrade.md#opendal_capability-abi-change).
+and the [C binding ABI migration](../c/upgrade.md#c-abi-3).
 
-With the ABI 2 header and library, query operation flags with
+Rebuild with the ABI 3 header and library. If you use `opendal.c` directly,
+remove calls to `opendal_read_options_set_gap` and `opendal_reader_options_set_gap`.
+The Zig `Operator` wrapper needs no change for this removal.
+
+Query operation flags with
 `info.capability().has(opendal.c.OPENDAL_CAP_READ)`. The six size limits are
 `u64` fields on `info.capability().snapshot` and are zero when unset. Query
 behavioral hints with `info.hints().has(opendal.c.OPENDAL_HINT_SHARED)`.

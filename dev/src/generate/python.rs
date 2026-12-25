@@ -922,7 +922,6 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
                 "Option<usize>",
             ),
             ("chunk", "chunk", OptionKind::OptionUsize, "Option<usize>"),
-            ("gap", "gap", OptionKind::OptionUsize, "Option<usize>"),
             ("offset", "range", OptionKind::BytesRange, "Option<u64>"),
             (
                 "prefetch",
@@ -994,8 +993,7 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
             ),
         ],
         unmirrored: &[],
-        // Python reads forward ranges and exposes `gap` and `prefetch` through
-        // `read()` and `open()`.
+        // Python reads forward ranges and exposes `prefetch` through `read()` and `open()`.
         docs: &[
             (
                 "chunk",
@@ -1008,13 +1006,6 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
                     "stat capabilities, such as `op.capability().stat_with_if_modified_since`",
                     "for `if_modified_since`. Missing stat support raises",
                     "`opendal.exceptions.Unsupported`.",
-                ],
-            ),
-            (
-                "gap",
-                &[
-                    "Each call to `read()` reads a single byte range, and so does each read",
-                    "from a file that `open()` returns, so `gap` has no effect.",
                 ],
             ),
             (
@@ -2575,12 +2566,7 @@ mod tests {
 
     /// The Python docs of the `ReadOptions` keyword arguments whose core
     /// docs do not hold for Python, as `(name, doc)`.
-    const READ_PYTHON_DOCS: [(&str, &str); 4] = [
-        (
-            "gap",
-            "Each call to `read()` reads a single byte range, and so does each read\n\
-             from a file that `open()` returns, so `gap` has no effect.",
-        ),
+    const READ_PYTHON_DOCS: [(&str, &str); 3] = [
         (
             "offset",
             "Read from this byte offset instead of from the start of the file.\n\
@@ -3036,7 +3022,6 @@ print(json.dumps(docs))
                 "version: Option<String>",
                 "concurrent: Option<usize>",
                 "chunk: Option<usize>",
-                "gap: Option<usize>",
                 "offset: Option<u64>",
                 "prefetch: Option<usize>",
                 "size: Option<u64>",
@@ -3079,7 +3064,6 @@ print(json.dumps(docs))
                 "version: read_with_version / NotFound".to_string(),
                 "concurrent:  / ".to_string(),
                 "chunk: stat_with_if_modified_since / Unsupported".to_string(),
-                "gap:  / ".to_string(),
                 "offset:  / RangeNotSatisfied".to_string(),
                 "prefetch:  / ".to_string(),
                 "size:  / ".to_string(),
@@ -3826,7 +3810,6 @@ print(json.dumps(docs))
                 "if_unmodified_since",
                 "opts.if_unmodified_since.map(crate::utils::timestamp_from_jiff)",
             ),
-            ("gap", "opts.gap"),
             ("override_content_type", "opts.content_type"),
             ("override_cache_control", "opts.cache_control"),
             ("override_content_disposition", "opts.content_disposition"),
@@ -3852,7 +3835,6 @@ print(json.dumps(docs))
         for name in [
             "version",
             "concurrent",
-            "gap",
             "prefetch",
             "limit",
             "if_match",
@@ -4307,7 +4289,6 @@ print(json.dumps(docs))
                 "version",
                 "concurrent",
                 "chunk",
-                "gap",
                 "prefetch",
                 "if_match",
                 "if_none_match",
@@ -4378,7 +4359,6 @@ print(json.dumps(docs))
                 "version: str",
                 "concurrent: int",
                 "chunk: int",
-                "gap: int",
                 "offset: int",
                 "prefetch: int",
                 "size: int",
@@ -4823,7 +4803,7 @@ print(json.dumps(docs))
     #[test]
     fn test_read_signatures_match_main() {
         let methods = operator_kwargs();
-        let read = "version=None concurrent=None chunk=None gap=None offset=None \
+        let read = "version=None concurrent=None chunk=None offset=None \
                     prefetch=None size=None limit=None if_match=None if_none_match=None \
                     if_version_match=None if_version_not_match=None \
                     if_modified_since=None if_unmodified_since=None \
@@ -5076,7 +5056,6 @@ print(json.dumps(docs))
                 &[
                     "concurrent",
                     "chunk",
-                    "gap",
                     "prefetch",
                     "limit",
                     "if_version_not_match",
@@ -5331,7 +5310,7 @@ print(json.dumps(docs))
             options.fields.iter().position(|f| f.name == name).unwrap()
         }
         type Mutation = fn(&mut OptionsStruct);
-        let cases: [(&str, Mutation, &str); 53] = [
+        let cases: [(&str, Mutation, &str); 52] = [
             (
                 "ListOptions",
                 |list| {
@@ -5508,14 +5487,6 @@ print(json.dumps(docs))
                 },
                 "core ReadOptions::concurrent has kind OptionUsize; \
                  Python ReadOptions.concurrent requires Usize",
-            ),
-            (
-                "ReadOptions",
-                |read| {
-                    let i = position(read, "gap");
-                    read.fields[i].kind = OptionKind::Usize;
-                },
-                "core ReadOptions::gap has kind Usize; Python ReadOptions.gap requires OptionUsize",
             ),
             (
                 "ReadOptions",
@@ -7068,8 +7039,7 @@ print(json.dumps(docs))
     /// The hand-written `read` docstrings in `bindings/python/src/operator.rs`
     /// agree with the generated `ReadOptions` docs: both name the overrides
     /// that a positive `prefetch` rejects with `ValueError`, which
-    /// `use_prefetch_reader` in `bindings/python/src/options.rs` checks, and
-    /// both say that `gap` has no effect.
+    /// `use_prefetch_reader` in `bindings/python/src/options.rs` checks.
     #[test]
     fn test_read_docstrings_agree_with_read_options() {
         let root = crate::workspace_dir().join("bindings/python/src");
@@ -7127,7 +7097,6 @@ print(json.dumps(docs))
         }
         assert!(prefetch.contains("raises `ValueError`"), "{prefetch}");
 
-        assert!(doc("gap").ends_with("so `gap` has no effect."));
         // Both `read` docstrings describe `prefetch` with the first sentence
         // of its option doc.
         let comments: String = operator
@@ -7149,13 +7118,6 @@ print(json.dumps(docs))
             operator.matches(seek).count(),
             2,
             "Operator.open and AsyncOperator.open"
-        );
-        let gap = "    /// gap : int, optional\n    \
-                   ///     Has no effect, because `read()` reads a single byte range.\n";
-        assert_eq!(
-            operator.matches(gap).count(),
-            2,
-            "Operator.read and AsyncOperator.read"
         );
     }
 

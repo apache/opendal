@@ -123,11 +123,6 @@ public sealed class ReadOptions : IOptions<OpenDALReadOptions>
     public long? Chunk { get; init; }
 
     /// <summary>
-    /// If specified, the value must be positive. It has no effect on single-range reads through the <see cref="Operator.Read(string, ReadOptions)"/> and <see cref="Operator.ReadAsync(string, ReadOptions, CancellationToken)"/> overloads or on sequential reads from <see cref="Operator.OpenReadStream"/>.
-    /// </summary>
-    public long? Gap { get; init; }
-
-    /// <summary>
     /// Request a <c>content-type</c> response header override from services that support it, including for presigned read requests.
     /// </summary>
     /// <remarks>
@@ -166,7 +161,6 @@ public sealed class ReadOptions : IOptions<OpenDALReadOptions>
         OptionValidators.RequireNullableGreaterThanOrEqualZero(ContentLengthHint, nameof(ContentLengthHint));
         OptionValidators.RequireGreaterThanZero(Concurrent, nameof(Concurrent));
         OptionValidators.RequireNullableGreaterThanZero(Chunk, nameof(Chunk));
-        OptionValidators.RequireNullableGreaterThanZero(Gap, nameof(Gap));
     }
 
     OpenDALReadOptions IOptions<OpenDALReadOptions>.ToNative(ref NativeOptionsWriter writer)
@@ -214,11 +208,6 @@ public sealed class ReadOptions : IOptions<OpenDALReadOptions>
             native.ChunkHasValue = 1;
             native.Chunk = (nuint)chunk;
         }
-        if (Gap is { } gap)
-        {
-            native.GapHasValue = 1;
-            native.Gap = (nuint)gap;
-        }
         native.OverrideContentType = writer.String(OverrideContentType);
         native.OverrideCacheControl = writer.String(OverrideCacheControl);
         native.OverrideContentDisposition = writer.String(OverrideContentDisposition);
@@ -257,8 +246,6 @@ internal struct OpenDALReadOptions
     public nuint Concurrent;
     public byte ChunkHasValue;
     public nuint Chunk;
-    public byte GapHasValue;
-    public nuint Gap;
     public IntPtr OverrideContentType;
     public IntPtr OverrideCacheControl;
     public IntPtr OverrideContentDisposition;

@@ -18,7 +18,7 @@ Bindings share the service model and follow their own language conventions, so a
 
 ## Quickstart
 
-Each quickstart uses the in-memory service, so it runs without credentials. The second snippet in each language shows the same API against S3.
+Use `memory://` in tests to run the same storage code without mocks or credentials. Each new `memory://` connection starts empty, so reuse the operator within a test. For S3, supply a trusted storage URI and configure credentials separately.
 
 ### Python
 
@@ -29,7 +29,7 @@ pip install opendal
 ```python
 import opendal
 
-op = opendal.Operator("memory")
+op = opendal.Operator.from_uri("memory://")
 
 op.write("hello.txt", b"Hello, World!")
 print(op.read("hello.txt").decode())
@@ -43,7 +43,7 @@ Point the operator at S3, add retries, and read only what you need:
 import opendal
 from opendal.layers import RetryLayer
 
-op = opendal.Operator("s3", bucket="my-bucket", region="us-east-1").layer(
+op = opendal.Operator.from_uri("s3://my-bucket/reports?region=us-west-2").layer(
     RetryLayer(max_times=3)
 )
 
@@ -67,13 +67,12 @@ cargo add tokio --features full
 ```
 
 ```rust
-use opendal::services;
 use opendal::Operator;
 use opendal::Result;
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let op = Operator::new(services::Memory::default())?;
+    let op = Operator::from_uri("memory://")?;
 
     op.write("hello.txt", "Hello, World!").await?;
     let bytes = op.read("hello.txt").await?;
@@ -89,10 +88,9 @@ Enable a service with its feature, for example `cargo add opendal --features ser
 
 ```rust
 use opendal::layers::RetryLayer;
-use opendal::services::S3;
 use opendal::Operator;
 
-let op = Operator::new(S3::default().bucket("my-bucket").region("us-east-1"))?
+let op = Operator::from_uri("s3://my-bucket/reports?region=us-west-2")?
     .layer(RetryLayer::new().with_jitter());
 
 // Read only the first 64 KiB of an object.

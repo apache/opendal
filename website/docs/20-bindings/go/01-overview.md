@@ -11,7 +11,7 @@ Access S3, GCS, Azure Blob, the local filesystem, and [many more services](/serv
 through one Go API. The binding loads `opendal-c` through
 [purego](https://github.com/ebitengine/purego), with no CGO or `libffi` required.
 
-Use Go 1.26 or newer. This guide uses the API planned for Go binding v0.2.0,
+Use Go 1.26 or newer. This guide uses Go binding v0.2.0,
 which has its own version independent of Rust core.
 
 ## Installation
@@ -19,7 +19,7 @@ which has its own version independent of Rust core.
 From a source checkout, build the matching C library and point the Go binding to
 it. The [source build instructions](https://github.com/apache/opendal/blob/main/bindings/go/CONTRIBUTING.md#run-the-guide) run the guide with that library.
 
-Once v0.2.0 and its companions are published, add the binding to your Go module.
+Add the binding to your Go module.
 
 ```shell
 go get github.com/apache/opendal/bindings/go@v0.2.0

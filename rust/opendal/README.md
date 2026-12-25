@@ -34,29 +34,37 @@ any other service with its `services-*` feature, e.g. `features = ["services-s3"
 
 ## Quickstart
 
+Add Tokio with `cargo add tokio --features full`. OpenDAL registers services
+automatically with its default features.
+
+Each `memory://` operator starts with an empty, private store. Reuse the operator
+within a test to share data without credentials or mocks.
+
 ```rust
-use opendal::services;
 use opendal::Operator;
 use opendal::Result;
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    // Configure a service, then build an operator from it.
-    let op = Operator::new(services::Memory::default())?;
+    let op = Operator::from_uri("memory://")?;
 
-    // The same verbs work on every service.
     op.write("hello.txt", "Hello, World!").await?;
-    let bytes = op.read("hello.txt").await?;
-    let meta = op.stat("hello.txt").await?;
-    op.delete("hello.txt").await?;
 
-    println!("read {} bytes", meta.content_length());
+    let bytes = op.read("hello.txt").await?;
+    println!("read {} bytes", bytes.len());
+
+    let meta = op.stat("hello.txt").await?;
+    println!("size = {} bytes", meta.content_length());
+
+    op.delete("hello.txt").await?;
     Ok(())
 }
 ```
 
-To use a real backend, swap `Memory` for another service and configure it — the
-operations stay identical. See [Getting started](https://opendal.apache.org/docs/core/getting-started)
+To use S3, replace `memory://` with a trusted URI such as
+`s3://my-bucket/reports?region=us-west-2` and configure credentials separately.
+
+See [Getting started](https://opendal.apache.org/docs/core/getting-started)
 and [Connecting to your storage](https://opendal.apache.org/docs/core/connecting).
 
 ## Services
@@ -83,11 +91,10 @@ timeout, and concurrency limit are built in:
 
 ```rust
 use opendal::layers::RetryLayer;
-use opendal::services::Memory;
 use opendal::{Operator, Result};
 
 fn build_operator() -> Result<Operator> {
-    let op = Operator::new(Memory::default())?;
+    let op = Operator::from_uri("memory://")?;
     Ok(op.layer(RetryLayer::new()))
 }
 ```

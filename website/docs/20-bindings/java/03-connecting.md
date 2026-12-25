@@ -1,13 +1,13 @@
 ---
 title: Connecting to your storage
 sidebar_label: Connecting to your storage
-description: Build an OpenDAL operator in Java for any backend — schemes, typed config, and credentials.
+description: Build an OpenDAL operator in Java for any backend — URIs, schemes, typed config, and credentials.
 ---
 
 # Connecting to your storage
 
-Switching backends is a configuration change, not a code change. For the
-configuration keys of a specific service, see [Services](/services).
+The URI scheme selects the storage service. See [Services](/services) for
+the configuration keys each service accepts.
 
 See [Build with additional services](./02-getting-started.md#build-with-additional-services)
 for the services included in the release and how to enable others.
@@ -16,8 +16,13 @@ for the services included in the release and how to enable others.
 
 ### From an operator URI
 
-Pass a trusted URI to `Operator.fromUri` or `AsyncOperator.fromUri`. Both accept an
-optional `Map<String, String>` of extra options.
+Build the Java and native JARs [from source](https://github.com/apache/opendal/blob/main/bindings/java/CONTRIBUTING.md) to use
+`Operator.fromUri` and `AsyncOperator.fromUri`. Maven Central 0.51.0 has neither
+factory. For the memory example on 0.51.0, replace `Operator.fromUri("memory://")`
+with `Operator.of("memory", java.util.Collections.emptyMap())`.
+
+Both examples below require a source build. Pass a trusted URI and an optional
+`Map<String, String>` of extra options to either factory.
 
 ```java
 import java.util.Collections;
@@ -37,10 +42,17 @@ try (AsyncExecutor executor = AsyncExecutor.createTokioExecutor(2);
 }
 ```
 
-For a dedicated executor without extra options, use `AsyncOperator.fromUri(uri, executor)`.
+Use `s3://my-bucket/reports?region=us-west-2` for S3 and `memory://` for tests.
+Each call with `memory://` creates a fresh store. Reuse the operator to share
+files within a test.
+
+With a source build, use `AsyncOperator.fromUri(uri, executor)` for a dedicated
+executor without extra options. On Maven Central 0.51.0, use
+`AsyncOperator.of("memory", Collections.emptyMap(), executor)` for a plain
+memory operator with that executor. This omits the timeout layer.
 Keep the executor open until the operator finishes its work. For the default
-executor, omit the executor argument. A bare `null` second argument is ambiguous
-between the map and executor overloads.
+executor, omit the executor argument. For `AsyncOperator.fromUri`, a bare `null`
+second argument is ambiguous between the map and executor overloads.
 
 OpenDAL decodes query keys and values and compares keys ignoring ASCII case.
 The last query value wins. Map values override matching keys, even with an

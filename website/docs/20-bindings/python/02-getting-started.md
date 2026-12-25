@@ -8,9 +8,9 @@ description: Run your first OpenDAL program in Python, then point it at a real s
 
 ## Your first program
 
-This program builds an operator, writes a file, reads it back, inspects its
-metadata, and deletes it. It runs against the in-memory service with no
-credentials, so you can run it right after installing.
+This program writes a file, reads it back, checks its size, and deletes it.
+Each call that opens `memory://` creates a fresh store. Reuse the operator
+within a test to exercise your storage code without credentials or mocks.
 
 Use Python 3.11 or later and install from PyPI:
 
@@ -42,13 +42,13 @@ Note that `write` takes `bytes` and `read` returns `bytes`.
 
 ## Point it at a real backend
 
-Only the service changes; the operations stay identical. The scheme is the first
-argument, and configuration is passed as keyword arguments:
+Replace `memory://` with a trusted S3 URI and configure credentials separately.
+The path in the URI puts `hello.txt` under `reports/` in the bucket.
 
 ```python
 import opendal
 
-op = opendal.Operator("s3", bucket="my-bucket", region="us-east-1")
+op = opendal.Operator.from_uri("s3://my-bucket/reports?region=us-west-2")
 
 op.write("hello.txt", b"Hello from S3!")
 print(op.read("hello.txt"))
@@ -85,7 +85,7 @@ import asyncio
 import opendal
 
 async def main():
-    op = opendal.AsyncOperator("s3", bucket="my-bucket", region="us-east-1")
+    op = opendal.AsyncOperator.from_uri("s3://my-bucket/reports?region=us-west-2")
     await op.write("hello.txt", b"Hello, World!")
     data = await op.read("hello.txt")
     print(data.decode())

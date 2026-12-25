@@ -18,7 +18,27 @@ a matching library with the required service feature. Set
 `OPENDAL_C_LIB_PATH` before creating the first operator.
 [Build the library from source](https://github.com/apache/opendal/blob/main/bindings/go/CONTRIBUTING.md#run-the-guide)
 
-## Build an operator
+## Build an operator from a URI
+
+Pass the URI to `NewOperatorFromURI` with an options map or `nil`.
+The constructor preserves underscores in paths and query strings.
+
+```go
+op, err := opendal.NewOperatorFromURI("memory://", nil)
+if err != nil {
+	log.Fatal(err)
+}
+defer op.Close()
+```
+
+Use `s3://my-bucket/reports?region=us-west-2` for S3 and `memory://` for tests.
+Each call with `memory://` creates a fresh store. Reuse the operator to share
+files within a test.
+
+Only pass trusted URIs and options. Extra options override matching query keys
+but leave other keys active. Keep secrets out of URIs that may appear in logs.
+
+## Build an operator from a service name {#build-an-operator}
 
 `NewOperator` takes a service name and an `OperatorOptions` map. Use that
 service's configuration keys and string values.
@@ -41,14 +61,6 @@ A local filesystem operator roots every path under one directory.
 op, err := opendal.NewOperator("fs", opendal.OperatorOptions{
 	"root": "/tmp/opendal",
 })
-```
-
-Use `NewOperatorFromURI` when the storage location is a URI. The constructor
-passes the URI through unchanged, including any underscores in its path or
-query. Explicit options override values supplied by the URI.
-
-```go
-op, err := opendal.NewOperatorFromURI("memory:///my_root/", nil)
 ```
 
 Call `defer op.Close()` after successful construction to release native resources.

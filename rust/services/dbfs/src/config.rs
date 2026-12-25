@@ -35,9 +35,10 @@ pub struct DbfsConfig {
 
 impl Debug for DbfsConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let endpoint = self.endpoint.as_deref().map(super::core::redact_endpoint);
         f.debug_struct("DbfsConfig")
             .field("root", &self.root)
-            .field("endpoint", &self.endpoint)
+            .field("endpoint", &endpoint)
             .finish_non_exhaustive()
     }
 }
@@ -85,5 +86,29 @@ mod tests {
             Some("https://adb-1234567.azuredatabricks.net")
         );
         assert_eq!(cfg.root.as_deref(), Some("api/2.0/dbfs/root"));
+    }
+
+    #[test]
+    fn debug_redacts_endpoint_credentials_and_token() {
+        for prefix in ["", " ", "\t"] {
+            let endpoint =
+                format!("{prefix}https://alice:endpoint-secret@example.com?token=query-secret");
+            let cfg = DbfsConfig {
+                root: Some("/workspace".to_string()),
+                endpoint: Some(endpoint),
+                token: Some("field-token".to_string()),
+            };
+
+            let debug = format!("{cfg:?}");
+            for secret in ["alice", "endpoint-secret", "query-secret", "field-token"] {
+                assert!(!debug.contains(secret), "{debug}");
+            }
+            let expected = format!(
+                "endpoint: Some({:?})",
+                format!("{prefix}https://[REDACTED]@example.com?token=[REDACTED]")
+            );
+            assert!(debug.contains(&expected), "{debug}");
+            assert!(debug.contains("/workspace"), "{debug}");
+        }
     }
 }

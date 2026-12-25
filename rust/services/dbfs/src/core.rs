@@ -36,11 +36,20 @@ pub struct DbfsCore {
     pub token: String,
 }
 
+pub(crate) fn redact_endpoint(endpoint: &str) -> String {
+    let trimmed = endpoint.trim_start();
+    let leading = &endpoint[..endpoint.len() - trimmed.len()];
+    format!(
+        "{leading}{}",
+        opendal_core::HttpUri::new(trimmed).redacted_uri()
+    )
+}
+
 impl Debug for DbfsCore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("DbfsCore")
             .field("root", &self.root)
-            .field("endpoint", &self.endpoint)
+            .field("endpoint", &redact_endpoint(&self.endpoint))
             .field("token", &"<redacted>")
             .finish_non_exhaustive()
     }
@@ -475,5 +484,29 @@ mod tests {
         assert_eq!(sub_core.dbfs_path("/"), "/workspace");
         assert_eq!(sub_core.dbfs_path("dir/"), "/workspace/dir");
         assert_eq!(sub_core.dbfs_path("file.txt"), "/workspace/file.txt");
+    }
+
+    #[test]
+    fn debug_redacts_endpoint_credentials_and_token() {
+        for prefix in ["", " ", "\t"] {
+            let endpoint =
+                format!("{prefix}https://alice:endpoint-secret@example.com?token=query-secret");
+            let core = DbfsCore {
+                root: "/workspace".to_string(),
+                endpoint,
+                token: "dbfs-token".to_string(),
+            };
+
+            let debug = format!("{core:?}");
+            for secret in ["alice", "endpoint-secret", "query-secret", "dbfs-token"] {
+                assert!(!debug.contains(secret), "{debug}");
+            }
+            let expected = format!(
+                "endpoint: {:?}",
+                format!("{prefix}https://[REDACTED]@example.com?token=[REDACTED]")
+            );
+            assert!(debug.contains(&expected), "{debug}");
+            assert!(debug.contains("/workspace"), "{debug}");
+        }
     }
 }

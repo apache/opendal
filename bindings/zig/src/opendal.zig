@@ -229,6 +229,29 @@ pub const Operator = struct {
         }
     }
 
+    /// Copies `src` to `dest` and borrows `opts` for the duration of the call.
+    /// With `if_not_exists`, an existing destination file causes `error.ConditionNotMatch`.
+    /// Services without `OPENDAL_CAP_COPY_WITH_IF_NOT_EXISTS` return `error.Unsupported`
+    /// when the condition is requested.
+    ///
+    /// ```zig
+    /// const opts = opendal.c.opendal_copy_options_new() orelse return error.OutOfMemory;
+    /// defer opendal.c.opendal_copy_options_free(opts);
+    /// opendal.c.opendal_copy_options_set_if_not_exists(opts, true);
+    /// try op.copyWith("report.csv", "archive/report.csv", opts);
+    /// ```
+    pub fn copyWith(
+        self: *const Operator,
+        src: [:0]const u8,
+        dest: [:0]const u8,
+        opts: *const c.opendal_copy_options,
+    ) !void {
+        if (c.opendal_operator_copy_with(self.inner, src.ptr, dest.ptr, opts)) |err| {
+            defer c.opendal_error_free(err);
+            return errorFromCode(err.*.code);
+        }
+    }
+
     pub fn info(self: *const Operator) !OperatorInfo {
         const info_new: ?*c.opendal_operator_info = c.opendal_operator_info_new(self.inner);
         if (info_new) |inner| {
@@ -570,6 +593,43 @@ test "renameWith respects the destination condition and rename overwrites by def
 
     try op.rename("src", "dest");
     try testing.expect(!try op.exists("src"));
+    var replaced = try op.read("dest");
+    defer replaced.deinit();
+    try testing.expectEqualStrings("replacement", replaced.slice());
+}
+
+test "copyWith protects the destination and copy overwrites by default" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root = try testing.allocator.dupeZ(u8, try tmp.dir.realpath(".", &buf));
+    defer testing.allocator.free(root);
+
+    const config = c.opendal_operator_options_new() orelse return error.OutOfMemory;
+    defer c.opendal_operator_options_free(config);
+    c.opendal_operator_options_set(config, "root", root.ptr);
+    var op = try Operator.init("fs", config);
+    defer op.deinit();
+    var info = try op.info();
+    defer info.deinit();
+    const supports_condition = info.capability().has(c.OPENDAL_CAP_COPY_WITH_IF_NOT_EXISTS);
+
+    const opts = c.opendal_copy_options_new() orelse return error.OutOfMemory;
+    defer c.opendal_copy_options_free(opts);
+    try op.write("src", "original");
+    c.opendal_copy_options_set_if_not_exists(opts, supports_condition);
+    try op.copyWith("src", "dest", opts);
+    try testing.expect(try op.exists("src"));
+
+    try op.write("src", "replacement");
+    c.opendal_copy_options_set_if_not_exists(opts, true);
+    const expected_error = if (supports_condition) error.ConditionNotMatch else error.Unsupported;
+    try testing.expectError(expected_error, op.copyWith("src", "dest", opts));
+    var dest = try op.read("dest");
+    defer dest.deinit();
+    try testing.expectEqualStrings("original", dest.slice());
+
+    try op.copy("src", "dest");
     var replaced = try op.read("dest");
     defer replaced.deinit();
     try testing.expectEqualStrings("replacement", replaced.slice());

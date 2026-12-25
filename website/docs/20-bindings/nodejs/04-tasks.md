@@ -82,8 +82,9 @@ await op.write("path/to/file", data, { contentType: "application/json" });
 
 ## Stream a large upload
 
-Open a writer and drive it with a Node `Writable` stream. Closing the stream
-commits the upload:
+Pipe the local file into the writer's `Writable` stream. Wait for `pipeline` to
+resolve before treating the upload as successful. The stream can emit `close`
+even when the upload fails.
 
 ```javascript
 import { pipeline } from "node:stream/promises";
@@ -93,6 +94,10 @@ const writer = await op.writer("big.bin");
 const ws = writer.createWriteStream();
 await pipeline(createReadStream("/tmp/big.bin"), ws);
 ```
+
+By default, when the stream is destroyed, it waits for pending I/O and tries
+to abort any uncommitted upload. Depending on the service, partial data may
+remain at the destination.
 
 ## Upload concurrently
 

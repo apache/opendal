@@ -55,12 +55,25 @@ fn render(options: &OptionsStruct) -> Result<String> {
         "unhandled field in {}",
         options.name
     );
+    let docs = |name: &str, lines: &[String]| {
+        if options.name == "ReaderOptions" {
+            reader_docs(name, lines)
+        } else {
+            swift_docs(lines)
+        }
+    };
     let mut fields = Vec::new();
     for field in &options.fields {
+        // BlockingReader has no reader metadata through which to return a checksum (#9316).
+        if options.name == "ReaderOptions" && field.name == "checksum" {
+            continue;
+        }
         let (ty, default) = match field.kind {
             OptionKind::Bool => ("Bool", "false"),
             OptionKind::Usize => ("UInt", "0"),
             OptionKind::OptionUsize => ("UInt?", "nil"),
+            OptionKind::OptionU64 => ("UInt64?", "nil"),
+            OptionKind::OptionTimestamp => ("Int64?", "nil"),
             OptionKind::OptionString => ("String?", "nil"),
             kind => anyhow::bail!(
                 "unsupported Swift option {}.{}: {kind:?}",
@@ -68,22 +81,60 @@ fn render(options: &OptionsStruct) -> Result<String> {
                 field.name
             ),
         };
+        let mut doc = docs(&field.name, &field.doc);
+        if field.kind == OptionKind::OptionTimestamp {
+            doc.push(String::new());
+            doc.push(
+                "Use milliseconds since the Unix epoch. Out-of-range values fail with".to_owned(),
+            );
+            doc.push("`OPENDAL_CONFIG_INVALID`.".to_owned());
+        }
         fields.push(Field {
             name: lower_first(&to_pascal(&field.name)),
             ty,
             default,
-            doc: swift_docs(&field.doc),
+            doc,
         });
     }
     let rendered = Environment::new().render_str(
         include_str!("options_swift.j2"),
         context!(
             name => &options.name,
-            doc => swift_docs(&options.doc),
+            doc => docs(&options.name, &options.doc),
             fields => Serde(&fields)
         ),
     )?;
     Ok(format!("{rendered}\n"))
+}
+
+// Swift opens the C whole-file stream, which can stat at open and has no multi-range fetch.
+fn reader_docs(name: &str, lines: &[String]) -> Vec<String> {
+    let lines = swift_docs(lines);
+    let text = match name {
+        "ReaderOptions" => lines.join("\n").replace(
+            "Creating the reader checks the options and capabilities\nwithout accessing storage.",
+            "`blockingReader(_:options:)` checks options and capabilities at open.\n\
+             With a positive `chunk` and no `contentLengthHint`, it also stats the file,\n\
+             so a missing file or failed condition can surface at open. Otherwise, these\n\
+             errors surface on a read or a seek from `.end` that needs the file length.",
+        ),
+        "concurrent" => lines.join("\n").replace(
+            "Without `chunk`, only `crate::Reader::fetch`\nreads concurrently, with one request per merged range.",
+            "Without a positive `chunk`, `BlockingReader` reads serially.",
+        ),
+        "chunk" => lines.join("\n").replace(
+            "Open-ended and suffix ranges have the same length lookup rules as\n\
+             `ReadOptions::chunk`. OpenDAL can also plan these ranges from the\n\
+             complete length observed by an earlier read from this reader.",
+            "With a positive `chunk`, `blockingReader(_:options:)` first stats the file\n\
+             to learn its length unless `contentLengthHint` is set. The stat carries the\n\
+             reader's version and conditions and requires the corresponding stat capabilities.",
+        ),
+        "gap" => "`gap` merges nearby ranges. `BlockingReader` reads a single range,\n\
+                  so this option has no effect.".to_owned(),
+        _ => return lines,
+    };
+    text.lines().map(str::to_owned).collect()
 }
 
 fn swift_docs(lines: &[String]) -> Vec<String> {
@@ -97,6 +148,8 @@ fn swift_docs(lines: &[String]) -> Vec<String> {
                 }
                 Some(
                     match path {
+                        "Some(0)" => "0",
+                        "None" => "nil",
                         "Deleter" => "BlockingDeleter",
                         "Self::recursive" => "recursive",
                         "start_after" => "startAfter",
@@ -146,6 +199,73 @@ mod tests {
             .map(|line| line.replace("[`crate::Deleter`]", "`BlockingDeleter`"))
             .collect::<Vec<_>>();
         assert_eq!(docs, expected);
+    }
+
+    #[test]
+    fn test_reader_options_surface_and_docs() {
+        let workspace = crate::workspace_dir();
+        let options = core_options::parse(&workspace.join("rust/core/src/types/options.rs"))
+            .unwrap()
+            .into_iter()
+            .find(|item| item.name == "ReaderOptions")
+            .unwrap();
+        let swift = render(&options).unwrap();
+        let members: Vec<_> = swift
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("public var "))
+            .collect();
+        assert_eq!(
+            members,
+            [
+                "version: String?",
+                "ifMatch: String?",
+                "ifNoneMatch: String?",
+                "ifVersionMatch: String?",
+                "ifVersionNotMatch: String?",
+                "ifModifiedSince: Int64?",
+                "ifUnmodifiedSince: Int64?",
+                "contentLengthHint: UInt64?",
+                "concurrent: UInt",
+                "chunk: UInt?",
+                "gap: UInt?",
+                "prefetch: UInt",
+            ]
+        );
+        let docs: Vec<_> = swift
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("///"))
+            .map(str::trim_start)
+            .collect();
+        let mut expected = reader_docs("ReaderOptions", &options.doc);
+        for field in &options.fields {
+            if field.name == "checksum" {
+                continue;
+            }
+            expected.extend(reader_docs(&field.name, &field.doc));
+            if matches!(
+                field.name.as_str(),
+                "if_modified_since" | "if_unmodified_since"
+            ) {
+                expected.push(String::new());
+                expected.push(
+                    "Use milliseconds since the Unix epoch. Out-of-range values fail with"
+                        .to_owned(),
+                );
+                expected.push("`OPENDAL_CONFIG_INVALID`.".to_owned());
+            }
+        }
+        assert_eq!(docs, expected);
+        for token in [
+            "Capability.readWithIfVersionNotMatch",
+            "OPENDAL_CONDITION_NOT_MATCH",
+            "blockingReader(_:options:)",
+            "contentLengthHint",
+            "BlockingReader",
+        ] {
+            assert!(swift.contains(&format!("`{token}`")), "missing {token}");
+        }
+        assert!(!swift.contains("::"));
+        assert!(!swift.contains("without accessing storage"));
     }
 
     #[test]

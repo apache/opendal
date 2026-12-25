@@ -173,6 +173,18 @@ while true {
 }
 ```
 
+To stream a large file in concurrent 1 MiB requests, pass `ReaderOptions` when
+opening the reader. The buffer passed to `read(into:)` can be smaller than `chunk`.
+
+```swift
+let options = ReaderOptions(concurrent: 2, chunk: 1_048_576)
+let archive = try op.blockingReader("archive.tar", options: options)
+```
+
+A positive `chunk` triggers a stat at open unless you supply `contentLengthHint`
+in bytes. Check the service's read and stat capabilities before adding conditions.
+`ifModifiedSince` and `ifUnmodifiedSince` take milliseconds since the Unix epoch.
+
 Use `seek(_:from:)` to move relative to `.start`, `.current`, or `.end`.
 It returns the new byte position from the start of the file. Seeking from
 `.end` may require a stat request to determine the file size.

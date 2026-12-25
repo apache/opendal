@@ -100,6 +100,69 @@ final class OpenDALTests: XCTestCase {
         }
     }
 
+    func testBlockingReaderStreamsChunksAndSeeks() throws {
+        let op = try Operator(scheme: "memory")
+        var data = Data([1, 2, 3, 4, 5, 6, 7])
+        try op.blockingWrite(&data, to: "file")
+        let options = ReaderOptions(concurrent: 2, chunk: 2, gap: 0, prefetch: 1)
+        let reader = try op.blockingReader("file", options: options)
+        var buffer = [UInt8](repeating: 0, count: 3)
+        var result = Data()
+        while true {
+            let count = try buffer.withUnsafeMutableBytes { try reader.read(into: $0) }
+            if count == 0 { break }
+            result.append(contentsOf: buffer.prefix(count))
+        }
+        XCTAssertEqual(result, data)
+        XCTAssertEqual(try reader.seek(-1, from: .end), 6)
+        XCTAssertEqual(try buffer.withUnsafeMutableBytes { try reader.read(into: $0) }, 1)
+        XCTAssertEqual(buffer[0], 7)
+    }
+
+    func testBlockingReaderStatsOnlyForPositiveChunkWithoutLength() throws {
+        let op = try Operator(scheme: "memory")
+        let open = op.blockingReader
+        _ = try open("missing")
+        _ = try op.blockingReader("missing", options: ReaderOptions(chunk: 0))
+        XCTAssertThrowsError(try op.blockingReader("missing", options: ReaderOptions(chunk: 2))) { error in
+            XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_NOT_FOUND.rawValue)
+        }
+        let options = ReaderOptions(contentLengthHint: 0, chunk: 2)
+        let reader = try op.blockingReader("missing", options: options)
+        XCTAssertEqual(try reader.seek(0, from: .end), 0)
+    }
+
+    func testBlockingReaderRejectsUnsupportedConditions() throws {
+        let op = try Operator(scheme: "memory")
+        for options in [
+            ReaderOptions(version: "v1"), ReaderOptions(ifMatch: "tag"), ReaderOptions(ifNoneMatch: "tag"),
+            ReaderOptions(ifVersionMatch: "v1"), ReaderOptions(ifVersionNotMatch: "v1"),
+            ReaderOptions(ifModifiedSince: -1), ReaderOptions(ifUnmodifiedSince: 0),
+        ] {
+            XCTAssertThrowsError(try op.blockingReader("file", options: options)) { error in
+                XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_UNSUPPORTED.rawValue, "\(options)")
+            }
+        }
+    }
+
+    func testBlockingReaderRejectsInvalidOptions() throws {
+        let op = try Operator(scheme: "memory")
+        for options in [ReaderOptions(ifModifiedSince: .max), ReaderOptions(ifUnmodifiedSince: .min)] {
+            XCTAssertThrowsError(try op.blockingReader("file", options: options)) { error in
+                XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_CONFIG_INVALID.rawValue)
+            }
+        }
+        let invalid = "a\0b"
+        for options in [
+            ReaderOptions(version: invalid), ReaderOptions(ifMatch: invalid), ReaderOptions(ifNoneMatch: invalid),
+            ReaderOptions(ifVersionMatch: invalid), ReaderOptions(ifVersionNotMatch: invalid),
+        ] {
+            XCTAssertThrowsError(try op.blockingReader("file", options: options)) { error in
+                XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_UNEXPECTED.rawValue)
+            }
+        }
+    }
+
     func testBlockingReaderSeeksAndResumesReading() throws {
         let op = try Operator(scheme: "memory")
         var data = Data([10, 20, 30, 40])

@@ -215,10 +215,57 @@ public class Operator {
     /// character (U+0000). A missing file can surface as an error on the
     /// first nonempty read or a seek from the end.
     public func blockingReader(_ path: String) throws -> BlockingReader {
+        try blockingReader(path, options: ReaderOptions())
+    }
+
+    /// Opens a seekable reader with version, condition, and read planning options.
+    /// A positive `chunk` without a `contentLengthHint` triggers a stat at open.
+    /// Throws `OperatorError` if opening fails or the path or a string option
+    /// contains a NUL character (U+0000).
+    @_disfavoredOverload
+    public func blockingReader(_ path: String, options: ReaderOptions) throws -> BlockingReader {
         try Self.validatePath(path)
+        let nativeOptions = opendal_reader_options_new()
+        defer { opendal_reader_options_free(nativeOptions) }
+
+        func setString(
+            _ value: String?, _ name: String, _ setter: (OpaquePointer?, UnsafePointer<CChar>?) -> Void
+        ) throws {
+            guard let value else { return }
+            if value.utf8.contains(0) {
+                throw OperatorError(
+                    code: OPENDAL_UNEXPECTED,
+                    message: "\(name) contains a NUL character (U+0000)."
+                )
+            }
+            setter(nativeOptions, value)
+        }
+
+        try setString(options.version, "version", opendal_reader_options_set_version)
+        try setString(options.ifMatch, "ifMatch", opendal_reader_options_set_if_match)
+        try setString(options.ifNoneMatch, "ifNoneMatch", opendal_reader_options_set_if_none_match)
+        try setString(options.ifVersionMatch, "ifVersionMatch", opendal_reader_options_set_if_version_match)
+        try setString(options.ifVersionNotMatch, "ifVersionNotMatch", opendal_reader_options_set_if_version_not_match)
+        if let since = options.ifModifiedSince {
+            opendal_reader_options_set_if_modified_since(nativeOptions, since)
+        }
+        if let since = options.ifUnmodifiedSince {
+            opendal_reader_options_set_if_unmodified_since(nativeOptions, since)
+        }
+        if let length = options.contentLengthHint {
+            opendal_reader_options_set_content_length_hint(nativeOptions, length)
+        }
+        opendal_reader_options_set_concurrent(nativeOptions, options.concurrent)
+        if let chunk = options.chunk {
+            opendal_reader_options_set_chunk(nativeOptions, chunk)
+        }
+        if let gap = options.gap {
+            opendal_reader_options_set_gap(nativeOptions, gap)
+        }
+        opendal_reader_options_set_prefetch(nativeOptions, options.prefetch)
 
         var result: UnsafeMutablePointer<opendal_reader>? = nil
-        if let err = opendal_operator_reader(nativeOp, path, &result) {
+        if let err = opendal_operator_reader_with(nativeOp, path, nativeOptions, &result) {
             throw OperatorError(consuming: err)
         }
         guard let reader = result else {

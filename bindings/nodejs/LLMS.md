@@ -11,20 +11,20 @@ Run this as an ES module (`node example.mjs`). Each memory operator owns a
 private store. Pass the same operator to all parts of the test.
 
 ```javascript
-import assert from 'node:assert/strict'
-import { Operator } from 'opendal'
+import assert from "node:assert/strict";
+import { Operator } from "opendal";
 
-const op = Operator.fromUri('memory://')
-await op.write('hello.txt', 'Hello')
-const data = await op.read('hello.txt')
-assert.equal(data.toString('utf8'), 'Hello')
-assert.equal((await op.stat('hello.txt')).contentLength, BigInt(data.length))
-const reader = await op.reader('hello.txt')
-const chunks = []
-for await (const chunk of reader.createReadStream()) chunks.push(chunk)
-assert.deepEqual(Buffer.concat(chunks), data)
-await op.delete('hello.txt')
-assert.equal(await op.exists('hello.txt'), false)
+const op = Operator.fromUri("memory://");
+await op.write("hello.txt", "Hello");
+const data = await op.read("hello.txt");
+assert.equal(data.toString("utf8"), "Hello");
+assert.equal((await op.stat("hello.txt")).contentLength, BigInt(data.length));
+const reader = await op.reader("hello.txt");
+const chunks = [];
+for await (const chunk of reader.createReadStream()) chunks.push(chunk);
+assert.deepEqual(Buffer.concat(chunks), data);
+await op.delete("hello.txt");
+assert.equal(await op.exists("hello.txt"), false);
 ```
 
 ## Connect and transfer

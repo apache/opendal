@@ -141,6 +141,25 @@ public class ServiceConfigMapFieldTest {
     }
 
     @Test
+    void s3HidesCredentialsAndSessionTagsFromConfigAndBuilderStrings() {
+        final String key = "fixture-key";
+        final String tag = "fixture-tag";
+        final ServiceConfig.S3.S3Builder builder = ServiceConfig.S3
+                .builder()
+                .bucket("fixture-bucket")
+                .secretAccessKey(key)
+                .assumeRoleSessionTags(Collections.singletonMap("Team", tag));
+        final ServiceConfig.S3 config = builder.build();
+
+        assertAll(
+                () -> assertThat(config.toString()).doesNotContain(key, tag),
+                () -> assertThat(builder.toString()).doesNotContain(key, tag),
+                () -> assertThat(config.configMap())
+                        .containsEntry("secret_access_key", key)
+                        .containsEntry("assume_role_session_tags", "{\"Team\":\"fixture-tag\"}"));
+    }
+
+    @Test
     void gdriveHidesCredentialsFromConfigAndBuilderStrings() {
         final String credential = Base64.getEncoder()
                 .encodeToString("{\"private_key\":\"fixture-key\"}".getBytes(StandardCharsets.UTF_8));

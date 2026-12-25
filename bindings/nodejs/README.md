@@ -52,23 +52,23 @@ Each `memory://` operator starts with an empty, private store. Reuse the operato
 within a test to share data without credentials or mocks.
 
 ```javascript
-import { Operator } from 'opendal'
+import { Operator } from "opendal";
 
 async function main() {
-  const op = Operator.fromUri('memory://')
+  const op = Operator.fromUri("memory://");
 
-  await op.write('hello.txt', 'Hello, World!')
+  await op.write("hello.txt", "Hello, World!");
 
-  const bs = await op.read('hello.txt') // returns a Buffer
-  console.log(new TextDecoder().decode(bs))
+  const bs = await op.read("hello.txt"); // returns a Buffer
+  console.log(new TextDecoder().decode(bs));
 
-  const meta = await op.stat('hello.txt')
-  console.log(`size = ${meta.contentLength} bytes`)
+  const meta = await op.stat("hello.txt");
+  console.log(`size = ${meta.contentLength} bytes`);
 
-  await op.delete('hello.txt')
+  await op.delete("hello.txt");
 }
 
-main()
+main();
 ```
 
 To use S3, replace `memory://` with a trusted URI such as

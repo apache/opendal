@@ -64,7 +64,8 @@ OpenDAL models storage access through six orthogonal primitives:
 - `SimulateLayer` provides minimal, deterministic fallbacks. For glob listing it prunes directories serially or filters a recursive listing when the pattern visits a whole subtree. Workload-specific optimizations belong in opt-in layers.
 - Every fallback or simulation must pass two gates:
   1. **Semantic fidelity**: It preserves the operation's contract under concurrency, partial failure, and retry. Never emulate an atomic conditional mutation with a `stat` followed by an unconditional write; return `ErrorKind::Unsupported` when the service cannot enforce the condition at commit.
-  2. **Predictable cost**: Its request and I/O amplification is bounded and visible to callers. Never silently turn a listing query into per-entry `stat` requests.
+  2. **Predictable cost**: Its request and I/O amplification is bounded and visible to callers. Never silently turn a listing query into per-entry `stat` requests. Glob simulation must not use `stat` to decide whether a candidate matches.
+- [Listing metadata completion](rust/core/src/docs/specs/metadata.md#listing-metadata-completion) is a narrow, documented exception. It uses `stat` only for non-deleted `Unknown` entries already returned by a listing to resolve their mode and obtain an authoritative length for files. This can add I/O for every entry, even on a glob listing.
 - Cross-operation portable contracts live in [rust/core/src/docs/specs/](rust/core/src/docs/specs/README.md), and capability-gated behavior tests under `rust/opendal/tests/behavior/` provide executable conformance coverage. Service behavior changes require reproduction and verification against the actual service rather than protocol docs, emulators, or fabricated responses alone.
 
 ## Data Model and Lifecycle Invariants

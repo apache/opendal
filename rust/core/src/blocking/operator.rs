@@ -895,6 +895,11 @@ impl Operator {
     /// - If `path` is missing but deeper objects exist, the list succeeds and returns those prefixed entries instead of an error.
     /// - Set `recursive` in [`options::ListOptions`] via [`list_options`](Self::list_options) to walk all descendants; the default returns only immediate children when delimiter is supported.
     ///
+    /// Listing may issue a `stat` for each non-deleted entry with mode
+    /// [`crate::EntryMode::Unknown`], even with a glob filter. An unknown mode
+    /// or `NotFound` from `stat` leaves the entry unchanged. Other completion
+    /// errors fail the listing. See [`crate::Lister`] for details.
+    ///
     /// ## Streaming List
     ///
     /// This function materializes the full result in memory. For large listings, prefer [`blocking::Operator::lister`] to stream entries.
@@ -947,8 +952,8 @@ impl Operator {
 
     /// Create a streaming lister for entries whose paths start with the given prefix `path`.
     ///
-    /// This function creates a new [`blocking::Lister`]; dropping it stops
-    /// listing.
+    /// As with [`Self::list`], metadata completion can add per-entry I/O.
+    /// Dropping the [`blocking::Lister`] stops listing.
     ///
     /// # Semantics
     ///

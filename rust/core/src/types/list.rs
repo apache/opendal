@@ -29,6 +29,16 @@ use crate::*;
 ///
 /// - `Lister` implements `Stream<Item = Result<Entry>>`.
 /// - `Lister` returns `None` after it yields all entries or encounters an error.
+///
+/// To resolve each non-deleted [`EntryMode::Unknown`] entry, listing calls
+/// `stat` with the listed version, if present. This can add I/O for every
+/// entry, even with a glob filter. Glob simulation does not use `stat` to
+/// decide which paths match.
+///
+/// If `stat` identifies a file, the entry takes its length from `stat`. For
+/// a directory, completion adds a missing trailing `/`. An unknown mode or
+/// [`ErrorKind::NotFound`] leaves the entry unchanged. The stream yields any
+/// other completion error and then ends.
 pub struct Lister {
     state: State,
 }

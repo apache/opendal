@@ -41,8 +41,14 @@ pub struct HttpConfig {
 
 impl Debug for HttpConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let endpoint = self.endpoint.as_deref().map(|endpoint| {
+            let trimmed = endpoint.trim_start();
+            let prefix = &endpoint[..endpoint.len() - trimmed.len()];
+            let uri = opendal_core::HttpUri::new(trimmed);
+            format!("{prefix}{}", uri.redacted_uri())
+        });
         f.debug_struct("HttpConfig")
-            .field("endpoint", &self.endpoint)
+            .field("endpoint", &endpoint)
             .field("root", &self.root)
             .finish_non_exhaustive()
     }
@@ -239,5 +245,48 @@ mod tests {
         assert!(unauthed_cap.presign());
         assert!(unauthed_cap.presign_read());
         assert!(unauthed_cap.presign_stat());
+    }
+
+    #[test]
+    fn debug_redacts_endpoint_and_omits_credentials() {
+        for prefix in ["", " ", "\t"] {
+            let endpoint =
+                format!("{prefix}https://alice:uri-secret@example.com/static?token=q-secret");
+            let builder = HttpBuilder::default()
+                .endpoint(&endpoint)
+                .username("bob")
+                .password("field-password")
+                .token("field-token")
+                .root("/data");
+
+            for debug in [format!("{builder:?}"), format!("{:?}", builder.config)] {
+                for secret in [
+                    "alice",
+                    "uri-secret",
+                    "q-secret",
+                    "bob",
+                    "field-password",
+                    "field-token",
+                ] {
+                    assert!(!debug.contains(secret), "{debug}");
+                }
+                let expected = format!(
+                    "endpoint: Some({:?})",
+                    format!("{prefix}https://[REDACTED]@example.com/static?token=[REDACTED]")
+                );
+                assert!(debug.contains(&expected), "{debug}");
+                assert!(debug.contains("/data"), "{debug}");
+            }
+        }
+
+        let plain = HttpConfig {
+            endpoint: Some("https://example.com".to_string()),
+            ..Default::default()
+        };
+        let plain_debug = format!("{plain:?}");
+        assert!(
+            plain_debug.contains("endpoint: Some(\"https://example.com\")"),
+            "{plain_debug}"
+        );
     }
 }

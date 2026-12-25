@@ -54,8 +54,8 @@ impl RpPresign {
 
 /// PresignedRequest is a presigned request return by `presign`.
 ///
-/// Its [`Debug`] output redacts credentials in the URI. Use [`Self::uri`] to
-/// get the URI to send.
+/// Its [`Debug`] output redacts URI credentials and all header values. Use
+/// [`Self::uri`] and [`Self::header`] to get the URI and headers to send.
 #[derive(Clone)]
 pub struct PresignedRequest {
     method: http::Method,
@@ -66,10 +66,15 @@ pub struct PresignedRequest {
 impl Debug for PresignedRequest {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         let uri = HttpUri::new(self.uri.to_string());
+        let headers = std::fmt::from_fn(|f| {
+            f.debug_map()
+                .entries(self.headers.keys().map(|name| (name, "[REDACTED]")))
+                .finish()
+        });
         f.debug_struct("PresignedRequest")
             .field("method", &self.method)
             .field("uri", &format_args!("{}", uri.redacted_uri()))
-            .field("headers", &self.headers)
+            .field("headers", &headers)
             .finish()
     }
 }
@@ -246,6 +251,30 @@ mod tests {
         assert_eq!("application/json", req.headers().get(CONTENT_TYPE).unwrap());
 
         Ok(())
+    }
+
+    #[test]
+    fn test_presigned_request_debug_redacts_header_values() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            http::header::AUTHORIZATION,
+            "Bearer test-auth".parse().unwrap(),
+        );
+        headers.insert("x-custom", "test-custom".parse().unwrap());
+        let req = PresignedRequest::new(Method::GET, Uri::from_static("/file"), headers.clone());
+        let reply = RpPresign::new(req.clone());
+
+        for debug in [
+            format!("{req:?}"),
+            format!("{req:#?}"),
+            format!("{reply:#?}"),
+        ] {
+            assert!(!debug.contains("test-auth"));
+            assert!(!debug.contains("test-custom"));
+        }
+        assert_eq!(req.header(), &headers);
+        let request: Request<()> = req.into();
+        assert_eq!(request.headers(), &headers);
     }
 
     #[test]

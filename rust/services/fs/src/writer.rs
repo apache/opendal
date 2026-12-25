@@ -865,9 +865,12 @@ impl oio::PositionWrite for FsWriter<Arc<PositionFile>> {
 
     async fn abort(&self) -> Result<()> {
         if let Some(temp_path) = &self.temp_path {
-            tokio::fs::remove_file(temp_path)
-                .await
-                .map_err(new_std_io_error)
+            match tokio::fs::remove_file(temp_path).await {
+                Ok(()) => Ok(()),
+                // A permanent failure may already have removed the staged file.
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(err) => Err(new_std_io_error(err)),
+            }
         } else {
             Err(Error::new(
                 ErrorKind::Unsupported,
@@ -936,6 +939,24 @@ mod tests {
             None => builder,
         };
         Operator::new(builder).unwrap()
+    }
+
+    #[tokio::test]
+    async fn test_abort_succeeds_after_close_lost_if_not_exists_race() {
+        let dir = tempfile::tempdir().unwrap();
+        let staging = dir.path().join("staging");
+        let op = operator(&dir.path().join("root"), Some(&staging));
+
+        let mut writer = op.writer_with("file").if_not_exists(true).await.unwrap();
+        writer.write("first").await.unwrap();
+        op.write("file", "second").await.unwrap();
+
+        let err = writer.close().await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
+        writer.abort().await.unwrap();
+
+        assert!(staging_is_empty(&staging));
+        assert_eq!(op.read("file").await.unwrap().to_vec(), b"second");
     }
 
     #[cfg(target_os = "linux")]

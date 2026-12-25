@@ -38,6 +38,10 @@ atomically fails on an existing destination. The staging directory and the
 destination must be on the same filesystem. Without `atomic_write_dir`,
 conditional writes use exclusive file creation on all supported platforms.
 
+If a filesystem write fails during an append, the writer rejects further
+writes and `close()`. Check the file before retrying with a new writer because
+an in-place append can leave part of the data in the file.
+
 ## List
 
 When set, `start_after` returns entries in lexicographic order and excludes

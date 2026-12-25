@@ -955,19 +955,14 @@ fn option_field_javadoc(
 fn option_rs_expr(options: &str, field: &OptionField) -> String {
     let name = field.name.as_str();
     let camel = case_java_field_name(name);
-    let (converter, suffix) = match field.kind {
-        OptionKind::Bool if matches!(options, "ListOptions" | "WriteOptions") => {
-            ("read_bool_field", ".unwrap_or_default()")
-        }
-        OptionKind::Bool => ("read_bool_field", "?"),
+    let converter = match field.kind {
+        OptionKind::Bool => "read_bool_field",
         OptionKind::OptionUsize if matches!(options, "ListOptions" | "WriteOptions") => {
             return format!(
                 "convert::read_jlong_field_to_usize(env, options, \"{camel}\", ErrorKind::ConfigInvalid)?"
             );
         }
-        OptionKind::OptionMetadata if options == "WriteOptions" => {
-            ("read_metadata_condition_field", "?")
-        }
+        OptionKind::OptionMetadata if options == "WriteOptions" => "read_metadata_condition_field",
         OptionKind::Usize
         | OptionKind::OptionUsize
         | OptionKind::OptionU64
@@ -975,17 +970,17 @@ fn option_rs_expr(options: &str, field: &OptionField) -> String {
             // These fields are read before building the struct to keep validation precedence.
             return name.to_owned();
         }
-        OptionKind::OptionString => ("read_string_field", "?"),
-        OptionKind::OptionTimestamp => ("read_instant_field_to_timestamp", "?"),
-        OptionKind::OptionDuration => ("read_duration_field", "?"),
-        OptionKind::OptionStringMap => ("read_map_field", "?"),
+        OptionKind::OptionString => "read_string_field",
+        OptionKind::OptionTimestamp => "read_instant_field_to_timestamp",
+        OptionKind::OptionDuration => "read_duration_field",
+        OptionKind::OptionStringMap => "read_map_field",
         OptionKind::BytesRange => return "convert::read_range_fields(env, options)?".to_owned(),
     };
 
-    let expr = format!("convert::{converter}(env, options, \"{camel}\"){suffix}");
+    let expr = format!("convert::{converter}(env, options, \"{camel}\")?");
     if 8 + name.len() + 2 + expr.len() + 1 > 100 {
         return format!(
-            "convert::{converter}(\n            env,\n            options,\n            \"{camel}\",\n        ){suffix}"
+            "convert::{converter}(\n            env,\n            options,\n            \"{camel}\",\n        )?"
         );
     }
     expr
@@ -1950,6 +1945,17 @@ mod tests {
             );
             if class.has_unmirrored_fields {
                 assert!(!converter.contains("checksum:"));
+            }
+            for property in &class.properties {
+                if property.java_type == "boolean" {
+                    let field = &property.camel;
+                    assert!(
+                        converter.contains(&format!(
+                            "convert::read_bool_field(env, options, \"{field}\")?"
+                        )),
+                        "{name} must propagate errors reading {field}"
+                    );
+                }
             }
             if name == "restore" {
                 assert!(

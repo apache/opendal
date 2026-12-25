@@ -47,9 +47,12 @@ pub struct SeafileConfig {
 impl Debug for SeafileConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let endpoint = self.endpoint.as_deref().map(|endpoint| {
-            opendal_core::HttpUri::new(endpoint)
-                .redacted_uri()
-                .to_string()
+            let trimmed = endpoint.trim_start();
+            let leading = &endpoint[..endpoint.len() - trimmed.len()];
+            format!(
+                "{leading}{}",
+                opendal_core::HttpUri::new(trimmed).redacted_uri()
+            )
         });
         f.debug_struct("SeafileConfig")
             .field("root", &self.root)
@@ -122,25 +125,28 @@ mod tests {
 
     #[test]
     fn debug_redacts_endpoint_credentials_and_password() {
-        let cfg = SeafileConfig {
-            root: Some("/projects".to_string()),
-            endpoint: Some(
-                "https://alice:endpoint-secret@files.example.com?token=query-secret".to_string(),
-            ),
-            username: Some("alice".to_string()),
-            password: Some("field-password".to_string()),
-            repo_name: "myrepo".to_string(),
-        };
+        for endpoint in [
+            "https://alice:endpoint-secret@files.example.com?token=query-secret",
+            " https://alice:endpoint-secret@files.example.com?token=query-secret",
+        ] {
+            let cfg = SeafileConfig {
+                root: Some("/projects".to_string()),
+                endpoint: Some(endpoint.to_string()),
+                username: Some("alice".to_string()),
+                password: Some("field-password".to_string()),
+                repo_name: "myrepo".to_string(),
+            };
 
-        let debug = format!("{cfg:?}");
-        for secret in ["endpoint-secret", "query-secret", "field-password"] {
-            assert!(!debug.contains(secret), "{debug}");
+            let debug = format!("{cfg:?}");
+            for secret in ["endpoint-secret", "query-secret", "field-password"] {
+                assert!(!debug.contains(secret), "{debug}");
+            }
+            assert!(
+                debug.contains("https://[REDACTED]@files.example.com"),
+                "{debug}"
+            );
+            assert!(debug.contains("myrepo"), "{debug}");
+            assert!(debug.contains("/projects"), "{debug}");
         }
-        assert!(
-            debug.contains("https://[REDACTED]@files.example.com"),
-            "{debug}"
-        );
-        assert!(debug.contains("myrepo"), "{debug}");
-        assert!(debug.contains("/projects"), "{debug}");
     }
 }

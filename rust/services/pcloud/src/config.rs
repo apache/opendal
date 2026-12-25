@@ -17,6 +17,7 @@
 
 use std::fmt::Debug;
 
+use opendal_core::raw::RedactedEndpoint;
 use opendal_core::*;
 use serde::Deserialize;
 use serde::Serialize;
@@ -44,7 +45,7 @@ impl Debug for PcloudConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PcloudConfig")
             .field("root", &self.root)
-            .field("endpoint", &self.endpoint)
+            .field("endpoint", &RedactedEndpoint(&self.endpoint))
             .field("username", &self.username)
             .finish_non_exhaustive()
     }

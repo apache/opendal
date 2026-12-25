@@ -60,7 +60,7 @@ pub struct MemcachedConfig {
 impl Debug for MemcachedConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("MemcachedConfig")
-            .field("endpoint", &self.endpoint)
+            .field("endpoint", &self.endpoint.as_deref().map(RedactedEndpoint))
             .field("enable_tls", &self.enable_tls)
             .field("root", &self.root)
             .field("username", &self.username)

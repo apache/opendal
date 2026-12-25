@@ -75,8 +75,11 @@ pub struct RedisConfig {
 impl Debug for RedisConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RedisConfig")
-            .field("endpoint", &self.endpoint)
-            .field("cluster_endpoints", &self.cluster_endpoints)
+            .field("endpoint", &self.endpoint.as_deref().map(RedactedEndpoint))
+            .field(
+                "cluster_endpoints",
+                &self.cluster_endpoints.as_deref().map(RedactedEndpoint),
+            )
             .field("read_from_replicas", &self.read_from_replicas)
             .field("username", &self.username)
             .field("root", &self.root)

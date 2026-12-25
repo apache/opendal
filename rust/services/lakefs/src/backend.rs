@@ -119,6 +119,7 @@ impl Builder for LakefsBuilder {
                 .with_operation("Builder::build")
                 .with_context("service", LAKEFS_SCHEME)),
         }?;
+        validate_http_endpoint(&endpoint)?;
         debug!("backend use endpoint: {:?}", endpoint);
 
         let repository = match &self.config.repository {

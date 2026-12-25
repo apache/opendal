@@ -56,6 +56,8 @@ impl RedisBuilder {
     /// - "tcp" or "redis": unsecured redis connections
     /// - "rediss": secured redis connections
     /// - "unix" or "redis+unix": unix socket connection
+    ///
+    /// Set credentials separately. Endpoints cannot include userinfo, queries, or fragments.
     pub fn endpoint(mut self, endpoint: &str) -> Self {
         if !endpoint.is_empty() {
             self.config.endpoint = Some(endpoint.to_owned());
@@ -71,6 +73,8 @@ impl RedisBuilder {
     /// - "tcp" or "redis": unsecured redis connections
     /// - "rediss": secured redis connections
     /// - "unix" or "redis+unix": unix socket connection
+    ///
+    /// Set credentials separately. Endpoints cannot include userinfo, queries, or fragments.
     pub fn cluster_endpoints(mut self, cluster_endpoints: &str) -> Self {
         if !cluster_endpoints.is_empty() {
             self.config.cluster_endpoints = Some(cluster_endpoints.to_owned());
@@ -191,23 +195,14 @@ impl Builder for RedisBuilder {
 
         let core = if let Some(endpoints) = self.config.cluster_endpoints.clone() {
             let mut cluster_endpoints: Vec<ConnectionInfo> = Vec::default();
-            let last_at = endpoints.rfind('@');
-            let mut offset = 0;
+            if let Some(endpoint) = self.config.endpoint.as_deref() {
+                self.get_connection_info(endpoint)?;
+            }
             for (i, endpoint) in endpoints.split(',').enumerate() {
-                // A comma in a password can split credentials across fragments,
-                // leaving no "@" in the failing fragment itself. Even a later
-                // fragment starting with a recognized scheme and "@" is
-                // ambiguous, so redact conservatively and report the index.
-                let redacted = if last_at.is_some_and(|at| at > offset + endpoint.len()) {
-                    "[REDACTED]".to_string()
-                } else {
-                    redact_endpoint(endpoint)
-                };
                 cluster_endpoints.push(
-                    self.parse_connection_info(endpoint, &redacted)
+                    self.get_connection_info(endpoint)
                         .map_err(|err| err.with_context("endpoint_index", i.to_string()))?,
                 );
-                offset += endpoint.len() + 1;
             }
             let mut client_builder = ClusterClientBuilder::new(cluster_endpoints);
             if self.config.read_from_replicas {
@@ -235,14 +230,12 @@ impl Builder for RedisBuilder {
                 .clone()
                 .unwrap_or_else(|| DEFAULT_REDIS_ENDPOINT.to_string());
 
-            let client =
-                Client::open(self.get_connection_info(endpoint.clone())?).map_err(|e| {
-                    Error::new(ErrorKind::ConfigInvalid, "invalid or unsupported scheme")
-                        .with_context("service", REDIS_SCHEME)
-                        .with_context("endpoint", redact_endpoint(&endpoint))
-                        .with_context("db", self.config.db.to_string())
-                        .set_source(e)
-                })?;
+            let client = Client::open(self.get_connection_info(&endpoint)?).map_err(|e| {
+                Error::new(ErrorKind::ConfigInvalid, "invalid or unsupported scheme")
+                    .with_context("service", REDIS_SCHEME)
+                    .with_context("db", self.config.db.to_string())
+                    .set_source(e)
+            })?;
 
             RedisCore::new(
                 endpoint,
@@ -275,55 +268,45 @@ impl Builder for RedisBuilder {
 }
 
 impl RedisBuilder {
-    fn get_connection_info(&self, endpoint: String) -> Result<ConnectionInfo> {
-        self.parse_connection_info(&endpoint, &redact_endpoint(&endpoint))
-    }
-
-    /// Parse `endpoint`, using only `redacted` to describe it in errors.
-    fn parse_connection_info(&self, endpoint: &str, redacted: &str) -> Result<ConnectionInfo> {
-        let con_addr = if let Some(rest) = endpoint
-            .strip_prefix("unix://")
-            .or_else(|| endpoint.strip_prefix("redis+unix://"))
-        {
-            let path = if rest.starts_with('/') {
-                PathBuf::from(rest)
-            } else {
-                let ep_url = endpoint.parse::<Uri>().map_err(|e| {
-                    Error::new(ErrorKind::ConfigInvalid, "endpoint is invalid")
-                        .with_context("service", REDIS_SCHEME)
-                        .with_context("endpoint", redacted)
-                        .set_source(e)
-                })?;
-                if ep_url.path().is_empty() {
-                    return Err(Error::new(
-                        ErrorKind::ConfigInvalid,
-                        "unix socket path is missing",
-                    )
-                    .with_context("service", REDIS_SCHEME)
-                    .with_context("endpoint", redacted));
-                }
-                PathBuf::from(ep_url.path())
-            };
-            ConnectionAddr::Unix(path)
-        } else if let Some(path) = endpoint
+    fn get_connection_info(&self, endpoint: &str) -> Result<ConnectionInfo> {
+        let unix = endpoint
             .strip_prefix("unix:")
-            .or_else(|| endpoint.strip_prefix("redis+unix:"))
-        {
-            if path.is_empty() {
-                return Err(
-                    Error::new(ErrorKind::ConfigInvalid, "unix socket path is missing")
-                        .with_context("service", REDIS_SCHEME)
-                        .with_context("endpoint", redacted),
-                );
-            }
-            ConnectionAddr::Unix(PathBuf::from(path))
-        } else {
-            let ep_url = endpoint.parse::<Uri>().map_err(|e| {
+            .or_else(|| endpoint.strip_prefix("redis+unix:"));
+        // Before the first path separator, unix:pass@host is ambiguous with userinfo.
+        let socket_path = unix.is_some_and(|path| {
+            let rest = path.strip_prefix("//").unwrap_or(path);
+            rest.split_once('/')
+                .is_some_and(|(first, _)| !first.contains('@'))
+        });
+        if (endpoint.contains('@') && !socket_path) || endpoint.contains(['?', '#']) {
+            return Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "Redis endpoint must not contain userinfo, a query, or a fragment",
+            )
+            .with_context("service", REDIS_SCHEME));
+        }
+        let parse_uri = || {
+            endpoint.parse::<Uri>().map_err(|e| {
                 Error::new(ErrorKind::ConfigInvalid, "endpoint is invalid")
                     .with_context("service", REDIS_SCHEME)
-                    .with_context("endpoint", redacted)
                     .set_source(e)
-            })?;
+            })
+        };
+        let con_addr = if let Some(path) = unix {
+            let path = match path.strip_prefix("//") {
+                Some(rest) if rest.starts_with('/') => PathBuf::from(rest),
+                Some(_) => PathBuf::from(parse_uri()?.path()),
+                None => PathBuf::from(path),
+            };
+            if path.as_os_str().is_empty() {
+                return Err(
+                    Error::new(ErrorKind::ConfigInvalid, "unix socket path is missing")
+                        .with_context("service", REDIS_SCHEME),
+                );
+            }
+            ConnectionAddr::Unix(path)
+        } else {
+            let ep_url = parse_uri()?;
 
             let extract_host = || -> Result<String> {
                 let host = ep_url
@@ -337,7 +320,6 @@ impl RedisBuilder {
                     .ok_or_else(|| {
                         Error::new(ErrorKind::ConfigInvalid, "endpoint host is missing")
                             .with_context("service", REDIS_SCHEME)
-                            .with_context("endpoint", redacted)
                     })?;
                 Ok(host.to_string())
             };
@@ -358,13 +340,12 @@ impl RedisBuilder {
                         tls_params: None,
                     }
                 }
-                Some(s) => {
+                Some(_) => {
                     return Err(Error::new(
                         ErrorKind::ConfigInvalid,
                         "invalid or unsupported scheme",
                     )
-                    .with_context("service", REDIS_SCHEME)
-                    .with_context("scheme", s));
+                    .with_context("service", REDIS_SCHEME));
                 }
             }
         };
@@ -379,57 +360,15 @@ impl RedisBuilder {
             redis_info = redis_info.set_password(password);
         }
         let connection_info = con_addr
-            .clone()
             .into_connection_info()
-            .map_err(|err| {
+            .map_err(|_| {
                 Error::new(ErrorKind::ConfigInvalid, "invalid connection address")
                     .with_context("service", REDIS_SCHEME)
-                    .with_context("address", con_addr)
-                    .with_context("error", err)
             })?
             .set_redis_settings(redis_info);
 
         Ok(connection_info)
     }
-}
-
-fn redact_endpoint(endpoint: &str) -> String {
-    // `Uri` rejects whitespace, so invalid endpoints may start with it.
-    let trimmed = endpoint.trim_start_matches(|c: char| c.is_whitespace() || c.is_control());
-    let is_unix_path_only = trimmed
-        .strip_prefix("unix:")
-        .or_else(|| trimmed.strip_prefix("redis+unix:"))
-        .is_some_and(|rest| {
-            rest.starts_with('/') && (!rest.starts_with("//") || rest.starts_with("///"))
-        });
-    let mut redacted = endpoint.to_string();
-    if !is_unix_path_only {
-        let prefix_len = trimmed
-            .split_once("://")
-            // Without a scheme, "://" can only come from a nested value.
-            .filter(|(scheme, _)| {
-                scheme
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
-            })
-            .map(|(scheme, _)| scheme.len() + 3)
-            .or_else(|| trimmed.starts_with("//").then_some(2))
-            .unwrap_or(0);
-        let start = endpoint.len() - trimmed.len() + prefix_len;
-        // A password may contain an unescaped "/", "?" or "#", so hide everything
-        // before the last "@" instead of stopping at the end of the authority.
-        if let Some(offset) = redacted[start..].rfind('@') {
-            let at = start + offset;
-            // After a "?", the "@" may be part of a query value that continues.
-            let end = if redacted[start..at].contains('?') {
-                redacted.len()
-            } else {
-                at
-            };
-            redacted.replace_range(start..end, "[REDACTED]");
-        }
-    }
-    HttpUri::new(redacted).redacted_uri().to_string()
 }
 
 /// RedisBackend implements [`Service`] for Redis-compatible key-value stores.
@@ -648,7 +587,7 @@ mod tests {
         ];
 
         for (endpoint, expected_host, expected_port) in tcp_cases {
-            let info = builder.get_connection_info(endpoint.to_string())?;
+            let info = builder.get_connection_info(endpoint)?;
             assert_eq!(
                 info.addr(),
                 &ConnectionAddr::Tcp(expected_host.to_string(), expected_port),
@@ -657,7 +596,7 @@ mod tests {
         }
 
         // Verify the unbracketed IPv6 host actually resolves via ToSocketAddrs.
-        let ipv6_info = builder.get_connection_info("redis://[::1]:6380".to_string())?;
+        let ipv6_info = builder.get_connection_info("redis://[::1]:6380")?;
         let ConnectionAddr::Tcp(host, port) = ipv6_info.addr() else {
             panic!("expected TCP address for IPv6 endpoint");
         };
@@ -677,7 +616,7 @@ mod tests {
         ];
 
         for (endpoint, expected_host, expected_port) in tls_cases {
-            let info = builder.get_connection_info(endpoint.to_string())?;
+            let info = builder.get_connection_info(endpoint)?;
             assert_eq!(
                 info.addr(),
                 &ConnectionAddr::TcpTls {
@@ -690,17 +629,35 @@ mod tests {
             );
         }
 
-        for endpoint in [
-            "unix:///tmp/redis.sock",
-            "redis+unix:///tmp/redis.sock",
-            "unix:/tmp/redis.sock",
-            "redis+unix:/tmp/redis.sock",
+        for (endpoint, path) in [
+            ("unix:///tmp/redis.sock", "/tmp/redis.sock"),
+            ("redis+unix:///tmp/redis.sock", "/tmp/redis.sock"),
+            ("unix:/tmp/redis.sock", "/tmp/redis.sock"),
+            ("redis+unix:/tmp/redis.sock", "/tmp/redis.sock"),
+            (
+                "redis+unix:///tmp/redis@dir/redis.sock",
+                "/tmp/redis@dir/redis.sock",
+            ),
+            (
+                "unix:/tmp/redis@dir/redis.sock",
+                "/tmp/redis@dir/redis.sock",
+            ),
+            (
+                "unix://localhost/tmp/redis@dir/redis.sock",
+                "/tmp/redis@dir/redis.sock",
+            ),
+            (
+                "redis+unix://localhost/tmp/redis@dir/redis.sock",
+                "/tmp/redis@dir/redis.sock",
+            ),
+            ("unix:redis.sock", "redis.sock"),
+            ("redis+unix:run/redis.sock", "run/redis.sock"),
+            ("redis+unix:run/a@b.sock", "run/a@b.sock"),
+            ("unix:run/a@b.sock", "run/a@b.sock"),
         ] {
-            let info = builder.get_connection_info(endpoint.to_string())?;
             assert_eq!(
-                info.addr(),
-                &ConnectionAddr::Unix(PathBuf::from("/tmp/redis.sock")),
-                "unexpected Unix address for endpoint {endpoint}"
+                builder.get_connection_info(endpoint)?.addr(),
+                &ConnectionAddr::Unix(PathBuf::from(path))
             );
         }
 
@@ -713,7 +670,7 @@ mod tests {
             "http://127.0.0.1:6379",
         ] {
             let err = builder
-                .get_connection_info(invalid.to_string())
+                .get_connection_info(invalid)
                 .expect_err(&format!("invalid endpoint {invalid:?} must be rejected"));
             assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
         }
@@ -748,159 +705,58 @@ mod tests {
     }
 
     #[test]
-    fn invalid_endpoint_errors_redact_credentials() {
-        let builder = RedisBuilder::default();
-        let cases = [
-            (
-                "redis://test-user:test-secret@[malformed-ipv6",
-                "redis://[REDACTED]@[malformed-ipv6",
-            ),
-            (
-                "rediss://test-user:test-secret@:6379",
-                "rediss://[REDACTED]@:6379",
-            ),
-            (
-                "redis://test-user:p@ssword@:6379?password=query-secret",
-                "redis://[REDACTED]@:6379?password=[REDACTED]",
-            ),
-            (
-                "redis+unix://test-user:test-secret@",
-                "redis+unix://[REDACTED]@",
-            ),
-            (
-                "redis+unix://test-user:test-secret@[malformed-ipv6",
-                "redis+unix://[REDACTED]@[malformed-ipv6",
-            ),
-            (
-                "test-user:test-secret@[malformed-ipv6",
-                "[REDACTED]@[malformed-ipv6",
-            ),
-            (
-                "test-user:test-secret@[malformed-ipv6?url=https://example.invalid",
-                "[REDACTED]@[malformed-ipv6?url=https://example.invalid",
-            ),
-            (
-                " redis://test-user:test-secret@127.0.0.1",
-                " redis://[REDACTED]@127.0.0.1",
-            ),
-            (
-                "\u{1}\n//test-user:test-secret@127.0.0.1",
-                "//[REDACTED]@127.0.0.1",
-            ),
-            (
-                "re dis://test-user:test-secret@127.0.0.1",
-                "[REDACTED]@127.0.0.1",
-            ),
-            (
-                "redis:/ /test-user:test-secret@127.0.0.1",
-                "[REDACTED]@127.0.0.1",
-            ),
-            (
-                "re_dis://test-user:test-secret@127.0.0.1",
-                "[REDACTED]@127.0.0.1",
-            ),
-            (
-                "redis://:/test-secret@127.0.0.1",
-                "redis://[REDACTED]@127.0.0.1",
-            ),
-            (
-                "redis://test-user: ?test-secret@127.0.0.1",
-                "redis://[REDACTED]",
-            ),
-            (
-                "redis://test-user: #test-secret@127.0.0.1",
-                "redis://[REDACTED]@127.0.0.1",
-            ),
-            (
-                "redis://test-user:p@ss /test-secret@127.0.0.1",
-                "redis://[REDACTED]@127.0.0.1",
-            ),
-            (
-                "redis://[malformed-ipv6?x=test-secret@a&token=query-secret",
-                "redis://[REDACTED]",
-            ),
-        ];
-
-        for (endpoint, expected) in cases {
-            let err = builder
-                .get_connection_info(endpoint.to_string())
-                .expect_err(&format!("invalid endpoint {endpoint:?} must fail"));
-            assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
-
-            for rendered in [err.to_string(), format!("{err:?}")] {
-                assert!(rendered.contains(expected), "{rendered}");
-                for secret in ["test-user", "test-secret", "p@ssword", "query-secret"] {
-                    assert!(!rendered.contains(secret), "{rendered}");
-                }
-            }
-        }
-
+    fn build_rejects_sensitive_endpoints() {
         for endpoint in [
-            "unix:///tmp/redis@dir/redis.sock",
-            " unix:///tmp/redis@dir/redis.sock",
-            " redis+unix:/tmp/redis@dir/redis.sock",
-            "redis://127.0.0.1:6379",
-            " redis://127.0.0.1:6379/0 ",
+            "redis://user:test-secret@host",
+            "test-secret@host:6379",
+            "unix:test-secret@127.0.0.1:6379",
+            "unix:test-secret@host/run/redis.sock",
+            "redis+unix:test-secret@127.0.0.1:6379",
+            "redis+unix://test-secret@host/tmp/redis.sock",
+            "unix://test-secret@localhost/tmp/redis@dir/redis.sock",
+            "unix://localhost/tmp/redis@dir/redis.sock?test-secret",
+            "rediss://host?token=test-secret",
+            "unix:/tmp/redis.sock#test-secret",
         ] {
-            assert_eq!(redact_endpoint(endpoint), endpoint);
+            let builder = RedisBuilder::default().endpoint(endpoint);
+            assert!(!format!("{builder:?}").contains("test-secret"));
+            let err = builder.build().expect_err(endpoint);
+            assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+            for rendered in [err.to_string(), format!("{err:?}")] {
+                assert!(!rendered.contains("test-secret"), "{rendered}");
+            }
         }
     }
 
     #[test]
-    fn invalid_cluster_endpoint_errors_redact_credentials() {
-        let cases = [
-            (
-                "redis://127.0.0.1, redis://test-user:test-secret@127.0.0.2",
-                " redis://[REDACTED]@127.0.0.2",
-                1,
-            ),
-            // The comma in the password splits it into two endpoints.
-            (
-                "redis://test-user:test-secret ,rest@127.0.0.1",
-                "[REDACTED]",
-                0,
-            ),
-            // A later fragment of the password may contain "://" before "@".
-            (
-                "redis://test-user:test-secret ,rest://x@127.0.0.1",
-                "[REDACTED]",
-                0,
-            ),
-            // A later fragment starting with a recognized scheme and "@" is
-            // still ambiguous with a password containing a comma.
-            (
-                "redis://test-user:test-secret ,redis://other-user:other-secret@127.0.0.1:6379",
-                "[REDACTED]",
-                0,
-            ),
-            // The next endpoint has its own credentials, so the earlier
-            // fragment is conservatively redacted and identified by index.
-            (
-                "redis://bad host,redis://test-user:test-secret@127.0.0.1",
-                "[REDACTED]",
-                0,
-            ),
-        ];
+    fn cluster_mode_still_validates_the_single_endpoint() {
+        let err = RedisBuilder::default()
+            .endpoint("redis://user:secret-marker@host")
+            .cluster_endpoints("redis://host")
+            .build()
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    }
 
-        for (endpoints, expected, expected_index) in cases {
-            let err = RedisBuilder::default()
-                .cluster_endpoints(endpoints)
-                .build()
-                .expect_err(&format!("invalid endpoints {endpoints:?} must fail"));
+    #[test]
+    fn invalid_cluster_endpoint_errors_identify_only_the_index() {
+        for (endpoints, index) in [
+            ("redis://host,redis://user:test-secret@host", 1),
+            ("redis://host,redis://host?token=test-secret", 1),
+            ("redis://host,redis://host#test-secret", 1),
+            // A comma in a password can split the credentials across entries.
+            ("redis://user:test-secret ,redis://other:pass@host", 0),
+        ] {
+            let builder = RedisBuilder::default().cluster_endpoints(endpoints);
+            assert!(!format!("{builder:?}").contains("test-secret"));
+            let err = builder.build().expect_err(endpoints);
             assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
-
             for rendered in [err.to_string(), format!("{err:?}")] {
                 assert!(
-                    rendered.contains(&format!("endpoint: {expected}")),
+                    rendered.contains(&format!("endpoint_index: {index}")),
                     "{rendered}"
                 );
-                assert!(
-                    rendered.contains(&format!("endpoint_index: {expected_index}")),
-                    "{rendered}"
-                );
-                for secret in ["test-user", "test-secret", "other-user", "other-secret"] {
-                    assert!(!rendered.contains(secret), "{rendered}");
-                }
+                assert!(!rendered.contains("test-secret"), "{rendered}");
             }
         }
     }

@@ -203,11 +203,25 @@ func genFixedBytes(size uint) []byte {
 }
 
 func genOffsetLength(size uint) (int64, int64) {
-	// Generate a random offset and length within the given size
-	offset, _ := rand.Int(rand.Reader, big.NewInt(int64(size-1)))
+	if size == 0 {
+		return 0, 0
+	}
+	offset, _ := rand.Int(rand.Reader, big.NewInt(int64(size)))
 	length, _ := rand.Int(rand.Reader, big.NewInt(int64(size)-offset.Int64()))
+	return offset.Int64(), length.Int64() + 1
+}
 
-	return offset.Int64(), length.Int64()
+func TestBehaviorReadRangeGeneration(t *testing.T) {
+	offset, length := genOffsetLength(0)
+	require.Zero(t, offset)
+	require.Zero(t, length)
+
+	for _, size := range []uint{1, 2, defaultContentMaxSize} {
+		offset, length := genOffsetLength(size)
+		require.GreaterOrEqual(t, offset, int64(0))
+		require.Positive(t, length)
+		require.LessOrEqual(t, offset+length, int64(size))
+	}
 }
 
 type fixture struct {

@@ -49,6 +49,8 @@ destination is absent.
 try op.rename("report.tmp", "report.csv", .{ .if_not_exists = true });
 ```
 
+Option strings and user metadata keys and values must be valid UTF-8 without
+embedded NUL bytes. Invalid strings return `error.ConfigInvalid`.
 Keep option strings, metadata pairs and any `if_not_changed` metadata alive
 until the call returns. Streams and listers keep their own snapshots.
 `write` returns void. Use `writeWithMetadata` with the same options, or

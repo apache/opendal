@@ -52,10 +52,10 @@ The following differences reflect what callers can use through this binding.
   takes a range, limit and response overrides.
 - C exposes the checksum hint for `stat`. It has no read or reader checksum
   setter and no write checksum option.
-- `presignRead` omits local chunking, concurrency and the length hint.
-  `presignWrite` omits chunking and concurrency. Keep fields that core
-  rejects explicitly, including read limits, write append and expiration,
-  and recursive delete. Stat and delete reuse their operation structs.
+- Presigned reads and writes omit local chunking and concurrency. Presigned
+  reads also omit the length hint and read limit. Core cannot sign append,
+  per-write expiration or recursive deletion, so `PresignWriteOptions` and
+  `PresignDeleteOptions` omit these fields. `presignStat` reuses `StatOptions`.
 - Write treats an empty metadata slice as omitted. Copy uses `null` for
   omission and `&.{}` for an explicit empty map with `replace_metadata`.
 

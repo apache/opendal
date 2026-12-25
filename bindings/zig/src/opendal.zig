@@ -65,9 +65,9 @@ pub const BytesRange = union(enum) {
 };
 
 /// Borrowed NUL-terminated UTF-8 strings. The C setter copies both strings.
-pub const KeyValue = extern struct {
-    key: [*:0]const u8,
-    value: [*:0]const u8,
+pub const KeyValue = struct {
+    key: [:0]const u8,
+    value: [:0]const u8,
 };
 
 pub const ListOptions = struct {
@@ -199,8 +199,6 @@ pub const RestoreOptions = struct {
 
 pub const PresignReadOptions = struct {
     range: BytesRange = .full,
-    /// Any limit, including zero, causes error.ConfigInvalid.
-    limit: ?u64 = null,
     version: ?[:0]const u8 = null,
     if_match: ?[:0]const u8 = null,
     if_none_match: ?[:0]const u8 = null,
@@ -215,9 +213,7 @@ pub const PresignReadOptions = struct {
     override_content_disposition: ?[:0]const u8 = null,
 };
 
-/// Presigned writes reject append and explicit expiration with error.Unsupported.
 pub const PresignWriteOptions = struct {
-    append: bool = false,
     cache_control: ?[:0]const u8 = null,
     content_type: ?[:0]const u8 = null,
     content_disposition: ?[:0]const u8 = null,
@@ -230,16 +226,50 @@ pub const PresignWriteOptions = struct {
     content_language: ?[:0]const u8 = null,
     if_version_match: ?[:0]const u8 = null,
     if_version_not_match: ?[:0]const u8 = null,
-    /// Lifetime in nanoseconds. Zero is an explicit lifetime.
-    expires: ?u64 = null,
     if_not_changed: ?*const Metadata = null,
 };
 
+pub const PresignDeleteOptions = struct {
+    version: ?[:0]const u8 = null,
+    if_match: ?[:0]const u8 = null,
+    if_none_match: ?[:0]const u8 = null,
+    if_version_match: ?[:0]const u8 = null,
+    if_version_not_match: ?[:0]const u8 = null,
+    if_not_changed: ?*const Metadata = null,
+};
+
+// C setters require UTF-8 and stop at the first NUL.
+fn optionString(s: [:0]const u8) ![*:0]const u8 {
+    if (std.mem.indexOfScalar(u8, s, 0) != null or !std.unicode.utf8ValidateSlice(s)) {
+        return error.ConfigInvalid;
+    }
+    return s.ptr;
+}
+
+fn setUserMetadata(comptime set: anytype, handle: anytype, pairs: []const KeyValue) !void {
+    const Pair = c.opendal_write_user_metadata_pair;
+    if (pairs.len == 0) {
+        // Copy needs a non-null pointer to distinguish an empty map from omission.
+        const empty = std.mem.zeroes(Pair);
+        set(handle, &empty, 0);
+        return;
+    }
+
+    var storage = std.heap.stackFallback(8 * @sizeOf(Pair), std.heap.c_allocator);
+    const allocator = storage.get();
+    const native = try allocator.alloc(Pair, pairs.len);
+    defer allocator.free(native);
+    for (pairs, native) |pair, *out| {
+        out.* = .{ .key = try optionString(pair.key), .value = try optionString(pair.value) };
+    }
+    set(handle, native.ptr, native.len);
+}
+
 // Resolve each Zig field against the generated C setters at compile time.
-// The setters copy borrowed data and cannot fail after handle allocation.
 fn makeOptions(comptime operation: []const u8, options: anytype) !*@field(c, "opendal_" ++ operation ++ "_options") {
     const prefix = "opendal_" ++ operation ++ "_options";
     const handle = @field(c, prefix ++ "_new")() orelse return error.OutOfMemory;
+    errdefer @field(c, prefix ++ "_free")(handle);
     inline for (std.meta.fields(@TypeOf(options))) |field| {
         const value = @field(options, field.name);
         const set = @field(c, prefix ++ "_set_" ++ field.name);
@@ -250,14 +280,10 @@ fn makeOptions(comptime operation: []const u8, options: anytype) !*@field(c, "op
                 .bounded => |r| set(handle, r.offset, r.length),
                 .suffix => |length| c.opendal_read_options_set_range_suffix(handle, length),
             },
-            ?[:0]const u8 => if (value) |s| set(handle, s.ptr),
+            ?[:0]const u8 => if (value) |s| set(handle, try optionString(s)),
             ?*const Metadata => if (value) |meta| set(handle, meta.inner),
-            []const KeyValue => if (value.len != 0) set(handle, @ptrCast(value.ptr), value.len),
-            ?[]const KeyValue => if (value) |pairs| {
-                // Copy requires a non-null, aligned pointer even for an empty map.
-                const empty = std.mem.zeroes(c.opendal_write_user_metadata_pair);
-                set(handle, if (pairs.len == 0) &empty else @ptrCast(pairs.ptr), pairs.len);
-            },
+            []const KeyValue => if (value.len != 0) try setUserMetadata(set, handle, value),
+            ?[]const KeyValue => if (value) |pairs| try setUserMetadata(set, handle, pairs),
             bool, usize => set(handle, value),
             else => if (value) |number| set(handle, number),
         }
@@ -625,7 +651,6 @@ pub const Operator = struct {
     }
 
     /// Signs a read for `expire_secs` seconds. Release the request with `deinit()`.
-    /// Setting `limit` returns `error.ConfigInvalid`, even for a zero limit.
     ///
     /// A download service can give a client five minutes to fetch a specific
     /// report version. The client must use the returned method, URI and headers.
@@ -685,12 +710,11 @@ pub const Operator = struct {
     }
 
     /// Signs a delete for `expire_secs` seconds. Release the request with `deinit()`.
-    /// Recursive deletion returns `error.Unsupported`.
     pub fn presignDelete(
         self: *const Operator,
         path: [:0]const u8,
         expire_secs: u64,
-        options: DeleteOptions,
+        options: PresignDeleteOptions,
     ) !PresignedRequest {
         const opts = try makeOptions("delete", options);
         defer c.opendal_delete_options_free(opts);
@@ -1801,16 +1825,25 @@ test "deleter reports a concurrent deletion failure at flush and retries it" {
     try testing.expect(!try op.exists("logs/"));
 }
 
-test "presign reports unsupported operations and rejects read limits" {
+test "presign reports unsupported operations" {
     var op = try Operator.init("memory", null);
     defer op.deinit();
     try testing.expectError(error.Unsupported, op.presignRead("report.csv", 60, .{}));
     try testing.expectError(error.Unsupported, op.presignWrite("report.csv", 60, .{}));
     try testing.expectError(error.Unsupported, op.presignStat("report.csv", 60, .{}));
     try testing.expectError(error.Unsupported, op.presignDelete("report.csv", 60, .{}));
+    try testing.expect(!@hasField(PresignReadOptions, "limit"));
+    try testing.expect(!@hasField(PresignWriteOptions, "append"));
+    try testing.expect(!@hasField(PresignWriteOptions, "expires"));
+    try testing.expect(!@hasField(PresignDeleteOptions, "recursive"));
+}
 
-    const opts = PresignReadOptions{ .limit = 0 };
-    try testing.expectError(error.ConfigInvalid, op.presignRead("report.csv", 60, opts));
+fn expectPresignError(expected: c.opendal_code, err: [*c]c.opendal_error, req: [*c]c.opendal_presigned_request) !void {
+    if (req != null) c.opendal_presigned_request_free(req);
+    try testing.expect(err != null);
+    defer c.opendal_error_free(err);
+    try testing.expectEqual(expected, err.*.code);
+    try testing.expect(req == null);
 }
 
 fn signedQueryValue(request: *const PresignedRequest, key: []const u8) ![]const u8 {
@@ -1847,17 +1880,37 @@ test "presign forwards options to the S3 signer offline" {
     var op = try Operator.init("s3", config);
     defer op.deinit();
 
-    try testing.expectError(error.Unsupported, op.presignWrite("report.csv", 60, .{ .expires = 0 }));
+    // C shares options with direct operations. Exercise the inputs Zig excludes.
+    var req: [*c]c.opendal_presigned_request = null;
+    const read = try makeOptions("read", ReadOptions{ .limit = 0 });
+    defer c.opendal_read_options_free(read);
+    const read_err = c.opendal_operator_presign_read_with(op.inner, "report.csv", 60, read, &req);
+    try expectPresignError(c.OPENDAL_CONFIG_INVALID, read_err, req);
+
+    const write = try makeOptions("write", WriteOptions{ .expires = 0 });
+    defer c.opendal_write_options_free(write);
+    const write_err = c.opendal_operator_presign_write_with(op.inner, "report.csv", 60, write, &req);
+    try expectPresignError(c.OPENDAL_UNSUPPORTED, write_err, req);
+    const append = try makeOptions("write", WriteOptions{ .append = true });
+    defer c.opendal_write_options_free(append);
+    const append_err = c.opendal_operator_presign_write_with(op.inner, "report.csv", 60, append, &req);
+    try expectPresignError(c.OPENDAL_UNSUPPORTED, append_err, req);
+
+    const delete = try makeOptions("delete", DeleteOptions{ .recursive = true });
+    defer c.opendal_delete_options_free(delete);
+    const delete_err = c.opendal_operator_presign_delete_with(op.inner, "report.csv", 60, delete, &req);
+    try expectPresignError(c.OPENDAL_UNSUPPORTED, delete_err, req);
+
     try testing.expectError(error.ConfigInvalid, op.presignStat("report.csv", 60, .{ .if_unmodified_since = std.math.minInt(i64) }));
     var read_req = try op.presignRead("report.csv", 300, .{
         .version = "v1",
         .range = .{ .from = 3 },
-        .if_modified_since = 0,
+        .if_modified_since = 12_345,
     });
     defer read_req.deinit();
     try testing.expectEqualStrings("GET", read_req.method());
     try expectHeader(&read_req, "range", "bytes=3-");
-    try expectHeader(&read_req, "if-modified-since", "Thu, 01 Jan 1970 00:00:00 GMT");
+    try expectHeader(&read_req, "if-modified-since", "Thu, 01 Jan 1970 00:00:12 GMT");
     try testing.expect(std.mem.indexOf(u8, read_req.uri(), "/report.csv?") != null);
     try testing.expectEqualStrings("v1", try signedQueryValue(&read_req, "versionId"));
     try testing.expectEqualStrings("300", try signedQueryValue(&read_req, "X-Amz-Expires"));
@@ -1879,7 +1932,7 @@ test "presign forwards options to the S3 signer offline" {
     try testing.expectEqualStrings("HEAD", stat_req.method());
     try expectHeader(&stat_req, "if-match", "\"etag\"");
 
-    const delete_opts = DeleteOptions{ .version = "v2" };
+    const delete_opts = PresignDeleteOptions{ .version = "v2" };
     var delete_req = try op.presignDelete("report.csv", 60, delete_opts);
     defer delete_req.deinit();
     try testing.expectEqualStrings("DELETE", delete_req.method());
@@ -1966,6 +2019,28 @@ test "checksum borrows the algorithm and owns the binary digest" {
     try testing.expectEqualSlices(u8, digest, sum.digest.slice());
     sum.deinit();
     try testing.expectEqual(@as(usize, 0), sum.digest.slice().len);
+}
+
+test "invalid option strings fail before the operation reaches storage" {
+    var op = try Operator.init("memory", null);
+    defer op.deinit();
+    try op.write("file", "keep", .{});
+
+    for ([_][:0]const u8{ "bad\xff", "before\x00after" }) |bad| {
+        try testing.expectError(error.ConfigInvalid, op.write("file", "changed", .{ .content_type = bad }));
+        try testing.expectError(error.ConfigInvalid, op.reader("file", .{ .version = bad }));
+        try testing.expectError(error.ConfigInvalid, op.delete("file", .{ .if_match = bad }));
+        const bad_key = [_]KeyValue{.{ .key = bad, .value = "value" }};
+        const bad_value = [_]KeyValue{.{ .key = "key", .value = bad }};
+        try testing.expectError(error.ConfigInvalid, op.writeWithMetadata("file", "changed", .{ .user_metadata = &bad_key }));
+        try testing.expectError(error.ConfigInvalid, op.write("file", "changed", .{ .user_metadata = &bad_value }));
+        try testing.expectError(error.ConfigInvalid, op.copy("file", "dest", .{ .replace_metadata = true, .user_metadata = &bad_key }));
+        try testing.expectError(error.ConfigInvalid, op.presignWrite("file", 60, .{ .user_metadata = &bad_value }));
+    }
+    var data = try op.read("file", .{});
+    defer data.deinit();
+    try testing.expectEqualStrings("keep", data.slice());
+    try testing.expect(!try op.exists("dest"));
 }
 
 test "user metadata pairs outlive the stat result" {

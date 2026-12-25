@@ -842,6 +842,7 @@
         "shared": true,
         "stat": true,
         "write": true,
+        "write_can_empty": true,
         "write_with_user_metadata": true
       },
       "limits": {

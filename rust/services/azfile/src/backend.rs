@@ -365,6 +365,7 @@ impl AzfileBuilder {
             .with_stat(true)
             .with_read(true)
             .with_write(true)
+            .with_write_can_empty(true)
             .with_write_with_user_metadata(true)
             // Azure Files limits each Put Range update to 4 MiB.
             // ref: <https://learn.microsoft.com/en-us/rest/api/storageservices/put-range>

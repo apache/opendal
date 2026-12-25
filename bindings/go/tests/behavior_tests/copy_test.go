@@ -52,6 +52,9 @@ func testsCopy(cap *opendal.Capability) []behaviorTest {
 	if isCapEnabled(cap.CopyWithIfMatch, "copy_with_if_match") {
 		tests = append(tests, testCopyWithIfMatchMatch, testCopyWithIfMatchMismatch)
 	}
+	if cap.Stat() && (isCapEnabled(cap.CopyWithIfMatch, "copy_with_if_match") || isCapEnabled(cap.CopyWithIfVersionMatch, "copy_with_if_version_match")) {
+		tests = append(tests, testCopyWithIfNotChanged)
+	}
 	if isCapEnabled(cap.CopyWithSourceVersion, "copy_with_source_version") {
 		tests = append(tests, testCopyWithSourceVersionToNewFile, testCopyWithSourceVersionToSameFile)
 	}
@@ -359,6 +362,32 @@ func testCopyWithIfMatchMismatch(ctx context.Context, assert *require.Assertions
 	bs, err := op.Read(ctx, targetPath)
 	assert.Nil(err, "read must succeed")
 	assert.Equal(targetContent, bs, "target must not be overwritten")
+}
+
+func testCopyWithIfNotChanged(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
+	src, dest := fixture.NewFilePath(), fixture.NewFilePath()
+	_, err := op.Write(ctx, src, []byte("staged"))
+	assert.NoError(err)
+	_, err = op.Write(ctx, dest, []byte("original"))
+	assert.NoError(err)
+	before, err := op.Stat(ctx, dest)
+	assert.NoError(err)
+	_, err = op.Write(ctx, dest, []byte("replacement"))
+	assert.NoError(err)
+
+	err = op.Copy(ctx, src, dest, opendal.CopyWithIfNotChanged(before))
+	assert.Error(err)
+	assert.Equal(opendal.CodeConditionNotMatch, assertErrorCode(err))
+	data, err := op.Read(ctx, dest)
+	assert.NoError(err)
+	assert.Equal([]byte("replacement"), data)
+
+	current, err := op.Stat(ctx, dest)
+	assert.NoError(err)
+	assert.NoError(op.Copy(ctx, src, dest, opendal.CopyWithIfNotChanged(current)))
+	data, err = op.Read(ctx, dest)
+	assert.NoError(err)
+	assert.Equal([]byte("staged"), data)
 }
 
 func testCopyWithSourceVersionToNewFile(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {

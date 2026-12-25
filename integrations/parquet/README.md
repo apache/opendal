@@ -14,7 +14,7 @@
     
 ## Useful Links
 
-- Documentation: [release](https://docs.rs/parquet_opendal/) | [dev](https://opendal.apache.org/docs/object-store-opendal/parquet_opendal/)
+- Documentation: [release](https://docs.rs/parquet_opendal/) | [dev](https://opendal.apache.org/docs/integrations/parquet/target/doc/parquet_opendal/)
 
 ## Examples
 

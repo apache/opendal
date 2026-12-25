@@ -73,6 +73,7 @@ let package = Package(
 ## Quickstart
 
 ```swift
+import Foundation
 import OpenDAL
 
 // Create an operator backed by the in-memory service.
@@ -80,14 +81,17 @@ let op = try Operator(scheme: "memory")
 
 // Write bytes to a path.
 var data = Data([1, 2, 3, 4])
-try op.blockingWrite(&data, to: "/demo")
+let metadata = try op.blockingWriteWithMetadata(&data, to: "/demo")
+print(metadata.contentLength)
 
 // Read them back.
 let result = try op.blockingRead("/demo")
 print(result)
 ```
 
-Both `blockingWrite` and `blockingRead` throw `OperatorError` on failure.
+`blockingWrite`, `blockingWriteWithMetadata`, and `blockingRead` throw
+`OperatorError` on failure. `blockingWriteWithMetadata` returns metadata from
+the write operation without issuing a separate stat request.
 
 The default build includes only the Memory service. To enable S3, run the
 following command from the repository root.
@@ -108,9 +112,75 @@ let op = try Operator(
 )
 ```
 
+With signing credentials configured, use `blockingPresignRead` to let an HTTP
+client read a file. The expiration interval is in seconds. Use
+`PresignReadOptions` to sign a range, version, conditions, or response header
+overrides. Only `blockingRead` accepts byte limits and chunk scheduling.
+
+```swift
+let request = try op.blockingPresignRead(
+    "reports/june.csv", expiresInSeconds: 300, options: .init(range: .from(1024))
+)
+```
+
+Send the returned `method` and `uri` with every field in `headers`. Each field
+has a `name` and a raw `Data` value. Preserve repeated names and keep the signed
+URI private. `blockingPresignWrite`, `blockingPresignStat`, and
+`blockingPresignDelete` also return a `PresignedRequest`.
+
 See the [user guide](https://opendal.apache.org/docs/bindings/swift) for more
 examples, and [Services](https://opendal.apache.org/services) for the full list
 of backends and their configuration keys.
+
+## Operation options
+
+Small operations use labeled arguments with defaults, as in Foundation's
+[FileManager.createDirectory](https://developer.apple.com/documentation/foundation/filemanager/createdirectory(at:withintermediatedirectories:attributes:)).
+Reads, listings, and presigned reads group related arguments in value types,
+similar to the AWS SDK for Swift's
+[GetObjectInput](https://docs.aws.amazon.com/sdk-for-swift/latest/api/awss3/documentation/awss3/getobjectinput/).
+Omit `options` to use the defaults.
+
+`ReadOptions.limit` counts bytes from the start of the selected `BytesRange`.
+This example reads up to four bytes from the beginning of the last 4096 bytes.
+
+```swift
+let tail = try op.blockingRead("events.log", options: .init(range: .suffix(4096), limit: 4))
+```
+
+On services with `readWithIfModifiedSince`, pass a saved `Metadata.lastModified`
+as `ifModifiedSince`. Both date conditions accept Foundation `Date` values and
+round to the nearest millisecond. A failed condition throws `OperatorError`
+with `OPENDAL_CONDITION_NOT_MATCH`.
+
+## Write in chunks
+
+Use `blockingWriter` to write a file as data arrives. If the service
+reports `writeCanMulti` as `false`, send the whole file in one call.
+
+```swift
+import Foundation
+
+let writer = try op.blockingWriter("greeting.txt")
+do {
+    if op.capability().writeCanMulti {
+        try writer.write(Data("Hello, ".utf8))
+        try writer.write(Data("World!".utf8))
+    } else {
+        try writer.write(Data("Hello, World!".utf8))
+    }
+    let metadata = try writer.close()
+    print(metadata.contentLength)
+} catch {
+    try? writer.abort()
+    throw error
+}
+```
+
+Call `close()` to commit the file and get its metadata. `abort()` discards
+buffered data and requests cleanup. Some services cannot abort a write once
+data becomes visible. After either call succeeds, further calls throw
+`OperatorError`.
 
 ## Read into a reusable buffer
 
@@ -128,13 +198,60 @@ while true {
 }
 ```
 
-Opening and reading can both throw `OperatorError`. Release the reader when
+Use `seek(_:from:)` to move relative to `.start`, `.current`, or `.end`.
+It returns the new byte position from the start of the file. Seeking from
+`.end` may require a stat request to determine the file size.
+
+```swift
+// Read the last two bytes of the four-byte demo file.
+let position = try reader.seek(-2, from: .end)
+let count = try buffer.withUnsafeMutableBytes { try reader.read(into: $0) }
+print(position, buffer.prefix(count))  // 2 [3, 4]
+```
+
+Opening, reading, and seeking can throw `OperatorError`. Release the reader when
 you finish or stop early.
+
+## Copy a file in steps
+
+On services with `op.capability().copy`, use `blockingCopy(_:to:)` to copy a
+file in one call or `blockingCopier(_:to:)` to advance the copy yourself.
+
+```swift
+let copier = try op.blockingCopier("report.csv", to: "archive/report.csv")
+do {
+    while let bytes = try copier.next() {
+        print(bytes)
+    }
+} catch {
+    try copier.abort()
+    throw error
+}
+```
+
+Each step reports a best-effort byte count, which can be zero. A service can
+finish on the first call and return `nil` immediately. Call `abort()` if you
+stop early or a step fails. Releasing the copier only frees its handle.
+
+## Rename without replacing a destination
+
+Use `ifNotExists: true` when a rename must leave an existing destination
+untouched. Check `op.capability().renameWithIfNotExists` before using the
+conditional form.
+
+```swift
+try op.blockingRename("report.csv", to: "archive/report.csv", ifNotExists: true)
+```
+
+`blockingRename` overwrites the destination by default. A conditional rename
+throws `OperatorError` with `OPENDAL_CONDITION_NOT_MATCH` when the destination
+already exists.
 
 ## List entries
 
 Use `blockingLister` to open a nonrecursive listing. Use a trailing slash
-for a named directory.
+for a named directory. Pass `options: .init(recursive: true)` to include
+nested files on services that support recursive listing.
 
 ```swift
 let lister = try op.blockingLister("logs/")
@@ -147,6 +264,25 @@ Opening the cursor and reading its next entry can both throw `OperatorError`.
 After `next()` returns `nil` or throws, later calls return `nil`. You can break
 out of the loop early. Releasing the cursor closes the listing, and entries
 remain usable after releasing the cursor and operator.
+
+## Delete multiple paths
+
+`blockingDeleter()` runs one backend task at a time. To let a log cleanup
+job run up to four tasks concurrently, pass `concurrent: 4`.
+Each task deletes one path or one batch on services that support batching.
+Call the deleter's methods serially even when backend tasks run concurrently.
+
+```swift
+let deleter = try op.blockingDeleter(concurrent: 4)
+try deleter.delete("logs/first.log")
+try deleter.delete("logs/second.log")
+try deleter.flush()
+```
+
+Each `delete(_:)` can take effect immediately. Call `flush()` to finish
+pending deletions before reusing or releasing the deleter. Releasing it
+discards any paths still queued. Opening the deleter, submitting a path,
+and flushing can each throw `OperatorError`.
 
 ## Contributing
 

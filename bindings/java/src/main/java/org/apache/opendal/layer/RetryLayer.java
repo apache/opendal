@@ -24,8 +24,11 @@ import lombok.Builder;
 import org.apache.opendal.Layer;
 
 /**
- * This layer will retry failed operations when {@code Error::is_temporary} returns {@code true}.
- * If operation still failed, this layer will set error to Persistent which means error has been retried.
+ * Retries calls with exponential backoff when OpenDAL classifies a failure as temporary.
+ * The {@code maxTimes} limit applies to each wrapped call and excludes the initial attempt.
+ *
+ * <p>{@link org.apache.opendal.OpenDALException#getCode()} reports the error kind.
+ * It does not indicate whether a retry occurred.
  *
  * @see <a href="https://docs.rs/opendal/latest/opendal/layers/struct.RetryLayer.html">RetryLayer's rustdoc</a>
  */

@@ -1,18 +1,40 @@
 ---
 title: Connecting to your storage
 sidebar_label: Connecting to your storage
-description: Build an OpenDAL operator in Python for any backend — schemes, configuration, and credentials.
+description: Build an OpenDAL operator in Python for any backend — URIs, schemes, configuration, and credentials.
 ---
 
 # Connecting to your storage
 
-Switching backends is a configuration change, not a code change. For the
-configuration keys of a specific service, see [Services](/services).
+The URI scheme selects the storage service. See [Services](/services) for
+the configuration keys each service accepts.
 
 See [Build with additional services](./02-getting-started.md#build-with-additional-services)
 for the services included in the release and how to enable others.
 
-## Build an operator
+## Build from a URI
+
+Use `from_uri` for both synchronous and asynchronous operators. For S3,
+the host names the bucket and the path sets the operator's root. Pass
+service options in the query string or as string keyword arguments.
+
+```python
+import opendal
+
+op = opendal.Operator.from_uri("memory://")
+reports = opendal.Operator.from_uri("s3://my-bucket/reports?region=us-east-1")
+async_op = opendal.AsyncOperator.from_uri("s3://my-bucket/reports", region="us-east-1")
+```
+
+`reports` and `async_op` resolve `summary.csv` to `reports/summary.csv` in `my-bucket`.
+
+In tests, pass `memory://` instead of the S3 URI and omit the S3 options.
+Each call creates a fresh store. Reuse the operator to share files within a test.
+
+Only pass trusted URIs and options. Extra options override matching query keys
+but leave other keys active. Keep secrets out of URIs that may appear in logs.
+
+## Build an operator from a scheme {#build-an-operator}
 
 The first argument is the service scheme; configuration follows as keyword
 arguments:

@@ -32,10 +32,10 @@ pub fn generate(workspace_dir: &Path) -> Result<()> {
 }
 
 /// Render `bindings/ruby/src/capability.rs` from
-/// `core/core/src/types/capability.rs`, so that `OpenDal::Capability` exposes
+/// `rust/core/src/types/capability.rs`, so that `OpenDal::Capability` exposes
 /// every core capability field with its core doc comment.
 fn generate_capability(workspace_dir: &Path) -> Result<()> {
-    let source = workspace_dir.join("core/core/src/types/capability.rs");
+    let source = workspace_dir.join("rust/core/src/types/capability.rs");
     let manifest = capability::parse_manifest(&source)?;
     let fields: Vec<_> = manifest
         .fields
@@ -44,7 +44,10 @@ fn generate_capability(workspace_dir: &Path) -> Result<()> {
         .collect();
 
     let mut env = Environment::new();
-    env.add_template("capability_rs", include_str!("ruby/capability_rs.j2"))?;
+    env.add_template_owned(
+        "capability_rs",
+        include_str!("ruby/capability_rs.j2").replace("\r\n", "\n"),
+    )?;
     let rendered = env
         .get_template("capability_rs")?
         .render(context! { fields => Serde(&fields), hints => Serde(&manifest.hints) })?;
@@ -68,10 +71,10 @@ struct MetadataMethod {
 }
 
 /// Render `bindings/ruby/src/metadata.rs` from
-/// `core/core/src/types/metadata.rs`, so that `OpenDal::Metadata` exposes
+/// `rust/core/src/types/metadata.rs`, so that `OpenDal::Metadata` exposes
 /// every core accessor with its core doc comment.
 fn generate_metadata(workspace_dir: &Path) -> Result<()> {
-    let source = workspace_dir.join("core/core/src/types/metadata.rs");
+    let source = workspace_dir.join("rust/core/src/types/metadata.rs");
     let methods: Vec<MetadataMethod> = metadata::parse(&source)?
         .into_iter()
         .map(|f| MetadataMethod {
@@ -83,7 +86,10 @@ fn generate_metadata(workspace_dir: &Path) -> Result<()> {
         .collect();
 
     let mut env = Environment::new();
-    env.add_template("metadata_rs", include_str!("ruby/metadata_rs.j2"))?;
+    env.add_template_owned(
+        "metadata_rs",
+        include_str!("ruby/metadata_rs.j2").replace("\r\n", "\n"),
+    )?;
     let rendered = env
         .get_template("metadata_rs")?
         .render(context! { methods => Serde(&methods) })?;

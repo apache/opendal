@@ -6,8 +6,7 @@ description: Task-oriented recipes for OpenDAL in Node.js — read, write, strea
 
 # Common tasks
 
-Recipes for the things you actually do with storage. Each works on every
-service. They assume an `op` built as in
+These recipes assume an `op` built as in
 [Getting started](./02-getting-started.md). For full signatures, see the
 [API reference](https://opendal.apache.org/docs/nodejs/).
 
@@ -35,17 +34,77 @@ const bs = await op.read("path/to/file", { offset: 0n, size: 1024n });
 
 ## Stream a large file
 
-Don't buffer gigabytes in memory — open a reader and consume it as a Node
-`Readable` stream:
+Use `pipeline` to stream a Node.js `Readable` to disk without buffering the
+whole file in memory. Writing directly to the destination can truncate an
+existing file or leave a partial download if the transfer fails.
+
+Create a temporary directory in the destination's parent so the download
+stays on the same filesystem. Rename the file only after `pipeline` finishes
+and closes the output stream.
 
 ```javascript
-import { pipeline } from "node:stream/promises";
 import { createWriteStream } from "node:fs";
+import { mkdtemp, rename, rm } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { pipeline } from "node:stream/promises";
 
+const destination = resolve("download.bin");
 const reader = await op.reader("big.bin");
-const rs = reader.createReadStream();
-await pipeline(rs, createWriteStream("/tmp/big.bin"));
+const dir = await mkdtemp(join(dirname(destination), ".download-"));
+const temp = join(dir, "big.bin");
+try {
+  await pipeline(
+    reader.createReadStream(),
+    createWriteStream(temp, { flags: "wx", mode: 0o600 }),
+  );
+  await rename(temp, destination);
+} finally {
+  await rm(dir, { recursive: true }).catch((err) => console.warn(err));
+}
 ```
+
+Allow enough disk space for the whole download alongside the existing file.
+On success, the new file replaces the old one with its own permissions.
+
+## Stream a download in Next.js
+
+Use the Node.js runtime for an App Router Route Handler. In Next.js 15
+and later, add `opendal` to `serverExternalPackages` in `next.config.mjs`
+so Node.js loads the native addon directly.
+
+```javascript
+export default {
+  serverExternalPackages: ["opendal"],
+};
+```
+
+The binding returns a Node.js readable stream. Convert it with
+`Readable.toWeb()` before passing it to a Web `Response`.
+
+For example, put a public file at `downloads/report.csv` under your project
+root and create `app/api/report/route.js`.
+
+```javascript
+import { Readable } from "node:stream";
+import { Operator } from "opendal";
+
+export const runtime = "nodejs";
+
+export async function GET() {
+  const op = new Operator("fs", { root: process.cwd() });
+  const reader = await op.reader("downloads/report.csv");
+  return new Response(Readable.toWeb(reader.createReadStream()), {
+    headers: { "Content-Type": "text/csv" },
+  });
+}
+```
+
+Make sure your deployment includes the file. For a direct browser upload,
+authorize the destination in a server-side handler, call
+[`presignWrite`](#generate-a-presigned-url) on a service that supports it,
+and return the short-lived request with `Response.json(upload)`. The browser
+sends the file to `upload.url` with the returned method and headers. Configure
+storage CORS to allow your origin, method, and headers.
 
 ## Write a whole file
 
@@ -62,8 +121,9 @@ await op.write("path/to/file", data, { contentType: "application/json" });
 
 ## Stream a large upload
 
-Open a writer and drive it with a Node `Writable` stream. Closing the stream
-commits the upload:
+Pipe the local file into the writer's `Writable` stream. Wait for `pipeline` to
+resolve before treating the upload as successful. The stream can emit `close`
+even when the upload fails.
 
 ```javascript
 import { pipeline } from "node:stream/promises";
@@ -73,6 +133,10 @@ const writer = await op.writer("big.bin");
 const ws = writer.createWriteStream();
 await pipeline(createReadStream("/tmp/big.bin"), ws);
 ```
+
+By default, when the stream is destroyed, it waits for pending I/O and tries
+to abort any uncommitted upload. Depending on the service, partial data may
+remain at the destination.
 
 ## Upload concurrently
 
@@ -185,4 +249,3 @@ await fetch(upload.url, {
   body: csv,
 });
 ```
-</content>

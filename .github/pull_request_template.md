@@ -32,7 +32,7 @@ If there are user-facing changes then we may require documentation to be updated
 Leave this section empty for compatible changes. For breaking changes, add the
 breaking-changes label and use the following format outside this comment:
 
-Affected packages: core, bindings/java
+Affected packages: rust, bindings/java
 
 Migration:
 - Replace `old_api()` with `new_api()`.

@@ -14,7 +14,7 @@ version.
 
 - **User guide**: [opendal.apache.org/docs/bindings/dotnet](https://opendal.apache.org/docs/bindings/dotnet) — install, connect, common tasks, and going to production.
 - **Services & configuration**: [opendal.apache.org/services](https://opendal.apache.org/services)
-- **OpenDAL Scheme reference**: [docs.rs/opendal — enum.Scheme](https://docs.rs/opendal/latest/opendal/enum.Scheme.html)
+- **OpenDAL service reference**: [opendal::services](https://opendal.apache.org/docs/rust/opendal/services/index.html)
 
 ## Installation
 
@@ -57,6 +57,8 @@ using var op = new Operator("s3", new Dictionary<string, string>
 Leave optional string properties such as `WriteOptions.IfMatch` unset or set them
 to `null` to omit the option. An empty string is passed as an explicit value.
 Convert empty placeholders to `null` if they mean the option was omitted.
+The binding throws `ArgumentException` if a path, option, or other string
+passed to native code contains a NUL character (`U+0000`).
 
 OpenDAL also has a first-class async API — every operation has an `…Async`
 counterpart. See

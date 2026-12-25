@@ -16,6 +16,8 @@
 # under the License.
 
 import ast
+import subprocess
+import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -145,6 +147,24 @@ def test_metadata_keeps_historical_property(name, annotation):
     op.write("file", b"OpenDAL")
     value = getattr(op.stat("file"), name)
     assert matches_type(value, annotation), f"{name} returned {value!r}"
+
+
+def test_top_level_reexports_options():
+    assert "options" in opendal.__all__
+    assert hasattr(opendal, "options")
+    assert hasattr(opendal.options, "ReadKwargs")
+    assert hasattr(opendal.options, "ListKwargs")
+
+    # Verify in a fresh interpreter so an earlier `import opendal.options` in
+    # this pytest process cannot mask a missing top-level re-export.
+    script = (
+        "import opendal; "
+        "assert 'options' in opendal.__all__; "
+        "assert hasattr(opendal, 'options'); "
+        "assert hasattr(opendal.options, 'ReadKwargs'); "
+        "assert hasattr(opendal.options, 'ListKwargs')"
+    )
+    subprocess.run([sys.executable, "-c", script], check=True, timeout=15)
 
 
 def test_options_type_hints_resolve():

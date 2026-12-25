@@ -25,21 +25,22 @@ on:
     branches:
       - main
     paths:
-      - "core/Cargo.toml"
-      - "core/Cargo.lock"
-      - "core/src/**"
-      - "core/core/Cargo.toml"
-      - "core/core/src/**"
-      - "!core/core/src/docs/**"
-      - "core/http-transports/**"
-      - "core/services/http/Cargo.toml"
-      - "core/services/http/src/**/*.rs"
-      - "core/layers/concurrent-limit/**"
-      - "core/layers/logging/**"
-      - "core/layers/mime-guess/**"
-      - "core/layers/retry/**"
-      - "core/layers/throttle/**"
-      - "core/layers/timeout/**"
+      - "rust/Cargo.toml"
+      - "rust/opendal/Cargo.toml"
+      - "rust/Cargo.lock"
+      - "rust/opendal/src/**"
+      - "rust/core/Cargo.toml"
+      - "rust/core/src/**"
+      - "!rust/core/src/docs/**"
+      - "rust/http-transports/**"
+      - "rust/services/http/Cargo.toml"
+      - "rust/services/http/src/**/*.rs"
+      - "rust/layers/concurrent-limit/**"
+      - "rust/layers/logging/**"
+      - "rust/layers/mime-guess/**"
+      - "rust/layers/retry/**"
+      - "rust/layers/throttle/**"
+      - "rust/layers/timeout/**"
       - "bindings/java/**"
       - ".github/actions/setup/**"
       - ".github/workflows/ci_bindings_java.yml"
@@ -105,6 +106,7 @@ jobs:
           java-version: 25
           distribution: zulu
           cache: 'maven'
+          cache-jdk: false
           cache-dependency-path: |
             bindings/java/pom.xml
 
@@ -128,6 +130,7 @@ jobs:
           distribution: zulu
           java-version: 25
           cache: 'maven'
+          cache-jdk: false
           cache-dependency-path: |
             bindings/java/pom.xml
       - name: Build and check
@@ -171,6 +174,7 @@ jobs:
           distribution: zulu
           java-version: ${{ matrix.java-version }}
           cache: 'maven'
+          cache-jdk: false
           cache-dependency-path: |
             bindings/java/pom.xml
       - name: Build and test
@@ -202,6 +206,7 @@ jobs:
           distribution: zulu
           java-version: 25
           cache: 'maven'
+          cache-jdk: false
           cache-dependency-path: |
             bindings/java/pom.xml
       # The example backs the snippet shown in the website guide. Running it keeps

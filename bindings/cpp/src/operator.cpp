@@ -45,6 +45,8 @@ const ffi::Operator &CheckedOperator(const ffi::Operator *op) {
 
 Operator::Operator() noexcept = default;
 
+Operator::Operator(ffi::Operator *pointer) noexcept : operator_{pointer} {}
+
 void Operator::Destroy() noexcept {
   if (operator_) {
     ffi::delete_operator(operator_);
@@ -147,6 +149,15 @@ void Operator::Rename(std::string_view src, std::string_view dst,
       utils::rust_str(src), utils::rust_str(dst), utils::ToFfiOptions(options));
 }
 
+void Operator::Restore(std::string_view path) {
+  CheckedOperator(operator_).restore(utils::rust_str(path));
+}
+
+void Operator::Restore(std::string_view path, const RestoreOptions &options) {
+  CheckedOperator(operator_).restore_options(utils::rust_str(path),
+                                             utils::ToFfiOptions(options));
+}
+
 void Operator::Remove(std::string_view path) {
   CheckedOperator(operator_).remove(utils::rust_str(path));
 }
@@ -164,6 +175,13 @@ void Operator::RemoveAll(const std::vector<std::string> &paths) {
     rust_paths.push_back(utils::rust_string(path));
   }
   op.remove_all(std::move(rust_paths));
+}
+
+Deleter Operator::GetDeleter() { return CheckedOperator(operator_).deleter(); }
+
+Deleter Operator::GetDeleter(const DeleterOptions &options) {
+  return CheckedOperator(operator_).deleter_options(
+      utils::ToFfiOptions(options));
 }
 
 Metadata Operator::Stat(std::string_view path) {

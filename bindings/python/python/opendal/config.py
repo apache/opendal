@@ -43,14 +43,9 @@ settings and `layers=` for a sequence of `LayerConfig` dictionaries applied
 in the given order.
 """
 
-from __future__ import annotations
-
 import os
 from datetime import timedelta
-from typing import TYPE_CHECKING, Literal, TypedDict
-
-if TYPE_CHECKING:
-    from typing import NotRequired, Required
+from typing import Literal, NotRequired, Required, TypedDict
 
 
 class HttpContextConfig(TypedDict, total=False):
@@ -59,6 +54,8 @@ class HttpContextConfig(TypedDict, total=False):
     Supply positive durations for the timeouts.
     """
 
+    ca_path: str
+    """Path to a PEM file of additional trusted CA certificates for this operator."""
     proxy: str
     """The HTTP or HTTPS proxy URL."""
     no_proxy: list[str]

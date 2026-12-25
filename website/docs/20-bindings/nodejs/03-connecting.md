@@ -1,18 +1,35 @@
 ---
 title: Connecting to your storage
 sidebar_label: Connecting to your storage
-description: Build an OpenDAL operator in Node.js for any backend — schemes, configuration, URIs, and credentials.
+description: Build an OpenDAL operator in Node.js for any backend — URIs, schemes, configuration, URIs, and credentials.
 ---
 
 # Connecting to your storage
 
-Switching backends is a configuration change, not a code change. For the
-configuration keys of a specific service, see [Services](/services).
+The URI scheme selects the storage service. See [Services](/services) for
+the configuration keys each service accepts.
 
 See [Build with additional services](./02-getting-started.md#build-with-additional-services)
 for the services included in the release and how to enable others.
 
-## Build an operator
+## From a URI
+
+Pass the URI to `Operator.fromUri` with an optional object of extra options:
+
+```javascript
+import { Operator } from "opendal";
+
+const op = Operator.fromUri("memory://");
+const reports = Operator.fromUri("s3://my-bucket/", { region: "us-east-1" });
+```
+
+In tests, pass `memory://` instead of the S3 URI and omit the S3 options.
+Each call creates a fresh store. Reuse the operator to share files within a test.
+
+Only pass trusted URIs and options. Extra options override matching query keys
+but leave other keys active. Keep secrets out of URIs that may appear in logs.
+
+## Build an operator from a scheme {#build-an-operator}
 
 The first argument is the service scheme; configuration follows as an options
 object. Option keys are `snake_case`, matching each service's documented keys:
@@ -31,18 +48,6 @@ A local filesystem operator roots every path under one directory:
 
 ```javascript
 const op = new Operator("fs", { root: "/tmp/opendal" });
-```
-
-## From a URI
-
-You can also encode the scheme and configuration in a single URI. Extra options
-override or supplement values from the URI:
-
-```javascript
-import { Operator } from "opendal";
-
-const op = Operator.fromUri("memory://");
-const op2 = Operator.fromUri("s3://my-bucket/", { region: "us-east-1" });
 ```
 
 ## Credentials
@@ -79,4 +84,3 @@ const op = new Operator("s3", {
 
 An operator maps to one service and one root path. To work with two buckets or
 two roots, build two operators — they are lightweight handles.
-</content>

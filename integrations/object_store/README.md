@@ -17,7 +17,7 @@ This crate can help you to access 30 more storage services with the same object_
 
 ## Useful Links
 
-- Documentation: [release](https://docs.rs/object_store_opendal/) | [dev](https://opendal.apache.org/docs/object-store-opendal/object_store_opendal/)
+- Documentation: [release](https://docs.rs/object_store_opendal/) | [dev](https://opendal.apache.org/docs/integrations/object_store/target/doc/object_store_opendal/)
 
 ## Examples
 
@@ -33,7 +33,7 @@ Add the following dependencies to your `Cargo.toml` with correct version:
 
 ```toml
 [dependencies]
-object_store = "0.14.1"
+object_store = "0.14.2"
 object_store_opendal =  "xxx"   # see the latest version above
 opendal = { version = "xxx", features = ["services-s3"] }  # see the latest version above
 ```
@@ -264,6 +264,8 @@ implementations (such as `InMemory`, `LocalFileSystem`, `AmazonS3`,
   - OpenDAL maps `NotFound`, `Unsupported`, `AlreadyExists`,
     `ConditionNotMatch`, and `PermissionDenied` to dedicated `object_store::Error`
     variants; all other OpenDAL `ErrorKind` values map to `Error::Generic`.
+    The exception is opening a read: `head`, `get`, and `get_opts` map both
+    `IsADirectory` and `NotADirectory` to `Error::NotFound`.
   - `OpendalStore::new_amazon_s3` (with feature `services-s3`) translates only
     `Endpoint`, `Region`, `Bucket`, `AccessKeyId`, `SecretAccessKey`, `Token`,
     `VirtualHostedStyleRequest`, and `SkipSignature` from `AmazonS3Builder`;

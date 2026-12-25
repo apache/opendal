@@ -16,7 +16,7 @@ This crate can help you to access ANY storage services with the same FTP API.
 
 ## Useful Links
 
-- Documentation: [release](https://docs.rs/unftp-sbe-opendal/) | [dev](https://opendal.apache.org/docs/unftp-sbe-opendal/unftp_sbe_opendal/)
+- Documentation: [release](https://docs.rs/unftp-sbe-opendal/) | [dev](https://opendal.apache.org/docs/integrations/unftp-sbe/target/doc/unftp_sbe_opendal/)
 
 ## Examples
 

@@ -82,7 +82,7 @@ target_link_libraries(your_target opendal_cpp)
 - **User guide**: [opendal.apache.org/docs/bindings/cpp](https://opendal.apache.org/docs/bindings/cpp)
 - **Services & configuration**: [/services](/services)
 - **Source**: [`bindings/cpp/`](https://github.com/apache/opendal/tree/main/bindings/cpp)
-- **Examples**: [`examples/cpp/`](https://github.com/apache/opendal/tree/main/examples/cpp)
+- **Examples**: [`bindings/cpp/examples/`](https://github.com/apache/opendal/tree/main/bindings/cpp/examples)
 
 ## Next steps
 

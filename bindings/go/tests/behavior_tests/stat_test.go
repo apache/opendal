@@ -49,6 +49,10 @@ func testsStat(cap *opendal.Capability) []behaviorTest {
 	if isCapEnabled(cap.StatWithIfNoneMatch, "stat_with_if_none_match") {
 		tests = append(tests, testStatWithIfNoneMatch)
 	}
+	if isCapEnabled(cap.StatWithIfVersionMatch, "stat_with_if_version_match") &&
+		isCapEnabled(cap.StatWithIfVersionNotMatch, "stat_with_if_version_not_match") {
+		tests = append(tests, testStatWithVersionConditions)
+	}
 	if isCapEnabled(cap.StatWithIfModifiedSince, "stat_with_if_modified_since") {
 		tests = append(tests, testStatWithIfModifiedSince)
 	}
@@ -271,6 +275,34 @@ func testStatWithIfNoneMatch(ctx context.Context, assert *require.Assertions, op
 	// Stat with a matching ETag must fail with ConditionNotMatch.
 	_, err = op.Stat(ctx, path, opendal.StatWithIfNoneMatch(etag))
 	assert.NotNil(err)
+	assert.Equal(opendal.CodeConditionNotMatch, assertErrorCode(err))
+}
+
+func testStatWithVersionConditions(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
+	path := fixture.NewFilePath()
+	writeVersion := func(content string) string {
+		_, err := op.Write(ctx, path, []byte(content))
+		assert.NoError(err)
+		meta, err := op.Stat(ctx, path)
+		assert.NoError(err)
+		version, ok := meta.Version()
+		assert.True(ok)
+		return version
+	}
+	stale := writeVersion("first")
+	current := writeVersion("second")
+	assert.NotEqual(stale, current)
+
+	_, err := op.Stat(ctx, path, opendal.StatWithIfVersionMatch(current))
+	assert.NoError(err)
+	_, err = op.Stat(ctx, path, opendal.StatWithIfVersionMatch(stale))
+	assert.Error(err)
+	assert.Equal(opendal.CodeConditionNotMatch, assertErrorCode(err))
+
+	_, err = op.Stat(ctx, path, opendal.StatWithIfVersionNotMatch(stale))
+	assert.NoError(err)
+	_, err = op.Stat(ctx, path, opendal.StatWithIfVersionNotMatch(current))
+	assert.Error(err)
 	assert.Equal(opendal.CodeConditionNotMatch, assertErrorCode(err))
 }
 

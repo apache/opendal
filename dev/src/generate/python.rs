@@ -159,7 +159,7 @@ fn enabled_facade_features(workspace_dir: &Path) -> Result<Vec<String>> {
 
 pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
     let features = enabled_facade_features(&workspace_dir)?;
-    // Service keys are directory names under core/services, which mix `-` and
+    // Service keys are directory names under rust/services, which mix `-` and
     // `_` (e.g. `aliyun-drive` vs `mini_moka`), so normalize both sides.
     let enabled_services: HashSet<String> = features
         .iter()
@@ -184,8 +184,11 @@ pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
     let exceptions = names.exceptions.clone();
 
     let mut env = Environment::new();
-    env.add_template("python", include_str!("python.j2"))?;
-    env.add_template("python_config", include_str!("python_config.j2"))?;
+    env.add_template_owned("python", include_str!("python.j2").replace("\r\n", "\n"))?;
+    env.add_template_owned(
+        "python_config",
+        include_str!("python_config.j2").replace("\r\n", "\n"),
+    )?;
     env.add_function("snake_to_kebab_case", snake_to_kebab_case);
     env.add_function("service_to_feature", service_feature);
     env.add_function("service_to_pascal", service_to_pascal);
@@ -251,12 +254,12 @@ pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
 }
 
 /// Render `bindings/python/src/capability.rs` from
-/// `core/core/src/types/capability.rs`, so that every core capability field is
+/// `rust/core/src/types/capability.rs`, so that every core capability field is
 /// exposed with its core doc comment and nothing is maintained by hand.
 ///
 /// The `.pyi` stub is derived from this pyclass by `just stub-gen`.
 fn generate_capability(workspace_dir: &Path) -> Result<()> {
-    let source = workspace_dir.join("core/core/src/types/capability.rs");
+    let source = workspace_dir.join("rust/core/src/types/capability.rs");
     let manifest = capability::parse_manifest(&source)?;
     let fields: Vec<_> = manifest
         .fields
@@ -265,7 +268,10 @@ fn generate_capability(workspace_dir: &Path) -> Result<()> {
         .collect();
 
     let mut env = Environment::new();
-    env.add_template("capability_rs", include_str!("python/capability_rs.j2"))?;
+    env.add_template_owned(
+        "capability_rs",
+        include_str!("python/capability_rs.j2").replace("\r\n", "\n"),
+    )?;
     let rendered = env
         .get_template("capability_rs")?
         .render(context! { fields => Serde(&fields), hints => Serde(&manifest.hints) })?;
@@ -349,19 +355,22 @@ fn metadata_field(accessor: metadata::MetadataAccessor) -> Result<MetadataField>
 }
 
 /// Render `bindings/python/src/metadata.rs` from
-/// `core/core/src/types/metadata.rs`, including the Python checksum mapping.
+/// `rust/core/src/types/metadata.rs`, including the Python checksum mapping.
 ///
 /// The derived `is_file` and `is_dir` getters are part of the template, and
 /// the `.pyi` stub is derived from this pyclass by `just stub-gen`.
 fn generate_metadata(workspace_dir: &Path) -> Result<()> {
-    let source = workspace_dir.join("core/core/src/types/metadata.rs");
+    let source = workspace_dir.join("rust/core/src/types/metadata.rs");
     let fields: Vec<MetadataField> = metadata::parse_accessors(&source)?
         .into_iter()
         .map(metadata_field)
         .collect::<Result<_>>()?;
 
     let mut env = Environment::new();
-    env.add_template("metadata_rs", include_str!("python/metadata_rs.j2"))?;
+    env.add_template_owned(
+        "metadata_rs",
+        include_str!("python/metadata_rs.j2").replace("\r\n", "\n"),
+    )?;
     let rendered = env
         .get_template("metadata_rs")?
         .render(context! { fields => Serde(&fields) })?;
@@ -728,7 +737,7 @@ struct PyUnmirrored {
     convert: &'static str,
 }
 
-/// The Python options classes, generated from `core/core/src/types/options.rs`.
+/// The Python options classes, generated from `rust/core/src/types/options.rs`.
 const GENERATED_OPTIONS: &[PyOptions] = &[
     PyOptions {
         name: "ListOptions",
@@ -1695,9 +1704,9 @@ struct PyNames {
 impl PyNames {
     fn parse(workspace_dir: &Path) -> Result<Self> {
         let capabilities =
-            capability::parse(&workspace_dir.join("core/core/src/types/capability.rs"))?;
+            capability::parse(&workspace_dir.join("rust/core/src/types/capability.rs"))?;
         let metadata =
-            metadata::parse_accessors(&workspace_dir.join("core/core/src/types/metadata.rs"))?
+            metadata::parse_accessors(&workspace_dir.join("rust/core/src/types/metadata.rs"))?
                 .into_iter()
                 .map(|accessor| accessor.name)
                 .collect();
@@ -1821,7 +1830,7 @@ fn py_doc(
 
 /// The link target of the Rust performance guide in core docs.
 const PERFORMANCE_GUIDE: &str =
-    "](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)";
+    "](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance)";
 
 /// Split prose into sentences at a `. ` that an uppercase letter or a code
 /// span follows, so `e.g. a` and `(see below).` stay inside their sentence.
@@ -2174,7 +2183,10 @@ fn render_options_rs(classes: &[PyClass]) -> Result<String> {
         })
         .collect();
     let mut env = Environment::new();
-    env.add_template("options_rs", include_str!("python/options_rs.j2"))?;
+    env.add_template_owned(
+        "options_rs",
+        include_str!("python/options_rs.j2").replace("\r\n", "\n"),
+    )?;
     let rendered = env.get_template("options_rs")?.render(context! {
         classes => Serde(classes),
         checksum_algorithms => Serde(CHECKSUM_ALGORITHMS),
@@ -2184,12 +2196,12 @@ fn render_options_rs(classes: &[PyClass]) -> Result<String> {
 }
 
 /// Render `bindings/python/src/options/generated.rs`, the option classes
-/// generated from `core/core/src/types/options.rs`.
+/// generated from `rust/core/src/types/options.rs`.
 fn generate_options_rs(workspace_dir: &Path) -> Result<Vec<PyClass>> {
-    let source = workspace_dir.join("core/core/src/types/options.rs");
+    let source = workspace_dir.join("rust/core/src/types/options.rs");
     let names = PyNames::parse(workspace_dir)?;
     let classes = generated_classes(&core_options::parse(&source)?, &names)?;
-    let checksum = workspace_dir.join("core/core/src/types/checksum.rs");
+    let checksum = workspace_dir.join("rust/core/src/types/checksum.rs");
     let text = fs::read_to_string(&checksum)
         .with_context(|| format!("failed to read {}", checksum.display()))?;
     check_checksum_variants(&text)?;
@@ -2520,7 +2532,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     fn core_options() -> Vec<OptionsStruct> {
-        let path = crate::workspace_dir().join("core/core/src/types/options.rs");
+        let path = crate::workspace_dir().join("rust/core/src/types/options.rs");
         core_options::parse(&path).expect("core options must parse")
     }
 
@@ -2771,7 +2783,7 @@ print(json.dumps(docs))
     /// The `ListOptions` surface on main (4ae8e6122), copied from
     /// `bindings/python/src/options.rs`, plus `glob`, and the Python checks
     /// and exceptions its docs name, copied from the capabilities and error
-    /// kinds of each field in `core/core/src/types/options.rs`. The doc
+    /// kinds of each field in `rust/core/src/types/options.rs`. The doc
     /// wording itself is core's, so a core reword passes.
     fn assert_list_surface(class: &PyClass) {
         let fields: Vec<String> = class
@@ -2844,7 +2856,7 @@ print(json.dumps(docs))
     /// `bindings/python/src/options.rs`, plus `if_version_match` and
     /// `if_version_not_match`, and the Python checks and exceptions
     /// its docs name, copied from the capability and error kinds of each
-    /// field in `core/core/src/types/options.rs`. The doc wording itself is
+    /// field in `rust/core/src/types/options.rs`. The doc wording itself is
     /// core's, so a core reword passes.
     fn assert_stat_surface(class: &PyClass) {
         let fields: Vec<String> = class
@@ -2925,8 +2937,8 @@ print(json.dumps(docs))
     /// `bindings/python/src/options.rs`, plus the remaining conditions, and
     /// the Python checks and exceptions
     /// its docs name: each field's capability is the one `OpDelete::check`
-    /// in `core/core/src/raw/ops.rs` enforces for it, and the exceptions are
-    /// the error kinds of each field in `core/core/src/types/options.rs`.
+    /// in `rust/core/src/raw/ops.rs` enforces for it, and the exceptions are
+    /// the error kinds of each field in `rust/core/src/types/options.rs`.
     /// The doc wording itself is core's, so a core reword passes.
     fn assert_delete_surface(class: &PyClass) {
         let fields: Vec<String> = class
@@ -3008,8 +3020,8 @@ print(json.dumps(docs))
     /// The `ReadOptions` surface on main (f47ec7c1f), copied from
     /// `bindings/python/src/options.rs`, and the Python checks and exceptions
     /// its docs name: each field's capability is the one `OpRead::check` in
-    /// `core/core/src/raw/ops.rs` enforces for it, and the exceptions are the
-    /// error kinds of each field in `core/core/src/types/options.rs`, plus
+    /// `rust/core/src/raw/ops.rs` enforces for it, and the exceptions are the
+    /// error kinds of each field in `rust/core/src/types/options.rs`, plus
     /// the one the Python `offset` doc names. The doc wording itself is
     /// core's, so a core reword passes.
     fn assert_read_surface(class: &PyClass) {
@@ -3231,8 +3243,8 @@ print(json.dumps(docs))
     /// The `CopyOptions` surface on main (c3dd68eb4), copied from
     /// `bindings/python/src/options.rs`, plus the remaining fields, and the
     /// Python checks and exceptions its docs name: the capabilities are the
-    /// ones `OpCopy::check` in `core/core/src/raw/ops.rs` enforces, and the
-    /// exceptions are the error kinds in `core/core/src/types/options.rs`.
+    /// ones `OpCopy::check` in `rust/core/src/raw/ops.rs` enforces, and the
+    /// exceptions are the error kinds in `rust/core/src/types/options.rs`.
     /// It pins no core wording.
     fn assert_copy_surface(class: &PyClass) {
         let fields: Vec<String> = class
@@ -3326,8 +3338,8 @@ print(json.dumps(docs))
     /// The `RenameOptions` surface on main (4f064d75f), copied from
     /// `bindings/python/src/options.rs`, and the Python checks and exceptions
     /// its docs name: the capability is the one `OpRename::from_options` in
-    /// `core/core/src/raw/ops.rs` enforces for `if_not_exists`, and the
-    /// exceptions are the error kinds in `core/core/src/types/options.rs`.
+    /// `rust/core/src/raw/ops.rs` enforces for `if_not_exists`, and the
+    /// exceptions are the error kinds in `rust/core/src/types/options.rs`.
     /// It pins no core wording.
     fn assert_rename_surface(class: &PyClass) {
         let fields: Vec<String> = class
@@ -5527,7 +5539,7 @@ print(json.dumps(docs))
                 |read| {
                     let i = position(read, "concurrent");
                     read.fields[i].doc = vec![
-                        "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)".to_string(),
+                        "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance)".to_string(),
                         "for more details.".to_string(),
                     ];
                 },
@@ -6259,10 +6271,10 @@ print(json.dumps(docs))
             "Set `chunk`. `Some(0)` has the same behavior as `None`,",
             "and `Some(\"a\")` reads as `\"a\"`; `Some`, `Some(0`, and `IsSome(1)` stay.",
             "",
-            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
+            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance)",
             "for more details.",
             "",
-            "The [specs](https://github.com/apache/opendal/tree/main/core/core/src/docs/specs) and",
+            "The [specs](https://github.com/apache/opendal/tree/main/rust/core/src/docs/specs) and",
             "[performance tips](https://example.com/performance) stay.",
         ]
         .map(String::from);
@@ -6272,7 +6284,7 @@ print(json.dumps(docs))
                 "Set `chunk`. `0` has the same behavior as `None`,",
                 "and `\"a\"` reads as `\"a\"`; `Some`, `Some(0`, and `IsSome(1)` stay.",
                 "",
-                "The [specs](https://github.com/apache/opendal/tree/main/core/core/src/docs/specs) and",
+                "The [specs](https://github.com/apache/opendal/tree/main/rust/core/src/docs/specs) and",
                 "[performance tips](https://example.com/performance) stay.",
             ]
         );
@@ -6576,7 +6588,7 @@ print(json.dumps(docs))
             r#"A read with a zero limit or an empty range validates "its" options,"#,
             "then returns an empty buffer without accessing storage.",
             "",
-            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance).",
+            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance).",
         ]
         .map(String::from)
         .to_vec();
@@ -6627,7 +6639,7 @@ print(json.dumps(docs))
                         .into(),
                 );
                 doc.push(String::new());
-                doc.push("Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance).".into());
+                doc.push("Refer to the [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance).".into());
             }
             if field.name == "override_content_type" {
                 doc.push(
@@ -7061,8 +7073,12 @@ print(json.dumps(docs))
     #[test]
     fn test_read_docstrings_agree_with_read_options() {
         let root = crate::workspace_dir().join("bindings/python/src");
-        let operator = fs::read_to_string(root.join("operator.rs")).unwrap();
-        let options = fs::read_to_string(root.join("options.rs")).unwrap();
+        let operator = fs::read_to_string(root.join("operator.rs"))
+            .unwrap()
+            .replace("\r\n", "\n");
+        let options = fs::read_to_string(root.join("options.rs"))
+            .unwrap()
+            .replace("\r\n", "\n");
         let class = generated_class(&core_options(), "ReadOptions");
         let doc = |name: &str| {
             class
@@ -7148,7 +7164,7 @@ print(json.dumps(docs))
     #[test]
     fn test_write_docstrings_agree_with_write_options() {
         let path = crate::workspace_dir().join("bindings/python/src/operator.rs");
-        let operator = fs::read_to_string(path).unwrap();
+        let operator = fs::read_to_string(path).unwrap().replace("\r\n", "\n");
         let class = generated_class(&core_options(), "WriteOptions");
         let conditions: Vec<String> = class
             .fields
@@ -7224,7 +7240,7 @@ print(json.dumps(docs))
     #[test]
     fn test_copy_docstrings_agree_with_copy_options() {
         let path = crate::workspace_dir().join("bindings/python/src/operator.rs");
-        let operator = fs::read_to_string(path).unwrap();
+        let operator = fs::read_to_string(path).unwrap().replace("\r\n", "\n");
         let class = generated_class(&core_options(), "CopyOptions");
         let doc = &class.fields[0].doc;
         let capability = spans(doc, "op.capability().");
@@ -7250,7 +7266,7 @@ print(json.dumps(docs))
     #[test]
     fn test_rename_docstrings_agree_with_rename_options() {
         let path = crate::workspace_dir().join("bindings/python/src/operator.rs");
-        let operator = fs::read_to_string(path).unwrap();
+        let operator = fs::read_to_string(path).unwrap().replace("\r\n", "\n");
         let class = generated_class(&core_options(), "RenameOptions");
         let doc = &class.fields[0].doc;
         let capability = spans(doc, "op.capability().");

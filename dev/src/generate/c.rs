@@ -20,10 +20,12 @@
 //! C bindings and the Go and Swift views of the C capability ABI.
 
 mod options;
+mod swift_options;
 
 use super::capability::{self, ManifestKind};
+use super::checksum;
 use super::metadata::{self, MetadataKind};
-use anyhow::Result;
+use anyhow::{Context, Result, ensure};
 use minijinja::value::Serde;
 use minijinja::{Environment, context};
 use serde::Serialize;
@@ -87,6 +89,7 @@ struct MetadataAccessor {
 pub fn generate(workspace_dir: &Path) -> Result<()> {
     generate_capability(workspace_dir)?;
     generate_metadata(workspace_dir)?;
+    swift_options::generate(workspace_dir)?;
     options::generate(workspace_dir)
 }
 
@@ -98,7 +101,7 @@ fn generate_capability(workspace_dir: &Path) -> Result<()> {
 }
 
 fn render_capability(workspace_dir: &Path) -> Result<Vec<(&'static str, String)>> {
-    let source = workspace_dir.join("core/core/src/types/capability.rs");
+    let source = workspace_dir.join("rust/core/src/types/capability.rs");
     let manifest = capability::parse_manifest(&source)?;
     let mut flags = Vec::new();
     let mut limits = Vec::new();
@@ -157,13 +160,34 @@ fn render_capability(workspace_dir: &Path) -> Result<Vec<(&'static str, String)>
     };
     outputs
         .into_iter()
-        .map(|(path, template)| Ok((path, env.render_str(template, &context)?)))
+        .map(|(path, template)| {
+            Ok((
+                path,
+                env.render_str(&template.replace("\r\n", "\n"), &context)?,
+            ))
+        })
         .collect()
 }
 
 fn generate_metadata(workspace_dir: &Path) -> Result<()> {
-    let source = workspace_dir.join("core/core/src/types/metadata.rs");
-    let parsed = metadata::parse(&source)?;
+    let source = workspace_dir.join("rust/core/src/types/metadata.rs");
+    let mut fields = metadata::parse_accessors(&source)?;
+    let index = fields
+        .iter()
+        .position(|f| f.name == "checksum")
+        .context("core Metadata has no checksum accessor")?;
+    let checksum_field = fields.remove(index);
+    ensure!(
+        checksum_field.output == syn::parse_quote!(-> Option<Checksum>),
+        "core Metadata::checksum changed its return type; update the C and Go mapping"
+    );
+    checksum::check_checksum_variants(&fs::read_to_string(
+        workspace_dir.join("rust/core/src/types/checksum.rs"),
+    )?)?;
+    let parsed = fields
+        .into_iter()
+        .map(metadata::MetadataAccessor::into_field)
+        .collect::<Result<Vec<_>>>()?;
 
     let width = parsed
         .iter()
@@ -200,8 +224,14 @@ fn generate_metadata(workspace_dir: &Path) -> Result<()> {
         .collect();
 
     let mut env = Environment::new();
-    env.add_template("metadata_rs", include_str!("c/metadata_rs.j2"))?;
-    env.add_template("metadata_go", include_str!("c/metadata_go.j2"))?;
+    env.add_template_owned(
+        "metadata_rs",
+        include_str!("c/metadata_rs.j2").replace("\r\n", "\n"),
+    )?;
+    env.add_template_owned(
+        "metadata_go",
+        include_str!("c/metadata_go.j2").replace("\r\n", "\n"),
+    )?;
 
     let go_ffi_width = accessors
         .iter()
@@ -214,9 +244,12 @@ fn generate_metadata(workspace_dir: &Path) -> Result<()> {
         ("metadata_go", "bindings/go/metadata.go"),
     ];
     for (template, relative) in outputs {
-        let rendered = env
-            .get_template(template)?
-            .render(context! { accessors => Serde(&accessors), go_ffi_width => go_ffi_width })?;
+        let rendered = env.get_template(template)?.render(context! {
+            accessors => Serde(&accessors),
+            go_ffi_width => go_ffi_width,
+            checksum_doc => &checksum_field.doc,
+            algorithms => Serde(checksum::CHECKSUM_ALGORITHMS),
+        })?;
         fs::write(workspace_dir.join(relative), format!("{rendered}\n"))?;
     }
     Ok(())
@@ -272,7 +305,9 @@ mod tests {
         let workspace = crate::workspace_dir();
         for (path, rendered) in render_capability(&workspace).expect("render capability snapshots")
         {
-            let actual = fs::read_to_string(workspace.join(path)).expect("read generated snapshot");
+            let actual = fs::read_to_string(workspace.join(path))
+                .expect("read generated snapshot")
+                .replace("\r\n", "\n");
             assert_eq!(
                 actual,
                 format!("{rendered}\n"),

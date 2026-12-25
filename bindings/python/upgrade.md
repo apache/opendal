@@ -34,7 +34,7 @@ Before upgrading, use the original binding version and feature set that wrote
 your data to map `int(member)` to `member.value` for each member. Rewrite stored
 integers as service-name strings using that mapping. The upgraded binding
 rejects operator construction for entries that map to `"alluxio"`. For those
-entries, follow the [Alluxio service migration guidance](https://github.com/apache/opendal/blob/main/core/core/src/docs/upgrade.md#native-alluxio-service-removal).
+entries, follow the [Alluxio service migration guidance](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-alluxio-service-removal).
 
 ## Checksum mismatch exception
 

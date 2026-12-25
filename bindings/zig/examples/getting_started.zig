@@ -29,21 +29,30 @@ pub fn main() !void {
     defer op.deinit();
 
     // Write bytes to a path.
-    try op.write("/hello.txt", "Hello, World!");
+    try op.write("/hello.txt", "Hello, World!", .{});
 
     // Read them back.
-    var data = try op.read("/hello.txt");
+    var data = try op.read("/hello.txt", .{});
     defer data.deinit();
     std.debug.print("read: {s}\n", .{data.slice()});
 
-    // Inspect metadata.
-    var meta = try op.stat("/hello.txt");
+    // Request a full-file checksum. Services can ignore this hint, as memory does.
+    var meta = try op.stat("/hello.txt", .{ .checksum = true });
     defer meta.deinit();
     std.debug.print("size: {d} bytes\n", .{meta.contentLength()});
     std.debug.print("is file: {}\n", .{meta.isFile()});
+    var checksum = meta.checksum();
+    if (checksum) |*sum| {
+        defer sum.deinit();
+        std.debug.print("{s}: {s}\n", .{ sum.algorithm, std.fmt.fmtSliceHexLower(sum.digest.slice()) });
+    }
 
     // Delete.
-    try op.delete("/hello.txt");
+    try op.delete("/hello.txt", .{});
+
+    // Use a trailing slash to limit recursive deletion to this directory.
+    try op.write("/logs/today.txt", "done", .{});
+    try op.delete("/logs/", .{ .recursive = true });
     std.debug.print("done\n", .{});
 }
 // ANCHOR_END: quickstart

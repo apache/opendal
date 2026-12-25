@@ -67,10 +67,10 @@ WINDOWS_SETUPS = {
     ("sftp", "windows_openssh"),
 }
 
-# Helper crates under core/services/ that are not standalone OpenDAL services.
+# Helper crates under rust/services/ that are not standalone OpenDAL services.
 SERVICE_HELPER_CRATES = {"azure_common"}
 
-# Direct service crate dependency edges (verified from core/services/*/Cargo.toml).
+# Direct service crate dependency edges (verified from rust/services/*/Cargo.toml).
 SERVICE_DEPENDENTS = {
     "azure_common": ["azblob", "azdls", "azfile", "ghac"],
     "azblob": ["ghac"],
@@ -186,13 +186,13 @@ def calculate_hint(changed_files: list[str]) -> Hint:
 
         # Shared core runtime, facade, layers, HTTP transports, and testkit.
         if (
-            p.startswith("core/")
-            and not p.startswith("core/benches/")
-            and not p.startswith("core/edge/")
-            and not p.startswith("core/fuzz/")
-            and not p.startswith("core/core/src/services/")
-            and not p.startswith("core/services/")
-            and not p.startswith("core/core/src/docs/")
+            p.startswith("rust/")
+            and not p.startswith(("rust/benches/", "rust/core/benches/", "rust/opendal/benches/"))
+            and not p.startswith("rust/edge/")
+            and not p.startswith("rust/fuzz/")
+            and not p.startswith("rust/core/src/services/")
+            and not p.startswith("rust/services/")
+            and not p.startswith("rust/core/src/docs/")
         ):
             hint.core_smoke = True
 
@@ -212,8 +212,8 @@ def calculate_hint(changed_files: list[str]) -> Hint:
 
         # Service-specific paths (core only; no cross-binding fan-out on PR).
         for pattern in (
-            r"core/services/([^/]+)/",
-            r"core/core/src/services/([^/]+)/",
+            r"rust/services/([^/]+)/",
+            r"rust/core/src/services/([^/]+)/",
             r"\.github/services/([^/]+)/",
             r"fixtures/([^/]+)/",
         ):

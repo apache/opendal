@@ -41,11 +41,13 @@ class Operator;
 class Reader;
 class Lister;
 class Writer;
+class Deleter;
 }  // namespace ffi
 
 class Reader;
 class Lister;
 class Writer;
+class Deleter;
 
 /**
  * @class Operator
@@ -123,6 +125,9 @@ class Operator {
   /**
    * @brief Read data from the operator
    *
+   * @note Either `GetReader` overload throws an `IsADirectory` error when its
+   * metadata lookup reports a directory.
+   *
    * @param path The path of the data
    * @return The reader of the data
    */
@@ -176,6 +181,46 @@ class Operator {
               const RenameOptions &options);
 
   /**
+   * @brief Restore a file from its latest deleted state.
+   *
+   * Calling `Restore` on an already-live file succeeds. Calling it when no live
+   * file or recoverable deletion state exists throws a `std::exception` whose
+   * `what()` starts with `NotFound`.
+   *
+   * Requires `opendal::Capability::restore`. Throws a `std::exception` whose
+   * `what()` starts with `Unsupported` when the service does not support
+   * restore, or `IsADirectory` when `path` is a directory. Calling `Restore` on
+   * an uninitialized or moved-from `Operator` throws `std::logic_error`.
+   *
+   * @param path The path of the file to restore
+   */
+  void Restore(std::string_view path);
+
+  /**
+   * @brief Restore a file with extra options.
+   *
+   * Requires `opendal::Capability::restore`. Setting `RestoreOptions::version`
+   * requires `opendal::Capability::restore_with_version`, and setting
+   * `RestoreOptions::if_not_exists` requires
+   * `opendal::Capability::restore_with_if_not_exists` together with
+   * `RestoreOptions::version`.
+   *
+   * Throws a `std::exception` whose `what()` starts with `ConfigInvalid` when
+   * `if_not_exists` is set without `version`, `Unsupported` when a required
+   * capability is absent, `ConditionNotMatch` when `if_not_exists` is set and a
+   * file currently exists at `path`, `NotFound` when the selected version does
+   * not exist or, without a version, no live file or recoverable deletion state
+   * exists, or `IsADirectory` when `path` is a directory. If the selected
+   * version is missing and the condition also fails, which error is reported is
+   * unspecified. Calling `Restore` on an uninitialized or moved-from `Operator`
+   * throws `std::logic_error`.
+   *
+   * @param path The path of the file to restore
+   * @param options The restore options
+   */
+  void Restore(std::string_view path, const RestoreOptions &options);
+
+  /**
    * @brief Remove a file or directory
    *
    * @param path The path of the file or directory
@@ -183,6 +228,8 @@ class Operator {
   void Remove(std::string_view path);
   void Remove(std::string_view path, const DeleteOptions &options);
   void RemoveAll(const std::vector<std::string> &paths);
+  Deleter GetDeleter();
+  Deleter GetDeleter(const DeleterOptions &options);
 
   /**
    * @brief Get the metadata of a file or directory
@@ -211,6 +258,10 @@ class Operator {
   Hints GetHints() const;
 
   private:
+   /// @cond
+   friend struct TestOperatorAccess;
+   explicit Operator(ffi::Operator *pointer) noexcept;
+   /// @endcond
    void Destroy() noexcept;
 
    ffi::Operator *operator_{nullptr};
@@ -274,6 +325,70 @@ class Writer {
   void Destroy() noexcept;
 
   ffi::Writer *writer_{nullptr};
+};
+
+/**
+ * @class Deleter
+ * @brief Deleter continuously removes content from storage.
+ *
+ * It leverages batch deletion capabilities provided by storage services when
+ * supported. Call Close to wait for all accepted deletions to complete.
+ */
+class Deleter {
+ public:
+  Deleter(Deleter &&other) noexcept;
+
+  /**
+   * @brief Release the deleter handle without calling Close.
+   *
+   * Pending work may be discarded. Requests already issued to the service may
+   * still complete.
+   */
+  ~Deleter() noexcept;
+
+  /**
+   * @brief Submit a path for deletion with default options.
+   *
+   * A successful call accepts the entry. Call Close to wait for all accepted
+   * deletions to complete. When concurrent is greater than 1, an error
+   * (including one from an earlier background task) leaves the current entry
+   * unaccepted.
+   *
+   * @param path The path of the file or directory to delete
+   */
+  void Remove(std::string_view path);
+
+  /**
+   * @brief Submit a path for deletion with extra options.
+   *
+   * A successful call accepts the entry. Call Close to wait for all accepted
+   * deletions to complete. When concurrent is greater than 1, an error
+   * (including one from an earlier background task) leaves the current entry
+   * unaccepted.
+   *
+   * @param path The path of the file or directory to delete
+   * @param options The per-entry delete options
+   */
+  void Remove(std::string_view path, const DeleteOptions &options);
+
+  /**
+   * @brief Wait for all accepted deletions to complete.
+   *
+   * If Close fails on a valid Deleter due to an underlying close error, the
+   * handle remains valid so the caller can retry Close; a retry may fail again
+   * if the underlying error persists. Calling Close on a moved-from Deleter
+   * throws std::logic_error.
+   */
+  void Close();
+
+ private:
+  friend class Operator;
+
+  Deleter(ffi::Deleter *pointer) noexcept;
+
+  void Destroy() noexcept;
+
+  ffi::Deleter *deleter_{nullptr};
 };
 
 /**

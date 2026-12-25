@@ -44,11 +44,17 @@ use crate::service::core::{format_get_metadata, parse_op_stat};
 
 pub const OBJECT_STORE_SCHEME: &str = "object_store";
 const DELETE_BATCH_SIZE: u64 = 1000;
+/// `MultipartUpload::put_part` documents this minimum for every part but the last.
+const MULTIPART_MIN_SIZE: u64 = 5 * 1024 * 1024;
 
 /// Expose an [`ObjectStore`] through an OpenDAL [`Operator`].
 ///
 /// The adapter uses the supplied store's multipart API with the writer's
 /// requested concurrency. The default and `0` both upload parts serially.
+/// Every part except the last is at least 5 MiB, the minimum that most stores
+/// accept. For a store with a different minimum, override
+/// [`Capability::write_multi_min_size`] with
+/// [`CapabilityOverrideLayer`](opendal::layers::CapabilityOverrideLayer).
 /// The adapter passes up to 1,000 paths per delete batch to the store.
 ///
 /// For stat and read, `if_match` with `if_unmodified_since` and
@@ -107,6 +113,7 @@ impl Builder for ObjectStoreBuilder {
                 .with_read_with_suffix(true)
                 .with_write(true)
                 .with_write_can_multi(true)
+                .with_write_multi_min_size(Some(MULTIPART_MIN_SIZE))
                 .with_write_can_empty(true)
                 .with_delete(true)
                 .with_delete_max_size(Some(DELETE_BATCH_SIZE))

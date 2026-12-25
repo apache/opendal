@@ -31,6 +31,7 @@ from opendal import (  # isort: skip
     file as file,
     layers as layers,
     operator as operator,
+    options as options,
     services as services,
     types as types,
 )
@@ -44,6 +45,7 @@ __all__ = [
     "file",
     "layers",
     "operator",
+    "options",
     "services",
     "types",
 ]

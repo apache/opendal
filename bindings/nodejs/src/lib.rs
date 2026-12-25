@@ -143,11 +143,11 @@ impl Operator {
     /// You may want to use `metadata` if you are working with entries returned by `Lister`. It’s highly possible that metadata you want has already been cached.
     ///
     /// ### Example
+    /// Check an existing directory.
+    ///
     /// ```javascript
-    /// const meta = await op.stat("test");
-    /// if (meta.isDir) {
-    ///   // do something
-    /// }
+    /// const meta = await op.stat("path/to/dir/");
+    /// console.log(meta.isDirectory()); // true
     /// ```
     #[napi(ts_return_type = "Promise<Metadata>")]
     pub fn stat<'env>(
@@ -171,11 +171,11 @@ impl Operator {
     /// Get current path's metadata **without cache** directly and synchronously.
     ///
     /// ### Example
+    /// Check an existing directory.
+    ///
     /// ```javascript
-    /// const meta = op.statSync("test");
-    /// if (meta.isDir) {
-    ///   // do something
-    /// }
+    /// const meta = op.statSync("path/to/dir/");
+    /// console.log(meta.isDirectory()); // true
     /// ```
     #[napi]
     pub fn stat_sync(
@@ -225,7 +225,7 @@ impl Operator {
     ///
     /// ### Example
     /// ```javascript
-    /// await op.isExist("test");
+    /// console.log(await op.exists("path/to/file"));
     /// ```
     #[napi(ts_return_type = "Promise<boolean>")]
     pub fn exists<'env>(&self, env: &'env Env, path: String) -> Result<PromiseRaw<'env, bool>> {
@@ -240,7 +240,7 @@ impl Operator {
     ///
     /// ### Example
     /// ```javascript
-    /// op.isExistSync("test");
+    /// console.log(op.existsSync("path/to/file"));
     /// ```
     #[napi]
     pub fn exists_sync(&self, env: &Env, path: String) -> Result<bool> {
@@ -904,8 +904,8 @@ impl Operator {
     /// ```javascript
     /// const list = await op.list("path/to/dir/");
     /// for (let entry of list) {
-    ///   let meta = await op.stat(entry.path);
-    ///   if (meta.isFile) {
+    ///   let meta = await op.stat(entry.path());
+    ///   if (meta.isFile()) {
     ///     // do something
     ///   }
     /// }
@@ -918,8 +918,8 @@ impl Operator {
     /// ```javascript
     /// const list = await op.list("path/to/dir/", { recursive: true });
     /// for (let entry of list) {
-    ///   let meta = await op.stat(entry.path);
-    ///   if (meta.isFile) {
+    ///   let meta = await op.stat(entry.path());
+    ///   if (meta.isFile()) {
     ///     // do something
     ///   }
     /// }
@@ -952,8 +952,8 @@ impl Operator {
     /// ```javascript
     /// const list = op.listSync("path/to/dir/");
     /// for (let entry of list) {
-    ///   let meta = op.statSync(entry.path);
-    ///   if (meta.isFile) {
+    ///   let meta = op.statSync(entry.path());
+    ///   if (meta.isFile()) {
     ///     // do something
     ///   }
     /// }
@@ -968,7 +968,7 @@ impl Operator {
     /// for (let entry of list) {
     ///   let path = entry.path();
     ///   let meta = entry.metadata();
-    ///   if (meta.isFile) {
+    ///   if (meta.isFile()) {
     ///     // do something
     ///   }
     /// }
@@ -1600,9 +1600,9 @@ impl BlockingWriter {
     ///
     /// ### Example
     /// ```javascript
-    /// const writer = await op.writer("path/to/file");
-    /// await writer.write(Buffer.from("hello world"));
-    /// await writer.close();
+    /// const writer = op.writerSync("path/to/file");
+    /// writer.write(Buffer.from("hello world"));
+    /// writer.close();
     /// ```
     #[napi]
     pub unsafe fn write(&mut self, env: &Env, content: Either<Buffer, String>) -> Result<()> {

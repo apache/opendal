@@ -199,4 +199,17 @@ ffi::options::FfiRenameOptions ToFfiOptions(const RenameOptions &options) {
   };
 }
 
+ffi::options::FfiDeleterOptions ToFfiOptions(const DeleterOptions &options) {
+  return ffi::options::FfiDeleterOptions{
+      options.concurrent,
+  };
+}
+
+ffi::options::FfiRestoreOptions ToFfiOptions(const RestoreOptions &options) {
+  return ffi::options::FfiRestoreOptions{
+      ToFfiOptionalString(options.version),
+      options.if_not_exists,
+  };
+}
+
 }  // namespace opendal::utils

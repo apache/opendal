@@ -87,31 +87,31 @@ fn make_package(path: &str, version: &str, dependencies: Vec<Package>) -> Packag
 
 /// List all packages that are ready for release.
 pub fn all_packages() -> Vec<Package> {
-    let core = make_package("core", "0.60.0", vec![]);
+    let rust = make_package("rust", "0.61.0", vec![]);
 
     // Integrations
-    let dav_server = make_package("integrations/dav-server", "0.8.0", vec![core.clone()])
+    let dav_server = make_package("integrations/dav-server", "0.8.0", vec![rust.clone()])
         .with_public_compat_dependencies(&["opendal-core", "dav-server"]);
-    let object_store = make_package("integrations/object_store", "0.61.0", vec![core.clone()])
+    let object_store = make_package("integrations/object_store", "0.61.0", vec![rust.clone()])
         .with_public_compat_dependencies(&["opendal", "object_store"]);
-    let parquet = make_package("integrations/parquet", "0.11.0", vec![core.clone()])
+    let parquet = make_package("integrations/parquet", "0.11.0", vec![rust.clone()])
         .with_public_compat_dependencies(&["opendal", "parquet"]);
-    let unftp_sbe = make_package("integrations/unftp-sbe", "0.5.0", vec![core.clone()]);
+    let unftp_sbe = make_package("integrations/unftp-sbe", "0.5.0", vec![rust.clone()]);
 
     // Binaries moved to separate repositories; no longer released from this repo
 
     // Bindings
-    let c = make_package("bindings/c", "0.48.0", vec![core.clone()]);
-    let cpp = make_package("bindings/cpp", "0.46.0", vec![core.clone()]);
-    let java = make_package("bindings/java", "0.51.0", vec![core.clone()]);
-    let nodejs = make_package("bindings/nodejs", "0.50.0", vec![core.clone()]);
-    let python = make_package("bindings/python", "0.48.0", vec![core.clone()]);
-    let ruby = make_package("bindings/ruby", "0.2.0", vec![core.clone()]);
-    let dotnet = make_package("bindings/dotnet", "0.4.0", vec![core.clone()]);
-    let go = make_package("bindings/go", "0.2.0", vec![core.clone(), c.clone()]);
+    let c = make_package("bindings/c", "0.48.0", vec![rust.clone()]);
+    let cpp = make_package("bindings/cpp", "0.46.0", vec![rust.clone()]);
+    let java = make_package("bindings/java", "0.51.0", vec![rust.clone()]);
+    let nodejs = make_package("bindings/nodejs", "0.50.0", vec![rust.clone()]);
+    let python = make_package("bindings/python", "0.48.0", vec![rust.clone()]);
+    let ruby = make_package("bindings/ruby", "0.2.0", vec![rust.clone()]);
+    let dotnet = make_package("bindings/dotnet", "0.4.0", vec![rust.clone()]);
+    let go = make_package("bindings/go", "0.2.0", vec![rust.clone(), c.clone()]);
 
     vec![
-        core,
+        rust,
         dav_server,
         object_store,
         parquet,
@@ -127,14 +127,29 @@ pub fn all_packages() -> Vec<Package> {
     ]
 }
 
+// Historical inventories and breaking declarations use the former source directory.
+pub(super) fn current_package_name(name: &str) -> &str {
+    match name {
+        "core" => "rust",
+        _ => name,
+    }
+}
+
 pub(super) fn inventory_versions(
     inventory: &str,
 ) -> anyhow::Result<std::collections::BTreeMap<String, Version>> {
     let matcher = regex::Regex::new(r#"make_package\("([^"]+)", "([^"]+)""#)?;
-    matcher
-        .captures_iter(inventory)
-        .map(|c| Ok((c[1].to_string(), Version::parse(&c[2])?)))
-        .collect()
+    let mut versions = std::collections::BTreeMap::new();
+    for entry in matcher.captures_iter(inventory) {
+        let name = current_package_name(&entry[1]);
+        anyhow::ensure!(
+            versions
+                .insert(name.to_string(), Version::parse(&entry[2])?)
+                .is_none(),
+            "duplicate release package: {name}"
+        );
+    }
+    Ok(versions)
 }
 
 /// Prepare inventory and dependency versions together before compatibility validation.
@@ -145,7 +160,10 @@ pub(super) fn prepare_versions(
     breaking: &[String],
 ) -> anyhow::Result<()> {
     let baseline = inventory_versions(baseline)?;
+    let mut declared = std::collections::BTreeSet::new();
     for name in breaking {
+        let name = current_package_name(name);
+        anyhow::ensure!(declared.insert(name), "duplicate breaking package: {name}");
         anyhow::ensure!(
             packages.iter().any(|p| p.name() == name),
             "unknown breaking package: {name}"
@@ -160,7 +178,7 @@ pub(super) fn prepare_versions(
                     "baseline package must be a final version"
                 );
                 let mut next = previous.clone();
-                if breaking.iter().any(|name| name == package.name()) {
+                if declared.contains(package.name()) {
                     next = super::bump::next_incompatible_version(previous);
                 } else if patch {
                     next.patch = next
@@ -205,8 +223,8 @@ pub(super) fn render_inventory(packages: &[Package]) -> anyhow::Result<String> {
 }
 
 pub fn update_package_version(package: &Package, sync: bool) -> bool {
-    match package.name.as_str() {
-        "core" => update_cargo_version(&package.path, &package.version, package.dependencies()),
+    let updated = match package.name.as_str() {
+        "rust" => update_cargo_version(&package.path, &package.version, package.dependencies()),
         "integrations/dav-server" => {
             update_cargo_version(&package.path, &package.version, package.dependencies())
         }
@@ -232,13 +250,35 @@ pub fn update_package_version(package: &Package, sync: bool) -> bool {
         "bindings/nodejs" => update_nodejs_version(&package.path, &package.version),
         "bindings/dotnet" => update_dotnet_version(&package.path, &package.version),
         // Development checkouts build against a local C library. Only release
-        // preparation wires in the modules that will ship for this core version.
+        // preparation wires in the modules that will ship for this Rust version.
         "bindings/go" => {
             !sync && update_go_version(&package.path, package.dependencies[0].version())
         }
 
         name => panic!("unknown package: {name}"),
+    };
+
+    let guide = match package.name.as_str() {
+        "rust" => "opendal/LLMS.md",
+        "bindings/python" => "python/opendal/LLMS.md",
+        "bindings/java" => "src/main/resources/META-INF/LLMS.md",
+        "bindings/go" | "bindings/nodejs" => "LLMS.md",
+        _ => return updated,
+    };
+    update_guide_version(&package.path.join(guide), package.version()) || updated
+}
+
+fn update_guide_version(path: &Path, version: &Version) -> bool {
+    let guide = std::fs::read_to_string(path).unwrap();
+    // Keep references to older published versions in the body intact.
+    let heading =
+        regex::Regex::new(r"\A(# Apache OpenDAL for [^\r\n]+ · v?)\d+\.\d+\.\d+").unwrap();
+    let next = heading.replace(&guide, format!("${{1}}{version}"));
+    if next == guide {
+        return false;
     }
+    std::fs::write(path, next.as_bytes()).unwrap();
+    true
 }
 
 fn update_cargo_version(path: &Path, version: &Version, dependencies: &[Package]) -> bool {
@@ -255,7 +295,7 @@ fn update_cargo_version(path: &Path, version: &Version, dependencies: &[Package]
         std::fs::write(&manifest_path, manifest.to_string()).unwrap();
     }
 
-    if is_core_workspace_root(path) {
+    if is_rust_workspace_root(path) {
         updated |= sync_workspace_internal_dependency_versions(path, version);
     }
 
@@ -263,8 +303,10 @@ fn update_cargo_version(path: &Path, version: &Version, dependencies: &[Package]
 }
 
 fn update_manifest_version(manifest: &mut DocumentMut, version: &Version, path: &Path) -> bool {
-    if let Some(old_version) = manifest["package"]["version"]
-        .as_str()
+    if let Some(old_version) = manifest
+        .get("package")
+        .and_then(|package| package.get("version"))
+        .and_then(Item::as_str)
         .map(Version::parse)
         .transpose()
         .unwrap()
@@ -385,8 +427,8 @@ fn update_dependency_version_in_dependencies(
     updated
 }
 
-fn is_core_workspace_root(path: &Path) -> bool {
-    path == workspace_dir().join("core")
+fn is_rust_workspace_root(path: &Path) -> bool {
+    path == workspace_dir().join("rust")
 }
 
 fn sync_workspace_internal_dependency_versions(workspace_root: &Path, version: &Version) -> bool {
@@ -403,6 +445,10 @@ fn sync_workspace_internal_dependency_versions(workspace_root: &Path, version: &
         let manifest_dir = manifest_path.parent().unwrap();
         let manifest = std::fs::read_to_string(manifest_path).unwrap();
         let mut manifest = DocumentMut::from_str(&manifest).unwrap();
+
+        if manifest_dir != workspace_root && manifest.contains_key("workspace") {
+            continue;
+        }
 
         let mut manifest_updated = sync_workspace_internal_dependency_versions_in_table(
             manifest.as_table_mut(),
@@ -554,7 +600,7 @@ fn lexical_normalize(path: &Path) -> PathBuf {
 impl Package {
     fn crate_names(&self) -> &'static [&'static str] {
         match self.name.as_str() {
-            "core" => &["opendal", "opendal-core"],
+            "rust" => &["opendal", "opendal-core"],
             _ => &[],
         }
     }
@@ -562,10 +608,14 @@ impl Package {
 
 fn update_go_version(path: &Path, core_version: &Version) -> bool {
     let manifest_path = path.join("go.mod");
-    let previous = std::fs::read_to_string(&manifest_path).unwrap();
+    let previous = std::fs::read_to_string(&manifest_path)
+        .unwrap()
+        .replace("\r\n", "\n");
     let mut manifest = previous.clone();
     let bundled = path.join("internal/bundled");
-    let template = std::fs::read_to_string(bundled.join("companion.go.tmpl")).unwrap();
+    let template = std::fs::read_to_string(bundled.join("companion.go.tmpl"))
+        .unwrap()
+        .replace("\r\n", "\n");
     let mut environment = minijinja::Environment::new();
     environment.add_template("companion", &template).unwrap();
     let template = environment.get_template("companion").unwrap();
@@ -596,7 +646,12 @@ fn update_go_version(path: &Path, core_version: &Version) -> bool {
             .render(minijinja::context!(goos, goarch, extra_constraint, module))
             .unwrap()
             + "\n";
-        if std::fs::read_to_string(&wrapper_path).ok().as_deref() != Some(&wrapper) {
+        if std::fs::read_to_string(&wrapper_path)
+            .ok()
+            .map(|s| s.replace("\r\n", "\n"))
+            .as_deref()
+            != Some(&wrapper)
+        {
             std::fs::write(wrapper_path, wrapper).unwrap();
             updated = true;
         }
@@ -728,7 +783,7 @@ mod tests {
         assert_eq!(packages[0].version.patch, old.patch + 1);
         assert_eq!(packages[1].version, reviewed);
         assert_eq!(packages[1].dependencies[0].version, packages[0].version);
-        assert!(inventory.contains(&format!("\"core\", \"{}\"", packages[0].version)));
+        assert!(inventory.contains(&format!("\"rust\", \"{}\"", packages[0].version)));
         // Retrying from the same published baseline must not consume another patch.
         prepare_versions(&mut packages, baseline, true, &[]).unwrap();
         assert_eq!(packages[0].version.patch, old.patch + 1);
@@ -738,14 +793,35 @@ mod tests {
     }
 
     #[test]
+    fn legacy_rust_inventory_and_declarations_are_unambiguous() {
+        let baseline = include_str!("package.rs");
+        let legacy = baseline.replacen("\"rust\", ", "\"core\", ", 1);
+        assert_eq!(
+            inventory_versions(&legacy).unwrap(),
+            inventory_versions(baseline).unwrap()
+        );
+        let mut packages = all_packages();
+        let next = super::super::bump::next_incompatible_version(packages[0].version());
+        prepare_versions(&mut packages, &legacy, true, &["core".into()]).unwrap();
+        assert_eq!(packages[0].version, next);
+        assert!(
+            prepare_versions(
+                &mut packages,
+                &legacy,
+                true,
+                &["core".into(), "rust".into()]
+            )
+            .is_err()
+        );
+        let duplicate = format!(r#"make_package({:?}, {:?})"#, "core", "0.59.5");
+        assert!(inventory_versions(&format!("{baseline}{duplicate}")).is_err());
+    }
+
+    #[test]
     fn breaking_versions_are_scoped_idempotent_and_preserve_higher_targets() {
         let mut packages = all_packages();
         let baseline = include_str!("package.rs");
-        let breaking = vec![
-            "core".to_string(),
-            "bindings/java".to_string(),
-            "core".to_string(),
-        ];
+        let breaking = vec!["rust".to_string(), "bindings/java".to_string()];
         let old = inventory_versions(baseline).unwrap();
         let reviewed = Version::new(packages[1].version.major + 1, 0, 0);
         packages[1].version = reviewed.clone();
@@ -795,7 +871,7 @@ mod tests {
         let mut packages = all_packages();
         packages
             .iter_mut()
-            .find(|p| p.name == "core")
+            .find(|p| p.name == "rust")
             .unwrap()
             .version = Version::new(0, 59, 5);
         packages
@@ -812,7 +888,7 @@ mod tests {
                 .iter()
                 .map(Package::name)
                 .collect::<Vec<_>>(),
-            ["core", "bindings/c"]
+            ["rust", "bindings/c"]
         );
         let root = temp_test_dir("go-companions");
         let bundled = root.join("internal/bundled");
@@ -870,13 +946,25 @@ mod tests {
             );
         }
         assert!(update_go_version(&root, &Version::new(0, 60, 0)));
-        assert_eq!(
-            std::fs::read_to_string(manifest_path)
-                .unwrap()
-                .matches(" v0.60.0")
-                .count(),
-            5
-        );
+        let manifest_060 = std::fs::read_to_string(&manifest_path).unwrap();
+        assert_eq!(manifest_060.matches(" v0.60.0").count(), 5);
+
+        // CRLF checkouts of go.mod, companion.go.tmpl, and generated wrappers
+        // stay idempotent and update cleanly with LF output.
+        std::fs::write(&manifest_path, manifest_060.replace('\n', "\r\n")).unwrap();
+        let tmpl_path = bundled.join("companion.go.tmpl");
+        let tmpl_lf = std::fs::read_to_string(&tmpl_path)
+            .unwrap()
+            .replace("\r\n", "\n");
+        std::fs::write(&tmpl_path, tmpl_lf.replace('\n', "\r\n")).unwrap();
+        let wrapper_path = bundled.join("companion_darwin_arm64.go");
+        let wrapper_lf = std::fs::read_to_string(&wrapper_path).unwrap();
+        std::fs::write(&wrapper_path, wrapper_lf.replace('\n', "\r\n")).unwrap();
+        assert!(!update_go_version(&root, &Version::new(0, 60, 0)));
+        assert!(update_go_version(&root, &Version::new(0, 60, 1)));
+        let manifest_0601 = std::fs::read_to_string(&manifest_path).unwrap();
+        assert_eq!(manifest_0601.matches(" v0.60.1").count(), 5);
+        assert!(!manifest_0601.contains('\r'));
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -884,11 +972,11 @@ mod tests {
     fn stable_breaking_release_increments_major() {
         let mut packages = all_packages();
         let baseline = include_str!("package.rs").replace(
-            &format!("\"core\", \"{}\"", packages[0].version),
-            "\"core\", \"1.2.3\"",
+            &format!("\"rust\", \"{}\"", packages[0].version),
+            "\"rust\", \"1.2.3\"",
         );
         packages[0].version = Version::new(1, 2, 3);
-        prepare_versions(&mut packages, &baseline, true, &["core".to_string()]).unwrap();
+        prepare_versions(&mut packages, &baseline, true, &["rust".to_string()]).unwrap();
         assert_eq!(packages[0].version, Version::new(2, 0, 0));
     }
 
@@ -908,6 +996,22 @@ mod tests {
         let mut new_packages = all_packages();
         prepare_versions(&mut new_packages, "", false, &[]).unwrap();
         assert_eq!(new_packages[0].version, released);
+    }
+
+    #[test]
+    fn guide_version_updates_only_the_heading() {
+        let root = temp_test_dir("guide-version");
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("LLMS.md");
+        std::fs::write(&path, "# Apache OpenDAL for Go · v0.2.0\n\nSince v0.2.0\n").unwrap();
+        let version = Version::new(0, 2, 1);
+        assert!(update_guide_version(&path, &version));
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "# Apache OpenDAL for Go · v0.2.1\n\nSince v0.2.0\n"
+        );
+        assert!(!update_guide_version(&path, &version));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -972,7 +1076,7 @@ mod tests {
 
     #[test]
     fn integrations_track_public_compatibility_dependencies() {
-        let core = release_package("core");
+        let rust = release_package("rust");
         let dav = release_package("integrations/dav-server");
         let object_store = release_package("integrations/object_store");
         let parquet = release_package("integrations/parquet");
@@ -988,11 +1092,11 @@ mod tests {
         assert_eq!(parquet.public_compat_dependencies(), ["opendal", "parquet"]);
         assert_eq!(
             object_store.release_dependency_version("opendal"),
-            Some(core.version())
+            Some(rust.version())
         );
         assert_eq!(
             parquet.release_dependency_version("opendal"),
-            Some(core.version())
+            Some(rust.version())
         );
     }
 
@@ -1008,6 +1112,21 @@ mod tests {
         let dotnet = release_package("bindings/dotnet");
 
         assert_eq!(dotnet.version, dotnet_project_version(&dotnet));
+    }
+
+    #[test]
+    fn update_manifest_version_supports_virtual_workspaces() {
+        let mut manifest =
+            DocumentMut::from_str("[workspace.package]\nversion = \"0.55.0\"").unwrap();
+        let next = Version::new(0, 56, 0);
+        let path = Path::new("rust/Cargo.toml");
+        assert!(update_manifest_version(&mut manifest, &next, path));
+        assert_eq!(
+            manifest["workspace"]["package"]["version"].as_str(),
+            Some("0.56.0")
+        );
+        assert!(!manifest.contains_key("package"));
+        assert!(!update_manifest_version(&mut manifest, &next, path));
     }
 
     #[test]
@@ -1027,7 +1146,7 @@ version = { workspace = true }
         let updated = update_manifest_version(
             &mut manifest,
             &Version::parse("0.56.0").unwrap(),
-            Path::new("core/Cargo.toml"),
+            Path::new("rust/Cargo.toml"),
         );
 
         assert!(updated);
@@ -1051,35 +1170,35 @@ name = "demo"
 version = "0.8.0"
 
 [dependencies]
-opendal = { version = "0.55.0", path = "../../core" }
-opendal-core = { version = "0.55.0", path = "../../core/core" }
+opendal = { version = "0.55.0", path = "../../rust/opendal" }
+opendal-core = { version = "0.55.0", path = "../../rust/core" }
 serde = "1"
 
 [dev-dependencies]
-opendal = { version = "0.55.0", path = "../../core", features = ["services-memory"] }
+opendal = { version = "0.55.0", path = "../../rust/opendal", features = ["services-memory"] }
 
 [build-dependencies]
-opendal = { version = ">=0", path = "../../core" }
+opendal = { version = ">=0", path = "../../rust/opendal" }
 
 [target.'cfg(unix)'.dependencies]
-opendal = { version = "0.55.0", path = "../../core" }
+opendal = { version = "0.55.0", path = "../../rust/opendal" }
 
 [target.'cfg(windows)'.dependencies]
-opendal = { version = "0.55.0", path = "../core" }
+opendal = { version = "0.55.0", path = "../rust" }
 "#,
         )
         .unwrap();
 
         let dependency = Package {
-            name: "core".to_string(),
-            path: dir.join("../../core"),
+            name: "rust".to_string(),
+            path: dir.join("../../rust"),
             version: Version::parse("0.56.0").unwrap(),
             dependencies: vec![],
             public_compat_dependencies: &[],
         };
         assert!(path_points_into(
             dir.as_path(),
-            "../../core",
+            "../../rust",
             &dependency.path
         ));
 
@@ -1194,11 +1313,22 @@ version = "0.56.0"
         )
         .unwrap();
 
+        let example = dir.join("standalone/Cargo.toml");
+        std::fs::create_dir_all(example.parent().unwrap()).unwrap();
+        let standalone = r#"[workspace]
+
+[package]
+name = "opendal-examples-standalone"
+version = "0.1.0"
+"#;
+        std::fs::write(&example, standalone).unwrap();
+
         let updated = sync_workspace_internal_dependency_versions(
             dir.as_path(),
             &Version::parse("0.56.0").unwrap(),
         );
         assert!(updated);
+        assert_eq!(std::fs::read_to_string(example).unwrap(), standalone);
 
         let manifest = std::fs::read_to_string(crate_dir.join("Cargo.toml")).unwrap();
         let manifest = DocumentMut::from_str(&manifest).unwrap();

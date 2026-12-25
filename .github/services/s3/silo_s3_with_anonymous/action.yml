@@ -25,7 +25,7 @@ runs:
       shell: bash
       working-directory: fixtures/s3
       run: |
-        docker compose -f docker-compose-silo.yml up -d --wait
+        docker compose -f docker-compose-silo.yml -f docker-compose-silo-anonymous.yml up -d --wait
     - name: Setup test bucket
       shell: bash
       env:

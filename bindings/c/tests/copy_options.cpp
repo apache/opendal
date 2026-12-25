@@ -35,6 +35,20 @@ ASSERT_SIGNATURE(opendal_copy_options_new, struct opendal_copy_options* (*)(void
 ASSERT_SIGNATURE(opendal_copy_options_free, void (*)(struct opendal_copy_options*));
 ASSERT_SIGNATURE(opendal_copy_options_set_if_not_exists,
     void (*)(struct opendal_copy_options*, bool));
+ASSERT_SIGNATURE(opendal_copy_options_set_if_none_match,
+    void (*)(struct opendal_copy_options*, const char*));
+ASSERT_SIGNATURE(opendal_copy_options_set_if_version_match,
+    void (*)(struct opendal_copy_options*, const char*));
+ASSERT_SIGNATURE(opendal_copy_options_set_if_version_not_match,
+    void (*)(struct opendal_copy_options*, const char*));
+ASSERT_SIGNATURE(opendal_copy_options_set_if_not_changed,
+    void (*)(struct opendal_copy_options*, const struct opendal_metadata*));
+ASSERT_SIGNATURE(opendal_copy_options_set_content_type,
+    void (*)(struct opendal_copy_options*, const char*));
+ASSERT_SIGNATURE(opendal_copy_options_set_content_language,
+    void (*)(struct opendal_copy_options*, const char*));
+ASSERT_SIGNATURE(opendal_copy_options_set_user_metadata,
+    void (*)(struct opendal_copy_options*, const struct opendal_write_user_metadata_pair*, uintptr_t));
 ASSERT_SIGNATURE(opendal_copy_options_set_if_match,
     void (*)(struct opendal_copy_options*, const char*));
 ASSERT_SIGNATURE(opendal_copy_options_set_source_version,
@@ -64,6 +78,13 @@ ASSERT_SIGNATURE(opendal_operator_copier_with_cancel,
 TEST(OpendalCopyOptionsTest, NullPointerGuards)
 {
     opendal_copy_options_set_if_not_exists(nullptr, true);
+    opendal_copy_options_set_if_none_match(nullptr, "value");
+    opendal_copy_options_set_if_version_match(nullptr, "value");
+    opendal_copy_options_set_if_version_not_match(nullptr, "value");
+    opendal_copy_options_set_if_not_changed(nullptr, nullptr);
+    opendal_copy_options_set_content_type(nullptr, "value");
+    opendal_copy_options_set_content_language(nullptr, "value");
+    opendal_copy_options_set_user_metadata(nullptr, nullptr, 0);
     opendal_copy_options_set_if_match(nullptr, "value");
     opendal_copy_options_set_source_content_length_hint(nullptr, 1);
     opendal_copy_options_set_chunk(nullptr, 1);
@@ -156,6 +177,39 @@ protected:
     }
 };
 
+TEST_F(OpendalCopyOptionsFsTest, IfNotChangedCopiesDestinationMetadata)
+{
+    uint8_t original[] = "old";
+    opendal_bytes data = { .data = original, .len = 3 };
+    ASSERT_EQ(result(opendal_operator_write(p, "dest", &data)), "ok");
+    opendal_metadata* meta = nullptr;
+    ASSERT_EQ(result(opendal_operator_stat(p, "dest", &meta)), "ok");
+    opendal_copy_options* opts = opendal_copy_options_new();
+    opendal_copy_options_set_if_not_changed(opts, meta);
+    opendal_metadata_free(meta);
+
+    // fs stat returns neither a version nor an ETag.
+    EXPECT_EQ(copy_with("file", "dest", opts), error(OPENDAL_CONFIG_INVALID));
+    EXPECT_EQ(copier("file", "dest", opts), "create " + error(OPENDAL_CONFIG_INVALID));
+
+    meta = opendal_metadata_new_for_condition(nullptr, "\"old\"");
+    ASSERT_NE(meta, nullptr);
+    opendal_copy_options_set_if_not_changed(opts, meta);
+    opendal_metadata_free(meta);
+    EXPECT_EQ(copy_with("file", "dest", opts), error(OPENDAL_UNSUPPORTED));
+    opendal_copy_options_set_if_match(opts, "\"other\"");
+    EXPECT_EQ(copy_with("file", "dest", opts), error(OPENDAL_CONDITION_NOT_MATCH));
+    EXPECT_EQ(copier("file", "dest", opts), "create " + error(OPENDAL_CONDITION_NOT_MATCH));
+    EXPECT_EQ(read("dest"), "old");
+
+    opendal_copy_options_set_if_not_changed(opts, nullptr);
+    EXPECT_EQ(copy_with("file", "dest", opts), error(OPENDAL_UNSUPPORTED));
+    opendal_copy_options_set_if_match(opts, nullptr);
+    EXPECT_EQ(copy_with("file", "dest", opts), "ok");
+    EXPECT_EQ(read("dest"), "0123456789");
+    opendal_copy_options_free(opts);
+}
+
 // `fs` cannot split a copy, so it ignores chunk and concurrent, and a hint
 // that matches the source changes nothing.
 TEST_F(OpendalCopyOptionsFsTest, ExecutionOptionsCopy)
@@ -198,6 +252,51 @@ TEST_F(OpendalCopyOptionsFsTest, UnsupportedOptionsFailFirst)
         opendal_copy_options_free(opts);
     }
     EXPECT_EQ(read("dest"), error(OPENDAL_NOT_FOUND));
+}
+
+TEST_F(OpendalCopyOptionsFsTest, UnsupportedDestinationConditions)
+{
+    for (auto set : {
+        opendal_copy_options_set_if_none_match,
+        opendal_copy_options_set_if_version_match,
+        opendal_copy_options_set_if_version_not_match,
+    }) {
+        opendal_copy_options* opts = opendal_copy_options_new();
+        set(opts, "value");
+        EXPECT_EQ(copy_with("file", "dest", opts), error(OPENDAL_UNSUPPORTED));
+        EXPECT_EQ(copier("file", "dest", opts), "create " + error(OPENDAL_UNSUPPORTED));
+        opendal_copy_options_free(opts);
+    }
+    EXPECT_EQ(read("dest"), error(OPENDAL_NOT_FOUND));
+}
+
+TEST_F(OpendalCopyOptionsFsTest, HeadersRequireMetadataReplacement)
+{
+    for (auto set : {
+        opendal_copy_options_set_content_type,
+        opendal_copy_options_set_content_language,
+    }) {
+        opendal_copy_options* opts = opendal_copy_options_new();
+        set(opts, "value");
+        EXPECT_EQ(copy_with("file", "dest", opts), error(OPENDAL_CONFIG_INVALID));
+        EXPECT_EQ(copier("file", "dest", opts), "create " + error(OPENDAL_CONFIG_INVALID));
+        opendal_copy_options_free(opts);
+    }
+    EXPECT_EQ(read("dest"), error(OPENDAL_NOT_FOUND));
+}
+
+TEST_F(OpendalCopyOptionsFsTest, UserMetadataRequiresReplacementEvenWhenEmpty)
+{
+    opendal_copy_options* opts = opendal_copy_options_new();
+    const opendal_write_user_metadata_pair pair = { "channel", "stable" };
+    for (uintptr_t len : { 1, 0 }) {
+        opendal_copy_options_set_user_metadata(opts, &pair, len);
+        EXPECT_EQ(copy_with("file", "dest", opts), error(OPENDAL_CONFIG_INVALID));
+        EXPECT_EQ(copier("file", "dest", opts), "create " + error(OPENDAL_CONFIG_INVALID));
+    }
+    opendal_copy_options_set_user_metadata(opts, nullptr, 0);
+    EXPECT_EQ(copy_with("file", "dest", opts), "ok");
+    opendal_copy_options_free(opts);
 }
 
 // Without a condition, a missing source fails the copy with

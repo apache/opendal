@@ -35,11 +35,17 @@ ASSERT_SIGNATURE(opendal_read_options_set_range,
     void (*)(struct opendal_read_options*, uint64_t, uint64_t));
 ASSERT_SIGNATURE(opendal_read_options_set_range_from,
     void (*)(struct opendal_read_options*, uint64_t));
+ASSERT_SIGNATURE(opendal_read_options_set_range_suffix,
+    void (*)(struct opendal_read_options*, uint64_t));
 ASSERT_SIGNATURE(opendal_read_options_set_version,
     void (*)(struct opendal_read_options*, const char*));
 ASSERT_SIGNATURE(opendal_read_options_set_if_match,
     void (*)(struct opendal_read_options*, const char*));
 ASSERT_SIGNATURE(opendal_read_options_set_if_none_match,
+    void (*)(struct opendal_read_options*, const char*));
+ASSERT_SIGNATURE(opendal_read_options_set_if_version_match,
+    void (*)(struct opendal_read_options*, const char*));
+ASSERT_SIGNATURE(opendal_read_options_set_if_version_not_match,
     void (*)(struct opendal_read_options*, const char*));
 ASSERT_SIGNATURE(opendal_read_options_set_if_modified_since,
     void (*)(struct opendal_read_options*, int64_t));
@@ -64,6 +70,7 @@ TEST(OpendalReadOptionsTest, NullPointerGuards)
 {
     opendal_read_options_set_range(nullptr, 1, 2);
     opendal_read_options_set_range_from(nullptr, 1);
+    opendal_read_options_set_range_suffix(nullptr, 1);
     opendal_read_options_set_version(nullptr, "value");
     opendal_read_options_set_chunk(nullptr, 1);
     opendal_read_options_set_content_length_hint(nullptr, 1);
@@ -155,6 +162,28 @@ TEST_F(OpendalReadOptionsMemoryTest, ReadRange)
     opendal_read_options_free(opts);
 }
 
+TEST_F(OpendalReadOptionsMemoryTest, ReadRangeSuffix)
+{
+    opendal_read_options* opts = opendal_read_options_new();
+    opendal_read_options_set_range_suffix(opts, 0);
+    EXPECT_EQ(read("missing", opts), "");
+    opendal_read_options_set_range_suffix(opts, 20);
+    EXPECT_EQ(read("file", opts), "0123456789abcdef");
+
+    opendal_read_options_set_range(opts, 2, 3);
+    EXPECT_EQ(read("file", opts), "234");
+    opendal_read_options_set_range_suffix(opts, 4);
+    EXPECT_EQ(read("file", opts), "cdef");
+    opendal_read_options_set_range_from(opts, 14);
+    EXPECT_EQ(read("file", opts), "ef");
+    opendal_read_options_set_range_suffix(opts, 5);
+    opendal_read_options_set_limit(opts, 2);
+    EXPECT_EQ(read("file", opts), "bc");
+    opendal_read_options_set_chunk(opts, 2);
+    EXPECT_EQ(read("file", opts), error(OPENDAL_CONFIG_INVALID));
+    opendal_read_options_free(opts);
+}
+
 // An empty range returns an empty buffer without accessing storage, after
 // the options and capabilities are checked.
 TEST_F(OpendalReadOptionsMemoryTest, ReadEmptyRange)
@@ -177,12 +206,18 @@ TEST_F(OpendalReadOptionsMemoryTest, ReadWithUnsupportedOption)
         opendal_read_options_set_version,
         opendal_read_options_set_if_match,
         opendal_read_options_set_if_none_match,
+        opendal_read_options_set_if_version_match,
+        opendal_read_options_set_if_version_not_match,
     };
     for (auto set : string_setters) {
         opendal_read_options* opts = opendal_read_options_new();
         set(opts, "\"x\"");
         EXPECT_EQ(read("file", opts), error(OPENDAL_UNSUPPORTED));
         EXPECT_EQ(read("missing", opts), error(OPENDAL_UNSUPPORTED));
+        set(opts, "");
+        EXPECT_EQ(read("file", opts), error(OPENDAL_UNSUPPORTED));
+        set(opts, nullptr);
+        EXPECT_EQ(read("file", opts), "0123456789abcdef");
         opendal_read_options_free(opts);
     }
 

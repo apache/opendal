@@ -29,14 +29,41 @@ extern "C" {
     static_assert(std::is_same<decltype(&fn), type>::value, #fn " changed its signature")
 
 ASSERT_SIGNATURE(opendal_delete_options_new, struct opendal_delete_options* (*)(void));
+ASSERT_SIGNATURE(opendal_delete_options_set_if_match,
+    void (*)(struct opendal_delete_options*, const char*));
+ASSERT_SIGNATURE(opendal_delete_options_set_if_none_match,
+    void (*)(struct opendal_delete_options*, const char*));
+ASSERT_SIGNATURE(opendal_delete_options_set_if_not_changed,
+    void (*)(struct opendal_delete_options*, const struct opendal_metadata*));
+ASSERT_SIGNATURE(opendal_delete_options_set_if_version_match,
+    void (*)(struct opendal_delete_options*, const char*));
+ASSERT_SIGNATURE(opendal_delete_options_set_if_version_not_match,
+    void (*)(struct opendal_delete_options*, const char*));
 ASSERT_SIGNATURE(opendal_delete_options_set_version,
     void (*)(struct opendal_delete_options*, const char*));
 ASSERT_SIGNATURE(opendal_delete_options_set_recursive,
     void (*)(struct opendal_delete_options*, bool));
 ASSERT_SIGNATURE(opendal_delete_options_free, void (*)(struct opendal_delete_options*));
 
+ASSERT_SIGNATURE(opendal_operator_deleter,
+    opendal_error* (*)(const opendal_operator*, opendal_deleter**));
+ASSERT_SIGNATURE(opendal_operator_deleter_with_cancel,
+    opendal_error* (*)(const opendal_operator*, const opendal_cancel_token*, opendal_deleter**));
+ASSERT_SIGNATURE(opendal_operator_deleter_with_options,
+    opendal_error* (*)(const opendal_operator*, const opendal_deleter_options*, const opendal_cancel_token*, opendal_deleter**));
+ASSERT_SIGNATURE(opendal_deleter_options_new, opendal_deleter_options* (*)(void));
+ASSERT_SIGNATURE(opendal_deleter_options_set_concurrent, void (*)(opendal_deleter_options*, uintptr_t));
+ASSERT_SIGNATURE(opendal_deleter_options_free, void (*)(opendal_deleter_options*));
+
 TEST(OpendalDeleteOptionsTest, NullPointerGuards)
 {
+    opendal_delete_options_set_if_not_changed(nullptr, nullptr);
+    opendal_deleter_options_set_concurrent(nullptr, 4);
+    opendal_deleter_options_free(nullptr);
+    opendal_delete_options_set_if_match(nullptr, "value");
+    opendal_delete_options_set_if_none_match(nullptr, "value");
+    opendal_delete_options_set_if_version_match(nullptr, "value");
+    opendal_delete_options_set_if_version_not_match(nullptr, "value");
     opendal_delete_options_set_version(nullptr, "value");
     opendal_delete_options_set_recursive(nullptr, true);
 }
@@ -91,6 +118,27 @@ protected:
     }
 };
 
+TEST_F(OpendalDeleteOptionsMemoryTest, DeleterWithConcurrent)
+{
+    const char* paths[] = { "first", "second" };
+    for (auto path : paths) {
+        write(path);
+    }
+    auto opts = opendal_deleter_options_new();
+    opendal_deleter_options_set_concurrent(opts, 2);
+    opendal_deleter* deleter = nullptr;
+    auto err = opendal_operator_deleter_with_options(p, opts, nullptr, &deleter);
+    opendal_deleter_options_free(opts);
+    ASSERT_EQ(err, nullptr);
+    ASSERT_NE(deleter, nullptr);
+    EXPECT_EQ(opendal_deleter_delete_many(deleter, paths, 2), nullptr);
+    EXPECT_EQ(opendal_deleter_flush(deleter), nullptr);
+    opendal_deleter_free(deleter);
+    for (auto path : paths) {
+        EXPECT_FALSE(exists(path));
+    }
+}
+
 // Memory lacks OPENDAL_CAP_DELETE_WITH_VERSION, so a version fails
 // whether or not the file exists, and leaves the file alone.
 TEST_F(OpendalDeleteOptionsMemoryTest, DeleteWithVersion)
@@ -102,6 +150,54 @@ TEST_F(OpendalDeleteOptionsMemoryTest, DeleteWithVersion)
     EXPECT_EQ(delete_code("missing", opts), OPENDAL_UNSUPPORTED);
     EXPECT_TRUE(exists("file"));
     opendal_delete_options_set_version(opts, nullptr);
+    EXPECT_EQ(delete_code("file", opts), -1);
+    EXPECT_FALSE(exists("file"));
+    opendal_delete_options_free(opts);
+}
+
+TEST_F(OpendalDeleteOptionsMemoryTest, ETagAndVersionConditions)
+{
+    for (auto set : {
+        opendal_delete_options_set_if_match,
+        opendal_delete_options_set_if_none_match,
+        opendal_delete_options_set_if_version_match,
+        opendal_delete_options_set_if_version_not_match,
+    }) {
+        write("file");
+        opendal_delete_options* opts = opendal_delete_options_new();
+        set(opts, "v1");
+        EXPECT_EQ(delete_code("file", opts), OPENDAL_UNSUPPORTED);
+        EXPECT_EQ(delete_code("missing", opts), OPENDAL_UNSUPPORTED);
+        EXPECT_TRUE(exists("file"));
+        set(opts, nullptr);
+        EXPECT_EQ(delete_code("file", opts), -1);
+        EXPECT_FALSE(exists("file"));
+        opendal_delete_options_free(opts);
+    }
+}
+
+TEST_F(OpendalDeleteOptionsMemoryTest, IfNotChangedCopiesAndClearsMetadata)
+{
+    write("file");
+    opendal_metadata* meta = nullptr;
+    ASSERT_EQ(opendal_operator_stat(p, "file", &meta), nullptr);
+    opendal_delete_options* opts = opendal_delete_options_new();
+    opendal_delete_options_set_if_not_changed(opts, meta);
+    opendal_metadata_free(meta);
+    // Memory returns neither a version nor an ETag.
+    EXPECT_EQ(delete_code("file", opts), OPENDAL_CONFIG_INVALID);
+
+    meta = opendal_metadata_new_for_condition(nullptr, "\"original\"");
+    ASSERT_NE(meta, nullptr);
+    opendal_delete_options_set_if_not_changed(opts, meta);
+    opendal_metadata_free(meta);
+    opendal_delete_options_set_if_match(opts, "\"other\"");
+    EXPECT_EQ(delete_code("file", opts), OPENDAL_CONDITION_NOT_MATCH);
+    opendal_delete_options_set_if_match(opts, nullptr);
+    EXPECT_EQ(delete_code("file", opts), OPENDAL_UNSUPPORTED);
+    EXPECT_TRUE(exists("file"));
+
+    opendal_delete_options_set_if_not_changed(opts, nullptr);
     EXPECT_EQ(delete_code("file", opts), -1);
     EXPECT_FALSE(exists("file"));
     opendal_delete_options_free(opts);

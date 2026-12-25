@@ -32,6 +32,7 @@
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
@@ -784,6 +785,36 @@ class ReaderOptionsTempDir {
 
 }  // namespace
 
+TEST(OptionsTest, GetReaderRejectsDirectoriesOnFs) {
+  using ::testing::StartsWith;
+  using ::testing::ThrowsMessage;
+
+  ReaderOptionsTempDir dir;
+  opendal::Operator op("fs", {{"root", dir.path()}});
+  op.CreateDir("d/");
+  op.Write("d/file", "x");
+  op.CreateDir("empty_dir/");
+
+  for (const char *path : {"d", "empty_dir"}) {
+    EXPECT_THAT([&] { op.Read(path); },
+                ThrowsMessage<std::exception>(StartsWith("IsADirectory")))
+        << path;
+    EXPECT_THAT([&] { op.GetReader(path); },
+                ThrowsMessage<std::exception>(StartsWith("IsADirectory")))
+        << path;
+    EXPECT_THAT([&] { op.GetReader(path, opendal::ReaderOptions{}); },
+                ThrowsMessage<std::exception>(StartsWith("IsADirectory")))
+        << path;
+  }
+
+  op.Write("empty_file", "");
+  auto reader = op.GetReader("empty_file");
+  EXPECT_EQ(ReadToEnd(reader), "");
+
+  auto options_reader = op.GetReader("empty_file", opendal::ReaderOptions{});
+  EXPECT_EQ(ReadToEnd(options_reader), "");
+}
+
 TEST(OptionsTest, ReaderOptionsSucceedOnMemory) {
   opendal::Operator op("memory");
   op.Write("reader_succeed", "0123456789");
@@ -1511,4 +1542,154 @@ TEST(OptionsTest, RenameOptionsMissingSourceFailsWithNotFound) {
       [&] { op.Rename("missing", "destination", opendal::RenameOptions{}); },
       ThrowsMessage<std::exception>(StartsWith("NotFound")));
   EXPECT_EQ(op.Read("destination"), "world");
+}
+
+TEST(OptionsTest, DeleterOptionsPositionalInitializerReachesBridge) {
+  const opendal::DeleterOptions options{/*concurrent=*/4};
+
+  const auto ffi = opendal::utils::ToFfiOptions(options);
+
+  EXPECT_EQ(ffi.concurrent, std::size_t{4});
+}
+
+TEST(OptionsTest, DeleterOptionsStructuredBindingsKeepMemberOrder) {
+  opendal::DeleterOptions options;
+  auto &[concurrent] = options;
+
+  static_assert(
+      std::is_same_v<std::tuple<decltype(concurrent)>, std::tuple<std::size_t>>);
+
+  EXPECT_EQ(&concurrent, &options.concurrent);
+}
+
+TEST(OptionsTest, DefaultDeleterOptionsReachBridgeDefault) {
+  const opendal::DeleterOptions options;
+
+  const auto ffi = opendal::utils::ToFfiOptions(options);
+
+  EXPECT_EQ(ffi.concurrent, std::size_t{0});
+}
+
+TEST(OptionsTest, DeleterOptionsSucceedOnMemory) {
+  opendal::Operator op("memory");
+
+  for (const std::size_t concurrent : {std::size_t{0}, std::size_t{1},
+                                       std::size_t{4}}) {
+    const std::string prefix =
+        "deleter_opts_" + std::to_string(concurrent) + "/";
+    std::vector<std::string> paths;
+    for (int i = 0; i < 6; ++i) {
+      auto path = prefix + "file_" + std::to_string(i);
+      op.Write(path, "data");
+      ASSERT_TRUE(op.Exists(path));
+      paths.push_back(std::move(path));
+    }
+
+    opendal::DeleterOptions options;
+    options.concurrent = concurrent;
+    auto deleter = op.GetDeleter(options);
+    for (const auto &path : paths) {
+      deleter.Remove(path);
+    }
+    deleter.Close();
+
+    for (const auto &path : paths) {
+      EXPECT_FALSE(op.Exists(path)) << path;
+    }
+  }
+}
+
+TEST(OptionsTest, DeleterRemoveOptionsRecursiveAndUnsupportedOnMemory) {
+  using ::testing::AllOf;
+  using ::testing::HasSubstr;
+  using ::testing::StartsWith;
+  using ::testing::ThrowsMessage;
+
+  opendal::Operator op("memory");
+  op.Write("a/x", "x");
+  op.Write("a/sub/y", "y");
+  op.Write("ab/z", "z");
+
+  auto deleter = op.GetDeleter();
+
+  opendal::DeleteOptions recursive;
+  recursive.recursive = true;
+  deleter.Remove("a/", recursive);
+  deleter.Close();
+
+  EXPECT_FALSE(op.Exists("a/x"));
+  EXPECT_FALSE(op.Exists("a/sub/y"));
+  EXPECT_TRUE(op.Exists("ab/z"));
+
+  // `memory` does not advertise versioned deletes; the error leaves both the
+  // target object intact and the deleter handle usable for later calls.
+  ASSERT_FALSE(op.Info().delete_with_version);
+  opendal::DeleteOptions version;
+  version.version = "version";
+  EXPECT_THAT([&] { deleter.Remove("ab/z", version); },
+              ThrowsMessage<std::exception>(
+                  AllOf(StartsWith("Unsupported"),
+                        HasSubstr("with the arguments version."))));
+  EXPECT_TRUE(op.Exists("ab/z"));
+
+  deleter.Remove("ab/z");
+  deleter.Close();
+  EXPECT_FALSE(op.Exists("ab/z"));
+}
+
+TEST(OptionsTest, RestoreOptionsPositionalInitializerReachesBridge) {
+  const opendal::RestoreOptions options{
+      /*version=*/"version",
+      /*if_not_exists=*/true,
+  };
+
+  const auto ffi = opendal::utils::ToFfiOptions(options);
+
+  EXPECT_TRUE(ffi.version.has_value);
+  EXPECT_EQ(std::string(ffi.version.value), "version");
+  EXPECT_TRUE(ffi.if_not_exists);
+}
+
+TEST(OptionsTest, RestoreOptionsStructuredBindingsKeepMemberOrder) {
+  opendal::RestoreOptions options;
+  auto &[version, if_not_exists] = options;
+
+  static_assert(
+      std::is_same_v<std::tuple<decltype(version), decltype(if_not_exists)>,
+                     std::tuple<OptionalString, bool>>);
+
+  EXPECT_EQ(&version, &options.version);
+  EXPECT_EQ(&if_not_exists, &options.if_not_exists);
+}
+
+TEST(OptionsTest, DefaultRestoreOptionsReachBridgeAbsent) {
+  const opendal::RestoreOptions options;
+  EXPECT_FALSE(options.version.has_value());
+  EXPECT_FALSE(options.if_not_exists);
+
+  const auto ffi = opendal::utils::ToFfiOptions(options);
+
+  EXPECT_FALSE(ffi.version.has_value);
+  EXPECT_FALSE(ffi.if_not_exists);
+}
+
+TEST(OptionsTest, RestoreOptionsErrorsOnMemory) {
+  using ::testing::StartsWith;
+  using ::testing::ThrowsMessage;
+
+  opendal::Operator op("memory");
+  ASSERT_FALSE(op.Info().restore);
+
+  EXPECT_THAT([&] { op.Restore("file"); },
+              ThrowsMessage<std::exception>(StartsWith("Unsupported")));
+  EXPECT_THAT([&] { op.Restore("file", opendal::RestoreOptions{}); },
+              ThrowsMessage<std::exception>(StartsWith("Unsupported")));
+
+  opendal::RestoreOptions if_not_exists_only;
+  if_not_exists_only.if_not_exists = true;
+  EXPECT_THAT([&] { op.Restore("file", if_not_exists_only); },
+              ThrowsMessage<std::exception>(StartsWith("ConfigInvalid")));
+
+  EXPECT_THAT([&] { op.Restore("dir/"); },
+              ThrowsMessage<std::exception>(StartsWith("IsADirectory")));
 }

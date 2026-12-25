@@ -18,6 +18,7 @@
 #[cfg(feature = "async")]
 mod r#async;
 mod capability;
+mod deleter;
 mod layer;
 mod lister;
 mod metadata;
@@ -38,10 +39,14 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use anyhow::Result;
+use deleter::Deleter;
 use lister::Lister;
 use opendal as od;
 use reader::Reader;
 use writer::Writer;
+
+#[cfg(feature = "testing")]
+use test_support::{FlakyDeleterFixture, MockRestoreFixture};
 
 static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
@@ -106,6 +111,10 @@ mod ffi {
         type FfiCopyOptions = crate::options::ffi::FfiCopyOptions;
         #[namespace = "opendal::ffi::options"]
         type FfiRenameOptions = crate::options::ffi::FfiRenameOptions;
+        #[namespace = "opendal::ffi::options"]
+        type FfiDeleterOptions = crate::options::ffi::FfiDeleterOptions;
+        #[namespace = "opendal::ffi::options"]
+        type FfiRestoreOptions = crate::options::ffi::FfiRestoreOptions;
     }
 
     extern "Rust" {
@@ -113,6 +122,7 @@ mod ffi {
         type Reader;
         type Lister;
         type Writer;
+        type Deleter;
         type LayerBuilder;
 
         fn layer_builder_new() -> Box<LayerBuilder>;
@@ -154,6 +164,8 @@ mod ffi {
             dst: &str,
             opts: FfiRenameOptions,
         ) -> Result<()>;
+        fn restore(self: &Operator, path: &str) -> Result<()>;
+        fn restore_options(self: &Operator, path: &str, opts: FfiRestoreOptions) -> Result<()>;
         fn remove(self: &Operator, path: &str) -> Result<()>;
         fn remove_options(self: &Operator, path: &str, opts: FfiDeleteOptions) -> Result<()>;
         fn remove_all(self: &Operator, paths: Vec<String>) -> Result<()>;
@@ -176,6 +188,8 @@ mod ffi {
             path: &str,
             opts: FfiWriteOptions,
         ) -> Result<*mut Writer>;
+        fn deleter(self: &Operator) -> Result<*mut Deleter>;
+        fn deleter_options(self: &Operator, opts: FfiDeleterOptions) -> Result<*mut Deleter>;
         fn info(self: &Operator) -> Result<Capability>;
         fn hints(self: &Operator) -> Result<Hints>;
 
@@ -192,6 +206,20 @@ mod ffi {
         unsafe fn delete_lister(lister: *mut Lister);
         fn next(self: &mut Lister) -> Result<OptionalEntry>;
 
+        unsafe fn delete_deleter(deleter: *mut Deleter);
+        fn remove(self: &mut Deleter, path: &str) -> Result<()>;
+        fn remove_options(self: &mut Deleter, path: &str, opts: FfiDeleteOptions) -> Result<()>;
+        fn close(self: &mut Deleter) -> Result<()>;
+
+        #[cfg(feature = "testing")]
+        fn new_test_operator_with_capability_overrides(
+            scheme: &str,
+            configs: Vec<HashMapValue>,
+            layers: &LayerBuilder,
+            capability_overrides: &str,
+        ) -> Result<*mut Operator>;
+        #[cfg(feature = "testing")]
+        fn test_cleanup_path_versions(op: &Operator, path: &str) -> Result<()>;
         #[cfg(feature = "testing")]
         fn new_test_hanging_operator(layers: &LayerBuilder) -> Result<*mut Operator>;
         #[cfg(feature = "testing")]
@@ -203,6 +231,45 @@ mod ffi {
             path: &str,
             content_language: &str,
         ) -> Result<*mut Operator>;
+        #[cfg(feature = "testing")]
+        type FlakyDeleterFixture;
+        #[cfg(feature = "testing")]
+        fn new_test_flaky_deleter_fixture(
+            fail_delete_times: u64,
+            fail_close_times: u64,
+        ) -> Result<Box<FlakyDeleterFixture>>;
+        #[cfg(feature = "testing")]
+        fn take_operator(self: &mut FlakyDeleterFixture) -> Result<*mut Operator>;
+        #[cfg(feature = "testing")]
+        fn delete_count(self: &FlakyDeleterFixture) -> u64;
+        #[cfg(feature = "testing")]
+        fn close_count(self: &FlakyDeleterFixture) -> u64;
+        #[cfg(feature = "testing")]
+        fn drop_count(self: &FlakyDeleterFixture) -> u64;
+        #[cfg(feature = "testing")]
+        type MockRestoreFixture;
+        #[cfg(feature = "testing")]
+        fn new_test_restore_fixture(
+            cap_restore: bool,
+            cap_restore_with_version: bool,
+            cap_restore_with_if_not_exists: bool,
+        ) -> Result<Box<MockRestoreFixture>>;
+        #[cfg(feature = "testing")]
+        fn take_operator(self: &mut MockRestoreFixture) -> Result<*mut Operator>;
+        #[cfg(feature = "testing")]
+        fn set_error(self: &MockRestoreFixture, kind: &str, message: &str) -> Result<()>;
+        #[cfg(feature = "testing")]
+        fn clear_error(self: &MockRestoreFixture);
+        #[cfg(feature = "testing")]
+        fn call_count(self: &MockRestoreFixture) -> u64;
+        #[cfg(feature = "testing")]
+        fn last_path(self: &MockRestoreFixture) -> String;
+        #[cfg(feature = "testing")]
+        fn last_has_version(self: &MockRestoreFixture) -> bool;
+        #[cfg(feature = "testing")]
+        fn last_version(self: &MockRestoreFixture) -> String;
+        #[cfg(feature = "testing")]
+        fn last_if_not_exists(self: &MockRestoreFixture) -> bool;
     }
 }
 
@@ -241,6 +308,26 @@ fn new_operator(
 }
 
 #[cfg(feature = "testing")]
+fn new_test_operator_with_capability_overrides(
+    scheme: &str,
+    configs: Vec<ffi::HashMapValue>,
+    layers: &LayerBuilder,
+    capability_overrides: &str,
+) -> Result<*mut Operator> {
+    test_support::new_operator_with_capability_overrides(
+        scheme,
+        configs,
+        layers,
+        capability_overrides,
+    )
+}
+
+#[cfg(feature = "testing")]
+fn test_cleanup_path_versions(op: &Operator, path: &str) -> Result<()> {
+    test_support::cleanup_path_versions(op, path)
+}
+
+#[cfg(feature = "testing")]
 fn new_test_hanging_operator(layers: &LayerBuilder) -> Result<*mut Operator> {
     test_support::new_hanging_operator(layers)
 }
@@ -258,6 +345,27 @@ fn test_retryable_attempt_count() -> u64 {
 #[cfg(feature = "testing")]
 fn new_test_content_language_operator(path: &str, content_language: &str) -> Result<*mut Operator> {
     test_support::new_content_language_operator(path, content_language)
+}
+
+#[cfg(feature = "testing")]
+fn new_test_flaky_deleter_fixture(
+    fail_delete_times: u64,
+    fail_close_times: u64,
+) -> Result<Box<FlakyDeleterFixture>> {
+    test_support::new_flaky_deleter_fixture(fail_delete_times, fail_close_times)
+}
+
+#[cfg(feature = "testing")]
+fn new_test_restore_fixture(
+    cap_restore: bool,
+    cap_restore_with_version: bool,
+    cap_restore_with_if_not_exists: bool,
+) -> Result<Box<MockRestoreFixture>> {
+    test_support::new_restore_fixture(
+        cap_restore,
+        cap_restore_with_version,
+        cap_restore_with_if_not_exists,
+    )
 }
 
 unsafe fn delete_operator(op: *mut Operator) {
@@ -288,6 +396,14 @@ unsafe fn delete_lister(lister: *mut Lister) {
     if !lister.is_null() {
         unsafe {
             drop(Box::from_raw(lister));
+        }
+    }
+}
+
+unsafe fn delete_deleter(deleter: *mut Deleter) {
+    if !deleter.is_null() {
+        unsafe {
+            drop(Box::from_raw(deleter));
         }
     }
 }
@@ -338,6 +454,14 @@ impl Operator {
         Ok(self.0.rename_options(src, dst, opts.into())?)
     }
 
+    fn restore(&self, path: &str) -> Result<()> {
+        Ok(self.0.restore(path)?)
+    }
+
+    fn restore_options(&self, path: &str, opts: ffi::FfiRestoreOptions) -> Result<()> {
+        Ok(self.0.restore_options(path, opts.into())?)
+    }
+
     // We can't name it to delete because it's a keyword in C++
     fn remove(&self, path: &str) -> Result<()> {
         Ok(self.0.delete(path)?)
@@ -374,6 +498,9 @@ impl Operator {
 
     fn reader(&self, path: &str) -> Result<*mut Reader> {
         let meta = self.0.stat(path)?;
+        if meta.is_dir() {
+            return Err(self.reader_directory_error(path).into());
+        }
         let reader = Box::into_raw(Box::new(Reader::new(
             self.0.reader(path)?,
             meta.content_length(),
@@ -394,7 +521,11 @@ impl Operator {
                     if_unmodified_since: opts.if_unmodified_since,
                     ..Default::default()
                 };
-                self.0.stat_options(path, stat_opts)?.content_length()
+                let meta = self.0.stat_options(path, stat_opts)?;
+                if meta.is_dir() {
+                    return Err(self.reader_directory_error(path).into());
+                }
+                meta.content_length()
             }
         };
         let reader = Box::into_raw(Box::new(Reader::new(
@@ -402,6 +533,13 @@ impl Operator {
             content_length,
         )));
         Ok(reader)
+    }
+
+    fn reader_directory_error(&self, path: &str) -> od::Error {
+        od::Error::new(od::ErrorKind::IsADirectory, "read path is a directory")
+            .with_operation("Operator::reader")
+            .with_context("service", self.0.info().scheme())
+            .with_context("path", od::raw::normalize_path(path))
     }
 
     fn lister(&self, path: &str) -> Result<*mut Lister> {
@@ -422,6 +560,16 @@ impl Operator {
     fn writer_options(&self, path: &str, opts: ffi::FfiWriteOptions) -> Result<*mut Writer> {
         let writer = Box::into_raw(Box::new(Writer(self.0.writer_options(path, opts.into())?)));
         Ok(writer)
+    }
+
+    fn deleter(&self) -> Result<*mut Deleter> {
+        let deleter = Box::into_raw(Box::new(Deleter(self.0.deleter()?)));
+        Ok(deleter)
+    }
+
+    fn deleter_options(&self, opts: ffi::FfiDeleterOptions) -> Result<*mut Deleter> {
+        let deleter = Box::into_raw(Box::new(Deleter(self.0.deleter_options(opts.into())?)));
+        Ok(deleter)
     }
 
     fn info(&self) -> Result<capability::ffi::Capability> {

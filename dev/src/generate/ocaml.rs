@@ -38,7 +38,7 @@ pub fn generate(workspace_dir: &Path) -> Result<()> {
 }
 
 fn generate_capability(workspace_dir: &Path) -> Result<()> {
-    let source = workspace_dir.join("core/core/src/types/capability.rs");
+    let source = workspace_dir.join("rust/core/src/types/capability.rs");
     let manifest = capability::parse_manifest(&source)?;
     for (name, rust_type, entries) in [
         ("capability", "Capability", manifest.fields),
@@ -62,9 +62,18 @@ fn render_capability_view(
     let mut env = Environment::new();
     env.add_filter("ocaml_doc", ocaml_doc);
     env.add_filter("ocaml_doc_comment", ocaml_doc_comment);
-    env.add_template("capability_rs", include_str!("ocaml/capability_rs.j2"))?;
-    env.add_template("capability_ml", include_str!("ocaml/capability_ml.j2"))?;
-    env.add_template("capability_mli", include_str!("ocaml/capability_mli.j2"))?;
+    env.add_template_owned(
+        "capability_rs",
+        include_str!("ocaml/capability_rs.j2").replace("\r\n", "\n"),
+    )?;
+    env.add_template_owned(
+        "capability_ml",
+        include_str!("ocaml/capability_ml.j2").replace("\r\n", "\n"),
+    )?;
+    env.add_template_owned(
+        "capability_mli",
+        include_str!("ocaml/capability_mli.j2").replace("\r\n", "\n"),
+    )?;
 
     let outputs = [
         (
@@ -84,14 +93,23 @@ fn render_capability_view(
 }
 
 fn generate_metadata(workspace_dir: &Path) -> Result<()> {
-    let source = workspace_dir.join("core/core/src/types/metadata.rs");
+    let source = workspace_dir.join("rust/core/src/types/metadata.rs");
     let accessors = metadata_accessors(metadata::parse(&source)?)?;
 
     let mut env = Environment::new();
     env.add_filter("ocaml_doc", ocaml_doc);
-    env.add_template("metadata_rs", include_str!("ocaml/metadata_rs.j2"))?;
-    env.add_template("metadata_ml", include_str!("ocaml/metadata_ml.j2"))?;
-    env.add_template("metadata_mli", include_str!("ocaml/metadata_mli.j2"))?;
+    env.add_template_owned(
+        "metadata_rs",
+        include_str!("ocaml/metadata_rs.j2").replace("\r\n", "\n"),
+    )?;
+    env.add_template_owned(
+        "metadata_ml",
+        include_str!("ocaml/metadata_ml.j2").replace("\r\n", "\n"),
+    )?;
+    env.add_template_owned(
+        "metadata_mli",
+        include_str!("ocaml/metadata_mli.j2").replace("\r\n", "\n"),
+    )?;
 
     let outputs = [
         ("metadata_rs", "bindings/ocaml/src/operator/metadata.rs"),
@@ -254,7 +272,7 @@ mod tests {
 
     #[test]
     fn test_metadata_accessors_keep_derived_after_mode() {
-        let path = crate::workspace_dir().join("core/core/src/types/metadata.rs");
+        let path = crate::workspace_dir().join("rust/core/src/types/metadata.rs");
         let accessors = metadata_accessors(metadata::parse(&path).unwrap()).unwrap();
 
         let names: Vec<&str> = accessors.iter().map(|a| a.name.as_str()).collect();

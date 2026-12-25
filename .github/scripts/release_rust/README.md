@@ -7,7 +7,7 @@ This directory contains the planning logic for the Rust crates.io release workfl
 After the repository split, Rust crates are no longer represented by a short hand-maintained list.
 The release workflow needs to:
 
-- discover all publishable Rust crates under `core/` and `integrations/`
+- discover all publishable Rust crates under `rust/` and `integrations/`
 - exclude crates with `publish = false`
 - publish them in dependency order so local path dependencies are already available on crates.io
 - package crates without repo-local dev-dependencies so same-version dev-dependency cycles don't block publishing
@@ -18,12 +18,12 @@ Keeping this logic in a standalone script makes it testable and keeps the workfl
 
 The planner scans:
 
-- `core/Cargo.toml`
-- `core/core/Cargo.toml`
-- `core/testkit/Cargo.toml`
-- `core/executors/*/Cargo.toml`
-- `core/layers/*/Cargo.toml`
-- `core/services/*/Cargo.toml`
+- `rust/opendal/Cargo.toml`
+- `rust/core/Cargo.toml`
+- `rust/testkit/Cargo.toml`
+- `rust/executors/*/Cargo.toml`
+- `rust/layers/*/Cargo.toml`
+- `rust/services/*/Cargo.toml`
 - `integrations/*/Cargo.toml`
 
 It reads local `dependencies`, `build-dependencies`, and target-specific variants of those tables

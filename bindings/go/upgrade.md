@@ -26,6 +26,45 @@ The first operator initializes the library for the process. Restart the process
 to change the library or retry a failed load.
 See the [source build instructions](CONTRIBUTING.md#run-the-guide).
 
+Use `op.Read(ctx, path, opendal.ReadWithRangeSuffix(8))` to read the last
+8 bytes of a file, or the whole file if it is shorter.
+
+The first operator resolves `opendal_read_options_set_range_suffix` and the
+native setters for `ReadWithLimit`, `ReadWithIfVersionMatch`, and
+`ReadWithIfVersionNotMatch` even if you omit these options. Rebuild or
+upgrade any externally supplied `libopendal_c` to match the Go binding,
+whether you set `OPENDAL_C_LIB_PATH` or use the system loader.
+
+The first operator also resolves `opendal_operator_rename_with_options_and_cancel`
+and the `opendal_rename_options_*` functions, even for callers that only use
+`Operator.Rename`. Upgrade your external `libopendal_c` with the Go binding.
+Bundled releases already pair the two. Use `Operator.RenameWithOptions` with
+`RenameWithIfNotExists(true)` to protect an existing destination.
+
+#### Full-file checksum metadata
+
+Rebuild or upgrade an external `libopendal_c` with the Go binding. The first
+operator resolves both `opendal_stat_options_set_checksum` and
+`opendal_metadata_checksum` even if you never request a checksum.
+Bundled releases include the matching library.
+
+Use `op.Stat(ctx, path, opendal.StatWithChecksum(true))` to request a stored
+full-file checksum. The hint defaults to `false`. Services can ignore it or
+return a checksum by default. After a successful stat, call
+`algorithm, digest, ok := meta.Checksum()`.
+When `ok` is true, `digest` is a Go-owned copy of the raw bytes.
+
+#### Deleter concurrency
+
+Use `op.DeleterWithOptions(ctx, opendal.DeleterWithConcurrent(4))` to allow
+up to four in-flight backend tasks. Existing `Deleter` and `WithDeleter`
+calls keep their signatures and run one backend task at a time.
+
+The first operator resolves `opendal_operator_deleter_with_options` and the
+`opendal_deleter_options_*` symbols even if you omit the option. Rebuild or
+upgrade an external `libopendal_c` to match the Go binding. Bundled releases
+include the matching library.
+
 #### `opendal_capability` layout
 
 Go v0.2.0 requires native ABI 2 and a capability snapshot of at least 72 bytes.
@@ -49,15 +88,97 @@ Pass best-effort options such as `WriteWithContentType`,
 ignore them. See the [C upgrade guide](../c/upgrade.md#opendal_capability-abi-change)
 for the native snapshot layout.
 
+#### Restore a file
+
+Use `Operator.Restore(ctx, path)` to recover a deleted file. To recover a
+specific version only while the path is empty, pass `RestoreWithVersion(id)`
+and `RestoreWithIfNotExists(true)` together.
+
+The first operator resolves `opendal_operator_restore_with_cancel` and the
+`opendal_restore_options_*` functions even if you never call `Restore`.
+Upgrade or rebuild an external `libopendal_c` alongside the Go binding.
+Bundled releases include the matching library.
+
 #### Native operation options
 
 The C list, stat, delete, read, reader, write, and copy options are now opaque
 handles that own their strings and write metadata. Go callers continue to use
 the existing functional options.
 
+`StatWithIfVersionMatch` and `StatWithIfVersionNotMatch` condition `Stat` on
+an object's version. For `Reader`, use `ReaderWithIfVersionMatch` or
+`ReaderWithIfVersionNotMatch`. The first operator resolves all four native
+setters even if you never call `Stat` or `Reader`. Rebuild or upgrade an
+external `libopendal_c` to match the Go binding. Bundled releases include
+the matching library.
+
+Use `DeleteWithIfMatch` and `DeleteWithIfNoneMatch` to check the current
+ETag before deleting an object. Rebuild or upgrade an external `libopendal_c`
+with the Go binding. The first operator resolves both setters even when you
+omit these options.
+
+`WriteWithContentLanguage("fr-CA, en")` sets the best-effort Content-Language
+header. If you supply `libopendal_c` externally, upgrade or rebuild it to match
+the Go binding. The first operator resolves `opendal_write_options_set_content_language`
+even when you omit this option. Bundled releases include the matching library.
+
+`DeleteWithIfVersionMatch` and `DeleteWithIfVersionNotMatch` check the
+current version at deletion time. `DeleteWithVersion` selects a stored version.
+The first operator resolves both new setters even for unconditional deletes.
+Rebuild or upgrade an external `libopendal_c` to match the Go binding.
+
+Pass a previous `Stat` result to `DeleteWithIfNotChanged` to guard a delete
+with the object's version or ETag. Rebuild or upgrade an external `libopendal_c`
+to match the Go binding. The first operator resolves `opendal_metadata_new_for_condition`
+and `opendal_delete_options_set_if_not_changed` even if you omit the option.
+
+`Write` and `Writer` accept `WriteWithExpires(time.Duration)` to override
+the service's default TTL for one write. Rebuild or upgrade an external
+`libopendal_c` to match the Go binding. The first operator resolves
+`opendal_write_options_set_expires` even when you omit the option.
+
+Pass the result of `Stat` to `WriteWithIfNotChanged` to condition a `Write` or
+`Writer` on the saved version or ETag. Rebuild or upgrade an external
+`libopendal_c` to match the Go binding. The first operator resolves
+`opendal_metadata_new_for_condition` and `opendal_write_options_set_if_not_changed`
+even for unconditional writes. Bundled releases include the matching library.
+
+`Write` and `Writer` accept `WriteWithIfVersionMatch` and
+`WriteWithIfVersionNotMatch`. If you supply `libopendal_c` externally, rebuild
+or upgrade it alongside the Go binding. The first operator resolves
+`opendal_write_options_set_if_version_match` and
+`opendal_write_options_set_if_version_not_match` even for unconditional writes.
+
+`CopyWithIfNoneMatch`, `CopyWithIfVersionMatch` and `CopyWithIfVersionNotMatch`
+apply to the destination of `Copy` and `Copier`. Rebuild or upgrade an external
+`libopendal_c` alongside the Go binding. The first operator resolves these
+setters even if you never copy an object.
+
+Pass the destination's `Stat` result to `CopyWithIfNotChanged` on `Copy` or
+`Copier`. The first operator resolves `opendal_metadata_new_for_condition`
+and `opendal_copy_options_set_if_not_changed` even if you omit this option.
+Rebuild or upgrade any external `libopendal_c` alongside the Go binding.
+
 Use `CopyWithReplaceMetadata(true)` with `Copy` or `Copier` to clear the
 copied metadata, including for a same-path copy. Check the operator's
 `CopyWithReplaceMetadata()` capability before enabling the option.
+
+Use `CopyWithContentType` and `CopyWithContentLanguage` with
+`CopyWithReplaceMetadata(true)` to request destination headers. Services
+apply them on a best-effort basis. Rebuild or upgrade an external `libopendal_c`
+to match the Go binding. The first operator resolves both setters even when
+you omit these options.
+
+Use `CopyWithUserMetadata` with `CopyWithReplaceMetadata(true)` to supply the
+complete destination user metadata for `Copy` or `Copier`. A nil map leaves
+this option unset. An empty, non-nil map requires `CopyWithUserMetadata()`
+support. Rebuild or upgrade an external `libopendal_c` alongside the Go binding.
+The first operator resolves `opendal_copy_options_set_user_metadata` even if
+you omit the option.
+
+If you supply your own `libopendal_c`, rebuild or upgrade it to match the Go
+binding. The first operator loads `opendal_list_options_set_glob` even if you
+never call `ListWithGlob`. Bundled releases include the matching library.
 
 #### `context.Context` parameter on I/O operations
 

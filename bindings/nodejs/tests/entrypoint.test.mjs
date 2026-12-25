@@ -20,7 +20,9 @@
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import ts from 'typescript'
 import { describe, expect, test } from 'vitest'
 
 import defaultExport, * as esm from 'opendal'
@@ -41,6 +43,35 @@ function parseRuntimeExportsFromDts() {
     }
   }
   return names.sort()
+}
+
+function typeCheckModule(fileName, source, extraOptions = {}) {
+  const virtualFile = path.join(packageDirectory, fileName)
+  const options = {
+    module: ts.ModuleKind.NodeNext,
+    moduleResolution: ts.ModuleResolutionKind.NodeNext,
+    target: ts.ScriptTarget.ES2022,
+    strict: true,
+    noEmit: true,
+    types: ['node'],
+    ...extraOptions,
+  }
+  const baseHost = ts.createCompilerHost(options)
+  const canonicalVirtualFile = baseHost.getCanonicalFileName(path.resolve(virtualFile))
+  const isVirtual = (candidate) => baseHost.getCanonicalFileName(path.resolve(candidate)) === canonicalVirtualFile
+  const host = {
+    ...baseHost,
+    getCurrentDirectory: () => packageDirectory,
+    fileExists: (candidate) => (isVirtual(candidate) ? true : baseHost.fileExists(candidate)),
+    readFile: (candidate) => (isVirtual(candidate) ? source : baseHost.readFile(candidate)),
+    getSourceFile: (candidate, languageVersion, onError, shouldCreateNewSourceFile) =>
+      isVirtual(candidate)
+        ? ts.createSourceFile(candidate, source, languageVersion)
+        : baseHost.getSourceFile(candidate, languageVersion, onError, shouldCreateNewSourceFile),
+    writeFile: () => {},
+  }
+  const program = ts.createProgram([virtualFile], options, host)
+  return ts.getPreEmitDiagnostics(program)
 }
 
 describe('entrypoint exports parity', () => {
@@ -106,6 +137,77 @@ describe('entrypoint exports parity', () => {
     expect(new cjs.layers.RetryLayer().build()).toBeTruthy()
     expect(new cjs.layers.ThrottleLayer(1024, 2048).build()).toBeTruthy()
     expect(new cjs.layers.TimeoutLayer().build()).toBeTruthy()
+  })
+
+  test('index.d.ts declares layers namespace with every layer constructor', () => {
+    const constructorChecks = declaredLayers
+      .map((name) => `const check${name}: typeof ${name} = layers.${name}; void check${name}`)
+      .join('\n')
+    const validSource = `
+      import {
+        ${declaredLayers.join(',\n        ')},
+        layers,
+        Operator,
+      } from 'opendal'
+
+      ${constructorChecks}
+
+      const op = new Operator('memory')
+      op.layer(new layers.CapabilityOverrideLayer('read=false').build())
+        .layer(new layers.ConcurrentLimitLayer(4).build())
+        .layer(new layers.LoggingLayer().build())
+        .layer(new layers.RetryLayer().build())
+        .layer(new layers.ThrottleLayer(1024, 2048).build())
+        .layer(new layers.TimeoutLayer().build())
+    `
+    const diagnostics = typeCheckModule('__entrypoint_layers_typecheck__.mts', validSource)
+    expect(diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'))).toEqual([])
+
+    const invalidDiagnostics = typeCheckModule(
+      '__entrypoint_layers_invalid_typecheck__.mts',
+      `import { layers } from 'opendal'\nvoid new layers.NonExistentLayer()\n`,
+    )
+    expect(invalidDiagnostics.some((d) => d.code === 2339)).toBe(true)
+  })
+
+  test('runtime enums type-check under isolatedModules and expose runtime values', () => {
+    const source = `
+      import { EntryMode, ErrorKind, isOpenDALError, Operator } from 'opendal'
+
+      const op = new Operator('memory')
+      const mode: EntryMode | null = op.statSync('file').mode
+      const isFile: boolean = mode === EntryMode.FILE
+      const isDir: boolean = mode === EntryMode.DIR
+      const unknownMode: EntryMode = EntryMode.Unknown
+      void isFile
+      void isDir
+      void unknownMode
+
+      try {
+        op.statSync('missing')
+      } catch (err: unknown) {
+        if (isOpenDALError(err)) {
+          const isNotFound: boolean = err.kind === ErrorKind.NotFound
+          void isNotFound
+        }
+      }
+    `
+    const diagnostics = typeCheckModule('__entrypoint_enums_isolated_modules__.mts', source, {
+      isolatedModules: true,
+    })
+    expect(diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'))).toEqual([])
+
+    const op = new esm.Operator('memory')
+    op.writeSync('entry-mode-file', 'hello')
+    op.createDirSync('entry-mode-dir/')
+    expect(esm.EntryMode.FILE).toBe(0)
+    expect(esm.EntryMode.DIR).toBe(1)
+    expect(esm.EntryMode.Unknown).toBe(2)
+    expect(cjs.EntryMode).toBe(esm.EntryMode)
+    expect(op.statSync('entry-mode-file').mode).toBe(esm.EntryMode.FILE)
+    expect(op.statSync('entry-mode-dir/').mode).toBe(esm.EntryMode.DIR)
+    expect(esm.ErrorKind.NotFound).toBe('NotFound')
+    expect(cjs.ErrorKind).toBe(esm.ErrorKind)
   })
 
   test('CJS stream wrappers handle errors, string encodings, and destroy in isolation', () => {

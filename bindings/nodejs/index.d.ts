@@ -18,7 +18,15 @@
  */
 
 import { Readable, ReadableOptions, Writable, WritableOptions } from 'node:stream'
-import type { ErrorKind } from './generated'
+import type {
+  CapabilityOverrideLayer,
+  ConcurrentLimitLayer,
+  ErrorKind,
+  LoggingLayer,
+  RetryLayer,
+  ThrottleLayer,
+  TimeoutLayer,
+} from './generated'
 
 export type RetryStatus = 'Permanent' | 'Temporary' | 'Persistent'
 
@@ -31,6 +39,16 @@ export interface OpenDALError extends Error {
 
 /** Check whether a caught value is an Error with OpenDAL metadata. */
 export function isOpenDALError(value: unknown): value is OpenDALError
+
+/** Built-in layer constructors grouped under a single namespace object. */
+export const layers: {
+  readonly CapabilityOverrideLayer: typeof CapabilityOverrideLayer
+  readonly ConcurrentLimitLayer: typeof ConcurrentLimitLayer
+  readonly LoggingLayer: typeof LoggingLayer
+  readonly RetryLayer: typeof RetryLayer
+  readonly ThrottleLayer: typeof ThrottleLayer
+  readonly TimeoutLayer: typeof TimeoutLayer
+}
 
 declare module './generated' {
   interface BlockingReader {

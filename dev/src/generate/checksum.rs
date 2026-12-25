@@ -15,7 +15,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-//! Binding names for the checksum types of `core/core/src/types/checksum.rs`.
+//! Binding names for the checksum types of `rust/core/src/types/checksum.rs`.
 //!
 //! Core `ChecksumAlgo` and `WriteChecksum` are `#[non_exhaustive]`, so a
 //! binding cannot match them exhaustively. Bindings map them through the
@@ -63,7 +63,7 @@ pub const WRITE_CHECKSUMS: &[(&str, WriteChecksumForm)] = &[
 ];
 
 /// Fail when core `ChecksumAlgo` or `WriteChecksum`, parsed from the text of
-/// `core/core/src/types/checksum.rs`, has a variant that
+/// `rust/core/src/types/checksum.rs`, has a variant that
 /// [`CHECKSUM_ALGORITHMS`] or [`WRITE_CHECKSUMS`] does not list, or lacks one
 /// that they list.
 pub fn check_checksum_variants(text: &str) -> Result<()> {
@@ -158,7 +158,7 @@ mod tests {
     use super::*;
 
     fn core_path() -> std::path::PathBuf {
-        crate::workspace_dir().join("core/core/src/types/checksum.rs")
+        crate::workspace_dir().join("rust/core/src/types/checksum.rs")
     }
 
     #[test]
@@ -182,7 +182,9 @@ mod tests {
     /// fails generation, and so does a listed variant that core removes.
     #[test]
     fn test_checksum_variants_reject_core_drift() {
-        let core = fs::read_to_string(core_path()).unwrap();
+        let core = fs::read_to_string(core_path())
+            .unwrap()
+            .replace("\r\n", "\n");
         check_checksum_variants(&core).unwrap();
         let cases = [
             (

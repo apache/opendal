@@ -40,9 +40,10 @@ fn parse_timeout_secs(name: &str, secs: f64) -> PyResult<Duration> {
 /// A layer that adds timeouts to operations.
 ///
 /// Timeouts prevent slow or stalled work from hanging indefinitely, for
-/// example when a TCP connection stops emitting IO events. Control
-/// operations (such as `stat` and `delete`) and IO operations (such as
-/// `read` and `write`) are bounded by separate timeouts.
+/// example when a TCP connection stops emitting IO events. ``timeout``
+/// applies to control operations such as ``stat`` and ``rename``.
+/// ``io_timeout`` applies to each I/O step in operations such as ``read``,
+/// ``write`` and ``delete``.
 ///
 /// Notes
 /// -----
@@ -65,10 +66,11 @@ impl TimeoutLayer {
     /// ----------
     /// timeout : Optional[float]
     ///     Timeout (in seconds) for control operations like ``stat`` and
-    ///     ``delete``. Must be a positive, finite number. Defaults to ``60.0``.
+    ///     ``rename``. Must be a positive, finite number. Defaults to ``60.0``.
     /// io_timeout : Optional[float]
-    ///     Timeout (in seconds) for IO operations like ``read`` and
-    ///     ``write``. Must be a positive, finite number. Defaults to ``10.0``.
+    ///     Timeout (in seconds) for each I/O step in operations like ``read``,
+    ///     ``write`` and ``delete``. Must be a positive, finite number.
+    ///     Defaults to ``10.0``.
     ///
     /// Returns
     /// -------

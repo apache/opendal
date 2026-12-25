@@ -12,7 +12,7 @@ python3 .github/scripts/release_rust/plan.py
 
 Release safety requirements from the 0.56.0 cycle:
 
-- `core/testkit` / `opendal-testkit` must be in the Rust publish plan when top-level `opendal` references it through the `tests` feature.
+- `rust/testkit` / `opendal-testkit` must be in the Rust publish plan when top-level `opendal` references it through the `tests` feature.
 - Publish helpers must use `cargo publish --package <name>` rather than relying on workspace defaults.
 - Repo-local `dev-dependencies` can break packaging even with `cargo publish --no-verify`; use `.github/scripts/release_rust/publish.py` and keep its tests green.
 - The bootstrap workflow must succeed before RC tagging, and it must be rerun if the publish plan later gains a crate.

@@ -30,9 +30,9 @@ rust-version = "1.95"
 [dependencies]
 anyhow = "1"
 bytes = { version = "1.4.0" }
-dav-server = { version = "0.12.0" }
+dav-server = { version = "0.12.1" }
 futures = "0.3"
-opendal-core = { version = "0.60.0", path = "../../core/core", default-features = false, features = [
+opendal-core = { version = "0.60.0", path = "../../rust/core", default-features = false, features = [
   "auto-simulate",
 ] }
 
@@ -41,7 +41,7 @@ http = "1.4"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
-opendal = { version = "0.60.0", path = "../../core", features = [
+opendal = { version = "0.60.0", path = "../../rust/opendal", features = [
   "services-fs",
   "services-http",
 ] }

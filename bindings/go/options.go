@@ -95,12 +95,50 @@ func ListWithDeleted(deleted bool) WithListFn {
 	}
 }
 
+// ListWithGlob sets the glob option.
+//
+// Filter entries with a case-sensitive Unix shell style glob pattern.
+//
+// The pattern is relative to the listed directory, or to the parent
+// directory when the list path is a prefix without a trailing slash.
+// Entries must also satisfy the list prefix. The pattern determines which
+// depths can match, independently of `ListWithRecursive`.
+//
+//   - `*` matches zero or more characters within one path component.
+//   - `?` matches one Unicode scalar value within one path component.
+//   - `**` matches zero or more path components and must occupy a whole component.
+//   - `{a,b}` matches either alternative within a component.
+//   - `[ab]`, `[a-z]`, and `[!a-z]` match character sets, ranges, and negated sets.
+//   - A backslash escapes the next character within a component.
+//   - A trailing slash restricts matches to directories.
+//
+// Requires `Capability.ListWithGlob`. Services with native glob
+// support handle patterns directly; otherwise OpenDAL evaluates patterns
+// client-side. Combining a multi-directory pattern with
+// `ListWithStartAfter`, `ListWithVersions`, or `ListWithDeleted` during client-side simulation
+// also requires `Capability.ListWithRecursive`.
+// Empty or malformed patterns fail with an `*Error` whose `Code()` is `CodeConfigInvalid`.
+//
+// OpenDAL can infer parent directories from object keys and track which
+// implied directories it has already returned within a listing. A new
+// listing with `ListWithStartAfter` resumes by key alone. To receive each matching
+// implied directory once, omit the marker and consume the same listing to
+// the end.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func ListWithGlob(glob string) WithListFn {
+	return func(o *listOptions) {
+		o.glob = &glob
+	}
+}
+
 type listOptions struct {
 	recursive  bool
 	limit      uint
 	startAfter *string
 	versions   bool
 	deleted    bool
+	glob       *string
 }
 
 func parseListOptions(opts ...WithListFn) *listOptions {
@@ -133,6 +171,15 @@ func newOpendalListOptions(ffi *bindings, o *listOptions) (*opendalListOptions, 
 	}
 	ffi.cListOptionsSetVersions(cOpts, o.versions)
 	ffi.cListOptionsSetDeleted(cOpts, o.deleted)
+	if o.glob != nil {
+		ptr, err := BytePtrFromString(*o.glob)
+		if err != nil {
+			ffi.cListOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cListOptionsSetGlob(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
 	return cOpts, nil
 }
 
@@ -207,6 +254,46 @@ func StatWithIfMatch(ifMatch string) WithStatFn {
 func StatWithIfNoneMatch(ifNoneMatch string) WithStatFn {
 	return func(o *statOptions) {
 		o.ifNoneMatch = &ifNoneMatch
+	}
+}
+
+// StatWithIfVersionMatch sets the if_version_match option.
+//
+// Stat only when the file has this exact version.
+//
+// The condition succeeds when the file exists and its version equals
+// this value. A file with a different version returns
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`; a missing file returns
+// an `*Error` whose `Code()` is `CodeNotFound`.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.StatWithIfVersionMatch`.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func StatWithIfVersionMatch(ifVersionMatch string) WithStatFn {
+	return func(o *statOptions) {
+		o.ifVersionMatch = &ifVersionMatch
+	}
+}
+
+// StatWithIfVersionNotMatch sets the if_version_not_match option.
+//
+// Stat only when the file does not have this version.
+//
+// The condition succeeds when the file exists with a different version.
+// A file whose version equals this value returns
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`; a missing file returns
+// an `*Error` whose `Code()` is `CodeNotFound`.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.StatWithIfVersionNotMatch`.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func StatWithIfVersionNotMatch(ifVersionNotMatch string) WithStatFn {
+	return func(o *statOptions) {
+		o.ifVersionNotMatch = &ifVersionNotMatch
 	}
 }
 
@@ -288,15 +375,32 @@ func StatWithOverrideContentDisposition(contentDisposition string) WithStatFn {
 	}
 }
 
+// StatWithChecksum sets the checksum option.
+//
+// Request full-file checksum metadata when the service can provide it.
+//
+// This hint defaults to `false`. Services can ignore it or return checksum
+// metadata by default. OpenDAL does not read object data to obtain it.
+//
+// See the checksum specification.
+func StatWithChecksum(checksum bool) WithStatFn {
+	return func(o *statOptions) {
+		o.checksum = checksum
+	}
+}
+
 type statOptions struct {
 	version                    *string
 	ifMatch                    *string
 	ifNoneMatch                *string
+	ifVersionMatch             *string
+	ifVersionNotMatch          *string
 	ifModifiedSince            *time.Time
 	ifUnmodifiedSince          *time.Time
 	overrideContentType        *string
 	overrideCacheControl       *string
 	overrideContentDisposition *string
+	checksum                   bool
 }
 
 func parseStatOptions(opts ...WithStatFn) *statOptions {
@@ -341,6 +445,24 @@ func newOpendalStatOptions(ffi *bindings, o *statOptions) (*opendalStatOptions, 
 		ffi.cStatOptionsSetIfNoneMatch(cOpts, ptr)
 		runtime.KeepAlive(ptr)
 	}
+	if o.ifVersionMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifVersionMatch)
+		if err != nil {
+			ffi.cStatOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cStatOptionsSetIfVersionMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.ifVersionNotMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifVersionNotMatch)
+		if err != nil {
+			ffi.cStatOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cStatOptionsSetIfVersionNotMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
 	if o.ifModifiedSince != nil {
 		ffi.cStatOptionsSetIfModifiedSince(cOpts, o.ifModifiedSince.UnixMilli())
 	}
@@ -374,16 +496,19 @@ func newOpendalStatOptions(ffi *bindings, o *statOptions) (*opendalStatOptions, 
 		ffi.cStatOptionsSetOverrideContentDisposition(cOpts, ptr)
 		runtime.KeepAlive(ptr)
 	}
+	ffi.cStatOptionsSetChecksum(cOpts, o.checksum)
 	return cOpts, nil
 }
 
 // WithDeleteFn is a functional option for delete operations.
 //
-// Go exposes only `DeleteWithVersion` and `DeleteWithRecursive`, and neither is a
-// condition, so the conditions below cannot be used from Go yet. Selecting a
-// version with `DeleteWithVersion` fails with an `*Error` whose `Code()` is
-// `CodeUnsupported` if the operator lacks `Capability.DeleteWithVersion`, even if
-// the path is missing.
+// Go supports the ETag conditions `DeleteWithIfMatch` and `DeleteWithIfNoneMatch`
+// and the version conditions `DeleteWithIfVersionMatch` and
+// `DeleteWithIfVersionNotMatch`. `DeleteWithIfNotChanged` derives a condition from
+// metadata. `DeleteWithRecursive` controls traversal. Selecting a version with
+// `DeleteWithVersion` fails with an `*Error` whose `Code()` is `CodeUnsupported`
+// if the operator lacks `Capability.DeleteWithVersion`, even if the path is
+// missing.
 //
 // Each condition checks the file currently stored at the delete path, and
 // every condition must hold for the delete to proceed:
@@ -440,9 +565,120 @@ func DeleteWithRecursive(recursive bool) WithDeleteFn {
 	}
 }
 
+// DeleteWithIfMatch sets the if_match option.
+//
+// Delete only when the file at the delete path has this exact ETag.
+//
+// The condition succeeds when the file exists and its ETag equals this
+// value. A file with a different ETag, or a missing file, fails the
+// delete with an `*Error` whose `Code()` is `CodeConditionNotMatch`. Only concrete
+// ETag values are portable; a wildcard such as `"*"` has no portable
+// meaning here.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise `Capability.DeleteWithIfMatch`.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func DeleteWithIfMatch(ifMatch string) WithDeleteFn {
+	return func(o *deleteOptions) {
+		o.ifMatch = &ifMatch
+	}
+}
+
+// DeleteWithIfNoneMatch sets the if_none_match option.
+//
+// Delete only when the file at the delete path does not have this ETag.
+//
+// With a concrete ETag value, the condition succeeds when the file has
+// a different ETag or does not exist; deleting a missing file is then a
+// successful no-op. A file whose ETag equals this value fails the
+// delete with an `*Error` whose `Code()` is `CodeConditionNotMatch`. Only concrete
+// ETag values are portable; a wildcard such as `"*"` has no portable
+// meaning here.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.DeleteWithIfNoneMatch`.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func DeleteWithIfNoneMatch(ifNoneMatch string) WithDeleteFn {
+	return func(o *deleteOptions) {
+		o.ifNoneMatch = &ifNoneMatch
+	}
+}
+
+// DeleteWithIfVersionMatch sets the if_version_match option.
+//
+// Delete only when the file at the delete path has this exact version.
+//
+// The condition succeeds when the file exists and its version equals
+// this value. A file with a different version, or a missing file, fails
+// the delete with an `*Error` whose `Code()` is `CodeConditionNotMatch`.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.DeleteWithIfVersionMatch`.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func DeleteWithIfVersionMatch(ifVersionMatch string) WithDeleteFn {
+	return func(o *deleteOptions) {
+		o.ifVersionMatch = &ifVersionMatch
+	}
+}
+
+// DeleteWithIfVersionNotMatch sets the if_version_not_match option.
+//
+// Delete only when the file at the delete path does not have this
+// version.
+//
+// The condition succeeds when the file exists with a different version.
+// A file whose version equals this value fails the delete with
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`. When no file exists at the
+// delete path, no portable behavior is defined.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.DeleteWithIfVersionNotMatch`.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func DeleteWithIfVersionNotMatch(ifVersionNotMatch string) WithDeleteFn {
+	return func(o *deleteOptions) {
+		o.ifVersionNotMatch = &ifVersionNotMatch
+	}
+}
+
+// DeleteWithIfNotChanged sets the if_not_changed option.
+//
+// Delete only when the file at the delete path still has the identity
+// recorded in this metadata.
+//
+// Pass metadata previously returned by OpenDAL for the same path.
+// OpenDAL derives a version match when the service supports version
+// conditions and the metadata contains a version. Otherwise it uses a
+// non-weak ETag if present. A changed or missing file fails the delete
+// with an `*Error` whose `Code()` is `CodeConditionNotMatch`, as does combining this
+// option with a conflicting `DeleteWithIfMatch` or `DeleteWithIfVersionMatch` value.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not support the derived primitive condition, and
+// an `*Error` whose `Code()` is `CodeConfigInvalid` when the metadata contains neither
+// a version nor a non-weak ETag.
+//
+// Pass nil to clear an earlier condition set by this option.
+func DeleteWithIfNotChanged(metadata *Metadata) WithDeleteFn {
+	return func(o *deleteOptions) {
+		o.ifNotChanged = metadata
+	}
+}
+
 type deleteOptions struct {
-	version   *string
-	recursive bool
+	version           *string
+	recursive         bool
+	ifMatch           *string
+	ifNoneMatch       *string
+	ifVersionMatch    *string
+	ifVersionNotMatch *string
+	ifNotChanged      *Metadata
 }
 
 func parseDeleteOptions(opts ...WithDeleteFn) *deleteOptions {
@@ -470,6 +706,98 @@ func newOpendalDeleteOptions(ffi *bindings, o *deleteOptions) (*opendalDeleteOpt
 		runtime.KeepAlive(ptr)
 	}
 	ffi.cDeleteOptionsSetRecursive(cOpts, o.recursive)
+	if o.ifMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifMatch)
+		if err != nil {
+			ffi.cDeleteOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cDeleteOptionsSetIfMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.ifNoneMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifNoneMatch)
+		if err != nil {
+			ffi.cDeleteOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cDeleteOptionsSetIfNoneMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.ifVersionMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifVersionMatch)
+		if err != nil {
+			ffi.cDeleteOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cDeleteOptionsSetIfVersionMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.ifVersionNotMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifVersionNotMatch)
+		if err != nil {
+			ffi.cDeleteOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cDeleteOptionsSetIfVersionNotMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.ifNotChanged != nil {
+		meta, err := ffi.newConditionMetadata(o.ifNotChanged)
+		if err != nil {
+			ffi.cDeleteOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cDeleteOptionsSetIfNotChanged(cOpts, meta)
+		ffi.cMetadataFree(meta)
+	}
+	return cOpts, nil
+}
+
+// WithDeleterFn is a functional option for creating a `Deleter`.
+//
+// # Groups
+//   - Execution: `DeleterWithConcurrent`.
+type WithDeleterFn func(*deleterOptions)
+
+// DeleterWithConcurrent sets the concurrent option.
+//
+// Maximum number of in-flight backend tasks.
+//
+// Defaults to `0`. Both `0` and `1` run one backend task at a time. Each
+// task handles an individual deletion or one batch when the service
+// supports batching. A service can use multiple requests to process a
+// single task.
+//
+// A value of 0 leaves it unset.
+func DeleterWithConcurrent(concurrent uint) WithDeleterFn {
+	return func(o *deleterOptions) {
+		o.concurrent = concurrent
+	}
+}
+
+type deleterOptions struct {
+	concurrent uint
+}
+
+func parseDeleterOptions(opts ...WithDeleterFn) *deleterOptions {
+	o := &deleterOptions{}
+	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
+		opt(o)
+	}
+	return o
+}
+
+// newOpendalDeleterOptions builds the C options from o. On error it frees
+// them. On success, the caller frees the handle, which owns copies of its inputs.
+func newOpendalDeleterOptions(ffi *bindings, o *deleterOptions) (*opendalDeleterOptions, error) {
+	cOpts := ffi.cDeleterOptionsNew()
+	if o.concurrent != 0 {
+		ffi.cDeleterOptionsSetConcurrent(cOpts, o.concurrent)
+	}
 	return cOpts, nil
 }
 
@@ -482,8 +810,7 @@ func newOpendalDeleteOptions(ffi *bindings, o *deleteOptions) (*opendalDeleteOpt
 // fails a condition returns an `*Error` whose `Code()` is `CodeConditionNotMatch`, and a
 // condition the service does not advertise through its capability returns
 // an `*Error` whose `Code()` is `CodeUnsupported`; OpenDAL never silently drops a
-// condition. A read with an empty range, such as one that
-// `ReadWithRange(offset, 0)` sets, validates the read
+// condition. A read with a zero limit or an empty range validates the read
 // options and capabilities, then returns an empty buffer without accessing
 // storage or evaluating conditions against the file.
 //
@@ -495,17 +822,18 @@ type WithReadFn func(*readOptions)
 //
 // Read from this byte offset instead of from the start of the file.
 //
-// An offset at or beyond the end of the file can return an empty buffer or
-// fail the read, depending on the service and on `ReadWithChunk`.
+// For a nonempty range with a positive read limit, starting at or beyond EOF returns
+// an `*Error` whose `Code()` is `CodeRangeNotSatisfied`. Without a limit, the result also depends
+// on the service and on `ReadWithChunk`.
 //
 // Read this many bytes from `offset`.
 //
 // A `length` of `0` validates the other options, then returns an empty
-// buffer without accessing storage. When `length` is positive, a file that
-// ends before `offset` plus `length` fails the read.
+// buffer without accessing storage. Without a read limit, a positive
+// `length` requires the full requested range.
 func ReadWithRange(offset, length uint64) WithReadFn {
 	return func(o *readOptions) {
-		o.hasRange = true
+		o.hasRangeOffset = true
 		o.hasRangeLength = true
 		o.rangeOffset = offset
 		o.rangeLength = length
@@ -517,14 +845,49 @@ func ReadWithRange(offset, length uint64) WithReadFn {
 //
 // Read from this byte offset instead of from the start of the file.
 //
-// An offset at or beyond the end of the file can return an empty buffer or
-// fail the read, depending on the service and on `ReadWithChunk`.
+// For a nonempty range with a positive read limit, starting at or beyond EOF returns
+// an `*Error` whose `Code()` is `CodeRangeNotSatisfied`. Without a limit, the result also depends
+// on the service and on `ReadWithChunk`.
 func ReadWithRangeFrom(offset uint64) WithReadFn {
 	return func(o *readOptions) {
-		o.hasRange = true
+		o.hasRangeOffset = true
 		o.hasRangeLength = false
 		o.rangeOffset = offset
 		o.rangeLength = 0
+	}
+}
+
+// ReadWithRangeSuffix reads the last length bytes of the file.
+//
+// If the file is shorter, the read returns the whole file. A length of zero
+// returns an empty buffer after option and capability validation without
+// accessing storage. The last range setting wins. A read limit applies from
+// the start of the selected suffix.
+func ReadWithRangeSuffix(length uint64) WithReadFn {
+	return func(o *readOptions) {
+		o.hasRangeOffset = false
+		o.hasRangeLength = true
+		o.rangeOffset = 0
+		o.rangeLength = length
+	}
+}
+
+// ReadWithLimit sets the limit option.
+//
+// Return at most this many bytes from the start of the selected range,
+// accepting EOF after a valid starting byte.
+//
+// A non-zero limit on a forward selection starting at or beyond EOF
+// returns an `*Error` whose `Code()` is `CodeRangeNotSatisfied`. A zero limit returns
+// an empty buffer after option and capability validation, without
+// accessing storage. Without a limit, bounded forward ranges require the
+// full requested length.
+//
+// Setting a limit with a positive `ReadWithChunk`, with `ReadWithConcurrent` greater
+// than one, or when presigning a read returns an `*Error` whose `Code()` is `CodeConfigInvalid`.
+func ReadWithLimit(limit uint64) WithReadFn {
+	return func(o *readOptions) {
+		o.limit = &limit
 	}
 }
 
@@ -584,6 +947,46 @@ func ReadWithIfMatch(ifMatch string) WithReadFn {
 func ReadWithIfNoneMatch(ifNoneMatch string) WithReadFn {
 	return func(o *readOptions) {
 		o.ifNoneMatch = &ifNoneMatch
+	}
+}
+
+// ReadWithIfVersionMatch sets the if_version_match option.
+//
+// Read only when the file has this exact version.
+//
+// The condition succeeds when the file exists and its version equals
+// this value. A file with a different version returns
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`; a missing file returns
+// an `*Error` whose `Code()` is `CodeNotFound`.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.ReadWithIfVersionMatch`.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func ReadWithIfVersionMatch(ifVersionMatch string) WithReadFn {
+	return func(o *readOptions) {
+		o.ifVersionMatch = &ifVersionMatch
+	}
+}
+
+// ReadWithIfVersionNotMatch sets the if_version_not_match option.
+//
+// Read only when the file does not have this version.
+//
+// The condition succeeds when the file exists with a different version.
+// A file whose version equals this value returns
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`; a missing file returns
+// an `*Error` whose `Code()` is `CodeNotFound`.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.ReadWithIfVersionNotMatch`.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func ReadWithIfVersionNotMatch(ifVersionNotMatch string) WithReadFn {
+	return func(o *readOptions) {
+		o.ifVersionNotMatch = &ifVersionNotMatch
 	}
 }
 
@@ -656,9 +1059,12 @@ func ReadWithConcurrent(concurrent uint) WithReadFn {
 // based on their own needs.
 // `0` has the same behavior as leaving it unset.
 //
-// A chunked open-ended read stats the file to learn its length unless
-// `ReadWithContentLengthHint` is set. The stat carries the requested version and
-// conditions and requires their corresponding stat capabilities.
+// A chunked open-ended or nonempty suffix read can stat the file to learn
+// its length. The stat carries the requested version and conditions and
+// requires their corresponding capabilities. A configured
+// `ReadWithContentLengthHint` supplies the length directly. If a native suffix
+// read cannot obtain a length, OpenDAL streams the requested suffix in a
+// single request.
 //
 // A value of 0 leaves it unset.
 func ReadWithChunk(chunk uint) WithReadFn {
@@ -729,13 +1135,16 @@ func ReadWithOverrideContentDisposition(contentDisposition string) WithReadFn {
 }
 
 type readOptions struct {
-	hasRange                   bool
+	hasRangeOffset             bool
 	hasRangeLength             bool
 	rangeOffset                uint64
 	rangeLength                uint64
+	limit                      *uint64
 	version                    *string
 	ifMatch                    *string
 	ifNoneMatch                *string
+	ifVersionMatch             *string
+	ifVersionNotMatch          *string
 	ifModifiedSince            *time.Time
 	ifUnmodifiedSince          *time.Time
 	concurrent                 uint
@@ -762,12 +1171,16 @@ func parseReadOptions(opts ...WithReadFn) *readOptions {
 // them. On success, the caller frees the handle, which owns copies of its inputs.
 func newOpendalReadOptions(ffi *bindings, o *readOptions) (*opendalReadOptions, error) {
 	cOpts := ffi.cReadOptionsNew()
-	if o.hasRange {
-		if o.hasRangeLength {
-			ffi.cReadOptionsSetRange(cOpts, o.rangeOffset, o.rangeLength)
-		} else {
-			ffi.cReadOptionsSetRangeFrom(cOpts, o.rangeOffset)
-		}
+	switch {
+	case o.hasRangeOffset && o.hasRangeLength:
+		ffi.cReadOptionsSetRange(cOpts, o.rangeOffset, o.rangeLength)
+	case o.hasRangeOffset:
+		ffi.cReadOptionsSetRangeFrom(cOpts, o.rangeOffset)
+	case o.hasRangeLength:
+		ffi.cReadOptionsSetRangeSuffix(cOpts, o.rangeLength)
+	}
+	if o.limit != nil {
+		ffi.cReadOptionsSetLimit(cOpts, *o.limit)
 	}
 	if o.version != nil {
 		ptr, err := BytePtrFromString(*o.version)
@@ -794,6 +1207,24 @@ func newOpendalReadOptions(ffi *bindings, o *readOptions) (*opendalReadOptions, 
 			return nil, err
 		}
 		ffi.cReadOptionsSetIfNoneMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.ifVersionMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifVersionMatch)
+		if err != nil {
+			ffi.cReadOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cReadOptionsSetIfVersionMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.ifVersionNotMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifVersionNotMatch)
+		if err != nil {
+			ffi.cReadOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cReadOptionsSetIfVersionNotMatch(cOpts, ptr)
 		runtime.KeepAlive(ptr)
 	}
 	if o.ifModifiedSince != nil {
@@ -929,6 +1360,46 @@ func ReaderWithIfNoneMatch(ifNoneMatch string) WithReaderFn {
 	}
 }
 
+// ReaderWithIfVersionMatch sets the if_version_match option.
+//
+// Read only when the file has this exact version.
+//
+// The condition succeeds when the file exists and its version equals
+// this value. A file with a different version returns
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`; a missing file returns
+// an `*Error` whose `Code()` is `CodeNotFound`.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.ReadWithIfVersionMatch`.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func ReaderWithIfVersionMatch(ifVersionMatch string) WithReaderFn {
+	return func(o *readerOptions) {
+		o.ifVersionMatch = &ifVersionMatch
+	}
+}
+
+// ReaderWithIfVersionNotMatch sets the if_version_not_match option.
+//
+// Read only when the file does not have this version.
+//
+// The condition succeeds when the file exists with a different version.
+// A file whose version equals this value returns
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`; a missing file returns
+// an `*Error` whose `Code()` is `CodeNotFound`.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.ReadWithIfVersionNotMatch`.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func ReaderWithIfVersionNotMatch(ifVersionNotMatch string) WithReaderFn {
+	return func(o *readerOptions) {
+		o.ifVersionNotMatch = &ifVersionNotMatch
+	}
+}
+
 // ReaderWithIfModifiedSince sets the if_modified_since option.
 //
 // Read only when the file was modified after this timestamp.
@@ -1059,6 +1530,8 @@ type readerOptions struct {
 	version           *string
 	ifMatch           *string
 	ifNoneMatch       *string
+	ifVersionMatch    *string
+	ifVersionNotMatch *string
 	ifModifiedSince   *time.Time
 	ifUnmodifiedSince *time.Time
 	contentLengthHint *uint64
@@ -1110,6 +1583,24 @@ func newOpendalReaderOptions(ffi *bindings, o *readerOptions) (*opendalReaderOpt
 		ffi.cReaderOptionsSetIfNoneMatch(cOpts, ptr)
 		runtime.KeepAlive(ptr)
 	}
+	if o.ifVersionMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifVersionMatch)
+		if err != nil {
+			ffi.cReaderOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cReaderOptionsSetIfVersionMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.ifVersionNotMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifVersionNotMatch)
+		if err != nil {
+			ffi.cReaderOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cReaderOptionsSetIfVersionNotMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
 	if o.ifModifiedSince != nil {
 		ffi.cReaderOptionsSetIfModifiedSince(cOpts, o.ifModifiedSince.UnixMilli())
 	}
@@ -1144,7 +1635,9 @@ func newOpendalReaderOptions(ffi *bindings, o *readerOptions) (*opendalReaderOpt
 //     visible file unchanged.
 //     `Operator.Writer` does not access storage, so depending on the service, a
 //     check against the stored file fails `Writer.Write` or `Writer.Close` on the
-//     returned `Writer`.
+//     returned `Writer`. Combining `WriteWithIfNotChanged` with a
+//     conflicting `WriteWithIfMatch` or `WriteWithIfVersionMatch` fails before the writer
+//     exists, without accessing storage.
 //   - A condition the service does not advertise through its capability fails
 //     the write with an `*Error` whose `Code()` is `CodeUnsupported`; OpenDAL never
 //     silently drops a condition. A service that cannot preserve a
@@ -1446,6 +1939,108 @@ func WriteWithUserMetadata(userMetadata map[string]string) WithWriteFn {
 	}
 }
 
+// WriteWithContentLanguage sets the content_language option.
+//
+// Sets Content-Language system metadata on the object being written.
+//
+// Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
+// Use `Metadata.ContentLanguage` on the result of a later `Operator.Stat`
+// to retrieve the stored value.
+// Services can ignore this best-effort option.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func WriteWithContentLanguage(contentLanguage string) WithWriteFn {
+	return func(o *writeOptions) {
+		o.contentLanguage = &contentLanguage
+	}
+}
+
+// WriteWithIfVersionMatch sets the if_version_match option.
+//
+// Write only when the file at the write path has this exact version.
+//
+// The condition succeeds when the file exists and its version equals
+// this value. A file with a different version, or a missing file, fails
+// the write with an `*Error` whose `Code()` is `CodeConditionNotMatch`.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.WriteWithIfVersionMatch`.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func WriteWithIfVersionMatch(ifVersionMatch string) WithWriteFn {
+	return func(o *writeOptions) {
+		o.ifVersionMatch = &ifVersionMatch
+	}
+}
+
+// WriteWithIfVersionNotMatch sets the if_version_not_match option.
+//
+// Write only when the file at the write path does not have this
+// version.
+//
+// The condition succeeds when the file exists with a different version.
+// A file whose version equals this value fails the write with
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`. When no file exists at the
+// write path, no portable behavior is defined.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.WriteWithIfVersionNotMatch`.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func WriteWithIfVersionNotMatch(ifVersionNotMatch string) WithWriteFn {
+	return func(o *writeOptions) {
+		o.ifVersionNotMatch = &ifVersionNotMatch
+	}
+}
+
+// WriteWithExpires sets the expires option.
+//
+// Sets how long the new file lives after the write commits.
+//
+// A supplied duration overrides the service's default TTL. When unset,
+// the service uses its usual expiration policy. Services round positive
+// durations up to their supported precision.
+//
+// Returns an `*Error` whose `Code()` is `CodeUnsupported` when the service does not
+// advertise `Capability.WriteWithExpires`. With that capability,
+// a zero duration returns an `*Error` whose `Code()` is `CodeConfigInvalid` before the
+// writer opens. Durations outside the service's supported range return
+// the same error during the write.
+//
+// Go passes the duration in nanoseconds, including zero. A negative duration fails
+// the operation with an `*Error` whose `Code()` is `CodeConfigInvalid`.
+func WriteWithExpires(expires time.Duration) WithWriteFn {
+	return func(o *writeOptions) {
+		o.expires = &expires
+	}
+}
+
+// WriteWithIfNotChanged sets the if_not_changed option.
+//
+// Write only when the file at the write path still has the identity
+// recorded in this metadata.
+//
+// Pass metadata previously returned by OpenDAL for the same path.
+// OpenDAL derives a version match when the service supports version
+// conditions and the metadata contains a version. Otherwise it uses a
+// non-weak ETag if present. A changed or missing file fails the write
+// with an `*Error` whose `Code()` is `CodeConditionNotMatch`, as does combining this
+// option with a conflicting `WriteWithIfMatch` or `WriteWithIfVersionMatch` value.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not support the derived primitive condition, and
+// an `*Error` whose `Code()` is `CodeConfigInvalid` when the metadata contains neither
+// a version nor a non-weak ETag.
+//
+// Pass nil to clear an earlier condition set by this option.
+func WriteWithIfNotChanged(metadata *Metadata) WithWriteFn {
+	return func(o *writeOptions) {
+		o.ifNotChanged = metadata
+	}
+}
+
 type writeOptions struct {
 	append             bool
 	cacheControl       *string
@@ -1458,6 +2053,11 @@ type writeOptions struct {
 	concurrent         uint
 	chunk              uint
 	userMetadata       map[string]string
+	contentLanguage    *string
+	ifVersionMatch     *string
+	ifVersionNotMatch  *string
+	expires            *time.Duration
+	ifNotChanged       *Metadata
 }
 
 func parseWriteOptions(opts ...WithWriteFn) *writeOptions {
@@ -1555,6 +2155,49 @@ func newOpendalWriteOptions(ffi *bindings, o *writeOptions) (*opendalWriteOption
 		ffi.cWriteOptionsSetUserMetadata(cOpts, &pairs[0], uint(len(pairs)))
 		runtime.KeepAlive(pairs)
 	}
+	if o.contentLanguage != nil {
+		ptr, err := BytePtrFromString(*o.contentLanguage)
+		if err != nil {
+			ffi.cWriteOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cWriteOptionsSetContentLanguage(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.ifVersionMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifVersionMatch)
+		if err != nil {
+			ffi.cWriteOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cWriteOptionsSetIfVersionMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.ifVersionNotMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifVersionNotMatch)
+		if err != nil {
+			ffi.cWriteOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cWriteOptionsSetIfVersionNotMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.expires != nil {
+		if *o.expires < 0 {
+			ffi.cWriteOptionsFree(cOpts)
+			return nil, &Error{code: CodeConfigInvalid, message: "expires cannot be negative"}
+		}
+		ffi.cWriteOptionsSetExpires(cOpts, uint64(*o.expires))
+	}
+	if o.ifNotChanged != nil {
+		meta, err := ffi.newConditionMetadata(o.ifNotChanged)
+		if err != nil {
+			ffi.cWriteOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cWriteOptionsSetIfNotChanged(cOpts, meta)
+		ffi.cMetadataFree(meta)
+	}
 	return cOpts, nil
 }
 
@@ -1615,6 +2258,93 @@ func CopyWithIfMatch(ifMatch string) WithCopyFn {
 	}
 }
 
+// CopyWithIfNoneMatch sets the if_none_match option.
+//
+// Copy only when the destination file does not have this ETag.
+//
+// With a concrete ETag value, the condition succeeds when the
+// destination file has a different ETag or does not exist; the copy
+// then replaces or creates the destination file. A destination file
+// whose ETag equals this value fails the copy with
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`. Only concrete ETag values
+// are portable; a wildcard such as `"*"` has no portable meaning here.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.CopyWithIfNoneMatch`.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func CopyWithIfNoneMatch(ifNoneMatch string) WithCopyFn {
+	return func(o *copyOptions) {
+		o.ifNoneMatch = &ifNoneMatch
+	}
+}
+
+// CopyWithIfVersionMatch sets the if_version_match option.
+//
+// Copy only when the destination file has this exact version.
+//
+// The condition succeeds when the destination file exists and its
+// version equals this value. A destination file with a different
+// version, or a missing destination file, fails the copy with
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.CopyWithIfVersionMatch`.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func CopyWithIfVersionMatch(ifVersionMatch string) WithCopyFn {
+	return func(o *copyOptions) {
+		o.ifVersionMatch = &ifVersionMatch
+	}
+}
+
+// CopyWithIfVersionNotMatch sets the if_version_not_match option.
+//
+// Copy only when the destination file does not have this version.
+//
+// The condition succeeds when the destination file exists with a
+// different version. A destination file whose version equals this value
+// fails the copy with an `*Error` whose `Code()` is `CodeConditionNotMatch`. When no
+// destination file exists, no portable behavior is defined.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.CopyWithIfVersionNotMatch`.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func CopyWithIfVersionNotMatch(ifVersionNotMatch string) WithCopyFn {
+	return func(o *copyOptions) {
+		o.ifVersionNotMatch = &ifVersionNotMatch
+	}
+}
+
+// CopyWithIfNotChanged sets the if_not_changed option.
+//
+// Copy only when the destination file still has the identity recorded
+// in this metadata.
+//
+// Pass metadata previously returned by OpenDAL for the destination
+// path. OpenDAL derives a version match when the service supports version
+// conditions and the metadata contains a version. Otherwise it uses a
+// non-weak ETag if present. A changed or missing destination file
+// fails the copy with an `*Error` whose `Code()` is `CodeConditionNotMatch`, as does
+// combining this option with a conflicting `CopyWithIfMatch` or
+// `CopyWithIfVersionMatch` value.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not support the derived primitive condition, and
+// an `*Error` whose `Code()` is `CodeConfigInvalid` when the metadata contains neither
+// a version nor a non-weak ETag.
+//
+// Pass nil to clear an earlier condition set by this option.
+func CopyWithIfNotChanged(metadata *Metadata) WithCopyFn {
+	return func(o *copyOptions) {
+		o.ifNotChanged = metadata
+	}
+}
+
 // CopyWithSourceVersion sets the source_version option.
 //
 // Copy from a specific source file version.
@@ -1656,6 +2386,51 @@ func CopyWithSourceVersion(sourceVersion string) WithCopyFn {
 func CopyWithSourceContentLengthHint(length uint64) WithCopyFn {
 	return func(o *copyOptions) {
 		o.sourceContentLengthHint = &length
+	}
+}
+
+// CopyWithContentType sets the content_type option.
+//
+// Request the destination's Content-Type when replacing metadata.
+//
+// Requires `CopyWithReplaceMetadata`. The service applies this field on
+// a best-effort basis. Stat the destination to verify the stored value.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func CopyWithContentType(contentType string) WithCopyFn {
+	return func(o *copyOptions) {
+		o.contentType = &contentType
+	}
+}
+
+// CopyWithContentLanguage sets the content_language option.
+//
+// Request the destination's Content-Language when replacing metadata.
+//
+// Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
+// Requires `CopyWithReplaceMetadata`. The service applies this field on
+// a best-effort basis. Stat the destination to verify the stored value.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func CopyWithContentLanguage(contentLanguage string) WithCopyFn {
+	return func(o *copyOptions) {
+		o.contentLanguage = &contentLanguage
+	}
+}
+
+// CopyWithUserMetadata sets the user_metadata option.
+//
+// Store these entries as the destination's complete user metadata.
+//
+// Requires `CopyWithReplaceMetadata`. The operation returns
+// an `*Error` whose `Code()` is `CodeUnsupported` without
+// `Capability.CopyWithUserMetadata`, even for an empty map.
+//
+// A nil map leaves the option unset. Pass `map[string]string{}` for an explicit
+// empty set.
+func CopyWithUserMetadata(userMetadata map[string]string) WithCopyFn {
+	return func(o *copyOptions) {
+		o.userMetadata = userMetadata
 	}
 }
 
@@ -1701,11 +2476,15 @@ func CopyWithChunk(chunk uint) WithCopyFn {
 //
 // Replace the destination's metadata set. Defaults to `false`.
 //
-// When enabled, the copy clears the copied metadata and uses service defaults. Same-path copy is allowed
+// When enabled, the copy uses the supplied metadata and resets omitted
+// fields to service defaults or leaves them unset. Leave all metadata
+// options unset to clear the copied metadata. Same-path copy is allowed
 // and keeps the copied version's content.
 //
 // The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when enabled
-// without `Capability.CopyWithReplaceMetadata`.
+// without `Capability.CopyWithReplaceMetadata`. It returns
+// an `*Error` whose `Code()` is `CodeConfigInvalid` if any metadata option is supplied
+// while this flag is `false`.
 func CopyWithReplaceMetadata(replaceMetadata bool) WithCopyFn {
 	return func(o *copyOptions) {
 		o.replaceMetadata = replaceMetadata
@@ -1715,8 +2494,15 @@ func CopyWithReplaceMetadata(replaceMetadata bool) WithCopyFn {
 type copyOptions struct {
 	ifNotExists             bool
 	ifMatch                 *string
+	ifNoneMatch             *string
+	ifVersionMatch          *string
+	ifVersionNotMatch       *string
+	ifNotChanged            *Metadata
 	sourceVersion           *string
 	sourceContentLengthHint *uint64
+	contentType             *string
+	contentLanguage         *string
+	userMetadata            map[string]string
 	concurrent              uint
 	chunk                   uint
 	replaceMetadata         bool
@@ -1747,6 +2533,42 @@ func newOpendalCopyOptions(ffi *bindings, o *copyOptions) (*opendalCopyOptions, 
 		ffi.cCopyOptionsSetIfMatch(cOpts, ptr)
 		runtime.KeepAlive(ptr)
 	}
+	if o.ifNoneMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifNoneMatch)
+		if err != nil {
+			ffi.cCopyOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cCopyOptionsSetIfNoneMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.ifVersionMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifVersionMatch)
+		if err != nil {
+			ffi.cCopyOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cCopyOptionsSetIfVersionMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.ifVersionNotMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifVersionNotMatch)
+		if err != nil {
+			ffi.cCopyOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cCopyOptionsSetIfVersionNotMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.ifNotChanged != nil {
+		meta, err := ffi.newConditionMetadata(o.ifNotChanged)
+		if err != nil {
+			ffi.cCopyOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cCopyOptionsSetIfNotChanged(cOpts, meta)
+		ffi.cMetadataFree(meta)
+	}
 	if o.sourceVersion != nil {
 		ptr, err := BytePtrFromString(*o.sourceVersion)
 		if err != nil {
@@ -1759,6 +2581,46 @@ func newOpendalCopyOptions(ffi *bindings, o *copyOptions) (*opendalCopyOptions, 
 	if o.sourceContentLengthHint != nil {
 		ffi.cCopyOptionsSetSourceContentLengthHint(cOpts, *o.sourceContentLengthHint)
 	}
+	if o.contentType != nil {
+		ptr, err := BytePtrFromString(*o.contentType)
+		if err != nil {
+			ffi.cCopyOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cCopyOptionsSetContentType(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.contentLanguage != nil {
+		ptr, err := BytePtrFromString(*o.contentLanguage)
+		if err != nil {
+			ffi.cCopyOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cCopyOptionsSetContentLanguage(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	if o.userMetadata != nil && len(o.userMetadata) == 0 {
+		// A non-NULL pointer with zero pairs represents an explicit empty map.
+		ffi.cCopyOptionsSetUserMetadata(cOpts, &opendalWriteUserMetadataPair{}, 0)
+	}
+	if len(o.userMetadata) > 0 {
+		pairs := make([]opendalWriteUserMetadataPair, 0, len(o.userMetadata))
+		for key, value := range o.userMetadata {
+			keyPtr, err := BytePtrFromString(key)
+			if err != nil {
+				ffi.cCopyOptionsFree(cOpts)
+				return nil, err
+			}
+			valuePtr, err := BytePtrFromString(value)
+			if err != nil {
+				ffi.cCopyOptionsFree(cOpts)
+				return nil, err
+			}
+			pairs = append(pairs, opendalWriteUserMetadataPair{key: keyPtr, value: valuePtr})
+		}
+		ffi.cCopyOptionsSetUserMetadata(cOpts, &pairs[0], uint(len(pairs)))
+		runtime.KeepAlive(pairs)
+	}
 	if o.concurrent != 0 {
 		ffi.cCopyOptionsSetConcurrent(cOpts, o.concurrent)
 	}
@@ -1769,6 +2631,137 @@ func newOpendalCopyOptions(ffi *bindings, o *copyOptions) (*opendalCopyOptions, 
 	return cOpts, nil
 }
 
+// WithRenameFn is a functional option for rename operations.
+//
+// The condition checks the destination file, never the source. A missing
+// source fails the rename with an `*Error` whose `Code()` is `CodeNotFound`; when a
+// condition error applies at the same time, which error the rename returns
+// is unspecified.
+//
+// See the conditional operation specification
+// for the complete cross-operation contract.
+type WithRenameFn func(*renameOptions)
+
+// RenameWithIfNotExists sets the if_not_exists option.
+//
+// Rename only when no file exists at the destination path.
+//
+// The condition succeeds when the destination path is empty. An
+// existing destination file fails the rename with
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.RenameWithIfNotExists`.
+func RenameWithIfNotExists(ifNotExists bool) WithRenameFn {
+	return func(o *renameOptions) {
+		o.ifNotExists = ifNotExists
+	}
+}
+
+type renameOptions struct {
+	ifNotExists bool
+}
+
+func parseRenameOptions(opts ...WithRenameFn) *renameOptions {
+	o := &renameOptions{}
+	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
+		opt(o)
+	}
+	return o
+}
+
+// newOpendalRenameOptions builds the C options from o. On error it frees
+// them. On success, the caller frees the handle, which owns copies of its inputs.
+func newOpendalRenameOptions(ffi *bindings, o *renameOptions) (*opendalRenameOptions, error) {
+	cOpts := ffi.cRenameOptionsNew()
+	ffi.cRenameOptionsSetIfNotExists(cOpts, o.ifNotExists)
+	return cOpts, nil
+}
+
+// WithRestoreFn is a functional option for restore operations.
+//
+// The condition checks the file currently stored at the restore path. The
+// selected version remains the source of the restore, and the restore may
+// still fail because that version does not exist.
+//
+// See the conditional operation specification
+// for the complete cross-operation contract.
+type WithRestoreFn func(*restoreOptions)
+
+// RestoreWithVersion sets the version option.
+//
+// Restore this historical version as the current version.
+//
+// This selects which stored version the restore promotes; it is not a
+// condition on the file at the restore path.
+//
+// Check `Capability.RestoreWithVersion` before using this
+// option.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
+func RestoreWithVersion(version string) WithRestoreFn {
+	return func(o *restoreOptions) {
+		o.version = &version
+	}
+}
+
+// RestoreWithIfNotExists sets the if_not_exists option.
+//
+// Restore the selected version only when no file currently exists at
+// the restore path.
+//
+// The condition succeeds when the restore path is empty. An existing
+// file fails the restore with an `*Error` whose `Code()` is `CodeConditionNotMatch`,
+// which protects recovery workflows from overwriting a file recreated
+// after the version to restore was selected.
+//
+// This option requires `RestoreWithVersion`; setting it without
+// a version returns an `*Error` whose `Code()` is `CodeConfigInvalid`. The operation
+// returns an `*Error` whose `Code()` is `CodeUnsupported` when the service does not
+// advertise `Capability.RestoreWithIfNotExists`.
+func RestoreWithIfNotExists(ifNotExists bool) WithRestoreFn {
+	return func(o *restoreOptions) {
+		o.ifNotExists = ifNotExists
+	}
+}
+
+type restoreOptions struct {
+	version     *string
+	ifNotExists bool
+}
+
+func parseRestoreOptions(opts ...WithRestoreFn) *restoreOptions {
+	o := &restoreOptions{}
+	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
+		opt(o)
+	}
+	return o
+}
+
+// newOpendalRestoreOptions builds the C options from o. On error it frees
+// them. On success, the caller frees the handle, which owns copies of its inputs.
+func newOpendalRestoreOptions(ffi *bindings, o *restoreOptions) (*opendalRestoreOptions, error) {
+	cOpts := ffi.cRestoreOptionsNew()
+	if o.version != nil {
+		ptr, err := BytePtrFromString(*o.version)
+		if err != nil {
+			ffi.cRestoreOptionsFree(cOpts)
+			return nil, err
+		}
+		ffi.cRestoreOptionsSetVersion(cOpts, ptr)
+		runtime.KeepAlive(ptr)
+	}
+	ffi.cRestoreOptionsSetIfNotExists(cOpts, o.ifNotExists)
+	return cOpts, nil
+}
+
 type optionsBindings struct {
 	cListOptionsNew                           func() *opendalListOptions
 	cListOptionsSetRecursive                  func(*opendalListOptions, bool)
@@ -1776,27 +2769,43 @@ type optionsBindings struct {
 	cListOptionsSetStartAfter                 func(*opendalListOptions, *byte)
 	cListOptionsSetVersions                   func(*opendalListOptions, bool)
 	cListOptionsSetDeleted                    func(*opendalListOptions, bool)
+	cListOptionsSetGlob                       func(*opendalListOptions, *byte)
 	cListOptionsFree                          func(*opendalListOptions)
 	cStatOptionsNew                           func() *opendalStatOptions
 	cStatOptionsSetVersion                    func(*opendalStatOptions, *byte)
 	cStatOptionsSetIfMatch                    func(*opendalStatOptions, *byte)
 	cStatOptionsSetIfNoneMatch                func(*opendalStatOptions, *byte)
+	cStatOptionsSetIfVersionMatch             func(*opendalStatOptions, *byte)
+	cStatOptionsSetIfVersionNotMatch          func(*opendalStatOptions, *byte)
 	cStatOptionsSetIfModifiedSince            func(*opendalStatOptions, int64)
 	cStatOptionsSetIfUnmodifiedSince          func(*opendalStatOptions, int64)
 	cStatOptionsSetOverrideContentType        func(*opendalStatOptions, *byte)
 	cStatOptionsSetOverrideCacheControl       func(*opendalStatOptions, *byte)
 	cStatOptionsSetOverrideContentDisposition func(*opendalStatOptions, *byte)
+	cStatOptionsSetChecksum                   func(*opendalStatOptions, bool)
 	cStatOptionsFree                          func(*opendalStatOptions)
 	cDeleteOptionsNew                         func() *opendalDeleteOptions
 	cDeleteOptionsSetVersion                  func(*opendalDeleteOptions, *byte)
 	cDeleteOptionsSetRecursive                func(*opendalDeleteOptions, bool)
+	cDeleteOptionsSetIfMatch                  func(*opendalDeleteOptions, *byte)
+	cDeleteOptionsSetIfNoneMatch              func(*opendalDeleteOptions, *byte)
+	cDeleteOptionsSetIfVersionMatch           func(*opendalDeleteOptions, *byte)
+	cDeleteOptionsSetIfVersionNotMatch        func(*opendalDeleteOptions, *byte)
+	cDeleteOptionsSetIfNotChanged             func(*opendalDeleteOptions, *opendalMetadata)
 	cDeleteOptionsFree                        func(*opendalDeleteOptions)
+	cDeleterOptionsNew                        func() *opendalDeleterOptions
+	cDeleterOptionsSetConcurrent              func(*opendalDeleterOptions, uint)
+	cDeleterOptionsFree                       func(*opendalDeleterOptions)
 	cReadOptionsNew                           func() *opendalReadOptions
 	cReadOptionsSetRange                      func(*opendalReadOptions, uint64, uint64)
 	cReadOptionsSetRangeFrom                  func(*opendalReadOptions, uint64)
+	cReadOptionsSetRangeSuffix                func(*opendalReadOptions, uint64)
+	cReadOptionsSetLimit                      func(*opendalReadOptions, uint64)
 	cReadOptionsSetVersion                    func(*opendalReadOptions, *byte)
 	cReadOptionsSetIfMatch                    func(*opendalReadOptions, *byte)
 	cReadOptionsSetIfNoneMatch                func(*opendalReadOptions, *byte)
+	cReadOptionsSetIfVersionMatch             func(*opendalReadOptions, *byte)
+	cReadOptionsSetIfVersionNotMatch          func(*opendalReadOptions, *byte)
 	cReadOptionsSetIfModifiedSince            func(*opendalReadOptions, int64)
 	cReadOptionsSetIfUnmodifiedSince          func(*opendalReadOptions, int64)
 	cReadOptionsSetConcurrent                 func(*opendalReadOptions, uint)
@@ -1811,6 +2820,8 @@ type optionsBindings struct {
 	cReaderOptionsSetVersion                  func(*opendalReaderOptions, *byte)
 	cReaderOptionsSetIfMatch                  func(*opendalReaderOptions, *byte)
 	cReaderOptionsSetIfNoneMatch              func(*opendalReaderOptions, *byte)
+	cReaderOptionsSetIfVersionMatch           func(*opendalReaderOptions, *byte)
+	cReaderOptionsSetIfVersionNotMatch        func(*opendalReaderOptions, *byte)
 	cReaderOptionsSetIfModifiedSince          func(*opendalReaderOptions, int64)
 	cReaderOptionsSetIfUnmodifiedSince        func(*opendalReaderOptions, int64)
 	cReaderOptionsSetContentLengthHint        func(*opendalReaderOptions, uint64)
@@ -1831,16 +2842,35 @@ type optionsBindings struct {
 	cWriteOptionsSetConcurrent                func(*opendalWriteOptions, uint)
 	cWriteOptionsSetChunk                     func(*opendalWriteOptions, uint)
 	cWriteOptionsSetUserMetadata              func(*opendalWriteOptions, *opendalWriteUserMetadataPair, uint)
+	cWriteOptionsSetContentLanguage           func(*opendalWriteOptions, *byte)
+	cWriteOptionsSetIfVersionMatch            func(*opendalWriteOptions, *byte)
+	cWriteOptionsSetIfVersionNotMatch         func(*opendalWriteOptions, *byte)
+	cWriteOptionsSetExpires                   func(*opendalWriteOptions, uint64)
+	cWriteOptionsSetIfNotChanged              func(*opendalWriteOptions, *opendalMetadata)
 	cWriteOptionsFree                         func(*opendalWriteOptions)
 	cCopyOptionsNew                           func() *opendalCopyOptions
 	cCopyOptionsSetIfNotExists                func(*opendalCopyOptions, bool)
 	cCopyOptionsSetIfMatch                    func(*opendalCopyOptions, *byte)
+	cCopyOptionsSetIfNoneMatch                func(*opendalCopyOptions, *byte)
+	cCopyOptionsSetIfVersionMatch             func(*opendalCopyOptions, *byte)
+	cCopyOptionsSetIfVersionNotMatch          func(*opendalCopyOptions, *byte)
+	cCopyOptionsSetIfNotChanged               func(*opendalCopyOptions, *opendalMetadata)
 	cCopyOptionsSetSourceVersion              func(*opendalCopyOptions, *byte)
 	cCopyOptionsSetSourceContentLengthHint    func(*opendalCopyOptions, uint64)
+	cCopyOptionsSetContentType                func(*opendalCopyOptions, *byte)
+	cCopyOptionsSetContentLanguage            func(*opendalCopyOptions, *byte)
+	cCopyOptionsSetUserMetadata               func(*opendalCopyOptions, *opendalWriteUserMetadataPair, uint)
 	cCopyOptionsSetConcurrent                 func(*opendalCopyOptions, uint)
 	cCopyOptionsSetChunk                      func(*opendalCopyOptions, uint)
 	cCopyOptionsSetReplaceMetadata            func(*opendalCopyOptions, bool)
 	cCopyOptionsFree                          func(*opendalCopyOptions)
+	cRenameOptionsNew                         func() *opendalRenameOptions
+	cRenameOptionsSetIfNotExists              func(*opendalRenameOptions, bool)
+	cRenameOptionsFree                        func(*opendalRenameOptions)
+	cRestoreOptionsNew                        func() *opendalRestoreOptions
+	cRestoreOptionsSetVersion                 func(*opendalRestoreOptions, *byte)
+	cRestoreOptionsSetIfNotExists             func(*opendalRestoreOptions, bool)
+	cRestoreOptionsFree                       func(*opendalRestoreOptions)
 }
 
 func (ffi *optionsBindings) symbols() []ffiSymbol {
@@ -1851,27 +2881,43 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_list_options_set_start_after", &ffi.cListOptionsSetStartAfter},
 		{"opendal_list_options_set_versions", &ffi.cListOptionsSetVersions},
 		{"opendal_list_options_set_deleted", &ffi.cListOptionsSetDeleted},
+		{"opendal_list_options_set_glob", &ffi.cListOptionsSetGlob},
 		{"opendal_list_options_free", &ffi.cListOptionsFree},
 		{"opendal_stat_options_new", &ffi.cStatOptionsNew},
 		{"opendal_stat_options_set_version", &ffi.cStatOptionsSetVersion},
 		{"opendal_stat_options_set_if_match", &ffi.cStatOptionsSetIfMatch},
 		{"opendal_stat_options_set_if_none_match", &ffi.cStatOptionsSetIfNoneMatch},
+		{"opendal_stat_options_set_if_version_match", &ffi.cStatOptionsSetIfVersionMatch},
+		{"opendal_stat_options_set_if_version_not_match", &ffi.cStatOptionsSetIfVersionNotMatch},
 		{"opendal_stat_options_set_if_modified_since", &ffi.cStatOptionsSetIfModifiedSince},
 		{"opendal_stat_options_set_if_unmodified_since", &ffi.cStatOptionsSetIfUnmodifiedSince},
 		{"opendal_stat_options_set_override_content_type", &ffi.cStatOptionsSetOverrideContentType},
 		{"opendal_stat_options_set_override_cache_control", &ffi.cStatOptionsSetOverrideCacheControl},
 		{"opendal_stat_options_set_override_content_disposition", &ffi.cStatOptionsSetOverrideContentDisposition},
+		{"opendal_stat_options_set_checksum", &ffi.cStatOptionsSetChecksum},
 		{"opendal_stat_options_free", &ffi.cStatOptionsFree},
 		{"opendal_delete_options_new", &ffi.cDeleteOptionsNew},
 		{"opendal_delete_options_set_version", &ffi.cDeleteOptionsSetVersion},
 		{"opendal_delete_options_set_recursive", &ffi.cDeleteOptionsSetRecursive},
+		{"opendal_delete_options_set_if_match", &ffi.cDeleteOptionsSetIfMatch},
+		{"opendal_delete_options_set_if_none_match", &ffi.cDeleteOptionsSetIfNoneMatch},
+		{"opendal_delete_options_set_if_version_match", &ffi.cDeleteOptionsSetIfVersionMatch},
+		{"opendal_delete_options_set_if_version_not_match", &ffi.cDeleteOptionsSetIfVersionNotMatch},
+		{"opendal_delete_options_set_if_not_changed", &ffi.cDeleteOptionsSetIfNotChanged},
 		{"opendal_delete_options_free", &ffi.cDeleteOptionsFree},
+		{"opendal_deleter_options_new", &ffi.cDeleterOptionsNew},
+		{"opendal_deleter_options_set_concurrent", &ffi.cDeleterOptionsSetConcurrent},
+		{"opendal_deleter_options_free", &ffi.cDeleterOptionsFree},
 		{"opendal_read_options_new", &ffi.cReadOptionsNew},
 		{"opendal_read_options_set_range", &ffi.cReadOptionsSetRange},
 		{"opendal_read_options_set_range_from", &ffi.cReadOptionsSetRangeFrom},
+		{"opendal_read_options_set_range_suffix", &ffi.cReadOptionsSetRangeSuffix},
+		{"opendal_read_options_set_limit", &ffi.cReadOptionsSetLimit},
 		{"opendal_read_options_set_version", &ffi.cReadOptionsSetVersion},
 		{"opendal_read_options_set_if_match", &ffi.cReadOptionsSetIfMatch},
 		{"opendal_read_options_set_if_none_match", &ffi.cReadOptionsSetIfNoneMatch},
+		{"opendal_read_options_set_if_version_match", &ffi.cReadOptionsSetIfVersionMatch},
+		{"opendal_read_options_set_if_version_not_match", &ffi.cReadOptionsSetIfVersionNotMatch},
 		{"opendal_read_options_set_if_modified_since", &ffi.cReadOptionsSetIfModifiedSince},
 		{"opendal_read_options_set_if_unmodified_since", &ffi.cReadOptionsSetIfUnmodifiedSince},
 		{"opendal_read_options_set_concurrent", &ffi.cReadOptionsSetConcurrent},
@@ -1886,6 +2932,8 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_reader_options_set_version", &ffi.cReaderOptionsSetVersion},
 		{"opendal_reader_options_set_if_match", &ffi.cReaderOptionsSetIfMatch},
 		{"opendal_reader_options_set_if_none_match", &ffi.cReaderOptionsSetIfNoneMatch},
+		{"opendal_reader_options_set_if_version_match", &ffi.cReaderOptionsSetIfVersionMatch},
+		{"opendal_reader_options_set_if_version_not_match", &ffi.cReaderOptionsSetIfVersionNotMatch},
 		{"opendal_reader_options_set_if_modified_since", &ffi.cReaderOptionsSetIfModifiedSince},
 		{"opendal_reader_options_set_if_unmodified_since", &ffi.cReaderOptionsSetIfUnmodifiedSince},
 		{"opendal_reader_options_set_content_length_hint", &ffi.cReaderOptionsSetContentLengthHint},
@@ -1906,15 +2954,34 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_write_options_set_concurrent", &ffi.cWriteOptionsSetConcurrent},
 		{"opendal_write_options_set_chunk", &ffi.cWriteOptionsSetChunk},
 		{"opendal_write_options_set_user_metadata", &ffi.cWriteOptionsSetUserMetadata},
+		{"opendal_write_options_set_content_language", &ffi.cWriteOptionsSetContentLanguage},
+		{"opendal_write_options_set_if_version_match", &ffi.cWriteOptionsSetIfVersionMatch},
+		{"opendal_write_options_set_if_version_not_match", &ffi.cWriteOptionsSetIfVersionNotMatch},
+		{"opendal_write_options_set_expires", &ffi.cWriteOptionsSetExpires},
+		{"opendal_write_options_set_if_not_changed", &ffi.cWriteOptionsSetIfNotChanged},
 		{"opendal_write_options_free", &ffi.cWriteOptionsFree},
 		{"opendal_copy_options_new", &ffi.cCopyOptionsNew},
 		{"opendal_copy_options_set_if_not_exists", &ffi.cCopyOptionsSetIfNotExists},
 		{"opendal_copy_options_set_if_match", &ffi.cCopyOptionsSetIfMatch},
+		{"opendal_copy_options_set_if_none_match", &ffi.cCopyOptionsSetIfNoneMatch},
+		{"opendal_copy_options_set_if_version_match", &ffi.cCopyOptionsSetIfVersionMatch},
+		{"opendal_copy_options_set_if_version_not_match", &ffi.cCopyOptionsSetIfVersionNotMatch},
+		{"opendal_copy_options_set_if_not_changed", &ffi.cCopyOptionsSetIfNotChanged},
 		{"opendal_copy_options_set_source_version", &ffi.cCopyOptionsSetSourceVersion},
 		{"opendal_copy_options_set_source_content_length_hint", &ffi.cCopyOptionsSetSourceContentLengthHint},
+		{"opendal_copy_options_set_content_type", &ffi.cCopyOptionsSetContentType},
+		{"opendal_copy_options_set_content_language", &ffi.cCopyOptionsSetContentLanguage},
+		{"opendal_copy_options_set_user_metadata", &ffi.cCopyOptionsSetUserMetadata},
 		{"opendal_copy_options_set_concurrent", &ffi.cCopyOptionsSetConcurrent},
 		{"opendal_copy_options_set_chunk", &ffi.cCopyOptionsSetChunk},
 		{"opendal_copy_options_set_replace_metadata", &ffi.cCopyOptionsSetReplaceMetadata},
 		{"opendal_copy_options_free", &ffi.cCopyOptionsFree},
+		{"opendal_rename_options_new", &ffi.cRenameOptionsNew},
+		{"opendal_rename_options_set_if_not_exists", &ffi.cRenameOptionsSetIfNotExists},
+		{"opendal_rename_options_free", &ffi.cRenameOptionsFree},
+		{"opendal_restore_options_new", &ffi.cRestoreOptionsNew},
+		{"opendal_restore_options_set_version", &ffi.cRestoreOptionsSetVersion},
+		{"opendal_restore_options_set_if_not_exists", &ffi.cRestoreOptionsSetIfNotExists},
+		{"opendal_restore_options_free", &ffi.cRestoreOptionsFree},
 	}
 }

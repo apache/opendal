@@ -139,6 +139,20 @@ pub fn parse_op_write(args: &OpWrite) -> Result<PutOptions> {
         );
     }
 
+    if let Some(content_encoding) = args.content_encoding() {
+        opts.attributes.insert(
+            Attribute::ContentEncoding,
+            AttributeValue::from(content_encoding.to_string()),
+        );
+    }
+
+    if let Some(content_language) = args.content_language() {
+        opts.attributes.insert(
+            Attribute::ContentLanguage,
+            AttributeValue::from(content_language.to_string()),
+        );
+    }
+
     if let Some(cache_control) = args.cache_control() {
         opts.attributes.insert(
             Attribute::CacheControl,

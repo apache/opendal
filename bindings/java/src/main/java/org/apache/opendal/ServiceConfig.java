@@ -2156,7 +2156,8 @@ public interface ServiceConfig {
          * <p>Master address(es) in <code>host:port</code> format.</p>
          * <p>For single master: <code>&quot;10.0.0.1:9200&quot;</code>
          * For HA (comma-separated): <code>&quot;10.0.0.1:9200,10.0.0.2:9200,10.0.0.3:9200&quot;</code></p>
-         * <p>When multiple addresses are provided, the client uses
+         * <p>Master addresses must not contain userinfo, queries, or fragments.
+         * When multiple addresses are provided, the client uses
          * <code>PollingMasterInquireClient</code> to discover the Primary Master automatically.</p>
          * <p>Resolution precedence at <code>build()</code> time (highest → lowest), following
          * <a href="https://github.com/Tencent/tencent-goosefs-rust-sdk/blob/main/docs/CLIENT_CONFIGURATION.md">goosefs-sdk <code>docs/CLIENT_CONFIGURATION.md</code></a> §1:</p>
@@ -3242,7 +3243,7 @@ public interface ServiceConfig {
 
         @Override
         public String scheme() {
-            return "mini_moka";
+            return "mini-moka";
         }
 
         @Override

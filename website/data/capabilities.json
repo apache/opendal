@@ -838,6 +838,7 @@
         "list": true,
         "read": true,
         "rename": true,
+        "rename_with_if_not_exists": true,
         "shared": true,
         "stat": true,
         "write": true,
@@ -993,7 +994,8 @@
         "file_and_dir_coexist": true,
         "read": true,
         "stat": true,
-        "write": true
+        "write": true,
+        "write_can_empty": true
       }
     },
     {
@@ -3626,6 +3628,7 @@
         "shared": true,
         "stat": true,
         "write": true,
+        "write_can_empty": true,
         "write_can_multi": true,
         "write_with_if_not_exists": true
       }

@@ -331,7 +331,11 @@ impl OpendalStore {
         options: &GetOptions,
         err: opendal::Error,
     ) -> object_store::Error {
-        if err.kind() == ErrorKind::IsADirectory {
+        // No object exists at a directory or below a file.
+        if matches!(
+            err.kind(),
+            ErrorKind::IsADirectory | ErrorKind::NotADirectory
+        ) {
             return object_store::Error::NotFound {
                 path: location.to_string(),
                 source: Box::new(err),
@@ -2007,6 +2011,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_get_below_file_is_not_found() -> anyhow::Result<()> {
+        let tempdir = tempfile::tempdir()?;
+        let fs = Operator::new(services::Fs::default().root(tempdir.path().to_str().unwrap()))?;
+        let memory = Operator::new(services::Memory::default())?;
+
+        for op in [memory, fs] {
+            let scheme = op.info().scheme();
+            let store = OpendalStore::new(op);
+            store
+                .put(&Path::from("file"), Bytes::from_static(b"hello").into())
+                .await?;
+
+            let location = Path::from("file/child");
+            let ranged = GetOptions {
+                range: Some(GetRange::Bounded(0..1)),
+                ..Default::default()
+            };
+            for (name, err) in [
+                ("head", store.head(&location).await.unwrap_err()),
+                ("get", store.get(&location).await.unwrap_err()),
+                (
+                    "ranged get",
+                    store.get_opts(&location, ranged).await.unwrap_err(),
+                ),
+            ] {
+                assert!(
+                    matches!(&err, object_store::Error::NotFound { path, .. } if path == location.as_ref()),
+                    "{scheme}: {name}: {err:?}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn test_get_opts_range_contract_matches_in_memory() {
         let store = OpendalStore::new(Operator::new(services::Memory::default()).unwrap());
         let reference = object_store::memory::InMemory::new();
@@ -2312,7 +2351,10 @@ mod tests {
     async fn test_local_object_store_rejects_explicit_write_attributes() -> anyhow::Result<()> {
         let root = tempfile::tempdir()?;
         let local = object_store::local::LocalFileSystem::new_with_prefix(root.path())?;
-        let op = Operator::new(crate::ObjectStoreBuilder::new(Arc::new(local)))?;
+        // Clear the minimum so that the small parts below use a multipart upload.
+        let layer =
+            opendal::layers::CapabilityOverrideLayer::from_overrides("write_multi_min_size=none")?;
+        let op = Operator::new(crate::ObjectStoreBuilder::new(Arc::new(local)))?.layer(layer);
         let store = OpendalStore::new(op);
 
         for multipart in [false, true] {
@@ -2557,12 +2599,11 @@ mod tests {
         let path: Path = "data/delayed-second-part.txt".into();
         let mut upload = object_store.put_multipart(&path).await.unwrap();
 
-        let part1 = upload.put_part(Bytes::from_static(b"A").into());
+        let mut part1 = upload.put_part(Bytes::from_static(b"A").into());
         let part2 = upload.put_part(Bytes::from_static(b"B").into());
 
         // Awaiting the first part must not wait for the second part's slow
         // write: a single poll finishes part 1 while part 2 is still queued.
-        let mut part1 = Box::pin(part1);
         assert!(matches!(
             poll_once(part1.as_mut()),
             std::task::Poll::Ready(Ok(()))

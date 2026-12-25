@@ -65,6 +65,7 @@ jobs:
           distribution: zulu
           java-version: 25
           cache: 'maven'
+          cache-jdk: false
           cache-dependency-path: |
             bindings/java/pom.xml
 
@@ -103,6 +104,7 @@ jobs:
           distribution: zulu
           java-version: 25
           cache: 'maven'
+          cache-jdk: false
           cache-dependency-path: |
             bindings/java/pom.xml
 

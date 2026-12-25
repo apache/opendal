@@ -48,20 +48,31 @@ new Rust layer requires Node.js binding code.
 
 ## Quickstart
 
+Each `memory://` operator starts with an empty, private store. Reuse the operator
+within a test to share data without credentials or mocks.
+
 ```javascript
 import { Operator } from "opendal";
 
 async function main() {
-  const op = new Operator("fs", { root: "/tmp" });
-  await op.write("test", "Hello, World!");
-  const bs = await op.read("test");
+  const op = Operator.fromUri("memory://");
+
+  await op.write("hello.txt", "Hello, World!");
+
+  const bs = await op.read("hello.txt"); // returns a Buffer
   console.log(new TextDecoder().decode(bs));
-  const meta = await op.stat("test");
-  console.log(`contentLength: ${meta.contentLength}`);
+
+  const meta = await op.stat("hello.txt");
+  console.log(`size = ${meta.contentLength} bytes`);
+
+  await op.delete("hello.txt");
 }
 
 main();
 ```
+
+To use S3, replace `memory://` with a trusted URI such as
+`s3://my-bucket/reports?region=us-west-2` and configure credentials separately.
 
 The API is promise-based; every operation has a synchronous `*Sync` variant too.
 For configuring backends, streaming, layers (retry, timeout, logging, throttle,
@@ -91,4 +102,3 @@ components. Their source code is available from the linked project pages:
 - `persy` 1.8.1 ([source](https://crates.io/crates/persy/1.8.1), [homepage](https://persy.rs)), licensed under MPL-2.0.
 
 The distribution includes the MPL-2.0 text in `LICENSE-MPL-2.0.txt`.
-</content>

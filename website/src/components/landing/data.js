@@ -313,7 +313,7 @@ export const usedBy = [
 
 // Where people add their own project (PR to the users list).
 export const USERS_LIST_URL =
-  "https://github.com/apache/opendal/blob/main/core/users.md";
+  "https://github.com/apache/opendal/blob/main/rust/users.md";
 
 // Curated, icon-backed slice of the 50+ supported services, grouped by family.
 export const serviceGroups = [

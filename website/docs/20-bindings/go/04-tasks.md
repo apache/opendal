@@ -31,6 +31,42 @@ if err != nil {
 text := string(data)
 ```
 
+## Use Go's io/fs APIs
+
+Pass `op.FS(ctx)` to Go libraries that accept `io/fs.FS`. For example,
+import `io/fs` and `html/template` to read a file and parse templates:
+
+```go
+view := op.FS(ctx)
+data, err := fs.ReadFile(view, "config.json")
+if err != nil {
+	log.Fatal(err)
+}
+pages, err := template.ParseFS(view, "templates/*.html")
+if err != nil {
+	log.Fatal(err)
+}
+```
+
+The read-only view uses `ctx` for storage calls. Keep the operator open and
+its context active while using the view, opened files, and directory entries.
+Close files returned by `view.Open` yourself. Regular files support seeking.
+The view needs stat support for lookups, read support for file contents, and
+list support for directory listings. `fs.ReadDir` and the first `ReadDir`
+on an open directory buffer and sort the directory's children by name.
+`DirEntry.Info` fetches metadata on demand.
+
+Use `.` for the root and `templates` for a directory. Names must satisfy
+`fs.ValidPath`. The adapter also rejects NUL and backslash. It looks up a file
+before trying the directory form with a trailing slash. If both appear in a
+listing, `ReadDir` returns an error because Go requires distinct names.
+Path checks do not provide a sandbox. For example, local filesystem symlinks
+can lead outside the configured root.
+
+Use `errors.Is` with `fs.ErrNotExist` or `fs.ErrPermission` to classify
+lookup failures. `errors.As` can recover the `*fs.PathError` and any
+underlying `*opendal.Error`.
+
 ## Read part of a file
 
 `ReadWithRange(offset, length)` reads `length` bytes starting at `offset`:
@@ -111,9 +147,15 @@ When Go selects OpenDAL's `Writer.ReadFrom` or `Reader.WriteTo`, the method
 allocates one 256 KiB buffer and reuses it until EOF or an error. It returns the
 number of bytes written, including any bytes written before an error.
 
-Both methods leave the streams open. Call `w.Close(ctx)` to complete the write
-and get the object's metadata. Check both the copy and close errors. Close the
-reader after use.
+Both methods leave the streams open. Close the reader after use.
+
+When uploading to an OpenDAL `Writer`, call `w.Close(ctx)` only after the copy
+succeeds. Check the close error before using the returned metadata. Closing
+after a source error can commit a partial upload.
+
+If the copy fails, call `w.Abort(cleanupCtx)` with a context that is still
+active. Report any abort error alongside the copy error. The service may
+leave partial data at the destination.
 
 `io.CopyBuffer` also uses the method's own buffer when it selects either
 OpenDAL copy method.

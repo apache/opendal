@@ -23,8 +23,8 @@
 //! setters retain their core defaults.
 //!
 //! C and Go release `ListOptions`, `StatOptions`, `DeleteOptions`,
-//! `ReadOptions`, `ReaderOptions`, `WriteOptions`, and `CopyOptions`, and no
-//! other core option struct.
+//! `DeleterOptions`, `ReadOptions`, `ReaderOptions`, `WriteOptions`,
+//! `CopyOptions`, `RenameOptions`, and `RestoreOptions`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -52,17 +52,21 @@ enum Repr {
     /// `Option<Timestamp>` as milliseconds since the Unix epoch. The operation
     /// converts the stored milliseconds and rejects out-of-range values.
     Millis,
+    /// `Option<Duration>` as nanoseconds. Zero requests an explicit TTL.
+    DurationNanos,
     /// `usize`, with a default of `0`. Go skips `0`.
     Usize,
     /// `Option<usize>` as `usize`. C can set `0`. Go skips `0`.
     OptionalUsize,
     /// `Option<u64>` as `u64`. Go passes any supplied value, including `0`.
     OptionalU64,
-    /// `BytesRange` through separate bounded and open-ended range setters.
+    /// `BytesRange` through bounded, open-ended, and suffix range setters.
     Range,
     /// `Option<HashMap<String, String>>` as an array of key-value pairs that
-    /// the setter copies. Go skips an empty map.
+    /// the setter copies. Only copy distinguishes empty from unset.
     MetadataPairs,
+    /// `Option<Metadata>` copied from a borrowed handle. NULL clears the option.
+    Metadata,
 }
 
 impl Repr {
@@ -73,10 +77,12 @@ impl Repr {
             Repr::UsizeZeroUnset | Repr::OptionalUsize => OptionKind::OptionUsize,
             Repr::String => OptionKind::OptionString,
             Repr::Millis => OptionKind::OptionTimestamp,
+            Repr::DurationNanos => OptionKind::OptionDuration,
             Repr::Usize => OptionKind::Usize,
             Repr::OptionalU64 => OptionKind::OptionU64,
             Repr::Range => OptionKind::BytesRange,
             Repr::MetadataPairs => OptionKind::OptionStringMap,
+            Repr::Metadata => OptionKind::OptionMetadata,
         }
     }
 }
@@ -121,10 +127,17 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
             ("start_after", Repr::String, "startAfter"),
             ("versions", Repr::Bool, "versions"),
             ("deleted", Repr::Bool, "deleted"),
+            ("glob", Repr::String, "glob"),
         ],
         binding_note: None,
         docs: &[],
-        rewrites: &[],
+        rewrites: &[Rewrite {
+            core: "otherwise [`crate::layers::SimulateLayer`]\n\
+                   (installed automatically by the default `auto-simulate` feature) evaluates\n\
+                   patterns client-side.",
+            c: "otherwise OpenDAL evaluates patterns\nclient-side.",
+            go: "otherwise OpenDAL evaluates patterns\nclient-side.",
+        }],
     },
     OptionsSpec {
         core: "StatOptions",
@@ -132,6 +145,8 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
             ("version", Repr::String, "version"),
             ("if_match", Repr::String, "ifMatch"),
             ("if_none_match", Repr::String, "ifNoneMatch"),
+            ("if_version_match", Repr::String, "ifVersionMatch"),
+            ("if_version_not_match", Repr::String, "ifVersionNotMatch"),
             ("if_modified_since", Repr::Millis, "t"),
             ("if_unmodified_since", Repr::Millis, "t"),
             ("override_content_type", Repr::String, "contentType"),
@@ -141,6 +156,7 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
                 Repr::String,
                 "contentDisposition",
             ),
+            ("checksum", Repr::Bool, "checksum"),
         ],
         binding_note: None,
         docs: &[],
@@ -151,25 +167,44 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
         fields: &[
             ("version", Repr::String, "version"),
             ("recursive", Repr::Bool, "recursive"),
+            ("if_match", Repr::String, "ifMatch"),
+            ("if_none_match", Repr::String, "ifNoneMatch"),
+            ("if_version_match", Repr::String, "ifVersionMatch"),
+            ("if_version_not_match", Repr::String, "ifVersionNotMatch"),
+            ("if_not_changed", Repr::Metadata, "metadata"),
         ],
-        // Core's struct doc is about delete conditions, which C and Go do not
-        // expose yet.
         binding_note: Some(
-            "{binding} exposes only `version` and `recursive`, and neither is a condition, \
-             so the conditions below cannot be used from {binding} yet. Selecting a version \
-             with `version` fails with [`crate::ErrorKind::Unsupported`] if the operator lacks \
+            "{binding} supports the ETag conditions `if_match` and `if_none_match` \
+             and the version conditions `if_version_match` and `if_version_not_match`. \
+             `if_not_changed` derives a condition from metadata. \
+             `recursive` controls traversal. Selecting a version with `version` fails with \
+             [`crate::ErrorKind::Unsupported`] if the operator lacks \
              [`crate::Capability::delete_with_version`], even if the path is missing.",
         ),
         docs: &[],
         rewrites: &[],
     },
     OptionsSpec {
+        core: "DeleterOptions",
+        fields: &[("concurrent", Repr::Usize, "concurrent")],
+        binding_note: None,
+        docs: &[],
+        rewrites: &[Rewrite {
+            core: "[`crate::Deleter`]",
+            c: "`opendal_deleter`",
+            go: "`Deleter`",
+        }],
+    },
+    OptionsSpec {
         core: "ReadOptions",
         fields: &[
             ("range", Repr::Range, "offset"),
+            ("limit", Repr::OptionalU64, "limit"),
             ("version", Repr::String, "version"),
             ("if_match", Repr::String, "ifMatch"),
             ("if_none_match", Repr::String, "ifNoneMatch"),
+            ("if_version_match", Repr::String, "ifVersionMatch"),
+            ("if_version_not_match", Repr::String, "ifVersionNotMatch"),
             ("if_modified_since", Repr::Millis, "t"),
             ("if_unmodified_since", Repr::Millis, "t"),
             ("concurrent", Repr::Usize, "concurrent"),
@@ -193,8 +228,9 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
                 &[
                     "Read from this byte offset instead of from the start of the file.",
                     "",
-                    "An offset at or beyond the end of the file can return an empty buffer or",
-                    "fail the read, depending on the service and on `chunk`.",
+                    "For a nonempty range with a positive read limit, starting at or beyond EOF returns",
+                    "`ErrorKind::RangeNotSatisfied`. Without a limit, the result also depends",
+                    "on the service and on `chunk`.",
                 ],
             ),
             (
@@ -203,8 +239,8 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
                     "Read this many bytes from `offset`.",
                     "",
                     "A `length` of `0` validates the other options, then returns an empty",
-                    "buffer without accessing storage. When `length` is positive, a file that",
-                    "ends before `offset` plus `length` fails the read.",
+                    "buffer without accessing storage. Without a read limit, a positive",
+                    "`length` requires the full requested range.",
                 ],
             ),
             (
@@ -215,30 +251,13 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
                 ],
             ),
         ],
-        // C and Go do not expose `limit` yet, and have no suffix range.
-        rewrites: &[
-            Rewrite {
-                core: "A read with a zero limit or an empty range validates",
-                c: "A read with an empty range, such as one that\n\
-                    `opendal_read_options_set_range(opts, offset, 0)` sets, validates",
-                go: "A read with an empty range, such as one that\n`ReadWithRange(offset, 0)` sets, \
-                     validates",
-            },
-            Rewrite {
-                core: "A chunked open-ended or nonempty suffix read can stat the file to learn\n\
-                       its length. The stat carries the requested version and conditions and\n\
-                       requires their corresponding capabilities. A configured\n\
-                       `content_length_hint` supplies the length directly. If a native suffix\n\
-                       read cannot obtain a length, OpenDAL streams the requested suffix in a\n\
-                       single request.",
-                c: "A chunked open-ended read stats the file to learn its length unless\n\
-                    `content_length_hint` is set. The stat carries the requested version and\n\
-                    conditions and requires their corresponding stat capabilities.",
-                go: "A chunked open-ended read stats the file to learn its length unless\n\
-                     `content_length_hint` is set. The stat carries the requested version and\n\
-                     conditions and requires their corresponding stat capabilities.",
-            },
-        ],
+        // The bindings do not expose Writer::copy_from_options.
+        rewrites: &[Rewrite {
+            core: "\n\n[`crate::Writer::copy_from_options`] copies at most the same number of\n\
+                   bytes from the start of the selected range.",
+            c: "",
+            go: "",
+        }],
     },
     OptionsSpec {
         core: "ReaderOptions",
@@ -246,6 +265,8 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
             ("version", Repr::String, "version"),
             ("if_match", Repr::String, "ifMatch"),
             ("if_none_match", Repr::String, "ifNoneMatch"),
+            ("if_version_match", Repr::String, "ifVersionMatch"),
+            ("if_version_not_match", Repr::String, "ifVersionNotMatch"),
             ("if_modified_since", Repr::Millis, "t"),
             ("if_unmodified_since", Repr::Millis, "t"),
             ("content_length_hint", Repr::OptionalU64, "length"),
@@ -329,20 +350,21 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
             ("concurrent", Repr::Usize, "concurrent"),
             ("chunk", Repr::OptionalUsize, "chunk"),
             ("user_metadata", Repr::MetadataPairs, "userMetadata"),
+            ("content_language", Repr::String, "contentLanguage"),
+            ("if_version_match", Repr::String, "ifVersionMatch"),
+            ("if_version_not_match", Repr::String, "ifVersionNotMatch"),
+            ("expires", Repr::DurationNanos, "expires"),
+            ("if_not_changed", Repr::Metadata, "metadata"),
         ],
         binding_note: None,
         docs: &[],
         // C and Go write through `opendal_operator_write_with()` and
-        // `Operator.Write`, or through a writer, and have no
-        // `if_not_changed`, `if_version_match`, or reader metadata. Each
-        // rewrite starts its own line, so it wraps as the lines around it.
+        // `Operator.Write`, or through a writer, and have no reader metadata.
         rewrites: &[
             Rewrite {
                 core: " Creating a writer does not access storage, so\n\
                        depending on the service, a check against the stored file fails while\n\
-                       writing or when closing the writer. Combining `if_not_changed` with a\n\
-                       conflicting `if_match` or `if_version_match` fails before the writer\n\
-                       exists, without accessing storage.",
+                       writing or when closing the writer.",
                 c: "\n`opendal_operator_writer_with()` does not access storage, so depending on the\n\
                     service, a check against the stored file fails `opendal_writer_write()` or\n\
                     `opendal_writer_close()` on the returned writer.",
@@ -371,6 +393,13 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
                      result of a later `Operator.Stat` returns it.",
             },
             Rewrite {
+                core: "A subsequent stat can retrieve the stored value with [`Metadata::content_language`].",
+                c: "Use `opendal_metadata_content_language()` on the result of a later\n\
+                    `opendal_operator_stat()` to retrieve the stored value.",
+                go: "Use `Metadata.ContentLanguage` on the result of a later `Operator.Stat`\n\
+                     to retrieve the stored value.",
+            },
+            Rewrite {
                 core: "[`crate::Operator::write_with`] and [`crate::Operator::write_options`]\n\
                        without `chunk` pass the whole buffer to the service writer as one\n\
                        write. A service that splits the buffer internally, such as `fs` with\n\
@@ -389,8 +418,15 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
         fields: &[
             ("if_not_exists", Repr::Bool, "ifNotExists"),
             ("if_match", Repr::String, "ifMatch"),
+            ("if_none_match", Repr::String, "ifNoneMatch"),
+            ("if_version_match", Repr::String, "ifVersionMatch"),
+            ("if_version_not_match", Repr::String, "ifVersionNotMatch"),
+            ("if_not_changed", Repr::Metadata, "metadata"),
             ("source_version", Repr::String, "sourceVersion"),
             ("source_content_length_hint", Repr::OptionalU64, "length"),
+            ("content_type", Repr::String, "contentType"),
+            ("content_language", Repr::String, "contentLanguage"),
+            ("user_metadata", Repr::MetadataPairs, "userMetadata"),
             ("concurrent", Repr::Usize, "concurrent"),
             ("chunk", Repr::OptionalUsize, "chunk"),
             ("replace_metadata", Repr::Bool, "replaceMetadata"),
@@ -400,20 +436,6 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
         // C and Go discard the result metadata. Describe the hint's effects
         // on the copy itself.
         rewrites: &[
-            Rewrite {
-                core: "When enabled, the copy uses the supplied metadata and resets omitted\n\
-                       fields to service defaults or leaves them unset. Leave all metadata\n\
-                       options unset to clear the copied metadata.",
-                c: "When enabled, the copy clears the copied metadata and uses service defaults.",
-                go: "When enabled, the copy clears the copied metadata and uses service defaults.",
-            },
-            Rewrite {
-                core: " It returns\n\
-                       [`crate::ErrorKind::ConfigInvalid`] if any metadata option is supplied\n\
-                       while this flag is `false`.",
-                c: "",
-                go: "",
-            },
             Rewrite {
                 core: "the value to plan copied ranges and to construct the returned metadata.\n\
                        An incorrect value can therefore cause incomplete copy planning, failed\n\
@@ -449,6 +471,23 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
             },
         ],
     },
+    OptionsSpec {
+        core: "RenameOptions",
+        fields: &[("if_not_exists", Repr::Bool, "ifNotExists")],
+        binding_note: None,
+        docs: &[],
+        rewrites: &[],
+    },
+    OptionsSpec {
+        core: "RestoreOptions",
+        fields: &[
+            ("version", Repr::String, "version"),
+            ("if_not_exists", Repr::Bool, "ifNotExists"),
+        ],
+        binding_note: None,
+        docs: &[],
+        rewrites: &[],
+    },
 ];
 
 /// Render model of one C option struct and the Go options that fill them.
@@ -483,6 +522,7 @@ struct FieldModel {
     setter_doc: Vec<String>,
     /// Doc of `_set_range_from`, the second setter of a `Repr::Range` field.
     range_from_setter_doc: Vec<String>,
+    range_suffix_setter_doc: Vec<String>,
     /// Go option function, e.g. `ListWithLimit`.
     go_option: String,
     /// Parameter of `go_option`, e.g. `startAfter`.
@@ -499,10 +539,7 @@ struct FieldModel {
     /// Doc of `<go_option>From`, the second Go option of a `Repr::Range`
     /// field.
     range_from_go_doc: Vec<String>,
-    /// C and Go pair types of a `Repr::MetadataPairs` field, e.g.
-    /// `opendal_write_user_metadata_pair` and `opendalWriteUserMetadataPair`.
-    pair_c_type: String,
-    pair_go_type: String,
+    range_suffix_go_doc: Vec<String>,
 }
 
 /// The binding names that code spans in core docs translate to.
@@ -518,7 +555,7 @@ struct Names {
 impl Names {
     fn parse(workspace_dir: &Path) -> Result<Self> {
         let capabilities =
-            capability::parse(&workspace_dir.join("core/core/src/types/capability.rs"))?;
+            capability::parse(&workspace_dir.join("rust/core/src/types/capability.rs"))?;
         let error_rs = workspace_dir.join("bindings/c/src/error.rs");
         let error_rs = std::fs::read_to_string(&error_rs)
             .with_context(|| format!("failed to read {}", error_rs.display()))?;
@@ -598,13 +635,19 @@ fn error_codes(
 }
 
 pub(super) fn generate(workspace_dir: &Path) -> Result<()> {
-    let source = workspace_dir.join("core/core/src/types/options.rs");
+    let source = workspace_dir.join("rust/core/src/types/options.rs");
     let names = Names::parse(workspace_dir)?;
     let models = build(&core_options::parse(&source)?, &names)?;
 
     let mut env = Environment::new();
-    env.add_template("options_rs", include_str!("options_rs.j2"))?;
-    env.add_template("options_go", include_str!("options_go.j2"))?;
+    env.add_template_owned(
+        "options_rs",
+        include_str!("options_rs.j2").replace("\r\n", "\n"),
+    )?;
+    env.add_template_owned(
+        "options_go",
+        include_str!("options_go.j2").replace("\r\n", "\n"),
+    )?;
     let context = render_context(&models);
     let outputs = [
         ("options_rs", "bindings/c/src/options.rs"),
@@ -632,22 +675,16 @@ fn render_context(models: &[OptionsModel]) -> minijinja::Value {
     if has(Repr::String) || has(Repr::MetadataPairs) {
         go_imports.push("runtime");
     }
-    if has(Repr::Millis) {
+    if has(Repr::Millis) || has(Repr::DurationNanos) {
         go_imports.push("time");
     }
-    let pair_types: Vec<String> = models
-        .iter()
-        .flat_map(|model| &model.fields)
-        .filter(|f| f.repr == Repr::MetadataPairs)
-        .map(|f| f.pair_c_type.clone())
-        .collect();
     let go_ffi_width = models
         .iter()
         .flat_map(|model| &model.fields)
         .map(|field| {
             field.go_ffi.len()
                 + if field.repr == Repr::Range {
-                    "From".len()
+                    "Suffix".len()
                 } else {
                     0
                 }
@@ -657,9 +694,10 @@ fn render_context(models: &[OptionsModel]) -> minijinja::Value {
     context! {
         options => Serde(models),
         go_ffi_width => go_ffi_width,
-        pair_types => pair_types,
+        uses_metadata_pairs => has(Repr::MetadataPairs),
         uses_optional_timestamp => has(Repr::Millis),
         uses_bytes_range => has(Repr::Range),
+        uses_metadata => has(Repr::Metadata),
         go_imports => go_imports,
     }
 }
@@ -731,7 +769,7 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
             ));
             go_struct.extend(
                 [
-                    ("hasRange", "bool"),
+                    ("hasRangeOffset", "bool"),
                     ("hasRangeLength", "bool"),
                     ("rangeOffset", "uint64"),
                     ("rangeLength", "uint64"),
@@ -743,13 +781,6 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
         let doc = own_doc(name).unwrap_or_else(|| core_field.doc.clone());
         let c_doc = binding_doc(&doc, spec, names, Lang::C);
         let go_doc = binding_doc(&doc, spec, names, Lang::Go);
-        let (pair_c_type, pair_go_type) = match repr {
-            Repr::MetadataPairs => (
-                format!("opendal_{base}_{name}_pair"),
-                format!("opendal{go_prefix}{pascal}Pair"),
-            ),
-            _ => (String::new(), String::new()),
-        };
         let (setter_note, c_param) = match repr {
             Repr::Bool | Repr::OptionalUsize | Repr::OptionalU64 => (None, "The value to set."),
             Repr::UsizeZeroUnset => (None, "The value to set. A value of 0 clears the option."),
@@ -764,7 +795,14 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
                 Some("An out-of-range value fails the operation with `OPENDAL_CONFIG_INVALID`."),
                 "Milliseconds since the Unix epoch.",
             ),
+            Repr::DurationNanos => (None, "Lifetime in nanoseconds. Zero is an explicit value."),
             Repr::Usize => (None, "The value to set. The default is 0."),
+            Repr::Metadata => (
+                Some(
+                    "The setter copies the metadata before returning. The caller retains ownership.",
+                ),
+                "A valid `opendal_metadata` for the duration of the call, or NULL to clear.",
+            ),
             Repr::MetadataPairs => (
                 Some(
                     "The setter copies the array and its strings before returning. It skips \
@@ -778,7 +816,12 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
             Repr::MetadataPairs => vec![
                 "@param pairs Pairs with nul-terminated UTF-8 strings. NULL clears the option."
                     .to_owned(),
-                "@param len The number of pairs. A value of 0 clears the option.".to_owned(),
+                if spec.core == "CopyOptions" {
+                    "@param len The number of pairs. With non-NULL pairs, 0 sets an empty map."
+                } else {
+                    "@param len The number of pairs. A value of 0 clears the option."
+                }
+                .to_owned(),
             ],
             _ => vec![format!("@param {name} {c_param}")],
         };
@@ -791,9 +834,21 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
                 "An empty string is an explicit value. Omit this option to leave it unset."
                     .to_owned(),
             ),
+            Repr::Metadata => {
+                Some("Pass nil to clear an earlier condition set by this option.".to_owned())
+            }
+            Repr::MetadataPairs if spec.core == "CopyOptions" => Some(
+                "A nil map leaves the option unset. Pass `map[string]string{}` for an explicit empty set."
+                    .to_owned(),
+            ),
             Repr::MetadataPairs => Some(
                 "A nil or empty map leaves metadata unset for this operation. It overrides any \
                  earlier value of this option."
+                    .to_owned(),
+            ),
+            Repr::DurationNanos => Some(
+                "Go passes the duration in nanoseconds, including zero. A negative duration \
+                 fails the operation with an `*Error` whose `Code()` is `CodeConfigInvalid`."
                     .to_owned(),
             ),
             Repr::Millis => Some(format!(
@@ -809,8 +864,15 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
             }
             Repr::String => ("*const c_char", "string", "*string", ""),
             Repr::Millis => ("i64", "time.Time", "*time.Time", "int64"),
+            Repr::DurationNanos => ("u64", "time.Duration", "*time.Duration", "uint64"),
             Repr::OptionalU64 => ("u64", "uint64", "*uint64", "uint64"),
             Repr::MetadataPairs => ("", "map[string]string", "map[string]string", ""),
+            Repr::Metadata => (
+                "*const opendal_metadata",
+                "*Metadata",
+                "*Metadata",
+                "*opendalMetadata",
+            ),
             Repr::Range => unreachable!("handled above"),
         };
         go_struct.push((go_field.clone(), go_type));
@@ -833,6 +895,7 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
             .chain(c_params)
             .collect(),
             range_from_setter_doc: Vec::new(),
+            range_suffix_setter_doc: Vec::new(),
             go_doc: with_note(
                 &[
                     format!("{go_option} sets the {name} option."),
@@ -844,14 +907,13 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
                 go_note.as_deref(),
             ),
             range_from_go_doc: Vec::new(),
+            range_suffix_go_doc: Vec::new(),
             go_option,
             go_param,
             go_param_type,
             go_field,
             go_ffi,
             go_ffi_type,
-            pair_c_type,
-            pair_go_type,
         });
     }
     // After the field checks, so that a released field gone from core fails
@@ -888,6 +950,7 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
         c_doc.push(format!("@see {c_name}_set_{}", field.name));
         if field.repr == Repr::Range {
             c_doc.push(format!("@see {c_name}_set_{}_from", field.name));
+            c_doc.push(format!("@see {c_name}_set_{}_suffix", field.name));
         }
     }
 
@@ -923,8 +986,7 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
     Ok(model)
 }
 
-/// The bounded and open-ended setters for core's `range`. `offset` and
-/// `length` supply their documentation in core's syntax.
+/// The bounded, open-ended, and suffix setters for core's `range`.
 fn range_model(
     spec: &OptionsSpec,
     names: &Names,
@@ -963,6 +1025,12 @@ fn range_model(
     let offset_param = ("offset", "The byte offset to read from.");
     let length_param = ("length", "The number of bytes to read.");
     let go_option_from = format!("{go_option}From");
+    let suffix = vec![
+        "If the file is shorter, the read returns the whole file. A length of zero".to_owned(),
+        "returns an empty buffer after option and capability validation without".to_owned(),
+        "accessing storage. The last range setting wins. A read limit applies from".to_owned(),
+        "the start of the selected suffix.".to_owned(),
+    ];
     FieldModel {
         name: "range",
         repr: Repr::Range,
@@ -978,6 +1046,11 @@ fn range_model(
             c_offset,
             params(&[offset_param]),
         ]),
+        range_suffix_setter_doc: paragraphs(&[
+            line("\\brief Read the last `length` bytes of the file."),
+            suffix.clone(),
+            params(&[length_param]),
+        ]),
         go_doc: paragraphs(&[
             line(&format!(
                 "{go_option} sets the range option to length bytes from offset."
@@ -992,6 +1065,12 @@ fn range_model(
             ],
             go_offset,
         ]),
+        range_suffix_go_doc: paragraphs(&[
+            line(&format!(
+                "{go_option}Suffix reads the last length bytes of the file."
+            )),
+            suffix,
+        ]),
         go_option,
         // The range branches of the templates name their own parameters and
         // private fields.
@@ -1000,8 +1079,6 @@ fn range_model(
         go_field: String::new(),
         go_ffi,
         go_ffi_type: "",
-        pair_c_type: String::new(),
-        pair_go_type: String::new(),
     }
 }
 
@@ -1060,12 +1137,12 @@ fn check_c_comments(model: &OptionsModel) -> Result<()> {
         .iter()
         .chain(&model.new_doc)
         .chain(&model.free_doc)
-        .chain(
-            model
-                .fields
+        .chain(model.fields.iter().flat_map(|f| {
+            f.setter_doc
                 .iter()
-                .flat_map(|f| f.setter_doc.iter().chain(&f.range_from_setter_doc)),
-        );
+                .chain(&f.range_from_setter_doc)
+                .chain(&f.range_suffix_setter_doc)
+        }));
     for line in docs {
         if line.contains("*/") || line.contains("/*") {
             bail!("{} doc line would break a C comment: {line}", model.c_name);
@@ -1185,7 +1262,7 @@ const C_DOC_WIDTH: usize = 97;
 /// The paragraph that core options docs use to point to the Rust performance
 /// guide.
 const PERFORMANCE_GUIDE: &str = "Refer to the \
-    [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance) \
+    [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance) \
     for more details.";
 
 /// Core indents the wrapped lines of a list item under the item, and the core
@@ -1315,7 +1392,7 @@ mod tests {
     use super::*;
 
     fn core_options() -> Vec<OptionsStruct> {
-        let source = crate::workspace_dir().join("core/core/src/types/options.rs");
+        let source = crate::workspace_dir().join("rust/core/src/types/options.rs");
         core_options::parse(&source).expect("core options must parse")
     }
 
@@ -1333,10 +1410,16 @@ mod tests {
         let context = render_context(&models);
         let env = Environment::new();
         let c = env
-            .render_str(include_str!("options_rs.j2"), context.clone())
+            .render_str(
+                &include_str!("options_rs.j2").replace("\r\n", "\n"),
+                context.clone(),
+            )
             .unwrap();
         let go = env
-            .render_str(include_str!("options_go.j2"), context)
+            .render_str(
+                &include_str!("options_go.j2").replace("\r\n", "\n"),
+                context,
+            )
             .unwrap();
         (c, go)
     }
@@ -1448,6 +1531,11 @@ mod tests {
                     if let Some(own) = own_paragraphs(spec.core, name, lang) {
                         assert_eq!(doc[1..=own.len()], own, "{}::{name}", spec.core);
                         assert!(!doc.contains(&detail), "{}::{name}", spec.core);
+                    } else if repr == Repr::Metadata {
+                        let field = core_field(core, name, repr).unwrap();
+                        let lines = binding_doc(&field.doc, spec, &names(), lang);
+                        let expected = paragraphs(lines.iter().map(String::as_str));
+                        assert_eq!(doc[1..=expected.len()], expected, "{}::{name}", spec.core);
                     } else {
                         assert!(doc.contains(&detail), "{}::{name}: {doc:?}", spec.core);
                     }
@@ -1465,8 +1553,10 @@ mod tests {
             let struct_doc = paragraphs(doc_above(&c, "///", &format!("pub struct {c_name} {{")));
             let go_fn = format!("With{go_prefix}Fn");
             let fn_doc = paragraphs(doc_above(&go, "//", &format!("type {go_fn} ")));
-            assert_eq!(struct_doc[0], format!("\\brief {summary}"));
-            let purpose = summary.strip_prefix("Options for ").unwrap();
+            let c_summary = summary.replace("[`crate::Deleter`]", "`opendal_deleter`");
+            let go_summary = summary.replace("[`crate::Deleter`]", "`Deleter`");
+            assert_eq!(struct_doc[0], format!("\\brief {c_summary}"));
+            let purpose = go_summary.strip_prefix("Options for ").unwrap();
             assert_eq!(
                 fn_doc[0],
                 format!("{go_fn} is a functional option for {purpose}")
@@ -1512,20 +1602,21 @@ mod tests {
     /// The C setters and Go options for core `range` carry the
     /// docs written for them, since core's describes Rust range syntax.
     fn check_range_docs(c: &str, go: &str, c_name: &str, go_prefix: &str) {
-        let offset = |chunk: &str| {
+        let offset = |chunk: &str, error: &str| {
             [
                 "Read from this byte offset instead of from the start of the file.".to_owned(),
                 format!(
-                    "An offset at or beyond the end of the file can return an empty buffer or \
-                     fail the read, depending on the service and on `{chunk}`."
+                    "For a nonempty range with a positive read limit, starting at or beyond EOF \
+                     returns {error}. Without a limit, the result also depends on the service \
+                     and on `{chunk}`."
                 ),
             ]
         };
         let length = [
             "Read this many bytes from `offset`.",
             "A `length` of `0` validates the other options, then returns an empty buffer \
-             without accessing storage. When `length` is positive, a file that ends before \
-             `offset` plus `length` fails the read.",
+             without accessing storage. Without a read limit, a positive `length` requires the \
+             full requested range.",
         ]
         .map(str::to_owned);
         let doc = |items: &[&[String]]| -> Vec<String> { items.concat() };
@@ -1545,7 +1636,7 @@ mod tests {
             setter("range"),
             doc(&[
                 &line("\\brief Set the range to `length` bytes from `offset`."),
-                &offset("chunk"),
+                &offset("chunk", "`OPENDAL_RANGE_NOT_SATISFIED`"),
                 &length,
                 &line(&format!(
                     "{params} @param length The number of bytes to read."
@@ -1559,21 +1650,40 @@ mod tests {
                 &line(
                     "\\brief Set the range to start at `offset` and continue to the end of the file."
                 ),
-                &offset("chunk"),
+                &offset("chunk", "`OPENDAL_RANGE_NOT_SATISFIED`"),
                 &line(&params),
             ]),
             "C setter `range_from`"
         );
 
+        let suffix = line(
+            "If the file is shorter, the read returns the whole file. A length of zero \
+             returns an empty buffer after option and capability validation without \
+             accessing storage. The last range setting wins. A read limit applies from \
+             the start of the selected suffix.",
+        );
+        assert_eq!(
+            setter("range_suffix"),
+            doc(&[
+                &line("\\brief Read the last `length` bytes of the file."),
+                &suffix,
+                &line(&format!(
+                    "@param opts The {c_name} to modify, or NULL for a no-op. @param length The number of bytes to read."
+                )),
+            ]),
+            "C setter `range_suffix`"
+        );
+
         let option = |name: &str| paragraphs(doc_above(go, "//", &format!("func {name}(")));
         let chunk = format!("{go_prefix}WithChunk");
+        let error = "an `*Error` whose `Code()` is `CodeRangeNotSatisfied`";
         assert_eq!(
             option(&format!("{go_prefix}WithRange")),
             doc(&[
                 &line(&format!(
                     "{go_prefix}WithRange sets the range option to length bytes from offset."
                 )),
-                &offset(&chunk),
+                &offset(&chunk, error),
                 &length,
             ]),
             "Go option `range`"
@@ -1585,9 +1695,19 @@ mod tests {
                     "{go_prefix}WithRangeFrom sets the range option to start at offset and continue \
                      to the end of the file."
                 )),
-                &offset(&chunk),
+                &offset(&chunk, error),
             ]),
             "Go option `range_from`"
+        );
+        assert_eq!(
+            option(&format!("{go_prefix}WithRangeSuffix")),
+            doc(&[
+                &line(&format!(
+                    "{go_prefix}WithRangeSuffix reads the last length bytes of the file."
+                )),
+                &suffix,
+            ]),
+            "Go option `range_suffix`"
         );
     }
 
@@ -1596,14 +1716,17 @@ mod tests {
     fn binding_notes(core: &str) -> Option<(&'static str, &'static str)> {
         match core {
             "DeleteOptions" => Some((
-                "C exposes only `version` and `recursive`, and neither is a condition, so \
-                 the conditions below cannot be used from C yet. Selecting a version with \
-                 `version` fails with `OPENDAL_UNSUPPORTED` if the operator lacks \
-                 `OPENDAL_CAP_DELETE_WITH_VERSION`, even if the path is missing.",
-                "Go exposes only `DeleteWithVersion` and `DeleteWithRecursive`, and neither \
-                 is a condition, so the conditions below cannot be used from Go yet. \
-                 Selecting a version with `DeleteWithVersion` fails with an `*Error` whose \
-                 `Code()` is `CodeUnsupported` if the operator lacks \
+                "C supports the ETag conditions `if_match` and `if_none_match` \
+                 and the version conditions `if_version_match` and `if_version_not_match`. \
+                 `if_not_changed` derives a condition from metadata. \
+                 `recursive` controls traversal. Selecting a version with `version` fails with \
+                 `OPENDAL_UNSUPPORTED` if the operator lacks `OPENDAL_CAP_DELETE_WITH_VERSION`, \
+                 even if the path is missing.",
+                "Go supports the ETag conditions `DeleteWithIfMatch` and `DeleteWithIfNoneMatch` \
+                 and the version conditions `DeleteWithIfVersionMatch` and `DeleteWithIfVersionNotMatch`. \
+                 `DeleteWithIfNotChanged` derives a condition from metadata. \
+                 `DeleteWithRecursive` controls traversal. Selecting a version with `DeleteWithVersion` \
+                 fails with an `*Error` whose `Code()` is `CodeUnsupported` if the operator lacks \
                  `Capability.DeleteWithVersion`, even if the path is missing.",
             )),
             _ => None,
@@ -1718,16 +1841,16 @@ mod tests {
     /// written, so `test_docs_name_the_generated_surface` rejects it.
     #[test]
     fn test_binding_doc_names_self_fields() {
-        let lines = ["Select an immutable [`Self::source_version`], not `Self::if_none_match`."]
+        let lines = ["Select an immutable [`Self::source_version`], not `Self::unreleased_field`."]
             .map(String::from);
         let spec = spec("CopyOptions");
         assert_eq!(
             binding_doc(&lines, spec, &names(), Lang::C),
-            ["Select an immutable `source_version`, not `Self::if_none_match`."]
+            ["Select an immutable `source_version`, not `Self::unreleased_field`."]
         );
         assert_eq!(
             binding_doc(&lines, spec, &names(), Lang::Go),
-            ["Select an immutable `CopyWithSourceVersion`, not `Self::if_none_match`."]
+            ["Select an immutable `CopyWithSourceVersion`, not `Self::unreleased_field`."]
         );
     }
 
@@ -1740,7 +1863,7 @@ mod tests {
             "Requires [`crate::Capability::list_with_versions`] and `Capability::list_with_deleted`.",
             "Fails with [`crate::ErrorKind::NotFound`] or `ErrorKind::PermissionDenied`.",
             "Also returns `Unsupported`, not `Unsupported_` or `ErrorKind`.",
-            "Unknown `Capability::no_such_flag`, `ErrorKind::NoSuchKind`, `start_after_key`, `glob`, and prose start_after stay.",
+            "Unknown `Capability::no_such_flag`, `ErrorKind::NoSuchKind`, `start_after_key`, `other`, and prose start_after stay.",
         ]
         .map(String::from);
         let spec = spec("ListOptions");
@@ -1756,7 +1879,7 @@ mod tests {
                 // C wraps a line that `opendal.h` would show wider than 100
                 // columns.
                 "Unknown `Capability::no_such_flag`, `ErrorKind::NoSuchKind`, `start_after_key`,",
-                "`glob`, and prose start_after stay.",
+                "`other`, and prose start_after stay.",
             ]
         );
         // Go keeps the released spelling of CodePermissioDenied.
@@ -1769,7 +1892,7 @@ mod tests {
                 "Requires `Capability.ListWithVersions` and `Capability.ListWithDeleted`.",
                 "Fails with an `*Error` whose `Code()` is `CodeNotFound` or an `*Error` whose `Code()` is `CodePermissioDenied`.",
                 "Also returns an `*Error` whose `Code()` is `CodeUnsupported`, not `Unsupported_` or `ErrorKind`.",
-                "Unknown `Capability::no_such_flag`, `ErrorKind::NoSuchKind`, `start_after_key`, `glob`, and prose start_after stay.",
+                "Unknown `Capability::no_such_flag`, `ErrorKind::NoSuchKind`, `start_after_key`, `other`, and prose start_after stay.",
             ]
         );
     }
@@ -1800,8 +1923,12 @@ mod tests {
         for expected in [
             "/// - Pagination: `limit`, `start_after`.\n",
             "    /// Setting this requires `OPENDAL_CAP_LIST_WITH_START_AFTER`.\n",
+            "    /// Requires `OPENDAL_CAP_LIST_WITH_GLOB`. Services with native glob\n",
+            "    /// Empty or malformed patterns fail with `OPENDAL_CONFIG_INVALID`.\n",
             "/// The operation fails with `OPENDAL_UNSUPPORTED` when an option\n",
             "    /// Check `OPENDAL_CAP_STAT_WITH_VERSION` before using this\n",
+            "    /// `OPENDAL_CAP_STAT_WITH_IF_VERSION_MATCH`.\n",
+            "    /// `OPENDAL_CAP_STAT_WITH_IF_VERSION_NOT_MATCH`.\n",
             "    /// `OPENDAL_CONDITION_NOT_MATCH`; a missing file returns\n",
             "/// See the conditional operation specification\n",
             "    /// Check `OPENDAL_CAP_DELETE_WITH_VERSION` before using this\n",
@@ -1811,8 +1938,11 @@ mod tests {
             "/// `OPENDAL_SEEK_END` also stats the file unless the reader knows the file's\n",
             "///   `opendal_operator_writer_with()` does not access storage, so depending on the\n",
             "    /// When the service exposes user metadata, `opendal_metadata_get_user_metadata()`\n",
+            "    /// Use `opendal_metadata_content_language()` on the result of a later\n",
             "    /// `opendal_operator_write_with()` without `chunk` passes the whole buffer to the\n",
             "    /// `if_not_exists` when you only need to guard against\n",
+            "    /// `OPENDAL_CAP_WRITE_WITH_IF_VERSION_MATCH`.\n",
+            "    /// `OPENDAL_CAP_WRITE_WITH_IF_VERSION_NOT_MATCH`.\n",
             "    /// Sets concurrent copy operations for `opendal_operator_copy_with()` and for\n",
             "    /// the value to plan copied ranges. An incorrect value can therefore cause\n",
             "    /// selecting an immutable `source_version`. Otherwise omit it if the\n",
@@ -1822,8 +1952,12 @@ mod tests {
         for expected in [
             "//   - Pagination: `ListWithLimit`, `ListWithStartAfter`.\n",
             "// Setting this requires `Capability.ListWithStartAfter`.\n",
+            "// Requires `Capability.ListWithGlob`. Services with native glob\n",
+            "// Empty or malformed patterns fail with an `*Error` whose `Code()` is `CodeConfigInvalid`.\n",
             "// The operation fails with an `*Error` whose `Code()` is `CodeUnsupported` when an option\n",
             "// Check `Capability.StatWithVersion` before using this\n",
+            "// `Capability.StatWithIfVersionMatch`.\n",
+            "// `Capability.StatWithIfVersionNotMatch`.\n",
             "// an `*Error` whose `Code()` is `CodeConditionNotMatch`; a missing file returns\n",
             "// See the conditional operation specification\n",
             "// Check `Capability.DeleteWithVersion` before using this\n",
@@ -1833,8 +1967,11 @@ mod tests {
             "// `Operator.Reader` instead. `Reader.Seek` with `io.SeekEnd` also stats the\n",
             "//     `Operator.Writer` does not access storage, so depending on the service, a\n",
             "// When the service exposes user metadata, `Metadata.UserMetadata` on the\n",
+            "// Use `Metadata.ContentLanguage` on the result of a later `Operator.Stat`\n",
             "// `Operator.Write` without `WriteWithChunk` passes the whole buffer to the service\n",
             "// `WriteWithIfNotExists` when you only need to guard against\n",
+            "// `Capability.WriteWithIfVersionMatch`.\n",
+            "// `Capability.WriteWithIfVersionNotMatch`.\n",
             "// Sets concurrent copy operations for `Operator.Copy` and for the `Copier`\n",
             "// the value to plan copied ranges. An incorrect value can therefore cause\n",
             "// selecting an immutable `CopyWithSourceVersion`. Otherwise omit it if the\n",
@@ -1853,8 +1990,12 @@ mod tests {
         // Every option, capability, or error code that the docs name exists in
         // the generated C header, Go capability, or Go errors.
         let workspace = crate::workspace_dir();
-        let header =
-            std::fs::read_to_string(workspace.join("bindings/c/include/opendal.h")).unwrap();
+        let read = |path: &str| {
+            std::fs::read_to_string(workspace.join(path))
+                .unwrap()
+                .replace("\r\n", "\n")
+        };
+        let header = read("bindings/c/include/opendal.h");
         let capability_members = header_names(&header, "struct", "opendal_capability");
         let codes = header_names(&header, "enum", "opendal_code");
         assert!(codes.iter().any(|code| code == "OPENDAL_CONFIG_INVALID"));
@@ -1880,16 +2021,14 @@ mod tests {
             }
         }
 
-        let capability_go =
-            std::fs::read_to_string(workspace.join("bindings/go/capability.go")).unwrap();
-        let error_go = std::fs::read_to_string(workspace.join("bindings/go/error.go")).unwrap();
-        let reader_go = std::fs::read_to_string(workspace.join("bindings/go/reader.go")).unwrap();
-        let writer_go = std::fs::read_to_string(workspace.join("bindings/go/writer.go")).unwrap();
-        let stat_go = std::fs::read_to_string(workspace.join("bindings/go/stat.go")).unwrap();
-        let metadata_go =
-            std::fs::read_to_string(workspace.join("bindings/go/metadata.go")).unwrap();
-        let copy_go = std::fs::read_to_string(workspace.join("bindings/go/copy.go")).unwrap();
-        let copier_go = std::fs::read_to_string(workspace.join("bindings/go/copier.go")).unwrap();
+        let capability_go = read("bindings/go/capability.go");
+        let error_go = read("bindings/go/error.go");
+        let reader_go = read("bindings/go/reader.go");
+        let writer_go = read("bindings/go/writer.go");
+        let stat_go = read("bindings/go/stat.go");
+        let metadata_go = read("bindings/go/metadata.go");
+        let copy_go = read("bindings/go/copy.go");
+        let copier_go = read("bindings/go/copier.go");
         for code in doc_code_spans(&go, "//") {
             assert!(!code.contains("::"), "{code}");
             assert!(!released.contains(&code), "{code} must use its Go name");
@@ -1943,6 +2082,9 @@ mod tests {
                 "Metadata.UserMetadata" => {
                     Some((&metadata_go, "func (m *Metadata) UserMetadata() "))
                 }
+                "Metadata.ContentLanguage" => {
+                    Some((&metadata_go, "func (m *Metadata) ContentLanguage() "))
+                }
                 "Operator.Copy" => {
                     Some((&copy_go, "func (op *Operator) Copy(ctx context.Context, "))
                 }
@@ -1958,10 +2100,13 @@ mod tests {
                 "ListWith",
                 "StatWith",
                 "DeleteWith",
+                "DeleterWith",
                 "ReadWith",
                 "ReaderWith",
                 "WriteWith",
                 "CopyWith",
+                "RenameWith",
+                "RestoreWith",
             ]
             .iter()
             .any(|prefix| code.starts_with(prefix))
@@ -1973,12 +2118,72 @@ mod tests {
     }
 
     #[test]
+    fn test_stat_checksum_docs() {
+        let (c, go) = render(&core_options());
+        let setter = "    pub unsafe extern \"C\" fn opendal_stat_options_set_checksum(";
+        for doc in [
+            paragraphs(doc_above(&c, "    ///", setter)),
+            paragraphs(doc_above(&go, "//", "func StatWithChecksum(")),
+        ] {
+            assert_eq!(
+                doc[1..=3],
+                [
+                    "Request full-file checksum metadata when the service can provide it.",
+                    "This hint defaults to `false`. Services can ignore it or return checksum \
+                     metadata by default. OpenDAL does not read object data to obtain it.",
+                    "See the checksum specification.",
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn test_deleter_concurrency_docs() {
+        let (c, go) = render(&core_options());
+        let setter = "    pub unsafe extern \"C\" fn opendal_deleter_options_set_concurrent(";
+        for doc in [
+            paragraphs(doc_above(&c, "    ///", setter)),
+            paragraphs(doc_above(&go, "//", "func DeleterWithConcurrent(")),
+        ] {
+            assert_eq!(doc[1], "Maximum number of in-flight backend tasks.");
+            assert_eq!(
+                doc[2],
+                "Defaults to `0`. Both `0` and `1` run one backend task at a time. Each \
+                 task handles an individual deletion or one batch when the service \
+                 supports batching. A service can use multiple requests to process a \
+                 single task."
+            );
+        }
+    }
+
+    #[test]
+    fn test_restore_condition_docs_name_version_and_errors() {
+        let (c, go) = render(&core_options());
+        let setter = doc_above(
+            &c,
+            "    ///",
+            "    pub unsafe extern \"C\" fn opendal_restore_options_set_if_not_exists(",
+        );
+        let option = doc_above(&go, "//", "func RestoreWithIfNotExists(");
+        assert_eq!(
+            paragraphs(setter)[3],
+            "This option requires `version`; setting it without a version returns \
+             `OPENDAL_CONFIG_INVALID`. The operation returns `OPENDAL_UNSUPPORTED` when the \
+             service does not advertise `OPENDAL_CAP_RESTORE_WITH_IF_NOT_EXISTS`."
+        );
+        assert_eq!(
+            paragraphs(option)[3],
+            "This option requires `RestoreWithVersion`; setting it without a version returns \
+             an `*Error` whose `Code()` is `CodeConfigInvalid`. The operation returns an `*Error` \
+             whose `Code()` is `CodeUnsupported` when the service does not advertise \
+             `Capability.RestoreWithIfNotExists`."
+        );
+    }
+
+    #[test]
     fn test_chunk_docs_describe_conditional_stat() {
         let (c, go) = render(&core_options());
-        for (prefix, go_prefix, condition) in [
-            ("read", "Read", "the requested version and conditions"),
-            ("reader", "Reader", "the reader's version and conditions"),
-        ] {
+        for (prefix, go_prefix) in [("read", "Read"), ("reader", "Reader")] {
             let setter =
                 format!("    pub unsafe extern \"C\" fn opendal_{prefix}_options_set_chunk(");
             let option = format!("func {go_prefix}WithChunk(");
@@ -1992,9 +2197,20 @@ mod tests {
                     format!("{go_prefix}WithContentLengthHint"),
                 ),
             ] {
+                if prefix == "read" {
+                    let expected = format!(
+                        "A chunked open-ended or nonempty suffix read can stat the file to learn \
+                         its length. The stat carries the requested version and conditions and \
+                         requires their corresponding capabilities. A configured `{hint}` supplies \
+                         the length directly. If a native suffix read cannot obtain a length, \
+                         OpenDAL streams the requested suffix in a single request."
+                    );
+                    assert!(paragraphs(doc).contains(&expected), "{expected}");
+                    continue;
+                }
                 let doc = doc.join(" ");
                 assert!(doc.contains(&format!("unless `{hint}` is set")), "{doc}");
-                assert!(doc.contains(condition), "{doc}");
+                assert!(doc.contains("the reader's version and conditions"), "{doc}");
                 assert!(
                     doc.contains("requires their corresponding stat capabilities"),
                     "{doc}"
@@ -2048,12 +2264,33 @@ mod tests {
                             "{go_option}"
                         );
                     }
+                    Repr::Metadata => {
+                        assert!(
+                            setter.contains("copies the metadata before returning"),
+                            "{setter}"
+                        );
+                        assert!(setter.contains("NULL to clear"), "{setter}");
+                        assert!(go_option.contains("Pass nil to clear"), "{go_option}");
+                    }
                     Repr::MetadataPairs => {
                         assert!(
                             setter.contains("copies the array and its strings before returning"),
                             "{setter}"
                         );
                         assert!(setter.contains("NULL clears the option"), "{setter}");
+                        if spec.core == "CopyOptions" {
+                            assert!(
+                                setter.contains("With non-NULL pairs, 0 sets an empty map."),
+                                "{setter}"
+                            );
+                            assert!(
+                                go_option.contains("A nil map leaves the option unset."),
+                                "{go_option}"
+                            );
+                            assert!(setter.contains("Requires `replace_metadata`. The operation returns `OPENDAL_UNSUPPORTED` without `OPENDAL_CAP_COPY_WITH_USER_METADATA`, even for an empty map."), "{setter}");
+                            assert!(go_option.contains("Requires `CopyWithReplaceMetadata`. The operation returns an `*Error` whose `Code()` is `CodeUnsupported` without `Capability.CopyWithUserMetadata`, even for an empty map."), "{go_option}");
+                            continue;
+                        }
                         assert!(
                             setter.contains("A non-NULL array with a positive `len` requires `OPENDAL_CAP_WRITE_WITH_USER_METADATA`, even if all pairs are skipped."),
                             "{setter}"
@@ -2062,6 +2299,21 @@ mod tests {
                             go_option.contains(
                                 "A nonempty map requires `Capability.WriteWithUserMetadata`."
                             ),
+                            "{go_option}"
+                        );
+                    }
+                    Repr::DurationNanos => {
+                        assert!(setter.contains("Lifetime in nanoseconds."), "{setter}");
+                        assert!(
+                            setter.contains("`OPENDAL_CAP_WRITE_WITH_EXPIRES`"),
+                            "{setter}"
+                        );
+                        assert!(
+                            go_option.contains("`Capability.WriteWithExpires`"),
+                            "{go_option}"
+                        );
+                        assert!(
+                            go_option.contains("nanoseconds, including zero"),
                             "{go_option}"
                         );
                     }
@@ -2080,13 +2332,79 @@ mod tests {
     }
 
     #[test]
+    fn test_rename_options_contract() {
+        let (c, go) = render(&core_options());
+        let setters: Vec<_> = c
+            .lines()
+            .filter_map(|line| {
+                line.trim()
+                    .strip_prefix("pub unsafe extern \"C\" fn opendal_rename_options_set_")
+            })
+            .collect();
+        assert_eq!(setters, ["if_not_exists("]);
+        for (binding, prefix, handle, setter, not_found, mismatch, unsupported, capability) in [
+            (
+                &c,
+                "    ///",
+                "pub struct opendal_rename_options {",
+                "    pub unsafe extern \"C\" fn opendal_rename_options_set_if_not_exists(",
+                "`OPENDAL_NOT_FOUND`",
+                "`OPENDAL_CONDITION_NOT_MATCH`",
+                "`OPENDAL_UNSUPPORTED`",
+                "`OPENDAL_CAP_RENAME_WITH_IF_NOT_EXISTS`",
+            ),
+            (
+                &go,
+                "//",
+                "type WithRenameFn ",
+                "func RenameWithIfNotExists(",
+                "an `*Error` whose `Code()` is `CodeNotFound`",
+                "an `*Error` whose `Code()` is `CodeConditionNotMatch`",
+                "an `*Error` whose `Code()` is `CodeUnsupported`",
+                "`Capability.RenameWithIfNotExists`",
+            ),
+        ] {
+            let docs = paragraphs(doc_above(binding, prefix.trim(), handle));
+            assert_eq!(
+                docs[1],
+                format!(
+                    "The condition checks the destination file, never the source. A missing source fails the rename with {not_found}; when a condition error applies at the same time, which error the rename returns is unspecified."
+                )
+            );
+            assert_eq!(
+                docs[2],
+                "See the conditional operation specification for the complete cross-operation contract."
+            );
+            let docs = paragraphs(doc_above(binding, prefix, setter));
+            assert_eq!(
+                docs[1],
+                "Rename only when no file exists at the destination path."
+            );
+            assert_eq!(
+                docs[2],
+                format!(
+                    "The condition succeeds when the destination path is empty. An existing destination file fails the rename with {mismatch}."
+                )
+            );
+            assert_eq!(
+                docs[3],
+                format!(
+                    "The operation returns {unsupported} when the service does not advertise {capability}."
+                )
+            );
+        }
+    }
+
+    #[test]
     fn test_go_docs_describe_zero_and_empty_values() {
         let (_, go) = render(&core_options());
         for (option, skips_zero) in [
+            ("DeleterWithConcurrent", true),
             ("ReadWithConcurrent", true),
             ("ReadWithChunk", true),
             ("ReadWithGap", true),
             ("ReadWithContentLengthHint", false),
+            ("ReadWithLimit", false),
             ("ReaderWithContentLengthHint", false),
             ("ReaderWithConcurrent", true),
             ("ReaderWithChunk", true),
@@ -2096,10 +2414,13 @@ mod tests {
             ("WriteWithIfNotExists", false),
             ("WriteWithConcurrent", true),
             ("WriteWithChunk", true),
+            ("WriteWithExpires", false),
             ("CopyWithIfNotExists", false),
+            ("RenameWithIfNotExists", false),
             ("CopyWithSourceContentLengthHint", false),
             ("CopyWithConcurrent", true),
             ("CopyWithChunk", true),
+            ("RestoreWithIfNotExists", false),
         ] {
             let doc = doc_above(&go, "//", &format!("func {option}(")).join(" ");
             assert_eq!(
@@ -2124,15 +2445,20 @@ mod tests {
     fn test_rewrites_must_match_core() {
         let mut parsed = core_options();
         let read = parsed.iter_mut().find(|o| o.name == "ReadOptions").unwrap();
-        for line in &mut read.doc {
-            *line = line.replace("a zero limit or an empty range", "an empty range");
+        let limit = read
+            .fields
+            .iter_mut()
+            .find(|field| field.name == "limit")
+            .unwrap();
+        for line in &mut limit.doc {
+            *line = line.replace("copies at most", "copies up to");
         }
         let err = build(&parsed, &names()).err().unwrap().to_string();
-        assert_eq!(
-            err,
-            "core ReadOptions docs no longer contain `A read with a zero limit or an empty \
-             range validates`; review its C and Go rewrite"
+        assert!(
+            err.starts_with("core ReadOptions docs no longer contain"),
+            "{err}"
         );
+        assert!(err.contains("Writer::copy_from_options"), "{err}");
 
         let mut parsed = core_options();
         let reader = parsed
@@ -2262,8 +2588,8 @@ mod tests {
                 .to_string()
         };
         assert_eq!(
-            model(&[("limit", &["Unused."])]),
-            "`ReadOptions` has a doc for `limit`, which it does not release"
+            model(&[("checksum", &["Unused."])]),
+            "`ReadOptions` has a doc for `checksum`, which it does not release"
         );
         assert_eq!(
             model(&[("offset", &["Offset."])]),
@@ -2318,7 +2644,10 @@ mod tests {
         };
         let model = options_model(core, &spec, &names()).unwrap();
         let go = Environment::new()
-            .render_str(include_str!("options_go.j2"), render_context(&[model]))
+            .render_str(
+                &include_str!("options_go.j2").replace("\r\n", "\n"),
+                render_context(&[model]),
+            )
             .unwrap();
         assert_eq!(
             go.matches("cWriteOptionsFree(cOpts)\n\t\t\treturn nil, err")
@@ -2340,10 +2669,10 @@ mod tests {
             "Set `chunk`.",
             "`Some(0)` has the same behavior as `None`.",
             "",
-            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
+            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance)",
             "for more details.",
             "",
-            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
+            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance)",
             "for even more details.",
             "",
             "A read with a zero limit or an empty range validates the options.",
@@ -2358,11 +2687,10 @@ mod tests {
                 "",
                 // C wraps the line that `opendal.h` would show too wide.
                 "Refer to the [performance",
-                "guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
+                "guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance)",
                 "for even more details.",
                 "",
-                "A read with an empty range, such as one that",
-                "`opendal_read_options_set_range(opts, offset, 0)` sets, validates the options.",
+                "A read with a zero limit or an empty range validates the options.",
             ]
         );
         assert_eq!(
@@ -2371,11 +2699,10 @@ mod tests {
                 "Set `ReadWithChunk`.",
                 "`0` has the same behavior as leaving it unset.",
                 "",
-                "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
+                "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance)",
                 "for even more details.",
                 "",
-                "A read with an empty range, such as one that",
-                "`ReadWithRange(offset, 0)` sets, validates the options.",
+                "A read with a zero limit or an empty range validates the options.",
             ]
         );
     }
@@ -2422,16 +2749,34 @@ mod tests {
     fn test_released_fields_must_stay_in_core() {
         for (core, name) in [
             ("ListOptions", "start_after"),
+            ("ListOptions", "glob"),
             ("StatOptions", "if_modified_since"),
+            ("StatOptions", "if_version_match"),
+            ("StatOptions", "if_version_not_match"),
+            ("StatOptions", "checksum"),
             ("DeleteOptions", "recursive"),
+            ("DeleteOptions", "if_not_changed"),
+            ("DeleterOptions", "concurrent"),
             ("ReadOptions", "range"),
+            ("ReadOptions", "limit"),
+            ("ReadOptions", "if_version_match"),
+            ("ReadOptions", "if_version_not_match"),
             ("ReadOptions", "content_length_hint"),
             ("ReaderOptions", "if_none_match"),
             ("ReaderOptions", "prefetch"),
             ("WriteOptions", "if_not_exists"),
             ("WriteOptions", "user_metadata"),
+            ("WriteOptions", "expires"),
+            ("WriteOptions", "content_language"),
+            ("WriteOptions", "if_version_match"),
+            ("WriteOptions", "if_version_not_match"),
+            ("WriteOptions", "if_not_changed"),
+            ("CopyOptions", "if_not_changed"),
             ("CopyOptions", "source_version"),
             ("CopyOptions", "source_content_length_hint"),
+            ("RenameOptions", "if_not_exists"),
+            ("RestoreOptions", "version"),
+            ("RestoreOptions", "if_not_exists"),
         ] {
             let mut parsed = core_options();
             let options = parsed.iter_mut().find(|o| o.name == core).unwrap();
@@ -2457,6 +2802,18 @@ mod tests {
                 "start_after",
                 OptionKind::Bool,
                 "`start_after` has kind Bool",
+            ),
+            (
+                "ListOptions",
+                "glob",
+                OptionKind::Bool,
+                "`glob` has kind Bool",
+            ),
+            (
+                "StatOptions",
+                "checksum",
+                OptionKind::OptionString,
+                "`checksum` has kind OptionString",
             ),
             (
                 "StatOptions",
@@ -2568,6 +2925,12 @@ mod tests {
             ),
             (
                 "WriteOptions",
+                "content_language",
+                OptionKind::OptionStringMap,
+                "`content_language` has kind OptionStringMap",
+            ),
+            (
+                "WriteOptions",
                 "concurrent",
                 OptionKind::OptionUsize,
                 "`concurrent` has kind OptionUsize",
@@ -2577,6 +2940,12 @@ mod tests {
                 "chunk",
                 OptionKind::OptionU64,
                 "`chunk` has kind OptionU64",
+            ),
+            (
+                "WriteOptions",
+                "expires",
+                OptionKind::OptionU64,
+                "`expires` has kind OptionU64",
             ),
             (
                 "WriteOptions",

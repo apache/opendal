@@ -35,7 +35,7 @@ import (
 	"unsafe"
 )
 
-// The list options released before options.go was generated from core.
+// The public list options.
 // The generator must keep each of them with this exact signature.
 var (
 	_ func(*listOptions)                 = WithListFn(nil)
@@ -44,39 +44,58 @@ var (
 	_ func(startAfter string) WithListFn = ListWithStartAfter
 	_ func(versions bool) WithListFn     = ListWithVersions
 	_ func(deleted bool) WithListFn      = ListWithDeleted
+	_ func(glob string) WithListFn       = ListWithGlob
 )
 
-// The stat options released before options.go was generated from core.
-// The generator must keep each of them with this exact signature.
+// The generator must keep these stat option signatures.
 var (
 	_ func(*statOptions)                         = WithStatFn(nil)
 	_ func(version string) WithStatFn            = StatWithVersion
 	_ func(ifMatch string) WithStatFn            = StatWithIfMatch
 	_ func(ifNoneMatch string) WithStatFn        = StatWithIfNoneMatch
+	_ func(ifVersionMatch string) WithStatFn     = StatWithIfVersionMatch
+	_ func(ifVersionNotMatch string) WithStatFn  = StatWithIfVersionNotMatch
 	_ func(t time.Time) WithStatFn               = StatWithIfModifiedSince
 	_ func(t time.Time) WithStatFn               = StatWithIfUnmodifiedSince
 	_ func(contentType string) WithStatFn        = StatWithOverrideContentType
 	_ func(cacheControl string) WithStatFn       = StatWithOverrideCacheControl
 	_ func(contentDisposition string) WithStatFn = StatWithOverrideContentDisposition
+	_ func(checksum bool) WithStatFn             = StatWithChecksum
 )
 
 // The delete options released before options.go was generated from core.
 // The generator must keep each of them with this exact signature.
 var (
-	_ func(*deleteOptions)              = WithDeleteFn(nil)
-	_ func(version string) WithDeleteFn = DeleteWithVersion
-	_ func(recursive bool) WithDeleteFn = DeleteWithRecursive
+	_ func(*deleteOptions)                        = WithDeleteFn(nil)
+	_ func(ifMatch string) WithDeleteFn           = DeleteWithIfMatch
+	_ func(ifNoneMatch string) WithDeleteFn       = DeleteWithIfNoneMatch
+	_ func(metadata *Metadata) WithDeleteFn       = DeleteWithIfNotChanged
+	_ func(ifVersionMatch string) WithDeleteFn    = DeleteWithIfVersionMatch
+	_ func(ifVersionNotMatch string) WithDeleteFn = DeleteWithIfVersionNotMatch
+	_ func(version string) WithDeleteFn           = DeleteWithVersion
+	_ func(recursive bool) WithDeleteFn           = DeleteWithRecursive
+)
+
+var (
+	_ func(*deleterOptions)                                        = WithDeleterFn(nil)
+	_ func(uint) WithDeleterFn                                     = DeleterWithConcurrent
+	_ func(*Operator, context.Context) (*Deleter, error)           = (*Operator).Deleter
+	_ func(*Operator, context.Context, func(*Deleter) error) error = (*Operator).WithDeleter
 )
 
 // The read options released before options.go was generated from core.
 // The generator must keep each of them with this exact signature.
 var (
 	_ func(*readOptions)                         = WithReadFn(nil)
+	_ func(limit uint64) WithReadFn              = ReadWithLimit
 	_ func(offset, length uint64) WithReadFn     = ReadWithRange
 	_ func(offset uint64) WithReadFn             = ReadWithRangeFrom
+	_ func(length uint64) WithReadFn             = ReadWithRangeSuffix
 	_ func(version string) WithReadFn            = ReadWithVersion
 	_ func(ifMatch string) WithReadFn            = ReadWithIfMatch
 	_ func(ifNoneMatch string) WithReadFn        = ReadWithIfNoneMatch
+	_ func(ifVersionMatch string) WithReadFn     = ReadWithIfVersionMatch
+	_ func(ifVersionNotMatch string) WithReadFn  = ReadWithIfVersionNotMatch
 	_ func(t time.Time) WithReadFn               = ReadWithIfModifiedSince
 	_ func(t time.Time) WithReadFn               = ReadWithIfUnmodifiedSince
 	_ func(concurrent uint) WithReadFn           = ReadWithConcurrent
@@ -91,20 +110,22 @@ var (
 // The reader options released before options.go was generated from core.
 // The generator must keep each of them with this exact signature.
 var (
-	_ func(*readerOptions)                  = WithReaderFn(nil)
-	_ func(version string) WithReaderFn     = ReaderWithVersion
-	_ func(ifMatch string) WithReaderFn     = ReaderWithIfMatch
-	_ func(ifNoneMatch string) WithReaderFn = ReaderWithIfNoneMatch
-	_ func(t time.Time) WithReaderFn        = ReaderWithIfModifiedSince
-	_ func(t time.Time) WithReaderFn        = ReaderWithIfUnmodifiedSince
-	_ func(length uint64) WithReaderFn      = ReaderWithContentLengthHint
-	_ func(concurrent uint) WithReaderFn    = ReaderWithConcurrent
-	_ func(chunk uint) WithReaderFn         = ReaderWithChunk
-	_ func(gap uint) WithReaderFn           = ReaderWithGap
-	_ func(prefetch uint) WithReaderFn      = ReaderWithPrefetch
+	_ func(*readerOptions)                        = WithReaderFn(nil)
+	_ func(version string) WithReaderFn           = ReaderWithVersion
+	_ func(ifMatch string) WithReaderFn           = ReaderWithIfMatch
+	_ func(ifNoneMatch string) WithReaderFn       = ReaderWithIfNoneMatch
+	_ func(ifVersionMatch string) WithReaderFn    = ReaderWithIfVersionMatch
+	_ func(ifVersionNotMatch string) WithReaderFn = ReaderWithIfVersionNotMatch
+	_ func(t time.Time) WithReaderFn              = ReaderWithIfModifiedSince
+	_ func(t time.Time) WithReaderFn              = ReaderWithIfUnmodifiedSince
+	_ func(length uint64) WithReaderFn            = ReaderWithContentLengthHint
+	_ func(concurrent uint) WithReaderFn          = ReaderWithConcurrent
+	_ func(chunk uint) WithReaderFn               = ReaderWithChunk
+	_ func(gap uint) WithReaderFn                 = ReaderWithGap
+	_ func(prefetch uint) WithReaderFn            = ReaderWithPrefetch
 )
 
-// The write options released before options.go was generated from core.
+// The public write options.
 // The generator must keep each of them with this exact signature.
 var (
 	_ func(*writeOptions)                              = WithWriteFn(nil)
@@ -113,9 +134,14 @@ var (
 	_ func(contentType string) WithWriteFn             = WriteWithContentType
 	_ func(contentDisposition string) WithWriteFn      = WriteWithContentDisposition
 	_ func(contentEncoding string) WithWriteFn         = WriteWithContentEncoding
+	_ func(contentLanguage string) WithWriteFn         = WriteWithContentLanguage
 	_ func(userMetadata map[string]string) WithWriteFn = WriteWithUserMetadata
+	_ func(expires time.Duration) WithWriteFn          = WriteWithExpires
 	_ func(ifMatch string) WithWriteFn                 = WriteWithIfMatch
 	_ func(ifNoneMatch string) WithWriteFn             = WriteWithIfNoneMatch
+	_ func(metadata *Metadata) WithWriteFn             = WriteWithIfNotChanged
+	_ func(ifVersionMatch string) WithWriteFn          = WriteWithIfVersionMatch
+	_ func(ifVersionNotMatch string) WithWriteFn       = WriteWithIfVersionNotMatch
 	_ func(ifNotExists bool) WithWriteFn               = WriteWithIfNotExists
 	_ func(concurrent uint) WithWriteFn                = WriteWithConcurrent
 	_ func(chunk uint) WithWriteFn                     = WriteWithChunk
@@ -124,13 +150,27 @@ var (
 // The copy options released before options.go was generated from core.
 // The generator must keep each of them with this exact signature.
 var (
-	_ func(*copyOptions)                    = WithCopyFn(nil)
-	_ func(ifNotExists bool) WithCopyFn     = CopyWithIfNotExists
-	_ func(ifMatch string) WithCopyFn       = CopyWithIfMatch
-	_ func(sourceVersion string) WithCopyFn = CopyWithSourceVersion
-	_ func(length uint64) WithCopyFn        = CopyWithSourceContentLengthHint
-	_ func(concurrent uint) WithCopyFn      = CopyWithConcurrent
-	_ func(chunk uint) WithCopyFn           = CopyWithChunk
+	_ func(*copyOptions)                              = WithCopyFn(nil)
+	_ func(userMetadata map[string]string) WithCopyFn = CopyWithUserMetadata
+	_ func(ifNotExists bool) WithCopyFn               = CopyWithIfNotExists
+	_ func(ifNoneMatch string) WithCopyFn             = CopyWithIfNoneMatch
+	_ func(ifVersionMatch string) WithCopyFn          = CopyWithIfVersionMatch
+	_ func(metadata *Metadata) WithCopyFn             = CopyWithIfNotChanged
+	_ func(ifVersionNotMatch string) WithCopyFn       = CopyWithIfVersionNotMatch
+	_ func(contentType string) WithCopyFn             = CopyWithContentType
+	_ func(contentLanguage string) WithCopyFn         = CopyWithContentLanguage
+	_ func(ifMatch string) WithCopyFn                 = CopyWithIfMatch
+	_ func(sourceVersion string) WithCopyFn           = CopyWithSourceVersion
+	_ func(length uint64) WithCopyFn                  = CopyWithSourceContentLengthHint
+	_ func(concurrent uint) WithCopyFn                = CopyWithConcurrent
+	_ func(chunk uint) WithCopyFn                     = CopyWithChunk
+)
+
+var (
+	_ func(*Operator, context.Context, string, string) error                  = (*Operator).Rename
+	_ func(*Operator, context.Context, string, string, ...WithRenameFn) error = (*Operator).RenameWithOptions
+	_ func(*renameOptions)                                                    = WithRenameFn(nil)
+	_ func(bool) WithRenameFn                                                 = RenameWithIfNotExists
 )
 
 // exportedFuncs returns the sorted package-level functions whose names start
@@ -160,22 +200,21 @@ func exportedFuncs(t *testing.T, prefix string) []string {
 	return funcs
 }
 
-// TestListOptionsExportedSet fails when the generator adds or drops a list
-// option, such as exposing `glob` as ListWithGlob.
+// TestListOptionsExportedSet fails when the generator adds or drops a list option.
 func TestListOptionsExportedSet(t *testing.T) {
 	options := exportedFuncs(t, "ListWith")
-	want := []string{"ListWithDeleted", "ListWithLimit", "ListWithRecursive", "ListWithStartAfter", "ListWithVersions"}
+	want := []string{"ListWithDeleted", "ListWithGlob", "ListWithLimit", "ListWithRecursive", "ListWithStartAfter", "ListWithVersions"}
 	if !slices.Equal(options, want) {
 		t.Fatalf("exported list options = %v, want %v", options, want)
 	}
 }
 
-// TestStatOptionsExportedSet fails when the generator adds or drops a stat
-// option, such as exposing `checksum` as StatWithChecksum.
+// TestStatOptionsExportedSet fails when the generator adds or drops a stat option.
 func TestStatOptionsExportedSet(t *testing.T) {
 	options := exportedFuncs(t, "StatWith")
 	want := []string{
-		"StatWithIfMatch", "StatWithIfModifiedSince", "StatWithIfNoneMatch", "StatWithIfUnmodifiedSince",
+		"StatWithChecksum", "StatWithIfMatch", "StatWithIfModifiedSince", "StatWithIfNoneMatch",
+		"StatWithIfUnmodifiedSince", "StatWithIfVersionMatch", "StatWithIfVersionNotMatch",
 		"StatWithOverrideCacheControl", "StatWithOverrideContentDisposition", "StatWithOverrideContentType",
 		"StatWithVersion",
 	}
@@ -184,25 +223,36 @@ func TestStatOptionsExportedSet(t *testing.T) {
 	}
 }
 
-// TestDeleteOptionsExportedSet fails when the generator adds or drops a
-// delete option, such as exposing `if_match` as DeleteWithIfMatch.
+// TestDeleteOptionsExportedSet fails when the generator adds or drops a delete option.
 func TestDeleteOptionsExportedSet(t *testing.T) {
 	options := exportedFuncs(t, "DeleteWith")
-	want := []string{"DeleteWithRecursive", "DeleteWithVersion"}
+	want := []string{
+		"DeleteWithIfMatch", "DeleteWithIfNoneMatch", "DeleteWithIfNotChanged",
+		"DeleteWithIfVersionMatch", "DeleteWithIfVersionNotMatch",
+		"DeleteWithRecursive", "DeleteWithVersion",
+	}
 	if !slices.Equal(options, want) {
 		t.Fatalf("exported delete options = %v, want %v", options, want)
 	}
 }
 
+func TestDeleterOptionsExportedSet(t *testing.T) {
+	options := exportedFuncs(t, "DeleterWith")
+	if !slices.Equal(options, []string{"DeleterWithConcurrent"}) {
+		t.Fatalf("exported deleter options = %v, want [DeleterWithConcurrent]", options)
+	}
+}
+
 // TestReadOptionsExportedSet fails when the generator adds or drops a read
-// option, such as exposing `limit` as ReadWithLimit.
+// option.
 func TestReadOptionsExportedSet(t *testing.T) {
 	options := exportedFuncs(t, "ReadWith")
 	want := []string{
 		"ReadWithChunk", "ReadWithConcurrent", "ReadWithContentLengthHint", "ReadWithGap",
 		"ReadWithIfMatch", "ReadWithIfModifiedSince", "ReadWithIfNoneMatch", "ReadWithIfUnmodifiedSince",
+		"ReadWithIfVersionMatch", "ReadWithIfVersionNotMatch", "ReadWithLimit",
 		"ReadWithOverrideCacheControl", "ReadWithOverrideContentDisposition", "ReadWithOverrideContentType",
-		"ReadWithRange", "ReadWithRangeFrom", "ReadWithVersion",
+		"ReadWithRange", "ReadWithRangeFrom", "ReadWithRangeSuffix", "ReadWithVersion",
 	}
 	if !slices.Equal(options, want) {
 		t.Fatalf("exported read options = %v, want %v", options, want)
@@ -216,6 +266,7 @@ func TestReaderOptionsExportedSet(t *testing.T) {
 	want := []string{
 		"ReaderWithChunk", "ReaderWithConcurrent", "ReaderWithContentLengthHint", "ReaderWithGap",
 		"ReaderWithIfMatch", "ReaderWithIfModifiedSince", "ReaderWithIfNoneMatch", "ReaderWithIfUnmodifiedSince",
+		"ReaderWithIfVersionMatch", "ReaderWithIfVersionNotMatch",
 		"ReaderWithPrefetch", "ReaderWithVersion",
 	}
 	if !slices.Equal(options, want) {
@@ -223,30 +274,124 @@ func TestReaderOptionsExportedSet(t *testing.T) {
 	}
 }
 
-// TestWriteOptionsExportedSet fails when the generator adds or drops a write
-// option, such as exposing `content_language` as WriteWithContentLanguage.
+// TestWriteOptionsExportedSet fails when the generator adds or drops a write option.
 func TestWriteOptionsExportedSet(t *testing.T) {
 	options := exportedFuncs(t, "WriteWith")
 	want := []string{
 		"WriteWithAppend", "WriteWithCacheControl", "WriteWithChunk", "WriteWithConcurrent",
-		"WriteWithContentDisposition", "WriteWithContentEncoding", "WriteWithContentType",
-		"WriteWithIfMatch", "WriteWithIfNoneMatch", "WriteWithIfNotExists", "WriteWithUserMetadata",
+		"WriteWithContentDisposition", "WriteWithContentEncoding", "WriteWithContentLanguage", "WriteWithContentType",
+		"WriteWithExpires", "WriteWithIfMatch", "WriteWithIfNoneMatch", "WriteWithIfNotChanged",
+		"WriteWithIfNotExists", "WriteWithIfVersionMatch", "WriteWithIfVersionNotMatch", "WriteWithUserMetadata",
 	}
 	if !slices.Equal(options, want) {
 		t.Fatalf("exported write options = %v, want %v", options, want)
 	}
 }
 
-// TestCopyOptionsExportedSet fails when the generator adds or drops a copy
-// option, such as exposing `if_none_match` as CopyWithIfNoneMatch.
+// TestCopyOptionsExportedSet fails when the generator adds or drops a copy option.
 func TestCopyOptionsExportedSet(t *testing.T) {
 	options := exportedFuncs(t, "CopyWith")
 	want := []string{
-		"CopyWithChunk", "CopyWithConcurrent", "CopyWithIfMatch", "CopyWithIfNotExists",
+		"CopyWithChunk", "CopyWithConcurrent", "CopyWithContentLanguage",
+		"CopyWithContentType", "CopyWithIfMatch", "CopyWithIfNoneMatch",
+		"CopyWithIfNotChanged", "CopyWithIfNotExists", "CopyWithIfVersionMatch", "CopyWithIfVersionNotMatch",
 		"CopyWithReplaceMetadata", "CopyWithSourceContentLengthHint", "CopyWithSourceVersion",
+		"CopyWithUserMetadata",
 	}
 	if !slices.Equal(options, want) {
 		t.Fatalf("exported copy options = %v, want %v", options, want)
+	}
+}
+
+func TestRenameOptionsExportedSet(t *testing.T) {
+	options := exportedFuncs(t, "RenameWith")
+	want := []string{"RenameWithIfNotExists"}
+	if !slices.Equal(options, want) {
+		t.Fatalf("exported rename options = %v, want %v", options, want)
+	}
+}
+
+func TestRenameOptionsOnFs(t *testing.T) {
+	requireLocalCLibrary(t)
+	op, err := NewOperator("fs", OperatorOptions{"root": t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer op.Close()
+	ctx := t.Context()
+	if _, err := op.Write(ctx, "dest", []byte("original")); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		src  string
+		opts []WithRenameFn
+	}{
+		{"omitted", nil},
+		{"explicit-false", []WithRenameFn{RenameWithIfNotExists(false)}},
+		{"last-wins", []WithRenameFn{RenameWithIfNotExists(true), nil, RenameWithIfNotExists(false)}},
+	} {
+		if _, err := op.Write(ctx, tc.src, []byte(tc.src)); err != nil {
+			t.Fatal(err)
+		}
+		if err := op.RenameWithOptions(ctx, tc.src, "dest", tc.opts...); err != nil {
+			t.Fatal(err)
+		}
+		if data, err := op.Read(ctx, "dest"); err != nil || string(data) != tc.src {
+			t.Fatalf("Read(dest) = %q, %v, want %q", data, err, tc.src)
+		}
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	err = op.RenameWithOptions(cancelled, "dest", "other", RenameWithIfNotExists(true))
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("RenameWithOptions = %v, want context.Canceled", err)
+	}
+}
+
+var (
+	_ func(*restoreOptions)                                            = WithRestoreFn(nil)
+	_ func(string) WithRestoreFn                                       = RestoreWithVersion
+	_ func(bool) WithRestoreFn                                         = RestoreWithIfNotExists
+	_ func(*Operator, context.Context, string, ...WithRestoreFn) error = (*Operator).Restore
+)
+
+func TestRestoreOptionsExportedSet(t *testing.T) {
+	options := exportedFuncs(t, "RestoreWith")
+	want := []string{"RestoreWithIfNotExists", "RestoreWithVersion"}
+	if !slices.Equal(options, want) {
+		t.Fatalf("exported restore options = %v, want %v", options, want)
+	}
+}
+
+// Core validates the version requirement before checking service support.
+func TestRestoreOptionsOnMemory(t *testing.T) {
+	requireLocalCLibrary(t)
+	op, err := NewOperator("memory", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer op.Close()
+
+	for _, tc := range []struct {
+		name string
+		opts []WithRestoreFn
+		want ErrorCode
+	}{
+		{"default", nil, CodeUnsupported},
+		{"oversized version", []WithRestoreFn{RestoreWithVersion(strings.Repeat("x", 1<<16))}, CodeConfigInvalid},
+		{"missing version", []WithRestoreFn{RestoreWithIfNotExists(true)}, CodeConfigInvalid},
+		{"version", []WithRestoreFn{RestoreWithVersion("v1"), RestoreWithIfNotExists(true)}, CodeUnsupported},
+		{"explicit empty version", []WithRestoreFn{RestoreWithVersion(""), RestoreWithIfNotExists(true)}, CodeUnsupported},
+		{"reset condition", []WithRestoreFn{RestoreWithIfNotExists(true), nil, RestoreWithIfNotExists(false)}, CodeUnsupported},
+	} {
+		err := op.Restore(t.Context(), "file", tc.opts...)
+		var opErr *Error
+		if !errors.As(err, &opErr) || opErr.Code() != tc.want {
+			t.Errorf("Restore(%s) = %v, want code %v", tc.name, err, tc.want)
+		}
+	}
+	if err := op.Restore(t.Context(), "file", RestoreWithVersion("\xff")); !errors.Is(err, errInvalidUTF8) {
+		t.Fatalf("Restore with invalid version = %v, want %v", err, errInvalidUTF8)
 	}
 }
 
@@ -290,6 +435,7 @@ func TestListOptionsOnMemory(t *testing.T) {
 		// limit is a per-request hint, so the listing stays complete.
 		{"limit", []WithListFn{ListWithLimit(1)}, []string{"dir/a", "dir/b", "dir/sub/"}},
 		{"start_after", []WithListFn{ListWithStartAfter("dir/a")}, []string{"dir/b", "dir/sub/"}},
+		{"glob", []WithListFn{ListWithGlob("**/[ac]")}, []string{"dir/a", "dir/sub/c"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			paths, err := list(tc.opts...)
@@ -303,15 +449,18 @@ func TestListOptionsOnMemory(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		opt  WithListFn
+		code ErrorCode
 	}{
-		{"versions", ListWithVersions(true)},
-		{"deleted", ListWithDeleted(true)},
+		{"versions", ListWithVersions(true), CodeUnsupported},
+		{"deleted", ListWithDeleted(true), CodeUnsupported},
+		{"empty_glob", ListWithGlob(""), CodeConfigInvalid},
+		{"malformed_glob", ListWithGlob("["), CodeConfigInvalid},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			paths, err := list(tc.opt)
 			var opendalErr *Error
-			if !errors.As(err, &opendalErr) || opendalErr.Code() != CodeUnsupported {
-				t.Fatalf("List(dir/) = %v, %v, want Unsupported error", paths, err)
+			if !errors.As(err, &opendalErr) || opendalErr.Code() != tc.code {
+				t.Fatalf("List(dir/) = %v, %v, want error code %d", paths, err, tc.code)
 			}
 		})
 	}
@@ -383,6 +532,7 @@ func TestStatOptionsOnMemory(t *testing.T) {
 		opts []WithStatFn
 	}{
 		{"none", nil},
+		{"checksum", []WithStatFn{StatWithChecksum(true)}},
 		{"overrides", []WithStatFn{
 			StatWithOverrideContentType("text/plain"),
 			StatWithOverrideCacheControl("no-cache"),
@@ -410,6 +560,10 @@ func TestStatOptionsOnMemory(t *testing.T) {
 		{"empty_if_match", StatWithIfMatch(""), CodeUnsupported},
 		{"if_none_match", StatWithIfNoneMatch(`"etag"`), CodeUnsupported},
 		{"empty_if_none_match", StatWithIfNoneMatch(""), CodeUnsupported},
+		{"if_version_match", StatWithIfVersionMatch("v1"), CodeUnsupported},
+		{"empty_if_version_match", StatWithIfVersionMatch(""), CodeUnsupported},
+		{"if_version_not_match", StatWithIfVersionNotMatch("v1"), CodeUnsupported},
+		{"empty_if_version_not_match", StatWithIfVersionNotMatch(""), CodeUnsupported},
 		{"if_modified_since", StatWithIfModifiedSince(now), CodeUnsupported},
 		{"if_unmodified_since", StatWithIfUnmodifiedSince(now), CodeUnsupported},
 		{"out_of_range_time", StatWithIfModifiedSince(time.Date(100000, 1, 1, 0, 0, 0, 0, time.UTC)), CodeConfigInvalid},
@@ -425,15 +579,20 @@ func TestStatOptionsOnMemory(t *testing.T) {
 }
 
 // TestStatOptionsReachC checks the values passed to C, including empty
-// strings and timestamps in Unix milliseconds. Omitted options skip setters.
+// strings, timestamps in Unix milliseconds and the default checksum hint.
 func TestStatOptionsReachC(t *testing.T) {
 	got := map[string]any{}
 	ffi := &bindings{}
 	ffi.cStatOptionsNew = func() *opendalStatOptions { return &opendalStatOptions{} }
+	ffi.cStatOptionsSetChecksum = func(_ *opendalStatOptions, value bool) {
+		got["checksum"] = value
+	}
 	for name, setter := range map[string]*func(*opendalStatOptions, *byte){
 		"version":                      &ffi.cStatOptionsSetVersion,
 		"if_match":                     &ffi.cStatOptionsSetIfMatch,
 		"if_none_match":                &ffi.cStatOptionsSetIfNoneMatch,
+		"if_version_match":             &ffi.cStatOptionsSetIfVersionMatch,
+		"if_version_not_match":         &ffi.cStatOptionsSetIfVersionNotMatch,
 		"override_content_type":        &ffi.cStatOptionsSetOverrideContentType,
 		"override_cache_control":       &ffi.cStatOptionsSetOverrideCacheControl,
 		"override_content_disposition": &ffi.cStatOptionsSetOverrideContentDisposition,
@@ -458,11 +617,14 @@ func TestStatOptionsReachC(t *testing.T) {
 		StatWithVersion("v1"),
 		StatWithIfMatch(`"m"`),
 		StatWithIfNoneMatch(`"n"`),
+		StatWithIfVersionMatch("v2"),
+		StatWithIfVersionNotMatch("v3"),
 		StatWithIfModifiedSince(time.UnixMilli(1700000000123)),
 		StatWithIfUnmodifiedSince(time.UnixMilli(1700000000456).Add(999*time.Microsecond)),
 		StatWithOverrideContentType("text/plain"),
 		StatWithOverrideCacheControl("no-cache"),
 		StatWithOverrideContentDisposition("attachment"),
+		StatWithChecksum(true),
 	))
 	if err != nil {
 		t.Fatal(err)
@@ -471,11 +633,14 @@ func TestStatOptionsReachC(t *testing.T) {
 		"version":                      "v1",
 		"if_match":                     `"m"`,
 		"if_none_match":                `"n"`,
+		"if_version_match":             "v2",
+		"if_version_not_match":         "v3",
 		"if_modified_since":            int64(1700000000123),
 		"if_unmodified_since":          int64(1700000000456),
 		"override_content_type":        "text/plain",
 		"override_cache_control":       "no-cache",
 		"override_content_disposition": "attachment",
+		"checksum":                     true,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("C setters got %v, want %v", got, want)
@@ -486,21 +651,28 @@ func TestStatOptionsReachC(t *testing.T) {
 		StatWithVersion(""),
 		StatWithIfMatch(""),
 		StatWithIfNoneMatch(""),
+		StatWithIfVersionMatch(""),
+		StatWithIfVersionNotMatch(""),
 		StatWithOverrideContentType(""),
 		StatWithOverrideCacheControl(""),
 		StatWithOverrideContentDisposition(""),
+		StatWithChecksum(true), StatWithChecksum(false),
 	))
 	want = map[string]any{
 		"version": "", "if_match": "", "if_none_match": "",
+		"if_version_match": "", "if_version_not_match": "",
 		"override_content_type": "", "override_cache_control": "", "override_content_disposition": "",
+		"checksum": false,
 	}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("empty strings reached C setters %v, err %v, want %v", got, err, want)
 	}
 
 	clear(got)
-	if _, err := newOpendalStatOptions(ffi, parseStatOptions()); err != nil || len(got) != 0 {
-		t.Fatalf("no options reached C setters %v, err %v", got, err)
+	_, err = newOpendalStatOptions(ffi, parseStatOptions())
+	want = map[string]any{"checksum": false}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("default options reached C setters %v, err %v, want %v", got, err, want)
 	}
 }
 
@@ -547,6 +719,71 @@ func TestDeleteOptionsOnMemory(t *testing.T) {
 		t.Fatal("Delete with a version removed file")
 	}
 
+	for name, option := range map[string]func(string) WithDeleteFn{
+		"if_match":             DeleteWithIfMatch,
+		"if_none_match":        DeleteWithIfNoneMatch,
+		"if_version_match":     DeleteWithIfVersionMatch,
+		"if_version_not_match": DeleteWithIfVersionNotMatch,
+	} {
+		for _, value := range []string{"v2", ""} {
+			for _, path := range []string{"file", "missing"} {
+				err := op.Delete(ctx, path, option(value))
+				var opErr *Error
+				if !errors.As(err, &opErr) || opErr.Code() != CodeUnsupported {
+					t.Fatalf("Delete(%q, %s=%q) = %v, want Unsupported", path, name, value, err)
+				}
+			}
+		}
+		if !exists("file") {
+			t.Fatalf("unsupported %s removed file", name)
+		}
+	}
+
+	// A Stat result without a usable identity must still reach core.
+	stat, err := op.Stat(ctx, "file")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deleter, err := op.Deleter(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer deleter.Discard()
+	version, etag, weak := "v1", `"original"`, `W/"weak"`
+	for _, tc := range []struct {
+		name     string
+		metadata *Metadata
+		explicit WithDeleteFn
+		want     ErrorCode
+	}{
+		{"stat", stat, nil, CodeConfigInvalid},
+		{"weak", &Metadata{etag: &weak}, nil, CodeConfigInvalid},
+		{"unsupported", &Metadata{etag: &etag}, nil, CodeUnsupported},
+		{"etag_conflict", &Metadata{version: &version, etag: &etag}, DeleteWithIfMatch(`"other"`), CodeConditionNotMatch},
+		{"version_conflict", &Metadata{version: &version, etag: &weak}, DeleteWithIfVersionMatch("v2"), CodeConditionNotMatch},
+	} {
+		t.Run("if_not_changed_"+tc.name, func(t *testing.T) {
+			check := func(call string, err error) {
+				t.Helper()
+				var opErr *Error
+				if !errors.As(err, &opErr) || opErr.Code() != tc.want {
+					t.Errorf("%s = %v, want error code %d", call, err, tc.want)
+				}
+			}
+			option := DeleteWithIfNotChanged(tc.metadata)
+			check("Delete", op.Delete(ctx, "file", option, tc.explicit))
+			check("Deleter.Delete", deleter.Delete(ctx, "file", tc.explicit, option))
+			_, err := op.PresignDelete(ctx, "file", time.Minute, option, tc.explicit)
+			check("PresignDelete", err)
+		})
+	}
+	if !exists("file") {
+		t.Fatal("rejected conditional delete removed file")
+	}
+	if err := op.Delete(ctx, "file", DeleteWithIfNotChanged(stat), DeleteWithIfNotChanged(nil)); err != nil || exists("file") {
+		t.Fatalf("Delete after clearing if_not_changed = %v, want file removed", err)
+	}
+
 	for _, opts := range [][]WithDeleteFn{nil, {DeleteWithRecursive(true)}} {
 		if err := op.Delete(ctx, "missing", opts...); err != nil {
 			t.Fatalf("Delete(missing) with %d options = %v", len(opts), err)
@@ -578,6 +815,42 @@ func TestDeleteOptionsOnMemory(t *testing.T) {
 	}
 	if exists("a/x") || exists("ab/z") {
 		t.Fatal("Delete(a) with recursive must remove a/x and ab/z on memory")
+	}
+}
+
+func TestDeleteConditionsReachC(t *testing.T) {
+	ffi := &bindings{}
+	ffi.cDeleteOptionsNew = func() *opendalDeleteOptions { return &opendalDeleteOptions{} }
+	ffi.cDeleteOptionsSetRecursive = func(*opendalDeleteOptions, bool) {}
+	got := map[string]string{}
+	for name, setter := range map[string]*func(*opendalDeleteOptions, *byte){
+		"if_match":             &ffi.cDeleteOptionsSetIfMatch,
+		"if_none_match":        &ffi.cDeleteOptionsSetIfNoneMatch,
+		"if_version_match":     &ffi.cDeleteOptionsSetIfVersionMatch,
+		"if_version_not_match": &ffi.cDeleteOptionsSetIfVersionNotMatch,
+	} {
+		*setter = func(_ *opendalDeleteOptions, value *byte) {
+			if value == nil {
+				t.Fatalf("%s got a null pointer", name)
+			}
+			got[name] = BytePtrToString(value)
+		}
+	}
+	for _, tc := range []struct {
+		opts []WithDeleteFn
+		want map[string]string
+	}{
+		{nil, map[string]string{}},
+		{[]WithDeleteFn{DeleteWithIfMatch("\"a\""), DeleteWithIfNoneMatch("\"b\"")}, map[string]string{"if_match": "\"a\"", "if_none_match": "\"b\""}},
+		{[]WithDeleteFn{DeleteWithIfMatch(""), DeleteWithIfNoneMatch("")}, map[string]string{"if_match": "", "if_none_match": ""}},
+		{[]WithDeleteFn{DeleteWithIfVersionMatch("v2"), DeleteWithIfVersionNotMatch("v3")}, map[string]string{"if_version_match": "v2", "if_version_not_match": "v3"}},
+		{[]WithDeleteFn{DeleteWithIfVersionMatch(""), DeleteWithIfVersionNotMatch("")}, map[string]string{"if_version_match": "", "if_version_not_match": ""}},
+	} {
+		clear(got)
+		_, err := newOpendalDeleteOptions(ffi, parseDeleteOptions(tc.opts...))
+		if err != nil || !reflect.DeepEqual(got, tc.want) {
+			t.Fatalf("C setters got %v, err %v, want %v", got, err, tc.want)
+		}
 	}
 }
 
@@ -641,7 +914,22 @@ func TestReadOptionsOnMemory(t *testing.T) {
 	}{
 		{"none", "file", nil, "0123456789abcdef"},
 		{"range", "file", []WithReadFn{ReadWithRange(2, 3)}, "234"},
+		{"zero_limit", "file", []WithReadFn{ReadWithLimit(0)}, ""},
+		{"positive_limit", "file", []WithReadFn{ReadWithLimit(3)}, "012"},
+		{"zero_limit_missing", "missing", []WithReadFn{ReadWithLimit(0)}, ""},
+		{"limit_with_range", "file", []WithReadFn{ReadWithRange(2, 6), ReadWithLimit(3)}, "234"},
+		{"range_shorter_than_limit", "file", []WithReadFn{ReadWithRange(2, 2), ReadWithLimit(3)}, "23"},
+		{"short_read", "file", []WithReadFn{ReadWithRange(14, 8), ReadWithLimit(8)}, "ef"},
 		{"range_from", "file", []WithReadFn{ReadWithRangeFrom(12)}, "cdef"},
+		{"suffix", "file", []WithReadFn{ReadWithRangeSuffix(4)}, "cdef"},
+		{"suffix_zero", "missing", []WithReadFn{ReadWithRangeSuffix(0)}, ""},
+		{"suffix_longer_than_file", "file", []WithReadFn{ReadWithRangeSuffix(20)}, "0123456789abcdef"},
+		{"suffix_chunked", "file", []WithReadFn{ReadWithRangeSuffix(5), ReadWithChunk(2)}, "bcdef"},
+		{"limit_with_suffix", "file", []WithReadFn{ReadWithRangeSuffix(5), ReadWithLimit(2)}, "bc"},
+		{"suffix_after_range", "file", []WithReadFn{ReadWithRange(2, 3), ReadWithRangeSuffix(4)}, "cdef"},
+		{"suffix_after_range_from", "file", []WithReadFn{ReadWithRangeFrom(12), ReadWithRangeSuffix(2)}, "ef"},
+		{"range_after_suffix", "file", []WithReadFn{ReadWithRangeSuffix(4), ReadWithRange(2, 3)}, "234"},
+		{"range_from_after_suffix", "file", []WithReadFn{ReadWithRangeSuffix(2), ReadWithRangeFrom(12)}, "cdef"},
 		{"last_range_wins", "file", []WithReadFn{ReadWithRangeFrom(12), ReadWithRange(2, 3)}, "234"},
 		{"last_range_from_wins", "file", []WithReadFn{ReadWithRange(2, 3), ReadWithRangeFrom(12)}, "cdef"},
 		{"offset_at_end", "file", []WithReadFn{ReadWithRangeFrom(16)}, ""},
@@ -678,14 +966,22 @@ func TestReadOptionsOnMemory(t *testing.T) {
 	}{
 		{"missing", "missing", nil, CodeNotFound},
 		{"version", "file", []WithReadFn{ReadWithVersion("v1")}, CodeUnsupported},
+		{"positive_limit_missing", "missing", []WithReadFn{ReadWithLimit(1)}, CodeNotFound},
+		{"limited_read_at_eof", "file", []WithReadFn{ReadWithRangeFrom(16), ReadWithLimit(1)}, CodeRangeNotSatisfied},
+		{"zero_limit_with_condition", "missing", []WithReadFn{ReadWithLimit(0), ReadWithIfMatch(`"etag"`)}, CodeUnsupported},
+		{"limit_with_chunk", "file", []WithReadFn{ReadWithLimit(2), ReadWithChunk(1)}, CodeConfigInvalid},
+		{"limit_with_concurrency", "file", []WithReadFn{ReadWithLimit(2), ReadWithConcurrent(2)}, CodeConfigInvalid},
 		{"empty_version", "file", []WithReadFn{ReadWithVersion("")}, CodeUnsupported},
 		{"version_missing", "missing", []WithReadFn{ReadWithVersion("v1")}, CodeUnsupported},
 		{"if_match", "file", []WithReadFn{ReadWithIfMatch(`"etag"`)}, CodeUnsupported},
 		{"empty_if_match", "file", []WithReadFn{ReadWithIfMatch("")}, CodeUnsupported},
 		{"if_none_match", "file", []WithReadFn{ReadWithIfNoneMatch(`"etag"`)}, CodeUnsupported},
 		{"empty_if_none_match", "file", []WithReadFn{ReadWithIfNoneMatch("")}, CodeUnsupported},
+		{"if_version_match", "file", []WithReadFn{ReadWithIfVersionMatch("v1")}, CodeUnsupported},
+		{"if_version_not_match", "file", []WithReadFn{ReadWithIfVersionNotMatch("v1")}, CodeUnsupported},
 		{"if_modified_since", "file", []WithReadFn{ReadWithIfModifiedSince(now)}, CodeUnsupported},
 		{"if_unmodified_since", "file", []WithReadFn{ReadWithIfUnmodifiedSince(now)}, CodeUnsupported},
+		{"suffix_zero_if_match", "missing", []WithReadFn{ReadWithRangeSuffix(0), ReadWithIfMatch(`"etag"`)}, CodeUnsupported},
 		{"empty_range_if_match", "missing", []WithReadFn{ReadWithRange(0, 0), ReadWithIfMatch(`"etag"`)}, CodeUnsupported},
 		{"out_of_range_time", "file", []WithReadFn{ReadWithIfModifiedSince(time.Date(100000, 1, 1, 0, 0, 0, 0, time.UTC))}, CodeConfigInvalid},
 		{"length_past_end", "file", []WithReadFn{ReadWithRange(10, 100)}, CodeUnexpected},
@@ -700,6 +996,13 @@ func TestReadOptionsOnMemory(t *testing.T) {
 				t.Fatalf("Read(%s) = %q, %v, want error code %d", tc.path, data, err, tc.code)
 			}
 		})
+	}
+	for _, limit := range []uint64{0, 2} {
+		_, err := op.PresignRead(ctx, "file", time.Minute, ReadWithLimit(limit))
+		var opendalErr *Error
+		if !errors.As(err, &opendalErr) || opendalErr.Code() != CodeConfigInvalid {
+			t.Errorf("PresignRead with limit %d: got %v, want ConfigInvalid", limit, err)
+		}
 	}
 }
 
@@ -716,10 +1019,15 @@ func TestReadOptionsReachC(t *testing.T) {
 	ffi.cReadOptionsSetRangeFrom = func(_ *opendalReadOptions, offset uint64) {
 		got["range_from"] = offset
 	}
+	ffi.cReadOptionsSetRangeSuffix = func(_ *opendalReadOptions, length uint64) {
+		got["range_suffix"] = length
+	}
 	for name, setter := range map[string]*func(*opendalReadOptions, *byte){
 		"version":                      &ffi.cReadOptionsSetVersion,
 		"if_match":                     &ffi.cReadOptionsSetIfMatch,
 		"if_none_match":                &ffi.cReadOptionsSetIfNoneMatch,
+		"if_version_match":             &ffi.cReadOptionsSetIfVersionMatch,
+		"if_version_not_match":         &ffi.cReadOptionsSetIfVersionNotMatch,
 		"override_content_type":        &ffi.cReadOptionsSetOverrideContentType,
 		"override_cache_control":       &ffi.cReadOptionsSetOverrideCacheControl,
 		"override_content_disposition": &ffi.cReadOptionsSetOverrideContentDisposition,
@@ -748,16 +1056,22 @@ func TestReadOptionsReachC(t *testing.T) {
 			got[name] = value
 		}
 	}
+	ffi.cReadOptionsSetLimit = func(_ *opendalReadOptions, value uint64) {
+		got["limit"] = value
+	}
 	ffi.cReadOptionsSetContentLengthHint = func(_ *opendalReadOptions, value uint64) {
 		got["content_length_hint"] = value
 	}
 
 	_, err := newOpendalReadOptions(ffi, parseReadOptions(
+		ReadWithLimit(1<<32+3),
 		ReadWithRangeFrom(5),
 		ReadWithRange(1, 2),
 		ReadWithVersion("v1"),
 		ReadWithIfMatch(`"m"`),
 		ReadWithIfNoneMatch(`"n"`),
+		ReadWithIfVersionMatch("v2"),
+		ReadWithIfVersionNotMatch("v3"),
 		ReadWithIfModifiedSince(time.UnixMilli(1700000000123)),
 		ReadWithIfUnmodifiedSince(time.UnixMilli(1700000000456).Add(999*time.Microsecond)),
 		ReadWithConcurrent(4),
@@ -773,9 +1087,12 @@ func TestReadOptionsReachC(t *testing.T) {
 	}
 	want := map[string]any{
 		"range":                        [2]uint64{1, 2},
+		"limit":                        uint64(1<<32 + 3),
 		"version":                      "v1",
 		"if_match":                     `"m"`,
 		"if_none_match":                `"n"`,
+		"if_version_match":             "v2",
+		"if_version_not_match":         "v3",
 		"if_modified_since":            int64(1700000000123),
 		"if_unmodified_since":          int64(1700000000456),
 		"concurrent":                   uint(4),
@@ -794,9 +1111,13 @@ func TestReadOptionsReachC(t *testing.T) {
 	_, err = newOpendalReadOptions(ffi, parseReadOptions(
 		ReadWithRange(1, 2),
 		ReadWithRangeFrom(0),
+		ReadWithLimit(5),
+		ReadWithLimit(0),
 		ReadWithVersion(""),
 		ReadWithIfMatch(""),
 		ReadWithIfNoneMatch(""),
+		ReadWithIfVersionMatch(""),
+		ReadWithIfVersionNotMatch(""),
 		ReadWithConcurrent(0),
 		ReadWithChunk(0),
 		ReadWithGap(0),
@@ -806,12 +1127,20 @@ func TestReadOptionsReachC(t *testing.T) {
 		ReadWithOverrideContentDisposition(""),
 	))
 	want = map[string]any{
-		"range_from": uint64(0), "content_length_hint": uint64(0),
+		"range_from": uint64(0), "content_length_hint": uint64(0), "limit": uint64(0),
 		"version": "", "if_match": "", "if_none_match": "",
+		"if_version_match": "", "if_version_not_match": "",
 		"override_content_type": "", "override_cache_control": "", "override_content_disposition": "",
 	}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("zero options reached C setters %v, err %v, want %v", got, err, want)
+	}
+
+	clear(got)
+	_, err = newOpendalReadOptions(ffi, parseReadOptions(ReadWithRange(1, 2), ReadWithRangeSuffix(0)))
+	want = map[string]any{"range_suffix": uint64(0)}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("suffix reached C setters %v, err %v, want %v", got, err, want)
 	}
 
 	clear(got)
@@ -831,6 +1160,8 @@ func TestReadOptionsRejectInvalidStrings(t *testing.T) {
 		"version":                {func(ffi *bindings) *func(*opendalReadOptions, *byte) { return &ffi.cReadOptionsSetVersion }, ReadWithVersion},
 		"if_match":               {func(ffi *bindings) *func(*opendalReadOptions, *byte) { return &ffi.cReadOptionsSetIfMatch }, ReadWithIfMatch},
 		"if_none_match":          {func(ffi *bindings) *func(*opendalReadOptions, *byte) { return &ffi.cReadOptionsSetIfNoneMatch }, ReadWithIfNoneMatch},
+		"if_version_match":       {func(ffi *bindings) *func(*opendalReadOptions, *byte) { return &ffi.cReadOptionsSetIfVersionMatch }, ReadWithIfVersionMatch},
+		"if_version_not_match":   {func(ffi *bindings) *func(*opendalReadOptions, *byte) { return &ffi.cReadOptionsSetIfVersionNotMatch }, ReadWithIfVersionNotMatch},
 		"override_content_type":  {func(ffi *bindings) *func(*opendalReadOptions, *byte) { return &ffi.cReadOptionsSetOverrideContentType }, ReadWithOverrideContentType},
 		"override_cache_control": {func(ffi *bindings) *func(*opendalReadOptions, *byte) { return &ffi.cReadOptionsSetOverrideCacheControl }, ReadWithOverrideCacheControl},
 		"override_content_disposition": {func(ffi *bindings) *func(*opendalReadOptions, *byte) {
@@ -1029,6 +1360,10 @@ func TestReaderOptionsOnMemory(t *testing.T) {
 		{"empty_if_match", ReaderWithIfMatch(""), CodeUnsupported},
 		{"if_none_match", ReaderWithIfNoneMatch(`"etag"`), CodeUnsupported},
 		{"empty_if_none_match", ReaderWithIfNoneMatch(""), CodeUnsupported},
+		{"if_version_match", ReaderWithIfVersionMatch("v2"), CodeUnsupported},
+		{"empty_if_version_match", ReaderWithIfVersionMatch(""), CodeUnsupported},
+		{"if_version_not_match", ReaderWithIfVersionNotMatch("v3"), CodeUnsupported},
+		{"empty_if_version_not_match", ReaderWithIfVersionNotMatch(""), CodeUnsupported},
 		{"if_modified_since", ReaderWithIfModifiedSince(now), CodeUnsupported},
 		{"if_unmodified_since", ReaderWithIfUnmodifiedSince(now), CodeUnsupported},
 		{"out_of_range_time", ReaderWithIfModifiedSince(time.Date(100000, 1, 1, 0, 0, 0, 0, time.UTC)), CodeConfigInvalid},
@@ -1052,9 +1387,11 @@ func TestReaderOptionsReachC(t *testing.T) {
 	ffi := &bindings{}
 	ffi.cReaderOptionsNew = func() *opendalReaderOptions { return &opendalReaderOptions{} }
 	for name, setter := range map[string]*func(*opendalReaderOptions, *byte){
-		"version":       &ffi.cReaderOptionsSetVersion,
-		"if_match":      &ffi.cReaderOptionsSetIfMatch,
-		"if_none_match": &ffi.cReaderOptionsSetIfNoneMatch,
+		"version":              &ffi.cReaderOptionsSetVersion,
+		"if_match":             &ffi.cReaderOptionsSetIfMatch,
+		"if_none_match":        &ffi.cReaderOptionsSetIfNoneMatch,
+		"if_version_match":     &ffi.cReaderOptionsSetIfVersionMatch,
+		"if_version_not_match": &ffi.cReaderOptionsSetIfVersionNotMatch,
 	} {
 		*setter = func(_ *opendalReaderOptions, value *byte) {
 			if value == nil {
@@ -1089,6 +1426,8 @@ func TestReaderOptionsReachC(t *testing.T) {
 		ReaderWithVersion("v1"),
 		ReaderWithIfMatch(`"m"`),
 		ReaderWithIfNoneMatch(`"n"`),
+		ReaderWithIfVersionMatch("v2"),
+		ReaderWithIfVersionNotMatch("v3"),
 		ReaderWithIfModifiedSince(time.UnixMilli(1700000000123)),
 		ReaderWithIfUnmodifiedSince(time.UnixMilli(1700000000456).Add(999*time.Microsecond)),
 		ReaderWithContentLengthHint(4096),
@@ -1101,16 +1440,18 @@ func TestReaderOptionsReachC(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]any{
-		"version":             "v1",
-		"if_match":            `"m"`,
-		"if_none_match":       `"n"`,
-		"if_modified_since":   int64(1700000000123),
-		"if_unmodified_since": int64(1700000000456),
-		"content_length_hint": uint64(4096),
-		"concurrent":          uint(4),
-		"chunk":               uint(1024),
-		"gap":                 uint(512),
-		"prefetch":            uint(3),
+		"version":              "v1",
+		"if_match":             `"m"`,
+		"if_none_match":        `"n"`,
+		"if_version_match":     "v2",
+		"if_version_not_match": "v3",
+		"if_modified_since":    int64(1700000000123),
+		"if_unmodified_since":  int64(1700000000456),
+		"content_length_hint":  uint64(4096),
+		"concurrent":           uint(4),
+		"chunk":                uint(1024),
+		"gap":                  uint(512),
+		"prefetch":             uint(3),
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("C setters got %v, want %v", got, want)
@@ -1121,13 +1462,18 @@ func TestReaderOptionsReachC(t *testing.T) {
 		ReaderWithVersion(""),
 		ReaderWithIfMatch(""),
 		ReaderWithIfNoneMatch(""),
+		ReaderWithIfVersionMatch(""),
+		ReaderWithIfVersionNotMatch(""),
 		ReaderWithContentLengthHint(0),
 		ReaderWithConcurrent(0),
 		ReaderWithChunk(0),
 		ReaderWithGap(0),
 		ReaderWithPrefetch(0),
 	))
-	want = map[string]any{"content_length_hint": uint64(0), "version": "", "if_match": "", "if_none_match": ""}
+	want = map[string]any{
+		"content_length_hint": uint64(0), "version": "", "if_match": "", "if_none_match": "",
+		"if_version_match": "", "if_version_not_match": "",
+	}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("zero options reached C setters %v, err %v, want %v", got, err, want)
 	}
@@ -1146,9 +1492,13 @@ func TestReaderOptionsRejectInvalidStrings(t *testing.T) {
 		target func(*bindings) *func(*opendalReaderOptions, *byte)
 		opt    func(string) WithReaderFn
 	}{
-		"version":       {func(ffi *bindings) *func(*opendalReaderOptions, *byte) { return &ffi.cReaderOptionsSetVersion }, ReaderWithVersion},
-		"if_match":      {func(ffi *bindings) *func(*opendalReaderOptions, *byte) { return &ffi.cReaderOptionsSetIfMatch }, ReaderWithIfMatch},
-		"if_none_match": {func(ffi *bindings) *func(*opendalReaderOptions, *byte) { return &ffi.cReaderOptionsSetIfNoneMatch }, ReaderWithIfNoneMatch},
+		"version":          {func(ffi *bindings) *func(*opendalReaderOptions, *byte) { return &ffi.cReaderOptionsSetVersion }, ReaderWithVersion},
+		"if_match":         {func(ffi *bindings) *func(*opendalReaderOptions, *byte) { return &ffi.cReaderOptionsSetIfMatch }, ReaderWithIfMatch},
+		"if_none_match":    {func(ffi *bindings) *func(*opendalReaderOptions, *byte) { return &ffi.cReaderOptionsSetIfNoneMatch }, ReaderWithIfNoneMatch},
+		"if_version_match": {func(ffi *bindings) *func(*opendalReaderOptions, *byte) { return &ffi.cReaderOptionsSetIfVersionMatch }, ReaderWithIfVersionMatch},
+		"if_version_not_match": {func(ffi *bindings) *func(*opendalReaderOptions, *byte) {
+			return &ffi.cReaderOptionsSetIfVersionNotMatch
+		}, ReaderWithIfVersionNotMatch},
 	} {
 		for _, value := range []string{"a\x00b", "\xff"} {
 			t.Run(fmt.Sprintf("%s/%q", name, value), func(t *testing.T) {
@@ -1260,18 +1610,47 @@ func TestWriteOptionsOnMemory(t *testing.T) {
 		})
 	}
 
-	// Memory advertises none of append, if_match, and if_none_match, so each
-	// fails the write and Operator.Writer before storage is accessed, even
-	// for a missing path.
+	t.Run("content_language", func(t *testing.T) {
+		const path = "guide.txt"
+		const languages = "fr-CA, en"
+		meta, err := op.Write(ctx, path, []byte("guide"), WriteWithContentLanguage(languages))
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertOptionalString(t, "Write.ContentLanguage", meta.ContentLanguage, languages)
+		if errs := writer(path, WriteWithContentLanguage("")); errs != [4]error{} {
+			t.Fatalf("Writer(%s) errors %v, want none", path, errs)
+		}
+		meta, err = op.Stat(ctx, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertOptionalString(t, "Stat.ContentLanguage", meta.ContentLanguage, "")
+		meta, err = op.Write(ctx, path, []byte("updated"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := meta.ContentLanguage(); ok {
+			t.Fatalf("ContentLanguage() after overwrite = %q, want unset", got)
+		}
+	})
+
+	// Memory rejects these options before accessing storage, even on a missing path.
 	for _, tc := range []struct {
 		name string
 		opt  WithWriteFn
 	}{
+		{"expires", WriteWithExpires(time.Nanosecond)},
+		{"zero_expires", WriteWithExpires(0)},
 		{"append", WriteWithAppend(true)},
 		{"if_match", WriteWithIfMatch(`"x"`)},
 		{"empty_if_match", WriteWithIfMatch("")},
 		{"if_none_match", WriteWithIfNoneMatch(`"x"`)},
 		{"empty_if_none_match", WriteWithIfNoneMatch("")},
+		{"if_version_match", WriteWithIfVersionMatch("v1")},
+		{"empty_if_version_match", WriteWithIfVersionMatch("")},
+		{"if_version_not_match", WriteWithIfVersionNotMatch("v2")},
+		{"empty_if_version_not_match", WriteWithIfVersionNotMatch("")},
 	} {
 		for _, path := range []string{"file", "missing"} {
 			t.Run(tc.name+"_"+path, func(t *testing.T) {
@@ -1282,6 +1661,54 @@ func TestWriteOptionsOnMemory(t *testing.T) {
 					t.Fatalf("Writer(%s) errors %v, want CodeUnsupported from Operator.Writer", path, errs)
 				}
 			})
+		}
+	}
+
+	// Memory stat has neither a version nor an ETag. A non-nil result must
+	// reach core even when it contains no usable identity.
+	stat, err := op.Stat(ctx, "file")
+	if err != nil {
+		t.Fatal(err)
+	}
+	version, etag, weak := "v1", `"old"`, `W/"old"`
+	oversized := strings.Repeat("x", 1<<16)
+	for _, tc := range []struct {
+		name     string
+		meta     *Metadata
+		explicit WithWriteFn
+		want     ErrorCode
+	}{
+		{"stat", stat, nil, CodeConfigInvalid},
+		{"weak", &Metadata{etag: &weak}, nil, CodeConfigInvalid},
+		{"unsupported", &Metadata{etag: &etag}, nil, CodeUnsupported},
+		{"etag_conflict", &Metadata{version: &version, etag: &etag}, WriteWithIfMatch(`"other"`), CodeConditionNotMatch},
+		{"version_conflict", &Metadata{version: &version, etag: &weak}, WriteWithIfVersionMatch("v2"), CodeConditionNotMatch},
+		{"oversized", &Metadata{version: &oversized}, nil, CodeConfigInvalid},
+	} {
+		t.Run("if_not_changed_"+tc.name, func(t *testing.T) {
+			opt := WriteWithIfNotChanged(tc.meta)
+			if _, err := op.Write(ctx, "file", []byte("x"), tc.explicit, opt); err == nil || code(err) != tc.want {
+				t.Errorf("Write = %v, want error code %d", err, tc.want)
+			}
+			if errs := writer("file", opt, tc.explicit); errs[0] == nil || code(errs[0]) != tc.want {
+				t.Errorf("Writer = %v, want error code %d on creation", errs, tc.want)
+			}
+		})
+	}
+	cleared := []WithWriteFn{WriteWithIfNotChanged(stat), WriteWithIfNotChanged(nil)}
+	if _, err := op.Write(ctx, "cleared", []byte("x"), cleared...); err != nil {
+		t.Fatal(err)
+	}
+	if errs := writer("cleared", cleared...); errs != [4]error{} {
+		t.Fatalf("Writer after clearing if_not_changed = %v", errs)
+	}
+
+	for _, ttl := range []time.Duration{-1, -1 << 63} {
+		if _, err := op.Write(ctx, "file", []byte("x"), WriteWithExpires(ttl)); err == nil || code(err) != CodeConfigInvalid {
+			t.Errorf("Write with TTL %v = %v, want CodeConfigInvalid", ttl, err)
+		}
+		if errs := writer("file", WriteWithExpires(ttl)); errs[0] == nil || code(errs[0]) != CodeConfigInvalid {
+			t.Errorf("Writer with TTL %v = %v, want CodeConfigInvalid on open", ttl, errs)
 		}
 	}
 
@@ -1309,12 +1736,15 @@ func TestWriteOptionsReachC(t *testing.T) {
 	ffi := &bindings{}
 	ffi.cWriteOptionsNew = func() *opendalWriteOptions { return &opendalWriteOptions{} }
 	for name, setter := range map[string]*func(*opendalWriteOptions, *byte){
-		"cache_control":       &ffi.cWriteOptionsSetCacheControl,
-		"content_type":        &ffi.cWriteOptionsSetContentType,
-		"content_disposition": &ffi.cWriteOptionsSetContentDisposition,
-		"content_encoding":    &ffi.cWriteOptionsSetContentEncoding,
-		"if_match":            &ffi.cWriteOptionsSetIfMatch,
-		"if_none_match":       &ffi.cWriteOptionsSetIfNoneMatch,
+		"cache_control":        &ffi.cWriteOptionsSetCacheControl,
+		"content_type":         &ffi.cWriteOptionsSetContentType,
+		"content_disposition":  &ffi.cWriteOptionsSetContentDisposition,
+		"content_encoding":     &ffi.cWriteOptionsSetContentEncoding,
+		"content_language":     &ffi.cWriteOptionsSetContentLanguage,
+		"if_match":             &ffi.cWriteOptionsSetIfMatch,
+		"if_none_match":        &ffi.cWriteOptionsSetIfNoneMatch,
+		"if_version_match":     &ffi.cWriteOptionsSetIfVersionMatch,
+		"if_version_not_match": &ffi.cWriteOptionsSetIfVersionNotMatch,
 	} {
 		*setter = func(_ *opendalWriteOptions, value *byte) {
 			if value == nil {
@@ -1339,6 +1769,9 @@ func TestWriteOptionsReachC(t *testing.T) {
 			got[name] = value
 		}
 	}
+	ffi.cWriteOptionsSetExpires = func(_ *opendalWriteOptions, nanos uint64) {
+		got["expires"] = nanos
+	}
 	ffi.cWriteOptionsSetUserMetadata = func(_ *opendalWriteOptions, pairs *opendalWriteUserMetadataPair, length uint) {
 		metadata := map[string]string{}
 		for _, pair := range unsafe.Slice(pairs, length) {
@@ -1353,28 +1786,36 @@ func TestWriteOptionsReachC(t *testing.T) {
 		WriteWithContentType("text/plain"),
 		WriteWithContentDisposition("attachment"),
 		WriteWithContentEncoding("gzip"),
+		WriteWithContentLanguage("fr-CA, en"),
 		WriteWithUserMetadata(map[string]string{"a": "1", "b": "2"}),
 		WriteWithIfMatch(`"m"`),
 		WriteWithIfNoneMatch(`"n"`),
+		WriteWithIfVersionMatch("v1"),
+		WriteWithIfVersionNotMatch("v2"),
 		WriteWithIfNotExists(true),
 		WriteWithConcurrent(4),
 		WriteWithChunk(1024),
+		WriteWithExpires(1<<63-1),
 	))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]any{
-		"append":              true,
-		"cache_control":       "max-age=60",
-		"content_type":        "text/plain",
-		"content_disposition": "attachment",
-		"content_encoding":    "gzip",
-		"user_metadata":       map[string]string{"a": "1", "b": "2"},
-		"if_match":            `"m"`,
-		"if_none_match":       `"n"`,
-		"if_not_exists":       true,
-		"concurrent":          uint(4),
-		"chunk":               uint(1024),
+		"append":               true,
+		"cache_control":        "max-age=60",
+		"content_type":         "text/plain",
+		"content_disposition":  "attachment",
+		"content_encoding":     "gzip",
+		"content_language":     "fr-CA, en",
+		"expires":              uint64(1<<63 - 1),
+		"user_metadata":        map[string]string{"a": "1", "b": "2"},
+		"if_match":             `"m"`,
+		"if_none_match":        `"n"`,
+		"if_version_match":     "v1",
+		"if_version_not_match": "v2",
+		"if_not_exists":        true,
+		"concurrent":           uint(4),
+		"chunk":                uint(1024),
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("C setters got %v, want %v", got, want)
@@ -1386,17 +1827,23 @@ func TestWriteOptionsReachC(t *testing.T) {
 		WriteWithContentType(""),
 		WriteWithContentDisposition(""),
 		WriteWithContentEncoding(""),
+		WriteWithContentLanguage(""),
 		WriteWithUserMetadata(map[string]string{}),
 		WriteWithIfMatch(`"x"`),
 		WriteWithIfMatch(""),
 		WriteWithIfNoneMatch(""),
+		WriteWithIfVersionMatch(""),
+		WriteWithIfVersionNotMatch(""),
 		WriteWithConcurrent(0),
 		WriteWithChunk(0),
+		WriteWithExpires(time.Second),
+		WriteWithExpires(0),
 	))
 	want = map[string]any{
-		"append": false, "if_not_exists": false,
+		"append": false, "if_not_exists": false, "expires": uint64(0),
 		"cache_control": "", "content_type": "", "content_disposition": "", "content_encoding": "",
-		"if_match": "", "if_none_match": "",
+		"content_language": "", "if_match": "", "if_none_match": "",
+		"if_version_match": "", "if_version_not_match": "",
 	}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("zero options reached C setters %v, err %v, want %v", got, err, want)
@@ -1416,12 +1863,15 @@ func TestWriteOptionsReachC(t *testing.T) {
 // and frees the C options once.
 func TestWriteOptionsRejectInvalidStrings(t *testing.T) {
 	options := map[string]func(string) WithWriteFn{
-		"cache_control":       WriteWithCacheControl,
-		"content_type":        WriteWithContentType,
-		"content_disposition": WriteWithContentDisposition,
-		"content_encoding":    WriteWithContentEncoding,
-		"if_match":            WriteWithIfMatch,
-		"if_none_match":       WriteWithIfNoneMatch,
+		"cache_control":        WriteWithCacheControl,
+		"content_type":         WriteWithContentType,
+		"content_disposition":  WriteWithContentDisposition,
+		"content_encoding":     WriteWithContentEncoding,
+		"content_language":     WriteWithContentLanguage,
+		"if_match":             WriteWithIfMatch,
+		"if_none_match":        WriteWithIfNoneMatch,
+		"if_version_match":     WriteWithIfVersionMatch,
+		"if_version_not_match": WriteWithIfVersionNotMatch,
 		"user_metadata_key": func(key string) WithWriteFn {
 			return WriteWithUserMetadata(map[string]string{key: "v"})
 		},
@@ -1447,7 +1897,9 @@ func TestWriteOptionsRejectInvalidStrings(t *testing.T) {
 				for _, setter := range []*func(*opendalWriteOptions, *byte){
 					&ffi.cWriteOptionsSetCacheControl, &ffi.cWriteOptionsSetContentType,
 					&ffi.cWriteOptionsSetContentDisposition, &ffi.cWriteOptionsSetContentEncoding,
+					&ffi.cWriteOptionsSetContentLanguage,
 					&ffi.cWriteOptionsSetIfMatch, &ffi.cWriteOptionsSetIfNoneMatch,
+					&ffi.cWriteOptionsSetIfVersionMatch, &ffi.cWriteOptionsSetIfVersionNotMatch,
 				} {
 					*setter = func(*opendalWriteOptions, *byte) {
 						setterCalled = true
@@ -1517,6 +1969,38 @@ func TestCopyOptionsOnFs(t *testing.T) {
 		}
 	}
 
+	if _, err := op.Write(ctx, "live", []byte("old")); err != nil {
+		t.Fatal(err)
+	}
+	meta, err := op.Stat(ctx, "live")
+	if err != nil {
+		t.Fatal(err)
+	}
+	weak, etag, version := `W/"old"`, `"old"`, "v1"
+	for _, tc := range []struct {
+		name string
+		opts []WithCopyFn
+		want ErrorCode
+	}{
+		{"no_identity", []WithCopyFn{CopyWithIfNotChanged(meta)}, CodeConfigInvalid},
+		{"weak_etag", []WithCopyFn{CopyWithIfNotChanged(&Metadata{etag: &weak})}, CodeConfigInvalid},
+		{"unsupported", []WithCopyFn{CopyWithIfNotChanged(&Metadata{etag: &etag})}, CodeUnsupported},
+		{"etag_conflict", []WithCopyFn{CopyWithIfNotChanged(&Metadata{version: &version, etag: &etag}), CopyWithIfMatch(`"new"`)}, CodeConditionNotMatch},
+		{"version_conflict", []WithCopyFn{CopyWithIfNotChanged(&Metadata{version: &version}), CopyWithIfVersionMatch("v2")}, CodeConditionNotMatch},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := op.Copy(ctx, "file", "live", tc.opts...); err == nil || code(err) != tc.want {
+				t.Fatalf("Copy = %v, want %v", err, tc.want)
+			}
+			if errs := copier("file", "live", tc.opts...); errs[0] == nil || code(errs[0]) != tc.want {
+				t.Fatalf("Copier = %v, want %v on creation", errs, tc.want)
+			}
+			if data, err := op.Read(ctx, "live"); err != nil || string(data) != "old" {
+				t.Fatalf("Read(live) = %q, %v, want old", data, err)
+			}
+		})
+	}
+
 	// fs cannot split a copy, so it ignores chunk and concurrent, and a hint
 	// that matches the source changes nothing. Zero values leave options
 	// unset.
@@ -1524,6 +2008,10 @@ func TestCopyOptionsOnFs(t *testing.T) {
 		name string
 		opts []WithCopyFn
 	}{
+		{"clear_condition", []WithCopyFn{CopyWithIfNotChanged(meta), CopyWithIfNotChanged(nil)}},
+		{"unset_metadata", []WithCopyFn{
+			CopyWithUserMetadata(map[string]string{"channel": "stable"}), CopyWithUserMetadata(nil),
+		}},
 		{"execution", []WithCopyFn{CopyWithChunk(3), CopyWithConcurrent(4), CopyWithSourceContentLengthHint(10)}},
 		{"zero_values", []WithCopyFn{
 			CopyWithIfNotExists(false), CopyWithConcurrent(0), CopyWithChunk(0),
@@ -1545,6 +2033,23 @@ func TestCopyOptionsOnFs(t *testing.T) {
 		})
 	}
 
+	for name, option := range map[string]WithCopyFn{
+		"content_type":        CopyWithContentType("text/html"),
+		"content_language":    CopyWithContentLanguage("fr-CA"),
+		"user_metadata":       CopyWithUserMetadata(map[string]string{"channel": "stable"}),
+		"empty_user_metadata": CopyWithUserMetadata(map[string]string{}),
+	} {
+		if err := op.Copy(ctx, "file", "dest", option); err == nil || code(err) != CodeConfigInvalid {
+			t.Fatalf("Copy with %s and no replacement = %v, want CodeConfigInvalid", name, err)
+		}
+		if errs := copier("file", "dest", option); errs[0] == nil || code(errs[0]) != CodeConfigInvalid {
+			t.Fatalf("Copier with %s and no replacement = %v, want CodeConfigInvalid", name, errs)
+		}
+		if err := op.Copy(ctx, "file", "dest", CopyWithReplaceMetadata(true), option); err == nil || code(err) != CodeUnsupported {
+			t.Fatalf("Copy with %s on fs = %v, want CodeUnsupported", name, err)
+		}
+	}
+
 	// fs advertises none of these options, so
 	// each fails Operator.Copy and Operator.Copier before storage is
 	// accessed, even for a missing source.
@@ -1555,6 +2060,12 @@ func TestCopyOptionsOnFs(t *testing.T) {
 		{"if_not_exists", CopyWithIfNotExists(true)},
 		{"if_match", CopyWithIfMatch(`"x"`)},
 		{"empty_if_match", CopyWithIfMatch("")},
+		{"if_none_match", CopyWithIfNoneMatch("\"b\"")},
+		{"empty_if_none_match", CopyWithIfNoneMatch("")},
+		{"if_version_match", CopyWithIfVersionMatch("v2")},
+		{"empty_if_version_match", CopyWithIfVersionMatch("")},
+		{"if_version_not_match", CopyWithIfVersionNotMatch("v3")},
+		{"empty_if_version_not_match", CopyWithIfVersionNotMatch("")},
 		{"source_version", CopyWithSourceVersion("v1")},
 		{"empty_source_version", CopyWithSourceVersion("")},
 		{"replace_metadata", CopyWithReplaceMetadata(true)},
@@ -1593,8 +2104,13 @@ func TestCopyOptionsReachC(t *testing.T) {
 	ffi := &bindings{}
 	ffi.cCopyOptionsNew = func() *opendalCopyOptions { return &opendalCopyOptions{} }
 	for name, setter := range map[string]*func(*opendalCopyOptions, *byte){
-		"if_match":       &ffi.cCopyOptionsSetIfMatch,
-		"source_version": &ffi.cCopyOptionsSetSourceVersion,
+		"if_match":             &ffi.cCopyOptionsSetIfMatch,
+		"if_none_match":        &ffi.cCopyOptionsSetIfNoneMatch,
+		"if_version_match":     &ffi.cCopyOptionsSetIfVersionMatch,
+		"if_version_not_match": &ffi.cCopyOptionsSetIfVersionNotMatch,
+		"content_type":         &ffi.cCopyOptionsSetContentType,
+		"content_language":     &ffi.cCopyOptionsSetContentLanguage,
+		"source_version":       &ffi.cCopyOptionsSetSourceVersion,
 	} {
 		*setter = func(_ *opendalCopyOptions, value *byte) {
 			if value == nil {
@@ -1605,6 +2121,16 @@ func TestCopyOptionsReachC(t *testing.T) {
 	}
 	ffi.cCopyOptionsSetIfNotExists = func(_ *opendalCopyOptions, value bool) {
 		got["if_not_exists"] = value
+	}
+	ffi.cCopyOptionsSetUserMetadata = func(_ *opendalCopyOptions, pairs *opendalWriteUserMetadataPair, length uint) {
+		if pairs == nil {
+			t.Fatal("a supplied map requires a non-NULL pointer")
+		}
+		metadata := map[string]string{}
+		for _, pair := range unsafe.Slice(pairs, length) {
+			metadata[BytePtrToString(pair.key)] = BytePtrToString(pair.value)
+		}
+		got["user_metadata"] = metadata
 	}
 	ffi.cCopyOptionsSetReplaceMetadata = func(_ *opendalCopyOptions, value bool) {
 		got["replace_metadata"] = value
@@ -1624,6 +2150,12 @@ func TestCopyOptionsReachC(t *testing.T) {
 	_, err := newOpendalCopyOptions(ffi, parseCopyOptions(
 		CopyWithIfNotExists(true),
 		CopyWithIfMatch(`"m"`),
+		CopyWithIfNoneMatch("\"b\""),
+		CopyWithIfVersionMatch("v2"),
+		CopyWithIfVersionNotMatch("v3"),
+		CopyWithContentType("text/html"),
+		CopyWithContentLanguage("fr-CA"),
+		CopyWithUserMetadata(map[string]string{"channel": "stable", "release": "2026.12"}),
 		CopyWithSourceVersion("v1"),
 		CopyWithSourceContentLengthHint(4096),
 		CopyWithConcurrent(4),
@@ -1636,8 +2168,14 @@ func TestCopyOptionsReachC(t *testing.T) {
 	want := map[string]any{
 		"if_not_exists":              true,
 		"if_match":                   `"m"`,
+		"if_none_match":              "\"b\"",
+		"if_version_match":           "v2",
+		"if_version_not_match":       "v3",
+		"content_type":               "text/html",
+		"content_language":           "fr-CA",
 		"source_version":             "v1",
 		"replace_metadata":           true,
+		"user_metadata":              map[string]string{"channel": "stable", "release": "2026.12"},
 		"source_content_length_hint": uint64(4096),
 		"concurrent":                 uint(4),
 		"chunk":                      uint(1024),
@@ -1649,11 +2187,21 @@ func TestCopyOptionsReachC(t *testing.T) {
 	clear(got)
 	_, err = newOpendalCopyOptions(ffi, parseCopyOptions(
 		CopyWithIfMatch(""),
+		CopyWithIfNoneMatch(""),
+		CopyWithIfVersionMatch(""),
+		CopyWithIfVersionNotMatch(""),
+		CopyWithContentType(""),
+		CopyWithContentLanguage(""),
+		CopyWithUserMetadata(map[string]string{}),
 		CopyWithSourceVersion(""),
 		CopyWithConcurrent(0),
 		CopyWithChunk(0),
 	))
-	want = map[string]any{"if_not_exists": false, "replace_metadata": false, "if_match": "", "source_version": ""}
+	want = map[string]any{"if_not_exists": false, "replace_metadata": false, "if_match": "", "source_version": "",
+		"if_none_match": "", "if_version_match": "", "if_version_not_match": "",
+		"user_metadata": map[string]string{},
+		"content_type":  "", "content_language": "",
+	}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("zero options reached C setters %v, err %v, want %v", got, err, want)
 	}
@@ -1672,8 +2220,19 @@ func TestCopyOptionsReachC(t *testing.T) {
 // the C options once.
 func TestCopyOptionsRejectInvalidStrings(t *testing.T) {
 	options := map[string]func(string) WithCopyFn{
-		"if_match":       CopyWithIfMatch,
-		"source_version": CopyWithSourceVersion,
+		"if_match":             CopyWithIfMatch,
+		"if_none_match":        CopyWithIfNoneMatch,
+		"if_version_match":     CopyWithIfVersionMatch,
+		"if_version_not_match": CopyWithIfVersionNotMatch,
+		"content_type":         CopyWithContentType,
+		"content_language":     CopyWithContentLanguage,
+		"source_version":       CopyWithSourceVersion,
+		"user_metadata_key": func(key string) WithCopyFn {
+			return CopyWithUserMetadata(map[string]string{key: "v"})
+		},
+		"user_metadata_value": func(value string) WithCopyFn {
+			return CopyWithUserMetadata(map[string]string{"k": value})
+		},
 	}
 	for name, opt := range options {
 		for _, value := range []string{"a\x00b", "\xff"} {
@@ -1690,11 +2249,16 @@ func TestCopyOptionsRejectInvalidStrings(t *testing.T) {
 				}
 				ffi.cCopyOptionsSetIfNotExists = func(*opendalCopyOptions, bool) {}
 				for _, setter := range []*func(*opendalCopyOptions, *byte){
+					&ffi.cCopyOptionsSetIfNoneMatch, &ffi.cCopyOptionsSetIfVersionMatch, &ffi.cCopyOptionsSetIfVersionNotMatch,
+					&ffi.cCopyOptionsSetContentType, &ffi.cCopyOptionsSetContentLanguage,
 					&ffi.cCopyOptionsSetIfMatch, &ffi.cCopyOptionsSetSourceVersion,
 				} {
 					*setter = func(*opendalCopyOptions, *byte) {
 						setterCalled = true
 					}
+				}
+				ffi.cCopyOptionsSetUserMetadata = func(*opendalCopyOptions, *opendalWriteUserMetadataPair, uint) {
+					setterCalled = true
 				}
 				ffi.cCopyOptionsSetConcurrent = func(*opendalCopyOptions, uint) {
 					setterCalled = true

@@ -37,17 +37,23 @@ The Node.js binding exposes these layers:
 | `TimeoutLayer` | Bounds slow operations (`timeout` for non-IO ops, `ioTimeout` for IO ops; both in ms). |
 | `ConcurrentLimitLayer` | Caps concurrent operations (`new ConcurrentLimitLayer(permits)`, plus `httpPermits`). |
 | `ThrottleLayer` | Rate-limits bandwidth (`new ThrottleLayer(bandwidth, burst)`). |
-| `LoggingLayer` | Logs every operation through Rust's `log` facade. |
+| `LoggingLayer` | Emits structured logs through Rust's `log` facade (requires a Rust `log` backend; not installed by the Node.js binding). |
 
 ## Combining layers
 
-Apply layers one after another. A robust setup wraps logging on the outside and
-retry on the inside, so each retry attempt is logged:
+Apply layers one after another. Each `layer()` call wraps the previous stack,
+so the last layer applied is the outermost. Applying `TimeoutLayer` before
+`RetryLayer` sets a deadline per attempt so `RetryLayer` can retry timed-out
+attempts, and adding `ConcurrentLimitLayer` on the outside bounds total
+concurrent operations:
 
 ```javascript
-import { Operator, LoggingLayer, TimeoutLayer, RetryLayer } from "opendal";
-
-const logging = new LoggingLayer();
+import {
+  ConcurrentLimitLayer,
+  Operator,
+  RetryLayer,
+  TimeoutLayer,
+} from "opendal";
 
 const timeout = new TimeoutLayer();
 timeout.timeout = 30000;    // 30s for non-IO ops (ms)
@@ -57,26 +63,45 @@ const retry = new RetryLayer();
 retry.maxTimes = 3;
 retry.jitter = true;
 
+const limit = new ConcurrentLimitLayer(1024);
+
 // Each layer() returns a new operator; chain them. The last applied is the
-// outermost, so logging wraps timeout wraps retry — every retry is logged.
+// outermost, so concurrent limit wraps retry wraps timeout.
 const op = new Operator("s3", { bucket: "my-bucket", region: "us-east-1" })
-  .layer(retry.build())
   .layer(timeout.build())
-  .layer(logging.build());
+  .layer(retry.build())
+  .layer(limit.build());
 ```
+
+## Trust a private certificate authority
+
+Pass the path to a PEM file containing one or more CA certificates as a
+string in `context.http.ca_path`. Both constructors read the file when they
+create the operator.
+
+```javascript
+import { Operator } from "opendal";
+
+const endpoint = "https://storage.example.org";
+const options = { "context.http.ca_path": "/etc/certs/storage-ca.pem" };
+const op = new Operator("http", { endpoint, ...options });
+const fromUri = Operator.fromUri(endpoint, options);
+```
+
+Each operator adds the certificates to its default roots and keeps certificate
+chain and hostname verification enabled. Other operators are unaffected.
+OpenDAL does not automatically load `NODE_EXTRA_CA_CERTS`.
+
+An empty path, an unreadable file, or an invalid or empty bundle throws an
+error with `kind === "ConfigInvalid"` at construction. Targets that cannot add
+CA certificates report `Unsupported`.
 
 ## Observability
 
-`LoggingLayer` emits structured logs through Rust's `log` facade. Enable output
-with the `RUST_LOG` environment variable:
-
-```bash
-# Show debug logs
-RUST_LOG=debug node app.js
-
-# Show only OpenDAL service logs
-RUST_LOG=opendal::services=debug node app.js
-```
+`LoggingLayer` emits structured logs through Rust's `log` facade
+(`opendal::services` and `opendal::services::http`). The Node.js binding does
+not install a backend for Rust's `log` facade, so setting `RUST_LOG` alone does
+not enable `LoggingLayer` output.
 
 ## Error handling
 
@@ -126,4 +151,3 @@ if (cap.copy) {
 `Capability` exposes boolean getters such as `read`, `write`, `copy`, `rename`,
 `list`, and `presign`. Calling an unsupported operation throws an error, so
 capability checks are an optimization, not a requirement for safety.
-</content>

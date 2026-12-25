@@ -133,6 +133,15 @@ pub(crate) fn make_reader_options(
     })
 }
 
+pub(crate) fn make_rename_options(
+    env: &mut Env<'_>,
+    options: &JObject,
+) -> Result<opendal::options::RenameOptions> {
+    Ok(opendal::options::RenameOptions {
+        if_not_exists: convert::read_bool_field(env, options, "ifNotExists")?,
+    })
+}
+
 pub(crate) fn make_stat_options(
     env: &mut Env<'_>,
     options: &JObject,
@@ -161,6 +170,16 @@ pub(crate) fn make_stat_options(
             "overrideContentDisposition",
         )?,
         checksum: false,
+    })
+}
+
+pub(crate) fn make_restore_options(
+    env: &mut Env<'_>,
+    options: &JObject,
+) -> Result<opendal::options::RestoreOptions> {
+    Ok(opendal::options::RestoreOptions {
+        version: convert::read_string_field(env, options, "version")?,
+        if_not_exists: convert::read_bool_field(env, options, "ifNotExists")?,
     })
 }
 

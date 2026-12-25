@@ -64,7 +64,7 @@ class AsyncFile:
         """
         Read at most `size` bytes from this file asynchronously.
 
-        If `size` is not specified, read until EOF.
+        If `size` is omitted, `None`, or negative, read until EOF.
 
         Parameters
         ----------
@@ -259,7 +259,7 @@ class File:
         """
         Read at most `size` bytes from this file.
 
-        If `size` is not specified, read until EOF.
+        If `size` is omitted, `None`, or negative, read until EOF.
 
         Parameters
         ----------
@@ -303,7 +303,7 @@ class File:
         """
         Read one line from this file.
 
-        If `size` is not specified, read until newline.
+        If `size` is omitted, `None`, or negative, read to the next newline or EOF.
 
         Parameters
         ----------

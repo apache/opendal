@@ -8,14 +8,15 @@ description: Run your first OpenDAL program in Go, then point it at a real stora
 
 ## Your first program
 
-This program builds an operator, writes a file, reads it back, inspects its
-metadata, and deletes it. The memory service needs no credentials.
+This program writes a file, reads it back, checks its size, and deletes it.
+Each call that opens `memory://` creates a fresh store. Reuse the operator
+within a test to exercise your storage code without credentials or mocks.
 
 To run it from this checkout, build the C library and use the in-tree example
 module. [Run the guide from source](https://github.com/apache/opendal/blob/main/bindings/go/CONTRIBUTING.md#run-the-guide)
 
-Once v0.2.0 and its companions are available, save the example below as
-`main.go` in your Go module on a [bundled platform](./01-overview.md#platforms).
+On a [bundled platform](./01-overview.md#platforms), save the example below as
+`main.go` in your Go module.
 
 In Bash on Linux or macOS, run these commands.
 
@@ -40,25 +41,19 @@ each operation.
 
 ## Point it at a real backend
 
-To use S3, pass its scheme and your configuration to `NewOperator`. The same
-operator methods work with either service.
+Replace `memory://` with a trusted S3 URI and configure credentials separately.
+The path in the URI puts `hello.txt` under `reports/` in the bucket.
+
+In `run`, change the constructor and keep the error check and cleanup.
 
 ```go
-op, err := opendal.NewOperator("s3", opendal.OperatorOptions{
-	"bucket": "my-bucket",
-	"region": "us-west-2",
-})
+op, err := opendal.NewOperatorFromURI("s3://my-bucket/reports?region=us-west-2", nil)
 if err != nil {
-	log.Fatal(err)
+	return err
 }
 defer op.Close()
-
-ctx := context.Background()
-if _, err := op.Write(ctx, "hello.txt", []byte("Hello from S3!")); err != nil {
-	log.Fatal(err)
-}
 ```
 
-The operator needs a library with S3 enabled. Use the bundled library after
-publication or build one with the `opendal/services-s3` Cargo feature and set
+The operator needs a library with S3 enabled. Use the bundled library or
+build one with the `opendal/services-s3` Cargo feature and set
 `OPENDAL_C_LIB_PATH`. See the [configuration and credentials guide](./03-connecting.md).

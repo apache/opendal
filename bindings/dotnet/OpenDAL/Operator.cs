@@ -160,6 +160,7 @@ public partial class Operator : SafeHandle
         Executor? executor,
         delegate*<string, IntPtr*, IntPtr*, nuint, IntPtr, OpenDALOperatorResult> construct)
     {
+        NativeMethods.ValidateCString(target);
         // Construction is rare, so the pairs always go to native memory,
         // sized by a writer that only counts.
         var counter = new NativeOptionsWriter(null, 0);
@@ -220,6 +221,7 @@ public partial class Operator : SafeHandle
     {
         ArgumentNullException.ThrowIfNull(content);
         ObjectDisposedException.ThrowIf(IsInvalid, this);
+        NativeMethods.ValidateCString(path);
 
         using var nativeOptions = NativeOptionsScope.Create(options, stackalloc byte[NativeOptionsScope.StackSize]);
         var result = NativeMethods.operator_write_bytes_with_options(
@@ -298,6 +300,7 @@ public partial class Operator : SafeHandle
     {
         ArgumentNullException.ThrowIfNull(content);
         ObjectDisposedException.ThrowIf(IsInvalid, this);
+        NativeMethods.ValidateCString(path);
 
         var bufferHandle = content.Handle;
         var committedInTail = content.TailWritten;
@@ -335,6 +338,7 @@ public partial class Operator : SafeHandle
     {
         ArgumentNullException.ThrowIfNull(content);
         ObjectDisposedException.ThrowIf(IsInvalid, this);
+        NativeMethods.ValidateCString(path);
 
         return SubmitAsyncOperation<Metadata>(DispatchWriteBytesAsync, cancellationToken);
 
@@ -414,6 +418,7 @@ public partial class Operator : SafeHandle
     {
         ArgumentNullException.ThrowIfNull(content);
         ObjectDisposedException.ThrowIf(IsInvalid, this);
+        NativeMethods.ValidateCString(path);
 
         // Surfaces disposed/already-consumed as managed exceptions before the
         // native call; the native slot enforces the same contract again.
@@ -534,6 +539,7 @@ public partial class Operator : SafeHandle
     internal unsafe ReadBuffer ReadBuffer(string path, ReadOptions? options = null)
     {
         ObjectDisposedException.ThrowIf(IsInvalid, this);
+        NativeMethods.ValidateCString(path);
 
         using var nativeOptions = NativeOptionsScope.Create(options, stackalloc byte[NativeOptionsScope.StackSize]);
         var result = NativeMethods.operator_read_with_options(
@@ -564,6 +570,7 @@ public partial class Operator : SafeHandle
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(IsInvalid, this);
+        NativeMethods.ValidateCString(path);
         cancellationToken.ThrowIfCancellationRequested();
 
         var context = AsyncStateRegistry.Register<OpenDALReadResult>(out var state);
@@ -677,6 +684,7 @@ public partial class Operator : SafeHandle
     public unsafe Metadata Stat(string path, StatOptions? options = null)
     {
         ObjectDisposedException.ThrowIf(IsInvalid, this);
+        NativeMethods.ValidateCString(path);
 
         OpenDALMetadataResult result;
         using var nativeOptions = NativeOptionsScope.Create(options, stackalloc byte[NativeOptionsScope.StackSize]);
@@ -698,6 +706,7 @@ public partial class Operator : SafeHandle
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(IsInvalid, this);
+        NativeMethods.ValidateCString(path);
 
         return SubmitAsyncOperation<Metadata>(SubmitStatAsync, cancellationToken);
 
@@ -729,6 +738,7 @@ public partial class Operator : SafeHandle
     public bool Exists(string path)
     {
         ObjectDisposedException.ThrowIf(IsInvalid, this);
+        NativeMethods.ValidateCString(path);
         var result = NativeMethods.operator_exists(this, path);
         return ToValueOrThrowAndRelease<bool, OpenDALBoolResult>(result);
     }
@@ -746,6 +756,7 @@ public partial class Operator : SafeHandle
     public Task<bool> ExistsAsync(string path, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(IsInvalid, this);
+        NativeMethods.ValidateCString(path);
 
         return SubmitAsyncOperation<bool>(SubmitExistsAsync, cancellationToken);
 
@@ -814,6 +825,7 @@ public partial class Operator : SafeHandle
     public unsafe IReadOnlyList<Entry> List(string path, ListOptions? options = null)
     {
         ObjectDisposedException.ThrowIf(IsInvalid, this);
+        NativeMethods.ValidateCString(path);
 
         OpenDALEntryListResult result;
         using var nativeOptions = NativeOptionsScope.Create(options, stackalloc byte[NativeOptionsScope.StackSize]);
@@ -835,6 +847,7 @@ public partial class Operator : SafeHandle
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(IsInvalid, this);
+        NativeMethods.ValidateCString(path);
 
         return SubmitAsyncOperation<IReadOnlyList<Entry>>(SubmitListAsync, cancellationToken);
 
@@ -946,6 +959,7 @@ public partial class Operator : SafeHandle
     private unsafe ListerHandle CreateLister(string path, ListOptions? options)
     {
         ObjectDisposedException.ThrowIf(IsInvalid, this);
+        NativeMethods.ValidateCString(path);
         using var nativeOptions = NativeOptionsScope.Create(options, stackalloc byte[NativeOptionsScope.StackSize]);
         var result = NativeMethods.operator_lister_create(this, path, nativeOptions.Pointer);
         var lister = ToValueOrThrowAndRelease<IntPtr, OpenDALOperatorResult>(result);
@@ -1003,6 +1017,7 @@ public partial class Operator : SafeHandle
     public unsafe void Delete(string path, DeleteOptions? options = null)
     {
         ObjectDisposedException.ThrowIf(IsInvalid, this);
+        NativeMethods.ValidateCString(path);
         using var nativeOptions = NativeOptionsScope.Create(options, stackalloc byte[NativeOptionsScope.StackSize]);
         var result = NativeMethods.operator_delete_with_options(this, path, nativeOptions.Pointer);
         ThrowIfErrorAndRelease(result);
@@ -1018,6 +1033,7 @@ public partial class Operator : SafeHandle
     public Task DeleteAsync(string path, DeleteOptions? options = null, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(IsInvalid, this);
+        NativeMethods.ValidateCString(path);
 
         return SubmitAsyncOperation(SubmitDeleteAsync, cancellationToken);
 
@@ -1153,6 +1169,7 @@ public partial class Operator : SafeHandle
     public void CreateDir(string path)
     {
         ObjectDisposedException.ThrowIf(IsInvalid, this);
+        NativeMethods.ValidateCString(path);
         var result = NativeMethods.operator_create_dir(this, path);
         ThrowIfErrorAndRelease(result);
     }
@@ -1166,6 +1183,7 @@ public partial class Operator : SafeHandle
     public Task CreateDirAsync(string path, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(IsInvalid, this);
+        NativeMethods.ValidateCString(path);
 
         return SubmitAsyncOperation(SubmitCreateDirAsync, cancellationToken);
 
@@ -1193,6 +1211,8 @@ public partial class Operator : SafeHandle
     public unsafe Metadata Copy(string sourcePath, string targetPath, CopyOptions? options = null)
     {
         ObjectDisposedException.ThrowIf(IsInvalid, this);
+        NativeMethods.ValidateCString(sourcePath);
+        NativeMethods.ValidateCString(targetPath);
         using var nativeOptions = NativeOptionsScope.Create(options, stackalloc byte[NativeOptionsScope.StackSize]);
         var result = NativeMethods.operator_copy_with_options(
             this,
@@ -1217,6 +1237,8 @@ public partial class Operator : SafeHandle
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(IsInvalid, this);
+        NativeMethods.ValidateCString(sourcePath);
+        NativeMethods.ValidateCString(targetPath);
 
         return SubmitAsyncOperation<Metadata>(SubmitCopyAsync, cancellationToken);
 
@@ -1246,6 +1268,8 @@ public partial class Operator : SafeHandle
     public unsafe void Rename(string sourcePath, string targetPath, RenameOptions? options = null)
     {
         ObjectDisposedException.ThrowIf(IsInvalid, this);
+        NativeMethods.ValidateCString(sourcePath);
+        NativeMethods.ValidateCString(targetPath);
         using var nativeOptions = NativeOptionsScope.Create(options, stackalloc byte[NativeOptionsScope.StackSize]);
         var result = NativeMethods.operator_rename_with_options(
             this,
@@ -1270,6 +1294,8 @@ public partial class Operator : SafeHandle
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(IsInvalid, this);
+        NativeMethods.ValidateCString(sourcePath);
+        NativeMethods.ValidateCString(targetPath);
 
         return SubmitAsyncOperation(SubmitRenameAsync, cancellationToken);
 
@@ -1302,6 +1328,7 @@ public partial class Operator : SafeHandle
     public unsafe void Restore(string path, RestoreOptions? options = null)
     {
         ObjectDisposedException.ThrowIf(IsInvalid, this);
+        NativeMethods.ValidateCString(path);
         using var nativeOptions = NativeOptionsScope.Create(options, stackalloc byte[NativeOptionsScope.StackSize]);
         var result = NativeMethods.operator_restore_with_options(this, path, nativeOptions.Pointer);
         ThrowIfErrorAndRelease(result);
@@ -1321,6 +1348,7 @@ public partial class Operator : SafeHandle
     public Task RestoreAsync(string path, RestoreOptions? options = null, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(IsInvalid, this);
+        NativeMethods.ValidateCString(path);
 
         return SubmitAsyncOperation(SubmitRestoreAsync, cancellationToken);
 
@@ -1356,6 +1384,7 @@ public partial class Operator : SafeHandle
     {
         ObjectDisposedException.ThrowIf(IsInvalid, this);
         ArgumentNullException.ThrowIfNull(sources);
+        NativeMethods.ValidateCString(targetPath);
         using var nativeSources = NativeOptionsScope.Create(
             ToPathOptions(sources, nameof(sources)),
             stackalloc byte[NativeOptionsScope.StackSize]);
@@ -1390,6 +1419,7 @@ public partial class Operator : SafeHandle
     {
         ObjectDisposedException.ThrowIf(IsInvalid, this);
         ArgumentNullException.ThrowIfNull(sources);
+        NativeMethods.ValidateCString(targetPath);
         var pathOptions = ToPathOptions(sources, nameof(sources));
 
         return SubmitAsyncOperation<Metadata>(SubmitComposeAsync, cancellationToken);
@@ -1457,6 +1487,7 @@ public partial class Operator : SafeHandle
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(IsInvalid, this);
+        NativeMethods.ValidateCString(path);
         var expireNanos = Utilities.ToNanoseconds(expiration, nameof(expiration));
 
         return SubmitAsyncOperation<PresignedRequest>(SubmitPresignReadAsync, cancellationToken);
@@ -1485,6 +1516,7 @@ public partial class Operator : SafeHandle
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(IsInvalid, this);
+        NativeMethods.ValidateCString(path);
         var expireNanos = Utilities.ToNanoseconds(expiration, nameof(expiration));
 
         return SubmitAsyncOperation<PresignedRequest>(SubmitPresignWriteAsync, cancellationToken);
@@ -1513,6 +1545,7 @@ public partial class Operator : SafeHandle
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(IsInvalid, this);
+        NativeMethods.ValidateCString(path);
         var expireNanos = Utilities.ToNanoseconds(expiration, nameof(expiration));
 
         return SubmitAsyncOperation<PresignedRequest>(SubmitPresignStatAsync, cancellationToken);
@@ -1541,6 +1574,7 @@ public partial class Operator : SafeHandle
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(IsInvalid, this);
+        NativeMethods.ValidateCString(path);
         var expireNanos = Utilities.ToNanoseconds(expiration, nameof(expiration));
 
         return SubmitAsyncOperation<PresignedRequest>(SubmitPresignDeleteAsync, cancellationToken);
@@ -1571,6 +1605,7 @@ public partial class Operator : SafeHandle
         ReadOptions? options = null)
     {
         ObjectDisposedException.ThrowIf(IsInvalid, this);
+        NativeMethods.ValidateCString(path);
 
         using var nativeOptions = NativeOptionsScope.Create(options, stackalloc byte[NativeOptionsScope.StackSize]);
         var result = NativeMethods.operator_input_stream_create(
@@ -1620,6 +1655,7 @@ public partial class Operator : SafeHandle
         int bufferSize = OperatorOutputStream.DefaultBufferSize)
     {
         ObjectDisposedException.ThrowIf(IsInvalid, this);
+        NativeMethods.ValidateCString(path);
 
         if (bufferSize <= 0)
         {

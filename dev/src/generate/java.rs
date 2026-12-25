@@ -198,6 +198,10 @@ const JAVA_OPTIONS_FIELDS: &[OptionsSpec] = {
             ],
         },
         OptionsSpec {
+            name: "RenameOptions",
+            fields: &[("if_not_exists", Bool)],
+        },
+        OptionsSpec {
             name: "StatOptions",
             fields: &[
                 ("if_match", OptionString),
@@ -211,6 +215,10 @@ const JAVA_OPTIONS_FIELDS: &[OptionsSpec] = {
                 ("override_cache_control", OptionString),
                 ("override_content_disposition", OptionString),
             ],
+        },
+        OptionsSpec {
+            name: "RestoreOptions",
+            fields: &[("version", OptionString), ("if_not_exists", Bool)],
         },
         OptionsSpec {
             name: "WriteOptions",
@@ -280,10 +288,10 @@ pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
 }
 
 fn generate_service_config(workspace_dir: &Path, services: Services) -> Result<()> {
-    let error_kinds = error_kind_variants(&workspace_dir.join("core/core/src/types/error.rs"))?;
+    let error_kinds = error_kind_variants(&workspace_dir.join("rust/core/src/types/error.rs"))?;
     let srvs = sorted_services(services, enabled_service);
     let mut env = Environment::new();
-    env.add_template("java", include_str!("java.j2"))?;
+    env.add_template_owned("java", include_str!("java.j2").replace("\r\n", "\n"))?;
     env.add_function("make_field", move |field: Serde<Config>| {
         make_field(field, &error_kinds)
     });
@@ -299,7 +307,7 @@ fn generate_service_config(workspace_dir: &Path, services: Services) -> Result<(
 }
 
 fn generate_capability(workspace_dir: &Path) -> Result<()> {
-    let source = workspace_dir.join("core/core/src/types/capability.rs");
+    let source = workspace_dir.join("rust/core/src/types/capability.rs");
     let manifest = capability::parse_manifest(&source)?;
     let java_field = |field: capability::ManifestEntry| CapabilityField {
         camel: case_java_field_name(&field.name),
@@ -317,9 +325,18 @@ fn generate_capability(workspace_dir: &Path) -> Result<()> {
         .collect();
 
     let mut env = Environment::new();
-    env.add_template("capability_java", include_str!("java/capability_java.j2"))?;
-    env.add_template("capability_rs", include_str!("java/capability_rs.j2"))?;
-    env.add_template("hints_java", include_str!("java/hints_java.j2"))?;
+    env.add_template_owned(
+        "capability_java",
+        include_str!("java/capability_java.j2").replace("\r\n", "\n"),
+    )?;
+    env.add_template_owned(
+        "capability_rs",
+        include_str!("java/capability_rs.j2").replace("\r\n", "\n"),
+    )?;
+    env.add_template_owned(
+        "hints_java",
+        include_str!("java/hints_java.j2").replace("\r\n", "\n"),
+    )?;
 
     let outputs = [
         (
@@ -468,12 +485,18 @@ fn build_metadata_fields(parsed: Vec<metadata::MetadataField>) -> Result<Vec<Met
 }
 
 fn generate_metadata(workspace_dir: &Path) -> Result<Vec<MetadataField>> {
-    let source = workspace_dir.join("core/core/src/types/metadata.rs");
+    let source = workspace_dir.join("rust/core/src/types/metadata.rs");
     let fields = build_metadata_fields(metadata::parse(&source)?)?;
 
     let mut env = Environment::new();
-    env.add_template("metadata_java", include_str!("java/metadata_java.j2"))?;
-    env.add_template("metadata_rs", include_str!("java/metadata_rs.j2"))?;
+    env.add_template_owned(
+        "metadata_java",
+        include_str!("java/metadata_java.j2").replace("\r\n", "\n"),
+    )?;
+    env.add_template_owned(
+        "metadata_rs",
+        include_str!("java/metadata_rs.j2").replace("\r\n", "\n"),
+    )?;
 
     let outputs = [
         (
@@ -492,10 +515,11 @@ fn generate_metadata(workspace_dir: &Path) -> Result<Vec<MetadataField>> {
 }
 
 fn generate_options(workspace_dir: &Path, metadata_fields: &[MetadataField]) -> Result<()> {
-    let source = workspace_dir.join("core/core/src/types/options.rs");
+    let source = workspace_dir.join("rust/core/src/types/options.rs");
     let parsed = core_options::parse(&source)?;
     let env = Environment::new();
-    let template = env.template_from_str(include_str!("java/options_java.j2"))?;
+    let template_src = include_str!("java/options_java.j2").replace("\r\n", "\n");
+    let template = env.template_from_str(&template_src)?;
     let java_dir = workspace_dir.join("bindings/java/src/main/java/org/apache/opendal");
 
     let classes = options_classes(&parsed, metadata_fields)?;
@@ -508,7 +532,7 @@ fn generate_options(workspace_dir: &Path, metadata_fields: &[MetadataField]) -> 
     }
 
     let rendered = env.render_str(
-        include_str!("java/options_rs.j2"),
+        &include_str!("java/options_rs.j2").replace("\r\n", "\n"),
         context! { classes => Serde(&classes) },
     )?;
     fs::write(
@@ -734,7 +758,14 @@ fn options_class<'a>(
             "ReaderOptions" => "Configures version selection, read conditions, and execution options for an {@link OperatorReader}.".to_owned(),
             _ => option_javadoc(&options.doc, spec, None, metadata_fields),
         },
-        details: option_class_details(spec.name),
+        details: if matches!(spec.name, "RenameOptions" | "RestoreOptions") {
+            options.doc.split(|line| line.is_empty()).skip(1)
+                .filter(|paragraph| !paragraph.is_empty())
+                .map(|paragraph| option_javadoc(paragraph, spec, None, metadata_fields))
+                .collect()
+        } else {
+            option_class_details(spec.name)
+        },
         imports,
         properties,
         rs_name: heck::AsSnakeCase(options.name.as_str()).to_string(),
@@ -780,7 +811,9 @@ fn option_field_javadoc(
     let mut summary = render(&field.doc);
     let mut details = Vec::new();
     match (spec.name, name) {
-        ("DeleteOptions" | "WriteOptions", "if_not_changed") => details.extend(paragraphs()
+        ("RenameOptions", "if_not_exists")
+        | ("RestoreOptions", _)
+        | ("DeleteOptions" | "WriteOptions", "if_not_changed") => details.extend(paragraphs()
             .skip(1)
             .filter(|paragraph| !paragraph.is_empty())
             .map(render)),
@@ -923,7 +956,7 @@ fn option_rs_expr(options: &str, field: &OptionField) -> String {
     let name = field.name.as_str();
     let camel = case_java_field_name(name);
     let (converter, suffix) = match field.kind {
-        OptionKind::Bool if options != "DeleteOptions" => {
+        OptionKind::Bool if matches!(options, "ListOptions" | "WriteOptions") => {
             ("read_bool_field", ".unwrap_or_default()")
         }
         OptionKind::Bool => ("read_bool_field", "?"),
@@ -1037,6 +1070,9 @@ fn option_javadoc_token(
                 || format!("{{@code {path}}}"),
                 |metadata_field| format!("{{@link Metadata#{}}}", metadata_field.camel),
             ),
+        ("docs", "specs::conditional_operations") => {
+            r#"<a href="https://opendal.apache.org/docs/specifications/conditional-operations/">conditional operation specification</a>"#.to_owned()
+        }
         ("ErrorKind", "") => "{@link OpenDALException.Code}".to_owned(),
         ("ErrorKind", variant) => format!("{{@link OpenDALException.Code#{variant}}}"),
         (ty, "") if JAVA_OPTIONS_FIELDS.iter().any(|spec| spec.name == ty) => {
@@ -1196,7 +1232,7 @@ mod tests {
     use super::*;
 
     fn core_options_structs() -> Vec<OptionsStruct> {
-        let path = crate::workspace_dir().join("core/core/src/types/options.rs");
+        let path = crate::workspace_dir().join("rust/core/src/types/options.rs");
         core_options::parse(&path).expect("core options must parse")
     }
 
@@ -1219,10 +1255,12 @@ mod tests {
                 "ReaderOptions",
                 "version ifMatch ifNoneMatch ifVersionMatch ifVersionNotMatch ifModifiedSince ifUnmodifiedSince concurrent chunk prefetch contentLengthHint",
             ),
+            ("RenameOptions", "ifNotExists"),
             (
                 "StatOptions",
                 "ifMatch ifNoneMatch ifVersionMatch ifVersionNotMatch ifModifiedSince ifUnmodifiedSince version overrideContentType overrideCacheControl overrideContentDisposition",
             ),
+            ("RestoreOptions", "version ifNotExists"),
             (
                 "WriteOptions",
                 "contentType contentDisposition cacheControl contentEncoding ifMatch ifNoneMatch userMetadata append ifNotExists concurrent chunk contentLanguage expires ifVersionMatch ifVersionNotMatch ifNotChanged",
@@ -1232,9 +1270,8 @@ mod tests {
         let metadata_fields = build_metadata_fields(core_metadata_fields()).unwrap();
         assert_eq!(JAVA_OPTIONS_FIELDS.len(), expected.len());
         let env = Environment::new();
-        let template = env
-            .template_from_str(include_str!("java/options_java.j2"))
-            .unwrap();
+        let template_src = include_str!("java/options_java.j2").replace("\r\n", "\n");
+        let template = env.template_from_str(&template_src).unwrap();
 
         for (spec, (name, names)) in JAVA_OPTIONS_FIELDS.iter().zip(expected) {
             assert_eq!(spec.name, name);
@@ -1259,7 +1296,9 @@ mod tests {
             let rendered = template.render(context! { class => Serde(class) }).unwrap();
             let (declaration, modifiers) = match name {
                 "StatOptions" => ("public class", "private"),
-                "ReaderOptions" => ("public final class", "public final"),
+                "ReaderOptions" | "RenameOptions" | "RestoreOptions" => {
+                    ("public final class", "public final")
+                }
                 _ => ("public class", "public final"),
             };
             assert!(rendered.contains(&format!("{declaration} {name} {{")));
@@ -1275,9 +1314,8 @@ mod tests {
         let structs = core_options_structs();
         let metadata_fields = build_metadata_fields(core_metadata_fields()).unwrap();
         let env = Environment::new();
-        let template = env
-            .template_from_str(include_str!("java/options_java.j2"))
-            .unwrap();
+        let template_src = include_str!("java/options_java.j2").replace("\r\n", "\n");
+        let template = env.template_from_str(&template_src).unwrap();
 
         for class in options_classes(&structs, &metadata_fields).unwrap() {
             let rendered = template
@@ -1312,6 +1350,69 @@ mod tests {
                 let (_, javadoc) = preceding.rsplit_once("/**").unwrap();
                 assert_doc(field, javadoc, notices);
             };
+
+            if class.name == "RestoreOptions" {
+                let core = structs.iter().find(|s| s.name == class.name).unwrap();
+                let spec = JAVA_OPTIONS_FIELDS
+                    .iter()
+                    .find(|s| s.name == class.name)
+                    .unwrap();
+                assert_eq!(core.fields.len(), 2);
+                assert!(!core.has_unmirrored_fields);
+                let paragraphs = |lines: &[String], field: Option<&str>| {
+                    lines
+                        .split(|line| line.is_empty())
+                        .map(|p| option_javadoc(p, spec, field, &metadata_fields))
+                        .collect::<Vec<_>>()
+                };
+                for paragraph in paragraphs(&core.doc, None) {
+                    assert_doc("class", class_doc, &[&paragraph]);
+                }
+                assert_doc(
+                    "class",
+                    class_doc,
+                    &["https://opendal.apache.org/docs/specifications/conditional-operations/"],
+                );
+                for field in &core.fields {
+                    for paragraph in paragraphs(&field.doc, Some(&field.name)) {
+                        assert_field(&case_java_field_name(&field.name), &[&paragraph]);
+                    }
+                }
+                assert_field("version", &["@see Capability#restoreWithVersion"]);
+                assert_field(
+                    "ifNotExists",
+                    &[
+                        "{@link RestoreOptions#version}",
+                        "{@link OpenDALException.Code#ConditionNotMatch}",
+                        "{@link OpenDALException.Code#ConfigInvalid}",
+                        "{@link OpenDALException.Code#Unsupported}",
+                        "@see Capability#restoreWithIfNotExists",
+                    ],
+                );
+                continue;
+            }
+
+            if class.name == "RenameOptions" {
+                assert_doc(
+                    "class",
+                    class_doc,
+                    &[
+                        "Options for rename operations.",
+                        "<p>The condition checks the destination file, never the source. A missing source fails the rename with {@link OpenDALException.Code#NotFound}; when a condition error applies at the same time, which error the rename returns is unspecified.",
+                        r#"<p>See the <a href="https://opendal.apache.org/docs/specifications/conditional-operations/">conditional operation specification</a> for the complete cross-operation contract."#,
+                    ],
+                );
+                assert_field(
+                    "ifNotExists",
+                    &[
+                        "Rename only when no file exists at the destination path.",
+                        "<p>The condition succeeds when the destination path is empty. An existing destination file fails the rename with {@link OpenDALException.Code#ConditionNotMatch}.",
+                        "<p>The operation returns {@link OpenDALException.Code#Unsupported} when the service does not advertise {@link Capability#renameWithIfNotExists}.",
+                        "@see Capability#renameWithIfNotExists",
+                    ],
+                );
+                continue;
+            }
 
             assert_doc(
                 "class",
@@ -1816,7 +1917,7 @@ mod tests {
         let classes = options_classes(&parsed, &metadata_fields).unwrap();
         let rendered = Environment::new()
             .render_str(
-                include_str!("java/options_rs.j2"),
+                &include_str!("java/options_rs.j2").replace("\r\n", "\n"),
                 context! { classes => Serde(&classes) },
             )
             .unwrap();
@@ -1826,7 +1927,9 @@ mod tests {
             ("list", &[]),
             ("read", &["gap: None,", "checksum: false,"]),
             ("reader", &["gap: None,", "checksum: false,"]),
+            ("rename", &[]),
             ("stat", &["checksum: false,"]),
+            ("restore", &[]),
             ("write", &[]),
         ];
         let converters: Vec<_> = rendered.split("pub(crate) fn make_").skip(1).collect();
@@ -1848,6 +1951,16 @@ mod tests {
             if class.has_unmirrored_fields {
                 assert!(!converter.contains("checksum:"));
             }
+            if name == "restore" {
+                assert!(
+                    converter.contains(
+                        "version: convert::read_string_field(env, options, \"version\")?,"
+                    )
+                );
+                assert!(converter.contains(
+                    "if_not_exists: convert::read_bool_field(env, options, \"ifNotExists\")?,"
+                ));
+            }
             if name == "read" {
                 assert!(converter.contains(concat!(
                     "let limit = convert::read_non_negative_jlong_to_u64(env, options, \"limit\")?;\n",
@@ -1860,7 +1973,7 @@ mod tests {
     }
 
     fn core_metadata_fields() -> Vec<metadata::MetadataField> {
-        let source = crate::workspace_dir().join("core/core/src/types/metadata.rs");
+        let source = crate::workspace_dir().join("rust/core/src/types/metadata.rs");
         metadata::parse(&source).expect("core metadata must parse")
     }
 
@@ -1935,7 +2048,7 @@ mod tests {
         let fields = build_metadata_fields(core_metadata_fields()).unwrap();
         let rendered = Environment::new()
             .render_str(
-                include_str!("java/metadata_rs.j2"),
+                &include_str!("java/metadata_rs.j2").replace("\r\n", "\n"),
                 context! { fields => Serde(&fields) },
             )
             .unwrap();

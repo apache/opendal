@@ -56,9 +56,9 @@ export declare class BlockingWriter {
    *
    * ### Example
    * ```javascript
-   * const writer = await op.writer("path/to/file");
-   * await writer.write(Buffer.from("hello world"));
-   * await writer.close();
+   * const writer = op.writerSync("path/to/file");
+   * writer.write(Buffer.from("hello world"));
+   * writer.close();
    * ```
    */
   write(content: Buffer | string): void
@@ -285,69 +285,40 @@ export declare class CapabilityOverrideLayer {
 }
 
 /**
- * Concurrent limit layer
+ * Limits concurrent storage operations and, optionally, concurrent HTTP requests.
  *
- * Add concurrent request limit.
- *
- * # Notes
- *
- * Users can control how many concurrent connections could be established
- * between OpenDAL and underlying storage services.
- *
- * All operators wrapped by this layer will share a common semaphore.
+ * Passing the same built layer to multiple `Operator.layer()` calls shares its
+ * limits across those operators. Calling `build()` again creates independent
+ * limits.
  *
  * # Examples
  *
  * ```javascript
- * const op = new Operator("fs", { root: "/tmp" })
+ * import { Operator, ConcurrentLimitLayer } from 'opendal'
  *
- * // Create a concurrent limit layer with 1024 permits
- * const limit = new ConcurrentLimitLayer(1024);
- * op.layer(limit.build());
- * ```
+ * const op = new Operator('memory')
+ * const limit = new ConcurrentLimitLayer(1024)
+ * limit.httpPermits = 512
  *
- * With HTTP concurrent limit:
- *
- * ```javascript
- * const limit = new ConcurrentLimitLayer(1024);
- * limit.httpPermits = 512;
- * op.layer(limit.build());
+ * const limitedOp = op.layer(limit.build())
+ * await limitedOp.write('hello.txt', 'Hello, World!')
+ * console.log((await limitedOp.read('hello.txt')).toString())
  * ```
  */
 export declare class ConcurrentLimitLayer {
   /**
-   * Create a new ConcurrentLimitLayer with specified permits.
+   * Create a `ConcurrentLimitLayer` with the maximum number of concurrent storage operations.
    *
-   * This permits will be applied to all operations.
-   *
-   * # Arguments
-   *
-   * * `permits` - The maximum number of concurrent operations allowed.
-   *
-   * # Errors
-   *
-   * Returns an error if the permit count is zero or outside the semaphore's range.
+   * Throws an error if `permits` is less than `1` or exceeds the supported permit limit.
    */
   constructor(permits: number)
   /**
-   * Set a concurrent limit for HTTP requests.
+   * Set the maximum number of concurrent HTTP requests, independent of `permits`.
    *
-   * This will limit the number of concurrent HTTP requests made by the operator.
-   *
-   * # Arguments
-   *
-   * * `v` - The maximum number of concurrent HTTP requests allowed.
-   *
-   * # Errors
-   *
-   * Returns an error if the permit count is zero or outside the semaphore's range.
+   * Throws an error if `v` is less than `1` or exceeds the supported permit limit.
    */
   set httpPermits(v: number)
-  /**
-   * Build the layer.
-   *
-   * Returns an `External<Layer>` that can be used with `Operator.layer()`.
-   */
+  /** Build a layer for `Operator.layer()`. */
   build(): ExternalObject<Layer>
 }
 
@@ -390,36 +361,30 @@ export declare class Lister {
 }
 
 /**
- * Logging layer
+ * Records storage operations and outbound HTTP requests through Rust's `log` facade.
  *
- * Add log for every operation.
+ * The Node.js binding does not install a backend for Rust's `log` facade, so
+ * setting `RUST_LOG` alone does not enable `LoggingLayer` output.
  *
  * # Logging
  *
- * - OpenDAL will log in structural way.
- * - Every operation will start with a `started` log entry.
- * - Every operation will finish with the following status:
- *   - `succeeded`: the operation is successful, but might have more to take.
- *   - `finished`: the whole operation is finished.
- *   - `failed`: the operation returns an unexpected error.
- * - The default log level while expected error happened is `Warn`.
- * - The default log level while unexpected failure happened is `Error`.
+ * - OpenDAL emits structured logs through `opendal::services` and `opendal::services::http`.
+ * - Operations log `started` on entry and record lifecycle and outcome events
+ *   (such as `finished`, `succeeded`, or `failed`).
+ * - Normal operation events log at `Debug`, expected errors log at `Warn`,
+ *   and unexpected errors log at `Error`.
  *
  * # Examples
  *
  * ```javascript
- * const op = new Operator("fs", { root: "/tmp" })
+ * import { Operator, LoggingLayer } from 'opendal'
  *
- * const logging = new LoggingLayer();
- * op.layer(logging.build());
- * ```
+ * const op = new Operator('memory')
+ * const logging = new LoggingLayer()
  *
- * # Output
- *
- * To enable logging output, set the `RUST_LOG` environment variable:
- *
- * ```shell
- * RUST_LOG=debug node app.js
+ * const loggedOp = op.layer(logging.build())
+ * await loggedOp.write('hello.txt', 'Hello, World!')
+ * console.log((await loggedOp.read('hello.txt')).toString())
  * ```
  */
 export declare class LoggingLayer {
@@ -522,11 +487,11 @@ export declare class Operator {
    * You may want to use `metadata` if you are working with entries returned by `Lister`. It’s highly possible that metadata you want has already been cached.
    *
    * ### Example
+   * Check an existing directory.
+   *
    * ```javascript
-   * const meta = await op.stat("test");
-   * if (meta.isDir) {
-   *   // do something
-   * }
+   * const meta = await op.stat("path/to/dir/");
+   * console.log(meta.isDirectory()); // true
    * ```
    */
   stat(path: string, options?: StatOptions | undefined | null): Promise<Metadata>
@@ -534,11 +499,11 @@ export declare class Operator {
    * Get current path's metadata **without cache** directly and synchronously.
    *
    * ### Example
+   * Check an existing directory.
+   *
    * ```javascript
-   * const meta = op.statSync("test");
-   * if (meta.isDir) {
-   *   // do something
-   * }
+   * const meta = op.statSync("path/to/dir/");
+   * console.log(meta.isDirectory()); // true
    * ```
    */
   statSync(path: string, options?: StatOptions | undefined | null): Metadata
@@ -567,7 +532,7 @@ export declare class Operator {
    *
    * ### Example
    * ```javascript
-   * await op.isExist("test");
+   * console.log(await op.exists("path/to/file"));
    * ```
    */
   exists(path: string): Promise<boolean>
@@ -576,7 +541,7 @@ export declare class Operator {
    *
    * ### Example
    * ```javascript
-   * op.isExistSync("test");
+   * console.log(op.existsSync("path/to/file"));
    * ```
    */
   existsSync(path: string): boolean
@@ -945,8 +910,8 @@ export declare class Operator {
    * ```javascript
    * const list = await op.list("path/to/dir/");
    * for (let entry of list) {
-   *   let meta = await op.stat(entry.path);
-   *   if (meta.isFile) {
+   *   let meta = await op.stat(entry.path());
+   *   if (meta.isFile()) {
    *     // do something
    *   }
    * }
@@ -959,8 +924,8 @@ export declare class Operator {
    * ```javascript
    * const list = await op.list("path/to/dir/", { recursive: true });
    * for (let entry of list) {
-   *   let meta = await op.stat(entry.path);
-   *   if (meta.isFile) {
+   *   let meta = await op.stat(entry.path());
+   *   if (meta.isFile()) {
    *     // do something
    *   }
    * }
@@ -980,8 +945,8 @@ export declare class Operator {
    * ```javascript
    * const list = op.listSync("path/to/dir/");
    * for (let entry of list) {
-   *   let meta = op.statSync(entry.path);
-   *   if (meta.isFile) {
+   *   let meta = op.statSync(entry.path());
+   *   if (meta.isFile()) {
    *     // do something
    *   }
    * }
@@ -996,7 +961,7 @@ export declare class Operator {
    * for (let entry of list) {
    *   let path = entry.path();
    *   let meta = entry.metadata();
-   *   if (meta.isFile) {
+   *   if (meta.isFile()) {
    *     // do something
    *   }
    * }
@@ -1192,101 +1157,72 @@ export declare class RetryLayer {
 }
 
 /**
- * Throttle layer
- *
- * Add a bandwidth rate limiter to the underlying services.
- *
- * # Throttle
- *
- * There are several algorithms when it come to rate limiting techniques.
- * This throttle layer uses Generic Cell Rate Algorithm (GCRA) provided by Governor.
- * By setting the `bandwidth` and `burst`, we can control the byte flow rate of underlying services.
- *
- * # Note
+ * Limits read and write bandwidth using the Generic Cell Rate Algorithm (GCRA).
  *
  * Streaming reads acquire quota as they deliver bytes. The underlying request
  * can start before that quota is available. An exact range request from a
  * chunked read or a write buffer fails with a rate limit error if it exceeds
- * the burst.
+ * `burst`.
+ *
+ * Passing the same built layer to multiple `Operator.layer()` calls shares its
+ * rate limiter across those operators. Calling `build()` again creates an
+ * independent rate limiter.
  *
  * # Examples
  *
  * This example limits bandwidth to 10 KiB/s and burst size to 10 MiB.
  *
  * ```javascript
- * const op = new Operator("fs", { root: "/tmp" })
+ * import { Operator, ThrottleLayer } from 'opendal'
  *
- * const throttle = new ThrottleLayer(10 * 1024, 10000 * 1024);
- * op.layer(throttle.build());
+ * const op = new Operator('memory')
+ * const throttle = new ThrottleLayer(10 * 1024, 10 * 1024 * 1024)
+ *
+ * const throttledOp = op.layer(throttle.build())
+ * await throttledOp.write('hello.txt', 'Hello, World!')
+ * console.log((await throttledOp.read('hello.txt')).toString())
  * ```
  */
 export declare class ThrottleLayer {
   /**
-   * Create a new `ThrottleLayer` with given bandwidth and burst.
+   * Create a `ThrottleLayer` with `bandwidth` in bytes per second and `burst` in bytes.
    *
-   * # Arguments
-   *
-   * - `bandwidth`: the maximum number of bytes allowed to pass through per second.
-   * - `burst`: the maximum number of bytes allowed to pass through at once.
-   *
-   * # Notes
-   *
-   * Both converted arguments must be greater than zero.
+   * `burst` is the maximum number of bytes for a single quota acquisition.
+   * Throws an error if `bandwidth` or `burst` converts to `0` as an unsigned 32-bit integer.
    */
   constructor(bandwidth: number, burst: number)
   build(): ExternalObject<Layer>
 }
 
 /**
- * Timeout layer
+ * Sets deadlines for control operations and individual I/O steps.
  *
- * Add timeout for every operation to avoid slow or unexpected hang operations.
- *
- * # Notes
- *
- * `TimeoutLayer` treats all operations in two kinds:
- *
- * - Non IO Operation like `stat`, `delete` they operate on a single file. We control
- *   them by setting `timeout`.
- * - IO Operation like `read`, `Reader::read` and `Writer::write`, they operate on data directly, we
- *   control them by setting `io_timeout`.
- *
- * # Default
- *
- * - timeout: 60 seconds
- * - io_timeout: 10 seconds
+ * `timeout` applies to control operations such as `stat()` and `rename()`.
+ * `ioTimeout` applies to each I/O step in operations such as `read()`, `write()`
+ * and `delete()`. For example, writing data and closing the writer each get
+ * their own deadline.
  *
  * # Examples
  *
  * ```javascript
- * const op = new Operator("fs", { root: "/tmp" })
+ * import { Operator, TimeoutLayer } from 'opendal'
  *
- * const timeout = new TimeoutLayer();
- * timeout.timeout = 10000;      // 10 seconds for non-IO ops (in milliseconds)
- * timeout.ioTimeout = 3000;     // 3 seconds for IO ops (in milliseconds)
+ * const op = new Operator('memory')
+ * const timeout = new TimeoutLayer()
+ * timeout.timeout = 10000
+ * timeout.ioTimeout = 3000
  *
- * op.layer(timeout.build());
+ * const timedOp = op.layer(timeout.build())
+ * await timedOp.write('hello.txt', 'Hello, World!')
+ * await timedOp.stat('hello.txt')
+ * await timedOp.delete('hello.txt')
  * ```
  */
 export declare class TimeoutLayer {
   constructor()
-  /**
-   * Set timeout for non-IO operations (stat, delete, etc.)
-   *
-   * # Notes
-   *
-   * - The unit is millisecond.
-   * - Default is 60000ms (60 seconds).
-   */
+  /** Set the timeout for control operations in milliseconds. Defaults to 60000. */
   set timeout(v: number)
-  /**
-   * Set timeout for IO operations (read, write, etc.)
-   *
-   * # Notes
-   *
-   * - The unit is millisecond.
-   * - Default is 10000ms (10 seconds).
-   */
+  /** Set the timeout for each I/O step in milliseconds. Defaults to 10000. */
   set ioTimeout(v: number)
   build(): ExternalObject<Layer>
 }
@@ -1794,7 +1730,7 @@ export interface DeleterOptions {
   concurrent?: number
 }
 
-export declare const enum EntryMode {
+export declare enum EntryMode {
   /** FILE means the path has data to read. */
   FILE = 0,
   /** DIR means the path can be listed. */

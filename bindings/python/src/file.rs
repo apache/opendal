@@ -33,11 +33,27 @@ use pyo3::IntoPyObjectExt;
 use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::PyIOError;
 use pyo3::exceptions::PyValueError;
+use pyo3::ffi;
 use pyo3::types::PyBytes;
 use pyo3::types::PyInt;
 
 use crate::runtime::{check_runtime_process, future_into_py, get_runtime, runtime_is_inherited};
 use crate::*;
+
+fn normalize_read_size(size: Option<&Bound<'_, PyAny>>) -> PyResult<Option<usize>> {
+    let Some(size) = size else {
+        return Ok(None);
+    };
+    // SAFETY: `size` is a live Python object. `PyNumber_Index` returns a new
+    // reference on success or null with an exception set.
+    let index =
+        unsafe { Bound::from_owned_ptr_or_err(size.py(), ffi::PyNumber_Index(size.as_ptr()))? };
+    if index.lt(0)? {
+        Ok(None)
+    } else {
+        index.extract::<usize>().map(Some)
+    }
+}
 
 /// A file-like object for reading and writing data.
 ///
@@ -85,7 +101,7 @@ impl Drop for File {
 impl File {
     /// Read at most `size` bytes from this file.
     ///
-    /// If `size` is not specified, read until EOF.
+    /// If `size` is omitted, `None`, or negative, read until EOF.
     ///
     /// Parameters
     /// ----------
@@ -101,12 +117,13 @@ impl File {
     /// -------
     /// bytes
     ///     The bytes read from this file.
-    #[pyo3(signature = (size=None) -> "bytes")]
+    #[pyo3(signature = (size: "SupportsIndex | None" = None) -> "bytes")]
     pub fn read<'p>(
         &'p mut self,
         py: Python<'p>,
-        size: Option<usize>,
+        size: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Bound<'p, PyAny>> {
+        let size = normalize_read_size(size)?;
         let reader = match &mut self.0 {
             FileState::Reader(r) => r,
             FileState::Writer(_) => {
@@ -134,7 +151,7 @@ impl File {
 
     /// Read one line from this file.
     ///
-    /// If `size` is not specified, read until newline.
+    /// If `size` is omitted, `None`, or negative, read to the next newline or EOF.
     ///
     /// Parameters
     /// ----------
@@ -150,12 +167,13 @@ impl File {
     /// -------
     /// bytes
     ///     The bytes read from this file.
-    #[pyo3(signature = (size=None) -> "bytes")]
+    #[pyo3(signature = (size: "SupportsIndex | None" = None) -> "bytes")]
     pub fn readline<'p>(
         &'p mut self,
         py: Python<'p>,
-        size: Option<usize>,
+        size: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Bound<'p, PyAny>> {
+        let size = normalize_read_size(size)?;
         let reader = match &mut self.0 {
             FileState::Reader(r) => r,
             FileState::Writer(_) => {
@@ -703,7 +721,7 @@ impl AsyncFile {
 impl AsyncFile {
     /// Read at most `size` bytes from this file asynchronously.
     ///
-    /// If `size` is not specified, read until EOF.
+    /// If `size` is omitted, `None`, or negative, read until EOF.
     ///
     /// Parameters
     /// ----------
@@ -719,8 +737,13 @@ impl AsyncFile {
     /// -------
     /// coroutine
     ///     An awaitable that returns the bytes read from the stream.
-    #[pyo3(signature = (size=None) -> "collections.abc.Awaitable[bytes]")]
-    pub fn read<'p>(&'p self, py: Python<'p>, size: Option<usize>) -> PyResult<Bound<'p, PyAny>> {
+    #[pyo3(signature = (size: "SupportsIndex | None" = None) -> "collections.abc.Awaitable[bytes]")]
+    pub fn read<'p>(
+        &'p self,
+        py: Python<'p>,
+        size: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Bound<'p, PyAny>> {
+        let size = normalize_read_size(size)?;
         let state = self.0.clone();
 
         future_into_py(py, async move {
@@ -759,7 +782,7 @@ impl AsyncFile {
     #[pyo3(signature = (size) -> "collections.abc.Awaitable[bytes]")]
     pub fn read_buffered<'p>(&'p self, py: Python<'p>, size: usize) -> PyResult<Bound<'p, PyAny>> {
         if size == 0 {
-            return self.read(py, Some(0));
+            return self.read(py, Some(&size.into_bound_py_any(py)?));
         }
         let state = self.0.clone();
         let delivery = Arc::new(StdMutex::new(BufferedReadDelivery::Waiting));

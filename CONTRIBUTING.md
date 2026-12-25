@@ -15,6 +15,7 @@ First, thank you for contributing to OpenDAL! The goal of this document is to pr
     - [Git Branches](#git-branches)
     - [GitHub Pull Requests](#github-pull-requests)
       - [Title](#title)
+      - [Breaking Changes](#breaking-changes)
       - [Reviews \& Approvals](#reviews--approvals)
       - [Merge Style](#merge-style)
     - [CI](#ci)
@@ -144,16 +145,16 @@ assistance, release checks, and routine maintenance changes.
 
 ### Design Proposals
 
-OpenDAL keeps only living documentation in `main` (`DESIGN.md`, `core/core/src/docs/specs/`, API docs, and tests). Substantial design changes go through [GitHub Discussions (Proposals)](https://github.com/apache/opendal/discussions/categories/proposals) rather than committing standalone RFC files to the repository. Every Discussion mirrors automatically to `dev@opendal.apache.org`.
+OpenDAL keeps only living documentation in `main` (`DESIGN.md`, `rust/core/src/docs/specs/`, API docs, and tests). Substantial design changes go through [GitHub Discussions (Proposals)](https://github.com/apache/opendal/discussions/categories/proposals) rather than committing standalone RFC files to the repository. Every Discussion mirrors automatically to `dev@opendal.apache.org`.
 
-- **When a proposal is required:** Open a proposal before implementing changes to `DESIGN.md` invariants, `core/core/src/docs/specs/` portable contracts, public APIs, breaking changes, new services or core dependencies, concurrency or consistency semantics, or security boundaries. Routine bug fixes, single-service protocol fixes, and contract-preserving refactors continue through normal Issues and Pull Requests.
+- **When a proposal is required:** Open a proposal before implementing changes to `DESIGN.md` invariants, `rust/core/src/docs/specs/` portable contracts, public APIs, breaking changes, new services or core dependencies, concurrency or consistency semantics, or security boundaries. Routine bug fixes, single-service protocol fixes, and contract-preserving refactors continue through normal Issues and Pull Requests.
 - **What to include:** Keep proposals concise and contract-first:
   1. **Problem & Evidence:** Concrete user need, linked issue, or real-service reproduction.
-  2. **Living Truth Diff:** Exact changes proposed for `DESIGN.md` or `core/core/src/docs/specs/` (attaching a draft PR with the living-doc diff, API signatures, or behavior-test outline is encouraged).
+  2. **Living Truth Diff:** Exact changes proposed for `DESIGN.md` or `rust/core/src/docs/specs/` (attaching a draft PR with the living-doc diff, API signatures, or behavior-test outline is encouraged).
   3. **Alternatives & Trade-offs:** Key rejected options and why.
   4. **Compatibility & Migration:** Impact on Rust callers, services, layers, and language bindings.
   5. **Verification Plan:** How conformance will be proved.
-- **Consensus and landing:** Build consensus under human committer and PMC authority (see [Reviews & Approvals](#reviews--approvals)). Record the decision (`Accepted`, `Declined`, or `Superseded`) on the Discussion thread without adding a static proposal file to `main`. Land the implementation, behavior tests, living documentation updates (`DESIGN.md` and `core/core/src/docs/specs/`), and `core/core/src/docs/upgrade.md` entry (when breaking) together in the implementation pull request.
+- **Consensus and landing:** Build consensus under human committer and PMC authority (see [Reviews & Approvals](#reviews--approvals)). Record the decision (`Accepted`, `Declined`, or `Superseded`) on the Discussion thread without adding a static proposal file to `main`. Land the implementation, behavior tests, living documentation updates (`DESIGN.md` and `rust/core/src/docs/specs/`), and `rust/core/src/docs/upgrade.md` entry (when breaking) together in the implementation pull request.
 
 ### Git Branches
 
@@ -176,6 +177,16 @@ ci: Mark job as skipped if owner is not apache
 fix(services/s3): Ignore prefix if it's empty
 refactor: Polish the implementation of webhdfs
 ```
+
+#### Breaking Changes
+
+OpenDAL checks breaking change declarations and Rust API compatibility in CI (`.github/workflows/ci_release_impact.yml`).
+
+- **Declaring a breaking change:** Leave the `# Breaking changes` section of the PR template empty for compatible changes. For an incompatible change, add the `breaking-changes` label and fill in `# Breaking changes` with `Affected packages:` (comma-separated package names from `dev/src/release/package.rs`, plus `bindings/ocaml` and `bindings/zig` when applicable) and `Migration:` instructions. For Rust breaking changes, also update `rust/core/src/docs/upgrade.md`.
+- **Rust breaking window and SemVer checks:** While `rust` in `dev/src/release/package.rs` on `main` stays on the same Cargo compatibility line as the latest final GitHub Release (for example, `0.60.0` against `v0.60.0`), `main` is on the patch release track: CI rejects `rust` breaking declarations and runs `cargo-semver-checks` against changed publishable Rust library crates. Keep changes backwards-compatible or defer them to [the pending breaking changes tracking issue](https://github.com/apache/opendal/issues/9753). Other release packages (such as language bindings and integrations) are not gated by this window.
+- **Opening and closing the window:** Maintainers open the next Rust breaking window by merging a PR on `main` that bumps `rust` in `dev/src/release/package.rs` to the next incompatible version (for example, `0.60.0` to `0.61.0`). While the window is open, PRs may declare `rust` breaking changes; PRs without a `rust` declaration still run `cargo-semver-checks` to catch undeclared API breaks. Publishing the next final GitHub Release closes the window automatically.
+
+See [Weekly source releases](website/community/release/weekly.md#declaring-breaking-changes) for the full declaration rules, SemVer check coverage, and release-manager revalidation steps.
 
 #### Reviews & Approvals
 
@@ -250,7 +261,7 @@ cargo 1.95.0 (stable)
 
 Some components may require specific setup steps. Please refer to their respective `CONTRIBUTING` documentation for more details.
 
-- [Core](core/CONTRIBUTING.md)
+- [Core](rust/CONTRIBUTING.md)
 - [Node.js Binding](bindings/nodejs/CONTRIBUTING.md)
 - [Python Binding](bindings/python/CONTRIBUTING.md)
 - [Java Binding](bindings/java#build)

@@ -234,6 +234,28 @@ Pass a trailing slash to limit recursive deletion to the directory. On
 prefix-based services, `"a"` can also match entries under `"ab/"`. You can also
 use `op.removeAll("a/")` for recursive deletion.
 
+## Restore a file
+
+On services with `op.info.capability.restore`, `op.restore("report.csv")`
+recovers the latest deletion. It succeeds if the file is already live.
+
+To recover a specific version and protect a file recreated at the same path,
+check `restoreWithVersion` and `restoreWithIfNotExists` first.
+
+```java
+import org.apache.opendal.RestoreOptions;
+
+RestoreOptions options = RestoreOptions.builder()
+        .version(versionId)
+        .ifNotExists(true)
+        .build();
+op.restore("report.csv", options);
+```
+
+`ifNotExists(true)` requires a version. A live file at the restore path
+causes `ConditionNotMatch`. `AsyncOperator.restore` accepts the same options
+and returns a `CompletableFuture<Void>`.
+
 ## Create a directory
 
 ```java
@@ -249,6 +271,20 @@ op.rename("old.txt", "new.txt");
 
 Both require a service that supports them; see
 [capability checks](./05-production.md#capability-checks).
+
+To publish a staged file only if the destination is free, pass `RenameOptions`
+to `Operator.rename` or `AsyncOperator.rename`.
+
+```java
+import org.apache.opendal.RenameOptions;
+
+RenameOptions options = RenameOptions.builder().ifNotExists(true).build();
+op.rename("report.tmp", "report.csv", options);
+```
+
+An existing `report.csv` causes `ConditionNotMatch`. If
+`op.info.capability.renameWithIfNotExists` is false, the request fails with
+`Unsupported`. The two-argument call and the default options allow replacement.
 
 ## Generate a presigned URL
 
@@ -292,4 +328,3 @@ try (AsyncOperator op = AsyncOperator.of("s3", conf)) {
 The overloads without options retain their existing behavior. Support for each
 option depends on the storage service. Send the returned method and headers
 along with the URI when using the presigned request.
-</content>

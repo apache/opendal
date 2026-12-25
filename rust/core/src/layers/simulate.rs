@@ -279,14 +279,15 @@ impl SimulateService {
                 let p = srv.list(ctx, path, args)?;
                 SimulateLister::Direct(p)
             }
-            // Non-recursive list: keep existing prefix handling semantics.
             (false, false, _) => {
                 if path.ends_with('/') {
                     let p = srv.list(ctx, path, args)?;
                     SimulateLister::Direct(p)
                 } else {
                     let parent = get_parent(path);
-                    let p = srv.list(ctx, parent, args)?;
+                    // Let an inner CompleteLayer skip unrelated entries before stat.
+                    // A bare service still needs the outer filter.
+                    let p = srv.list(ctx, parent, args.with_prefix(path))?;
                     let p = PrefixLister::new(p, path);
                     SimulateLister::Prefix(p)
                 }
@@ -3404,6 +3405,17 @@ mod tests {
             .collect();
         paths.sort();
         assert_eq!(paths, ["dir/", "dir/a.txt", "dir/sub/", "dir/sub/b.txt"]);
+
+        for op in [&disabled, &simulated] {
+            let entries = op.list("dir/s").await?;
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0].path(), "dir/sub/");
+        }
+        let entries = simulated.list_with("dir/s").recursive(true).await?;
+        assert_eq!(
+            entries.iter().map(Entry::path).collect::<Vec<_>>(),
+            ["dir/sub/b.txt", "dir/sub/"]
+        );
 
         Ok(())
     }

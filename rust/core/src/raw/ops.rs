@@ -313,8 +313,20 @@ pub struct OpList {
     ///
     /// This can be used to control the memory consumption of a list operation.
     limit: usize,
-    flags: u8,
-    values: CompactValues,
+    fields: ListFields,
+}
+
+// A simulated prefix is a path, so it must not consume the compact option budget.
+#[derive(Debug, Clone)]
+enum ListFields {
+    Direct(u8, CompactValues),
+    Prefix(u8, std::sync::Arc<(CompactValues, String)>),
+}
+
+impl Default for ListFields {
+    fn default() -> Self {
+        Self::Direct(0, CompactValues::default())
+    }
 }
 
 const OP_LIST_HAS_LIMIT: u8 = 1;
@@ -323,6 +335,40 @@ const OP_LIST_VERSIONS: u8 = 1 << 2;
 const OP_LIST_DELETED: u8 = 1 << 3;
 
 impl OpList {
+    fn flags(&self) -> u8 {
+        match self.fields {
+            ListFields::Direct(flags, _) | ListFields::Prefix(flags, _) => flags,
+        }
+    }
+
+    fn flags_mut(&mut self) -> &mut u8 {
+        match &mut self.fields {
+            ListFields::Direct(flags, _) | ListFields::Prefix(flags, _) => flags,
+        }
+    }
+
+    fn values(&self) -> &CompactValues {
+        match &self.fields {
+            ListFields::Direct(_, values) => values,
+            ListFields::Prefix(_, filter) => &filter.0,
+        }
+    }
+
+    pub(crate) fn with_prefix(mut self, path: &str) -> Self {
+        self.fields = ListFields::Prefix(
+            self.flags(),
+            std::sync::Arc::new((self.values().clone(), path.to_owned())),
+        );
+        self
+    }
+
+    pub(crate) fn prefix(&self) -> Option<&str> {
+        match &self.fields {
+            ListFields::Direct(..) => None,
+            ListFields::Prefix(_, filter) => Some(&filter.1),
+        }
+    }
+
     /// Create a new `OpList`.
     pub fn new() -> Self {
         Self::default()
@@ -378,12 +424,12 @@ impl OpList {
     /// Return the maximum number of results per request.
     #[inline]
     pub fn limit(&self) -> Option<usize> {
-        (self.flags & OP_LIST_HAS_LIMIT != 0).then_some(self.limit)
+        (self.flags() & OP_LIST_HAS_LIMIT != 0).then_some(self.limit)
     }
 
     /// Remove the per-request result limit.
     pub fn without_limit(mut self) -> Self {
-        self.flags &= !OP_LIST_HAS_LIMIT;
+        *self.flags_mut() &= !OP_LIST_HAS_LIMIT;
         self.limit = 0;
         self
     }
@@ -391,7 +437,7 @@ impl OpList {
     /// Return the key after which listing should start.
     #[inline]
     pub fn start_after(&self) -> Option<&str> {
-        string_value(&self.values, 0)
+        string_value(self.values(), 0)
     }
 
     /// Set the glob pattern for this list operation.
@@ -402,31 +448,34 @@ impl OpList {
     ///
     /// Panics when the compact value block, including its index, exceeds `u16::MAX` bytes.
     pub fn with_glob(mut self, glob: &str) -> Self {
-        self.values = self.values.replace(1, glob.as_bytes());
+        self.fields = ListFields::Direct(self.flags(), self.values().replace(1, glob.as_bytes()));
         self
     }
 
     /// Return the glob pattern for this list operation.
     pub fn glob(&self) -> Option<&str> {
-        string_value(&self.values, 1)
+        string_value(self.values(), 1)
     }
 
     pub(crate) fn clear_glob(&mut self) {
-        self.values = CompactValues::encode(&[self.values.get(0), None]);
+        self.fields = ListFields::Direct(
+            self.flags(),
+            CompactValues::encode(&[self.values().get(0), None]),
+        );
     }
 
     pub(crate) fn set_recursive(&mut self, recursive: bool) {
         if recursive {
-            self.flags |= OP_LIST_RECURSIVE;
+            *self.flags_mut() |= OP_LIST_RECURSIVE;
         } else {
-            self.flags &= !OP_LIST_RECURSIVE;
+            *self.flags_mut() &= !OP_LIST_RECURSIVE;
         }
     }
 
     /// Return whether the list operation is recursive.
     #[inline]
     pub fn recursive(&self) -> bool {
-        self.flags & OP_LIST_RECURSIVE != 0
+        self.flags() & OP_LIST_RECURSIVE != 0
     }
 
     /// Get the concurrent of list operation.
@@ -439,13 +488,13 @@ impl OpList {
     /// Return whether the operation includes object versions.
     #[inline]
     pub fn versions(&self) -> bool {
-        self.flags & OP_LIST_VERSIONS != 0
+        self.flags() & OP_LIST_VERSIONS != 0
     }
 
     /// Return whether the operation includes deleted objects.
     #[inline]
     pub fn deleted(&self) -> bool {
-        self.flags & OP_LIST_DELETED != 0
+        self.flags() & OP_LIST_DELETED != 0
     }
 
     fn encode_options(value: options::ListOptions) -> Result<Self> {
@@ -464,11 +513,13 @@ impl OpList {
         }
         Ok(Self {
             limit: value.limit.unwrap_or_default(),
-            flags,
-            values: CompactValues::try_encode(&[
-                value.start_after.as_deref().map(str::as_bytes),
-                value.glob.as_deref().map(str::as_bytes),
-            ])?,
+            fields: ListFields::Direct(
+                flags,
+                CompactValues::try_encode(&[
+                    value.start_after.as_deref().map(str::as_bytes),
+                    value.glob.as_deref().map(str::as_bytes),
+                ])?,
+            ),
         })
     }
 }

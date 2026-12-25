@@ -1,5 +1,16 @@
 # Unreleased
 
+## Handle errors from `raw::BytesContentRange::to_header`
+
+`to_header()` now returns `opendal::Result<String>`. Invalid outgoing ranges
+return `ErrorKind::ConfigInvalid` and display as empty text. Propagate the
+error before setting the header in functions that return `opendal::Result`.
+
+```diff
+-request = request.header("Content-Range", range.to_header());
++request = request.header("Content-Range", range.to_header()?);
+```
+
 ## HTTP metrics include `http_method`
 
 The `metrics`, `prometheus`, `prometheus-client`, `fastmetrics`, and

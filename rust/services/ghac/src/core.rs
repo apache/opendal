@@ -341,7 +341,7 @@ impl GhacCore {
             CONTENT_RANGE,
             BytesContentRange::default()
                 .with_range(offset, end)
-                .to_header(),
+                .to_header()?,
         );
         let req = req
             .extension(Operation::Write)

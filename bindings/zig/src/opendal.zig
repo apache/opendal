@@ -117,12 +117,31 @@ pub const Operator = struct {
     }
 
     pub fn read(self: *const Operator, path: [:0]const u8) !Bytes {
+        return self.readWith(path, null);
+    }
+
+    /// Reads `path` with the supplied options, or the defaults for `null`.
+    /// The operator borrows `options` for this call. Release the returned
+    /// bytes with `deinit()`.
+    ///
+    /// Read the four-byte metadata length at the start of a Parquet file's
+    /// final eight bytes. The limit applies from the start of the suffix.
+    ///
+    /// ```zig
+    /// const opts = opendal.c.opendal_read_options_new() orelse return error.OutOfMemory;
+    /// defer opendal.c.opendal_read_options_free(opts);
+    /// opendal.c.opendal_read_options_set_range_suffix(opts, 8);
+    /// opendal.c.opendal_read_options_set_limit(opts, 4);
+    /// var length = try op.readWith("data.parquet", opts);
+    /// defer length.deinit();
+    /// ```
+    pub fn readWith(self: *const Operator, path: [:0]const u8, options: ?*const c.opendal_read_options) !Bytes {
         var data = c.opendal_bytes{
             .data = null,
             .len = 0,
             .capacity = 0,
         };
-        if (c.opendal_operator_read(self.inner, path.ptr, &data)) |err| {
+        if (c.opendal_operator_read_with(self.inner, path.ptr, options, &data)) |err| {
             defer c.opendal_error_free(err);
             return errorFromCode(err.*.code);
         }
@@ -611,6 +630,27 @@ test "operator basic operations" {
     defer read_bytes.deinit();
     try testing.expectEqual(read_bytes.slice().len, 24);
     try testing.expectEqualStrings(read_bytes.slice(), data);
+}
+
+test "readWith applies the limit from the start of the suffix" {
+    var op = try Operator.init("memory", null);
+    defer op.deinit();
+    try op.write("data.parquet", "body\x04\x00\x00\x00PAR1");
+
+    const opts = c.opendal_read_options_new() orelse return error.OutOfMemory;
+    defer c.opendal_read_options_free(opts);
+    c.opendal_read_options_set_range_suffix(opts, 8);
+    var footer = try op.readWith("data.parquet", opts);
+    defer footer.deinit();
+    try testing.expectEqualStrings("\x04\x00\x00\x00PAR1", footer.slice());
+
+    c.opendal_read_options_set_limit(opts, 4);
+    var length = try op.readWith("data.parquet", opts);
+    defer length.deinit();
+    try testing.expectEqualStrings("\x04\x00\x00\x00", length.slice());
+
+    c.opendal_read_options_set_chunk(opts, 2);
+    try testing.expectError(error.ConfigInvalid, op.readWith("data.parquet", opts));
 }
 
 test "renameWith respects the destination condition and rename overwrites by default" {

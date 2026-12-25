@@ -21,6 +21,7 @@ use std::fmt::Debug;
 use opendal_core::Configurator;
 use opendal_core::OperatorUri;
 use opendal_core::Result;
+use opendal_core::raw::RedactedEndpoint;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -398,13 +399,7 @@ impl Debug for S3Config {
         f.debug_struct("S3Config")
             .field("root", &self.root)
             .field("bucket", &self.bucket)
-            .field(
-                "endpoint",
-                &self
-                    .endpoint
-                    .as_deref()
-                    .map(opendal_core::raw::RedactedEndpoint),
-            )
+            .field("endpoint", &self.endpoint.as_deref().map(RedactedEndpoint))
             .field("region", &self.region)
             .finish_non_exhaustive()
     }

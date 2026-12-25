@@ -17,6 +17,7 @@
 
 use std::fmt::Debug;
 
+use opendal_core::raw::RedactedEndpoint;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -70,13 +71,7 @@ impl Debug for AzdlsConfig {
         f.debug_struct("AzdlsConfig")
             .field("root", &self.root)
             .field("filesystem", &self.filesystem)
-            .field(
-                "endpoint",
-                &self
-                    .endpoint
-                    .as_deref()
-                    .map(opendal_core::raw::RedactedEndpoint),
-            )
+            .field("endpoint", &self.endpoint.as_deref().map(RedactedEndpoint))
             .finish_non_exhaustive()
     }
 }

@@ -94,13 +94,7 @@ impl Debug for GoosefsConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("GoosefsConfig")
             .field("root", &self.root)
-            .field(
-                "master_addr",
-                &self
-                    .master_addr
-                    .as_deref()
-                    .map(opendal_core::raw::RedactedEndpoint),
-            )
+            .field("master_addr", &self.master_addr)
             .field("block_size", &self.block_size)
             .field("chunk_size", &self.chunk_size)
             .field("write_type", &self.write_type)

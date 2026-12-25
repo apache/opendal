@@ -17,6 +17,7 @@
 
 use std::fmt::Debug;
 
+use opendal_core::raw::RedactedEndpoint;
 use serde::{Deserialize, Serialize};
 
 use super::backend::GcsGrpcBuilder;
@@ -68,13 +69,7 @@ impl Debug for GcsGrpcConfig {
         f.debug_struct("GcsGrpcConfig")
             .field("root", &self.root)
             .field("bucket", &self.bucket)
-            .field(
-                "endpoint",
-                &self
-                    .endpoint
-                    .as_deref()
-                    .map(opendal_core::raw::RedactedEndpoint),
-            )
+            .field("endpoint", &self.endpoint.as_deref().map(RedactedEndpoint))
             .field("scope", &self.scope)
             .finish_non_exhaustive()
     }

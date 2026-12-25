@@ -17,6 +17,7 @@
 
 use std::fmt::Debug;
 
+use opendal_core::raw::RedactedEndpoint;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -44,11 +45,10 @@ impl Debug for TikvConfig {
         f.debug_struct("TikvConfig")
             .field(
                 "endpoints",
-                &self.endpoints.as_ref().map(|list| {
-                    list.iter()
-                        .map(|s| opendal_core::raw::RedactedEndpoint(s))
-                        .collect::<Vec<_>>()
-                }),
+                &self
+                    .endpoints
+                    .as_ref()
+                    .map(|list| list.iter().map(|s| RedactedEndpoint(s)).collect::<Vec<_>>()),
             )
             .field("insecure", &self.insecure)
             .field("ca_path", &self.ca_path)

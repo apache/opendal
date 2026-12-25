@@ -17,6 +17,7 @@
 
 use std::fmt::Debug;
 
+use opendal_core::raw::RedactedEndpoint;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -53,14 +54,9 @@ pub struct RemoteStorageConfig {
 impl Debug for RemoteStorageConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RemoteStorageConfig")
+            .field("endpoint", &self.endpoint.as_deref().map(RedactedEndpoint))
             .field("root", &self.root)
-            .field(
-                "origin",
-                &self
-                    .origin
-                    .as_deref()
-                    .map(opendal_core::raw::RedactedEndpoint),
-            )
+            .field("origin", &self.origin.as_deref().map(RedactedEndpoint))
             .finish_non_exhaustive()
     }
 }
@@ -116,7 +112,7 @@ mod tests {
     }
 
     #[test]
-    fn debug_omits_endpoint_and_token() {
+    fn debug_redacts_endpoint_and_omits_token() {
         let builder = RemoteStorageBuilder::default()
             .endpoint("https://storage-user-marker@storage.invalid/account")
             .token("secret-token")

@@ -70,7 +70,9 @@ impl GoosefsBuilder {
     /// one. See [`crate::GoosefsConfig::master_addr`] for the full resolution
     /// order and its rationale.
     pub fn master_addr(mut self, addr: &str) -> Self {
-        self.config.master_addr = Some(addr.to_string());
+        if !addr.is_empty() {
+            self.config.master_addr = Some(addr.to_string());
+        }
         self
     }
 
@@ -163,18 +165,18 @@ fn apply_master_addr_precedence(
 ) -> Result<()> {
     let explicit_addrs = match explicit {
         Some(master_addr) => {
-            if master_addr.split(',').all(|addr| addr.trim().is_empty()) {
+            let addrs: Vec<String> = master_addr
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            if addrs.is_empty() {
                 return Err(Error::new(
                     ErrorKind::ConfigInvalid,
                     "master_addr is empty after trimming",
                 )
                 .with_operation("Builder::build")
                 .with_context("service", GOOSEFS_SCHEME));
-            }
-            let mut addrs = Vec::new();
-            for addr in master_addr.split(',') {
-                validate_master_addr(addr)?;
-                addrs.push(addr.to_string());
             }
             Some(addrs)
         }
@@ -198,31 +200,15 @@ fn apply_master_addr_precedence(
             config.master_addrs = if addrs.len() > 1 { addrs } else { Vec::new() };
         }
         source => {
-            validate_master_addr(&config.master_addr)?;
-            for addr in &config.master_addrs {
-                validate_master_addr(addr)?;
-            }
-            if explicit_addrs.is_some() {
-                debug!("GoosefsBuilder uses master addresses from {source:?}");
+            if let Some(addrs) = explicit_addrs {
+                debug!(
+                    "GoosefsBuilder ignores master_addr {addrs:?}: {source:?} supplies {} (addrs={:?})",
+                    config.master_addr, config.master_addrs
+                );
             }
         }
     }
 
-    Ok(())
-}
-
-fn validate_master_addr(addr: &str) -> Result<()> {
-    validate_http_endpoint(addr)?;
-    if addr.contains('/')
-        || !addr
-            .rsplit_once(':')
-            .is_some_and(|(_, port)| port.parse::<u16>().is_ok())
-    {
-        return Err(Error::new(
-            ErrorKind::ConfigInvalid,
-            "expected master_addr in host:port format",
-        ));
-    }
     Ok(())
 }
 

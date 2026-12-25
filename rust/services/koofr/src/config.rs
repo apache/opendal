@@ -17,6 +17,7 @@
 
 use std::fmt::Debug;
 
+use opendal_core::raw::RedactedEndpoint;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -43,6 +44,7 @@ pub struct KoofrConfig {
 impl Debug for KoofrConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("KoofrConfig")
+            .field("endpoint", &RedactedEndpoint(&self.endpoint))
             .field("root", &self.root)
             .field("email", &self.email)
             .finish_non_exhaustive()

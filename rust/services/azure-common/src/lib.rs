@@ -25,6 +25,7 @@ use std::fmt::Debug;
 
 use http::Uri;
 use http::response::Parts;
+use opendal_core::raw::RedactedEndpoint;
 use opendal_core::{Error, ErrorKind, Result};
 
 /// Configuration parsed from Azure storage connection string.
@@ -52,21 +53,12 @@ impl Debug for AzureStorageConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AzureStorageConfig")
             .field("account_name", &self.account_name)
-            .field(
-                "endpoint",
-                &self
-                    .endpoint
-                    .as_deref()
-                    .map(opendal_core::raw::RedactedEndpoint),
-            )
+            .field("endpoint", &self.endpoint.as_deref().map(RedactedEndpoint))
             .field("client_id", &self.client_id)
             .field("tenant_id", &self.tenant_id)
             .field(
                 "authority_host",
-                &self
-                    .authority_host
-                    .as_deref()
-                    .map(opendal_core::raw::RedactedEndpoint),
+                &self.authority_host.as_deref().map(RedactedEndpoint),
             )
             .finish_non_exhaustive()
     }

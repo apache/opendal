@@ -75,6 +75,31 @@ pub const Operator = struct {
     }
 
     pub fn write(self: *const Operator, path: [:0]const u8, data: []const u8) !void {
+        return self.writeWith(path, data, null);
+    }
+
+    /// Writes `data` to `path` with the supplied options, or the defaults for `null`.
+    /// The caller owns `opts` and must keep it valid and unchanged until the call returns.
+    ///
+    /// With `if_not_exists`, an existing file causes `error.ConditionNotMatch`.
+    /// Services without `OPENDAL_CAP_WRITE_WITH_IF_NOT_EXISTS` return `error.Unsupported`
+    /// for this condition. Services may ignore the content type.
+    ///
+    /// A report exporter can upload a CSV once and request `text/csv` metadata.
+    ///
+    /// ```zig
+    /// const opts = opendal.c.opendal_write_options_new() orelse return error.OutOfMemory;
+    /// defer opendal.c.opendal_write_options_free(opts);
+    /// opendal.c.opendal_write_options_set_content_type(opts, "text/csv");
+    /// opendal.c.opendal_write_options_set_if_not_exists(opts, true);
+    /// try op.writeWith("report.csv", "id,total\n1,42\n", opts);
+    /// ```
+    pub fn writeWith(
+        self: *const Operator,
+        path: [:0]const u8,
+        data: []const u8,
+        opts: ?*const c.opendal_write_options,
+    ) !void {
         var bytes = c.opendal_bytes{
             .data = null,
             .len = 0,
@@ -85,7 +110,7 @@ pub const Operator = struct {
             bytes.len = data.len;
             bytes.capacity = data.len;
         }
-        if (c.opendal_operator_write(self.inner, path.ptr, &bytes)) |err| {
+        if (c.opendal_operator_write_with(self.inner, path.ptr, &bytes, opts)) |err| {
             defer c.opendal_error_free(err);
             return errorFromCode(err.*.code);
         }
@@ -840,19 +865,11 @@ test "metadata optional fields" {
     try testing.expect(meta.etag() == null);
     try testing.expectEqual(@as(i64, -1), meta.lastModified());
 
-    const opts = c.opendal_write_options_new();
+    const opts = c.opendal_write_options_new() orelse return error.OutOfMemory;
     defer c.opendal_write_options_free(opts);
     c.opendal_write_options_set_content_type(opts, "text/plain");
     const payload: []const u8 = "typed payload";
-    const raw_bytes = c.opendal_bytes{
-        .data = @constCast(payload.ptr),
-        .len = payload.len,
-        .capacity = payload.len,
-    };
-    if (c.opendal_operator_write_with(op.inner, "/typed.txt", &raw_bytes, opts)) |err| {
-        defer c.opendal_error_free(err);
-        return errorFromCode(err.*.code);
-    }
+    try op.writeWith("/typed.txt", payload, opts);
     defer op.delete("/typed.txt") catch {};
 
     var typed_meta = try op.stat("/typed.txt");
@@ -865,6 +882,26 @@ test "metadata optional fields" {
     var content_type = typed_meta.contentType() orelse return error.TestExpectedContentType;
     defer content_type.deinit();
     try testing.expectEqualStrings("text/plain", content_type.slice());
+}
+
+test "writeWith protects an existing file and write overwrites by default" {
+    var op = try Operator.init("memory", null);
+    defer op.deinit();
+    const opts = c.opendal_write_options_new() orelse return error.OutOfMemory;
+    defer c.opendal_write_options_free(opts);
+    c.opendal_write_options_set_if_not_exists(opts, true);
+
+    const path = "/report.csv";
+    try op.writeWith(path, "original", opts);
+    try testing.expectError(error.ConditionNotMatch, op.writeWith(path, "replacement", opts));
+    var original = try op.read(path);
+    defer original.deinit();
+    try testing.expectEqualStrings("original", original.slice());
+
+    try op.write(path, "replacement");
+    var replaced = try op.read(path);
+    defer replaced.deinit();
+    try testing.expectEqualStrings("replacement", replaced.slice());
 }
 
 test "empty write and read" {

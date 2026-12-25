@@ -159,7 +159,13 @@ mod tests {
         for rendered in [
             format!("{:?}", builder.config),
             format!("{builder:#?}"),
-            format!("{:#?}", builder.build().unwrap()),
+            format!(
+                "{:#?}",
+                builder
+                    .endpoint("https://dav-user-marker@dav.invalid/storage%3Fview=dav-query-marker")
+                    .build()
+                    .unwrap()
+            ),
         ] {
             assert!(rendered.contains("/diagnostics/"), "{rendered}");
             assert!(!rendered.contains("dav-user-marker"), "{rendered}");

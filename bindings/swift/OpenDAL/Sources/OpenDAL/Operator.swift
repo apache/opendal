@@ -184,10 +184,10 @@ public class Operator {
         return Data(openDALBytes: data)
     }
 
-    /// Opens a sequential reader for a file. The service must support read.
+    /// Opens a seekable reader for a file. The service must support read.
     /// Throws `OperatorError` if opening fails or the path contains a NUL
     /// character (U+0000). A missing file can surface as an error on the
-    /// first nonempty read.
+    /// first nonempty read or a seek from the end.
     public func blockingReader(_ path: String) throws -> BlockingReader {
         try Self.validatePath(path)
 

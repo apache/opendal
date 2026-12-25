@@ -147,4 +147,53 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(docs, expected);
     }
+
+    #[test]
+    fn test_list_options_surface_and_docs() {
+        let workspace = crate::workspace_dir();
+        let options = core_options::parse(&workspace.join("rust/core/src/types/options.rs"))
+            .unwrap()
+            .into_iter()
+            .find(|item| item.name == "ListOptions")
+            .unwrap();
+        let swift = render(&options).unwrap();
+        let members: Vec<_> = swift
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("public var "))
+            .collect();
+        assert_eq!(
+            members,
+            [
+                "limit: UInt?",
+                "startAfter: String?",
+                "recursive: Bool",
+                "versions: Bool",
+                "deleted: Bool",
+                "glob: String?"
+            ]
+        );
+        let docs: Vec<_> = swift
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("///"))
+            .map(str::trim_start)
+            .collect();
+        let expected = std::iter::once(&options.doc)
+            .chain(options.fields.iter().map(|field| &field.doc))
+            .flat_map(|lines| swift_docs(lines))
+            .collect::<Vec<_>>();
+        assert_eq!(docs, expected);
+        for token in [
+            "startAfter",
+            "recursive",
+            "Capability.listWithStartAfter",
+            "Capability.listWithRecursive",
+            "Capability.listWithGlob",
+            "Capability.listWithVersions",
+            "Capability.listWithDeleted",
+            "OPENDAL_UNSUPPORTED",
+            "OPENDAL_CONFIG_INVALID",
+        ] {
+            assert!(swift.contains(&format!("`{token}`")), "missing {token}");
+        }
+    }
 }

@@ -1,5 +1,18 @@
 # Unreleased
 
+## Rust XML error helpers
+
+In OpenDAL 0.61, `raw::new_xml_serialize_error` and
+`raw::new_xml_deserialize_error` accept `quick_xml::SeError` and
+`quick_xml::DeError` from `quick-xml` 0.43. If you pass errors to these helpers,
+update your `quick-xml` dependency to 0.43. Rust treats errors from 0.42 and 0.43
+as distinct types, so `map_err` cannot pass a 0.42 error to a 0.61 helper.
+
+Upgrade `opendal-core` and the service crates you use together. Both versions
+of `quick-xml` can coexist in a dependency graph. Keep 0.42 for calls to the
+OpenDAL 0.60.x helpers. Applications that use only `Operator` need no code
+changes.
+
 ## Zig operation options
 
 Pass a Zig value as the final argument to operations that take options,

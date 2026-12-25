@@ -145,6 +145,7 @@ potential_utf@0.1.6											X
 powerfmt@0.2.1	X								X			
 proc-macro2@1.0.107	X								X			
 quick-xml@0.42.0									X			
+quick-xml@0.43.0									X			
 quote@1.0.47	X								X			
 r-efi@7.2.0	X							X	X			
 reflink-copy@0.1.34	X								X			

@@ -38,7 +38,7 @@ public struct OperatorError: Error {
         opendal_error_free(error)
     }
 
-    fileprivate init(code: opendal_code, message: String) {
+    init(code: opendal_code, message: String) {
         self.code = code.rawValue
         self.message = Data(message.utf8)
     }
@@ -105,6 +105,24 @@ public class Operator {
         if let err = ret {
             throw OperatorError(consuming: err)
         }
+    }
+
+    /// Opens a sequential writer for a file. The service must support write.
+    /// Check `capability().writeCanMulti` before sending multiple chunks.
+    /// Call `close()` to commit the write or `abort()` to request cleanup.
+    /// Throws `OperatorError` if opening fails or the path contains a NUL
+    /// character (U+0000).
+    public func blockingWriter(_ path: String) throws -> BlockingWriter {
+        try Self.validatePath(path)
+
+        var result: UnsafeMutablePointer<opendal_writer>? = nil
+        if let err = opendal_operator_writer(nativeOp, path, &result) {
+            throw OperatorError(consuming: err)
+        }
+        guard let writer = result else {
+            throw OperatorError(code: OPENDAL_UNEXPECTED, message: "Open returned no writer.")
+        }
+        return BlockingWriter(consuming: writer)
     }
 
     public func blockingRead(_ path: String) throws -> Data {

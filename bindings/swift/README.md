@@ -113,6 +113,35 @@ See the [user guide](https://opendal.apache.org/docs/bindings/swift) for more
 examples, and [Services](https://opendal.apache.org/services) for the full list
 of backends and their configuration keys.
 
+## Write in chunks
+
+Use `blockingWriter` to write a file as data arrives. If the service
+reports `writeCanMulti` as `false`, send the whole file in one call.
+
+```swift
+import Foundation
+
+let writer = try op.blockingWriter("greeting.txt")
+do {
+    if op.capability().writeCanMulti {
+        try writer.write(Data("Hello, ".utf8))
+        try writer.write(Data("World!".utf8))
+    } else {
+        try writer.write(Data("Hello, World!".utf8))
+    }
+    let metadata = try writer.close()
+    print(metadata.contentLength)
+} catch {
+    try? writer.abort()
+    throw error
+}
+```
+
+Call `close()` to commit the file and get its metadata. `abort()` discards
+buffered data and requests cleanup. Some services cannot abort a write once
+data becomes visible. After either call succeeds, further calls throw
+`OperatorError`.
+
 ## Read into a reusable buffer
 
 Use `blockingReader` to process a file one chunk at a time. Process only the

@@ -58,7 +58,9 @@ TEST_F(AsyncOpendalTest, BasicTest) {
   auto path = "test_path";
   std::vector<uint8_t> data{1, 2, 3, 4, 5};
   cppcoro::sync_wait(op->Write(path, data));
+  const auto start = std::chrono::steady_clock::now();
   auto res = cppcoro::sync_wait(op->Read(path));
+  EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(5));
   for (size_t i = 0; i < data.size(); ++i) EXPECT_EQ(data[i], res[i]);
 
   path = "test_path2";

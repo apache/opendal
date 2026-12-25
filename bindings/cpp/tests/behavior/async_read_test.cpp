@@ -69,13 +69,10 @@ OPENDAL_TEST_F(AsyncReadBehaviorTest, ConcurrentReads) {
 
 OPENDAL_TEST_F(AsyncReadBehaviorTest, ReadFullFileAndChunks) {
   OPENDAL_SKIP_IF_UNSUPPORTED_WRITE();
-  OPENDAL_SKIP_IF_UNSUPPORTED_CREATE_DIR();
   if (!capability_.read) GTEST_SKIP();
 
-  auto dir = random_dir_path() + "test_with-special.chars_123/";
-  auto path = dir + "file.txt";
+  auto path = random_path();
   auto content = random_bytes(2003);
-  sync_wait(async_op_->CreateDir(dir));
   sync_wait(async_op_->Write(path, content));
   EXPECT_THAT(sync_wait(async_op_->Read(path)),
               testing::ElementsAreArray(content));
@@ -112,18 +109,18 @@ OPENDAL_TEST_F(AsyncReadBehaviorTest, RepeatedLargeReads) {
   }
 }
 
-OPENDAL_TEST_F(AsyncReadBehaviorTest, ReadTimeout) {
+OPENDAL_TEST_F(AsyncReadBehaviorTest, ReadSpecialCharacterPath) {
   OPENDAL_SKIP_IF_UNSUPPORTED_WRITE();
+  OPENDAL_SKIP_IF_UNSUPPORTED_CREATE_DIR();
   if (!capability_.read) GTEST_SKIP();
 
-  auto path = random_path();
+  auto dir = random_dir_path() + "test_with-special.chars_123/";
+  sync_wait(async_op_->CreateDir(dir));
+  auto path = dir + "file.txt";
   auto content = random_bytes(1000);
   sync_wait(async_op_->Write(path, content));
-  auto start = std::chrono::steady_clock::now();
-  auto result = sync_wait(async_op_->Read(path));
-  auto elapsed = std::chrono::steady_clock::now() - start;
-  EXPECT_THAT(result, testing::ElementsAreArray(content));
-  EXPECT_LT(elapsed, std::chrono::seconds(5));
+  EXPECT_THAT(sync_wait(async_op_->Read(path)),
+              testing::ElementsAreArray(content));
 }
 
 }  // namespace opendal::test

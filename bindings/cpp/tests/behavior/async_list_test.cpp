@@ -17,13 +17,39 @@
  * under the License.
  */
 
+#include <set>
+#include <thread>
+
 #include "../framework/test_framework.hpp"
 #include "gmock/gmock.h"
 
 namespace opendal::test {
 
 using cppcoro::sync_wait;
-using AsyncListBehaviorTest = AsyncOpenDALTest;
+class AsyncListBehaviorTest : public AsyncOpenDALTest {
+ protected:
+  // COS ListObjects can lag behind PUT (apache/opendal#7502). Wait for
+  // visibility before testing each listing API, including concurrent calls.
+  void WaitForCosVisibility(const std::string& dir,
+                            const std::vector<std::string>& expected) {
+    if (TestConfig::instance().service_name() != "cos") return;
+
+    using namespace std::chrono_literals;
+    auto deadline = std::chrono::steady_clock::now() + 5s;
+    for (;;) {
+      std::set<std::string> missing(expected.begin(), expected.end());
+      for (const auto& entry : sync_wait(async_op_->List(dir))) {
+        auto path = std::string(entry);
+        ASSERT_EQ(missing.erase(path), 1)
+            << "Unexpected or duplicate: " << path;
+      }
+      if (missing.empty()) return;
+      ASSERT_LT(std::chrono::steady_clock::now(), deadline)
+          << "Missing entries: " << testing::PrintToString(missing);
+      std::this_thread::sleep_for(250ms);
+    }
+  }
+};
 
 OPENDAL_TEST_F(AsyncListBehaviorTest, EmptyDirectory) {
   OPENDAL_SKIP_IF_UNSUPPORTED_LIST();
@@ -31,6 +57,7 @@ OPENDAL_TEST_F(AsyncListBehaviorTest, EmptyDirectory) {
 
   auto dir = random_dir_path();
   sync_wait(async_op_->CreateDir(dir));
+  ASSERT_NO_FATAL_FAILURE(WaitForCosVisibility(dir, {dir}));
   auto entries = sync_wait(async_op_->List(dir));
   ASSERT_EQ(entries.size(), 1);
   EXPECT_EQ(std::string(entries[0]), dir);
@@ -50,6 +77,7 @@ OPENDAL_TEST_F(AsyncListBehaviorTest, ListAndIterateDirectory) {
     sync_wait(async_op_->Write(expected.back(), content));
   }
 
+  ASSERT_NO_FATAL_FAILURE(WaitForCosVisibility(dir, expected));
   auto entries = sync_wait(async_op_->List(dir));
   std::vector<std::string> listed(entries.begin(), entries.end());
   EXPECT_THAT(listed, testing::UnorderedElementsAreArray(expected));
@@ -81,6 +109,7 @@ OPENDAL_TEST_F(AsyncListBehaviorTest, ConcurrentLists) {
   }
   sync_wait(cppcoro::when_all(std::move(writes)));
 
+  ASSERT_NO_FATAL_FAILURE(WaitForCosVisibility(dir, expected));
   std::vector<async::Operator::ListFuture> lists;
   for (int i = 0; i < 5; ++i) {
     lists.push_back(async_op_->List(dir));

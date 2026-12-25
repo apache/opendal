@@ -53,11 +53,21 @@ pub struct AzfileConfig {
     pub skip_signature: bool,
 }
 
+pub(crate) fn redact_endpoint(endpoint: &str) -> String {
+    let trimmed = endpoint.trim_start();
+    let leading = &endpoint[..endpoint.len() - trimmed.len()];
+    format!(
+        "{leading}{}",
+        opendal_core::HttpUri::new(trimmed).redacted_uri()
+    )
+}
+
 impl Debug for AzfileConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let endpoint = self.endpoint.as_deref().map(redact_endpoint);
         f.debug_struct("AzfileConfig")
             .field("root", &self.root)
-            .field("endpoint", &self.endpoint)
+            .field("endpoint", &endpoint)
             .field("share_name", &self.share_name)
             .finish_non_exhaustive()
     }
@@ -156,5 +166,48 @@ mod tests {
             Some("https://account.file.core.windows.net")
         );
         assert_eq!(cfg.share_name, "data".to_string());
+    }
+
+    #[test]
+    fn debug_redacts_endpoint_credentials() {
+        for prefix in ["", " ", "\t"] {
+            let endpoint =
+                format!("{prefix}https://alice:endpoint-secret@example.com?token=query-secret");
+            let cfg = AzfileConfig {
+                root: Some("/projects".to_string()),
+                endpoint: Some(endpoint),
+                share_name: "share".to_string(),
+                account_key: Some("field-account-key".to_string()),
+                sas_token: Some("field-sas-token".to_string()),
+                client_secret: Some("field-client-secret".to_string()),
+                ..Default::default()
+            };
+
+            let debug = format!("{cfg:?}");
+            for secret in [
+                "alice",
+                "endpoint-secret",
+                "query-secret",
+                "field-account-key",
+                "field-sas-token",
+                "field-client-secret",
+            ] {
+                assert!(!debug.contains(secret), "{debug}");
+            }
+            assert!(debug.contains("https://[REDACTED]@example.com"), "{debug}");
+            assert!(debug.contains("share"), "{debug}");
+            assert!(debug.contains("/projects"), "{debug}");
+        }
+
+        let plain = AzfileConfig {
+            endpoint: Some("https://example.com".to_string()),
+            share_name: "share".to_string(),
+            ..Default::default()
+        };
+        let plain_debug = format!("{plain:?}");
+        assert!(
+            plain_debug.contains("endpoint: Some(\"https://example.com\")"),
+            "{plain_debug}"
+        );
     }
 }

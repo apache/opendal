@@ -59,7 +59,7 @@ impl Debug for AzfileCore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AzfileCore")
             .field("root", &self.root)
-            .field("endpoint", &self.endpoint)
+            .field("endpoint", &crate::config::redact_endpoint(&self.endpoint))
             .field("share_name", &self.share_name)
             .finish_non_exhaustive()
     }
@@ -908,6 +908,36 @@ mod tests {
             let err = parse_error(ErrorContext::new(ServiceOperation("Rename")), resp());
             assert_eq!(err.kind(), ErrorKind::AlreadyExists);
             assert!(!err.is_temporary());
+        }
+    }
+
+    #[test]
+    fn debug_redacts_endpoint_credentials() {
+        for prefix in ["", " ", "\t"] {
+            let core = AzfileCore {
+                info: ServiceInfo::new("azfile", "/", ""),
+                capability: Capability::default(),
+                root: "/projects".to_string(),
+                endpoint: format!(
+                    "{prefix}https://alice:endpoint-secret@example.com?token=query-secret"
+                ),
+                share_name: "share".to_string(),
+                skip_signature: true,
+                sign_ctx: opendal_core::raw::reqsign_context(),
+                credential_provider: Arc::new(StaticCredentialProvider::new_shared_key(
+                    "acc", "a2V5",
+                )),
+                request_signer: Arc::new(RequestSigner::new()),
+                signers: HttpTransportCache::new(),
+            };
+
+            let debug = format!("{core:?}");
+            for secret in ["alice", "endpoint-secret", "query-secret"] {
+                assert!(!debug.contains(secret), "{debug}");
+            }
+            assert!(debug.contains("https://[REDACTED]@example.com"), "{debug}");
+            assert!(debug.contains("share"), "{debug}");
+            assert!(debug.contains("/projects"), "{debug}");
         }
     }
 }

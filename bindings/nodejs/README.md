@@ -74,7 +74,8 @@ main();
 To use S3, replace `memory://` with a trusted URI such as
 `s3://my-bucket/reports?region=us-west-2` and configure credentials separately.
 
-The API is promise-based; every operation has a synchronous `*Sync` variant too.
+Most operations also have blocking variants such as `readSync` and `writeSync`.
+`presignRead`, `presignWrite`, `presignStat`, and `presignDelete` return promises only.
 For configuring backends, streaming, layers (retry, timeout, logging, throttle,
 concurrency limits), presigned URLs, and Next.js usage, see the full
 [user guide](https://opendal.apache.org/docs/bindings/nodejs).

@@ -12,7 +12,8 @@ failures, handle errors precisely, and adapt to what a backend supports.
 ## Layers
 
 A layer wraps an operator to add cross-cutting behavior. `op.layer(...)` returns
-a new operator with the layer applied:
+a new operator with the layer applied. For S3, use your bucket and region and
+[configure credentials](./03-connecting.md#credentials).
 
 ```python
 import opendal
@@ -27,7 +28,9 @@ The Python binding exposes these layers:
 | Layer | What it does |
 |-------|--------------|
 | `RetryLayer` | Retries operations that fail with temporary errors, using exponential backoff. |
-| `ConcurrentLimitLayer` | Caps the number of concurrent requests. |
+| `TimeoutLayer` | Sets separate deadlines for control operations and I/O calls. |
+| `ConcurrentLimitLayer` | Caps the number of concurrent operations. |
+| `CapabilityOverrideLayer` | Overrides the capabilities and storage hints the operator reports. |
 | `MimeGuessLayer` | Sets `Content-Type` from the file extension. |
 
 ```python

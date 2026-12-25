@@ -18,7 +18,7 @@ Bindings share the service model and follow their own language conventions, so a
 
 ## Quickstart
 
-Use `memory://` in tests to run the same storage code without mocks or credentials. Each new `memory://` connection starts empty, so reuse the operator within a test. For S3, supply a trusted storage URI and configure credentials separately.
+Use `memory://` in tests to run the same storage code without mocks or credentials. Each new `memory://` connection starts empty, so reuse the operator within a test. For S3, supply a trusted storage URI and configure AWS credentials separately. The examples assume `reports/data/events.parquet` exists in your bucket. Replace the bucket name and region with your own.
 
 ### Python
 
@@ -102,8 +102,9 @@ let mut writer = op
     .chunk(8 * 1024 * 1024)
     .concurrent(4)
     .await?;
-writer.write(first_part).await?;
-writer.write(second_part).await?;
+for _ in 0..4 {
+    writer.write(vec![0; 8 * 1024 * 1024]).await?;
+}
 writer.close().await?;
 ```
 
@@ -120,7 +121,7 @@ Each binding has its own independent version number, which may differ from the R
 | Rust | [opendal][Rust Core Link] | [Guide][Rust Core Guide] | [docs.rs][Rust Core Release Docs] · [dev][Rust Core Dev Docs] |
 | Python | [opendal][Python Binding Link] | [Guide][Python Guide] | [dev][Python Binding Dev Docs] |
 | Node.js | [opendal][Node.js Binding Link] | [Guide][Node.js Guide] | [dev][Node.js Binding Dev Docs] |
-| Java | [opendal-java][Java Binding Link] | [Guide][Java Guide] | [javadoc.io][Java Binding Release Docs] · [dev][Java Binding Dev Docs] |
+| Java | [org.apache.opendal:opendal][Java Binding Link] | [Guide][Java Guide] | [Javadoc JAR (0.51.0)][Java Binding Release Docs] · [dev][Java Binding Dev Docs] |
 | Go | [bindings/go][Go Binding Link] | [Guide][Go Guide] | [pkg.go.dev][Go Binding Link] |
 | Ruby | [opendal][Ruby Binding Link] | [Guide][Ruby Guide] | [dev][Ruby Binding Docs] |
 | C | [Source][C Binding] | [Guide][C Guide] | [dev][C Binding Dev Docs] |
@@ -151,7 +152,7 @@ Layers wrap an operator to add cross-cutting behavior: [RetryLayer], [TimeoutLay
 
 - [ScopeDB on OpenDAL][ScopeDB Case Study]: sparse range reads, concurrent multipart writes, cloud authentication, and separate timeout and retry policies for reads and writes.
 - [Who uses OpenDAL](rust/users.md): projects and companies that build on OpenDAL.
-- Examples: [Rust](rust/examples/), [Python](bindings/python/examples/), [Node.js](bindings/nodejs/examples/), and [C++](bindings/cpp/examples/).
+- Examples: [Rust](rust/examples/), Python ([quickstart](bindings/python/examples/), [notebooks](bindings/python/docs/examples/)), [Node.js](bindings/nodejs/examples/), and [C++](bindings/cpp/examples/).
 
 ## Documentation
 
@@ -201,9 +202,9 @@ Apache OpenDAL, OpenDAL, and Apache are either registered trademarks or trademar
 [Node.js Binding Link]: https://www.npmjs.com/package/opendal
 [Node.js Guide]: https://opendal.apache.org/docs/bindings/nodejs/
 [Node.js Binding Dev Docs]: https://opendal.apache.org/docs/nodejs/
-[Java Binding Link]: https://central.sonatype.com/artifact/org.apache.opendal/opendal-java
+[Java Binding Link]: https://central.sonatype.com/artifact/org.apache.opendal/opendal
 [Java Guide]: https://opendal.apache.org/docs/bindings/java/
-[Java Binding Release Docs]: https://javadoc.io/doc/org.apache.opendal/opendal-java
+[Java Binding Release Docs]: https://repo.maven.apache.org/maven2/org/apache/opendal/opendal/0.51.0/opendal-0.51.0-javadoc.jar
 [Java Binding Dev Docs]: https://opendal.apache.org/docs/java/
 [Go Binding Link]: https://pkg.go.dev/github.com/apache/opendal/bindings/go
 [Go Guide]: https://opendal.apache.org/docs/bindings/go/

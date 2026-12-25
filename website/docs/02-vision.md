@@ -31,7 +31,7 @@ For example, OpenDAL performs additional error checks for AWS S3 complete multip
 
 OpenDAL SHOULD be a **fast** storage library.
 
-Its fast access ensures that OpenDAL implements storage support with zero overhead. Users can integrate with OpenDAL without concerns about additional costs. OpenDAL should be as fast as, or faster than, the SDK for any given storage service.
+OpenDAL aims to minimize overhead and match or exceed the performance of each storage service’s SDK.
 
 For example, OpenDAL uses Capability to describe the capabilities of different services and adopts native features of those services whenever possible.
 

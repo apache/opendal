@@ -767,6 +767,66 @@ pub const Metadata = struct {
     pub fn lastModified(self: *const Metadata) i64 {
         return c.opendal_metadata_last_modified_ms(self.inner);
     }
+
+    /// Returns an owned snapshot of the user metadata, or `null` if the service
+    /// omitted it. A present but empty snapshot has length zero.
+    ///
+    /// ```zig
+    /// var tags = meta.userMetadata() orelse return;
+    /// defer tags.deinit();
+    /// if (tags.get("owner")) |owner| {
+    ///     std.debug.print("Uploaded by {s}\n", .{owner});
+    /// }
+    /// ```
+    pub fn userMetadata(self: *const Metadata) ?UserMetadata {
+        const inner = c.opendal_metadata_get_user_metadata(self.inner) orelse return null;
+        return .{ .inner = inner };
+    }
+};
+
+/// A snapshot that can outlive its source `Metadata`. Call `deinit()` once
+/// after using all iterators and borrowed key and value slices.
+pub const UserMetadata = struct {
+    inner: *c.opendal_metadata_user_metadata,
+
+    pub fn deinit(self: *UserMetadata) void {
+        c.opendal_metadata_user_metadata_free(self.inner);
+    }
+
+    pub fn len(self: *const UserMetadata) usize {
+        return c.opendal_metadata_user_metadata_len(self.inner);
+    }
+
+    /// Looks up an exact key in linear time. A missing key returns `null`.
+    pub fn get(self: *const UserMetadata, key: []const u8) ?[:0]const u8 {
+        var it = self.iterator();
+        while (it.next()) |pair| {
+            if (std.mem.eql(u8, pair.key, key)) return pair.value;
+        }
+        return null;
+    }
+
+    /// Iterates over borrowed pairs in unspecified order.
+    pub fn iterator(self: *const UserMetadata) Iterator {
+        const pairs = c.opendal_metadata_user_metadata_pairs(self.inner);
+        return .{ .remaining = pairs[0..self.len()] };
+    }
+
+    pub const Pair = struct {
+        key: [:0]const u8,
+        value: [:0]const u8,
+    };
+
+    pub const Iterator = struct {
+        remaining: []const c.opendal_metadata_user_metadata_pair,
+
+        pub fn next(self: *Iterator) ?Pair {
+            if (self.remaining.len == 0) return null;
+            const pair = self.remaining[0];
+            self.remaining = self.remaining[1..];
+            return .{ .key = std.mem.span(pair.key), .value = std.mem.span(pair.value) };
+        }
+    };
 };
 
 /// A full-file checksum that can outlive its metadata. The library owns the
@@ -919,6 +979,7 @@ test "Semantic Analyzer" {
     testing.refAllDecls(Entry);
     testing.refAllDecls(Deleter);
     testing.refAllDecls(Metadata);
+    testing.refAllDecls(UserMetadata);
     testing.refAllDecls(Checksum);
 }
 
@@ -1446,6 +1507,62 @@ test "checksum borrows the algorithm and owns the binary digest" {
     try testing.expectEqualSlices(u8, digest, sum.digest.slice());
     sum.deinit();
     try testing.expectEqual(@as(usize, 0), sum.digest.slice().len);
+}
+
+test "user metadata pairs outlive the stat result" {
+    var op = try Operator.init("memory", null);
+    defer op.deinit();
+
+    var tags = blk: {
+        const opts = c.opendal_write_options_new() orelse return error.OutOfMemory;
+        defer c.opendal_write_options_free(opts);
+        const pairs = [_]c.opendal_write_user_metadata_pair{
+            .{ .key = "owner", .value = "Zoë" },
+            .{ .key = "note", .value = "" },
+        };
+        c.opendal_write_options_set_user_metadata(opts, &pairs, pairs.len);
+        try op.writeWith("/report", "data", opts);
+        var meta = try op.stat("/report");
+        defer meta.deinit();
+        break :blk meta.userMetadata() orelse return error.TestExpectedUserMetadata;
+    };
+    defer tags.deinit();
+
+    try testing.expectEqual(@as(usize, 2), tags.len());
+    try testing.expectEqualStrings("Zoë", tags.get("owner").?);
+    try testing.expectEqualStrings("", tags.get("note").?);
+    try testing.expect(tags.get("missing") == null);
+
+    var it = tags.iterator();
+    const first = it.next().?;
+    const second = it.next().?;
+    try testing.expect(!std.mem.eql(u8, first.key, second.key));
+    try testing.expectEqualStrings(tags.get(first.key).?, first.value);
+    try testing.expectEqualStrings(tags.get(second.key).?, second.value);
+    try testing.expect(it.next() == null);
+}
+
+test "user metadata distinguishes an empty map from an omitted field" {
+    var op = try Operator.init("memory", null);
+    defer op.deinit();
+    const opts = c.opendal_write_options_new() orelse return error.OutOfMemory;
+    defer c.opendal_write_options_free(opts);
+    // The C setter skips null keys, leaving a present, empty map.
+    const skipped = c.opendal_write_user_metadata_pair{ .key = null, .value = "ignored" };
+    c.opendal_write_options_set_user_metadata(opts, &skipped, 1);
+    try op.writeWith("/report", "data", opts);
+    var meta = try op.stat("/report");
+    defer meta.deinit();
+    var tags = meta.userMetadata() orelse return error.TestExpectedUserMetadata;
+    defer tags.deinit();
+    try testing.expectEqual(@as(usize, 0), tags.len());
+    var it = tags.iterator();
+    try testing.expect(it.next() == null);
+
+    try op.write("/report", "replacement");
+    var replaced = try op.stat("/report");
+    defer replaced.deinit();
+    try testing.expect(replaced.userMetadata() == null);
 }
 
 test "metadata optional fields" {

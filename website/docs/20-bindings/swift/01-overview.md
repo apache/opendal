@@ -39,7 +39,7 @@ be built from source. It is not published to any package registry.
 | Blocking stat (`blockingStat`) | Entry type, content length, and modification date when available |
 | Blocking list (`blockingLister`) | Nonrecursive cursor on services with listing |
 | Async read/write | Not yet |
-| Presigned URLs | Not yet |
+| Presigned requests | Read, write, stat, and delete on services that support signing the requested operation |
 
 The `Operator` class is the single entry point. It accepts a service scheme
 string and a dictionary of string options, matching the same model as every

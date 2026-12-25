@@ -38,7 +38,8 @@ $ make
 
 Swift packages are not released via binary artifacts typically. However, you can still build the package locally to check whether there are compilation errors.
 
-To clean the build results:
+Run `make clean` to remove Swift build products and the staged C header and
+static library. The command leaves Cargo's target directory intact.
 
 ```shell
 $ make clean

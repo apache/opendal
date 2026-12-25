@@ -87,7 +87,7 @@ fn make_package(path: &str, version: &str, dependencies: Vec<Package>) -> Packag
 
 /// List all packages that are ready for release.
 pub fn all_packages() -> Vec<Package> {
-    let rust = make_package("rust", "0.60.0", vec![]);
+    let rust = make_package("rust", "0.61.0", vec![]);
 
     // Integrations
     let dav_server = make_package("integrations/dav-server", "0.8.0", vec![rust.clone()])

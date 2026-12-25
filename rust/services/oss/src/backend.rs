@@ -1669,6 +1669,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_multipart_initiation_preserves_user_metadata() {
+        struct CheckInitiation;
+
+        impl HttpTransport for CheckInitiation {
+            async fn fetch(&self, req: http::Request<Buffer>) -> Result<http::Response<HttpBody>> {
+                assert_eq!(req.method(), http::Method::POST);
+                assert_eq!(req.uri().query(), Some("uploads"));
+                assert_eq!(req.headers()["x-oss-meta-job-id"], "42");
+                Ok(http::Response::new(HttpBody::new(
+                    futures::stream::empty(),
+                    Some(0),
+                )))
+            }
+        }
+
+        let core = build_test_core(
+            OssBuilder::default()
+                .bucket("test-bucket")
+                .endpoint("https://oss-cn-hangzhou.aliyuncs.com")
+                .skip_signature()
+                .disable_config_load(),
+        );
+        let ctx =
+            OperationContext::new().with_http_transport(HttpTransporter::new(CheckInitiation));
+        let (args, _) = OpWrite::from_options(
+            &core.capability,
+            options::WriteOptions {
+                user_metadata: Some(HashMap::from([("job-id".to_owned(), "42".to_owned())])),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        core.oss_initiate_upload(&ctx, "data", &args, false)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
     async fn test_presign_write_omits_content_length_header() {
         let op = Operator::new(
             OssBuilder::default()

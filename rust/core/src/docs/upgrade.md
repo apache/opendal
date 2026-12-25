@@ -1,17 +1,25 @@
 # Unreleased
 
-## Rust XML error helpers
+## HTTP metrics include `http_method`
 
-In OpenDAL 0.61, `raw::new_xml_serialize_error` and
-`raw::new_xml_deserialize_error` accept `quick_xml::SeError` and
-`quick_xml::DeError` from `quick-xml` 0.43. If you pass errors to these helpers,
-update your `quick-xml` dependency to 0.43. Rust treats errors from 0.42 and 0.43
-as distinct types, so `map_err` cannot pass a 0.42 error to a 0.61 helper.
+The `metrics`, `prometheus`, `prometheus-client`, `fastmetrics`, and
+`otelmetrics` layers add an `http_method` label to all nine HTTP metrics. The label
+holds the request method, such as `GET` or `PROPFIND`. The
+[`opendal-layer-observe-metrics-common`](https://docs.rs/opendal-layer-observe-metrics-common)
+docs list the reported methods. Each other method reports as `_OTHER`.
+Operation metrics keep their labels. Update metrics consumers and dashboards
+that assume the previous HTTP metric label set.
 
-Upgrade `opendal-core` and the service crates you use together. Both versions
-of `quick-xml` can coexist in a dependency graph. Keep 0.42 for calls to the
-OpenDAL 0.60.x helpers. Applications that use only `Operator` need no code
-changes.
+Before you upgrade, remove or rename each registry-wide constant label named
+`http_method`. With such a label, `prometheus` and `prometheus-client` export
+`http_method` twice in each HTTP sample, and `FastmetricsLayer` registration
+returns an error.
+
+`opendal_layer_observe_metrics_common::MetricLabels` has a new public field,
+`http_method: Option<&'static str>`. Storage operations set it to `None`.
+A struct literal or pattern that names every field and has no
+`..` no longer compiles. In a literal, add `http_method: None` or end it with
+`..Default::default()`. In a pattern, add `http_method` or end it with `..`.
 
 ## Zig operation options
 
@@ -29,6 +37,19 @@ C service options.
 `write` returns void. For the owned metadata from the write itself, call
 `op.writeWithMetadata(path, data, .{})` or `writer.closeWithMetadata()` and
 release the result with `deinit()`.
+
+## Rust XML error helpers
+
+In OpenDAL 0.61, `raw::new_xml_serialize_error` and
+`raw::new_xml_deserialize_error` accept `quick_xml::SeError` and
+`quick_xml::DeError` from `quick-xml` 0.43. If you pass errors to these helpers,
+update your `quick-xml` dependency to 0.43. Rust treats errors from 0.42 and 0.43
+as distinct types, so `map_err` cannot pass a 0.42 error to a 0.61 helper.
+
+Upgrade `opendal-core` and the service crates you use together. Both versions
+of `quick-xml` can coexist in a dependency graph. Keep 0.42 for calls to the
+OpenDAL 0.60.x helpers. Applications that use only `Operator` need no code
+changes.
 
 ## S3 custom endpoints in path-style mode
 

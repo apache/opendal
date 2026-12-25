@@ -755,6 +755,34 @@ pub const Metadata = struct {
         return OwnedString{ .ptr = ptr };
     }
 
+    /// Returns Cache-Control or `null` if absent. Release the value with `deinit()`.
+    pub fn cacheControl(self: *const Metadata) ?OwnedString {
+        const ptr = c.opendal_metadata_cache_control(self.inner);
+        if (ptr == null) return null;
+        return OwnedString{ .ptr = ptr };
+    }
+
+    /// Returns Content-Disposition or `null` if absent. Release the value with `deinit()`.
+    pub fn contentDisposition(self: *const Metadata) ?OwnedString {
+        const ptr = c.opendal_metadata_content_disposition(self.inner);
+        if (ptr == null) return null;
+        return OwnedString{ .ptr = ptr };
+    }
+
+    /// Returns Content-Encoding or `null` if absent. Release the value with `deinit()`.
+    pub fn contentEncoding(self: *const Metadata) ?OwnedString {
+        const ptr = c.opendal_metadata_content_encoding(self.inner);
+        if (ptr == null) return null;
+        return OwnedString{ .ptr = ptr };
+    }
+
+    /// Returns Content-Language or `null` if absent. Release the value with `deinit()`.
+    pub fn contentLanguage(self: *const Metadata) ?OwnedString {
+        const ptr = c.opendal_metadata_content_language(self.inner);
+        if (ptr == null) return null;
+        return OwnedString{ .ptr = ptr };
+    }
+
     pub fn etag(self: *const Metadata) ?OwnedString {
         const ptr = c.opendal_metadata_etag(self.inner);
         if (ptr == null) {
@@ -1459,12 +1487,20 @@ test "metadata optional fields" {
     defer meta.deinit();
     try testing.expect(meta.checksum() == null);
     try testing.expect(meta.contentType() == null);
+    try testing.expect(meta.cacheControl() == null);
+    try testing.expect(meta.contentDisposition() == null);
+    try testing.expect(meta.contentEncoding() == null);
+    try testing.expect(meta.contentLanguage() == null);
     try testing.expect(meta.etag() == null);
     try testing.expectEqual(@as(i64, -1), meta.lastModified());
 
     const opts = c.opendal_write_options_new() orelse return error.OutOfMemory;
     defer c.opendal_write_options_free(opts);
     c.opendal_write_options_set_content_type(opts, "text/plain");
+    c.opendal_write_options_set_cache_control(opts, "public, max-age=3600");
+    c.opendal_write_options_set_content_disposition(opts, "attachment; filename=\"typed.txt\"");
+    c.opendal_write_options_set_content_encoding(opts, "identity");
+    c.opendal_write_options_set_content_language(opts, "en-US");
     const payload: []const u8 = "typed payload";
     try op.writeWith("/typed.txt", payload, opts);
     defer op.delete("/typed.txt") catch {};
@@ -1479,6 +1515,22 @@ test "metadata optional fields" {
     var content_type = typed_meta.contentType() orelse return error.TestExpectedContentType;
     defer content_type.deinit();
     try testing.expectEqualStrings("text/plain", content_type.slice());
+
+    var cache_control = typed_meta.cacheControl() orelse return error.TestExpectedCacheControl;
+    defer cache_control.deinit();
+    try testing.expectEqualStrings("public, max-age=3600", cache_control.slice());
+
+    var disposition = typed_meta.contentDisposition() orelse return error.TestExpectedContentDisposition;
+    defer disposition.deinit();
+    try testing.expectEqualStrings("attachment; filename=\"typed.txt\"", disposition.slice());
+
+    var encoding = typed_meta.contentEncoding() orelse return error.TestExpectedContentEncoding;
+    defer encoding.deinit();
+    try testing.expectEqualStrings("identity", encoding.slice());
+
+    var language = typed_meta.contentLanguage() orelse return error.TestExpectedContentLanguage;
+    defer language.deinit();
+    try testing.expectEqualStrings("en-US", language.slice());
 }
 
 test "writeWith protects an existing file and write overwrites by default" {

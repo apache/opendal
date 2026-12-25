@@ -34,6 +34,9 @@ import lombok.ToString;
 /**
  * Service configurations that are mapped from
  * <a href="https://docs.rs/opendal/latest/opendal/services/index.html">OpenDAL's services</a>.
+ *
+ * <p>Generated configurations and their builders omit field values from {@code toString()}.
+ * The map returned by {@link #configMap()} can contain credentials.
  */
 @SuppressWarnings("unused") // intended to be used by users
 public interface ServiceConfig {
@@ -61,6 +64,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Akamai implements ServiceConfig {
         /**
@@ -96,6 +100,13 @@ public interface ServiceConfig {
          * <p>Secret access key. Set this field together with <code>access_key_id</code>.</p>
          */
         public final String secretAccessKey;
+
+        public static class AkamaiBuilder {
+            @Override
+            public String toString() {
+                return "AkamaiBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -134,6 +145,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class AliyunDrive implements ServiceConfig {
         /**
@@ -171,6 +183,13 @@ public interface ServiceConfig {
          */
         public final String root;
 
+        public static class AliyunDriveBuilder {
+            @Override
+            public String toString() {
+                return "AliyunDriveBuilder";
+            }
+        }
+
         @Override
         public String scheme() {
             return "aliyun-drive";
@@ -204,6 +223,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Azblob implements ServiceConfig {
         /**
@@ -278,6 +298,13 @@ public interface ServiceConfig {
          */
         public final String tenantId;
 
+        public static class AzblobBuilder {
+            @Override
+            public String toString() {
+                return "AzblobBuilder";
+            }
+        }
+
         @Override
         public String scheme() {
             return "azblob";
@@ -338,6 +365,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Azdls implements ServiceConfig {
         /**
@@ -413,6 +441,13 @@ public interface ServiceConfig {
          */
         public final String tenantId;
 
+        public static class AzdlsBuilder {
+            @Override
+            public String toString() {
+                return "AzdlsBuilder";
+            }
+        }
+
         @Override
         public String scheme() {
             return "azdls";
@@ -461,6 +496,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Azfile implements ServiceConfig {
         /**
@@ -508,6 +544,13 @@ public interface ServiceConfig {
          * <p>The tenant id of the service principal for Microsoft Entra ID authentication.</p>
          */
         public final String tenantId;
+
+        public static class AzfileBuilder {
+            @Override
+            public String toString() {
+                return "AzfileBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -557,6 +600,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class B2 implements ServiceConfig {
         /**
@@ -591,6 +635,13 @@ public interface ServiceConfig {
          */
         public final String root;
 
+        public static class B2Builder {
+            @Override
+            public String toString() {
+                return "B2Builder";
+            }
+        }
+
         @Override
         public String scheme() {
             return "b2";
@@ -619,6 +670,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class B2S3 implements ServiceConfig {
         /**
@@ -654,6 +706,13 @@ public interface ServiceConfig {
          * <p>Backblaze application key (<code>applicationKey</code>).</p>
          */
         public final String secretAccessKey;
+
+        public static class B2S3Builder {
+            @Override
+            public String toString() {
+                return "B2S3Builder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -692,7 +751,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
-    @ToString(exclude = "accessToken")
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class BaiduNetdisk implements ServiceConfig {
         /**
@@ -730,12 +789,20 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Cacache implements ServiceConfig {
         /**
          * <p>That path to the cacache data directory.</p>
          */
         public final String datadir;
+
+        public static class CacacheBuilder {
+            @Override
+            public String toString() {
+                return "CacacheBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -757,6 +824,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class CephRgw implements ServiceConfig {
         /**
@@ -792,6 +860,13 @@ public interface ServiceConfig {
          * <p>Secret access key. Set this field together with <code>access_key_id</code>.</p>
          */
         public final String secretAccessKey;
+
+        public static class CephRgwBuilder {
+            @Override
+            public String toString() {
+                return "CephRgwBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -830,6 +905,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class CloudflareKv implements ServiceConfig {
         /**
@@ -852,6 +928,13 @@ public interface ServiceConfig {
          * <p>Root within this backend.</p>
          */
         public final String root;
+
+        public static class CloudflareKvBuilder {
+            @Override
+            public String toString() {
+                return "CloudflareKvBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -885,6 +968,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Compfs implements ServiceConfig {
         /**
@@ -892,6 +976,13 @@ public interface ServiceConfig {
          * <p>All operations will happen under this root.</p>
          */
         public final String root;
+
+        public static class CompfsBuilder {
+            @Override
+            public String toString() {
+                return "CompfsBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -913,6 +1004,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Cos implements ServiceConfig {
         /**
@@ -959,6 +1051,13 @@ public interface ServiceConfig {
          */
         public final String securityToken;
 
+        public static class CosBuilder {
+            @Override
+            public String toString() {
+                return "CosBuilder";
+            }
+        }
+
         @Override
         public String scheme() {
             return "cos";
@@ -1000,6 +1099,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class CosS3 implements ServiceConfig {
         /**
@@ -1035,6 +1135,13 @@ public interface ServiceConfig {
          * <p>Session token for temporary credentials. Requires both keys.</p>
          */
         public final String sessionToken;
+
+        public static class CosS3Builder {
+            @Override
+            public String toString() {
+                return "CosS3Builder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -1073,6 +1180,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class D1 implements ServiceConfig {
         /**
@@ -1103,6 +1211,13 @@ public interface ServiceConfig {
          * <p>Set the value field of D1 Database.</p>
          */
         public final String valueField;
+
+        public static class D1Builder {
+            @Override
+            public String toString() {
+                return "D1Builder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -1142,12 +1257,20 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Dashmap implements ServiceConfig {
         /**
          * <p>root path of this backend</p>
          */
         public final String root;
+
+        public static class DashmapBuilder {
+            @Override
+            public String toString() {
+                return "DashmapBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -1169,6 +1292,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Dbfs implements ServiceConfig {
         /**
@@ -1183,6 +1307,13 @@ public interface ServiceConfig {
          * <p>The token for dbfs.</p>
          */
         public final String token;
+
+        public static class DbfsBuilder {
+            @Override
+            public String toString() {
+                return "DbfsBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -1210,6 +1341,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Dropbox implements ServiceConfig {
         /**
@@ -1232,6 +1364,13 @@ public interface ServiceConfig {
          * <p>root path for dropbox.</p>
          */
         public final String root;
+
+        public static class DropboxBuilder {
+            @Override
+            public String toString() {
+                return "DropboxBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -1265,6 +1404,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Etcd implements ServiceConfig {
         /**
@@ -1317,6 +1457,13 @@ public interface ServiceConfig {
          */
         public final String username;
 
+        public static class EtcdBuilder {
+            @Override
+            public String toString() {
+                return "EtcdBuilder";
+            }
+        }
+
         @Override
         public String scheme() {
             return "etcd";
@@ -1358,6 +1505,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Exoscale implements ServiceConfig {
         /**
@@ -1393,6 +1541,13 @@ public interface ServiceConfig {
          * <p>Bucket zone, used as the signing region.</p>
          */
         public final @NonNull String zone;
+
+        public static class ExoscaleBuilder {
+            @Override
+            public String toString() {
+                return "ExoscaleBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -1431,6 +1586,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Foyer implements ServiceConfig {
         /**
@@ -1482,6 +1638,13 @@ public interface ServiceConfig {
          */
         public final Long shards;
 
+        public static class FoyerBuilder {
+            @Override
+            public String toString() {
+                return "FoyerBuilder";
+            }
+        }
+
         @Override
         public String scheme() {
             return "foyer";
@@ -1523,6 +1686,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Fs implements ServiceConfig {
         /**
@@ -1537,6 +1701,13 @@ public interface ServiceConfig {
          * <p>root dir for backend</p>
          */
         public final String root;
+
+        public static class FsBuilder {
+            @Override
+            public String toString() {
+                return "FsBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -1564,6 +1735,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Garage implements ServiceConfig {
         /**
@@ -1600,6 +1772,13 @@ public interface ServiceConfig {
          */
         public final String secretAccessKey;
 
+        public static class GarageBuilder {
+            @Override
+            public String toString() {
+                return "GarageBuilder";
+            }
+        }
+
         @Override
         public String scheme() {
             return "garage";
@@ -1635,6 +1814,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Gcs implements ServiceConfig {
         /**
@@ -1707,6 +1887,13 @@ public interface ServiceConfig {
          */
         public final String userProject;
 
+        public static class GcsBuilder {
+            @Override
+            public String toString() {
+                return "GcsBuilder";
+            }
+        }
+
         @Override
         public String scheme() {
             return "gcs";
@@ -1767,6 +1954,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class GcsGrpc implements ServiceConfig {
         /**
@@ -1813,6 +2001,13 @@ public interface ServiceConfig {
          * <p>OAuth 2.0 access token.</p>
          */
         public final String token;
+
+        public static class GcsGrpcBuilder {
+            @Override
+            public String toString() {
+                return "GcsGrpcBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -1862,6 +2057,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class GcsS3 implements ServiceConfig {
         /**
@@ -1897,6 +2093,13 @@ public interface ServiceConfig {
          * <p>Cloud Storage HMAC secret.</p>
          */
         public final String secretAccessKey;
+
+        public static class GcsS3Builder {
+            @Override
+            public String toString() {
+                return "GcsS3Builder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -1935,9 +2138,9 @@ public interface ServiceConfig {
     /**
      * Configuration for service gdrive.
      */
-    @ToString(exclude = {"accessToken", "clientSecret", "credential", "refreshToken"})
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Gdrive implements ServiceConfig {
         /**
@@ -1980,6 +2183,13 @@ public interface ServiceConfig {
          */
         public final String scope;
 
+        public static class GdriveBuilder {
+            @Override
+            public String toString() {
+                return "GdriveBuilder";
+            }
+        }
+
         @Override
         public String scheme() {
             return "gdrive";
@@ -2017,13 +2227,6 @@ public interface ServiceConfig {
             }
             return map;
         }
-
-        public static class GdriveBuilder {
-            @Override
-            public String toString() {
-                return "GdriveBuilder";
-            }
-        }
     }
 
     /**
@@ -2031,6 +2234,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Ghac implements ServiceConfig {
         /**
@@ -2049,6 +2253,13 @@ public interface ServiceConfig {
          * <p>The version that used by cache.</p>
          */
         public final String version;
+
+        public static class GhacBuilder {
+            @Override
+            public String toString() {
+                return "GhacBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -2079,6 +2290,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Github implements ServiceConfig {
         /**
@@ -2103,6 +2315,13 @@ public interface ServiceConfig {
          * And rate limit will be limited to 60 requests per hour.</p>
          */
         public final String token;
+
+        public static class GithubBuilder {
+            @Override
+            public String toString() {
+                return "GithubBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -2129,6 +2348,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Goosefs implements ServiceConfig {
         /**
@@ -2192,6 +2412,13 @@ public interface ServiceConfig {
          */
         public final String writeType;
 
+        public static class GoosefsBuilder {
+            @Override
+            public String toString() {
+                return "GoosefsBuilder";
+            }
+        }
+
         @Override
         public String scheme() {
             return "goosefs";
@@ -2230,6 +2457,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Gridfs implements ServiceConfig {
         /**
@@ -2252,6 +2480,13 @@ public interface ServiceConfig {
          * <p>The working directory, all operations will be performed under it.</p>
          */
         public final String root;
+
+        public static class GridfsBuilder {
+            @Override
+            public String toString() {
+                return "GridfsBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -2285,6 +2520,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class HdfsNative implements ServiceConfig {
         /**
@@ -2375,6 +2611,13 @@ public interface ServiceConfig {
          */
         public final String user;
 
+        public static class HdfsNativeBuilder {
+            @Override
+            public String toString() {
+                return "HdfsNativeBuilder";
+            }
+        }
+
         @Override
         public String scheme() {
             return "hdfs-native";
@@ -2419,6 +2662,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Hetzner implements ServiceConfig {
         /**
@@ -2458,6 +2702,13 @@ public interface ServiceConfig {
          * <p>Secret access key. Set this field together with <code>access_key_id</code>.</p>
          */
         public final String secretAccessKey;
+
+        public static class HetznerBuilder {
+            @Override
+            public String toString() {
+                return "HetznerBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -2501,6 +2752,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Hf implements ServiceConfig {
         /**
@@ -2557,6 +2809,13 @@ public interface ServiceConfig {
          */
         public final String token;
 
+        public static class HfBuilder {
+            @Override
+            public String toString() {
+                return "HfBuilder";
+            }
+        }
+
         @Override
         public String scheme() {
             return "hf";
@@ -2601,6 +2860,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Http implements ServiceConfig {
         /**
@@ -2623,6 +2883,13 @@ public interface ServiceConfig {
          * <p>username of this backend</p>
          */
         public final String username;
+
+        public static class HttpBuilder {
+            @Override
+            public String toString() {
+                return "HttpBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -2656,6 +2923,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class IbmCos implements ServiceConfig {
         /**
@@ -2691,6 +2959,13 @@ public interface ServiceConfig {
          * <p>Secret access key. Set this field together with <code>access_key_id</code>.</p>
          */
         public final String secretAccessKey;
+
+        public static class IbmCosBuilder {
+            @Override
+            public String toString() {
+                return "IbmCosBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -2729,6 +3004,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class IdriveE2 implements ServiceConfig {
         /**
@@ -2760,6 +3036,13 @@ public interface ServiceConfig {
          * <p>Secret access key. Set this field together with <code>access_key_id</code>.</p>
          */
         public final String secretAccessKey;
+
+        public static class IdriveE2Builder {
+            @Override
+            public String toString() {
+                return "IdriveE2Builder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -2795,6 +3078,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Ionos implements ServiceConfig {
         /**
@@ -2827,6 +3111,13 @@ public interface ServiceConfig {
          * <p>Secret access key. Set this field together with <code>access_key_id</code>.</p>
          */
         public final String secretAccessKey;
+
+        public static class IonosBuilder {
+            @Override
+            public String toString() {
+                return "IonosBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -2862,6 +3153,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Koofr implements ServiceConfig {
         /**
@@ -2881,6 +3173,13 @@ public interface ServiceConfig {
          * <p>All operations will happen under this root.</p>
          */
         public final String root;
+
+        public static class KoofrBuilder {
+            @Override
+            public String toString() {
+                return "KoofrBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -2907,6 +3206,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Lakefs implements ServiceConfig {
         /**
@@ -2939,6 +3239,13 @@ public interface ServiceConfig {
          * <p>This is required.</p>
          */
         public final String username;
+
+        public static class LakefsBuilder {
+            @Override
+            public String toString() {
+                return "LakefsBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -2975,6 +3282,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class LakefsS3 implements ServiceConfig {
         /**
@@ -3015,6 +3323,13 @@ public interface ServiceConfig {
          */
         public final String sessionToken;
 
+        public static class LakefsS3Builder {
+            @Override
+            public String toString() {
+                return "LakefsS3Builder";
+            }
+        }
+
         @Override
         public String scheme() {
             return "lakefs-s3";
@@ -3053,6 +3368,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Memcached implements ServiceConfig {
         /**
@@ -3087,6 +3403,13 @@ public interface ServiceConfig {
          * <p>Memcached username, optional.</p>
          */
         public final String username;
+
+        public static class MemcachedBuilder {
+            @Override
+            public String toString() {
+                return "MemcachedBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -3126,12 +3449,20 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Memory implements ServiceConfig {
         /**
          * <p>root of the backend.</p>
          */
         public final String root;
+
+        public static class MemoryBuilder {
+            @Override
+            public String toString() {
+                return "MemoryBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -3153,6 +3484,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class MiniMoka implements ServiceConfig {
         /**
@@ -3174,6 +3506,13 @@ public interface ServiceConfig {
          * <p>Refer to <a href="https://docs.rs/mini-moka/latest/mini_moka/sync/struct.CacheBuilder.html#method.time_to_live"><code>mini-moka::sync::CacheBuilder::time_to_live</code></a></p>
          */
         public final Duration timeToLive;
+
+        public static class MiniMokaBuilder {
+            @Override
+            public String toString() {
+                return "MiniMokaBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -3204,6 +3543,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Minio implements ServiceConfig {
         /**
@@ -3258,6 +3598,13 @@ public interface ServiceConfig {
          */
         public final Boolean skipSignature;
 
+        public static class MinioBuilder {
+            @Override
+            public String toString() {
+                return "MinioBuilder";
+            }
+        }
+
         @Override
         public String scheme() {
             return "minio";
@@ -3301,6 +3648,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Moka implements ServiceConfig {
         /**
@@ -3326,6 +3674,13 @@ public interface ServiceConfig {
          * <p>Refer to <a href="https://docs.rs/moka/latest/moka/future/struct.CacheBuilder.html#method.time_to_live"><code>moka::future::CacheBuilder::time_to_live</code></a></p>
          */
         public final Duration timeToLive;
+
+        public static class MokaBuilder {
+            @Override
+            public String toString() {
+                return "MokaBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -3359,6 +3714,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Mongodb implements ServiceConfig {
         /**
@@ -3385,6 +3741,13 @@ public interface ServiceConfig {
          * <p>value field of this backend</p>
          */
         public final String valueField;
+
+        public static class MongodbBuilder {
+            @Override
+            public String toString() {
+                return "MongodbBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -3421,6 +3784,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Mysql implements ServiceConfig {
         /**
@@ -3452,6 +3816,13 @@ public interface ServiceConfig {
          * <p>The value field name for mysql.</p>
          */
         public final String valueField;
+
+        public static class MysqlBuilder {
+            @Override
+            public String toString() {
+                return "MysqlBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -3485,6 +3856,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Neon implements ServiceConfig {
         /**
@@ -3517,6 +3889,13 @@ public interface ServiceConfig {
          * <p>Secret access key. Set this field together with <code>access_key_id</code>.</p>
          */
         public final String secretAccessKey;
+
+        public static class NeonBuilder {
+            @Override
+            public String toString() {
+                return "NeonBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -3552,6 +3931,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Obs implements ServiceConfig {
         /**
@@ -3620,6 +4000,13 @@ public interface ServiceConfig {
          */
         public final Boolean skipSignature;
 
+        public static class ObsBuilder {
+            @Override
+            public String toString() {
+                return "ObsBuilder";
+            }
+        }
+
         @Override
         public String scheme() {
             return "obs";
@@ -3667,6 +4054,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class ObsS3 implements ServiceConfig {
         /**
@@ -3702,6 +4090,13 @@ public interface ServiceConfig {
          * <p>Session token for temporary Huawei Cloud credentials. Requires both keys.</p>
          */
         public final String sessionToken;
+
+        public static class ObsS3Builder {
+            @Override
+            public String toString() {
+                return "ObsS3Builder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -3740,6 +4135,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Oci implements ServiceConfig {
         /**
@@ -3776,6 +4172,13 @@ public interface ServiceConfig {
          * <p>Secret access key. Set this field together with <code>access_key_id</code>.</p>
          */
         public final String secretAccessKey;
+
+        public static class OciBuilder {
+            @Override
+            public String toString() {
+                return "OciBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -3814,6 +4217,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Onedrive implements ServiceConfig {
         /**
@@ -3842,6 +4246,13 @@ public interface ServiceConfig {
          * <p>The root path for the OneDrive service for the file access</p>
          */
         public final String root;
+
+        public static class OnedriveBuilder {
+            @Override
+            public String toString() {
+                return "OnedriveBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -3878,12 +4289,20 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Opfs implements ServiceConfig {
         /**
          * <p>Root directory for this backend.</p>
          */
         public final String root;
+
+        public static class OpfsBuilder {
+            @Override
+            public String toString() {
+                return "OpfsBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -3905,6 +4324,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Oss implements ServiceConfig {
         /**
@@ -4043,6 +4463,13 @@ public interface ServiceConfig {
          */
         public final String stsEndpoint;
 
+        public static class OssBuilder {
+            @Override
+            public String toString() {
+                return "OssBuilder";
+            }
+        }
+
         @Override
         public String scheme() {
             return "oss";
@@ -4127,6 +4554,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class OssS3 implements ServiceConfig {
         /**
@@ -4162,6 +4590,13 @@ public interface ServiceConfig {
          * <p>Session token for temporary credentials. Requires both keys.</p>
          */
         public final String sessionToken;
+
+        public static class OssS3Builder {
+            @Override
+            public String toString() {
+                return "OssS3Builder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -4200,6 +4635,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Ovhcloud implements ServiceConfig {
         /**
@@ -4235,6 +4671,13 @@ public interface ServiceConfig {
          * <p>Secret access key. Set this field together with <code>access_key_id</code>.</p>
          */
         public final String secretAccessKey;
+
+        public static class OvhcloudBuilder {
+            @Override
+            public String toString() {
+                return "OvhcloudBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -4273,6 +4716,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Pcloud implements ServiceConfig {
         /**
@@ -4292,6 +4736,13 @@ public interface ServiceConfig {
          * <p>pCloud username.</p>
          */
         public final String username;
+
+        public static class PcloudBuilder {
+            @Override
+            public String toString() {
+                return "PcloudBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -4320,6 +4771,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Persy implements ServiceConfig {
         /**
@@ -4334,6 +4786,13 @@ public interface ServiceConfig {
          * <p>That name of the persy segment.</p>
          */
         public final String segment;
+
+        public static class PersyBuilder {
+            @Override
+            public String toString() {
+                return "PersyBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -4361,6 +4820,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Postgresql implements ServiceConfig {
         /**
@@ -4392,6 +4852,13 @@ public interface ServiceConfig {
          * <p>the value field of postgresql</p>
          */
         public final String valueField;
+
+        public static class PostgresqlBuilder {
+            @Override
+            public String toString() {
+                return "PostgresqlBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -4425,6 +4892,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Qingstor implements ServiceConfig {
         /**
@@ -4460,6 +4928,13 @@ public interface ServiceConfig {
          * <p>Bucket zone, used as the signing region.</p>
          */
         public final @NonNull String zone;
+
+        public static class QingstorBuilder {
+            @Override
+            public String toString() {
+                return "QingstorBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -4498,6 +4973,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class R2 implements ServiceConfig {
         /**
@@ -4548,6 +5024,13 @@ public interface ServiceConfig {
          */
         public final String sessionToken;
 
+        public static class R2Builder {
+            @Override
+            public String toString() {
+                return "R2Builder";
+            }
+        }
+
         @Override
         public String scheme() {
             return "r2";
@@ -4590,6 +5073,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Redb implements ServiceConfig {
         /**
@@ -4604,6 +5088,13 @@ public interface ServiceConfig {
          * <p>The table name for redb.</p>
          */
         public final String table;
+
+        public static class RedbBuilder {
+            @Override
+            public String toString() {
+                return "RedbBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -4631,6 +5122,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Redis implements ServiceConfig {
         /**
@@ -4681,6 +5173,13 @@ public interface ServiceConfig {
          */
         public final String username;
 
+        public static class RedisBuilder {
+            @Override
+            public String toString() {
+                return "RedisBuilder";
+            }
+        }
+
         @Override
         public String scheme() {
             return "redis";
@@ -4723,7 +5222,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
-    @ToString(exclude = "token")
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Remotestorage implements ServiceConfig {
         /**
@@ -4784,6 +5283,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Rustfs implements ServiceConfig {
         /**
@@ -4819,6 +5319,13 @@ public interface ServiceConfig {
          * <p>Secret access key. Set this field together with <code>access_key_id</code>.</p>
          */
         public final String secretAccessKey;
+
+        public static class RustfsBuilder {
+            @Override
+            public String toString() {
+                return "RustfsBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -4857,6 +5364,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class S3 implements ServiceConfig {
         /**
@@ -5153,6 +5661,13 @@ public interface ServiceConfig {
          */
         public final Boolean skipSignature;
 
+        public static class S3Builder {
+            @Override
+            public String toString() {
+                return "S3Builder";
+            }
+        }
+
         @Override
         public String scheme() {
             return "s3";
@@ -5295,6 +5810,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Scaleway implements ServiceConfig {
         /**
@@ -5330,6 +5846,13 @@ public interface ServiceConfig {
          * <p>Secret access key. Set this field together with <code>access_key_id</code>.</p>
          */
         public final String secretAccessKey;
+
+        public static class ScalewayBuilder {
+            @Override
+            public String toString() {
+                return "ScalewayBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -5368,6 +5891,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Seafile implements ServiceConfig {
         /**
@@ -5392,6 +5916,13 @@ public interface ServiceConfig {
          * <p>username of this backend.</p>
          */
         public final String username;
+
+        public static class SeafileBuilder {
+            @Override
+            public String toString() {
+                return "SeafileBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -5423,6 +5954,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Seaweedfs implements ServiceConfig {
         /**
@@ -5458,6 +5990,13 @@ public interface ServiceConfig {
          * <p>Secret access key. Set this field together with <code>access_key_id</code>.</p>
          */
         public final String secretAccessKey;
+
+        public static class SeaweedfsBuilder {
+            @Override
+            public String toString() {
+                return "SeaweedfsBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -5496,7 +6035,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
-    @ToString(exclude = "password")
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Sftp implements ServiceConfig {
         /**
@@ -5598,6 +6137,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Sled implements ServiceConfig {
         /**
@@ -5612,6 +6152,13 @@ public interface ServiceConfig {
          * <p>The tree for sled.</p>
          */
         public final String tree;
+
+        public static class SledBuilder {
+            @Override
+            public String toString() {
+                return "SledBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -5639,6 +6186,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Spaces implements ServiceConfig {
         /**
@@ -5679,6 +6227,13 @@ public interface ServiceConfig {
          * <p>Secret access key. Set this field together with <code>access_key_id</code>.</p>
          */
         public final String secretAccessKey;
+
+        public static class SpacesBuilder {
+            @Override
+            public String toString() {
+                return "SpacesBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -5722,6 +6277,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Sqlite implements ServiceConfig {
         /**
@@ -5756,6 +6312,13 @@ public interface ServiceConfig {
          */
         public final String valueField;
 
+        public static class SqliteBuilder {
+            @Override
+            public String toString() {
+                return "SqliteBuilder";
+            }
+        }
+
         @Override
         public String scheme() {
             return "sqlite";
@@ -5788,6 +6351,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Storj implements ServiceConfig {
         /**
@@ -5819,6 +6383,13 @@ public interface ServiceConfig {
          * <p>Secret access key. Set this field together with <code>access_key_id</code>.</p>
          */
         public final String secretAccessKey;
+
+        public static class StorjBuilder {
+            @Override
+            public String toString() {
+                return "StorjBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -5854,6 +6425,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Supabase implements ServiceConfig {
         /**
@@ -5896,6 +6468,13 @@ public interface ServiceConfig {
          */
         public final String sessionToken;
 
+        public static class SupabaseBuilder {
+            @Override
+            public String toString() {
+                return "SupabaseBuilder";
+            }
+        }
+
         @Override
         public String scheme() {
             return "supabase";
@@ -5936,6 +6515,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Surrealdb implements ServiceConfig {
         /**
@@ -5974,6 +6554,13 @@ public interface ServiceConfig {
          * <p>The value field for surrealdb.</p>
          */
         public final String valueField;
+
+        public static class SurrealdbBuilder {
+            @Override
+            public String toString() {
+                return "SurrealdbBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -6019,7 +6606,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
-    @ToString(exclude = {"password", "token", "tempUrlKey"})
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Swift implements ServiceConfig {
         /**
@@ -6139,6 +6726,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class SwiftS3api implements ServiceConfig {
         /**
@@ -6174,6 +6762,13 @@ public interface ServiceConfig {
          * <p>S3 secret access key, such as the secret from a Keystone EC2 credential.</p>
          */
         public final String secretAccessKey;
+
+        public static class SwiftS3apiBuilder {
+            @Override
+            public String toString() {
+                return "SwiftS3apiBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -6212,6 +6807,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Tigris implements ServiceConfig {
         /**
@@ -6251,6 +6847,13 @@ public interface ServiceConfig {
          * <p>Session token for temporary credentials. Requires both access keys.</p>
          */
         public final String sessionToken;
+
+        public static class TigrisBuilder {
+            @Override
+            public String toString() {
+                return "TigrisBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -6294,6 +6897,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Tos implements ServiceConfig {
         /**
@@ -6364,6 +6968,13 @@ public interface ServiceConfig {
          */
         public final Boolean skipSignature;
 
+        public static class TosBuilder {
+            @Override
+            public String toString() {
+                return "TosBuilder";
+            }
+        }
+
         @Override
         public String scheme() {
             return "tos";
@@ -6406,6 +7017,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class TosS3 implements ServiceConfig {
         /**
@@ -6437,6 +7049,13 @@ public interface ServiceConfig {
          * <p>TOS secret access key.</p>
          */
         public final String secretAccessKey;
+
+        public static class TosS3Builder {
+            @Override
+            public String toString() {
+                return "TosS3Builder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -6470,6 +7089,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Upyun implements ServiceConfig {
         /**
@@ -6489,6 +7109,13 @@ public interface ServiceConfig {
          * <p>All operations will happen under this root.</p>
          */
         public final String root;
+
+        public static class UpyunBuilder {
+            @Override
+            public String toString() {
+                return "UpyunBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -6517,6 +7144,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class VercelArtifacts implements ServiceConfig {
         /**
@@ -6538,6 +7166,13 @@ public interface ServiceConfig {
          * is appended to all API requests.</p>
          */
         public final String teamSlug;
+
+        public static class VercelArtifactsBuilder {
+            @Override
+            public String toString() {
+                return "VercelArtifactsBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -6568,6 +7203,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class VercelBlob implements ServiceConfig {
         /**
@@ -6579,6 +7215,13 @@ public interface ServiceConfig {
          * <p>vercel blob token.</p>
          */
         public final String token;
+
+        public static class VercelBlobBuilder {
+            @Override
+            public String toString() {
+                return "VercelBlobBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -6603,6 +7246,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Wasabi implements ServiceConfig {
         /**
@@ -6644,6 +7288,13 @@ public interface ServiceConfig {
          */
         public final String sessionToken;
 
+        public static class WasabiBuilder {
+            @Override
+            public String toString() {
+                return "WasabiBuilder";
+            }
+        }
+
         @Override
         public String scheme() {
             return "wasabi";
@@ -6684,6 +7335,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Webdav implements ServiceConfig {
         /**
@@ -6757,6 +7409,13 @@ public interface ServiceConfig {
          */
         public final String username;
 
+        public static class WebdavBuilder {
+            @Override
+            public String toString() {
+                return "WebdavBuilder";
+            }
+        }
+
         @Override
         public String scheme() {
             return "webdav";
@@ -6810,6 +7469,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Webhdfs implements ServiceConfig {
         /**
@@ -6836,6 +7496,13 @@ public interface ServiceConfig {
          * <p>Name of the user for webhdfs.</p>
          */
         public final String userName;
+
+        public static class WebhdfsBuilder {
+            @Override
+            public String toString() {
+                return "WebhdfsBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -6872,6 +7539,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(onlyExplicitlyIncluded = true)
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class YandexDisk implements ServiceConfig {
         /**
@@ -6883,6 +7551,13 @@ public interface ServiceConfig {
          * <p>All operations will happen under this root.</p>
          */
         public final String root;
+
+        public static class YandexDiskBuilder {
+            @Override
+            public String toString() {
+                return "YandexDiskBuilder";
+            }
+        }
 
         @Override
         public String scheme() {

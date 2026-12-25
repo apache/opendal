@@ -373,7 +373,6 @@ TEST(OptionsTest, ReadOptionsPositionalInitializerReachesBridge) {
       /*content_length_hint=*/std::uint64_t{42},
       /*concurrent=*/4,
       /*chunk=*/16,
-      /*gap=*/32,
       /*override_content_type=*/"override_content_type",
       /*override_cache_control=*/"override_cache_control",
       /*override_content_disposition=*/"override_content_disposition",
@@ -402,8 +401,6 @@ TEST(OptionsTest, ReadOptionsPositionalInitializerReachesBridge) {
   EXPECT_EQ(ffi.concurrent, std::size_t{4});
   EXPECT_TRUE(ffi.chunk.has_value);
   EXPECT_EQ(ffi.chunk.value, std::size_t{16});
-  EXPECT_TRUE(ffi.gap.has_value);
-  EXPECT_EQ(ffi.gap.value, std::size_t{32});
   EXPECT_TRUE(ffi.override_content_type.has_value);
   EXPECT_EQ(std::string(ffi.override_content_type.value),
             "override_content_type");
@@ -418,24 +415,24 @@ TEST(OptionsTest, ReadOptionsPositionalInitializerReachesBridge) {
 TEST(OptionsTest, ReadOptionsStructuredBindingsKeepMemberOrder) {
   opendal::ReadOptions options;
   auto &[range, version, if_match, if_none_match, if_modified_since,
-         if_unmodified_since, content_length_hint, concurrent, chunk, gap,
+         if_unmodified_since, content_length_hint, concurrent, chunk,
          override_content_type, override_cache_control,
          override_content_disposition] = options;
 
   static_assert(
       std::is_same_v<
-          std::tuple<
-              decltype(range), decltype(version), decltype(if_match),
-              decltype(if_none_match), decltype(if_modified_since),
-              decltype(if_unmodified_since), decltype(content_length_hint),
-              decltype(concurrent), decltype(chunk), decltype(gap),
-              decltype(override_content_type), decltype(override_cache_control),
-              decltype(override_content_disposition)>,
+          std::tuple<decltype(range), decltype(version), decltype(if_match),
+                     decltype(if_none_match), decltype(if_modified_since),
+                     decltype(if_unmodified_since),
+                     decltype(content_length_hint), decltype(concurrent),
+                     decltype(chunk), decltype(override_content_type),
+                     decltype(override_cache_control),
+                     decltype(override_content_disposition)>,
           std::tuple<opendal::ReadRange, OptionalString, OptionalString,
                      OptionalString, OptionalTimestamp, OptionalTimestamp,
                      std::optional<std::uint64_t>, std::size_t,
-                     std::optional<std::size_t>, std::optional<std::size_t>,
-                     OptionalString, OptionalString, OptionalString>>);
+                     std::optional<std::size_t>, OptionalString, OptionalString,
+                     OptionalString>>);
 
   EXPECT_EQ(&range, &options.range);
   EXPECT_EQ(&version, &options.version);
@@ -446,7 +443,6 @@ TEST(OptionsTest, ReadOptionsStructuredBindingsKeepMemberOrder) {
   EXPECT_EQ(&content_length_hint, &options.content_length_hint);
   EXPECT_EQ(&concurrent, &options.concurrent);
   EXPECT_EQ(&chunk, &options.chunk);
-  EXPECT_EQ(&gap, &options.gap);
   EXPECT_EQ(&override_content_type, &options.override_content_type);
   EXPECT_EQ(&override_cache_control, &options.override_cache_control);
   EXPECT_EQ(&override_content_disposition,
@@ -469,7 +465,6 @@ TEST(OptionsTest, DefaultReadOptionsReachBridgeAbsent) {
   EXPECT_FALSE(ffi.content_length_hint.has_value);
   EXPECT_EQ(ffi.concurrent, std::size_t{0});
   EXPECT_FALSE(ffi.chunk.has_value);
-  EXPECT_FALSE(ffi.gap.has_value);
   EXPECT_FALSE(ffi.override_content_type.has_value);
   EXPECT_FALSE(ffi.override_cache_control.has_value);
   EXPECT_FALSE(ffi.override_content_disposition.has_value);
@@ -557,14 +552,11 @@ TEST(OptionsTest, ReadOptionsSucceedOnMemory) {
   opendal::ReadOptions concurrent;
   concurrent.chunk = 3;
   concurrent.concurrent = 2;
-  opendal::ReadOptions gap;
-  gap.gap = 0;
   opendal::ReadOptions overrides;
   overrides.override_content_type = "text/plain";
   overrides.override_cache_control = "no-cache";
   overrides.override_content_disposition = "attachment";
-  for (const auto &options :
-       {content_length_hint, concurrent, gap, overrides}) {
+  for (const auto &options : {content_length_hint, concurrent, overrides}) {
     EXPECT_EQ(op.Read("read_succeed", options), "0123456789");
   }
 
@@ -665,7 +657,6 @@ TEST(OptionsTest, ReaderOptionsPositionalInitializerReachesBridge) {
       /*content_length_hint=*/std::uint64_t{42},
       /*concurrent=*/4,
       /*chunk=*/16,
-      /*gap=*/32,
       /*prefetch=*/8,
   };
 
@@ -689,15 +680,13 @@ TEST(OptionsTest, ReaderOptionsPositionalInitializerReachesBridge) {
   EXPECT_EQ(ffi.concurrent, std::size_t{4});
   EXPECT_TRUE(ffi.chunk.has_value);
   EXPECT_EQ(ffi.chunk.value, std::size_t{16});
-  EXPECT_TRUE(ffi.gap.has_value);
-  EXPECT_EQ(ffi.gap.value, std::size_t{32});
   EXPECT_EQ(ffi.prefetch, std::size_t{8});
 }
 
 TEST(OptionsTest, ReaderOptionsStructuredBindingsKeepMemberOrder) {
   opendal::ReaderOptions options;
   auto &[version, if_match, if_none_match, if_modified_since,
-         if_unmodified_since, content_length_hint, concurrent, chunk, gap,
+         if_unmodified_since, content_length_hint, concurrent, chunk,
          prefetch] = options;
 
   static_assert(std::is_same_v<
@@ -705,11 +694,10 @@ TEST(OptionsTest, ReaderOptionsStructuredBindingsKeepMemberOrder) {
                            decltype(if_none_match), decltype(if_modified_since),
                            decltype(if_unmodified_since),
                            decltype(content_length_hint), decltype(concurrent),
-                           decltype(chunk), decltype(gap), decltype(prefetch)>,
+                           decltype(chunk), decltype(prefetch)>,
                 std::tuple<OptionalString, OptionalString, OptionalString,
                            OptionalTimestamp, OptionalTimestamp,
                            std::optional<std::uint64_t>, std::size_t,
-                           std::optional<std::size_t>,
                            std::optional<std::size_t>, std::size_t>>);
 
   EXPECT_EQ(&version, &options.version);
@@ -720,7 +708,6 @@ TEST(OptionsTest, ReaderOptionsStructuredBindingsKeepMemberOrder) {
   EXPECT_EQ(&content_length_hint, &options.content_length_hint);
   EXPECT_EQ(&concurrent, &options.concurrent);
   EXPECT_EQ(&chunk, &options.chunk);
-  EXPECT_EQ(&gap, &options.gap);
   EXPECT_EQ(&prefetch, &options.prefetch);
 }
 
@@ -737,7 +724,6 @@ TEST(OptionsTest, DefaultReaderOptionsReachBridgeAbsent) {
   EXPECT_FALSE(ffi.content_length_hint.has_value);
   EXPECT_EQ(ffi.concurrent, std::size_t{0});
   EXPECT_FALSE(ffi.chunk.has_value);
-  EXPECT_FALSE(ffi.gap.has_value);
   EXPECT_EQ(ffi.prefetch, std::size_t{0});
 }
 
@@ -827,10 +813,8 @@ TEST(OptionsTest, ReaderOptionsSucceedOnMemory) {
   concurrent.prefetch = 1;
   opendal::ReaderOptions no_chunk;
   no_chunk.chunk = 0;
-  opendal::ReaderOptions gap;
-  gap.gap = 0;
-  for (const auto &options : {opendal::ReaderOptions{}, content_length_hint,
-                              concurrent, no_chunk, gap}) {
+  for (const auto &options :
+       {opendal::ReaderOptions{}, content_length_hint, concurrent, no_chunk}) {
     auto reader = op.GetReader("reader_succeed", options);
     EXPECT_EQ(ReadToEnd(reader, 4), "0123456789");
   }

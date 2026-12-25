@@ -209,7 +209,6 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
             ("if_unmodified_since", Repr::Millis, "t"),
             ("concurrent", Repr::Usize, "concurrent"),
             ("chunk", Repr::OptionalUsize, "chunk"),
-            ("gap", Repr::OptionalUsize, "gap"),
             ("content_length_hint", Repr::OptionalU64, "length"),
             ("override_content_type", Repr::String, "contentType"),
             ("override_cache_control", Repr::String, "cacheControl"),
@@ -220,8 +219,7 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
             ),
         ],
         binding_note: None,
-        // Core documents `range` in Rust range syntax, and `gap` as how
-        // `Reader::fetch` merges ranges, which C and Go do not expose.
+        // C and Go represent the Rust range as an offset and length.
         docs: &[
             (
                 "offset",
@@ -241,13 +239,6 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
                     "A `length` of `0` validates the other options, then returns an empty",
                     "buffer without accessing storage. Without a read limit, a positive",
                     "`length` requires the full requested range.",
-                ],
-            ),
-            (
-                "gap",
-                &[
-                    "A read selects one byte range, so `gap`, which merges nearby ranges, has",
-                    "no effect.",
                 ],
             ),
         ],
@@ -272,19 +263,10 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
             ("content_length_hint", Repr::OptionalU64, "length"),
             ("concurrent", Repr::Usize, "concurrent"),
             ("chunk", Repr::OptionalUsize, "chunk"),
-            ("gap", Repr::OptionalUsize, "gap"),
             ("prefetch", Repr::Usize, "prefetch"),
         ],
         binding_note: None,
-        // Core documents `gap` as how `Reader::fetch` merges ranges, which C
-        // and Go do not expose.
-        docs: &[(
-            "gap",
-            &[
-                "The reader reads the whole file as one range, so `gap`, which merges nearby",
-                "ranges, has no effect.",
-            ],
-        )],
+        docs: &[],
         // C and Go readers read the whole file, without a suffix range or
         // `Reader::fetch`, so creating one with a positive `chunk` and no
         // `content_length_hint` stats the file before it returns. Seeking one
@@ -1528,10 +1510,7 @@ mod tests {
 
                 let detail = format!("Details for {}.{name}.", spec.core);
                 for (doc, lang) in [(&setter_doc, Lang::C), (&option_doc, Lang::Go)] {
-                    if let Some(own) = own_paragraphs(spec.core, name, lang) {
-                        assert_eq!(doc[1..=own.len()], own, "{}::{name}", spec.core);
-                        assert!(!doc.contains(&detail), "{}::{name}", spec.core);
-                    } else if repr == Repr::Metadata {
+                    if repr == Repr::Metadata {
                         let field = core_field(core, name, repr).unwrap();
                         let lines = binding_doc(&field.doc, spec, &names(), lang);
                         let expected = paragraphs(lines.iter().map(String::as_str));
@@ -1575,28 +1554,6 @@ mod tests {
             assert!(lifecycle.contains(&format!("`{c_name}_free()`")));
             assert!(lifecycle.contains("Pass NULL to an operation to use its default options."));
         }
-    }
-
-    /// The docs that replace core's doc of a field, one entry per paragraph,
-    /// as written for review: C and Go reads and readers read a single range,
-    /// so `gap` does nothing.
-    fn own_paragraphs(core: &str, name: &str, lang: Lang) -> Option<Vec<String>> {
-        let doc = match (core, name, lang) {
-            ("ReadOptions", "gap", Lang::C) => {
-                "A read selects one byte range, so `gap`, which merges nearby ranges, has no effect."
-            }
-            ("ReadOptions", "gap", Lang::Go) => {
-                "A read selects one byte range, so `ReadWithGap`, which merges nearby ranges, has no effect."
-            }
-            ("ReaderOptions", "gap", Lang::C) => {
-                "The reader reads the whole file as one range, so `gap`, which merges nearby ranges, has no effect."
-            }
-            ("ReaderOptions", "gap", Lang::Go) => {
-                "The reader reads the whole file as one range, so `ReaderWithGap`, which merges nearby ranges, has no effect."
-            }
-            _ => return None,
-        };
-        Some(vec![doc.to_owned()])
     }
 
     /// The C setters and Go options for core `range` carry the
@@ -2402,13 +2359,11 @@ mod tests {
             ("DeleterWithConcurrent", true),
             ("ReadWithConcurrent", true),
             ("ReadWithChunk", true),
-            ("ReadWithGap", true),
             ("ReadWithContentLengthHint", false),
             ("ReadWithLimit", false),
             ("ReaderWithContentLengthHint", false),
             ("ReaderWithConcurrent", true),
             ("ReaderWithChunk", true),
-            ("ReaderWithGap", true),
             ("ReaderWithPrefetch", true),
             ("WriteWithAppend", false),
             ("WriteWithIfNotExists", false),
@@ -2859,12 +2814,6 @@ mod tests {
             ),
             (
                 "ReadOptions",
-                "gap",
-                OptionKind::OptionU64,
-                "`gap` has kind OptionU64",
-            ),
-            (
-                "ReadOptions",
                 "content_length_hint",
                 OptionKind::OptionUsize,
                 "`content_length_hint` has kind OptionUsize",
@@ -2898,12 +2847,6 @@ mod tests {
                 "chunk",
                 OptionKind::OptionU64,
                 "`chunk` has kind OptionU64",
-            ),
-            (
-                "ReaderOptions",
-                "gap",
-                OptionKind::Usize,
-                "`gap` has kind Usize",
             ),
             (
                 "ReaderOptions",

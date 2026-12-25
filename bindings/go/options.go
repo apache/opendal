@@ -1073,18 +1073,6 @@ func ReadWithChunk(chunk uint) WithReadFn {
 	}
 }
 
-// ReadWithGap sets the gap option.
-//
-// A read selects one byte range, so `ReadWithGap`, which merges nearby ranges, has
-// no effect.
-//
-// A value of 0 leaves it unset.
-func ReadWithGap(gap uint) WithReadFn {
-	return func(o *readOptions) {
-		o.gap = gap
-	}
-}
-
 // ReadWithContentLengthHint sets the content_length_hint option.
 //
 // Known content length of the object.
@@ -1149,7 +1137,6 @@ type readOptions struct {
 	ifUnmodifiedSince          *time.Time
 	concurrent                 uint
 	chunk                      uint
-	gap                        uint
 	contentLengthHint          *uint64
 	overrideContentType        *string
 	overrideCacheControl       *string
@@ -1238,9 +1225,6 @@ func newOpendalReadOptions(ffi *bindings, o *readOptions) (*opendalReadOptions, 
 	}
 	if o.chunk != 0 {
 		ffi.cReadOptionsSetChunk(cOpts, o.chunk)
-	}
-	if o.gap != 0 {
-		ffi.cReadOptionsSetGap(cOpts, o.gap)
 	}
 	if o.contentLengthHint != nil {
 		ffi.cReadOptionsSetContentLengthHint(cOpts, *o.contentLengthHint)
@@ -1494,18 +1478,6 @@ func ReaderWithChunk(chunk uint) WithReaderFn {
 	}
 }
 
-// ReaderWithGap sets the gap option.
-//
-// The reader reads the whole file as one range, so `ReaderWithGap`, which merges nearby
-// ranges, has no effect.
-//
-// A value of 0 leaves it unset.
-func ReaderWithGap(gap uint) WithReaderFn {
-	return func(o *readerOptions) {
-		o.gap = gap
-	}
-}
-
 // ReaderWithPrefetch sets the prefetch option.
 //
 // Controls read-ahead during concurrent range reads.
@@ -1537,7 +1509,6 @@ type readerOptions struct {
 	contentLengthHint *uint64
 	concurrent        uint
 	chunk             uint
-	gap               uint
 	prefetch          uint
 }
 
@@ -1615,9 +1586,6 @@ func newOpendalReaderOptions(ffi *bindings, o *readerOptions) (*opendalReaderOpt
 	}
 	if o.chunk != 0 {
 		ffi.cReaderOptionsSetChunk(cOpts, o.chunk)
-	}
-	if o.gap != 0 {
-		ffi.cReaderOptionsSetGap(cOpts, o.gap)
 	}
 	if o.prefetch != 0 {
 		ffi.cReaderOptionsSetPrefetch(cOpts, o.prefetch)
@@ -2810,7 +2778,6 @@ type optionsBindings struct {
 	cReadOptionsSetIfUnmodifiedSince          func(*opendalReadOptions, int64)
 	cReadOptionsSetConcurrent                 func(*opendalReadOptions, uint)
 	cReadOptionsSetChunk                      func(*opendalReadOptions, uint)
-	cReadOptionsSetGap                        func(*opendalReadOptions, uint)
 	cReadOptionsSetContentLengthHint          func(*opendalReadOptions, uint64)
 	cReadOptionsSetOverrideContentType        func(*opendalReadOptions, *byte)
 	cReadOptionsSetOverrideCacheControl       func(*opendalReadOptions, *byte)
@@ -2827,7 +2794,6 @@ type optionsBindings struct {
 	cReaderOptionsSetContentLengthHint        func(*opendalReaderOptions, uint64)
 	cReaderOptionsSetConcurrent               func(*opendalReaderOptions, uint)
 	cReaderOptionsSetChunk                    func(*opendalReaderOptions, uint)
-	cReaderOptionsSetGap                      func(*opendalReaderOptions, uint)
 	cReaderOptionsSetPrefetch                 func(*opendalReaderOptions, uint)
 	cReaderOptionsFree                        func(*opendalReaderOptions)
 	cWriteOptionsNew                          func() *opendalWriteOptions
@@ -2922,7 +2888,6 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_read_options_set_if_unmodified_since", &ffi.cReadOptionsSetIfUnmodifiedSince},
 		{"opendal_read_options_set_concurrent", &ffi.cReadOptionsSetConcurrent},
 		{"opendal_read_options_set_chunk", &ffi.cReadOptionsSetChunk},
-		{"opendal_read_options_set_gap", &ffi.cReadOptionsSetGap},
 		{"opendal_read_options_set_content_length_hint", &ffi.cReadOptionsSetContentLengthHint},
 		{"opendal_read_options_set_override_content_type", &ffi.cReadOptionsSetOverrideContentType},
 		{"opendal_read_options_set_override_cache_control", &ffi.cReadOptionsSetOverrideCacheControl},
@@ -2939,7 +2904,6 @@ func (ffi *optionsBindings) symbols() []ffiSymbol {
 		{"opendal_reader_options_set_content_length_hint", &ffi.cReaderOptionsSetContentLengthHint},
 		{"opendal_reader_options_set_concurrent", &ffi.cReaderOptionsSetConcurrent},
 		{"opendal_reader_options_set_chunk", &ffi.cReaderOptionsSetChunk},
-		{"opendal_reader_options_set_gap", &ffi.cReaderOptionsSetGap},
 		{"opendal_reader_options_set_prefetch", &ffi.cReaderOptionsSetPrefetch},
 		{"opendal_reader_options_free", &ffi.cReaderOptionsFree},
 		{"opendal_write_options_new", &ffi.cWriteOptionsNew},

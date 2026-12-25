@@ -259,6 +259,10 @@ mod tests {
         assert_eq!(kind("concurrent"), OptionKind::Usize);
         assert_eq!(kind("chunk"), OptionKind::OptionUsize);
 
+        let fetch = structs.iter().find(|s| s.name == "FetchOptions").unwrap();
+        let gap = fetch.fields.iter().find(|f| f.name == "gap").unwrap();
+        assert_eq!(gap.kind, OptionKind::Usize);
+
         let write = structs.iter().find(|s| s.name == "WriteOptions").unwrap();
         let kind = |name: &str| write.fields.iter().find(|f| f.name == name).unwrap().kind;
         assert_eq!(kind("append"), OptionKind::Bool);

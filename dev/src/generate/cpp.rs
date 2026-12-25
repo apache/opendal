@@ -630,37 +630,26 @@ const OPTIONS: &[OptionsSpec] = {
                 ("content_length_hint", OptionU64),
                 ("concurrent", Usize),
                 ("chunk", OptionUsize),
-                ("gap", OptionUsize),
                 ("override_content_type", OptionString),
                 ("override_cache_control", OptionString),
                 ("override_content_disposition", OptionString),
             ],
             cpp_doc: &[],
-            // Core documents `range` in Rust range syntax, and `gap` for
-            // `Reader::fetch`, which C++ does not expose.
-            cpp_member_docs: &[
-                (
-                    "range",
-                    &[
-                        "Read only this byte range of the file. For a file of `n` bytes:",
-                        "",
-                        "- `ReadRange::Full()`, the default, reads bytes `[0, n)`.",
-                        "- `ReadRange::Offset(1024)` reads bytes `[1024, n)`.",
-                        "- `ReadRange::Range(0, 1024)` reads bytes `[0, 1024)`.",
-                        "- `ReadRange::Suffix(1024)` reads the last `min(1024, n)` bytes.",
-                        "",
-                        "A `ReadRange::Range` whose `end` is not after `start` reads nothing. Otherwise, a",
-                        "`ReadRange::Range` whose `end` is past the end of the file fails the read.",
-                    ],
-                ),
-                (
-                    "gap",
-                    &[
-                        "Each call to `opendal::Operator::Read` reads a single byte range, so `gap`",
-                        "has no effect.",
-                    ],
-                ),
-            ],
+            // Document the C++ ReadRange constructors instead of Rust range syntax.
+            cpp_member_docs: &[(
+                "range",
+                &[
+                    "Read only this byte range of the file. For a file of `n` bytes:",
+                    "",
+                    "- `ReadRange::Full()`, the default, reads bytes `[0, n)`.",
+                    "- `ReadRange::Offset(1024)` reads bytes `[1024, n)`.",
+                    "- `ReadRange::Range(0, 1024)` reads bytes `[0, 1024)`.",
+                    "- `ReadRange::Suffix(1024)` reads the last `min(1024, n)` bytes.",
+                    "",
+                    "A `ReadRange::Range` whose `end` is not after `start` reads nothing. Otherwise, a",
+                    "`ReadRange::Range` whose `end` is past the end of the file fails the read.",
+                ],
+            )],
             // C++ does not expose `limit` yet, and has no presign API.
             cpp_rewrites: &[
                 (
@@ -682,27 +671,17 @@ const OPTIONS: &[OptionsSpec] = {
                 ("content_length_hint", OptionU64),
                 ("concurrent", Usize),
                 ("chunk", OptionUsize),
-                ("gap", OptionUsize),
                 ("prefetch", Usize),
             ],
             cpp_doc: &[],
-            cpp_member_docs: &[
-                (
-                    "chunk",
-                    &[
-                        "Set the chunk size in bytes. An omitted value or `0` reads the selected range in a single request.",
-                        "",
-                        "`opendal::Reader::Read` and `opendal::Reader::ReadAt` read a range with an end, so a positive `chunk` does not make them stat the file.",
-                    ],
-                ),
-                (
-                    "gap",
-                    &[
-                        "Each call to `opendal::Reader::Read` or `opendal::Reader::ReadAt` reads a",
-                        "single byte range, so `gap` has no effect.",
-                    ],
-                ),
-            ],
+            cpp_member_docs: &[(
+                "chunk",
+                &[
+                    "Set the chunk size in bytes. An omitted value or `0` reads the selected range in a single request.",
+                    "",
+                    "`opendal::Reader::Read` and `opendal::Reader::ReadAt` read a range with an end, so a positive `chunk` does not make them stat the file.",
+                ],
+            )],
             // `Operator::GetReader` stats the file before it creates the
             // reader, unless `content_length_hint` is set, so each condition
             // also needs its stat capability. `Reader::Read` and `Seek` take
@@ -1667,7 +1646,6 @@ mod tests {
                     "std::optional<std::uint64_t> content_length_hint;",
                     "std::size_t concurrent{0};",
                     "std::optional<std::size_t> chunk;",
-                    "std::optional<std::size_t> gap;",
                 ][..],
             ),
             (
@@ -1676,7 +1654,6 @@ mod tests {
                     "std::optional<std::uint64_t> content_length_hint;",
                     "std::size_t concurrent{0};",
                     "std::optional<std::size_t> chunk;",
-                    "std::optional<std::size_t> gap;",
                     "std::size_t prefetch{0};",
                 ][..],
             ),
@@ -1797,7 +1774,7 @@ mod tests {
                 let detail = format!("Details for {}.{field}.", spec.name);
                 let uses_core = !matches!(
                     (spec.name, *field),
-                    ("ReadOptions", "range" | "gap") | ("ReaderOptions", "chunk" | "gap")
+                    ("ReadOptions", "range") | ("ReaderOptions", "chunk")
                 );
                 assert_eq!(
                     doc.contains(&detail.as_str()),
@@ -1857,8 +1834,6 @@ mod tests {
                 "range",
                 "`ReadRange::Suffix(1024)` reads the last `min(1024, n)` bytes",
             ),
-            ("ReadOptions", "gap", "so `gap` has no effect"),
-            ("ReaderOptions", "gap", "so `gap` has no effect"),
             (
                 "ReaderOptions",
                 "concurrent",
@@ -2663,12 +2638,6 @@ class Operator {
             ),
             (
                 "ReaderOptions",
-                "gap",
-                OptionU64,
-                "core `ReaderOptions::gap` has kind OptionU64, but OPTIONS lists OptionUsize",
-            ),
-            (
-                "ReaderOptions",
                 "prefetch",
                 OptionUsize,
                 "core `ReaderOptions::prefetch` has kind OptionUsize, but OPTIONS lists Usize",
@@ -2929,14 +2898,14 @@ class Operator {
             brief: "",
             fields: &[("version", OptionString)],
             cpp_doc: &[],
-            cpp_member_docs: &[("gap", &["Has no effect."])],
+            cpp_member_docs: &[("chunk", &["Set the chunk size."])],
             cpp_rewrites: &[],
         };
         assert_eq!(
             options_models(&parsed, &[stale], &core_names())
                 .unwrap_err()
                 .to_string(),
-            "the C++ doc of `ReadOptions::gap` documents no listed member"
+            "the C++ doc of `ReadOptions::chunk` documents no listed member"
         );
     }
 

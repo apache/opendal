@@ -135,7 +135,9 @@ backend listing starts at the operator root.
 
 `OpendalStore` coalesces ranges separated by up to 1 MiB by default, matching
 `object_store::OBJECT_STORE_COALESCE_DEFAULT`. Workloads that need to limit
-over-fetching can configure the gap when constructing the store:
+over-fetching can configure the gap when constructing the store. `get_ranges`
+applies it to each `Reader::fetch_with` call, including retries with ranges
+clipped to the file size.
 
 ```rust
 let object_store = OpendalStore::new(operator).with_get_ranges_gap(0);

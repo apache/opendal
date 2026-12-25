@@ -494,7 +494,6 @@ const READ_OPTIONS: JsOptions = JsOptions {
         ("version", Js::String),
         ("concurrent", Js::Count),
         ("chunk", Js::U32),
-        ("gap", Js::UsizeBigInt),
         ("range", Js::OffsetSize),
         ("if_match", Js::String),
         ("if_none_match", Js::String),
@@ -513,8 +512,7 @@ const READ_OPTIONS: JsOptions = JsOptions {
         ("override_cache_control", "cache_control"),
         ("override_content_disposition", "content_disposition"),
     ],
-    // Core documents how `Reader::fetch` merges ranges, which JS does not
-    // expose, and documents `range` in Rust range syntax.
+    // JavaScript exposes the Rust range as `offset` and `size`.
     docs: &[
         (
             "chunk",
@@ -526,12 +524,6 @@ const READ_OPTIONS: JsOptions = JsOptions {
                 "and conditions, and needs their stat capabilities, such as",
                 "`Capability.statWithIfModifiedSince` for `ifModifiedSince`. Missing stat support",
                 "fails the read with an error of kind `Unsupported`.",
-            ],
-        ),
-        (
-            "gap",
-            &[
-                "Each call to `read()` or `readSync()` reads a single byte range, so `gap` has no effect.",
             ],
         ),
         (
@@ -592,7 +584,6 @@ const READER_OPTIONS: JsOptions = JsOptions {
         ("concurrent", Js::Count),
         ("chunk", Js::U32),
         ("prefetch", Js::U32OrZero),
-        ("gap", Js::UsizeBigInt),
         ("if_match", Js::String),
         ("if_none_match", Js::String),
         ("if_modified_since", Js::Timestamp),
@@ -602,29 +593,18 @@ const READER_OPTIONS: JsOptions = JsOptions {
         ("content_length_hint", Js::U64BigInt),
     ],
     renamed: &[],
-    // Core documents how `Reader::fetch` merges ranges, which JS does not
-    // expose.
-    docs: &[
-        (
-            "chunk",
-            &[
-                "Set the chunk size in bytes. An omitted value or `0` reads the file in a single request.",
-                "",
-                "`reader()` and `readerSync()` with a positive `chunk` first stat the file to learn",
-                "its length, unless `contentLengthHint` is set. That stat carries the version and",
-                "conditions. Missing stat support for any of them fails reader creation with an",
-                "error of kind `Unsupported`. For example, `ifModifiedSince`",
-                "requires `Capability.statWithIfModifiedSince`.",
-            ],
-        ),
-        (
-            "gap",
-            &[
-                "Readers returned by `reader()` and `readerSync()` read the whole file as one range, so",
-                "`gap`, which merges nearby ranges, has no effect.",
-            ],
-        ),
-    ],
+    docs: &[(
+        "chunk",
+        &[
+            "Set the chunk size in bytes. An omitted value or `0` reads the file in a single request.",
+            "",
+            "`reader()` and `readerSync()` with a positive `chunk` first stat the file to learn",
+            "its length, unless `contentLengthHint` is set. That stat carries the version and",
+            "conditions. Missing stat support for any of them fails reader creation with an",
+            "error of kind `Unsupported`. For example, `ifModifiedSince`",
+            "requires `Capability.statWithIfModifiedSince`.",
+        ],
+    )],
     // These entry points read the whole file. A positive `chunk` without
     // `contentLengthHint` makes them stat the file before they return.
     rewrites: &[
@@ -1647,10 +1627,8 @@ mod tests {
                 OptionKind::OptionString,
                 "WriteOptions::if_not_changed is OptionString",
             ),
-            // The read `concurrent` must stay a checked count, `chunk` and
-            // `gap` must keep their `number` and `bigint` types, `range` must
-            // keep its `offset` and `size`, and the renamed overrides must
-            // stay strings.
+            // Keep `concurrent` a checked count, `chunk` a number, `range`
+            // a pair of `offset` and `size`, and renamed overrides strings.
             (
                 &READ_OPTIONS,
                 "concurrent",
@@ -1662,12 +1640,6 @@ mod tests {
                 "chunk",
                 OptionKind::Usize,
                 "ReadOptions::chunk is Usize",
-            ),
-            (
-                &READ_OPTIONS,
-                "gap",
-                OptionKind::OptionU64,
-                "ReadOptions::gap is OptionU64",
             ),
             (
                 &READ_OPTIONS,
@@ -1700,12 +1672,6 @@ mod tests {
                 "chunk",
                 OptionKind::Usize,
                 "ReaderOptions::chunk is Usize",
-            ),
-            (
-                &READER_OPTIONS,
-                "gap",
-                OptionKind::OptionU64,
-                "ReaderOptions::gap is OptionU64",
             ),
             (
                 &READER_OPTIONS,
@@ -1763,7 +1729,7 @@ mod tests {
         // Core documents `range` in Rust range syntax, so its JS members
         // cannot fall back to the core doc.
         let undocumented = JsOptions {
-            docs: &READ_OPTIONS.docs[..3],
+            docs: &READ_OPTIONS.docs[..2],
             ..READ_OPTIONS
         };
         let err = render(core_options("ReadOptions"), &undocumented)
@@ -2291,7 +2257,7 @@ mod tests {
     fn test_read_options_conversion() {
         let rendered = render(core_options("ReadOptions"), &READ_OPTIONS).unwrap();
         // `offset` and `size` must fit a `u64`, `concurrent` must be a count,
-        // `chunk` is read as `u32`, `gap` must fit a `usize`, and the overrides
+        // `chunk` is read as `u32`, and the overrides
         // keep their JS names.
         for line in [
             "            range: super::bytes_range(value.offset, value.size)?,\n",
@@ -2306,12 +2272,6 @@ mod tests {
                 "                .unwrap_or_default(),\n",
             ),
             "            chunk: value.chunk.map(|v| v as usize),\n",
-            concat!(
-                "            gap: value\n",
-                "                .gap\n",
-                "                .map(|v| super::bigint_to_usize(&v, \"gap\"))\n",
-                "                .transpose()?,\n",
-            ),
             "            override_content_type: value.content_type,\n",
             "            override_cache_control: value.cache_control,\n",
             "            override_content_disposition: value.content_disposition,\n",
@@ -2339,7 +2299,7 @@ mod tests {
         let rendered = render(core_options("ReaderOptions"), &READER_OPTIONS).unwrap();
         // The timestamps must parse, `concurrent`
         // must be a count, `chunk` and `prefetch` are read as `u32`, an
-        // omitted `prefetch` is `0`, and `gap` must fit a `usize`.
+        // omitted `prefetch` is `0`.
         for line in [
             "            version: value.version,\n",
             "            if_match: value.if_match,\n",
@@ -2364,12 +2324,6 @@ mod tests {
                 "                .unwrap_or_default(),\n",
             ),
             "            chunk: value.chunk.map(|v| v as usize),\n",
-            concat!(
-                "            gap: value\n",
-                "                .gap\n",
-                "                .map(|v| super::bigint_to_usize(&v, \"gap\"))\n",
-                "                .transpose()?,\n",
-            ),
             "            prefetch: value.prefetch.unwrap_or_default() as usize,\n",
             "            if_version_match: value.if_version_match,\n",
             "            if_version_not_match: value.if_version_not_match,\n",
@@ -2649,14 +2603,14 @@ mod tests {
 
         // A renamed field reads its JS name, and `range`, which JS splits
         // into `offset` and `size`, stays as written.
-        let lines = ["Set `override_content_type`, `chunk_size`, `range`, or `gap`.".to_string()];
+        let lines = ["Set `override_content_type`, `chunk_size`, `range`, or `limit`.".to_string()];
         assert_eq!(
             js_doc(&lines, &READ_OPTIONS, &core_capabilities()),
-            ["Set `contentType`, `chunk_size`, `range`, or `gap`."]
+            ["Set `contentType`, `chunk_size`, `range`, or `limit`."]
         );
         assert_eq!(
             js_doc(&lines, &STAT_OPTIONS, &core_capabilities()),
-            ["Set `overrideContentType`, `chunk_size`, `range`, or `gap`."]
+            ["Set `overrideContentType`, `chunk_size`, `range`, or `limit`."]
         );
 
         // A field written with its struct's name reads its JS name, while a
@@ -3039,24 +2993,6 @@ mod tests {
                     "The path of the source object.",
                     "A string in the sources array is the same as an object with only this \
                      `path`.",
-                ],
-            ),
-            (
-                "ReadOptions",
-                "gap",
-                &[
-                    "Each call to `read()` or `readSync()` reads a single byte range, so `gap` \
-                   has no effect.",
-                    bigint_note,
-                ],
-            ),
-            (
-                "ReaderOptions",
-                "gap",
-                &[
-                    "Readers returned by `reader()` and `readerSync()` read the whole file as one \
-                     range, so `gap`, which merges nearby ranges, has no effect.",
-                    bigint_note,
                 ],
             ),
             (

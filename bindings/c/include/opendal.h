@@ -663,7 +663,6 @@ typedef struct opendal_presigned_request_inner opendal_presigned_request_inner;
  * @see opendal_read_options_set_if_unmodified_since
  * @see opendal_read_options_set_concurrent
  * @see opendal_read_options_set_chunk
- * @see opendal_read_options_set_gap
  * @see opendal_read_options_set_content_length_hint
  * @see opendal_read_options_set_override_content_type
  * @see opendal_read_options_set_override_cache_control
@@ -715,7 +714,6 @@ typedef struct opendal_read_options opendal_read_options;
  * @see opendal_reader_options_set_content_length_hint
  * @see opendal_reader_options_set_concurrent
  * @see opendal_reader_options_set_chunk
- * @see opendal_reader_options_set_gap
  * @see opendal_reader_options_set_prefetch
  */
 typedef struct opendal_reader_options opendal_reader_options;
@@ -4022,17 +4020,6 @@ void opendal_read_options_set_concurrent(struct opendal_read_options *opts, uint
 void opendal_read_options_set_chunk(struct opendal_read_options *opts, uintptr_t chunk);
 
 /**
- * \brief Set `gap`.
- *
- * A read selects one byte range, so `gap`, which merges nearby ranges, has
- * no effect.
- *
- * @param opts The opendal_read_options to modify, or NULL for a no-op.
- * @param gap The value to set.
- */
-void opendal_read_options_set_gap(struct opendal_read_options *opts, uintptr_t gap);
-
-/**
  * \brief Set `content_length_hint`.
  *
  * Known content length of the object.
@@ -4314,17 +4301,6 @@ void opendal_reader_options_set_concurrent(struct opendal_reader_options *opts,
  * @param chunk The value to set.
  */
 void opendal_reader_options_set_chunk(struct opendal_reader_options *opts, uintptr_t chunk);
-
-/**
- * \brief Set `gap`.
- *
- * The reader reads the whole file as one range, so `gap`, which merges nearby
- * ranges, has no effect.
- *
- * @param opts The opendal_reader_options to modify, or NULL for a no-op.
- * @param gap The value to set.
- */
-void opendal_reader_options_set_gap(struct opendal_reader_options *opts, uintptr_t gap);
 
 /**
  * \brief Set `prefetch`.

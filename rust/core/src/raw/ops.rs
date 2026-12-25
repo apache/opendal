@@ -1023,7 +1023,6 @@ impl OpRead {
         let reader = OpReader {
             concurrent: value.concurrent.max(1),
             chunk: value.chunk.filter(|&chunk| chunk != 0),
-            gap: value.gap,
             prefetch: 0,
         };
         Ok((range, Self::encode_read_values(value)?, reader))
@@ -1033,7 +1032,6 @@ impl OpRead {
         let reader = OpReader {
             concurrent: value.concurrent.max(1),
             chunk: value.chunk.filter(|&chunk| chunk != 0),
-            gap: value.gap,
             prefetch: value.prefetch,
         };
         let read = options::ReadOptions {
@@ -1084,8 +1082,6 @@ pub struct OpReader {
     concurrent: usize,
     /// Request chunk size.
     chunk: Option<usize>,
-    /// The gap size of each request.
-    gap: Option<usize>,
     /// The maximum number of buffers that can be prefetched.
     prefetch: usize,
 }
@@ -1095,7 +1091,6 @@ impl Default for OpReader {
         Self {
             concurrent: 1,
             chunk: None,
-            gap: None,
             prefetch: 0,
         }
     }
@@ -1127,20 +1122,6 @@ impl OpReader {
     /// Return the request chunk size.
     pub fn chunk(&self) -> Option<usize> {
         self.chunk
-    }
-
-    /// Set the gap size.
-    ///
-    /// Set to `0` to disable merging ranges separated by a gap. Overlapping or
-    /// adjacent ranges are still merged.
-    pub fn with_gap(mut self, gap: usize) -> Self {
-        self.gap = Some(gap);
-        self
-    }
-
-    /// Return the gap size.
-    pub fn gap(&self) -> Option<usize> {
-        self.gap
     }
 
     /// Set the number of prefetch requests.

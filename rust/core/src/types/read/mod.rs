@@ -17,6 +17,7 @@
 
 #[allow(clippy::module_inception)]
 mod reader;
+pub use reader::FutureFetch;
 pub use reader::Reader;
 
 mod buffer_stream;

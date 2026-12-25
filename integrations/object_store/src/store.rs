@@ -924,7 +924,6 @@ impl ObjectStore for OpendalStore {
             .inner
             .reader_with(&raw_location)
             .concurrent(DEFAULT_CONCURRENT)
-            .gap(self.get_ranges_gap)
             .into_send()
             .await
             .map_err(|err| format_object_store_error(err, location.as_ref()))?;
@@ -932,7 +931,12 @@ impl ObjectStore for OpendalStore {
         // Avoid a stat for normal ranges. An over-EOF fetch can fail either
         // range validation or OpenDAL's short-read check, so normalize and
         // retry only when the object size changes the requested ranges.
-        let buffers = match reader.fetch(ranges.to_vec()).into_send().await {
+        let buffers = match reader
+            .fetch_with(ranges.to_vec())
+            .gap(self.get_ranges_gap)
+            .into_send()
+            .await
+        {
             Ok(buffers) => buffers,
             Err(err)
                 if matches!(
@@ -963,7 +967,8 @@ impl ObjectStore for OpendalStore {
                     return Err(format_object_store_error(err, location.as_ref()));
                 }
                 reader
-                    .fetch(normalized_ranges)
+                    .fetch_with(normalized_ranges)
+                    .gap(self.get_ranges_gap)
                     .into_send()
                     .await
                     .map_err(|err| format_object_store_error(err, location.as_ref()))?
@@ -3160,6 +3165,22 @@ mod tests {
                 BytesRange::new(15, Some(2)),
             ]
         );
+
+        read_ranges.lock().unwrap().clear();
+        let result = store
+            .clone()
+            .with_get_ranges_gap(0)
+            .get_ranges(&location, &[0..4, 15..20])
+            .await
+            .unwrap();
+        assert_eq!(
+            result,
+            [Bytes::from_static(b"0123"), Bytes::from_static(b"fgh")]
+        );
+        let actual = read_ranges.lock().unwrap().clone();
+        assert!(actual.contains(&BytesRange::new(15, Some(5))));
+        assert!(actual.contains(&BytesRange::new(15, Some(3))));
+        assert!(!actual.contains(&BytesRange::new(0, Some(18))));
 
         read_ranges.lock().unwrap().clear();
         store

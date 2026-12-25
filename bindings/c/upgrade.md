@@ -1,5 +1,12 @@
 # Unreleased
 
+## Remove the unused read gap
+
+Remove calls to `opendal_read_options_set_gap` and
+`opendal_reader_options_set_gap`. Neither affected single-range reads.
+Rebuild with the matching header and library. Dynamic loaders must stop
+resolving both symbols.
+
 ## Full-file checksum metadata
 
 Use a matching header and library for two new ABI 2 functions. To request a

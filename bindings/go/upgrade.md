@@ -4,6 +4,12 @@
 
 ### Breaking Changes
 
+#### Remove the unused read gap
+
+Remove `ReadWithGap` and `ReaderWithGap` from option lists. Neither changed
+which bytes the binding read. Upgrade the Go binding and C library together.
+Older Go loaders require both removed C setters even if you never called them.
+
 #### Construct operators from a scheme or URI
 
 Remove imports and module dependencies from `github.com/apache/opendal-go-services`.

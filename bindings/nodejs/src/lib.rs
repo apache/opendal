@@ -1103,7 +1103,7 @@ impl Operator {
         path: String,
         expires: f64,
         #[napi(
-            ts_arg_type = "Omit<ReadOptions, 'chunk' | 'concurrent' | 'gap' | 'contentLengthHint' | 'limit'> | undefined | null"
+            ts_arg_type = "Omit<ReadOptions, 'chunk' | 'concurrent' | 'contentLengthHint' | 'limit'> | undefined | null"
         )]
         options: Option<options::ReadOptions>,
     ) -> Result<PromiseRaw<'env, PresignedRequest>> {

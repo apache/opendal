@@ -66,21 +66,19 @@ async fn main() {
     writer.write(&to_write).await.unwrap();
     writer.close().await.unwrap();
 
-    /// `gap(512 * 1024)` - Sets the maximum gap size (in bytes) to merge small byte ranges
-    ///   to 512 KB.
-    /// `chunk(16 * 1024 * 1024)` - Sets the chunk size (in bytes) for reading data to 16 MB.
-    /// `concurrent(16)` - Sets the number of concurrent fetch operations to 16.
+    // Split reads into 16 MiB chunks with up to 16 concurrent requests.
     let reader = operator
         .reader_with(path)
-        .gap(512 * 1024)
         .chunk(16 * 1024 * 1024)
         .concurrent(16)
         .await
         .unwrap();
 
     let content_len = operator.stat(path).await.unwrap().content_length();
-    // `with_prefetch_footer_size(512 * 1024)` - Sets the prefetch footer size to 512 KB.
-    let reader = AsyncReader::new(reader, content_len).with_prefetch_footer_size(512 * 1024);
+    // Merge gaps of up to 512 KiB independently of footer prefetching.
+    let reader = AsyncReader::new(reader, content_len)
+        .with_gap(512 * 1024)
+        .with_prefetch_footer_size(512 * 1024);
     let mut stream = ParquetRecordBatchStreamBuilder::new(reader)
         .await
         .unwrap()

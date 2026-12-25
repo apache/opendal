@@ -1,5 +1,11 @@
 # Unreleased
 
+## Remove the unused read gap
+
+Remove `gap` from `ReadOptions` and `ReaderOptions`, including positional
+initializers and structured bindings. It had no effect on single-range reads.
+Rebuild all C++ objects with the new headers because both layouts changed.
+
 ## Capabilities and storage hints
 
 `Operator::Info()` returns the supported operations and their constraints as

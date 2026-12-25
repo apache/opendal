@@ -41,7 +41,7 @@ describe('bigint options', () => {
   })
 
   describe('read', () => {
-    for (const field of ['offset', 'size', 'gap']) {
+    for (const field of ['offset', 'size']) {
       for (const [label, value] of invalidValues) {
         it(`read rejects ${field} that is ${label}`, async () => {
           await expect(op.read(path, { [field]: value })).rejects.toMatchObject({
@@ -73,37 +73,6 @@ describe('bigint options', () => {
       const answer = await op.read(path, { offset: 0xffffffffffffffffn })
       expect(answer.length).toBe(0)
       expect(op.readSync(path, { offset: 0xffffffffffffffffn }).length).toBe(0)
-    })
-
-    it('accepts a zero gap', async () => {
-      const reader = await op.reader(path, { gap: 0n })
-      expect((await reader.readChunk(1024)).toString()).toBe(content.toString())
-    })
-
-    it('accepts a positive gap', () => {
-      const reader = op.readerSync(path, { gap: 1024n })
-      const buf = Buffer.alloc(content.length)
-      expect(reader.read(buf)).toBe(BigInt(content.length))
-      expect(buf.equals(content)).toBe(true)
-    })
-  })
-
-  describe('reader', () => {
-    for (const [label, value] of invalidValues) {
-      it(`reader rejects gap that is ${label}`, async () => {
-        await expect(op.reader(path, { gap: value })).rejects.toMatchObject({ code: 'InvalidArg' })
-      })
-
-      it(`readerSync rejects gap that is ${label}`, () => {
-        expect(() => op.readerSync(path, { gap: value })).toThrowError(expect.objectContaining({ code: 'InvalidArg' }))
-      })
-    }
-
-    it('accepts a zero gap synchronously', () => {
-      const reader = op.readerSync(path, { gap: 0n })
-      const buf = Buffer.alloc(content.length)
-      expect(reader.read(buf)).toBe(BigInt(content.length))
-      expect(buf.equals(content)).toBe(true)
     })
   })
 

@@ -2,6 +2,11 @@
 
 ## Breaking change
 
+### Remove the unused read gap
+
+Remove `gap` from `ReadOptions` and `ReaderOptions` objects. The option had
+no effect on single-range reads in either the sync or async API.
+
 ### Capabilities and storage hints
 
 Read `op.hints().shared` in place of `op.capability().shared`. The `Hints`

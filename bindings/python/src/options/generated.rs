@@ -447,9 +447,6 @@ pub struct ReadOptions {
     /// for `if_modified_since`. Missing stat support raises
     /// `opendal.exceptions.Unsupported`.
     pub chunk: Option<usize>,
-    /// Each call to `read()` reads a single byte range, and so does each read
-    /// from a file that `open()` returns, so `gap` has no effect.
-    pub gap: Option<usize>,
     /// Read from this byte offset instead of from the start of the file.
     ///
     /// An offset at or beyond the end of the file can return empty bytes or
@@ -579,7 +576,6 @@ pub(super) const READ_OPTION_KEYS: &[&str] = &[
     "version",
     "concurrent",
     "chunk",
-    "gap",
     "offset",
     "prefetch",
     "size",
@@ -600,7 +596,6 @@ pub(super) const OPEN_READ_OPTION_KEYS: &[&str] = &[
     "version",
     "concurrent",
     "chunk",
-    "gap",
     "offset",
     "prefetch",
     "size",
@@ -623,7 +618,6 @@ impl<'a, 'py> FromPyObject<'a, 'py> for ReadOptions {
             version: extract_optional(&dict, "version")?,
             concurrent: extract_optional(&dict, "concurrent")?,
             chunk: extract_optional(&dict, "chunk")?,
-            gap: extract_optional(&dict, "gap")?,
             offset: extract_optional(&dict, "offset")?,
             prefetch: extract_optional(&dict, "prefetch")?,
             size: extract_optional(&dict, "size")?,
@@ -661,7 +655,6 @@ impl From<ReadOptions> for ocore::options::ReadOptions {
             content_length_hint: opts.content_length_hint,
             concurrent: opts.concurrent.unwrap_or_default(),
             chunk: opts.chunk,
-            gap: opts.gap,
             override_content_type: opts.content_type,
             override_cache_control: opts.cache_control,
             override_content_disposition: opts.content_disposition,

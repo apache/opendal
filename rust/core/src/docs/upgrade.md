@@ -1,5 +1,23 @@
 # Unreleased
 
+## Set the merge gap on each multi-range fetch
+
+Remove `gap` from `ReadOptions` and `ReaderOptions`. It had no effect on
+single-range reads, streams, or presigned requests. Remove calls to
+`FutureReader::gap` and `raw::OpReader::{with_gap, gap}`. Pass the threshold to
+`Reader::fetch_with` or `Reader::fetch_options` instead.
+
+```diff
+-let reader = op.reader_with(path).gap(0).await?;
+-let buffers = reader.fetch(ranges).await?;
++let reader = op.reader(path).await?;
++let buffers = reader.fetch_with(ranges).gap(0).await?;
+```
+
+Equivalently, use `reader.fetch_options(ranges, options::FetchOptions { gap: 0 }).await?`.
+Zero merges only overlapping or adjacent ranges. Plain `reader.fetch(ranges)`
+still merges gaps of up to 1 MiB.
+
 ## Zig operation options
 
 Pass a Zig value as the final argument to operations that take options,

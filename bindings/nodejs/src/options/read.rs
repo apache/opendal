@@ -67,11 +67,6 @@ pub struct ReadOptions {
     /// fails the read with an error of kind `Unsupported`.
     pub chunk: Option<u32>,
 
-    /// Each call to `read()` or `readSync()` reads a single byte range, so `gap` has no effect.
-    ///
-    /// A negative value, or one above `2^64 - 1`, fails the operation.
-    pub gap: Option<napi::bindgen_prelude::BigInt>,
-
     /// Read from this byte offset instead of from the start of the file.
     ///
     /// An offset at or beyond the end of the file can return an empty buffer or
@@ -239,10 +234,6 @@ impl TryFrom<ReadOptions> for opendal::options::ReadOptions {
                 .transpose()?
                 .unwrap_or_default(),
             chunk: value.chunk.map(|v| v as usize),
-            gap: value
-                .gap
-                .map(|v| super::bigint_to_usize(&v, "gap"))
-                .transpose()?,
             override_content_type: value.content_type,
             override_cache_control: value.cache_control,
             override_content_disposition: value.content_disposition,

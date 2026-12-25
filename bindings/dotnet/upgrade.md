@@ -1,5 +1,11 @@
 # Unreleased
 
+## Remove the unused read gap
+
+Remove `ReadOptions.Gap` from object initializers. It had no effect on reads.
+Deploy the managed assembly and native library together because the native
+read options layout changed.
+
 ## Full-file checksum metadata
 
 `Metadata.Checksum` returns an optional `(string Algorithm, byte[] Value)`

@@ -133,7 +133,7 @@ struct OptionsSpec {
 }
 
 /// Field order and kinds used by the Java constructors and builders.
-/// Gap requires multi-range reads, and checksum support requires Java checksum metadata.
+/// Checksum support requires Java checksum metadata.
 const JAVA_OPTIONS_FIELDS: &[OptionsSpec] = {
     use OptionKind::*;
 
@@ -1831,14 +1831,14 @@ mod tests {
             options
                 .fields
                 .iter()
-                .find(|field| field.name == "gap")
+                .find(|field| field.name == "checksum")
                 .unwrap()
                 .clone(),
         );
         let err = select_options_fields(&options, spec).unwrap_err();
         assert_eq!(
             err.to_string(),
-            "core ReadOptions contains duplicate field `gap`"
+            "core ReadOptions contains duplicate field `checksum`"
         );
     }
 
@@ -1875,7 +1875,7 @@ mod tests {
         let lines = [
             "Use [`Self::start_after`] & [`crate::Capability::list_with_recursive`]",
             "or [the guide](https://example.com/list?a=b&c=d).",
-            "See [`Self::glob`], [`ReadOptions::chunk`], [`ReadOptions::gap`],",
+            "See [`Self::glob`], [`ReadOptions::chunk`], [`ReadOptions::checksum`],",
             "[`CopyOptions`], [`crate::Reader::fetch`], and [`Metadata::checksum`].",
             "",
             "Check `Capability::list_with_recursive` and `Capability::list_with_versions`.",
@@ -1886,7 +1886,7 @@ mod tests {
             concat!(
                 "Use {@link #startAfter} &amp; {@link Capability#listWithRecursive} ",
                 "or <a href=\"https://example.com/list?a=b&amp;c=d\">the guide</a>. ",
-                "See {@link #glob}, {@link ReadOptions#chunk}, {@code ReadOptions::gap}, ",
+                "See {@link #glob}, {@link ReadOptions#chunk}, {@code ReadOptions::checksum}, ",
                 "{@code CopyOptions}, {@code Reader::fetch}, and {@code Metadata::checksum}."
             )
         );
@@ -1925,8 +1925,8 @@ mod tests {
         let expected: &[(&str, &[&str])] = &[
             ("delete", &[]),
             ("list", &[]),
-            ("read", &["gap: None,", "checksum: false,"]),
-            ("reader", &["gap: None,", "checksum: false,"]),
+            ("read", &["checksum: false,"]),
+            ("reader", &["checksum: false,"]),
             ("rename", &[]),
             ("stat", &["checksum: false,"]),
             ("restore", &[]),

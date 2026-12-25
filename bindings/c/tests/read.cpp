@@ -55,8 +55,6 @@ ASSERT_SIGNATURE(opendal_read_options_set_concurrent,
     void (*)(struct opendal_read_options*, uintptr_t));
 ASSERT_SIGNATURE(opendal_read_options_set_chunk,
     void (*)(struct opendal_read_options*, uintptr_t));
-ASSERT_SIGNATURE(opendal_read_options_set_gap,
-    void (*)(struct opendal_read_options*, uintptr_t));
 ASSERT_SIGNATURE(opendal_read_options_set_content_length_hint,
     void (*)(struct opendal_read_options*, uint64_t));
 ASSERT_SIGNATURE(opendal_read_options_set_override_content_type,
@@ -245,9 +243,6 @@ TEST_F(OpendalReadOptionsMemoryTest, ReadWithExecutionOptions)
     EXPECT_EQ(read("file", opts), "0123456789abcdef");
     opendal_read_options_set_chunk(opts, 3);
     opendal_read_options_set_concurrent(opts, 4);
-    opendal_read_options_set_gap(opts, 0);
-    EXPECT_EQ(read("file", opts), "0123456789abcdef");
-    opendal_read_options_set_gap(opts, 1u << 30);
     EXPECT_EQ(read("file", opts), "0123456789abcdef");
 
     // A chunked read of an open-ended range trusts the content length hint

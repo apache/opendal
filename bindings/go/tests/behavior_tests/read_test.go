@@ -45,8 +45,8 @@ func testsRead(cap *opendal.Capability) []behaviorTest {
 		testReadWithRange,
 		testReadWithRangeFrom,
 		testReadWithContentLengthHint,
-		testReadWithConcurrentChunkGap,
-		testReaderWithConcurrentChunkGap,
+		testReadWithConcurrentChunk,
+		testReaderWithConcurrentChunk,
 		testReaderWriteTo,
 		testReaderWriteToFileAfterSeek,
 		testReaderWriteToResults,
@@ -225,7 +225,7 @@ func testReaderWriteToDestinationPanic(ctx context.Context, assert *require.Asse
 	})
 }
 
-func testReadWithConcurrentChunkGap(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
+func testReadWithConcurrentChunk(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
 	path, content, size := fixture.NewFile()
 
 	_, err := op.Write(ctx, path, content)
@@ -234,7 +234,6 @@ func testReadWithConcurrentChunkGap(ctx context.Context, assert *require.Asserti
 	bs, err := op.Read(ctx, path,
 		opendal.ReadWithConcurrent(2),
 		opendal.ReadWithChunk(1024*1024),
-		opendal.ReadWithGap(4096),
 	)
 	assert.Nil(err)
 	assert.Equal(size, uint(len(bs)), "read size")
@@ -253,7 +252,6 @@ func testReadWithWriteOptions(ctx context.Context, assert *require.Assertions, o
 		opendal.ReadWithRange(uint64(offset), uint64(length)),
 		opendal.ReadWithConcurrent(2),
 		opendal.ReadWithChunk(128*1024),
-		opendal.ReadWithGap(4096),
 	)
 	assert.Nil(err)
 	assert.Equal(length, int64(len(bs)), "read range size")
@@ -595,7 +593,7 @@ func testReaderSeek(ctx context.Context, assert *require.Assertions, op *opendal
 	assert.Equal(content[int64(size)-length:size], bs[:n], "read content")
 }
 
-func testReaderWithConcurrentChunkGap(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
+func testReaderWithConcurrentChunk(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
 	path, content, size := fixture.NewFile()
 
 	_, err := op.Write(ctx, path, content)
@@ -604,7 +602,6 @@ func testReaderWithConcurrentChunkGap(ctx context.Context, assert *require.Asser
 	r, err := op.Reader(ctx, path,
 		opendal.ReaderWithConcurrent(2),
 		opendal.ReaderWithChunk(1024*1024),
-		opendal.ReaderWithGap(4096),
 		opendal.ReaderWithPrefetch(2),
 	)
 	assert.Nil(err)

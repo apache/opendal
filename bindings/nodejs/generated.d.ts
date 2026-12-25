@@ -1049,7 +1049,7 @@ export declare class Operator {
    * });
    * ```
    */
-  presignRead(path: string, expires: number, options?: Omit<ReadOptions, 'chunk' | 'concurrent' | 'gap' | 'contentLengthHint' | 'limit'> | undefined | null): Promise<PresignedRequest>
+  presignRead(path: string, expires: number, options?: Omit<ReadOptions, 'chunk' | 'concurrent' | 'contentLengthHint' | 'limit'> | undefined | null): Promise<PresignedRequest>
   /**
    * Get a presigned write request. Send the returned headers with the upload.
    * If you supply a checksum, pass the precomputed digest of the full file.
@@ -1910,13 +1910,6 @@ export interface ReaderOptions {
    */
   prefetch?: number
   /**
-   * Readers returned by `reader()` and `readerSync()` read the whole file as one range, so
-   * `gap`, which merges nearby ranges, has no effect.
-   *
-   * A negative value, or one above `2^64 - 1`, fails the operation.
-   */
-  gap?: bigint
-  /**
    * Read only when the file has this exact ETag.
    *
    * The condition succeeds when the file exists and its ETag equals this
@@ -2068,12 +2061,6 @@ export interface ReadOptions {
    * fails the read with an error of kind `Unsupported`.
    */
   chunk?: number
-  /**
-   * Each call to `read()` or `readSync()` reads a single byte range, so `gap` has no effect.
-   *
-   * A negative value, or one above `2^64 - 1`, fails the operation.
-   */
-  gap?: bigint
   /**
    * Read from this byte offset instead of from the start of the file.
    *

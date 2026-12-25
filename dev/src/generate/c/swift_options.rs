@@ -66,8 +66,7 @@ fn render(name: &str, options: &OptionsStruct) -> Result<String> {
     for field in &options.fields {
         match (name, field.name.as_str()) {
             // C read options have no setter for the checksum metadata hint.
-            // A single range never merges gaps between reads.
-            ("ReadOptions" | "PresignReadOptions", "checksum" | "gap") => continue,
+            ("ReadOptions" | "PresignReadOptions", "checksum") => continue,
             // Core rejects a limit. Signing plans no chunks or metadata requests.
             ("PresignReadOptions", "limit" | "concurrent" | "chunk" | "content_length_hint") => {
                 continue;
@@ -316,7 +315,7 @@ mod tests {
         let mut expected = swift_docs(&options.doc);
         for field in &options.fields {
             match field.name.as_str() {
-                "checksum" | "gap" => continue,
+                "checksum" => continue,
                 "range" => expected.extend([
                     "Select the bytes to read. The default `.from(0)` reads the whole file."
                         .to_string(),

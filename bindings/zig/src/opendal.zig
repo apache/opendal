@@ -116,8 +116,39 @@ pub const Operator = struct {
         }
     }
 
-    /// Opens a streaming writer with default write options. Call `close` to
-    /// commit or `abort` to cancel, then `deinit` to release the handle.
+    /// Writes `data` and returns the service's metadata for this write.
+    /// Borrows `opts` as in `writeWith`. Pass `null` for defaults.
+    /// `checksum()` returns `null` if the service omits the checksum.
+    /// Release the returned metadata with `deinit()`.
+    ///
+    /// Record the size of this upload even if another writer replaces the file.
+    ///
+    /// ```zig
+    /// var meta = try op.writeWithMetadata("report.csv", "id,total\n1,42\n", null);
+    /// defer meta.deinit();
+    /// std.debug.print("uploaded {d} bytes\n", .{meta.contentLength()});
+    /// ```
+    pub fn writeWithMetadata(
+        self: *const Operator,
+        path: [:0]const u8,
+        data: []const u8,
+        opts: ?*const c.opendal_write_options,
+    ) !Metadata {
+        const bytes = c.opendal_bytes{
+            .data = if (data.len == 0) null else @constCast(data.ptr),
+            .len = data.len,
+            .capacity = data.len,
+        };
+        var meta: [*c]c.opendal_metadata = null;
+        if (c.opendal_operator_write_with_metadata(self.inner, path.ptr, &bytes, opts, &meta)) |err| {
+            defer c.opendal_error_free(err);
+            return errorFromCode(err.*.code);
+        }
+        return .{ .inner = meta orelse return error.Unexpected };
+    }
+
+    /// Opens a streaming writer with default write options. Call `close` or
+    /// `closeWithMetadata` to commit, or `abort` to cancel. Release it with `deinit`.
     pub fn writer(self: *const Operator, path: [:0]const u8) !Writer {
         return self.writerWith(path, null);
     }
@@ -136,7 +167,9 @@ pub const Operator = struct {
     /// errdefer report.abort() catch {};
     /// _ = try report.write("id,total\n");
     /// _ = try report.write("1,42\n");
-    /// try report.close();
+    /// var meta = try report.closeWithMetadata();
+    /// defer meta.deinit();
+    /// std.debug.print("uploaded {d} bytes\n", .{meta.contentLength()});
     /// ```
     pub fn writerWith(
         self: *const Operator,
@@ -574,8 +607,9 @@ pub const Operator = struct {
     }
 };
 
-/// Owns a streaming write handle. Keep a single owner and call `close` to
-/// commit or `abort` to request cleanup, then release the handle with `deinit`.
+/// Owns a streaming write handle. Keep a single owner and call `close` or
+/// `closeWithMetadata` to commit, or `abort` to request cleanup.
+/// Release the handle with `deinit`.
 pub const Writer = struct {
     inner: ?*c.opendal_writer,
 
@@ -603,6 +637,18 @@ pub const Writer = struct {
             defer c.opendal_error_free(err);
             return errorFromCode(err.*.code);
         }
+    }
+
+    /// Commits the write and returns the service's metadata for the completed file.
+    /// The metadata can outlive the writer. Call `deinit()` on each separately.
+    pub fn closeWithMetadata(self: *Writer) !Metadata {
+        const handle = self.inner orelse return error.Unexpected;
+        var meta: [*c]c.opendal_metadata = null;
+        if (c.opendal_writer_close_with_metadata(handle, &meta)) |err| {
+            defer c.opendal_error_free(err);
+            return errorFromCode(err.*.code);
+        }
+        return .{ .inner = meta orelse return error.Unexpected };
     }
 
     /// Discards buffered data and requests cleanup. Already visible data may remain.
@@ -1900,6 +1946,34 @@ test "writeWith protects an existing file and write overwrites by default" {
     try testing.expectEqualStrings("replacement", replaced.slice());
 }
 
+test "writeWithMetadata honors write options and preserves metadata across overwrites" {
+    var op = try Operator.init("memory", null);
+    defer op.deinit();
+    const path = "data.bin";
+    const opts = c.opendal_write_options_new() orelse return error.OutOfMemory;
+    defer c.opendal_write_options_free(opts);
+    c.opendal_write_options_set_content_type(opts, "application/octet-stream");
+    c.opendal_write_options_set_if_not_exists(opts, true);
+
+    const payload = "a\x00b";
+    var original = try op.writeWithMetadata(path, payload, opts);
+    defer original.deinit();
+    try testing.expectError(error.ConditionNotMatch, op.writeWithMetadata(path, "new", opts));
+    var data = try op.read(path);
+    defer data.deinit();
+    try testing.expectEqualStrings(payload, data.slice());
+
+    var empty = try op.writeWithMetadata(path, "", null);
+    defer empty.deinit();
+    try testing.expectEqual(0, empty.contentLength());
+    try testing.expect(original.isFile());
+    try testing.expectEqual(payload.len, original.contentLength());
+    try testing.expect(original.checksum() == null);
+    var content_type = original.contentType() orelse return error.TestExpectedContentType;
+    defer content_type.deinit();
+    try testing.expectEqualStrings("application/octet-stream", content_type.slice());
+}
+
 test "writer commits chunks in order on close" {
     var op = try Operator.init("memory", null);
     defer op.deinit();
@@ -1957,6 +2031,42 @@ test "writerWith snapshots write options and checks the condition on close" {
     try testing.expectEqualStrings("id,total\n1,42\n", data.slice());
 }
 
+test "closeWithMetadata returns metadata that outlives the writer" {
+    var op = try Operator.init("memory", null);
+    defer op.deinit();
+    var meta = write: {
+        var writer = try op.writer("report.csv");
+        defer writer.deinit();
+        _ = try writer.write("id,total\n");
+        _ = try writer.write("1,42\n");
+        break :write try writer.closeWithMetadata();
+    };
+    defer meta.deinit();
+    var data = try op.read("report.csv");
+    defer data.deinit();
+    try testing.expectEqualStrings("id,total\n1,42\n", data.slice());
+    try testing.expect(meta.isFile());
+    try testing.expectEqual(data.slice().len, meta.contentLength());
+    try testing.expect(meta.checksum() == null);
+}
+
+test "closeWithMetadata reports a conflict if another writer creates the file first" {
+    var op = try Operator.init("memory", null);
+    defer op.deinit();
+    const opts = c.opendal_write_options_new() orelse return error.OutOfMemory;
+    defer c.opendal_write_options_free(opts);
+    c.opendal_write_options_set_if_not_exists(opts, true);
+    var writer = try op.writerWith("file", opts);
+    defer writer.deinit();
+    _ = try writer.write("pending");
+    try op.write("file", "first");
+    try testing.expectError(error.ConditionNotMatch, writer.closeWithMetadata());
+    try writer.abort();
+    var data = try op.read("file");
+    defer data.deinit();
+    try testing.expectEqualStrings("first", data.slice());
+}
+
 test "writer abort discards buffered data and prevents further writes" {
     var op = try Operator.init("memory", null);
     defer op.deinit();
@@ -1965,6 +2075,7 @@ test "writer abort discards buffered data and prevents further writes" {
     _ = try writer.write("partial");
     try writer.abort();
     try testing.expectError(error.Unexpected, writer.write("more"));
+    try testing.expectError(error.Unexpected, writer.closeWithMetadata());
     try testing.expectError(error.Unexpected, writer.close());
     try testing.expect(!try op.exists("cancelled"));
 }
@@ -1978,6 +2089,7 @@ test "writer deinit releases an unfinished writer without committing" {
     writer.deinit();
     try testing.expect(!try op.exists("unfinished"));
     try testing.expectError(error.Unexpected, writer.write("more"));
+    try testing.expectError(error.Unexpected, writer.closeWithMetadata());
     try testing.expectError(error.Unexpected, writer.close());
     try testing.expectError(error.Unexpected, writer.abort());
 }

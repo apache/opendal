@@ -6,8 +6,7 @@ description: Task-oriented recipes for OpenDAL in Node.js — read, write, strea
 
 # Common tasks
 
-Recipes for the things you actually do with storage. Each works on every
-service. They assume an `op` built as in
+These recipes assume an `op` built as in
 [Getting started](./02-getting-started.md). For full signatures, see the
 [API reference](https://opendal.apache.org/docs/nodejs/).
 
@@ -66,6 +65,46 @@ try {
 
 Allow enough disk space for the whole download alongside the existing file.
 On success, the new file replaces the old one with its own permissions.
+
+## Stream a download in Next.js
+
+Use the Node.js runtime for an App Router Route Handler. In Next.js 15
+and later, add `opendal` to `serverExternalPackages` in `next.config.mjs`
+so Node.js loads the native addon directly.
+
+```javascript
+export default {
+  serverExternalPackages: ["opendal"],
+};
+```
+
+The binding returns a Node.js readable stream. Convert it with
+`Readable.toWeb()` before passing it to a Web `Response`.
+
+For example, put a public file at `downloads/report.csv` under your project
+root and create `app/api/report/route.js`.
+
+```javascript
+import { Readable } from "node:stream";
+import { Operator } from "opendal";
+
+export const runtime = "nodejs";
+
+export async function GET() {
+  const op = new Operator("fs", { root: process.cwd() });
+  const reader = await op.reader("downloads/report.csv");
+  return new Response(Readable.toWeb(reader.createReadStream()), {
+    headers: { "Content-Type": "text/csv" },
+  });
+}
+```
+
+Make sure your deployment includes the file. For a direct browser upload,
+authorize the destination in a server-side handler, call
+[`presignWrite`](#generate-a-presigned-url) on a service that supports it,
+and return the short-lived request with `Response.json(upload)`. The browser
+sends the file to `upload.url` with the returned method and headers. Configure
+storage CORS to allow your origin, method, and headers.
 
 ## Write a whole file
 

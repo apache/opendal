@@ -1,5 +1,22 @@
 # Unreleased
 
+## Zig operation options
+
+Pass a Zig value as the final argument to operations that take options,
+including `Deleter.delete`. Use `.{}` for defaults. `Operator.init` still takes
+C service options.
+
+```diff
+-var data = try op.read(path);
++var data = try op.read(path, .{});
+-try op.renameWith(src, dest, opts);
++try op.rename(src, dest, .{ .if_not_exists = true });
+```
+
+`write` returns void. For the owned metadata from the write itself, call
+`op.writeWithMetadata(path, data, .{})` or `writer.closeWithMetadata()` and
+release the result with `deinit()`.
+
 ## S3 custom endpoints in path-style mode
 
 `services::S3` no longer strips a leading `<bucket>.` label from non-AWS custom

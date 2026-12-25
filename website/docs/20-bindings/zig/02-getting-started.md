@@ -28,6 +28,35 @@ an `opendal_operator_options` struct. Passing `null` uses defaults.
 `read` returns a `Bytes` owner. Use `slice()` to borrow the data, then call
 `deinit()` when you are done. Keep a single owner for each allocation.
 
+## Operation options
+
+Pass `.{}` for defaults or set individual fields in the final argument.
+For example, to read the four-byte length at the start of a Parquet footer,
+select the last eight bytes and limit the result to four.
+
+```zig
+var tail = try op.read("data.parquet", .{
+    .range = .{ .suffix = 8 },
+    .limit = 4,
+});
+defer tail.deinit();
+```
+
+On a service that supports conditional rename, publish a report only if the
+destination is absent.
+
+```zig
+try op.rename("report.tmp", "report.csv", .{ .if_not_exists = true });
+```
+
+Option strings and user metadata keys and values must be valid UTF-8 without
+embedded NUL bytes. Invalid strings return `error.ConfigInvalid`.
+Keep option strings, metadata pairs and any `if_not_changed` metadata alive
+until the call returns. Streams and listers keep their own snapshots.
+`write` returns void. Use `writeWithMetadata` with the same options, or
+`Writer.closeWithMetadata` for a stream, to receive the metadata from the
+write itself. Call `deinit()` on the result.
+
 ## Runtime paths and schemes
 
 Scheme and path parameters use `[:0]const u8`. String literals work directly.
@@ -44,8 +73,8 @@ defer op.deinit();
 
 const path = try std.fmt.allocPrintZ(allocator, "/object-{d}.txt", .{id});
 defer allocator.free(path);
-try op.write(path, "Hello, World!");
-var data = try op.read(path);
+try op.write(path, "Hello, World!", .{});
+var data = try op.read(path, .{});
 defer data.deinit();
 std.debug.print("{s}\n", .{data.slice()});
 ```
@@ -59,10 +88,10 @@ var op = try opendal.Operator.init("memory", null);
 defer op.deinit();
 
 try op.createDir("/testdir/");
-try op.write("/testdir/a.txt", "aaa");
-try op.write("/testdir/b.txt", "bbb");
+try op.write("/testdir/a.txt", "aaa", .{});
+try op.write("/testdir/b.txt", "bbb", .{});
 
-var lister = try op.list("/testdir/");
+var lister = try op.list("/testdir/", .{});
 defer lister.deinit();
 
 while (try lister.next()) |entry| {
@@ -120,7 +149,7 @@ defined in `src/opendal.zig`.
 Handle them with a standard `catch` or `try`:
 
 ```zig
-var data = op.read("/missing.txt") catch |err| {
+var data = op.read("/missing.txt", .{}) catch |err| {
     if (err == error.NotFound) {
         std.debug.print("file not found\n", .{});
         return;

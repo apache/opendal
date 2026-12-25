@@ -218,6 +218,7 @@ crate-type = ["cdylib"]
 doc = false
 
 [dependencies]
+env_logger = "0.11"
 futures = "0.3.28"
 napi = { version = "3.17.0", default-features = false, features = [
   "napi6",

@@ -15,6 +15,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::sync::Once;
 use std::time::Duration;
 
 use napi::bindgen_prelude::Env;
@@ -319,8 +320,9 @@ impl NodeLayer for opendal::layers::LoggingLayer {
 
 /// Records storage operations and outbound HTTP requests through Rust's `log` facade.
 ///
-/// The Node.js binding does not install a backend for Rust's `log` facade, so
-/// setting `RUST_LOG` alone does not enable `LoggingLayer` output.
+/// Constructing the first `LoggingLayer` installs an `env_logger` backend that
+/// writes to stderr and reads `RUST_LOG`. If a Rust `log` logger is already
+/// installed, it is left in place.
 ///
 /// # Logging
 ///
@@ -329,6 +331,13 @@ impl NodeLayer for opendal::layers::LoggingLayer {
 ///   (such as `finished`, `succeeded`, or `failed`).
 /// - Normal operation events log at `Debug`, expected errors log at `Warn`,
 ///   and unexpected errors log at `Error`.
+///
+/// By default, only `Error` records are emitted. To change the log level, set
+/// `RUST_LOG` before constructing `LoggingLayer`:
+///
+/// ```shell
+/// RUST_LOG=debug node app.js
+/// ```
 ///
 /// # Examples
 ///
@@ -355,6 +364,10 @@ impl Default for LoggingLayer {
 impl LoggingLayer {
     #[napi(constructor)]
     pub fn new() -> Self {
+        static INIT: Once = Once::new();
+        INIT.call_once(|| {
+            let _ = env_logger::Builder::from_default_env().try_init();
+        });
         Self
     }
 

@@ -225,6 +225,24 @@ public class Operator {
         }
     }
 
+    /// Opens a file copy within this operator. Call `next()` until it returns
+    /// `nil` to finish the copy, overwriting an existing destination file.
+    /// The service must support copy. Throws `OperatorError` if opening fails
+    /// or either path contains a NUL character (U+0000).
+    public func blockingCopier(_ source: String, to destination: String) throws -> BlockingCopier {
+        try Self.validatePath(source)
+        try Self.validatePath(destination)
+
+        var result: UnsafeMutablePointer<opendal_copier>? = nil
+        if let err = opendal_operator_copier(nativeOp, source, destination, &result) {
+            throw OperatorError(consuming: err)
+        }
+        guard let copier = result else {
+            throw OperatorError(code: OPENDAL_UNEXPECTED, message: "Open returned no copier.")
+        }
+        return BlockingCopier(consuming: copier)
+    }
+
     /// Moves a file within this operator, overwriting an existing destination file.
     /// The service must support rename. Throws `OperatorError` on failure, including
     /// directory paths, identical normalized paths, or embedded NUL characters

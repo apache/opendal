@@ -109,6 +109,18 @@ let op = try Operator(
 )
 ```
 
+With signing credentials configured, use `blockingPresignRead` to let an HTTP
+client read a file. The expiration interval is in seconds.
+
+```swift
+let request = try op.blockingPresignRead("reports/june.csv", expiresInSeconds: 300)
+```
+
+Send the returned `method` and `uri` with every field in `headers`. Each field
+has a `name` and a raw `Data` value. Preserve repeated names and keep the signed
+URI private. `blockingPresignWrite`, `blockingPresignStat`, and
+`blockingPresignDelete` also return a `PresignedRequest`.
+
 See the [user guide](https://opendal.apache.org/docs/bindings/swift) for more
 examples, and [Services](https://opendal.apache.org/services) for the full list
 of backends and their configuration keys.

@@ -85,6 +85,56 @@ public class Operator {
         return Hints(opendal_operator_info_get_hints(info))
     }
 
+    /// Signs a read request for a service that supports `presignRead`.
+    /// Throws `OperatorError` if signing fails or the path contains a NUL character.
+    public func blockingPresignRead(_ path: String, expiresInSeconds: UInt64) throws -> PresignedRequest {
+        try presign(path) { path, request in
+            opendal_operator_presign_read(nativeOp, path, expiresInSeconds, &request)
+        }
+    }
+
+    /// Signs a write request for a service that supports `presignWrite`.
+    /// Throws `OperatorError` if signing fails or the path contains a NUL character.
+    public func blockingPresignWrite(_ path: String, expiresInSeconds: UInt64) throws -> PresignedRequest {
+        try presign(path) { path, request in
+            opendal_operator_presign_write(nativeOp, path, expiresInSeconds, &request)
+        }
+    }
+
+    /// Signs a metadata request for a service that supports `presignStat`.
+    /// Throws `OperatorError` if signing fails or the path contains a NUL character.
+    public func blockingPresignStat(_ path: String, expiresInSeconds: UInt64) throws -> PresignedRequest {
+        try presign(path) { path, request in
+            opendal_operator_presign_stat(nativeOp, path, expiresInSeconds, &request)
+        }
+    }
+
+    /// Signs a delete request for a service that supports `presignDelete`.
+    /// Throws `OperatorError` if signing fails or the path contains a NUL character.
+    public func blockingPresignDelete(_ path: String, expiresInSeconds: UInt64) throws -> PresignedRequest {
+        try presign(path) { path, request in
+            opendal_operator_presign_delete(nativeOp, path, expiresInSeconds, &request)
+        }
+    }
+
+    private func presign(
+        _ path: String,
+        using sign: (
+            String, inout UnsafeMutablePointer<opendal_presigned_request>?
+        ) -> UnsafeMutablePointer<opendal_error>?
+    ) throws -> PresignedRequest {
+        try Self.validatePath(path)
+
+        var result: UnsafeMutablePointer<opendal_presigned_request>? = nil
+        if let err = sign(path, &result) {
+            throw OperatorError(consuming: err)
+        }
+        guard let request = result else {
+            throw OperatorError(code: OPENDAL_UNEXPECTED, message: "Presign returned no request.")
+        }
+        return PresignedRequest(consuming: request)
+    }
+
     public func blockingWrite(_ data: inout Data, to path: String) throws {
         let ret = data.withUnsafeMutableBytes { dataPointer in
             // The C binding rejects an empty buffer with a non-null data

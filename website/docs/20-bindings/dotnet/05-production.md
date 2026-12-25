@@ -74,6 +74,51 @@ Common codes include `NotFound`, `PermissionDenied`, `AlreadyExists`,
 `ConditionNotMatch`, `RateLimited`, and `Unsupported`. Unknown native codes are
 normalized to `ErrorCode.Unexpected`.
 
+### Native panics {#native-panics}
+
+A native panic that reaches the binding throws `OpenDALPanicException`, a subclass
+of `OpenDALException` whose `Code` is `ErrorCode.Unexpected`. It usually indicates
+a bug instead of a storage error, so catch it first and do not retry it:
+
+```csharp
+try
+{
+    await op.WriteAsync("report.txt", data);
+}
+catch (OpenDALPanicException)
+{
+    // Log the exception. Standard error names the location of the panic.
+}
+catch (OpenDALException)
+{
+    // Handle the storage error.
+}
+```
+
+After a panic:
+
+- Check the state of storage, since the failed operation may have already made
+  changes.
+- Create a new operator with `new Operator(...)`, since `WithLayer` and `Duplicate()`
+  share the service that panicked. Dispose the old operator after its other
+  operations complete. An embedded database, such as `redb`, locks its file, so
+  dispose every old operator and stream first. A new operator for an in-process
+  service, such as `memory`, starts empty.
+- Call `Abort` or `AbortAsync` on a write stream that panicked, so that the service
+  can remove what it already received. Data that an append already added remains.
+  Both methods throw `OpenDALException` with `ErrorCode.Unsupported` if the service
+  cannot abort a write.
+- If a read fails while you copy its data to a write stream, abort that write stream
+  too, because disposing it commits a partial object.
+
+Some native failures do not throw this exception:
+
+- Disposal discards every panic. For a write stream that you did not complete, it
+  also discards every other error.
+- A panic in a background thread or task of a service can surface as an ordinary
+  `OpenDALException`.
+- A failed memory allocation or a second panic during cleanup terminates the process.
+
 ## Capability checks {#capability-checks}
 
 Not every service supports every operation. Query what a backend can do through

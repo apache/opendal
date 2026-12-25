@@ -300,6 +300,7 @@ export const usedBy = [
   { name: "Kubeflow Trainer", icon: "/img/users/kubeflow-trainer.png", href: "https://github.com/kubeflow/trainer" },
   { name: "OctoBase", icon: "/img/users/octobase.png", href: "https://github.com/toeverything/OctoBase" },
   { name: "Openraft", icon: "/img/users/openraft.png", href: "https://github.com/databendlabs/openraft" },
+  { name: "ReportPortal", icon: "/img/users/reportportal.png", href: "https://github.com/reportportal/reportportal" },
   { name: "Walrus", icon: "/img/users/walrus.png", href: "https://github.com/nubskr/walrus" },
   { name: "RobustMQ", icon: "/img/users/robustmq.png", href: "https://github.com/robustmq/robustmq" },
   { name: "lnx", icon: "/img/users/lnx.png", href: "https://github.com/lnx-search/lnx" },

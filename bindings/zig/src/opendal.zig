@@ -439,6 +439,14 @@ pub const Metadata = struct {
         return c.opendal_metadata_content_length(self.inner);
     }
 
+    /// Returns the full-file checksum or `null` if the service omitted it.
+    /// Each call returns an independent digest. Release it with `Checksum.deinit()`.
+    pub fn checksum(self: *const Metadata) ?Checksum {
+        var digest: c.opendal_bytes = undefined;
+        const algorithm = c.opendal_metadata_checksum(self.inner, &digest);
+        return Checksum.fromC(algorithm, digest);
+    }
+
     pub fn contentType(self: *const Metadata) ?OwnedString {
         const ptr = c.opendal_metadata_content_type(self.inner);
         if (ptr == null) {
@@ -458,6 +466,22 @@ pub const Metadata = struct {
     /// Returns the last-modified timestamp in milliseconds since the Unix epoch, or `-1` if absent.
     pub fn lastModified(self: *const Metadata) i64 {
         return c.opendal_metadata_last_modified_ms(self.inner);
+    }
+};
+
+/// A full-file checksum that can outlive its metadata. The library owns the
+/// algorithm name. Call `deinit()` to release the raw digest bytes.
+pub const Checksum = struct {
+    algorithm: [:0]const u8,
+    digest: Bytes,
+
+    fn fromC(algorithm: [*c]const u8, digest: c.opendal_bytes) ?Checksum {
+        if (algorithm == null) return null;
+        return .{ .algorithm = std.mem.span(algorithm), .digest = .{ .inner = digest } };
+    }
+
+    pub fn deinit(self: *Checksum) void {
+        self.digest.deinit();
     }
 };
 
@@ -591,6 +615,7 @@ test "Semantic Analyzer" {
     testing.refAllDecls(Lister);
     testing.refAllDecls(Entry);
     testing.refAllDecls(Metadata);
+    testing.refAllDecls(Checksum);
 }
 
 test "operator capability and hints snapshots" {
@@ -935,11 +960,29 @@ test "statWith forwards and borrows stat options" {
     try testing.expectError(error.Unsupported, op.statWith(path, opts));
 
     c.opendal_stat_options_set_if_match(opts, null);
+    c.opendal_stat_options_set_checksum(opts, true);
     var meta = try op.statWith(path, opts);
     defer meta.deinit();
     try testing.expect(meta.isFile());
     try testing.expectEqual(@as(u64, data.len), meta.contentLength());
+    try testing.expect(meta.checksum() == null);
     try testing.expectError(error.NotFound, op.statWith("/missing.txt", opts));
+}
+
+test "checksum borrows the algorithm and owns the binary digest" {
+    var op = try Operator.init("memory", null);
+    defer op.deinit();
+
+    // Memory omits checksums. Read a Rust-owned buffer to exercise the C result conversion.
+    const digest = "\xff\x00\x80\x01";
+    try op.write("/digest", digest);
+    const bytes = try op.read("/digest");
+    var sum = Checksum.fromC("crc32c", bytes.inner) orelse return error.TestExpectedChecksum;
+    defer sum.deinit();
+    try testing.expectEqualStrings("crc32c", sum.algorithm);
+    try testing.expectEqualSlices(u8, digest, sum.digest.slice());
+    sum.deinit();
+    try testing.expectEqual(@as(usize, 0), sum.digest.slice().len);
 }
 
 test "metadata optional fields" {
@@ -951,6 +994,7 @@ test "metadata optional fields" {
 
     var meta = try op.stat("/meta.txt");
     defer meta.deinit();
+    try testing.expect(meta.checksum() == null);
     try testing.expect(meta.contentType() == null);
     try testing.expect(meta.etag() == null);
     try testing.expectEqual(@as(i64, -1), meta.lastModified());

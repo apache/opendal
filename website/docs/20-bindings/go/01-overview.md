@@ -16,8 +16,9 @@ which has its own version independent of Rust core.
 
 ## Installation
 
-From a source checkout, build the matching C library and point the Go binding to
-it. The [source build instructions](https://github.com/apache/opendal/blob/main/bindings/go/CONTRIBUTING.md#run-the-guide) run the guide with that library.
+Go v0.2.0 uses C ABI 2. The current source checkout requires C ABI 3.
+When building from source, use the Go binding and C library from the same
+checkout. The [source build instructions](https://github.com/apache/opendal/blob/main/bindings/go/CONTRIBUTING.md#run-the-guide) run the guide with that library.
 
 Add the binding to your Go module.
 

@@ -1262,9 +1262,10 @@ extern "C" {
 #endif // __cplusplus
 
 /**
- * Returns the C ABI version. Released ABI versions change on incompatible
- * changes, including changes to exported struct layouts. Pre-release builds
- * can report the same version across incompatible changes.
+ * Returns the C ABI version (3). Check it before resolving operation symbols.
+ * Released ABI versions change on incompatible changes, including removed
+ * symbols and changes to exported struct layouts. Pre-release builds can
+ * report the same version across incompatible changes.
  */
 uint32_t opendal_c_abi_version(void);
 

@@ -4,11 +4,12 @@
 
 ### Breaking Changes
 
-#### Remove the unused read gap
+#### Upgrade the native library to C ABI 3
 
 Remove `ReadWithGap` and `ReaderWithGap` from option lists. Neither changed
-which bytes the binding read. Upgrade the Go binding and C library together.
-Older Go loaders require both removed C setters even if you never called them.
+which bytes the binding read. Rebuild external libraries from the matching
+source. The loader requires ABI 3 and a capability snapshot of at least
+72 bytes. It rejects ABI 2 before resolving operation symbols.
 
 #### Construct operators from a scheme or URI
 
@@ -73,10 +74,10 @@ include the matching library.
 
 #### `opendal_capability` layout
 
-Go v0.2.0 requires native ABI 2 and a capability snapshot of at least 72 bytes.
-The loader validates the ABI and snapshot size before resolving operation
-symbols. If you supply a native library through `OPENDAL_C_LIB_PATH`, rebuild
-it from the matching OpenDAL source.
+Go v0.2.0 and its v0.60.0 companions use ABI 2. Keep that release paired
+with an ABI 2 library. The v0.2.0 loader requires both gap setters even
+if your application never calls them. It rejects ABI 3 before trying to
+resolve those symbols.
 
 When upgrading from v0.1.16, replace `info.GetFullCapability()` with
 `info.GetCapability()` to query the operations supported by the operator and

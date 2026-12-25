@@ -26,7 +26,7 @@ import (
 	"github.com/ebitengine/purego"
 )
 
-const expectedABIVersion = 2
+const expectedABIVersion = 3
 
 // bindings holds the native call targets shared by operators and their handles.
 type bindings struct {

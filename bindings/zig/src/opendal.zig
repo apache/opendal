@@ -473,6 +473,98 @@ pub const Operator = struct {
         return .{ .inner = handle };
     }
 
+    /// Signs a read for `expire_secs` seconds. Release the request with `deinit()`.
+    pub fn presignRead(self: *const Operator, path: [:0]const u8, expire_secs: u64) !PresignedRequest {
+        return self.presignReadWith(path, expire_secs, null);
+    }
+
+    /// Signs a read using borrowed options, or defaults for `null`.
+    /// Setting `limit` returns `error.ConfigInvalid`, even for a zero limit.
+    ///
+    /// A download service can give a client five minutes to fetch a specific
+    /// report version. The client must use the returned method, URI and headers.
+    ///
+    /// ```zig
+    /// const opts = opendal.c.opendal_read_options_new() orelse return error.OutOfMemory;
+    /// defer opendal.c.opendal_read_options_free(opts);
+    /// opendal.c.opendal_read_options_set_version(opts, "v1");
+    /// var request = try op.presignReadWith("report.csv", 300, opts);
+    /// defer request.deinit();
+    /// ```
+    pub fn presignReadWith(
+        self: *const Operator,
+        path: [:0]const u8,
+        expire_secs: u64,
+        opts: ?*const c.opendal_read_options,
+    ) !PresignedRequest {
+        var req: [*c]c.opendal_presigned_request = null;
+        if (c.opendal_operator_presign_read_with(self.inner, path.ptr, expire_secs, opts, &req)) |err| {
+            defer c.opendal_error_free(err);
+            return errorFromCode(err.*.code);
+        }
+        return .{ .inner = req orelse return error.Unexpected };
+    }
+
+    /// Signs a write for `expire_secs` seconds. Release the request with `deinit()`.
+    pub fn presignWrite(self: *const Operator, path: [:0]const u8, expire_secs: u64) !PresignedRequest {
+        return self.presignWriteWith(path, expire_secs, null);
+    }
+
+    /// Signs an upload with borrowed options such as `content_type`, or defaults for `null`.
+    pub fn presignWriteWith(
+        self: *const Operator,
+        path: [:0]const u8,
+        expire_secs: u64,
+        opts: ?*const c.opendal_write_options,
+    ) !PresignedRequest {
+        var req: [*c]c.opendal_presigned_request = null;
+        if (c.opendal_operator_presign_write_with(self.inner, path.ptr, expire_secs, opts, &req)) |err| {
+            defer c.opendal_error_free(err);
+            return errorFromCode(err.*.code);
+        }
+        return .{ .inner = req orelse return error.Unexpected };
+    }
+
+    /// Signs a stat for `expire_secs` seconds. Release the request with `deinit()`.
+    pub fn presignStat(self: *const Operator, path: [:0]const u8, expire_secs: u64) !PresignedRequest {
+        return self.presignStatWith(path, expire_secs, null);
+    }
+
+    /// Signs a metadata check with borrowed options such as `if_match`, or defaults for `null`.
+    pub fn presignStatWith(
+        self: *const Operator,
+        path: [:0]const u8,
+        expire_secs: u64,
+        opts: ?*const c.opendal_stat_options,
+    ) !PresignedRequest {
+        var req: [*c]c.opendal_presigned_request = null;
+        if (c.opendal_operator_presign_stat_with(self.inner, path.ptr, expire_secs, opts, &req)) |err| {
+            defer c.opendal_error_free(err);
+            return errorFromCode(err.*.code);
+        }
+        return .{ .inner = req orelse return error.Unexpected };
+    }
+
+    /// Signs a delete for `expire_secs` seconds. Release the request with `deinit()`.
+    pub fn presignDelete(self: *const Operator, path: [:0]const u8, expire_secs: u64) !PresignedRequest {
+        return self.presignDeleteWith(path, expire_secs, null);
+    }
+
+    /// Signs a deletion with borrowed options such as `version`, or defaults for `null`.
+    pub fn presignDeleteWith(
+        self: *const Operator,
+        path: [:0]const u8,
+        expire_secs: u64,
+        opts: ?*const c.opendal_delete_options,
+    ) !PresignedRequest {
+        var req: [*c]c.opendal_presigned_request = null;
+        if (c.opendal_operator_presign_delete_with(self.inner, path.ptr, expire_secs, opts, &req)) |err| {
+            defer c.opendal_error_free(err);
+            return errorFromCode(err.*.code);
+        }
+        return .{ .inner = req orelse return error.Unexpected };
+    }
+
     pub fn info(self: *const Operator) !OperatorInfo {
         const info_new: ?*c.opendal_operator_info = c.opendal_operator_info_new(self.inner);
         if (info_new) |inner| {
@@ -528,6 +620,44 @@ pub const Writer = struct {
         c.opendal_writer_free(self.inner);
         self.inner = null;
     }
+};
+
+/// Owns a signed HTTP request independently of the operator and options.
+/// Keep a single owner. All slices and header iterators borrow the request
+/// and are valid until `deinit()`.
+pub const PresignedRequest = struct {
+    inner: ?*c.opendal_presigned_request,
+
+    pub fn deinit(self: *PresignedRequest) void {
+        c.opendal_presigned_request_free(self.inner);
+        self.inner = null;
+    }
+
+    pub fn method(self: *const PresignedRequest) [:0]const u8 {
+        return std.mem.span(c.opendal_presigned_request_method(self.inner) orelse return "");
+    }
+
+    pub fn uri(self: *const PresignedRequest) [:0]const u8 {
+        return std.mem.span(c.opendal_presigned_request_uri(self.inner) orelse return "");
+    }
+
+    /// Iterates every header, including repeated names. Values are raw bytes.
+    pub fn headers(self: *const PresignedRequest) HeaderIterator {
+        const len = c.opendal_presigned_request_headers_len(self.inner);
+        if (len == 0) return .{ .remaining = &.{} };
+        return .{ .remaining = c.opendal_presigned_request_headers(self.inner)[0..len] };
+    }
+
+    pub const HeaderIterator = struct {
+        remaining: []const c.opendal_http_header_pair,
+
+        pub fn next(self: *HeaderIterator) ?std.http.Header {
+            if (self.remaining.len == 0) return null;
+            const pair = self.remaining[0];
+            self.remaining = self.remaining[1..];
+            return .{ .name = std.mem.span(pair.key), .value = std.mem.span(pair.value) };
+        }
+    };
 };
 
 pub const OperatorInfo = struct {
@@ -1377,6 +1507,106 @@ test "deleterWith reports a concurrent deletion failure at flush and retries it"
     try testing.expect(try op.exists("logs/"));
     try cleanup.flush();
     try testing.expect(!try op.exists("logs/"));
+}
+
+test "presign reports unsupported operations and rejects read limits" {
+    var op = try Operator.init("memory", null);
+    defer op.deinit();
+    try testing.expectError(error.Unsupported, op.presignRead("report.csv", 60));
+    try testing.expectError(error.Unsupported, op.presignWrite("report.csv", 60));
+    try testing.expectError(error.Unsupported, op.presignStat("report.csv", 60));
+    try testing.expectError(error.Unsupported, op.presignDelete("report.csv", 60));
+
+    const opts = c.opendal_read_options_new() orelse return error.OutOfMemory;
+    defer c.opendal_read_options_free(opts);
+    c.opendal_read_options_set_limit(opts, 0);
+    try testing.expectError(error.ConfigInvalid, op.presignReadWith("report.csv", 60, opts));
+}
+
+fn signedQueryValue(request: *const PresignedRequest, key: []const u8) ![]const u8 {
+    const uri = try std.Uri.parse(request.uri());
+    const query = uri.query orelse return error.TestExpectedQuery;
+    var params = std.mem.splitScalar(u8, query.percent_encoded, '&');
+    while (params.next()) |param| {
+        const eq = std.mem.indexOfScalar(u8, param, '=') orelse continue;
+        if (std.mem.eql(u8, param[0..eq], key)) return param[eq + 1 ..];
+    }
+    return error.TestExpectedParameter;
+}
+
+fn expectHeader(request: *const PresignedRequest, name: []const u8, value: []const u8) !void {
+    var headers = request.headers();
+    while (headers.next()) |header| {
+        if (std.ascii.eqlIgnoreCase(name, header.name)) {
+            return testing.expectEqualStrings(value, header.value);
+        }
+    }
+    return error.TestExpectedHeader;
+}
+
+test "presign forwards options to the S3 signer offline" {
+    const config = c.opendal_operator_options_new() orelse return error.OutOfMemory;
+    defer c.opendal_operator_options_free(config);
+    c.opendal_operator_options_set(config, "bucket", "reports");
+    c.opendal_operator_options_set(config, "endpoint", "https://s3.example.invalid");
+    c.opendal_operator_options_set(config, "region", "us-east-1");
+    c.opendal_operator_options_set(config, "access_key_id", "test-key");
+    c.opendal_operator_options_set(config, "secret_access_key", "test-secret");
+    c.opendal_operator_options_set(config, "disable_config_load", "true");
+    c.opendal_operator_options_set(config, "disable_ec2_metadata", "true");
+    var op = try Operator.init("s3", config);
+    defer op.deinit();
+
+    var read_req = blk: {
+        const opts = c.opendal_read_options_new() orelse return error.OutOfMemory;
+        defer c.opendal_read_options_free(opts);
+        c.opendal_read_options_set_version(opts, "v1");
+        break :blk try op.presignReadWith("report.csv", 300, opts);
+    };
+    defer read_req.deinit();
+    try testing.expectEqualStrings("GET", read_req.method());
+    try testing.expect(std.mem.indexOf(u8, read_req.uri(), "/report.csv?") != null);
+    try testing.expectEqualStrings("v1", try signedQueryValue(&read_req, "versionId"));
+    try testing.expectEqualStrings("300", try signedQueryValue(&read_req, "X-Amz-Expires"));
+    try testing.expect((try signedQueryValue(&read_req, "X-Amz-Signature")).len > 0);
+
+    const write_opts = c.opendal_write_options_new() orelse return error.OutOfMemory;
+    defer c.opendal_write_options_free(write_opts);
+    c.opendal_write_options_set_content_type(write_opts, "text/csv");
+    var write_req = try op.presignWriteWith("report.csv", 60, write_opts);
+    defer write_req.deinit();
+    try testing.expectEqualStrings("PUT", write_req.method());
+    try expectHeader(&write_req, "content-type", "text/csv");
+
+    const stat_opts = c.opendal_stat_options_new() orelse return error.OutOfMemory;
+    defer c.opendal_stat_options_free(stat_opts);
+    c.opendal_stat_options_set_if_match(stat_opts, "\"etag\"");
+    var stat_req = try op.presignStatWith("report.csv", 60, stat_opts);
+    defer stat_req.deinit();
+    try testing.expectEqualStrings("HEAD", stat_req.method());
+    try expectHeader(&stat_req, "if-match", "\"etag\"");
+
+    const delete_opts = c.opendal_delete_options_new() orelse return error.OutOfMemory;
+    defer c.opendal_delete_options_free(delete_opts);
+    c.opendal_delete_options_set_version(delete_opts, "v2");
+    var delete_req = try op.presignDeleteWith("report.csv", 60, delete_opts);
+    defer delete_req.deinit();
+    try testing.expectEqualStrings("DELETE", delete_req.method());
+    try testing.expectEqualStrings("v2", try signedQueryValue(&delete_req, "versionId"));
+}
+
+test "presigned headers preserve repeated names and non-UTF-8 values" {
+    var headers = PresignedRequest.HeaderIterator{ .remaining = &.{
+        .{ .key = "x-example", .value = "\xff\x80" },
+        .{ .key = "x-example", .value = "" },
+    } };
+    const first = headers.next().?;
+    try testing.expectEqualStrings("x-example", first.name);
+    try testing.expectEqualSlices(u8, "\xff\x80", first.value);
+    const second = headers.next().?;
+    try testing.expectEqualStrings("x-example", second.name);
+    try testing.expectEqualStrings("", second.value);
+    try testing.expect(headers.next() == null);
 }
 
 test "operator info" {

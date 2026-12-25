@@ -320,7 +320,8 @@ struct TailCutConfig {
 /// P95).
 ///
 /// Active deadlines use the operation context's executor timer. The layer
-/// falls back to Tokio timers when [`Execute::sleep`] returns `None`.
+/// returns [`ErrorKind::ConfigInvalid`] on `wasm32-unknown-unknown` when
+/// [`Execute::sleep`] returns `None`. Other targets fall back to Tokio timers.
 ///
 /// When a deadline cancels a writer's `write`, `copy_from`, or `close`, the error
 /// is non-temporary because the call may have made progress. Use `Writer::abort`
@@ -838,12 +839,18 @@ enum DeadlineKind {
     WriterAbort,
 }
 
-async fn run_with_deadline<F: Future>(
+async fn run_with_deadline<T>(
     executor: &dyn Execute,
     duration: Duration,
-    future: F,
-) -> Option<F::Output> {
+    future: impl Future<Output = Result<T>>,
+) -> Option<Result<T>> {
     let Some(mut timer) = executor.sleep(duration) else {
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        return Some(Err(Error::new(
+            ErrorKind::ConfigInvalid,
+            "TailCutLayer requires Execute::sleep to return a timer on wasm32-unknown-unknown",
+        )));
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
         return tokio::time::timeout(duration, future).await.ok();
     };
 

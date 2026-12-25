@@ -65,6 +65,121 @@ impl Execute for BrowserExecutor {
 }
 
 #[wasm_bindgen_test]
+async fn hedge_requires_executor_sleep_only_for_pending_attempts() {
+    #[derive(Debug)]
+    struct StatService;
+
+    impl raw::Service for StatService {
+        type Reader = ();
+        type Writer = ();
+        type Lister = ();
+        type Deleter = ();
+        type Copier = ();
+        type Composer = ();
+
+        fn info(&self) -> raw::ServiceInfo {
+            raw::ServiceInfo::with_scheme("test")
+        }
+
+        fn capability(&self) -> Capability {
+            Capability::new().with_stat(true)
+        }
+
+        fn hints(&self) -> Hints {
+            Hints::new()
+        }
+
+        async fn stat(
+            &self,
+            _: &OperationContext,
+            path: &str,
+            _: raw::OpStat,
+        ) -> Result<raw::RpStat> {
+            if path == "pending" {
+                std::future::pending().await
+            } else {
+                Ok(raw::RpStat::new(MetadataBuilder::file(0).build()))
+            }
+        }
+
+        async fn create_dir(
+            &self,
+            _: &OperationContext,
+            _: &str,
+            _: raw::OpCreateDir,
+        ) -> Result<raw::RpCreateDir> {
+            unreachable!("unexpected create_dir")
+        }
+
+        fn write(&self, _: &OperationContext, _: &str, _: raw::OpWrite) -> Result<Self::Writer> {
+            unreachable!("unexpected write")
+        }
+
+        fn delete(&self, _: &OperationContext) -> Result<Self::Deleter> {
+            unreachable!("unexpected delete")
+        }
+
+        fn list(&self, _: &OperationContext, _: &str, _: raw::OpList) -> Result<Self::Lister> {
+            unreachable!("unexpected list")
+        }
+
+        fn copy(
+            &self,
+            _: &OperationContext,
+            _: &str,
+            _: &str,
+            _: raw::OpCopy,
+        ) -> Result<Self::Copier> {
+            unreachable!("unexpected copy")
+        }
+
+        async fn rename(
+            &self,
+            _: &OperationContext,
+            _: &str,
+            _: &str,
+            _: raw::OpRename,
+        ) -> Result<raw::RpRename> {
+            unreachable!("unexpected rename")
+        }
+
+        async fn presign(
+            &self,
+            _: &OperationContext,
+            _: &str,
+            _: raw::OpPresign,
+        ) -> Result<raw::RpPresign> {
+            unreachable!("unexpected presign")
+        }
+
+        fn read(&self, _: &OperationContext, _: &str, _: raw::OpRead) -> Result<Self::Reader> {
+            unreachable!("unexpected read")
+        }
+    }
+
+    let ctx = OperationContext::default().with_executor(Executor::with(BrowserExecutor));
+    let op = Operator::from_parts(ctx, std::sync::Arc::new(StatService))
+        .layer(layers::HedgeLayer::new());
+    op.stat("ready").await.unwrap();
+    let err = op.stat("pending").await.unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    assert!(err.is_permanent());
+}
+
+#[wasm_bindgen_test]
+async fn tail_cut_requires_executor_sleep_after_cold_start() {
+    let op = Operator::new(services::Memory::default())
+        .unwrap()
+        .with_context(OperationContext::default().with_executor(Executor::with(BrowserExecutor)))
+        .layer(layers::TailCutLayer::builder().min_samples(1).build());
+    op.write("key", "value").await.unwrap();
+    op.stat("key").await.unwrap();
+    let err = op.stat("key").await.unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    assert!(err.is_permanent());
+}
+
+#[wasm_bindgen_test]
 async fn timeout_requires_executor_sleep() {
     let op = Operator::new(services::Memory::default())
         .unwrap()

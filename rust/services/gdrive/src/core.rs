@@ -419,23 +419,22 @@ impl GdriveCore {
         ctx.http_transport().send(req).await
     }
 
-    // Update with content and metadata
-    pub async fn gdrive_patch_metadata_request(
+    pub async fn build_rename_request(
         &self,
         ctx: &OperationContext,
         source: &str,
         target: &str,
-    ) -> Result<Response<Buffer>> {
-        let source_file_id = match self.resolve_path(ctx, source).await? {
-            Some(id) => id,
-            None => self
-                .resolve_path_after_refresh(ctx, source)
-                .await?
-                .ok_or(Error::new(
+    ) -> Result<Request<Buffer>> {
+        // A cached ID can still refer to a file that has moved or been trashed.
+        let source_file_id = self
+            .resolve_path_after_refresh(ctx, source)
+            .await?
+            .ok_or_else(|| {
+                Error::new(
                     ErrorKind::NotFound,
                     format!("source path not found: {source}"),
-                ))?,
-        };
+                )
+            })?;
         let source_parent = get_parent(source);
         let source_parent_id = match self.resolve_path(ctx, source_parent).await? {
             Some(id) => id,
@@ -463,9 +462,7 @@ impl GdriveCore {
             .body(Buffer::from(Bytes::from(metadata.to_string())))
             .map_err(new_request_build_error)?;
 
-        let req = self.auth.sign(ctx, req).await?;
-
-        ctx.http_transport().send(req).await
+        self.auth.sign(ctx, req).await
     }
 
     pub async fn gdrive_trash(

@@ -550,13 +550,13 @@ impl Service for GdriveBackend {
         let source = build_absolute_path(&self.core.root, from);
         let target = build_absolute_path(&self.core.root, to);
 
-        // rename will overwrite `to`, delete it if exist
-        self.core.trash_path_if_exists(ctx, &target).await?;
-
-        let resp = self
+        let req = self
             .core
-            .gdrive_patch_metadata_request(ctx, &source, &target)
+            .build_rename_request(ctx, &source, &target)
             .await?;
+        // Only trash the destination after resolving the source, once across retries.
+        self.core.trash_path_if_exists(ctx, &target).await?;
+        let resp = ctx.http_transport().send(req).await?;
 
         let status = resp.status();
 
@@ -601,13 +601,12 @@ impl Service for GdriveBackend {
                 Ok(RpRename::default())
             }
             StatusCode::NOT_FOUND => {
-                self.core.refresh_path(&source).await;
                 self.core.refresh_path(&target).await;
-
-                let resp = self
+                let req = self
                     .core
-                    .gdrive_patch_metadata_request(ctx, &source, &target)
+                    .build_rename_request(ctx, &source, &target)
                     .await?;
+                let resp = ctx.http_transport().send(req).await?;
 
                 if resp.status() != StatusCode::OK {
                     return Err(parse_error(

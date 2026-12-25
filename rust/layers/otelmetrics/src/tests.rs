@@ -226,6 +226,7 @@ fn interceptor_records_operation_and_http_metrics() {
 
     let mut http_attrs = op_attrs.clone();
     http_attrs.push(KeyValue::new(observe::LABEL_SERVICE_OPERATION, "GetObject"));
+    http_attrs.push(KeyValue::new(observe::LABEL_HTTP_METHOD, "GET"));
 
     let mut http_status_err_attrs = http_attrs.clone();
     http_status_err_attrs.push(KeyValue::new(observe::LABEL_STATUS_CODE, 404_i64));
@@ -262,11 +263,13 @@ fn interceptor_records_operation_and_http_metrics() {
     for value in http_values {
         let mut labels = base_labels();
         labels.service_operation = Some("GetObject");
+        labels.http_method = Some("GET");
         layer.interceptor.observe(labels, value);
     }
 
     let mut http_status_err = base_labels();
     http_status_err.service_operation = Some("GetObject");
+    http_status_err.http_method = Some("GET");
     http_status_err.status_code = Some(http::StatusCode::NOT_FOUND);
     layer
         .interceptor

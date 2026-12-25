@@ -21,12 +21,12 @@
 #![deny(missing_docs)]
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::future::{Future, poll_fn};
+use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::task::Poll;
 use std::time::Duration;
 
+use futures::future::Either;
 use futures::future::select;
 use opendal_core::raw::*;
 use opendal_core::*;
@@ -134,10 +134,8 @@ pub enum TimeoutOperation {
 /// - Adding `TimeoutLayer` before `RetryLayer` applies the timeout to each
 ///   individual attempt. When a deadline cancels a writer's `write`, `copy_from`,
 ///   or `close`, the error is non-temporary because the call may have made
-///   progress. At the deadline the layer gives the writer one final poll so a
-///   concurrent part can report its own timeout. `RetryLayer` can still retry
-///   timed-out `abort` calls and temporary errors returned by the writer,
-///   including recoverable part timeouts.
+///   progress. `RetryLayer` can still retry timed-out `abort` calls and temporary
+///   errors returned by the writer, including recoverable part timeouts.
 /// - Adding `TimeoutLayer` after `RetryLayer` bounds total time across all
 ///   retries of one call without losing `RetryLayer` handle state.
 ///
@@ -610,7 +608,7 @@ async fn execute_with_timeout<F: Future<Output = Result<T>>, T>(
         TimeoutKind::Io(op) => (op, "io operation timeout reached"),
         TimeoutKind::WriterMutation => (Operation::Write, "io operation timeout reached"),
     };
-    let mut deadline = timer(executor.inner(), duration).ok_or_else(|| {
+    let deadline = timer(executor.inner(), duration).ok_or_else(|| {
         Error::new(
             ErrorKind::ConfigInvalid,
             "TimeoutLayer requires Execute::sleep to return a timer on wasm32-unknown-unknown",
@@ -618,28 +616,14 @@ async fn execute_with_timeout<F: Future<Output = Result<T>>, T>(
         .with_operation(operation)
     })?;
     futures::pin_mut!(fut);
-    let mut expired = false;
-    poll_fn(|cx| {
-        if let Poll::Ready(result) = fut.as_mut().poll(cx) {
-            return Poll::Ready(result);
-        }
-        if !expired {
-            std::task::ready!(deadline.as_mut().poll(cx));
-            if matches!(kind, TimeoutKind::WriterMutation) {
-                // A concurrent part can hit the same deadline. Give its task one
-                // turn to report a recoverable error before cancelling the writer.
-                expired = true;
-                cx.waker().wake_by_ref();
-                return Poll::Pending;
-            }
-        }
+    match select(fut, deadline).await {
+        Either::Left((result, _)) => result,
         // Dropping the writer future leaves its progress unknown.
-        Poll::Ready(Err(Error::new(ErrorKind::Unexpected, message)
+        Either::Right(_) => Err(Error::new(ErrorKind::Unexpected, message)
             .with_operation(operation)
             .with_context("timeout", duration.as_secs_f64().to_string())
-            .with_temporary(!matches!(kind, TimeoutKind::WriterMutation))))
-    })
-    .await
+            .with_temporary(!matches!(kind, TimeoutKind::WriterMutation))),
+    }
 }
 
 impl<R: oio::ReadStream> oio::ReadStream for TimeoutWrapper<R> {
@@ -1421,6 +1405,44 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn writer_deadline_cancels_backoff_on_the_expiring_poll() {
+        let service = MockService {
+            write_part_delay: Duration::from_secs(3),
+            ..Default::default()
+        };
+        let ctx = OperationContext::default().with_executor(Executor::with(TestExecutor));
+        let retries = Arc::new(AtomicUsize::new(0));
+        let observed = retries.clone();
+        let op = Operator::from_parts(ctx, Arc::new(service))
+            .layer(
+                RetryLayer::new()
+                    .with_min_delay(Duration::from_secs(2))
+                    .with_notify(move |event: RetryEvent<'_>| {
+                        assert_eq!(event.err.message(), "write part timeout");
+                        observed.fetch_add(1, Ordering::SeqCst);
+                    }),
+            )
+            .layer(TimeoutLayer::new().with_io_timeout(Duration::from_secs(1)));
+        let mut writer = op.writer_with("test").concurrent(2).await.unwrap();
+        writer.write("a").await.unwrap();
+        writer.write("b").await.unwrap();
+        // Let the first part time out before close starts its retry backoff.
+        sleep(Duration::from_millis(1100)).await;
+        {
+            let mut close = std::pin::pin!(writer.close());
+            assert!(futures::poll!(&mut close).is_pending());
+            assert_eq!(retries.load(Ordering::SeqCst), 1);
+            tokio::time::advance(Duration::from_secs(1)).await;
+            let std::task::Poll::Ready(Err(err)) = futures::poll!(&mut close) else {
+                panic!("the expired close must not be scheduled again");
+            };
+            assert_eq!(err.message(), "io operation timeout reached");
+            assert!(!err.is_temporary());
+        }
+        writer.abort().await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn test_stacked_timeout_layers_around_retry_layer() {
         timeout(Duration::from_secs(15), async {
             // Transient stall: inner 1s timeout cancels the stalled part attempt
@@ -1450,8 +1472,7 @@ mod tests {
             assert_eq!(start.elapsed(), Duration::from_secs(2));
             assert_eq!(calls.load(Ordering::SeqCst), 3);
 
-            // Persistent stall: inner 1s timeout triggers retries while the outer 5s
-            // deadline still bounds the overall retried `close()` call.
+            // A persistent stall reaches the outer deadline during a retried `close()`.
             let calls = Arc::new(AtomicUsize::new(0));
             let service = MockService {
                 write_part_delay: Duration::from_secs(3),
@@ -1461,7 +1482,9 @@ mod tests {
             let ctx = OperationContext::default().with_executor(Executor::with(TestExecutor));
             let op = Operator::from_parts(ctx, Arc::new(service))
                 .layer(TimeoutLayer::new().with_io_timeout(Duration::from_secs(1)))
-                .layer(RetryLayer::default())
+                // The first part expires 800ms into close. Resume at 4.8s so the
+                // outer deadline interrupts the retry before its own 1s timeout.
+                .layer(RetryLayer::default().with_min_delay(Duration::from_secs(4)))
                 .layer(TimeoutLayer::new().with_io_timeout(Duration::from_secs(5)));
 
             let mut writer = op.writer_with("test").concurrent(2).await.unwrap();
@@ -1473,6 +1496,7 @@ mod tests {
             let err = writer.close().await.unwrap_err();
             assert_eq!(err.kind(), ErrorKind::Unexpected);
             assert_eq!(err.message(), "io operation timeout reached");
+            assert!(!err.is_temporary());
             assert_eq!(close_start.elapsed(), Duration::from_secs(5));
             assert!(
                 calls.load(Ordering::SeqCst) > 2,

@@ -171,6 +171,7 @@ prost@0.14.6	X
 prost-derive@0.14.6	X													
 quanta@0.12.6										X				
 quick-xml@0.42.0										X				
+quick-xml@0.43.0										X				
 quote@1.0.47	X									X				
 r-efi@5.3.0	X								X	X				
 r-efi@6.0.0	X								X	X				

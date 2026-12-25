@@ -91,7 +91,7 @@ portable-atomic@1.15.0	X			X
 portable-atomic-util@0.2.8	X			X				
 potential_utf@0.1.6						X		
 proc-macro2@1.0.107	X			X				
-quick-xml@0.42.0				X				
+quick-xml@0.43.0				X				
 quote@1.0.47	X			X				
 r-efi@7.2.0	X		X	X				
 redox_syscall@0.5.18				X				

@@ -47,6 +47,10 @@ use crate::*;
 /// Buffer supports non-contiguous bytes that a storage service returns. For example,
 /// HTTP-based services such as S3 can produce non-contiguous bytes while streaming.
 ///
+/// Reading consumes bytes and shortens the buffer. To use [`Seek`], wrap the
+/// buffer in [`BufferCursor::new`] before the first read. The cursor starts at
+/// position zero in the remaining bytes and can seek past the end.
+///
 /// ## Features
 ///
 /// - [`Buffer`] can be used as [`Buf`], [`Iterator`], [`Stream`] directly.
@@ -729,53 +733,6 @@ impl Read for Buffer {
     }
 }
 
-impl Seek for Buffer {
-    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
-        let len = self.len() as u64;
-        let new_pos = match pos {
-            SeekFrom::Start(offset) => offset,
-            SeekFrom::End(offset) => {
-                if offset < 0 {
-                    len.checked_sub(offset.unsigned_abs())
-                        .ok_or(io::Error::new(
-                            io::ErrorKind::InvalidInput,
-                            "invalid seek to a negative position",
-                        ))?
-                } else {
-                    len.checked_add(offset as u64).ok_or(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        "seek out of bounds",
-                    ))?
-                }
-            }
-            SeekFrom::Current(offset) => {
-                let current_pos = (len - self.remaining() as u64) as i64;
-                let new_pos = current_pos.checked_add(offset).ok_or(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "seek out of bounds",
-                ))?;
-                if new_pos < 0 {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        "invalid seek to a negative position",
-                    ));
-                }
-                new_pos as u64
-            }
-        };
-
-        if new_pos > len {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "seek out of bounds",
-            ));
-        }
-
-        self.advance((new_pos - (len - self.remaining() as u64)) as usize);
-        Ok(new_pos)
-    }
-}
-
 impl BufRead for Buffer {
     fn fill_buf(&mut self) -> io::Result<&[u8]> {
         Ok(Buf::chunk(self))
@@ -1377,15 +1334,6 @@ mod tests {
     }
 
     #[test]
-    fn test_seek_trait() {
-        let mut buffer = Buffer::from(vec![Bytes::from("Hello"), Bytes::from("World")]);
-        buffer.seek(SeekFrom::Start(5)).unwrap();
-        let mut output = vec![0; 5];
-        buffer.read_exact(&mut output).unwrap();
-        assert_eq!(&output, b"World");
-    }
-
-    #[test]
     fn test_bufread_trait() {
         let mut buffer = Buffer::from(vec![Bytes::from("Hello"), Bytes::from("World")]);
         let mut output = String::new();
@@ -1414,15 +1362,6 @@ mod tests {
     }
 
     #[test]
-    fn test_seek_and_read() {
-        let mut buffer = Buffer::from(vec![Bytes::from("SeekAndRead")]);
-        buffer.seek(SeekFrom::Start(4)).unwrap();
-        let mut output = vec![0; 3];
-        buffer.read_exact(&mut output).unwrap();
-        assert_eq!(&output, b"And");
-    }
-
-    #[test]
     fn test_bufread_consume() {
         let mut buffer = Buffer::from(vec![Bytes::from("ConsumeTest")]);
         let buf = buffer.fill_buf().unwrap();
@@ -1439,13 +1378,6 @@ mod tests {
         let size = buffer.read(&mut output).unwrap();
         assert_eq!(size, 0);
         assert_eq!(&output, &[0; 5]);
-    }
-
-    #[test]
-    fn test_seek_out_of_bounds() {
-        let mut buffer = Buffer::from(vec![Bytes::from("OutOfBounds")]);
-        let result = buffer.seek(SeekFrom::Start(100));
-        assert!(result.is_err());
     }
 
     #[test]
@@ -1749,6 +1681,35 @@ mod tests {
         let mut dst = [IoSlice::new(EMPTY_SLICE)];
         assert_eq!(chained.chunks_vectored(&mut dst), 1);
         assert_eq!(&*dst[0], b"hello");
+    }
+
+    #[test]
+    fn test_buffer_cursor_seek_after_read() -> io::Result<()> {
+        for buffer in [
+            Buffer::from("HelloWorld"),
+            Buffer::from(vec![Bytes::from("Hello"), Bytes::from("World")]),
+        ] {
+            let mut cursor = BufferCursor::new(buffer);
+            let mut out = [0; 5];
+            cursor.read_exact(&mut out[..2])?;
+            assert_eq!(&out[..2], b"He");
+            assert_eq!(cursor.stream_position()?, 2);
+
+            assert_eq!(cursor.seek(SeekFrom::Start(0))?, 0);
+            cursor.read_exact(&mut out[..2])?;
+            assert_eq!(&out[..2], b"He");
+            assert_eq!(cursor.seek(SeekFrom::Start(5))?, 5);
+            assert_eq!(cursor.seek(SeekFrom::Start(5))?, 5);
+            cursor.read_exact(&mut out)?;
+            assert_eq!(&out, b"World");
+            assert_eq!(cursor.stream_position()?, 10);
+
+            assert_eq!(cursor.seek(SeekFrom::Current(-7))?, 3);
+            cursor.read_exact(&mut out)?;
+            assert_eq!(&out, b"loWor");
+            assert_eq!(cursor.stream_position()?, 8);
+        }
+        Ok(())
     }
 
     #[test]

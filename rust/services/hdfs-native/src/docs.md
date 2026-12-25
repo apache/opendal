@@ -61,6 +61,13 @@ The client reads files from only one directory, so `config_dir` replaces
 | `kerberos` | The principal from `kerberos_principal`, or the default principal of the default credential cache. With `user`, or else `HADOOP_PROXY_USER`, the principal impersonates that user. |
 | Either, with a token for the NameNode in `HADOOP_TOKEN_FILE_LOCATION` and no `kerberos_*` settings | The token's owner, when the NameNode accepts tokens. `user`, `HADOOP_USER_NAME` and `HADOOP_PROXY_USER` do not change the NameNode caller. With the `kms` features, the KMS still receives the user from the rows above. |
 
+For an HA delegation token, set `name_node` to the logical nameservice
+configured in Hadoop. For example, for a token with service `ha-hdfs:mycluster`,
+use `hdfs://mycluster` or `default` when `fs.defaultFS` points to that URI.
+With comma-separated NameNode addresses, OpenDAL currently uses the name
+`nameservice` for the cluster. The client then looks for `ha-hdfs:nameservice`
+and skips the `ha-hdfs:mycluster` token.
+
 To use Kerberos, set `hadoop.security.authentication` to `kerberos`.
 `kerberos_keytab` and `kerberos_cache` require `kerberos_principal`. With any
 `kerberos_*` setting, building the service, for example through

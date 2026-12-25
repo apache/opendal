@@ -533,7 +533,7 @@ impl GcsCore {
         }
         let mut req = Request::put(session_uri)
             .header(CONTENT_LENGTH, body.len())
-            .header(CONTENT_RANGE, content_range.to_header());
+            .header(CONTENT_RANGE, content_range.to_header()?);
         if let Some(crc32c) = crc32c {
             req = req.header(
                 X_GOOG_HASH,
@@ -557,7 +557,7 @@ impl GcsCore {
         let content_range = BytesContentRange::default().with_size(total);
         let req = Request::put(session_uri)
             .header(CONTENT_LENGTH, 0)
-            .header(CONTENT_RANGE, content_range.to_header())
+            .header(CONTENT_RANGE, content_range.to_header()?)
             .extension(Operation::Write)
             .extension(ServiceOperation("QueryResumableUpload"))
             .body(Buffer::new())

@@ -620,7 +620,7 @@ impl GdriveCore {
         let req = Request::put(session_uri)
             .header(header::CONTENT_TYPE, "application/octet-stream")
             .header(header::CONTENT_LENGTH, body.len())
-            .header(header::CONTENT_RANGE, range.to_header())
+            .header(header::CONTENT_RANGE, range.to_header()?)
             .extension(Operation::Write)
             .extension(ServiceOperation("UploadResumableChunk"))
             .body(body)

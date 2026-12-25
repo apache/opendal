@@ -33,12 +33,9 @@ use crate::*;
 /// Content-Range: bytes */<size>
 /// ```
 ///
-/// # Notes
-///
-/// ## Usage of the default.
-///
-/// `BytesContentRange::default` is not a valid content range.
-/// Please make sure their comes up with `with_range` or `with_size` call.
+/// Use [`Self::to_header`] to validate and encode an outgoing header.
+/// [`Display`] omits the `bytes ` prefix and writes nothing for invalid
+/// values, including the default value.
 ///
 /// ## Allow clippy::len_without_is_empty
 ///
@@ -110,19 +107,37 @@ impl BytesContentRange {
         }
     }
 
-    /// Convert bytes content range into Content-Range header.
-    pub fn to_header(&self) -> String {
-        format!("bytes {self}")
+    /// Returns the complete HTTP `Content-Range` header value.
+    ///
+    /// A range must have both endpoints with `start <= end`. If the size is
+    /// known, `end < size` must also hold. A size alone is valid, even zero.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::ConfigInvalid`] if neither a valid range nor a
+    /// size alone is supplied.
+    pub fn to_header(&self) -> Result<String> {
+        const PREFIX: &str = "bytes ";
+        let header = format!("{PREFIX}{self}");
+        if header.len() == PREFIX.len() {
+            return Err(
+                Error::new(ErrorKind::ConfigInvalid, "invalid Content-Range")
+                    .with_operation("BytesContentRange::to_header"),
+            );
+        }
+        Ok(header)
     }
 }
 
 impl Display for BytesContentRange {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         match (self.0, self.1, self.2) {
-            (Some(start), Some(end), Some(size)) => write!(f, "{start}-{end}/{size}"),
-            (Some(start), Some(end), None) => write!(f, "{start}-{end}/*"),
+            (Some(start), Some(end), Some(size)) if start <= end && end < size => {
+                write!(f, "{start}-{end}/{size}")
+            }
+            (Some(start), Some(end), None) if start <= end => write!(f, "{start}-{end}/*"),
             (None, None, Some(size)) => write!(f, "*/{size}"),
-            _ => unreachable!("invalid bytes range: {:?}", self),
+            _ => Ok(()),
         }
     }
 }
@@ -224,6 +239,29 @@ mod tests {
     }
 
     #[test]
+    fn test_invalid_outbound_content_range() -> Result<(), Box<dyn std::error::Error>> {
+        for range in [
+            BytesContentRange::default(),
+            serde_json::from_str("[0,null,null]")?,
+            serde_json::from_str("[null,0,null]")?,
+            serde_json::from_str("[0,null,1]")?,
+            serde_json::from_str("[null,0,1]")?,
+            BytesContentRange::default().with_range(1, 0),
+            BytesContentRange::default().with_range(1, 0).with_size(2),
+            "bytes 0-1/1".parse()?,
+            BytesContentRange::default().with_range(0, 2).with_size(1),
+        ] {
+            assert_eq!(range.to_string(), "", "{range:?}");
+            assert_eq!(
+                range.to_header().unwrap_err().kind(),
+                ErrorKind::ConfigInvalid,
+                "{range:?}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn test_bytes_content_range_to_string() {
         let h = BytesContentRange::default().with_size(1024);
         assert_eq!(h.to_string(), "*/1024");
@@ -238,17 +276,20 @@ mod tests {
     }
 
     #[test]
-    fn test_bytes_content_range_to_header() {
+    fn test_bytes_content_range_to_header() -> Result<()> {
         let h = BytesContentRange::default().with_size(1024);
-        assert_eq!(h.to_header(), "bytes */1024");
+        assert_eq!(h.to_header()?, "bytes */1024");
+        assert_eq!(h.with_size(0).to_header()?, "bytes */0");
 
         let h = BytesContentRange::default().with_range(0, 1023);
-        assert_eq!(h.to_header(), "bytes 0-1023/*");
-
-        let h = BytesContentRange::default()
-            .with_range(0, 1023)
-            .with_size(1024);
-        assert_eq!(h.to_header(), "bytes 0-1023/1024");
+        assert_eq!(h.to_header()?, "bytes 0-1023/*");
+        assert_eq!(h.with_size(1024).to_header()?, "bytes 0-1023/1024");
+        assert_eq!(h.with_range(0, 0).with_size(1).to_header()?, "bytes 0-0/1");
+        assert_eq!(
+            h.with_range(0, u64::MAX).to_header()?,
+            "bytes 0-18446744073709551615/*"
+        );
+        Ok(())
     }
 
     #[test]

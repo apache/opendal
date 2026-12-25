@@ -17,6 +17,7 @@
 
 use std::fmt::Debug;
 
+use opendal_core::raw::RedactedEndpoint;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -108,7 +109,7 @@ impl Debug for AzblobConfig {
         f.debug_struct("AzblobConfig")
             .field("root", &self.root)
             .field("container", &self.container)
-            .field("endpoint", &self.endpoint)
+            .field("endpoint", &self.endpoint.as_deref().map(RedactedEndpoint))
             .finish_non_exhaustive()
     }
 }

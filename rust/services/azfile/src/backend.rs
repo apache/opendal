@@ -267,7 +267,10 @@ impl AzfileBuilder {
         debug!("backend use root {root}");
 
         let endpoint = match &self.config.endpoint {
-            Some(endpoint) => Ok(endpoint.trim_end_matches('/').to_string()),
+            Some(endpoint) => {
+                validate_http_endpoint(endpoint)?;
+                Ok(endpoint.trim_end_matches('/').to_string())
+            }
             None => Err(Error::new(ErrorKind::ConfigInvalid, "endpoint is empty")
                 .with_operation("Builder::build")
                 .with_context("service", AZFILE_SCHEME)),
@@ -310,6 +313,7 @@ impl AzfileBuilder {
             client_secret = client_secret.with_client_secret(v);
         }
         if let Some(v) = authority_host {
+            parse_http_endpoint(v)?;
             client_secret = client_secret.with_authority_host(v);
         }
 
@@ -740,41 +744,49 @@ mod tests {
 
     #[tokio::test]
     async fn client_secret_credentials_use_configured_authority_and_tenant() {
-        let backend = AzfileBuilder::default()
-            .endpoint("http://127.0.0.1:10002")
-            .share_name("share")
-            .client_id("client-123")
-            .client_secret("secret-123")
-            .tenant_id("tenant-123")
-            .authority_host("https://custom.authority.example")
-            .build_backend()
-            .unwrap();
+        let builder = || {
+            AzfileBuilder::default()
+                .endpoint("http://127.0.0.1:10002")
+                .share_name("share")
+                .client_id("client-123")
+                .client_secret("secret-123")
+                .tenant_id("tenant-123")
+        };
+        let mut empty = builder();
+        empty.config.authority_host = Some(String::new());
+        let custom = "https://custom.authority.example";
+        for (builder, expected) in [
+            (empty, "https://login.microsoftonline.com"),
+            (builder().authority_host(custom), custom),
+        ] {
+            let backend = builder.build_backend().unwrap();
 
-        let http = MockTokenHttpSend::default();
-        let ctx = opendal_core::raw::reqsign_context()
-            .with_env(reqsign_core::StaticEnv::default())
-            .with_http_send(http.clone());
-        let signer = backend.core.signer_with_context(ctx);
+            let http = MockTokenHttpSend::default();
+            let ctx = opendal_core::raw::reqsign_context()
+                .with_env(reqsign_core::StaticEnv::default())
+                .with_http_send(http.clone());
+            let signer = backend.core.signer_with_context(ctx);
 
-        let (mut parts, _) = http::Request::get("http://127.0.0.1:10002/share/file.txt")
-            .body(())
-            .unwrap()
-            .into_parts();
-        signer.sign(&mut parts, None).await.unwrap();
+            let (mut parts, _) = http::Request::get("http://127.0.0.1:10002/share/file.txt")
+                .body(())
+                .unwrap()
+                .into_parts();
+            signer.sign(&mut parts, None).await.unwrap();
 
-        assert_eq!(
-            parts.headers[http::header::AUTHORIZATION],
-            "Bearer azfile-bearer-token"
-        );
-        let captured = http.captured.lock().unwrap();
-        assert_eq!(captured.len(), 1);
-        assert_eq!(
-            captured[0].0,
-            "https://custom.authority.example/tenant-123/oauth2/v2.0/token"
-        );
-        assert!(captured[0].1.contains("client_id=client-123"));
-        assert!(captured[0].1.contains("client_secret=secret-123"));
-        assert!(captured[0].1.contains("grant_type=client_credentials"));
+            assert_eq!(
+                parts.headers[http::header::AUTHORIZATION],
+                "Bearer azfile-bearer-token"
+            );
+            let captured = http.captured.lock().unwrap();
+            assert_eq!(captured.len(), 1);
+            assert_eq!(
+                captured[0].0,
+                format!("{expected}/tenant-123/oauth2/v2.0/token")
+            );
+            assert!(captured[0].1.contains("client_id=client-123"));
+            assert!(captured[0].1.contains("client_secret=secret-123"));
+            assert!(captured[0].1.contains("grant_type=client_credentials"));
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]

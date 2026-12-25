@@ -125,6 +125,7 @@ impl Builder for IpmfsBuilder {
             .config
             .endpoint
             .unwrap_or_else(|| "http://localhost:5001".to_string());
+        validate_http_endpoint(&endpoint)?;
 
         let info = ServiceInfo::new(IPMFS_SCHEME, &root, "");
         let capability = Capability::new()

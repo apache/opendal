@@ -301,6 +301,7 @@ impl Builder for HfBuilder {
         let root = normalize_root(&self.config.root.unwrap_or_default());
         debug!("backend use root: {}", root);
         debug!("backend use token: {}", token.is_some());
+        validate_http_endpoint(&endpoint)?;
         debug!("backend use endpoint: {}", endpoint);
         debug!("backend use download_mode: {:?}", download_mode);
 

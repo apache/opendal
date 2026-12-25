@@ -89,6 +89,16 @@ impl Builder for TikvBuilder {
             .with_context("service", TIKV_SCHEME)
         })?;
 
+        if endpoints.is_empty() {
+            return Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "endpoints must not be empty",
+            ));
+        }
+        for endpoint in &endpoints {
+            validate_http_endpoint(endpoint)?;
+        }
+
         if self.config.insecure
             && (self.config.ca_path.is_some()
                 || self.config.key_path.is_some()

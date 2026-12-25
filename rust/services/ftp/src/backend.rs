@@ -46,6 +46,8 @@ pub struct FtpBuilder {
 
 impl FtpBuilder {
     /// set endpoint for ftp backend.
+    ///
+    /// Set credentials separately. Endpoints cannot include userinfo, queries, or fragments.
     pub fn endpoint(mut self, endpoint: &str) -> Self {
         self.config.endpoint = if endpoint.is_empty() {
             None
@@ -94,20 +96,20 @@ impl Builder for FtpBuilder {
     type Config = FtpConfig;
 
     fn build(self) -> Result<impl Service> {
-        debug!("ftp backend build started: {:?}", self);
         let endpoint = match &self.config.endpoint {
             None => return Err(Error::new(ErrorKind::ConfigInvalid, "endpoint is empty")),
             Some(v) => v,
         };
 
-        let endpoint_uri = match endpoint.parse::<Uri>() {
-            Err(e) => {
-                return Err(Error::new(ErrorKind::ConfigInvalid, "endpoint is invalid")
-                    .with_context("endpoint", endpoint)
-                    .set_source(e));
-            }
-            Ok(uri) => uri,
-        };
+        if endpoint.contains(['@', '?', '#']) {
+            return Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "FTP endpoint must not contain userinfo, a query, or a fragment",
+            ));
+        }
+        let endpoint_uri = endpoint.parse::<Uri>().map_err(|e| {
+            Error::new(ErrorKind::ConfigInvalid, "endpoint is invalid").set_source(e)
+        })?;
 
         let host = endpoint_uri.host().unwrap_or("127.0.0.1");
         let port = endpoint_uri.port_u16().unwrap_or(21);
@@ -120,14 +122,14 @@ impl Builder for FtpBuilder {
             // treat it as using secured scheme
             Some("ftps") | None => true,
 
-            Some(s) => {
+            Some(_) => {
                 return Err(Error::new(
                     ErrorKind::ConfigInvalid,
                     "endpoint is unsupported or invalid",
-                )
-                .with_context("endpoint", s));
+                ));
             }
         };
+        debug!("ftp backend build started: {:?}", self);
 
         let root = normalize_root(&self.config.root.unwrap_or_default());
 
@@ -388,6 +390,24 @@ mod build_test {
         assert!(b.is_err());
         let e = b.unwrap_err();
         assert_eq!(e.kind(), ErrorKind::ConfigInvalid);
+    }
+
+    #[test]
+    fn build_rejects_sensitive_endpoints() {
+        for endpoint in [
+            "ftp://user:test-secret@host",
+            "test-secret@host:21",
+            "ftps://host?token=test-secret",
+            "ftp://host#test-secret",
+        ] {
+            let builder = FtpBuilder::default().endpoint(endpoint);
+            assert!(!format!("{builder:?}").contains("test-secret"));
+            let err = builder.build().expect_err(endpoint);
+            assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+            for rendered in [err.to_string(), format!("{err:?}")] {
+                assert!(!rendered.contains("test-secret"), "{rendered}");
+            }
+        }
     }
 
     #[test]

@@ -144,6 +144,10 @@ impl Builder for EtcdBuilder {
 
         let endpoints: Vec<String> = endpoints.split(',').map(|s| s.to_string()).collect();
 
+        for endpoint in &endpoints {
+            validate_http_endpoint(endpoint)?;
+        }
+
         let mut options = ConnectOptions::new();
 
         if self.config.cert_path.is_some() != self.config.key_path.is_some() {

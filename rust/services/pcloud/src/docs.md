@@ -37,7 +37,7 @@ async fn main() -> Result<()> {
         // set the storage bucket for OpenDAL
         .root("/")
         // set the bucket for OpenDAL
-        .endpoint("[https](https://api.pcloud.com)")
+        .endpoint("https://api.pcloud.com")
         // set the username for OpenDAL
         .username("opendal@gmail.com")
         // set the password name for OpenDAL

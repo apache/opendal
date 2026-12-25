@@ -257,10 +257,44 @@ public class Operator {
     /// }
     /// ```
     public func blockingLister(_ path: String) throws -> BlockingLister {
+        try blockingLister(path, options: ListOptions())
+    }
+
+    /// Opens a listing with traversal, pagination, versioning, and glob options.
+    /// Both `nil` and `0` leave the per-request limit unset.
+    /// Throws `OperatorError` if the path, `startAfter`, or `glob` contains a NUL
+    /// character or if the service cannot open the cursor.
+    @_disfavoredOverload
+    public func blockingLister(_ path: String, options: ListOptions) throws -> BlockingLister {
         try Self.validatePath(path)
+        if options.startAfter?.utf8.contains(0) == true {
+            throw OperatorError(
+                code: OPENDAL_UNEXPECTED,
+                message: "startAfter contains a NUL character (U+0000)."
+            )
+        }
+        if options.glob?.utf8.contains(0) == true {
+            throw OperatorError(
+                code: OPENDAL_UNEXPECTED,
+                message: "glob contains a NUL character (U+0000)."
+            )
+        }
+
+        let nativeOptions = opendal_list_options_new()
+        defer { opendal_list_options_free(nativeOptions) }
+        opendal_list_options_set_limit(nativeOptions, options.limit ?? 0)
+        if let startAfter = options.startAfter {
+            opendal_list_options_set_start_after(nativeOptions, startAfter)
+        }
+        opendal_list_options_set_recursive(nativeOptions, options.recursive)
+        opendal_list_options_set_versions(nativeOptions, options.versions)
+        opendal_list_options_set_deleted(nativeOptions, options.deleted)
+        if let glob = options.glob {
+            opendal_list_options_set_glob(nativeOptions, glob)
+        }
 
         var result: UnsafeMutablePointer<opendal_lister>? = nil
-        if let err = opendal_operator_list(nativeOp, path, &result) {
+        if let err = opendal_operator_list_with(nativeOp, path, nativeOptions, &result) {
             throw OperatorError(consuming: err)
         }
         guard let lister = result else {

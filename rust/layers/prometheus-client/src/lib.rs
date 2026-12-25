@@ -615,4 +615,325 @@ mod tests {
             ]
         );
     }
+
+    fn encode_registry(registry: &Registry) -> String {
+        let mut output = String::new();
+        prometheus_client::encoding::text::encode(&mut output, registry).unwrap();
+        output
+    }
+
+    fn base_labels() -> observe::MetricLabels {
+        observe::MetricLabels {
+            scheme: "s3",
+            namespace: "bucket".into(),
+            root: "/prefix".into(),
+            operation: "read",
+            ..Default::default()
+        }
+    }
+
+    fn histogram_buckets(output: &str, metric: &str) -> Vec<String> {
+        let prefix = format!("{metric}_bucket{{");
+        output
+            .lines()
+            .filter_map(|line| {
+                let rest = line.strip_prefix(&prefix)?;
+                let (_, after_le) = rest.split_once("le=\"")?;
+                let (le, _) = after_le.split_once('"')?;
+                Some(le.to_string())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn test_observe_all_metric_values() {
+        let mut registry = Registry::default();
+        let layer = PrometheusClientLayer::builder().register(&mut registry);
+        let labels = base_labels();
+
+        let cases = [
+            (
+                observe::MetricValue::OperationBytes(128),
+                "opendal_operation_bytes",
+                "histogram",
+                "opendal_operation_bytes_sum",
+                "128.0",
+            ),
+            (
+                observe::MetricValue::OperationBytesRate(256.5),
+                "opendal_operation_bytes_rate",
+                "histogram",
+                "opendal_operation_bytes_rate_sum",
+                "256.5",
+            ),
+            (
+                observe::MetricValue::OperationEntries(4),
+                "opendal_operation_entries",
+                "histogram",
+                "opendal_operation_entries_sum",
+                "4.0",
+            ),
+            (
+                observe::MetricValue::OperationEntriesRate(12.5),
+                "opendal_operation_entries_rate",
+                "histogram",
+                "opendal_operation_entries_rate_sum",
+                "12.5",
+            ),
+            (
+                observe::MetricValue::OperationDurationSeconds(Duration::from_millis(250)),
+                "opendal_operation_duration_seconds",
+                "histogram",
+                "opendal_operation_duration_seconds_sum",
+                "0.25",
+            ),
+            (
+                observe::MetricValue::OperationErrorsTotal,
+                "opendal_operation_errors",
+                "counter",
+                "opendal_operation_errors_total",
+                "1",
+            ),
+            (
+                observe::MetricValue::OperationExecuting(3),
+                "opendal_operation_executing",
+                "gauge",
+                "opendal_operation_executing",
+                "3",
+            ),
+            (
+                observe::MetricValue::OperationTtfbSeconds(Duration::from_millis(50)),
+                "opendal_operation_ttfb_seconds",
+                "histogram",
+                "opendal_operation_ttfb_seconds_sum",
+                "0.05",
+            ),
+            (
+                observe::MetricValue::HttpExecuting(2),
+                "opendal_http_executing",
+                "gauge",
+                "opendal_http_executing",
+                "2",
+            ),
+            (
+                observe::MetricValue::HttpRequestBytes(64),
+                "opendal_http_request_bytes",
+                "histogram",
+                "opendal_http_request_bytes_sum",
+                "64.0",
+            ),
+            (
+                observe::MetricValue::HttpRequestBytesRate(128.5),
+                "opendal_http_request_bytes_rate",
+                "histogram",
+                "opendal_http_request_bytes_rate_sum",
+                "128.5",
+            ),
+            (
+                observe::MetricValue::HttpRequestDurationSeconds(Duration::from_millis(125)),
+                "opendal_http_request_duration_seconds",
+                "histogram",
+                "opendal_http_request_duration_seconds_sum",
+                "0.125",
+            ),
+            (
+                observe::MetricValue::HttpResponseBytes(512),
+                "opendal_http_response_bytes",
+                "histogram",
+                "opendal_http_response_bytes_sum",
+                "512.0",
+            ),
+            (
+                observe::MetricValue::HttpResponseBytesRate(1024.5),
+                "opendal_http_response_bytes_rate",
+                "histogram",
+                "opendal_http_response_bytes_rate_sum",
+                "1024.5",
+            ),
+            (
+                observe::MetricValue::HttpResponseDurationSeconds(Duration::from_millis(75)),
+                "opendal_http_response_duration_seconds",
+                "histogram",
+                "opendal_http_response_duration_seconds_sum",
+                "0.075",
+            ),
+            (
+                observe::MetricValue::HttpConnectionErrorsTotal,
+                "opendal_http_connection_errors",
+                "counter",
+                "opendal_http_connection_errors_total",
+                "1",
+            ),
+            (
+                observe::MetricValue::HttpStatusErrorsTotal,
+                "opendal_http_status_errors",
+                "counter",
+                "opendal_http_status_errors_total",
+                "1",
+            ),
+        ];
+
+        for (value, _, _, _, _) in cases {
+            layer.interceptor.observe(labels.clone(), value);
+        }
+
+        let output = encode_registry(&registry);
+        let label_str = r#"scheme="s3",namespace="bucket",root="/prefix",operation="read""#;
+
+        for (_, type_name, kind, sample_name, expected_val) in cases {
+            let type_line = format!("# TYPE {type_name} {kind}");
+            assert!(
+                output.contains(&type_line),
+                "missing {type_line} in:\n{output}"
+            );
+
+            let sample_line = format!("{sample_name}{{{label_str}}} {expected_val}");
+            assert!(
+                output.contains(&sample_line),
+                "missing {sample_line} in:\n{output}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_optional_labels_encoded() {
+        let mut registry = Registry::default();
+        let layer = PrometheusClientLayer::builder().register(&mut registry);
+
+        let mut err_labels = base_labels();
+        err_labels.error = Some(opendal_core::ErrorKind::NotFound);
+        err_labels.service_operation = Some("GetObject");
+        layer
+            .interceptor
+            .observe(err_labels, observe::MetricValue::OperationErrorsTotal);
+
+        let mut status_labels = base_labels();
+        status_labels.status_code = Some(404u16.try_into().unwrap());
+        status_labels.service_operation = Some("HeadObject");
+        layer
+            .interceptor
+            .observe(status_labels, observe::MetricValue::HttpStatusErrorsTotal);
+
+        let output = encode_registry(&registry);
+        assert!(output.contains(
+            r#"opendal_operation_errors_total{scheme="s3",namespace="bucket",root="/prefix",operation="read",error="NotFound",service_operation="GetObject"} 1"#
+        ));
+        assert!(output.contains(
+            r#"opendal_http_status_errors_total{scheme="s3",namespace="bucket",root="/prefix",operation="read",status_code="404",service_operation="HeadObject"} 1"#
+        ));
+    }
+
+    #[test]
+    fn test_counters_increment_and_gauges_apply_deltas() {
+        let mut registry = Registry::default();
+        let layer = PrometheusClientLayer::builder().register(&mut registry);
+        let labels = base_labels();
+
+        for _ in 0..2 {
+            layer
+                .interceptor
+                .observe(labels.clone(), observe::MetricValue::OperationErrorsTotal);
+            layer.interceptor.observe(
+                labels.clone(),
+                observe::MetricValue::HttpConnectionErrorsTotal,
+            );
+            layer
+                .interceptor
+                .observe(labels.clone(), observe::MetricValue::HttpStatusErrorsTotal);
+        }
+
+        layer
+            .interceptor
+            .observe(labels.clone(), observe::MetricValue::OperationExecuting(3));
+        layer
+            .interceptor
+            .observe(labels.clone(), observe::MetricValue::OperationExecuting(-1));
+        layer
+            .interceptor
+            .observe(labels.clone(), observe::MetricValue::HttpExecuting(2));
+        layer
+            .interceptor
+            .observe(labels, observe::MetricValue::HttpExecuting(-3));
+
+        let output = encode_registry(&registry);
+        let label_str = r#"scheme="s3",namespace="bucket",root="/prefix",operation="read""#;
+        assert!(output.contains(&format!("opendal_operation_errors_total{{{label_str}}} 2")));
+        assert!(output.contains(&format!(
+            "opendal_http_connection_errors_total{{{label_str}}} 2"
+        )));
+        assert!(output.contains(&format!(
+            "opendal_http_status_errors_total{{{label_str}}} 2"
+        )));
+        assert!(output.contains(&format!("opendal_operation_executing{{{label_str}}} 2")));
+        assert!(output.contains(&format!("opendal_http_executing{{{label_str}}} -1")));
+    }
+
+    #[test]
+    fn test_custom_and_empty_histogram_buckets() {
+        let mut registry = Registry::default();
+        let layer = PrometheusClientLayer::builder()
+            .bytes_buckets(vec![10.0, 100.0])
+            .bytes_buckets(vec![])
+            .bytes_rate_buckets(vec![20.0, 200.0])
+            .bytes_rate_buckets(vec![])
+            .entries_buckets(vec![1.0, 5.0])
+            .entries_buckets(vec![])
+            .entries_rate_buckets(vec![2.0, 10.0])
+            .entries_rate_buckets(vec![])
+            .duration_seconds_buckets(vec![0.1, 1.0])
+            .duration_seconds_buckets(vec![])
+            .ttfb_buckets(vec![0.05, 0.5])
+            .ttfb_buckets(vec![])
+            .register(&mut registry);
+
+        let labels = base_labels();
+        layer
+            .interceptor
+            .observe(labels.clone(), observe::MetricValue::OperationBytes(50));
+        layer.interceptor.observe(
+            labels.clone(),
+            observe::MetricValue::OperationBytesRate(50.0),
+        );
+        layer
+            .interceptor
+            .observe(labels.clone(), observe::MetricValue::OperationEntries(3));
+        layer.interceptor.observe(
+            labels.clone(),
+            observe::MetricValue::OperationEntriesRate(5.0),
+        );
+        layer.interceptor.observe(
+            labels.clone(),
+            observe::MetricValue::OperationDurationSeconds(Duration::from_millis(500)),
+        );
+        layer.interceptor.observe(
+            labels,
+            observe::MetricValue::OperationTtfbSeconds(Duration::from_millis(100)),
+        );
+
+        let output = encode_registry(&registry);
+        assert_eq!(
+            histogram_buckets(&output, "opendal_operation_bytes"),
+            vec!["10.0", "100.0", "+Inf"]
+        );
+        assert_eq!(
+            histogram_buckets(&output, "opendal_operation_bytes_rate"),
+            vec!["20.0", "200.0", "+Inf"]
+        );
+        assert_eq!(
+            histogram_buckets(&output, "opendal_operation_entries"),
+            vec!["1.0", "5.0", "+Inf"]
+        );
+        assert_eq!(
+            histogram_buckets(&output, "opendal_operation_entries_rate"),
+            vec!["2.0", "10.0", "+Inf"]
+        );
+        assert_eq!(
+            histogram_buckets(&output, "opendal_operation_duration_seconds"),
+            vec!["0.1", "1.0", "+Inf"]
+        );
+        assert_eq!(
+            histogram_buckets(&output, "opendal_operation_ttfb_seconds"),
+            vec!["0.05", "0.5", "+Inf"]
+        );
+    }
 }

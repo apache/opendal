@@ -8,9 +8,14 @@ description: Run your first OpenDAL program in Java, then point it at a real sto
 
 ## Your first program
 
-This program builds an operator, writes a file, reads it back, inspects its
-metadata, and deletes it. It runs against the in-memory service with no
-credentials, so you can run it right after adding the dependency.
+This program writes a file, reads it back, checks its size, and deletes it.
+Each call that opens `memory://` creates a fresh store. Reuse the operator
+within a test to exercise your storage code without credentials or mocks.
+
+Build the Java and native JARs [from source](https://github.com/apache/opendal/blob/main/bindings/java/CONTRIBUTING.md) to use `fromUri`.
+With Maven Central 0.51.0,
+replace `Operator.fromUri("memory://")` with
+`Operator.of("memory", java.util.Collections.emptyMap())`.
 
 The operator holds a native resource, so close it when you are done — a
 try-with-resources block does this for you:
@@ -22,19 +27,13 @@ try-with-resources block does this for you:
 
 ## Point it at a real backend
 
-Only the service changes; the operations stay identical. The first argument is
-the scheme, and configuration is a `Map<String, String>`:
+Replace `memory://` with a trusted S3 URI and configure credentials separately.
+The path in the URI puts `hello.txt` under `reports/` in the bucket.
 
 ```java
-import java.util.HashMap;
-import java.util.Map;
 import org.apache.opendal.Operator;
 
-Map<String, String> conf = new HashMap<>();
-conf.put("bucket", "my-bucket");
-conf.put("region", "us-east-1");
-
-try (Operator op = Operator.of("s3", conf)) {
+try (Operator op = Operator.fromUri("s3://my-bucket/reports?region=us-west-2")) {
     op.write("hello.txt", "Hello from S3!");
     System.out.println(new String(op.read("hello.txt")));
 }
@@ -69,15 +68,9 @@ classifier.
 `CompletableFuture`:
 
 ```java
-import java.util.HashMap;
-import java.util.Map;
 import org.apache.opendal.AsyncOperator;
 
-Map<String, String> conf = new HashMap<>();
-conf.put("bucket", "my-bucket");
-conf.put("region", "us-east-1");
-
-try (AsyncOperator op = AsyncOperator.of("s3", conf)) {
+try (AsyncOperator op = AsyncOperator.fromUri("s3://my-bucket/reports?region=us-west-2")) {
     op.write("hello.txt", "Hello, World!")
         .thenCompose(v -> op.read("hello.txt"))
         .thenAccept(data -> System.out.println(new String(data)))

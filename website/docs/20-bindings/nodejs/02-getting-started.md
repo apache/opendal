@@ -8,9 +8,9 @@ description: Run your first OpenDAL program in Node.js, then point it at a real 
 
 ## Your first program
 
-This program builds an operator, writes a file, reads it back, inspects its
-metadata, and deletes it. It runs against the in-memory service with no
-credentials, so you can run it right after installing.
+This program writes a file, reads it back, checks its size, and deletes it.
+Each call that opens `memory://` creates a fresh store. Reuse the operator
+within a test to exercise your storage code without credentials or mocks.
 
 ```shell
 npm install opendal
@@ -24,16 +24,13 @@ with `new TextDecoder().decode(bs)` or `bs.toString()`.
 
 ## Point it at a real backend
 
-Only the service changes; the operations stay identical. The scheme is the first
-argument, and configuration is an options object:
+Replace `memory://` with a trusted S3 URI and configure credentials separately.
+The path in the URI puts `hello.txt` under `reports/` in the bucket.
 
 ```javascript
 import { Operator } from "opendal";
 
-const op = new Operator("s3", {
-  bucket: "my-bucket",
-  region: "us-east-1",
-});
+const op = Operator.fromUri("s3://my-bucket/reports?region=us-west-2");
 
 await op.write("hello.txt", "Hello from S3!");
 console.log((await op.read("hello.txt")).toString());
@@ -71,7 +68,7 @@ returns the value directly:
 ```javascript
 import { Operator } from "opendal";
 
-const op = new Operator("memory");
+const op = Operator.fromUri("memory://");
 
 op.writeSync("hello.txt", "Hello, World!");
 const bs = op.readSync("hello.txt");

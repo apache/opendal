@@ -44,6 +44,9 @@ or retry a failed load.
 
 ## Quickstart
 
+Each `memory://` operator starts with an empty, private store. Reuse the operator
+within a test to share data without credentials or mocks.
+
 ```go
 package main
 
@@ -56,25 +59,43 @@ import (
 )
 
 func main() {
-	op, err := opendal.NewOperator("memory", nil)
-	if err != nil {
+	if err := run(); err != nil {
 		log.Fatal(err)
 	}
-	defer op.Close()
+}
+
+func run() error {
+	op, err := opendal.NewOperatorFromURI("memory://", nil)
+	if err != nil {
+		return err
+	}
+	defer op.Close() // Always close the operator to release resources.
 
 	ctx := context.Background()
 
-	if _, err := op.Write(ctx, "hello.txt", []byte("Hello, OpenDAL!")); err != nil {
-		log.Fatal(err)
+	// The same verbs work on every service.
+	if _, err := op.Write(ctx, "hello.txt", []byte("Hello, World!")); err != nil {
+		return err
 	}
 
 	data, err := op.Read(ctx, "hello.txt")
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
-	fmt.Printf("Read content: %s\n", data)
+	fmt.Printf("read %d bytes: %s\n", len(data), data)
+
+	meta, err := op.Stat(ctx, "hello.txt")
+	if err != nil {
+		return err
+	}
+	fmt.Printf("size = %d bytes\n", meta.ContentLength())
+
+	return op.Delete(ctx, "hello.txt")
 }
 ```
+
+To use S3, replace `memory://` with a trusted URI such as
+`s3://my-bucket/reports?region=us-west-2` and configure credentials separately.
 
 ## Context Cancellation
 

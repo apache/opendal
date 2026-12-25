@@ -1,13 +1,13 @@
 ---
 title: Connecting to your storage
 sidebar_label: Connecting to your storage
-description: Build an OpenDAL operator in Java for any backend — schemes, typed config, and credentials.
+description: Build an OpenDAL operator in Java for any backend — URIs, schemes, typed config, and credentials.
 ---
 
 # Connecting to your storage
 
-Switching backends is a configuration change, not a code change. For the
-configuration keys of a specific service, see [Services](/services).
+The URI scheme selects the storage service. See [Services](/services) for
+the configuration keys each service accepts.
 
 See [Build with additional services](./02-getting-started.md#build-with-additional-services)
 for the services included in the release and how to enable others.
@@ -15,6 +15,11 @@ for the services included in the release and how to enable others.
 ## Build an operator
 
 ### From an operator URI
+
+Build the Java and native JARs [from source](https://github.com/apache/opendal/blob/main/bindings/java/CONTRIBUTING.md) to use `fromUri`.
+With Maven Central 0.51.0,
+replace `Operator.fromUri("memory://")` with
+`Operator.of("memory", java.util.Collections.emptyMap())`.
 
 Pass a trusted URI to `Operator.fromUri` or `AsyncOperator.fromUri`. Both accept an
 optional `Map<String, String>` of extra options.
@@ -36,6 +41,10 @@ try (AsyncExecutor executor = AsyncExecutor.createTokioExecutor(2);
     op.write("example.txt", "Hello, OpenDAL!").join();
 }
 ```
+
+Use `s3://my-bucket/reports?region=us-west-2` for S3 and `memory://` for tests.
+Each call with `memory://` creates a fresh store. Reuse the operator to share
+files within a test.
 
 For a dedicated executor without extra options, use `AsyncOperator.fromUri(uri, executor)`.
 Keep the executor open until the operator finishes its work. For the default

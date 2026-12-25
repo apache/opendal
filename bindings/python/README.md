@@ -79,24 +79,27 @@ Exposing a new Rust layer requires Python binding code.
 
 ## Quickstart
 
+Each `memory://` operator starts with an empty, private store. Reuse the operator
+within a test to share data without credentials or mocks.
+
 ```python
 import opendal
 
-# Configure a service, then build an operator from it.
-op = opendal.Operator("fs", root="/tmp")
+op = opendal.Operator.from_uri("memory://")
 
-# The same verbs work on every service.
-op.write("test.txt", b"Hello World")
-print(op.read("test.txt"))
-print(op.stat("test.txt").content_length)
+op.write("hello.txt", b"Hello, World!")
+
+data = op.read("hello.txt")  # returns bytes
+print(data.decode())
+
+meta = op.stat("hello.txt")
+print(f"size = {meta.content_length} bytes")
+
+op.delete("hello.txt")
 ```
 
-To use a real backend, change the scheme and pass its configuration — the
-operations stay identical:
-
-```python
-op = opendal.Operator("s3", bucket="your_bucket", region="your_region")
-```
+To use S3, replace `memory://` with a trusted URI such as
+`s3://my-bucket/reports?region=us-west-2` and configure credentials separately.
 
 OpenDAL also has a first-class async API via `opendal.AsyncOperator`. See
 [Getting started](https://opendal.apache.org/docs/bindings/python/getting-started)

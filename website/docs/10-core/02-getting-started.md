@@ -8,9 +8,9 @@ description: Run your first OpenDAL program in Rust, then point it at a real sto
 
 ## Your first program
 
-This program builds an operator, writes a file, reads it back, inspects its
-metadata, and deletes it. It runs against the in-memory service with no
-credentials, so you can paste it into a fresh project and run it as-is.
+This program writes a file, reads it back, checks its size, and deletes it.
+Each call that opens `memory://` creates a fresh store. Reuse the operator
+within a test to exercise your storage code without credentials or mocks.
 
 ```toml
 # Cargo.toml
@@ -24,28 +24,23 @@ tokio = { version = "1", features = ["full"] }
 
 ## Point it at a real backend
 
-Only the service changes; the operations stay identical. To use S3, enable its
-feature and configure the builder:
+Replace `memory://` with a trusted S3 URI and configure credentials separately.
+The path in the URI puts `hello.txt` under `reports/` in the bucket.
+Enable the `services-s3` feature first.
 
 ```toml
 opendal = { version = "0.59", features = ["services-s3"] }
 ```
 
 ```rust
-use opendal::services;
 use opendal::Operator;
 
-let op = Operator::new(
-    services::S3::default()
-        .bucket("my-bucket")
-        .region("us-east-1"),
-)?;
+let op = Operator::from_uri("s3://my-bucket/reports?region=us-west-2")?;
 
 op.write("hello.txt", "Hello from S3!").await?;
 ```
 
-Each service is gated behind its own `services-*` feature, so enable the ones
-you use. The next page, [Connecting to your storage](./03-connecting.md), covers
+The next page, [Connecting to your storage](./03-connecting.md), covers
 the construction options and credentials in depth; [Services](/services) lists
 every backend and its configuration keys.
 
@@ -64,14 +59,13 @@ opendal = { version = "0.59", features = ["blocking"] }
 
 ```rust
 use opendal::blocking;
-use opendal::services;
 use opendal::Operator;
 
 // Enter a Tokio runtime; the blocking operator runs every call on it.
 let runtime = tokio::runtime::Runtime::new()?;
 let _guard = runtime.enter();
 
-let op = Operator::new(services::Memory::default())?;
+let op = Operator::from_uri("memory://")?;
 let bop = blocking::Operator::new(op)?;
 
 bop.write("hello.txt", "Hello, World!")?;

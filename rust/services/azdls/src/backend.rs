@@ -282,7 +282,10 @@ impl AzdlsBuilder {
                 .with_operation("Builder::build")
                 .with_context("service", AZDLS_SCHEME)),
         }?;
-        debug!("backend use endpoint {}", endpoint);
+        debug!(
+            "backend use endpoint {}",
+            super::config::redact_endpoint(&endpoint)
+        );
 
         let account_name = self
             .config

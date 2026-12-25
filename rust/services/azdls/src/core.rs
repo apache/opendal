@@ -68,7 +68,7 @@ impl Debug for AzdlsCore {
         f.debug_struct("AzdlsCore")
             .field("filesystem", &self.filesystem)
             .field("root", &self.root)
-            .field("endpoint", &self.endpoint)
+            .field("endpoint", &super::config::redact_endpoint(&self.endpoint))
             .field("enable_hns", &self.enable_hns)
             .finish_non_exhaustive()
     }
@@ -1190,6 +1190,38 @@ mod tests {
                 .unwrap();
             let err = parse_error(unconditional_ctx, resp);
             assert_eq!(err.kind(), ErrorKind::Unexpected);
+        }
+    }
+
+    #[test]
+    fn debug_redacts_endpoint_credentials() {
+        for prefix in ["", " ", "\t"] {
+            let endpoint =
+                format!("{prefix}https://alice:endpoint-secret@example.com?token=query-secret");
+            let core = AzdlsCore {
+                info: ServiceInfo::new("azdls", "/", ""),
+                capability: Capability::default(),
+                filesystem: "fs".to_string(),
+                root: "/".to_string(),
+                endpoint,
+                enable_hns: false,
+                sign_ctx: reqsign_context(),
+                credential_provider: Arc::new(StaticCredentialProvider::new_shared_key(
+                    "acc", "a2V5",
+                )),
+                request_signer: Arc::new(RequestSigner::new()),
+                signers: HttpTransportCache::new(),
+            };
+
+            let debug = format!("{core:?}");
+            for secret in ["alice", "endpoint-secret", "query-secret"] {
+                assert!(!debug.contains(secret), "{debug}");
+            }
+            let expected = format!(
+                "endpoint: {:?}",
+                format!("{prefix}https://[REDACTED]@example.com?token=[REDACTED]")
+            );
+            assert!(debug.contains(&expected), "{debug}");
         }
     }
 }

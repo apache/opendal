@@ -60,7 +60,10 @@ pub trait Write: Unpin + Send + Sync {
 
 impl Write for () {
     async fn write(&mut self, _: Buffer) -> Result<()> {
-        unimplemented!("write is required to be implemented for oio::Write")
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            "output writer doesn't support write",
+        ))
     }
 
     async fn close(&mut self) -> Result<Metadata> {
@@ -136,5 +139,18 @@ impl<T: WriteDyn + ?Sized> Write for Box<T> {
 
     async fn abort(&mut self) -> Result<()> {
         self.deref_mut().abort_dyn().await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Write;
+    use crate::Buffer;
+    use crate::ErrorKind;
+
+    #[tokio::test]
+    async fn test_unit_writer_returns_unsupported() {
+        let err = ().write(Buffer::from("data")).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unsupported);
     }
 }

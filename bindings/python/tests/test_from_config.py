@@ -36,7 +36,7 @@ from opendal.config import (
     RetryLayerConfig,
     S3Config,
 )
-from opendal.exceptions import ConfigInvalid, Unexpected, Unsupported
+from opendal.exceptions import ConfigInvalid, Unsupported
 
 
 @pytest.mark.need_hint("shared")
@@ -273,7 +273,7 @@ def test_from_config_hdfs_native_options_keep_key_case():
             options={"fs.defaultFS": "hdfs://127.0.0.1:9000"},
         )
     )
-    with pytest.raises(Unexpected, match="No fs.defaultFS setting found"):
+    with pytest.raises(ConfigInvalid, match="No fs.defaultFS setting found"):
         opendal.Operator.from_config(
             HdfsNativeConfig(
                 scheme="hdfs-native",

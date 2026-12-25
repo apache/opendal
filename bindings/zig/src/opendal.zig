@@ -116,6 +116,41 @@ pub const Operator = struct {
         }
     }
 
+    /// Opens a streaming writer with default write options. Call `close` to
+    /// commit or `abort` to cancel, then `deinit` to release the handle.
+    pub fn writer(self: *const Operator, path: [:0]const u8) !Writer {
+        return self.writerWith(path, null);
+    }
+
+    /// Opens a streaming writer with the same options as `writeWith`.
+    /// Pass `null` for defaults. The caller can reuse or free `opts` on return.
+    ///
+    /// A CSV exporter can write rows as they arrive and commit the report once.
+    ///
+    /// ```zig
+    /// const opts = opendal.c.opendal_write_options_new() orelse return error.OutOfMemory;
+    /// defer opendal.c.opendal_write_options_free(opts);
+    /// opendal.c.opendal_write_options_set_content_type(opts, "text/csv");
+    /// var report = try op.writerWith("report.csv", opts);
+    /// defer report.deinit();
+    /// errdefer report.abort() catch {};
+    /// _ = try report.write("id,total\n");
+    /// _ = try report.write("1,42\n");
+    /// try report.close();
+    /// ```
+    pub fn writerWith(
+        self: *const Operator,
+        path: [:0]const u8,
+        opts: ?*const c.opendal_write_options,
+    ) !Writer {
+        var handle: [*c]c.opendal_writer = null;
+        if (c.opendal_operator_writer_with(self.inner, path.ptr, opts, &handle)) |err| {
+            defer c.opendal_error_free(err);
+            return errorFromCode(err.*.code);
+        }
+        return .{ .inner = handle orelse return error.Unexpected };
+    }
+
     pub fn read(self: *const Operator, path: [:0]const u8) !Bytes {
         return self.readWith(path, null);
     }
@@ -366,6 +401,54 @@ pub const Operator = struct {
             return .{ .inner = inner };
         }
         return error.InfoFailed;
+    }
+};
+
+/// Owns a streaming write handle. Keep a single owner and call `close` to
+/// commit or `abort` to request cleanup, then release the handle with `deinit`.
+pub const Writer = struct {
+    inner: ?*c.opendal_writer,
+
+    /// Writes a chunk and returns the number of bytes accepted.
+    /// The caller can reuse the buffer when this call returns.
+    pub fn write(self: *Writer, data: []const u8) !usize {
+        const handle = self.inner orelse return error.Unexpected;
+        const bytes = c.opendal_bytes{
+            .data = if (data.len == 0) null else @constCast(data.ptr),
+            .len = data.len,
+            .capacity = data.len,
+        };
+        var written: usize = 0;
+        if (c.opendal_writer_write(handle, &bytes, &written)) |err| {
+            defer c.opendal_error_free(err);
+            return errorFromCode(err.*.code);
+        }
+        return written;
+    }
+
+    /// Commits the write. The service may check write conditions at this point.
+    pub fn close(self: *Writer) !void {
+        const handle = self.inner orelse return error.Unexpected;
+        if (c.opendal_writer_close(handle)) |err| {
+            defer c.opendal_error_free(err);
+            return errorFromCode(err.*.code);
+        }
+    }
+
+    /// Discards buffered data and requests cleanup. Already visible data may remain.
+    /// Once abort starts, further writes and close fail. A failed abort can be retried.
+    pub fn abort(self: *Writer) !void {
+        const handle = self.inner orelse return error.Unexpected;
+        if (c.opendal_writer_abort(handle)) |err| {
+            defer c.opendal_error_free(err);
+            return errorFromCode(err.*.code);
+        }
+    }
+
+    /// Releases the handle without committing the write.
+    pub fn deinit(self: *Writer) void {
+        c.opendal_writer_free(self.inner);
+        self.inner = null;
     }
 };
 
@@ -658,6 +741,7 @@ test "Semantic Analyzer" {
     testing.refAllDecls(OwnedString);
     testing.refAllDecls(Bytes);
     testing.refAllDecls(Operator);
+    testing.refAllDecls(Writer);
     testing.refAllDecls(OperatorInfo);
     testing.refAllDecls(Lister);
     testing.refAllDecls(Entry);
@@ -1113,6 +1197,88 @@ test "writeWith protects an existing file and write overwrites by default" {
     var replaced = try op.read(path);
     defer replaced.deinit();
     try testing.expectEqualStrings("replacement", replaced.slice());
+}
+
+test "writer commits chunks in order on close" {
+    var op = try Operator.init("memory", null);
+    defer op.deinit();
+    try testing.expectError(error.IsDirectory, op.writer("dir/"));
+
+    var writer = try op.writer("data.bin");
+    defer writer.deinit();
+    var chunk = [_]u8{ 'a', 0 };
+    try testing.expectEqual(chunk.len, try writer.write(&chunk));
+    chunk[0] = 'b';
+    try testing.expectEqual(0, try writer.write(""));
+    try testing.expectEqual(chunk.len, try writer.write(&chunk));
+    try testing.expect(!try op.exists("data.bin"));
+    try writer.close();
+
+    var data = try op.read("data.bin");
+    defer data.deinit();
+    try testing.expectEqualStrings("a\x00b\x00", data.slice());
+    try testing.expectError(error.Unexpected, writer.abort());
+}
+
+test "writerWith snapshots write options and checks the condition on close" {
+    var op = try Operator.init("memory", null);
+    defer op.deinit();
+    const path = "report.csv";
+    var report = open: {
+        const opts = c.opendal_write_options_new() orelse return error.OutOfMemory;
+        defer c.opendal_write_options_free(opts);
+        c.opendal_write_options_set_content_type(opts, "text/csv");
+        const result = try op.writerWith(path, opts);
+        c.opendal_write_options_set_content_type(opts, "text/plain");
+        break :open result;
+    };
+    defer report.deinit();
+    _ = try report.write("id,total\n");
+    _ = try report.write("1,42\n");
+    try report.close();
+
+    var meta = try op.stat(path);
+    defer meta.deinit();
+    var content_type = meta.contentType() orelse return error.TestExpectedContentType;
+    defer content_type.deinit();
+    try testing.expectEqualStrings("text/csv", content_type.slice());
+
+    const opts = c.opendal_write_options_new() orelse return error.OutOfMemory;
+    defer c.opendal_write_options_free(opts);
+    c.opendal_write_options_set_if_not_exists(opts, true);
+    var replacement = try op.writerWith(path, opts);
+    defer replacement.deinit();
+    _ = try replacement.write("replacement");
+    try testing.expectError(error.ConditionNotMatch, replacement.close());
+    try replacement.abort();
+    var data = try op.read(path);
+    defer data.deinit();
+    try testing.expectEqualStrings("id,total\n1,42\n", data.slice());
+}
+
+test "writer abort discards buffered data and prevents further writes" {
+    var op = try Operator.init("memory", null);
+    defer op.deinit();
+    var writer = try op.writer("cancelled");
+    defer writer.deinit();
+    _ = try writer.write("partial");
+    try writer.abort();
+    try testing.expectError(error.Unexpected, writer.write("more"));
+    try testing.expectError(error.Unexpected, writer.close());
+    try testing.expect(!try op.exists("cancelled"));
+}
+
+test "writer deinit releases an unfinished writer without committing" {
+    var op = try Operator.init("memory", null);
+    defer op.deinit();
+    var writer = try op.writer("unfinished");
+    defer writer.deinit();
+    _ = try writer.write("partial");
+    writer.deinit();
+    try testing.expect(!try op.exists("unfinished"));
+    try testing.expectError(error.Unexpected, writer.write("more"));
+    try testing.expectError(error.Unexpected, writer.close());
+    try testing.expectError(error.Unexpected, writer.abort());
 }
 
 test "empty write and read" {

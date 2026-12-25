@@ -17,20 +17,19 @@ compatibility and a matching C library for the native ABI.
 
 ## Installation
 
-Use Go 1.26 or newer. The examples use the API planned for Go binding v0.2.0.
-To run them from a source checkout, build the matching C library and
-[run the guide from source](CONTRIBUTING.md#run-the-guide).
-
-Once v0.2.0 and its companions are published, add the binding to your Go module.
+Run this command in your Go module with Go 1.26 or newer.
 
 ```sh
 go get github.com/apache/opendal/bindings/go@v0.2.0
 ```
 
-On a bundled target, a Go build with `CGO_ENABLED=0` embeds the native library
-for that platform. The first operator loads it automatically.
-See the [Go platform and native library requirements](https://opendal.apache.org/docs/bindings/go#platforms)
-and the [first companion release](https://github.com/apache/opendal/issues/9507).
+The v0.2.0 module depends on five published v0.60.0 companion modules.
+On a [supported target](https://opendal.apache.org/docs/bindings/go#platforms),
+build with `CGO_ENABLED=0` to embed the native library for your platform.
+The first operator loads it automatically.
+
+To [run the guide from source](CONTRIBUTING.md#run-the-guide), build the
+matching C library first.
 
 ### Use your own native library
 

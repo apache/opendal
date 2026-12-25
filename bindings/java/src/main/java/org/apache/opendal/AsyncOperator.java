@@ -22,6 +22,7 @@ package org.apache.opendal;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -167,6 +168,52 @@ public class AsyncOperator extends NativeObject {
         final long nativeHandle = withExecutor(executor, handle -> constructor(scheme, map, handle));
         final OperatorInfo info = makeOperatorInfo(nativeHandle);
         return new AsyncOperator(nativeHandle, executor, info);
+    }
+
+    /**
+     * Creates an asynchronous operator from a trusted URI such as {@code memory://}.
+     *
+     * @see #fromUri(String, Map, AsyncExecutor)
+     */
+    public static AsyncOperator fromUri(String uri) {
+        return of(uri, Collections.emptyMap());
+    }
+
+    /**
+     * Creates an asynchronous operator from a trusted URI and extra options using the default executor.
+     *
+     * @see #fromUri(String, Map, AsyncExecutor)
+     */
+    public static AsyncOperator fromUri(String uri, Map<String, String> options) {
+        return of(uri, options);
+    }
+
+    /**
+     * Creates an asynchronous operator from a trusted URI using the supplied executor.
+     * Use {@link #fromUri(String)} for the default executor.
+     *
+     * @see #fromUri(String, Map, AsyncExecutor)
+     */
+    public static AsyncOperator fromUri(String uri, AsyncExecutor executor) {
+        return of(uri, Collections.emptyMap(), executor);
+    }
+
+    /**
+     * Creates an asynchronous operator from a trusted URI and extra options.
+     *
+     * <p>OpenDAL decodes query options and compares keys ignoring ASCII case. The last query value
+     * wins, then the map overrides matching keys only. Services resolve conflicts with URI components.
+     * Use {@code context.<name>.<field>} for runtime resources, {@code layers} for the comma-separated
+     * list of layers (inner to outer), and {@code layer.<name>.<field>} for their options.</p>
+     *
+     * @param uri a trusted operator URI
+     * @param options trusted extra options, with one spelling per key
+     * @param executor the executor to keep open while using the operator, or {@code null} for the default
+     * @throws OpenDALException with code {@code ConfigInvalid} for URI parse errors or malformed
+     *     scoped keys, or {@code Unsupported} for unregistered services, context providers or listed layers
+     */
+    public static AsyncOperator fromUri(String uri, Map<String, String> options, AsyncExecutor executor) {
+        return of(uri, options, executor);
     }
 
     private AsyncOperator(long nativeHandle, AsyncExecutor executor, OperatorInfo info) {
@@ -360,6 +407,31 @@ public class AsyncOperator extends NativeObject {
         return AsyncRegistry.take(requestId);
     }
 
+    /**
+     * Restores the latest recoverable deletion. An already live file needs no action.
+     * Requires {@link Capability#restore}.
+     *
+     * @param path the file to restore
+     * @return a future that completes when the restore succeeds
+     * @see #restore(String, RestoreOptions)
+     */
+    public CompletableFuture<Void> restore(String path) {
+        return restore(path, RestoreOptions.builder().build());
+    }
+
+    /**
+     * Restores the given path from its latest deleted state or from the selected version.
+     *
+     * @param path the path to restore
+     * @param options the restore options
+     * @return a future that completes exceptionally with an {@link OpenDALException}
+     *     if an option is unsupported, a condition fails, or restoration fails
+     */
+    public CompletableFuture<Void> restore(String path, RestoreOptions options) {
+        final long requestId = withOperatorAndExecutor((op, exec) -> restore(op, exec, path, options));
+        return AsyncRegistry.take(requestId);
+    }
+
     public CompletableFuture<Void> createDir(String path) {
         final long requestId = withOperatorAndExecutor((op, exec) -> createDir(op, exec, path));
         return AsyncRegistry.take(requestId);
@@ -425,6 +497,8 @@ public class AsyncOperator extends NativeObject {
     private static native long append(long nativeHandle, long executorHandle, String path, byte[] content);
 
     private static native long delete(long nativeHandle, long executorHandle, String path, DeleteOptions options);
+
+    private static native long restore(long nativeHandle, long executorHandle, String path, RestoreOptions options);
 
     private static native long stat(long nativeHandle, long executorHandle, String path, StatOptions options);
 

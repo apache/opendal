@@ -105,8 +105,7 @@ public struct ReaderOptions {
     /// service does not advertise
     /// `Capability.readWithIfModifiedSince`.
     ///
-    /// Use milliseconds since the Unix epoch. Out-of-range values fail with
-    /// `OPENDAL_CONFIG_INVALID`.
+    /// Use milliseconds since the Unix epoch. Out-of-range values fail with `OPENDAL_CONFIG_INVALID`.
     public var ifModifiedSince: Int64?
 
     /// Read only when the file was not modified after this timestamp.
@@ -120,8 +119,7 @@ public struct ReaderOptions {
     /// service does not advertise
     /// `Capability.readWithIfUnmodifiedSince`.
     ///
-    /// Use milliseconds since the Unix epoch. Out-of-range values fail with
-    /// `OPENDAL_CONFIG_INVALID`.
+    /// Use milliseconds since the Unix epoch. Out-of-range values fail with `OPENDAL_CONFIG_INVALID`.
     public var ifUnmodifiedSince: Int64?
 
     /// Known content length of the object.

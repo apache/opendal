@@ -173,6 +173,16 @@ pub(crate) fn make_stat_options(
     })
 }
 
+pub(crate) fn make_restore_options(
+    env: &mut Env<'_>,
+    options: &JObject,
+) -> Result<opendal::options::RestoreOptions> {
+    Ok(opendal::options::RestoreOptions {
+        version: convert::read_string_field(env, options, "version")?,
+        if_not_exists: convert::read_bool_field(env, options, "ifNotExists")?,
+    })
+}
+
 pub(crate) fn make_write_options(
     env: &mut Env<'_>,
     options: &JObject,

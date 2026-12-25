@@ -962,14 +962,8 @@ fn redact_endpoint(endpoint: &str) -> String {
     let rest = &redacted[trimmed_start..];
     let authority_start = rest
         .split_once("://")
-        // Without a valid scheme, "://" can only come from a nested value.
-        .filter(|(scheme, _)| {
-            !scheme.is_empty()
-                && scheme.as_bytes()[0].is_ascii_alphabetic()
-                && scheme
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
-        })
+        // Ignore "://" that only appears inside a path, query, or fragment.
+        .filter(|(scheme, _)| !scheme.contains(['/', '?', '#']))
         .map(|(scheme, _)| trimmed_start + scheme.len() + 3)
         .or_else(|| rest.starts_with("//").then_some(trimmed_start + 2))
         .unwrap_or(trimmed_start);
@@ -1788,7 +1782,7 @@ mod tests {
             ),
             (
                 "not_a_scheme://test-user:test-secret@oss.example.com?token=query-secret",
-                "not_a_scheme://test-user:test-secret@oss.example.com?token=[REDACTED]",
+                "not_a_scheme://[REDACTED]@oss.example.com?token=[REDACTED]",
             ),
             (
                 "/just/a/path?password=query-secret",
@@ -1808,12 +1802,8 @@ mod tests {
 
             for rendered in [err.to_string(), format!("{err:?}")] {
                 assert!(rendered.contains(expected), "{rendered}");
-                if !endpoint.starts_with("not_a_scheme://") {
-                    for secret in ["test-user", "test-secret", "p@ssword", "query-secret"] {
-                        assert!(!rendered.contains(secret), "{rendered}");
-                    }
-                } else {
-                    assert!(!rendered.contains("query-secret"), "{rendered}");
+                for secret in ["test-user", "test-secret", "p@ssword", "query-secret"] {
+                    assert!(!rendered.contains(secret), "{rendered}");
                 }
             }
         }

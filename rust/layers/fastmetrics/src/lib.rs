@@ -623,4 +623,191 @@ mod tests {
             ]
         );
     }
+
+    fn base_labels() -> observe::MetricLabels {
+        observe::MetricLabels {
+            scheme: "s3",
+            namespace: "bucket".into(),
+            root: "/prefix/".into(),
+            operation: "read",
+            ..Default::default()
+        }
+    }
+
+    fn encode_prometheus(registry: &Registry) -> String {
+        let mut output = String::new();
+        encode(&mut output, registry, TextProfile::PrometheusV0_0_4).unwrap();
+        output
+    }
+
+    fn find_line<'a>(output: &'a str, prefix: &str) -> &'a str {
+        output
+            .lines()
+            .find(|line| line.starts_with(prefix))
+            .unwrap_or_else(|| panic!("missing metric line starting with {prefix}\n{output}"))
+    }
+
+    #[test]
+    fn test_interceptor_records_all_operation_and_http_metrics() {
+        let mut registry = Registry::default();
+        let layer = FastmetricsLayer::builder().register(&mut registry).unwrap();
+
+        for value in [
+            observe::MetricValue::OperationBytes(128),
+            observe::MetricValue::OperationBytesRate(256.0),
+            observe::MetricValue::OperationEntries(4),
+            observe::MetricValue::OperationEntriesRate(8.0),
+            observe::MetricValue::OperationDurationSeconds(Duration::from_millis(500)),
+            observe::MetricValue::OperationExecuting(2),
+            observe::MetricValue::OperationExecuting(-1),
+            observe::MetricValue::OperationTtfbSeconds(Duration::from_millis(250)),
+        ] {
+            layer.interceptor.observe(base_labels(), value);
+        }
+
+        let mut op_error = base_labels();
+        op_error.error = Some(opendal_core::ErrorKind::NotFound);
+        layer
+            .interceptor
+            .observe(op_error, observe::MetricValue::OperationErrorsTotal);
+
+        let http_labels = || {
+            let mut labels = base_labels();
+            labels.service_operation = Some("GetObject");
+            labels
+        };
+        for value in [
+            observe::MetricValue::HttpExecuting(1),
+            observe::MetricValue::HttpExecuting(-2),
+            observe::MetricValue::HttpRequestBytes(64),
+            observe::MetricValue::HttpRequestBytesRate(128.0),
+            observe::MetricValue::HttpRequestDurationSeconds(Duration::from_millis(100)),
+            observe::MetricValue::HttpResponseBytes(512),
+            observe::MetricValue::HttpResponseBytesRate(1024.0),
+            observe::MetricValue::HttpResponseDurationSeconds(Duration::from_millis(400)),
+            observe::MetricValue::HttpConnectionErrorsTotal,
+        ] {
+            layer.interceptor.observe(http_labels(), value);
+        }
+
+        let mut http_status_error = http_labels();
+        http_status_error.status_code = Some(404u16.try_into().unwrap());
+        layer.interceptor.observe(
+            http_status_error,
+            observe::MetricValue::HttpStatusErrorsTotal,
+        );
+
+        let output = encode_prometheus(&registry);
+        let op_lbl = r#"scheme="s3",namespace="bucket",root="/prefix/",operation="read""#;
+        let op_err_lbl =
+            r#"scheme="s3",namespace="bucket",root="/prefix/",operation="read",error="NotFound""#;
+        let http_lbl = r#"scheme="s3",namespace="bucket",root="/prefix/",operation="read",service_operation="GetObject""#;
+        let http_status_lbl = r#"scheme="s3",namespace="bucket",root="/prefix/",operation="read",status_code="404",service_operation="GetObject""#;
+
+        for (name, sum) in [
+            ("opendal_operation_bytes", "128.0"),
+            ("opendal_operation_bytes_rate", "256.0"),
+            ("opendal_operation_entries", "4.0"),
+            ("opendal_operation_entries_rate", "8.0"),
+            ("opendal_operation_duration_seconds", "0.5"),
+            ("opendal_operation_ttfb_seconds", "0.25"),
+        ] {
+            assert_eq!(
+                find_line(&output, &format!("{name}_count{{{op_lbl}}}")),
+                format!("{name}_count{{{op_lbl}}} 1")
+            );
+            assert_eq!(
+                find_line(&output, &format!("{name}_sum{{{op_lbl}}}")),
+                format!("{name}_sum{{{op_lbl}}} {sum}")
+            );
+        }
+
+        assert_eq!(
+            find_line(&output, &format!("opendal_operation_executing{{{op_lbl}}}")),
+            format!("opendal_operation_executing{{{op_lbl}}} 1")
+        );
+        assert_eq!(
+            find_line(
+                &output,
+                &format!("opendal_operation_errors{{{op_err_lbl}}}")
+            ),
+            format!("opendal_operation_errors{{{op_err_lbl}}} 1")
+        );
+
+        for (name, sum) in [
+            ("opendal_http_request_bytes", "64.0"),
+            ("opendal_http_request_bytes_rate", "128.0"),
+            ("opendal_http_request_duration_seconds", "0.1"),
+            ("opendal_http_response_bytes", "512.0"),
+            ("opendal_http_response_bytes_rate", "1024.0"),
+            ("opendal_http_response_duration_seconds", "0.4"),
+        ] {
+            assert_eq!(
+                find_line(&output, &format!("{name}_count{{{http_lbl}}}")),
+                format!("{name}_count{{{http_lbl}}} 1")
+            );
+            assert_eq!(
+                find_line(&output, &format!("{name}_sum{{{http_lbl}}}")),
+                format!("{name}_sum{{{http_lbl}}} {sum}")
+            );
+        }
+
+        assert_eq!(
+            find_line(&output, &format!("opendal_http_executing{{{http_lbl}}}")),
+            format!("opendal_http_executing{{{http_lbl}}} -1")
+        );
+        assert_eq!(
+            find_line(
+                &output,
+                &format!("opendal_http_connection_errors{{{http_lbl}}}")
+            ),
+            format!("opendal_http_connection_errors{{{http_lbl}}} 1")
+        );
+        assert_eq!(
+            find_line(
+                &output,
+                &format!("opendal_http_status_errors{{{http_status_lbl}}}")
+            ),
+            format!("opendal_http_status_errors{{{http_status_lbl}}} 1")
+        );
+    }
+
+    #[test]
+    fn test_builder_custom_buckets_and_empty_buckets_ignored() {
+        let mut registry = Registry::default();
+        let layer = FastmetricsLayer::builder()
+            .bytes_buckets(vec![10.0, 100.0])
+            .bytes_buckets(vec![])
+            .register(&mut registry)
+            .unwrap();
+
+        layer
+            .interceptor
+            .observe(base_labels(), observe::MetricValue::OperationBytes(50));
+
+        let output = encode_prometheus(&registry);
+        let op_lbl = r#"scheme="s3",namespace="bucket",root="/prefix/",operation="read""#;
+
+        assert_eq!(
+            find_line(
+                &output,
+                &format!(r#"opendal_operation_bytes_bucket{{{op_lbl},le="10.0"}}"#)
+            ),
+            format!(r#"opendal_operation_bytes_bucket{{{op_lbl},le="10.0"}} 0"#)
+        );
+        assert_eq!(
+            find_line(
+                &output,
+                &format!(r#"opendal_operation_bytes_bucket{{{op_lbl},le="100.0"}}"#)
+            ),
+            format!(r#"opendal_operation_bytes_bucket{{{op_lbl},le="100.0"}} 1"#)
+        );
+        assert_eq!(
+            find_line(
+                &output,
+                &format!(r#"opendal_operation_bytes_bucket{{{op_lbl},le="+Inf"}}"#)
+            ),
+            format!(r#"opendal_operation_bytes_bucket{{{op_lbl},le="+Inf"}} 1"#)
+        );
+    }
 }

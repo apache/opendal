@@ -139,21 +139,17 @@ OPENDAL_TEST_F(MyBehaviorTest, TestSomething) {
 ```cpp
 #ifdef OPENDAL_ENABLE_ASYNC
 
-class MyAsyncBehaviorTest : public AsyncOpenDALTest {
-    // Similar structure but using co_await
-};
+using MyAsyncBehaviorTest = AsyncOpenDALTest;
 
 OPENDAL_TEST_F(MyAsyncBehaviorTest, TestAsyncSomething) {
-    cppcoro::sync_wait([&]() -> cppcoro::task<void> {
-        auto path = random_path();
-        auto content = random_bytes(100);
-        
-        co_await op_->write(path, content);
-        auto result = co_await op_->read(path);
-        EXPECT_EQ(result, content);
-        
-        co_return;
-    }());
+    OPENDAL_SKIP_IF_UNSUPPORTED_WRITE();
+    if (!capability_.read) GTEST_SKIP();
+
+    auto path = random_path();
+    auto content = random_bytes(100);
+    cppcoro::sync_wait(async_op_->Write(path, content));
+    auto result = cppcoro::sync_wait(async_op_->Read(path));
+    EXPECT_TRUE(std::equal(result.begin(), result.end(), content.begin(), content.end()));
 }
 
 #endif

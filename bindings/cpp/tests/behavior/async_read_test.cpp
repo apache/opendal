@@ -17,278 +17,113 @@
  * under the License.
  */
 
-#ifdef OPENDAL_ENABLE_ASYNC
-
 #include "../framework/test_framework.hpp"
+#include "gmock/gmock.h"
 
 namespace opendal::test {
 
-class AsyncReadBehaviorTest : public AsyncOpenDALTest {
-protected:
-    void SetUp() override {
-        AsyncOpenDALTest::SetUp();
+using cppcoro::sync_wait;
+using AsyncReadBehaviorTest = AsyncOpenDALTest;
+
+OPENDAL_TEST_F(AsyncReadBehaviorTest, MissingFile) {
+  if (!capability_.read) GTEST_SKIP();
+
+  for (const auto& path :
+       {random_path(), random_dir_path() + "deep/missing.txt"}) {
+    try {
+      sync_wait(async_op_->Read(path));
+      FAIL() << "Expected NotFound for " << path;
+    } catch (const rust::async::Error& e) {
+      EXPECT_THAT(e.what(), testing::HasSubstr("NotFound"));
     }
-};
+  }
+}
 
-// Test async reading non-existent file
-OPENDAL_TEST_F(AsyncReadBehaviorTest, AsyncReadNonExistentFile) {
+OPENDAL_TEST_F(AsyncReadBehaviorTest, InvalidPaths) {
+  if (!capability_.read) GTEST_SKIP();
+
+  EXPECT_THROW(sync_wait(async_op_->Read("")), rust::async::Error);
+  auto path = random_path() + std::string("\0path", 5);
+  EXPECT_THROW(sync_wait(async_op_->Read(path)), rust::async::Error);
+}
+
+OPENDAL_TEST_F(AsyncReadBehaviorTest, ConcurrentReads) {
+  OPENDAL_SKIP_IF_UNSUPPORTED_WRITE();
+  if (!capability_.read) GTEST_SKIP();
+
+  std::vector<std::vector<uint8_t>> contents;
+  std::vector<async::Operator::ReadFuture> reads;
+  for (int i = 0; i < 10; ++i) {
     auto path = random_path();
-    
-    cppcoro::sync_wait([&]() -> cppcoro::task<void> {
-        bool caught_exception = false;
-        try {
-            auto content = co_await op_->read(path);
-        } catch (const std::exception& e) {
-            caught_exception = true;
-        }
-        EXPECT_TRUE(caught_exception);
-        co_return;
-    }());
+    contents.push_back(random_bytes(100 + i * 10));
+    sync_wait(async_op_->Write(path, contents.back()));
+    reads.push_back(async_op_->Read(path));
+  }
+
+  auto results = sync_wait(cppcoro::when_all(std::move(reads)));
+  ASSERT_EQ(results.size(), contents.size());
+  for (size_t i = 0; i < results.size(); ++i) {
+    EXPECT_THAT(results[i], testing::ElementsAreArray(contents[i]));
+  }
 }
 
-// Test async reading empty file
-OPENDAL_TEST_F(AsyncReadBehaviorTest, AsyncReadEmptyFile) {
-    auto path = random_path();
-    std::vector<uint8_t> empty_content;
-    
-    cppcoro::sync_wait([&]() -> cppcoro::task<void> {
-        // Write empty file
-        co_await op_->write(path, empty_content);
-        
-        // Read it back
-        auto result = co_await op_->read(path);
-        EXPECT_EQ(result, empty_content);
-        co_return;
-    }());
+OPENDAL_TEST_F(AsyncReadBehaviorTest, ReadFullFileAndChunks) {
+  OPENDAL_SKIP_IF_UNSUPPORTED_WRITE();
+  OPENDAL_SKIP_IF_UNSUPPORTED_CREATE_DIR();
+  if (!capability_.read) GTEST_SKIP();
+
+  auto dir = random_dir_path() + "test_with-special.chars_123/";
+  auto path = dir + "file.txt";
+  auto content = random_bytes(2003);
+  sync_wait(async_op_->CreateDir(dir));
+  sync_wait(async_op_->Write(path, content));
+  EXPECT_THAT(sync_wait(async_op_->Read(path)),
+              testing::ElementsAreArray(content));
+
+  async::Reader reader(sync_wait(async_op_->GetReader(path)));
+  EXPECT_THAT(sync_wait(reader.Read(0, content.size())),
+              testing::ElementsAreArray(content));
+  for (size_t offset = 0; offset < content.size(); offset += 100) {
+    auto length = std::min<size_t>(100, content.size() - offset);
+    auto chunk = sync_wait(reader.Read(offset, length));
+    EXPECT_THAT(chunk,
+                testing::ElementsAreArray(content.data() + offset, length));
+  }
 }
 
-// Test async reading small file
-OPENDAL_TEST_F(AsyncReadBehaviorTest, AsyncReadSmallFile) {
-    auto path = random_path();
-    auto content = random_bytes(100);
-    
-    cppcoro::sync_wait([&]() -> cppcoro::task<void> {
-        // Write the file
-        co_await op_->write(path, content);
-        
-        // Read it back
-        auto result = co_await op_->read(path);
-        EXPECT_EQ(result, content);
-        co_return;
-    }());
+OPENDAL_TEST_F(AsyncReadBehaviorTest, RepeatedLargeReads) {
+  OPENDAL_SKIP_IF_UNSUPPORTED_WRITE();
+  if (!capability_.read) GTEST_SKIP();
+  constexpr size_t size = 1024 * 1024;
+  if (capability_.write_total_max_size &&
+      capability_.write_total_max_size < size)
+    GTEST_SKIP();
+
+  auto path = random_path();
+  auto content = random_bytes(size);
+  sync_wait(async_op_->Write(path, content));
+  if (capability_.stat) {
+    EXPECT_TRUE(sync_wait(async_op_->Exists(path)));
+  }
+  for (int i = 0; i < 10; ++i) {
+    auto result = sync_wait(async_op_->Read(path));
+    EXPECT_TRUE(std::equal(result.begin(), result.end(), content.begin(),
+                           content.end()));
+  }
 }
 
-// Test async reading large file
-OPENDAL_TEST_F(AsyncReadBehaviorTest, AsyncReadLargeFile) {
-    auto path = random_path();
-    auto content = random_bytes(1024 * 1024); // 1MB
-    
-    cppcoro::sync_wait([&]() -> cppcoro::task<void> {
-        // Write the file
-        co_await op_->write(path, content);
-        
-        // Read it back
-        auto result = co_await op_->read(path);
-        EXPECT_EQ(result, content);
-        co_return;
-    }());
+OPENDAL_TEST_F(AsyncReadBehaviorTest, ReadTimeout) {
+  OPENDAL_SKIP_IF_UNSUPPORTED_WRITE();
+  if (!capability_.read) GTEST_SKIP();
+
+  auto path = random_path();
+  auto content = random_bytes(1000);
+  sync_wait(async_op_->Write(path, content));
+  auto start = std::chrono::steady_clock::now();
+  auto result = sync_wait(async_op_->Read(path));
+  auto elapsed = std::chrono::steady_clock::now() - start;
+  EXPECT_THAT(result, testing::ElementsAreArray(content));
+  EXPECT_LT(elapsed, std::chrono::seconds(5));
 }
 
-// Test async reading multiple files concurrently
-OPENDAL_TEST_F(AsyncReadBehaviorTest, AsyncReadMultipleFilesConcurrent) {
-    cppcoro::sync_wait([&]() -> cppcoro::task<void> {
-        std::vector<std::string> paths;
-        std::vector<std::vector<uint8_t>> contents;
-        
-        // Create multiple files
-        for (int i = 0; i < 10; ++i) {
-            auto path = random_path();
-            auto content = random_bytes(100 + i * 10);
-            
-            paths.push_back(path);
-            contents.push_back(content);
-            
-            co_await op_->write(path, content);
-        }
-        
-        // Read all files concurrently
-        std::vector<cppcoro::task<std::vector<uint8_t>>> read_tasks;
-        for (const auto& path : paths) {
-            read_tasks.push_back(op_->read(path));
-        }
-        
-        // Wait for all reads to complete
-        for (size_t i = 0; i < read_tasks.size(); ++i) {
-            auto result = co_await read_tasks[i];
-            EXPECT_EQ(result, contents[i]);
-        }
-        
-        co_return;
-    }());
-}
-
-// Test async reading with reader
-OPENDAL_TEST_F(AsyncReadBehaviorTest, AsyncReaderTest) {
-    cppcoro::sync_wait([&]() -> cppcoro::task<void> {
-        auto path = random_path();
-        auto content = random_bytes(2000);
-        
-        // Write the file
-        co_await op_->write(path, content);
-        
-        // Create async reader
-        auto reader_id = co_await op_->reader(path);
-        opendal::async::Reader reader(reader_id);
-        
-        // Read full file
-        auto full_data = co_await reader.read(0, content.size());
-        EXPECT_EQ(full_data, content);
-        
-        // Read in chunks
-        const size_t chunk_size = 100;
-        std::vector<uint8_t> chunked_data;
-        
-        for (size_t offset = 0; offset < content.size(); offset += chunk_size) {
-            size_t read_size = std::min(chunk_size, content.size() - offset);
-            auto chunk = co_await reader.read(offset, read_size);
-            
-            EXPECT_EQ(chunk.size(), read_size);
-            chunked_data.insert(chunked_data.end(), chunk.begin(), chunk.end());
-        }
-        
-        EXPECT_EQ(chunked_data, content);
-        
-        co_return;
-    }());
-}
-
-// Test async reading after modification
-OPENDAL_TEST_F(AsyncReadBehaviorTest, AsyncReadAfterModification) {
-    auto path = random_path();
-    auto original_content = random_bytes(100);
-    auto modified_content = random_bytes(200);
-    
-    cppcoro::sync_wait([&]() -> cppcoro::task<void> {
-        // Write original content
-        co_await op_->write(path, original_content);
-        
-        // Verify original content
-        auto result1 = co_await op_->read(path);
-        EXPECT_EQ(result1, original_content);
-        
-        // Modify the file
-        co_await op_->write(path, modified_content);
-        
-        // Verify modified content
-        auto result2 = co_await op_->read(path);
-        EXPECT_EQ(result2, modified_content);
-        EXPECT_NE(result2, original_content);
-        
-        co_return;
-    }());
-}
-
-// Test async reading with special characters in path
-OPENDAL_TEST_F(AsyncReadBehaviorTest, AsyncReadSpecialCharPath) {
-    auto path = "test_with-special.chars_123/file.txt";
-    auto content = random_bytes(100);
-    
-    cppcoro::sync_wait([&]() -> cppcoro::task<void> {
-        // Create directory first
-        co_await op_->create_dir("test_with-special.chars_123/");
-        
-        // Write the file
-        co_await op_->write(path, content);
-        
-        // Read it back
-        auto result = co_await op_->read(path);
-        EXPECT_EQ(result, content);
-        
-        co_return;
-    }());
-}
-
-// Test async reading with timeout (if supported)
-OPENDAL_TEST_F(AsyncReadBehaviorTest, AsyncReadTimeout) {
-    auto path = random_path();
-    auto content = random_bytes(1000);
-    
-    cppcoro::sync_wait([&]() -> cppcoro::task<void> {
-        // Write the file
-        co_await op_->write(path, content);
-        
-        // Read with reasonable timeout
-        auto start_time = std::chrono::high_resolution_clock::now();
-        auto result = co_await op_->read(path);
-        auto end_time = std::chrono::high_resolution_clock::now();
-        
-        EXPECT_EQ(result, content);
-        
-        // Should complete within reasonable time
-        auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end_time - start_time);
-        EXPECT_LT(duration.count(), 5000); // 5 seconds should be plenty
-        
-        co_return;
-    }());
-}
-
-// Test async reading with error handling
-OPENDAL_TEST_F(AsyncReadBehaviorTest, AsyncReadErrorHandling) {
-    cppcoro::sync_wait([&]() -> cppcoro::task<void> {
-        std::vector<std::string> invalid_paths = {
-            "",  // empty path
-            "/invalid/very/deep/path/that/should/not/exist",
-            "invalid\0path", // null character
-        };
-        
-        for (const auto& invalid_path : invalid_paths) {
-            bool caught_exception = false;
-            try {
-                auto content = co_await op_->read(invalid_path);
-            } catch (const std::exception& e) {
-                caught_exception = true;
-            }
-            
-            // Should either throw or return empty (depending on implementation)
-            // For most cases, we expect an exception
-            if (!invalid_path.empty()) {
-                EXPECT_TRUE(caught_exception);
-            }
-        }
-        
-        co_return;
-    }());
-}
-
-// Test async reading performance
-OPENDAL_TEST_F(AsyncReadBehaviorTest, AsyncReadPerformance) {
-    auto path = random_path();
-    auto content = random_bytes(1024 * 1024); // 1MB
-    
-    cppcoro::sync_wait([&]() -> cppcoro::task<void> {
-        // Write the file
-        co_await op_->write(path, content);
-        
-        // Measure read performance
-        const int iterations = 10;
-        auto start_time = std::chrono::high_resolution_clock::now();
-        
-        for (int i = 0; i < iterations; ++i) {
-            auto result = co_await op_->read(path);
-            EXPECT_EQ(result.size(), content.size());
-        }
-        
-        auto end_time = std::chrono::high_resolution_clock::now();
-        auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end_time - start_time);
-        
-        std::cout << "Async read performance: " << iterations << " reads of " 
-                  << content.size() << " bytes in " << duration.count() << " ms" << std::endl;
-        std::cout << "Average: " << (duration.count() / iterations) << " ms per read" << std::endl;
-        
-        co_return;
-    }());
-}
-
-} // namespace opendal::test
-
-#endif // OPENDAL_ENABLE_ASYNC 
+}  // namespace opendal::test

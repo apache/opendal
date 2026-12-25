@@ -258,6 +258,7 @@ if (OPENDAL_ENABLE_TESTING)
     target_link_libraries(opendal_cpp_test ${GTEST_LDFLAGS} GTest::gtest GTest::gmock opendal_cpp)
     target_compile_options(opendal_cpp_test PRIVATE ${GTEST_CFLAGS})
     if (OPENDAL_ENABLE_ASYNC)
+        target_compile_definitions(opendal_cpp_test PRIVATE OPENDAL_ENABLE_ASYNC)
         target_link_libraries(opendal_cpp_test cppcoro)
     endif()
 

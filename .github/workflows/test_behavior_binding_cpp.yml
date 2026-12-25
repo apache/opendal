@@ -108,6 +108,10 @@ jobs:
           service: ${{ matrix.cases.service }}
           feature: ${{ matrix.cases.feature }}
 
+      - name: Wait for the shared Hugging Face API quota window to reset
+        if: steps.test.outcome == 'failure' && inputs.retry_attempts > 1 && matrix.cases.setup == 'hf_bucket'
+        run: sleep 300
+
       - name: Retry Test Core
         if: steps.test.outcome == 'failure' && inputs.retry_attempts > 1
         uses: ./.github/actions/test_behavior_binding_cpp

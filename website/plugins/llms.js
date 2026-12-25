@@ -39,7 +39,13 @@ function fromSection(markdown, heading) {
 // Reuse the builder's output directory for both build and the llms CLI.
 module.exports = function llms(context, options) {
   const { siteDir, outDir, siteConfig } = context;
-  const base = new URL(siteConfig.baseUrl, siteConfig.url);
+  // The canonical site URL stays on opendal.apache.org for every build.
+  // Staging hosts vary by preview branch or RC tag, so keep links local there.
+  const { baseUrl, customFields, url } = siteConfig;
+  const origin = baseUrl.startsWith("/opendal/opendal-docs-")
+    ? "https://nightlies.apache.org"
+    : url;
+  const base = customFields.isStaging ? baseUrl : new URL(baseUrl, origin).href;
   const read = (file) => fs.readFileSync(path.resolve(siteDir, file), "utf8");
   function prepare(ctx) {
     addRustdocLlmSessions(ctx, siteConfig.baseUrl);
@@ -47,7 +53,7 @@ module.exports = function llms(context, options) {
     function emit(id, title, parts) {
       const file = `llms-${id}.txt`;
       fs.writeFileSync(path.join(outDir, file), parts.join("\n"));
-      items.push({ title, link: new URL(file, base).href });
+      items.push({ title, link: base + file });
     }
 
     const uri = read("config/operator-uri.md");
@@ -56,11 +62,11 @@ module.exports = function llms(context, options) {
       const guide = read(`../${dir}/LLMS.md`);
       const tasks = read(`docs/${docs}/04-tasks.md`);
       const route = id === "rust" ? "core" : `bindings/${id}`;
-      const url = new URL(`docs/${route}/`, base);
+      const url = `${base}docs/${route}/`;
       emit(id, title, [
         guide,
         connection,
-        `[URI options and precedence](${new URL("llms-uri.txt", base)})\n`,
+        `[URI options and precedence](${base}llms-uri.txt)\n`,
         "The following independent examples assume an open operator `op` and a service supporting the requested operation.\n",
         fromSection(tasks, "Read a whole file")
           .replaceAll("./05-production.md", `${url}production/`)

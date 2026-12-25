@@ -737,26 +737,9 @@ impl OssCore {
         args: &OpWrite,
         is_presign: bool,
     ) -> Result<Response<Buffer>> {
-        let mut req = self.initiate_upload_request(path, is_presign);
-        if let Some(mime) = args.content_type() {
-            req = req.header(CONTENT_TYPE, mime);
-        }
-        if let Some(disposition) = args.content_disposition() {
-            req = req.header(CONTENT_DISPOSITION, disposition);
-        }
-        if let Some(cache_control) = args.cache_control() {
-            req = req.header(CACHE_CONTROL, cache_control);
-        }
-        if let Some(encoding) = args.content_encoding() {
-            req = req.header(CONTENT_ENCODING, encoding);
-        }
-        // OSS evaluates x-oss-forbid-overwrite on both InitiateMultipartUpload and
-        // CompleteMultipartUpload. Setting it only on one of them is not enough.
-        //
-        // ref: https://www.alibabacloud.com/help/en/oss/developer-reference/initiatemultipartupload
-        if args.if_not_exists() {
-            req = req.header(X_OSS_FORBID_OVERWRITE, "true");
-        }
+        let req = self.initiate_upload_request(path, is_presign);
+        // OSS checks x-oss-forbid-overwrite at both initiation and completion.
+        let req = self.insert_metadata_headers(req, None, args)?;
 
         let req = req
             .extension(Operation::Write)

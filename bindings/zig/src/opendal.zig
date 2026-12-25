@@ -325,6 +325,43 @@ pub const Operator = struct {
         }
     }
 
+    /// Creates a copier with default options. Call `next()` until it returns
+    /// `null` to finish the copy, then release the copier with `deinit()`.
+    pub fn copier(self: *const Operator, src: [:0]const u8, dest: [:0]const u8) !Copier {
+        return self.copierWith(src, dest, null);
+    }
+
+    /// Creates a copier using the generated C copy options, or the defaults
+    /// for `null`. The caller can reuse or free `opts` when this call returns.
+    ///
+    /// An archive job can request 8 MiB chunks and report progress. Services
+    /// that copy in a single request can ignore the chunk size.
+    ///
+    /// ```zig
+    /// const opts = opendal.c.opendal_copy_options_new() orelse return error.OutOfMemory;
+    /// defer opendal.c.opendal_copy_options_free(opts);
+    /// opendal.c.opendal_copy_options_set_chunk(opts, 8 * 1024 * 1024);
+    /// var job = try op.copierWith("report.csv", "archive/report.csv", opts);
+    /// defer job.deinit();
+    /// errdefer job.abort() catch {};
+    /// while (try job.next()) |bytes| {
+    ///     std.debug.print("Copied {d} bytes this step\n", .{bytes});
+    /// }
+    /// ```
+    pub fn copierWith(
+        self: *const Operator,
+        src: [:0]const u8,
+        dest: [:0]const u8,
+        opts: ?*const c.opendal_copy_options,
+    ) !Copier {
+        var handle: [*c]c.opendal_copier = null;
+        if (c.opendal_operator_copier_with(self.inner, src.ptr, dest.ptr, opts, &handle)) |err| {
+            defer c.opendal_error_free(err);
+            return errorFromCode(err.*.code);
+        }
+        return .{ .inner = handle };
+    }
+
     pub fn info(self: *const Operator) !OperatorInfo {
         const info_new: ?*c.opendal_operator_info = c.opendal_operator_info_new(self.inner);
         if (info_new) |inner| {
@@ -397,6 +434,38 @@ pub const Lister = struct {
         }
         if (entry == null) return null;
         return Entry{ .inner = entry };
+    }
+};
+
+/// Owns a blocking copy operation. Keep a single owner and call `deinit()`
+/// even after completion or abort.
+pub const Copier = struct {
+    inner: *c.opendal_copier,
+
+    /// Advances the copy by one step. A byte count is best-effort and can
+    /// be zero. A single-request copy can finish on the first call.
+    /// Returns `null` on completion and on later calls after an abort or error.
+    pub fn next(self: *Copier) !?usize {
+        var size: usize = 0;
+        var has_next = false;
+        if (c.opendal_copier_next(self.inner, &size, &has_next)) |err| {
+            defer c.opendal_error_free(err);
+            return errorFromCode(err.*.code);
+        }
+        return if (has_next) size else null;
+    }
+
+    /// Aborts a pending copy. Call this before releasing an unfinished
+    /// copier, including when `next()` fails.
+    pub fn abort(self: *Copier) !void {
+        if (c.opendal_copier_abort(self.inner)) |err| {
+            defer c.opendal_error_free(err);
+            return errorFromCode(err.*.code);
+        }
+    }
+
+    pub fn deinit(self: *Copier) void {
+        c.opendal_copier_free(self.inner);
     }
 };
 
@@ -589,6 +658,7 @@ test "Semantic Analyzer" {
     testing.refAllDecls(Operator);
     testing.refAllDecls(OperatorInfo);
     testing.refAllDecls(Lister);
+    testing.refAllDecls(Copier);
     testing.refAllDecls(Entry);
     testing.refAllDecls(Metadata);
 }
@@ -727,6 +797,51 @@ test "copyWith protects the destination and copy overwrites by default" {
     var replaced = try op.read("dest");
     defer replaced.deinit();
     try testing.expectEqualStrings("replacement", replaced.slice());
+}
+
+test "copierWith validates options and completes a filesystem copy on the first step" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root = try testing.allocator.dupeZ(u8, try tmp.dir.realpath(".", &buf));
+    defer testing.allocator.free(root);
+
+    const config = c.opendal_operator_options_new() orelse return error.OutOfMemory;
+    defer c.opendal_operator_options_free(config);
+    c.opendal_operator_options_set(config, "root", root.ptr);
+    var op = try Operator.init("fs", config);
+    defer op.deinit();
+    try op.write("src", "payload");
+
+    var job = blk: {
+        const opts = c.opendal_copy_options_new() orelse return error.OutOfMemory;
+        defer c.opendal_copy_options_free(opts);
+        // Setting a content type requires replace_metadata.
+        c.opendal_copy_options_set_content_type(opts, "text/plain");
+        try testing.expectError(error.ConfigInvalid, op.copierWith("src", "dest", opts));
+        c.opendal_copy_options_set_content_type(opts, null);
+        c.opendal_copy_options_set_chunk(opts, 2);
+        break :blk try op.copierWith("src", "dest", opts);
+    };
+    defer job.deinit();
+    try testing.expect(!try op.exists("dest"));
+    try testing.expect(try job.next() == null);
+    try testing.expect(try job.next() == null);
+    var dest = try op.read("dest");
+    defer dest.deinit();
+    try testing.expectEqualStrings("payload", dest.slice());
+
+    var pending = try op.copier("src", "cancelled");
+    defer pending.deinit();
+    try pending.abort();
+    try testing.expect(try pending.next() == null);
+    try testing.expect(!try op.exists("cancelled"));
+
+    var missing = try op.copier("missing", "dest");
+    defer missing.deinit();
+    try testing.expectError(error.NotFound, missing.next());
+    try missing.abort();
+    try testing.expect(try missing.next() == null);
 }
 
 test "operator advanced operations" {

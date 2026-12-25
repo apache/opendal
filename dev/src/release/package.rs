@@ -223,7 +223,7 @@ pub(super) fn render_inventory(packages: &[Package]) -> anyhow::Result<String> {
 }
 
 pub fn update_package_version(package: &Package, sync: bool) -> bool {
-    match package.name.as_str() {
+    let updated = match package.name.as_str() {
         "rust" => update_cargo_version(&package.path, &package.version, package.dependencies()),
         "integrations/dav-server" => {
             update_cargo_version(&package.path, &package.version, package.dependencies())
@@ -256,7 +256,29 @@ pub fn update_package_version(package: &Package, sync: bool) -> bool {
         }
 
         name => panic!("unknown package: {name}"),
+    };
+
+    let guide = match package.name.as_str() {
+        "rust" => "opendal/LLMS.md",
+        "bindings/python" => "python/opendal/LLMS.md",
+        "bindings/java" => "src/main/resources/META-INF/LLMS.md",
+        "bindings/go" | "bindings/nodejs" => "LLMS.md",
+        _ => return updated,
+    };
+    update_guide_version(&package.path.join(guide), package.version()) || updated
+}
+
+fn update_guide_version(path: &Path, version: &Version) -> bool {
+    let guide = std::fs::read_to_string(path).unwrap();
+    // Keep references to older published versions in the body intact.
+    let heading =
+        regex::Regex::new(r"\A(# Apache OpenDAL for [^\r\n]+ · v?)\d+\.\d+\.\d+").unwrap();
+    let next = heading.replace(&guide, format!("${{1}}{version}"));
+    if next == guide {
+        return false;
     }
+    std::fs::write(path, next.as_bytes()).unwrap();
+    true
 }
 
 fn update_cargo_version(path: &Path, version: &Version, dependencies: &[Package]) -> bool {
@@ -974,6 +996,22 @@ mod tests {
         let mut new_packages = all_packages();
         prepare_versions(&mut new_packages, "", false, &[]).unwrap();
         assert_eq!(new_packages[0].version, released);
+    }
+
+    #[test]
+    fn guide_version_updates_only_the_heading() {
+        let root = temp_test_dir("guide-version");
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("LLMS.md");
+        std::fs::write(&path, "# Apache OpenDAL for Go · v0.2.0\n\nSince v0.2.0\n").unwrap();
+        let version = Version::new(0, 2, 1);
+        assert!(update_guide_version(&path, &version));
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "# Apache OpenDAL for Go · v0.2.1\n\nSince v0.2.0\n"
+        );
+        assert!(!update_guide_version(&path, &version));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -42,6 +42,7 @@
     "webhdfs"
   ],
   "files": [
+    "LLMS.md",
     "index.d.ts",
     "index.cjs",
     "errors.cjs",

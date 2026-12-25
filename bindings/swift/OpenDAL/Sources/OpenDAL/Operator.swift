@@ -136,24 +136,42 @@ public class Operator {
     }
 
     public func blockingWrite(_ data: inout Data, to path: String) throws {
-        let ret = data.withUnsafeMutableBytes { dataPointer in
-            // The C binding rejects an empty buffer with a non-null data
-            // pointer, so map empty Data to a fully empty opendal_bytes.
-            let bytes =
-                dataPointer.isEmpty
-                ? opendal_bytes()
-                : opendal_bytes(
-                    data: dataPointer.baseAddress?.assumingMemoryBound(to: UInt8.self),
-                    len: UInt(dataPointer.count),
-                    capacity: UInt(dataPointer.count)
-                )
-            return withUnsafePointer(to: bytes) { bytesPointer in
-                opendal_operator_write(nativeOp, path, bytesPointer)
-            }
+        try withWriteBytes(&data) { bytes in
+            opendal_operator_write(nativeOp, path, bytes)
         }
+    }
 
-        if let err = ret {
-            throw OperatorError(consuming: err)
+    /// Writes a file and returns the metadata reported by the write itself.
+    /// The service must support write. Throws `OperatorError` on failure,
+    /// including a directory path or a path containing a NUL character (U+0000).
+    public func blockingWriteWithMetadata(_ data: inout Data, to path: String) throws -> Metadata {
+        try Self.validatePath(path)
+
+        var result: UnsafeMutablePointer<opendal_metadata>? = nil
+        try withWriteBytes(&data) { bytes in
+            opendal_operator_write_with_metadata(nativeOp, path, bytes, nil, &result)
+        }
+        guard let metadata = result else {
+            throw OperatorError(code: OPENDAL_UNEXPECTED, message: "Write returned no metadata.")
+        }
+        return Metadata(consuming: metadata)
+    }
+
+    private func withWriteBytes(
+        _ data: inout Data,
+        _ write: (UnsafePointer<opendal_bytes>) -> UnsafeMutablePointer<opendal_error>?
+    ) throws {
+        try data.withUnsafeMutableBytes { buffer in
+            // C borrows the bytes for this call and requires a null pointer for empty input.
+            var bytes = opendal_bytes()
+            if !buffer.isEmpty {
+                bytes.data = buffer.baseAddress?.assumingMemoryBound(to: UInt8.self)
+                bytes.len = UInt(buffer.count)
+                bytes.capacity = bytes.len
+            }
+            if let err = write(&bytes) {
+                throw OperatorError(consuming: err)
+            }
         }
     }
 

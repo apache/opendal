@@ -352,13 +352,18 @@ impl<R: oio::Read> oio::Read for CompleteReader<R> {
     }
 
     async fn read(&self, range: BytesRange) -> Result<(RpRead, Buffer)> {
-        let size = if range.is_suffix() {
-            None
-        } else {
-            range.size()
-        };
         let (rp, buffer) = self.inner.read(range).await?;
-        check_complete(size, buffer.len() as u64)?;
+        let actual = buffer.len() as u64;
+        match range {
+            BytesRange::Range { size, .. } => check_complete(size, actual)?,
+            BytesRange::Suffix { size } => {
+                if let Some(metadata) = rp.metadata().filter(|metadata| metadata.is_file()) {
+                    check_complete(Some(size.min(metadata.content_length())), actual)?;
+                } else if actual > size {
+                    check_complete(Some(size), actual)?;
+                }
+            }
+        }
         Ok((rp, buffer))
     }
 }
@@ -839,6 +844,7 @@ mod tests {
     }
 
     struct MockReadReader {
+        rp: RpRead,
         buffer: Buffer,
     }
 
@@ -848,17 +854,63 @@ mod tests {
         }
 
         async fn read(&self, _: BytesRange) -> Result<(RpRead, Buffer)> {
-            Ok((
-                RpRead::new(MetadataBuilder::file(self.buffer.len() as u64).build()),
-                self.buffer.clone(),
-            ))
+            Ok((self.rp.clone(), self.buffer.clone()))
         }
     }
 
     fn new_test_reader(buffer: impl Into<Buffer>) -> CompleteReader<MockReadReader> {
+        let buffer = buffer.into();
         CompleteReader::new(MockReadReader {
-            buffer: buffer.into(),
+            rp: RpRead::new(MetadataBuilder::file(buffer.len() as u64).build()),
+            buffer,
         })
+    }
+
+    #[tokio::test]
+    async fn test_read_suffix_with_file_length() -> Result<()> {
+        let range = BytesRange::suffix(3);
+        for (length, content) in [(0, ""), (2, "ab"), (5, "abc")] {
+            let reader = CompleteReader::new(MockReadReader {
+                rp: RpRead::new(MetadataBuilder::file(length).build()),
+                buffer: Buffer::from(content),
+            });
+            let (_, buffer) = oio::Read::read(&reader, range).await?;
+            assert_eq!(buffer.to_bytes(), content);
+        }
+        for (length, content, message) in [
+            (5, "ab", "reader got too little data"),
+            (2, "abc", "reader got too much data"),
+        ] {
+            let reader = CompleteReader::new(MockReadReader {
+                rp: RpRead::new(MetadataBuilder::file(length).build()),
+                buffer: Buffer::from(content),
+            });
+            let err = oio::Read::read(&reader, range).await.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Unexpected);
+            assert_eq!(err.message(), message);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_read_suffix_without_file_length() -> Result<()> {
+        for rp in [
+            RpRead::default(),
+            RpRead::new(MetadataBuilder::unknown().build()),
+        ] {
+            let reader = CompleteReader::new(MockReadReader {
+                rp,
+                buffer: Buffer::from("ab"),
+            });
+            let (_, buffer) = oio::Read::read(&reader, BytesRange::suffix(3)).await?;
+            assert_eq!(buffer.to_bytes(), "ab");
+            let err = oio::Read::read(&reader, BytesRange::suffix(1))
+                .await
+                .unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Unexpected);
+            assert_eq!(err.message(), "reader got too much data");
+        }
+        Ok(())
     }
 
     #[tokio::test]

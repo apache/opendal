@@ -41,8 +41,9 @@ pub struct HttpConfig {
 
 impl Debug for HttpConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let endpoint = self.endpoint.as_deref().map(opendal_core::HttpUri::new);
         f.debug_struct("HttpConfig")
-            .field("endpoint", &self.endpoint)
+            .field("endpoint", &endpoint.as_ref().map(|uri| uri.redacted_uri()))
             .field("root", &self.root)
             .finish_non_exhaustive()
     }
@@ -239,5 +240,45 @@ mod tests {
         assert!(unauthed_cap.presign());
         assert!(unauthed_cap.presign_read());
         assert!(unauthed_cap.presign_stat());
+    }
+
+    #[test]
+    fn debug_redacts_endpoint_and_omits_credentials() {
+        let cfg = HttpConfig {
+            endpoint: Some(
+                "https://alice:uri-secret@example.com/static?token=q-secret".to_string(),
+            ),
+            username: Some("bob".to_string()),
+            password: Some("field-password".to_string()),
+            token: Some("field-token".to_string()),
+            root: Some("/data".to_string()),
+        };
+
+        let debug = format!("{cfg:?}");
+        for secret in [
+            "alice",
+            "uri-secret",
+            "q-secret",
+            "bob",
+            "field-password",
+            "field-token",
+        ] {
+            assert!(!debug.contains(secret), "{debug}");
+        }
+        assert!(
+            debug.contains("https://[REDACTED]@example.com/static?token=[REDACTED]"),
+            "{debug}"
+        );
+        assert!(debug.contains("/data"), "{debug}");
+
+        let plain = HttpConfig {
+            endpoint: Some("https://example.com".to_string()),
+            ..Default::default()
+        };
+        let plain_debug = format!("{plain:?}");
+        assert!(
+            plain_debug.contains("endpoint: Some(\"https://example.com\")"),
+            "{plain_debug}"
+        );
     }
 }

@@ -45,7 +45,9 @@ impl EtcdBuilder {
     ///
     /// default: "http://127.0.0.1:2379"
     pub fn endpoints(mut self, endpoints: &str) -> Self {
-        self.config.endpoints = Some(endpoints.to_string());
+        if !endpoints.is_empty() {
+            self.config.endpoints = Some(endpoints.to_owned());
+        }
         self
     }
 

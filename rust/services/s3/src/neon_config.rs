@@ -69,11 +69,11 @@ impl NeonConfig {
             .region
             .clone()
             .or_else(|| {
-                let endpoint = opendal_core::raw::parse_http_endpoint(&self.endpoint).ok()?;
-                if endpoint.scheme_str() != Some("https") {
+                let endpoint = opendal_core::raw::parse_http_endpoint_url(&self.endpoint).ok()?;
+                if endpoint.scheme() != "https" {
                     return None;
                 }
-                region_from_branch_host(&endpoint.host()?.to_ascii_lowercase()).map(str::to_owned)
+                region_from_branch_host(endpoint.host_str()?).map(str::to_owned)
             })
             .ok_or_else(|| {
                 preset::config_error(NEON_SCHEME, "region is required for a custom endpoint")

@@ -26,7 +26,6 @@ use reqsign_aws_v4::ProfileCredentialProvider;
 use reqsign_aws_v4::StaticCredentialProvider;
 use reqsign_core::ProvideCredentialChain;
 use url::Host;
-use url::Url;
 
 use crate::backend::S3Backend;
 use crate::backend::S3Builder;
@@ -165,8 +164,8 @@ impl Connection {
                 "endpoint must be an HTTP(S) base URL without credentials, a query, or a fragment",
             )
         };
-        opendal_core::raw::parse_http_endpoint(&self.endpoint).map_err(|_| invalid_endpoint())?;
-        let mut endpoint = Url::parse(&self.endpoint).map_err(|_| invalid_endpoint())?;
+        let mut endpoint = opendal_core::raw::parse_http_endpoint_url(&self.endpoint)
+            .map_err(|_| invalid_endpoint())?;
 
         // Preset endpoints are base URLs. The first host label can be a location
         // or namespace that happens to match the bucket name.

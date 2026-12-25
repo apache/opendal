@@ -77,7 +77,7 @@ impl GcsGrpcBuilder {
 
     /// Set the gRPC endpoint.
     pub fn endpoint(mut self, endpoint: &str) -> Self {
-        self.config.endpoint = Some(endpoint.to_string());
+        self.config.endpoint = (!endpoint.is_empty()).then(|| endpoint.to_string());
         self
     }
 
@@ -570,6 +570,13 @@ mod tests {
     fn endpoint_accepts_http_schemes_case_insensitively() {
         assert!(build_endpoint("HTTPS://storage.googleapis.com").is_ok());
         assert!(build_endpoint("ftp://storage.googleapis.com").is_err());
+        let reset = GcsGrpcBuilder::default()
+            .bucket("example")
+            .endpoint("https://custom.example")
+            .endpoint("")
+            .build_backend()
+            .unwrap();
+        assert!(reset.capability().write_with_checksum());
     }
 
     #[test]

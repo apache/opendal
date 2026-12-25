@@ -120,7 +120,11 @@ impl AzblobBuilder {
     /// - Azblob: `https://accountname.blob.core.windows.net`
     /// - Azurite: `http://127.0.0.1:10000/devstoreaccount1`
     pub fn endpoint(mut self, endpoint: &str) -> Self {
-        self.config.endpoint = Some(endpoint.to_string());
+        if !endpoint.is_empty() {
+            // Trim trailing `/` so that we can accept `http://127.0.0.1:9000/`
+            self.config.endpoint = Some(endpoint.trim_end_matches('/').to_string());
+        }
+
         self
     }
 
@@ -294,7 +298,10 @@ impl AzblobBuilder {
     /// - If not, we will try to load it from environment.
     /// - Defaults to `https://login.microsoftonline.com`.
     pub fn authority_host(mut self, authority_host: &str) -> Self {
-        self.config.authority_host = Some(authority_host.to_string());
+        if !authority_host.is_empty() {
+            self.config.authority_host = Some(authority_host.to_string());
+        }
+
         self
     }
 

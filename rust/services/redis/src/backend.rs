@@ -272,11 +272,14 @@ impl RedisBuilder {
         let unix = endpoint
             .strip_prefix("unix:")
             .or_else(|| endpoint.strip_prefix("redis+unix:"));
-        // A relative socket path like unix:pass@host is ambiguous with bare credentials.
-        let absolute_socket = unix.is_some_and(|path| {
-            path.starts_with('/') && (!path.starts_with("//") || path.starts_with("///"))
+        // Before the first path separator, unix:pass@host is ambiguous with userinfo.
+        let socket_path = unix.is_some_and(|path| {
+            (!path.starts_with("//") || path.starts_with("///"))
+                && path
+                    .split_once('/')
+                    .is_some_and(|(first, _)| !first.contains('@'))
         });
-        if (endpoint.contains('@') && !absolute_socket) || endpoint.contains(['?', '#']) {
+        if (endpoint.contains('@') && !socket_path) || endpoint.contains(['?', '#']) {
             return Err(Error::new(
                 ErrorKind::ConfigInvalid,
                 "Redis endpoint must not contain userinfo, a query, or a fragment",
@@ -642,6 +645,8 @@ mod tests {
             ),
             ("unix:redis.sock", "redis.sock"),
             ("redis+unix:run/redis.sock", "run/redis.sock"),
+            ("redis+unix:run/a@b.sock", "run/a@b.sock"),
+            ("unix:run/a@b.sock", "run/a@b.sock"),
         ] {
             assert_eq!(
                 builder.get_connection_info(endpoint)?.addr(),
@@ -698,6 +703,7 @@ mod tests {
             "redis://user:test-secret@host",
             "test-secret@host:6379",
             "unix:test-secret@127.0.0.1:6379",
+            "unix:test-secret@host/run/redis.sock",
             "redis+unix:test-secret@127.0.0.1:6379",
             "redis+unix://test-secret@host/tmp/redis.sock",
             "rediss://host?token=test-secret",

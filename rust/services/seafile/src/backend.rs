@@ -72,7 +72,12 @@ impl SeafileBuilder {
     ///
     /// It is required. e.g. `http://127.0.0.1:80`
     pub fn endpoint(mut self, endpoint: &str) -> Self {
-        self.config.endpoint = Some(endpoint.to_string());
+        self.config.endpoint = if endpoint.is_empty() {
+            None
+        } else {
+            Some(endpoint.to_string())
+        };
+
         self
     }
 

@@ -100,6 +100,39 @@ async fn presign_read(op: &Operator) -> (Url, String) {
 }
 
 #[tokio::test]
+async fn internationalized_endpoints_use_ascii_hosts_for_signing() {
+    let endpoint = "https://例子.example:9443/base";
+    let minio = Minio::default()
+        .bucket("bucket")
+        .endpoint(endpoint)
+        .access_key_id("test-access")
+        .secret_access_key("test-secret");
+    let s3 = |endpoint| {
+        S3::default()
+            .bucket("bucket")
+            .region("us-west-2")
+            .endpoint(endpoint)
+            .access_key_id("test-access")
+            .secret_access_key("test-secret")
+    };
+    for op in [
+        Operator::new(minio),
+        Operator::new(s3(endpoint)),
+        Operator::new(s3("例子.example:9443/base")),
+    ] {
+        let request = op
+            .unwrap()
+            .presign_read("file", Duration::from_secs(60))
+            .await
+            .unwrap();
+        assert_eq!(request.uri().scheme_str(), Some("https"));
+        assert_eq!(request.uri().host(), Some("xn--fsqu00a.example"));
+        assert_eq!(request.uri().port_u16(), Some(9443));
+        assert_eq!(request.uri().path(), "/base/bucket/file");
+    }
+}
+
+#[tokio::test]
 async fn minio_builder_presigns_with_selected_addressing() {
     for (virtual_host_style, host, path) in [
         (None, "minio.internal", "/proxy/minio/root/file"),

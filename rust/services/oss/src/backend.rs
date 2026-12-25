@@ -94,7 +94,11 @@ impl OssBuilder {
 
     /// Set endpoint of this backend.
     pub fn endpoint(mut self, endpoint: &str) -> Self {
-        self.config.endpoint = Some(endpoint.trim_end_matches('/').to_string());
+        if !endpoint.is_empty() {
+            // Trim trailing `/` so that we can accept `http://127.0.0.1:9000/`
+            self.config.endpoint = Some(endpoint.trim_end_matches('/').to_string())
+        }
+
         self
     }
 
@@ -131,7 +135,11 @@ impl OssBuilder {
     /// - If presign_endpoint is set, we will use presign_endpoint on generating presigned urls.
     /// - if not, we will use endpoint as default.
     pub fn presign_endpoint(mut self, endpoint: &str) -> Self {
-        self.config.presign_endpoint = Some(endpoint.trim_end_matches('/').to_string());
+        if !endpoint.is_empty() {
+            // Trim trailing `/` so that we can accept `http://127.0.0.1:9000/`
+            self.config.presign_endpoint = Some(endpoint.trim_end_matches('/').to_string())
+        }
+
         self
     }
 
@@ -368,7 +376,10 @@ impl OssBuilder {
 
     /// Set sts_endpoint for this backend.
     pub fn sts_endpoint(mut self, sts_endpoint: &str) -> Self {
-        self.config.sts_endpoint = Some(sts_endpoint.to_string());
+        if !sts_endpoint.is_empty() {
+            self.config.sts_endpoint = Some(sts_endpoint.to_string())
+        }
+
         self
     }
 

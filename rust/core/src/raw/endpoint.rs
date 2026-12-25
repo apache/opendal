@@ -113,6 +113,27 @@ pub fn validate_http_endpoint(endpoint: &str) -> Result<()> {
 /// Applies the same checks as [`validate_http_endpoint`] and preserves the
 /// original port and path. A missing scheme yields `ConfigInvalid`.
 pub fn parse_http_endpoint(endpoint: &str) -> Result<http::Uri> {
+    checked_http_url(endpoint)?;
+    endpoint
+        .parse()
+        .map_err(|_| Error::new(ErrorKind::ConfigInvalid, "invalid HTTP endpoint"))
+}
+
+/// Validates an absolute HTTP base URL before applying URL normalization.
+///
+/// Use this only for services that construct requests from a normalized URL,
+/// including IDNA conversion of internationalized hosts. Use [`parse_http_endpoint`]
+/// when the service forwards the original URI spelling.
+pub fn parse_http_endpoint_url(endpoint: &str) -> Result<Url> {
+    let url = checked_http_url(endpoint)?;
+    // URL parsing can leave characters such as braces in a host that HTTP rejects.
+    url.as_str()
+        .parse::<http::Uri>()
+        .map_err(|_| Error::new(ErrorKind::ConfigInvalid, "invalid HTTP endpoint"))?;
+    Ok(url)
+}
+
+fn checked_http_url(endpoint: &str) -> Result<Url> {
     let invalid = || Error::new(ErrorKind::ConfigInvalid, "invalid HTTP endpoint");
     let (scheme, rest) = endpoint.split_once("://").ok_or_else(invalid)?;
     let authority = rest.split('/').next().unwrap_or_default();
@@ -122,16 +143,42 @@ pub fn parse_http_endpoint(endpoint: &str) -> Result<http::Uri> {
         || authority.is_empty()
         || authority.ends_with(':')
         || authority.contains(['@', '%', ','])
-        || !Url::parse(endpoint).is_ok_and(|url| url.has_host())
     {
         return Err(invalid());
     }
-    endpoint.parse().map_err(|_| invalid())
+    let url = Url::parse(endpoint).map_err(|_| invalid())?;
+    if !url.has_host() {
+        return Err(invalid());
+    }
+    Ok(url)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normalized_endpoint_must_be_usable_as_an_http_uri() {
+        let input = "https://例子.example/base";
+        assert!(parse_http_endpoint(input).is_err());
+        assert_eq!(
+            parse_http_endpoint_url(input).unwrap().host_str(),
+            Some("xn--fsqu00a.example")
+        );
+        for invalid in [
+            "https://{bad}.example",
+            "https://user@例子.example",
+            "https://例子.example\n",
+            "https://例子.example?query",
+            "https://例子.example#fragment",
+            "https://例子.example\\path",
+        ] {
+            assert_eq!(
+                parse_http_endpoint_url(invalid).unwrap_err().kind(),
+                ErrorKind::ConfigInvalid
+            );
+        }
+    }
 
     #[test]
     fn endpoint_debug_preserves_plain_values_and_socket_paths() {
@@ -197,6 +244,7 @@ mod tests {
             " https://test-user:{{PASSWORD_5pjqqgs9}}@[malformed-ipv6",
             "\thttps://test-user:{{PASSWORD_5pjqqgs9}}@host?token=secret",
             "https://host/dav/alice@example.org/",
+            "redis+unix:run/a@b.sock",
             "https://secret?part@host",
             "https://secret#part@host",
             " redis://test-user:{{PASSWORD_5pjqqgs9}}@host",

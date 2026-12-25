@@ -54,7 +54,12 @@ impl WebdavBuilder {
     ///
     /// For example: `https://example.com`
     pub fn endpoint(mut self, endpoint: &str) -> Self {
-        self.config.endpoint = Some(endpoint.to_string());
+        self.config.endpoint = if endpoint.is_empty() {
+            None
+        } else {
+            Some(endpoint.to_string())
+        };
+
         self
     }
 

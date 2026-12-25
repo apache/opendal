@@ -135,7 +135,9 @@ impl GcsBuilder {
 
     /// set the endpoint GCS service uses
     pub fn endpoint(mut self, endpoint: &str) -> Self {
-        self.config.endpoint = Some(endpoint.to_string());
+        if !endpoint.is_empty() {
+            self.config.endpoint = Some(endpoint.to_string())
+        };
         self
     }
 

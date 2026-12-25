@@ -64,7 +64,9 @@ impl VercelArtifactsBuilder {
     ///
     /// Default: `https://api.vercel.com`
     pub fn endpoint(mut self, endpoint: &str) -> Self {
-        self.config.endpoint = Some(endpoint.trim_end_matches('/').to_string());
+        if !endpoint.is_empty() {
+            self.config.endpoint = Some(endpoint.trim_end_matches('/').to_string());
+        }
         self
     }
 

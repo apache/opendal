@@ -70,7 +70,11 @@ impl SwiftBuilder {
     /// With Keystone authentication, omitting the endpoint selects the public
     /// object-store endpoint from the service catalog.
     pub fn endpoint(mut self, endpoint: &str) -> Self {
-        self.config.endpoint = Some(endpoint.to_string());
+        self.config.endpoint = if endpoint.is_empty() {
+            None
+        } else {
+            Some(endpoint.trim_end_matches('/').to_string())
+        };
         self
     }
 
@@ -113,7 +117,9 @@ impl SwiftBuilder {
     /// Select Keystone v3 authentication with an identity URL such as
     /// `https://keystone.example.com/v3`.
     pub fn auth_url(mut self, auth_url: &str) -> Self {
-        self.config.auth_url = Some(auth_url.to_string());
+        if !auth_url.is_empty() {
+            self.config.auth_url = Some(auth_url.to_string());
+        }
         self
     }
 

@@ -52,7 +52,11 @@ impl RemoteStorageBuilder {
     /// This is the `href` of the `remotestorage` link in the user's
     /// WebFinger record, for example `https://storage.example.com/alice`.
     pub fn endpoint(mut self, endpoint: &str) -> Self {
-        self.config.endpoint = Some(endpoint.to_string());
+        self.config.endpoint = if endpoint.is_empty() {
+            None
+        } else {
+            Some(endpoint.to_string())
+        };
         self
     }
 

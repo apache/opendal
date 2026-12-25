@@ -127,7 +127,11 @@ impl S3Builder {
     /// If user inputs endpoint without scheme like "s3.amazonaws.com", we
     /// will prepend "https://" before it.
     pub fn endpoint(mut self, endpoint: &str) -> Self {
-        self.config.endpoint = Some(endpoint.trim_end_matches('/').to_string());
+        if !endpoint.is_empty() {
+            // Trim trailing `/` so that we can accept `http://127.0.0.1:9000/`
+            self.config.endpoint = Some(endpoint.trim_end_matches('/').to_string())
+        }
+
         self
     }
 
@@ -438,7 +442,9 @@ impl S3Builder {
     /// This setting configures the ECS slot in the default credential chain. It
     /// does not move that slot ahead of earlier default providers.
     pub fn container_credentials_relative_uri(mut self, uri: &str) -> Self {
-        self.config.container_credentials_relative_uri = Some(uri.to_string());
+        if !uri.is_empty() {
+            self.config.container_credentials_relative_uri = Some(uri.to_string());
+        }
         self
     }
 
@@ -447,7 +453,9 @@ impl S3Builder {
     /// This endpoint takes precedence over the relative URI and both ambient
     /// container credential URI forms.
     pub fn container_credentials_endpoint(mut self, endpoint: &str) -> Self {
-        self.config.container_credentials_endpoint = Some(endpoint.to_string());
+        if !endpoint.is_empty() {
+            self.config.container_credentials_endpoint = Some(endpoint.to_string());
+        }
         self
     }
 
@@ -480,7 +488,9 @@ impl S3Builder {
     /// The override affects relative URIs only and does not alter a configured
     /// or ambient full URI. The override alone does not select an endpoint.
     pub fn container_metadata_uri_override(mut self, uri: &str) -> Self {
-        self.config.container_metadata_uri_override = Some(uri.to_string());
+        if !uri.is_empty() {
+            self.config.container_metadata_uri_override = Some(uri.to_string());
+        }
         self
     }
 
@@ -598,21 +608,12 @@ impl S3Builder {
         true
     }
 
-    /// Normalize an endpoint by ensuring it has a lowercase `http://` or
-    /// `https://` scheme prefix without misclassifying scheme-less hostnames
-    /// that begin with `"http"` (for example `http-proxy.internal:9000`).
-    fn normalize_endpoint_scheme(endpoint: &str) -> String {
-        if let Some(prefix) = endpoint.get(..7)
-            && prefix.eq_ignore_ascii_case("http://")
-        {
-            format!("http://{}", &endpoint[7..])
-        } else if let Some(prefix) = endpoint.get(..8)
-            && prefix.eq_ignore_ascii_case("https://")
-        {
-            format!("https://{}", &endpoint[8..])
+    /// S3 defaults bare hosts to HTTPS and uses the normalized URL for requests.
+    fn parse_endpoint(endpoint: &str) -> Result<Url> {
+        if endpoint.contains("://") {
+            parse_http_endpoint_url(endpoint)
         } else {
-            // Prefix https if endpoint doesn't start with scheme.
-            format!("https://{endpoint}")
+            parse_http_endpoint_url(&format!("https://{endpoint}"))
         }
     }
 
@@ -643,7 +644,7 @@ impl S3Builder {
     }
 
     /// Build endpoint with given region.
-    fn build_endpoint(config: &S3Config, region: &str) -> String {
+    fn build_endpoint(config: &S3Config, region: &str) -> Result<String> {
         let bucket = {
             debug_assert!(Self::is_bucket_valid(config), "bucket must be valid");
 
@@ -651,15 +652,12 @@ impl S3Builder {
         };
 
         let mut endpoint = match &config.endpoint {
-            Some(endpoint) => Self::normalize_endpoint_scheme(endpoint),
+            Some(endpoint) => Self::parse_endpoint(endpoint)?
+                .as_str()
+                .trim_end_matches('/')
+                .to_owned(),
             None => "https://s3.amazonaws.com".to_string(),
         };
-
-        // Omit default ports if specified.
-        if let Ok(url) = Url::parse(&endpoint) {
-            // Remove the trailing `/` of root path.
-            endpoint = url.to_string().trim_end_matches('/').to_string();
-        }
 
         // Trim a leading `{bucket}.` host label only for virtual-host mode or
         // AWS endpoints; preserve non-AWS custom endpoints as given in default
@@ -686,7 +684,7 @@ impl S3Builder {
             write!(endpoint, "/{bucket}").expect("write into string must succeed");
         };
 
-        endpoint
+        Ok(endpoint)
     }
 
     fn is_standard_aws_s3_endpoint(config: &S3Config, region: &str, endpoint: &str) -> bool {
@@ -752,10 +750,7 @@ impl S3Builder {
 
         let endpoint = match &config.endpoint {
             Some(endpoint) => {
-                let endpoint = Self::normalize_endpoint_scheme(endpoint);
-                let endpoint = Url::parse(&endpoint).map_err(|err| {
-                    Self::invalid_s3_express_config("invalid S3 endpoint").set_source(err)
-                })?;
+                let endpoint = Self::parse_endpoint(endpoint)?;
                 let Some(host) = endpoint.host_str() else {
                     return Ok(None);
                 };
@@ -955,18 +950,9 @@ impl S3Builder {
         bucket: &str,
         client: &HttpTransporter,
     ) -> Option<String> {
-        validate_http_endpoint(endpoint).ok()?;
-        // Remove the possible trailing `/` in endpoint.
-        let endpoint = endpoint.trim_end_matches('/');
-
-        // Make sure the endpoint contains the scheme.
-        let mut endpoint = Self::normalize_endpoint_scheme(endpoint);
-
-        if let Ok(url) = Url::parse(&endpoint) {
-            endpoint = url.to_string().trim_end_matches('/').to_string();
-        }
-
-        let stripped = Self::strip_bucket_host_prefix(&endpoint, bucket);
+        let url = Self::parse_endpoint(endpoint).ok()?;
+        let endpoint = url.as_str().trim_end_matches('/');
+        let stripped = Self::strip_bucket_host_prefix(endpoint, bucket);
 
         // Try to detect region by endpoint, preferring the bucket-stripped host
         // so dotted buckets (e.g. `s3.logs`) on virtual-hosted AWS endpoints
@@ -976,16 +962,16 @@ impl S3Builder {
         {
             return Some(region);
         }
-        if let Some(region) = Self::detect_region_by_endpoint(&endpoint) {
+        if let Some(region) = Self::detect_region_by_endpoint(endpoint) {
             return Some(region);
         }
 
         // Preserve host, port, and base path for non-AWS custom endpoints in
         // path-style HeadBucket requests; only trim `{bucket}.` for AWS hosts.
-        let head_endpoint = if Self::has_aws_bucket_host(&endpoint, bucket) {
-            stripped.as_deref().unwrap_or(&endpoint)
+        let head_endpoint = if Self::has_aws_bucket_host(endpoint, bucket) {
+            stripped.as_deref().unwrap_or(endpoint)
         } else {
-            &endpoint
+            endpoint
         };
         let url = format!("{head_endpoint}/{bucket}");
 
@@ -1203,13 +1189,10 @@ impl S3Builder {
                 }
             }
 
-            if let Some(endpoint) = config.endpoint.as_deref() {
-                validate_http_endpoint(endpoint)?;
-            }
             let s3_express_config = Self::resolve_s3_express_config(&config, &region)?;
             let endpoint = match &s3_express_config {
                 Some(config) => config.endpoint().to_string(),
-                None => Self::build_endpoint(&config, &region),
+                None => Self::build_endpoint(&config, &region)?,
             };
             (endpoint, s3_express_config)
         };
@@ -2028,6 +2011,22 @@ mod tests {
     }
 
     #[test]
+    fn empty_endpoint_setters_preserve_configured_values() -> Result<()> {
+        let backend = S3Builder::default()
+            .bucket("example")
+            .region("us-west-2")
+            .disable_config_load()
+            .endpoint("https://prior.example/base")
+            .endpoint("")
+            .container_credentials_endpoint("")
+            .container_metadata_uri_override("")
+            .container_credentials_relative_uri("")
+            .build_inner(S3_SCHEME)?;
+        assert_eq!(backend.core.endpoint, "https://prior.example/base/example");
+        Ok(())
+    }
+
+    #[test]
     fn rejects_invalid_storage_and_container_endpoints() {
         let builder = || {
             S3Builder::default()
@@ -2037,7 +2036,15 @@ mod tests {
         };
         let invalid = "https://test-user:{{PASSWORD_5pjqqgs9}}@example.com";
         for builder in [
-            builder().endpoint(""),
+            S3Config {
+                bucket: "example".into(),
+                region: Some("us-west-2".into()),
+                endpoint: Some(String::new()),
+                ..Default::default()
+            }
+            .into_builder(),
+            builder().endpoint("///"),
+            builder().endpoint("https://"),
             builder().endpoint(invalid),
             builder().container_credentials_endpoint(invalid),
             builder().container_metadata_uri_override(invalid),
@@ -4639,7 +4646,7 @@ mod tests {
                 b = b.endpoint(endpoint);
             }
 
-            let endpoint = S3Builder::build_endpoint(&b.config, "us-east-2");
+            let endpoint = S3Builder::build_endpoint(&b.config, "us-east-2").unwrap();
             assert_eq!(endpoint, "https://s3.us-east-2.amazonaws.com/test");
         }
 
@@ -4651,7 +4658,7 @@ mod tests {
                 b = b.endpoint(endpoint);
             }
 
-            let endpoint = S3Builder::build_endpoint(&b.config, "us-east-2");
+            let endpoint = S3Builder::build_endpoint(&b.config, "us-east-2").unwrap();
             assert_eq!(endpoint, "https://test.s3.us-east-2.amazonaws.com");
         }
     }
@@ -4676,7 +4683,7 @@ mod tests {
         for (input, expected) in cases {
             let builder = S3Builder::default().bucket("test").endpoint(input);
             assert_eq!(
-                S3Builder::build_endpoint(&builder.config, "us-east-2"),
+                S3Builder::build_endpoint(&builder.config, "us-east-2").unwrap(),
                 expected,
                 "endpoint={input}"
             );
@@ -4859,7 +4866,7 @@ mod tests {
         for (input, bucket, expected) in path_style_cases {
             let builder = S3Builder::default().bucket(bucket).endpoint(input);
             assert_eq!(
-                S3Builder::build_endpoint(&builder.config, "us-east-2"),
+                S3Builder::build_endpoint(&builder.config, "us-east-2").unwrap(),
                 expected,
                 "path-style endpoint={input}, bucket={bucket}"
             );
@@ -4889,7 +4896,7 @@ mod tests {
                 .endpoint(input)
                 .enable_virtual_host_style();
             assert_eq!(
-                S3Builder::build_endpoint(&builder.config, "us-east-2"),
+                S3Builder::build_endpoint(&builder.config, "us-east-2").unwrap(),
                 expected,
                 "virtual-host endpoint={input}, bucket={bucket}"
             );

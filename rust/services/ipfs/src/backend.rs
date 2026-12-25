@@ -76,7 +76,11 @@ impl IpfsBuilder {
     /// - `https://cloudflare-ipfs.com`
     /// - `http://127.0.0.1:8080` (ipfs daemon in local)
     pub fn endpoint(mut self, endpoint: &str) -> Self {
-        self.config.endpoint = Some(endpoint.trim_end_matches('/').to_string());
+        if !endpoint.is_empty() {
+            // Trim trailing `/` so that we can accept `http://127.0.0.1:9000/`
+            self.config.endpoint = Some(endpoint.trim_end_matches('/').to_string());
+        }
+
         self
     }
 }

@@ -60,7 +60,8 @@ impl DbfsBuilder {
     /// - Azure: `https://adb-1234567890123456.78.azuredatabricks.net`
     /// - Aws: `https://dbc-123a5678-90bc.cloud.databricks.com`
     pub fn endpoint(mut self, endpoint: &str) -> Self {
-        self.config.endpoint = Some(endpoint.trim_end_matches('/').to_string());
+        self.config.endpoint =
+            (!endpoint.is_empty()).then(|| endpoint.trim_end_matches('/').to_string());
         self
     }
 

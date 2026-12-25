@@ -77,7 +77,9 @@ impl WebhdfsBuilder {
     /// If user inputs endpoint without scheme, we will
     /// prepend `http://` to it.
     pub fn endpoint(mut self, endpoint: &str) -> Self {
-        self.config.endpoint = Some(endpoint.to_string());
+        if !endpoint.is_empty() {
+            self.config.endpoint = Some(endpoint.to_string());
+        }
         self
     }
 
@@ -465,6 +467,10 @@ mod tests {
             normalize_endpoint(cfg.endpoint).unwrap(),
             "http://127.0.0.1:9870"
         );
+
+        WebhdfsBuilder::default().endpoint("").build().unwrap();
+        let cfg = WebhdfsConfig::from_iter([("endpoint".to_string(), String::new())]).unwrap();
+        cfg.into_builder().build().unwrap();
 
         // Empty endpoint via WebhdfsConfig or whitespace via from_iter is rejected with ConfigInvalid.
         let cfg = WebhdfsConfig {

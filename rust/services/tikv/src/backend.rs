@@ -40,7 +40,9 @@ pub struct TikvBuilder {
 impl TikvBuilder {
     /// Set the network address of the TiKV service.
     pub fn endpoints(mut self, endpoints: Vec<String>) -> Self {
-        self.config.endpoints = Some(endpoints);
+        if !endpoints.is_empty() {
+            self.config.endpoints = Some(endpoints)
+        }
         self
     }
 

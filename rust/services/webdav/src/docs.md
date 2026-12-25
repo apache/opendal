@@ -32,6 +32,12 @@ Depending on its configuration and the backing system, this service can expose:
 Inspect the effective capability set with [`opendal_core::Operator::info`] and
 [`opendal_core::OperatorInfo::capability`] after building an operator.
 
+Before a copy or rename that allows overwriting, OpenDAL sends one extra
+`PROPFIND` request to the destination. If the server reports a collection,
+OpenDAL returns [`opendal_core::ErrorKind::IsADirectory`]. The operation
+continues if the destination is missing and stops on other lookup errors.
+The destination can change between the check and the overwrite.
+
 A read that pairs `if_none_match` with `if_modified_since` or `if_match` with
 `if_unmodified_since` returns [`opendal_core::ErrorKind::Unsupported`] if an
 otherwise successful response omits `Last-Modified`.

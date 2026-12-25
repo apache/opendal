@@ -41,9 +41,14 @@ pub struct HttpConfig {
 
 impl Debug for HttpConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let endpoint = self.endpoint.as_deref().map(opendal_core::HttpUri::new);
+        let endpoint = self.endpoint.as_deref().map(|endpoint| {
+            let trimmed = endpoint.trim_start();
+            let prefix = &endpoint[..endpoint.len() - trimmed.len()];
+            let uri = opendal_core::HttpUri::new(trimmed);
+            format!("{prefix}{}", uri.redacted_uri())
+        });
         f.debug_struct("HttpConfig")
-            .field("endpoint", &endpoint.as_ref().map(|uri| uri.redacted_uri()))
+            .field("endpoint", &endpoint)
             .field("root", &self.root)
             .finish_non_exhaustive()
     }
@@ -244,32 +249,35 @@ mod tests {
 
     #[test]
     fn debug_redacts_endpoint_and_omits_credentials() {
-        let cfg = HttpConfig {
-            endpoint: Some(
-                "https://alice:uri-secret@example.com/static?token=q-secret".to_string(),
-            ),
-            username: Some("bob".to_string()),
-            password: Some("field-password".to_string()),
-            token: Some("field-token".to_string()),
-            root: Some("/data".to_string()),
-        };
+        for prefix in ["", " ", "\t"] {
+            let endpoint =
+                format!("{prefix}https://alice:uri-secret@example.com/static?token=q-secret");
+            let builder = HttpBuilder::default()
+                .endpoint(&endpoint)
+                .username("bob")
+                .password("field-password")
+                .token("field-token")
+                .root("/data");
 
-        let debug = format!("{cfg:?}");
-        for secret in [
-            "alice",
-            "uri-secret",
-            "q-secret",
-            "bob",
-            "field-password",
-            "field-token",
-        ] {
-            assert!(!debug.contains(secret), "{debug}");
+            for debug in [format!("{builder:?}"), format!("{:?}", builder.config)] {
+                for secret in [
+                    "alice",
+                    "uri-secret",
+                    "q-secret",
+                    "bob",
+                    "field-password",
+                    "field-token",
+                ] {
+                    assert!(!debug.contains(secret), "{debug}");
+                }
+                let expected = format!(
+                    "endpoint: Some({:?})",
+                    format!("{prefix}https://[REDACTED]@example.com/static?token=[REDACTED]")
+                );
+                assert!(debug.contains(&expected), "{debug}");
+                assert!(debug.contains("/data"), "{debug}");
+            }
         }
-        assert!(
-            debug.contains("https://[REDACTED]@example.com/static?token=[REDACTED]"),
-            "{debug}"
-        );
-        assert!(debug.contains("/data"), "{debug}");
 
         let plain = HttpConfig {
             endpoint: Some("https://example.com".to_string()),

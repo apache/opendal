@@ -223,7 +223,7 @@ public class Operator {
     /// Throws `OperatorError` if opening fails or the path or a string option
     /// contains a NUL character (U+0000).
     @_disfavoredOverload
-    public func blockingReader(_ path: String, options: ReaderOptions) throws -> BlockingReader {
+    public final func blockingReader(_ path: String, options: ReaderOptions) throws -> BlockingReader {
         try Self.validatePath(path)
         let nativeOptions = opendal_reader_options_new()
         defer { opendal_reader_options_free(nativeOptions) }

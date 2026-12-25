@@ -29,18 +29,15 @@ pub fn main() !void {
     defer op.deinit();
 
     // Write bytes to a path.
-    try op.write("/hello.txt", "Hello, World!");
+    try op.write("/hello.txt", "Hello, World!", .{});
 
     // Read them back.
-    var data = try op.read("/hello.txt");
+    var data = try op.read("/hello.txt", .{});
     defer data.deinit();
     std.debug.print("read: {s}\n", .{data.slice()});
 
     // Request a full-file checksum. Services can ignore this hint, as memory does.
-    const stat_options = opendal.c.opendal_stat_options_new() orelse return error.OutOfMemory;
-    defer opendal.c.opendal_stat_options_free(stat_options);
-    opendal.c.opendal_stat_options_set_checksum(stat_options, true);
-    var meta = try op.statWith("/hello.txt", stat_options);
+    var meta = try op.stat("/hello.txt", .{ .checksum = true });
     defer meta.deinit();
     std.debug.print("size: {d} bytes\n", .{meta.contentLength()});
     std.debug.print("is file: {}\n", .{meta.isFile()});
@@ -51,14 +48,11 @@ pub fn main() !void {
     }
 
     // Delete.
-    try op.delete("/hello.txt");
+    try op.delete("/hello.txt", .{});
 
     // Use a trailing slash to limit recursive deletion to this directory.
-    try op.write("/logs/today.txt", "done");
-    const options = opendal.c.opendal_delete_options_new();
-    defer opendal.c.opendal_delete_options_free(options);
-    opendal.c.opendal_delete_options_set_recursive(options, true);
-    try op.deleteWith("/logs/", options);
+    try op.write("/logs/today.txt", "done", .{});
+    try op.delete("/logs/", .{ .recursive = true });
     std.debug.print("done\n", .{});
 }
 // ANCHOR_END: quickstart

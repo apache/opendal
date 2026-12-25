@@ -57,6 +57,214 @@ pub const Bytes = struct {
     }
 };
 
+pub const BytesRange = union(enum) {
+    full,
+    from: u64,
+    bounded: struct { offset: u64, length: u64 },
+    suffix: u64,
+};
+
+/// Borrowed NUL-terminated UTF-8 strings. The C setter copies both strings.
+pub const KeyValue = extern struct {
+    key: [*:0]const u8,
+    value: [*:0]const u8,
+};
+
+pub const ListOptions = struct {
+    recursive: bool = false,
+    /// Page size hint. Zero uses the service default.
+    limit: usize = 0,
+    start_after: ?[:0]const u8 = null,
+    versions: bool = false,
+    deleted: bool = false,
+    glob: ?[:0]const u8 = null,
+};
+
+pub const StatOptions = struct {
+    version: ?[:0]const u8 = null,
+    if_match: ?[:0]const u8 = null,
+    if_none_match: ?[:0]const u8 = null,
+    if_version_match: ?[:0]const u8 = null,
+    if_version_not_match: ?[:0]const u8 = null,
+    /// Milliseconds since the Unix epoch.
+    if_modified_since: ?i64 = null,
+    /// Milliseconds since the Unix epoch.
+    if_unmodified_since: ?i64 = null,
+    override_content_type: ?[:0]const u8 = null,
+    override_cache_control: ?[:0]const u8 = null,
+    override_content_disposition: ?[:0]const u8 = null,
+    /// Request a full-file checksum if available.
+    checksum: bool = false,
+};
+
+pub const DeleteOptions = struct {
+    version: ?[:0]const u8 = null,
+    recursive: bool = false,
+    if_match: ?[:0]const u8 = null,
+    if_none_match: ?[:0]const u8 = null,
+    if_version_match: ?[:0]const u8 = null,
+    if_version_not_match: ?[:0]const u8 = null,
+    if_not_changed: ?*const Metadata = null,
+};
+
+pub const DeleterOptions = struct {
+    concurrent: usize = 0,
+};
+
+pub const ReadOptions = struct {
+    range: BytesRange = .full,
+    /// Maximum bytes from the start of the selected range. Zero returns an empty buffer.
+    /// A positive chunk or concurrent > 1 with a limit returns error.ConfigInvalid.
+    limit: ?u64 = null,
+    version: ?[:0]const u8 = null,
+    if_match: ?[:0]const u8 = null,
+    if_none_match: ?[:0]const u8 = null,
+    if_version_match: ?[:0]const u8 = null,
+    if_version_not_match: ?[:0]const u8 = null,
+    /// Milliseconds since the Unix epoch.
+    if_modified_since: ?i64 = null,
+    /// Milliseconds since the Unix epoch.
+    if_unmodified_since: ?i64 = null,
+    concurrent: usize = 0,
+    chunk: ?usize = null,
+    content_length_hint: ?u64 = null,
+    override_content_type: ?[:0]const u8 = null,
+    override_cache_control: ?[:0]const u8 = null,
+    override_content_disposition: ?[:0]const u8 = null,
+};
+
+pub const ReaderOptions = struct {
+    version: ?[:0]const u8 = null,
+    if_match: ?[:0]const u8 = null,
+    if_none_match: ?[:0]const u8 = null,
+    if_version_match: ?[:0]const u8 = null,
+    if_version_not_match: ?[:0]const u8 = null,
+    /// Milliseconds since the Unix epoch.
+    if_modified_since: ?i64 = null,
+    /// Milliseconds since the Unix epoch.
+    if_unmodified_since: ?i64 = null,
+    content_length_hint: ?u64 = null,
+    concurrent: usize = 0,
+    chunk: ?usize = null,
+    prefetch: usize = 0,
+};
+
+pub const WriteOptions = struct {
+    append: bool = false,
+    cache_control: ?[:0]const u8 = null,
+    content_type: ?[:0]const u8 = null,
+    content_disposition: ?[:0]const u8 = null,
+    content_encoding: ?[:0]const u8 = null,
+    if_match: ?[:0]const u8 = null,
+    if_none_match: ?[:0]const u8 = null,
+    if_not_exists: bool = false,
+    concurrent: usize = 0,
+    chunk: ?usize = null,
+    /// An empty slice omits user metadata.
+    user_metadata: []const KeyValue = &.{},
+    content_language: ?[:0]const u8 = null,
+    if_version_match: ?[:0]const u8 = null,
+    if_version_not_match: ?[:0]const u8 = null,
+    /// Lifetime in nanoseconds. Zero is an explicit lifetime.
+    expires: ?u64 = null,
+    if_not_changed: ?*const Metadata = null,
+};
+
+pub const CopyOptions = struct {
+    if_not_exists: bool = false,
+    if_match: ?[:0]const u8 = null,
+    if_none_match: ?[:0]const u8 = null,
+    if_version_match: ?[:0]const u8 = null,
+    if_version_not_match: ?[:0]const u8 = null,
+    if_not_changed: ?*const Metadata = null,
+    source_version: ?[:0]const u8 = null,
+    source_content_length_hint: ?u64 = null,
+    content_type: ?[:0]const u8 = null,
+    content_language: ?[:0]const u8 = null,
+    /// Requires replace_metadata. Pass &.{} for an explicit empty map.
+    user_metadata: ?[]const KeyValue = null,
+    concurrent: usize = 0,
+    chunk: ?usize = null,
+    replace_metadata: bool = false,
+};
+
+pub const RenameOptions = struct {
+    if_not_exists: bool = false,
+};
+
+pub const RestoreOptions = struct {
+    version: ?[:0]const u8 = null,
+    if_not_exists: bool = false,
+};
+
+pub const PresignReadOptions = struct {
+    range: BytesRange = .full,
+    /// Any limit, including zero, causes error.ConfigInvalid.
+    limit: ?u64 = null,
+    version: ?[:0]const u8 = null,
+    if_match: ?[:0]const u8 = null,
+    if_none_match: ?[:0]const u8 = null,
+    if_version_match: ?[:0]const u8 = null,
+    if_version_not_match: ?[:0]const u8 = null,
+    /// Milliseconds since the Unix epoch.
+    if_modified_since: ?i64 = null,
+    /// Milliseconds since the Unix epoch.
+    if_unmodified_since: ?i64 = null,
+    override_content_type: ?[:0]const u8 = null,
+    override_cache_control: ?[:0]const u8 = null,
+    override_content_disposition: ?[:0]const u8 = null,
+};
+
+/// Presigned writes reject append and explicit expiration with error.Unsupported.
+pub const PresignWriteOptions = struct {
+    append: bool = false,
+    cache_control: ?[:0]const u8 = null,
+    content_type: ?[:0]const u8 = null,
+    content_disposition: ?[:0]const u8 = null,
+    content_encoding: ?[:0]const u8 = null,
+    if_match: ?[:0]const u8 = null,
+    if_none_match: ?[:0]const u8 = null,
+    if_not_exists: bool = false,
+    /// An empty slice omits user metadata.
+    user_metadata: []const KeyValue = &.{},
+    content_language: ?[:0]const u8 = null,
+    if_version_match: ?[:0]const u8 = null,
+    if_version_not_match: ?[:0]const u8 = null,
+    /// Lifetime in nanoseconds. Zero is an explicit lifetime.
+    expires: ?u64 = null,
+    if_not_changed: ?*const Metadata = null,
+};
+
+// Resolve each Zig field against the generated C setters at compile time.
+// The setters copy borrowed data and cannot fail after handle allocation.
+fn makeOptions(comptime operation: []const u8, options: anytype) !*@field(c, "opendal_" ++ operation ++ "_options") {
+    const prefix = "opendal_" ++ operation ++ "_options";
+    const handle = @field(c, prefix ++ "_new")() orelse return error.OutOfMemory;
+    inline for (std.meta.fields(@TypeOf(options))) |field| {
+        const value = @field(options, field.name);
+        const set = @field(c, prefix ++ "_set_" ++ field.name);
+        switch (field.type) {
+            BytesRange => switch (value) {
+                .full => {},
+                .from => |offset| c.opendal_read_options_set_range_from(handle, offset),
+                .bounded => |r| set(handle, r.offset, r.length),
+                .suffix => |length| c.opendal_read_options_set_range_suffix(handle, length),
+            },
+            ?[:0]const u8 => if (value) |s| set(handle, s.ptr),
+            ?*const Metadata => if (value) |meta| set(handle, meta.inner),
+            []const KeyValue => if (value.len != 0) set(handle, @ptrCast(value.ptr), value.len),
+            ?[]const KeyValue => if (value) |pairs| {
+                // Copy requires a non-null, aligned pointer even for an empty map.
+                const empty = std.mem.zeroes(c.opendal_write_user_metadata_pair);
+                set(handle, if (pairs.len == 0) &empty else @ptrCast(pairs.ptr), pairs.len);
+            },
+            bool, usize => set(handle, value),
+            else => if (value) |number| set(handle, number),
+        }
+    }
+    return handle;
+}
+
 pub const Operator = struct {
     inner: *c.opendal_operator,
 
@@ -74,12 +282,7 @@ pub const Operator = struct {
         c.opendal_operator_free(self.inner);
     }
 
-    pub fn write(self: *const Operator, path: [:0]const u8, data: []const u8) !void {
-        return self.writeWith(path, data, null);
-    }
-
-    /// Writes `data` to `path` with the supplied options, or the defaults for `null`.
-    /// The caller owns `opts` and must keep it valid and unchanged until the call returns.
+    /// Writes `data` to `path`. Pass `.{}` for the default overwrite behavior.
     ///
     /// With `if_not_exists`, an existing file causes `error.ConditionNotMatch`.
     /// Services without `OPENDAL_CAP_WRITE_WITH_IF_NOT_EXISTS` return `error.Unsupported`
@@ -88,28 +291,21 @@ pub const Operator = struct {
     /// A report exporter can upload a CSV once and request `text/csv` metadata.
     ///
     /// ```zig
-    /// const opts = opendal.c.opendal_write_options_new() orelse return error.OutOfMemory;
-    /// defer opendal.c.opendal_write_options_free(opts);
-    /// opendal.c.opendal_write_options_set_content_type(opts, "text/csv");
-    /// opendal.c.opendal_write_options_set_if_not_exists(opts, true);
-    /// try op.writeWith("report.csv", "id,total\n1,42\n", opts);
+    /// try op.write("report.csv", "id,total\n1,42\n", .{ .content_type = "text/csv", .if_not_exists = true });
     /// ```
-    pub fn writeWith(
+    pub fn write(
         self: *const Operator,
         path: [:0]const u8,
         data: []const u8,
-        opts: ?*const c.opendal_write_options,
+        options: WriteOptions,
     ) !void {
-        var bytes = c.opendal_bytes{
-            .data = null,
-            .len = 0,
-            .capacity = 0,
+        const opts = try makeOptions("write", options);
+        defer c.opendal_write_options_free(opts);
+        const bytes = c.opendal_bytes{
+            .data = if (data.len == 0) null else @constCast(data.ptr),
+            .len = data.len,
+            .capacity = data.len,
         };
-        if (data.len > 0) {
-            bytes.data = @constCast(data.ptr);
-            bytes.len = data.len;
-            bytes.capacity = data.len;
-        }
         if (c.opendal_operator_write_with(self.inner, path.ptr, &bytes, opts)) |err| {
             defer c.opendal_error_free(err);
             return errorFromCode(err.*.code);
@@ -117,14 +313,13 @@ pub const Operator = struct {
     }
 
     /// Writes `data` and returns the service's metadata for this write.
-    /// Borrows `opts` as in `writeWith`. Pass `null` for defaults.
     /// `checksum()` returns `null` if the service omits the checksum.
     /// Release the returned metadata with `deinit()`.
     ///
     /// Record the size of this upload even if another writer replaces the file.
     ///
     /// ```zig
-    /// var meta = try op.writeWithMetadata("report.csv", "id,total\n1,42\n", null);
+    /// var meta = try op.writeWithMetadata("report.csv", "id,total\n1,42\n", .{});
     /// defer meta.deinit();
     /// std.debug.print("uploaded {d} bytes\n", .{meta.contentLength()});
     /// ```
@@ -132,8 +327,10 @@ pub const Operator = struct {
         self: *const Operator,
         path: [:0]const u8,
         data: []const u8,
-        opts: ?*const c.opendal_write_options,
+        options: WriteOptions,
     ) !Metadata {
+        const opts = try makeOptions("write", options);
+        defer c.opendal_write_options_free(opts);
         const bytes = c.opendal_bytes{
             .data = if (data.len == 0) null else @constCast(data.ptr),
             .len = data.len,
@@ -147,22 +344,13 @@ pub const Operator = struct {
         return .{ .inner = meta orelse return error.Unexpected };
     }
 
-    /// Opens a streaming writer with default write options. Call `close` or
+    /// Opens a streaming writer with the supplied write options. Call `close` or
     /// `closeWithMetadata` to commit, or `abort` to cancel. Release it with `deinit`.
-    pub fn writer(self: *const Operator, path: [:0]const u8) !Writer {
-        return self.writerWith(path, null);
-    }
-
-    /// Opens a streaming writer with the same options as `writeWith`.
-    /// Pass `null` for defaults. The caller can reuse or free `opts` on return.
     ///
     /// A CSV exporter can write rows as they arrive and commit the report once.
     ///
     /// ```zig
-    /// const opts = opendal.c.opendal_write_options_new() orelse return error.OutOfMemory;
-    /// defer opendal.c.opendal_write_options_free(opts);
-    /// opendal.c.opendal_write_options_set_content_type(opts, "text/csv");
-    /// var report = try op.writerWith("report.csv", opts);
+    /// var report = try op.writer("report.csv", .{ .content_type = "text/csv" });
     /// defer report.deinit();
     /// errdefer report.abort() catch {};
     /// _ = try report.write("id,total\n");
@@ -171,11 +359,13 @@ pub const Operator = struct {
     /// defer meta.deinit();
     /// std.debug.print("uploaded {d} bytes\n", .{meta.contentLength()});
     /// ```
-    pub fn writerWith(
+    pub fn writer(
         self: *const Operator,
         path: [:0]const u8,
-        opts: ?*const c.opendal_write_options,
+        options: WriteOptions,
     ) !Writer {
+        const opts = try makeOptions("write", options);
+        defer c.opendal_write_options_free(opts);
         var handle: [*c]c.opendal_writer = null;
         if (c.opendal_operator_writer_with(self.inner, path.ptr, opts, &handle)) |err| {
             defer c.opendal_error_free(err);
@@ -184,56 +374,39 @@ pub const Operator = struct {
         return .{ .inner = handle orelse return error.Unexpected };
     }
 
-    pub fn read(self: *const Operator, path: [:0]const u8) !Bytes {
-        return self.readWith(path, null);
-    }
-
-    /// Reads `path` with the supplied options, or the defaults for `null`.
-    /// The operator borrows `options` for this call. Release the returned
-    /// bytes with `deinit()`.
+    /// Reads the selected range. Release the returned bytes with `deinit()`.
     ///
     /// Read the four-byte metadata length at the start of a Parquet file's
     /// final eight bytes. The limit applies from the start of the suffix.
     ///
     /// ```zig
-    /// const opts = opendal.c.opendal_read_options_new() orelse return error.OutOfMemory;
-    /// defer opendal.c.opendal_read_options_free(opts);
-    /// opendal.c.opendal_read_options_set_range_suffix(opts, 8);
-    /// opendal.c.opendal_read_options_set_limit(opts, 4);
-    /// var length = try op.readWith("data.parquet", opts);
+    /// var length = try op.read("data.parquet", .{ .range = .{ .suffix = 8 }, .limit = 4 });
     /// defer length.deinit();
     /// ```
-    pub fn readWith(self: *const Operator, path: [:0]const u8, options: ?*const c.opendal_read_options) !Bytes {
+    pub fn read(self: *const Operator, path: [:0]const u8, options: ReadOptions) !Bytes {
+        const opts = try makeOptions("read", options);
+        defer c.opendal_read_options_free(opts);
         var data = c.opendal_bytes{
             .data = null,
             .len = 0,
             .capacity = 0,
         };
-        if (c.opendal_operator_read_with(self.inner, path.ptr, options, &data)) |err| {
+        if (c.opendal_operator_read_with(self.inner, path.ptr, opts, &data)) |err| {
             defer c.opendal_error_free(err);
             return errorFromCode(err.*.code);
         }
         return .{ .inner = data };
     }
 
-    /// Opens a streaming reader with default options. Call `deinit()` when done.
+    /// Opens a streaming reader with the supplied options. Call `deinit()` when done.
     /// A missing file can surface on the first read or end-relative seek.
-    pub fn reader(self: *const Operator, path: [:0]const u8) !Reader {
-        return self.readerWith(path, null);
-    }
-
-    /// Opens a streaming reader with the generated C reader options, or defaults
-    /// for `null`. The caller can reuse or free `options` when this call returns.
     /// A positive `chunk` without a content length hint triggers a stat here.
     ///
     /// A Parquet scanner that knows the file size from a manifest can seek to
     /// the final eight bytes without a separate stat. Reads can be short.
     ///
     /// ```zig
-    /// const opts = opendal.c.opendal_reader_options_new() orelse return error.OutOfMemory;
-    /// defer opendal.c.opendal_reader_options_free(opts);
-    /// opendal.c.opendal_reader_options_set_content_length_hint(opts, file_size);
-    /// var stream = try op.readerWith("data.parquet", opts);
+    /// var stream = try op.reader("data.parquet", .{ .content_length_hint = file_size });
     /// defer stream.deinit();
     /// _ = try stream.seek(-8, .end);
     /// var footer: [8]u8 = undefined;
@@ -244,41 +417,31 @@ pub const Operator = struct {
     ///     filled += n;
     /// }
     /// ```
-    pub fn readerWith(
+    pub fn reader(
         self: *const Operator,
         path: [:0]const u8,
-        options: ?*const c.opendal_reader_options,
+        options: ReaderOptions,
     ) !Reader {
+        const opts = try makeOptions("reader", options);
+        defer c.opendal_reader_options_free(opts);
         var stream: [*c]c.opendal_reader = null;
-        if (c.opendal_operator_reader_with(self.inner, path.ptr, options, &stream)) |err| {
+        if (c.opendal_operator_reader_with(self.inner, path.ptr, opts, &stream)) |err| {
             defer c.opendal_error_free(err);
             return errorFromCode(err.*.code);
         }
         return .{ .inner = stream };
     }
 
-    pub fn delete(self: *const Operator, path: [:0]const u8) !void {
-        return self.deleteWith(path, null);
-    }
-
-    /// Deletes `path` with the supplied options, or the defaults for `null`.
-    /// The caller owns the options and must keep them valid and unchanged
-    /// until this call returns.
-    pub fn deleteWith(self: *const Operator, path: [:0]const u8, options: ?*const c.opendal_delete_options) !void {
-        if (c.opendal_operator_delete_with(self.inner, path.ptr, options)) |err| {
+    /// Deletes a file, or a directory tree with `.recursive = true`.
+    pub fn delete(self: *const Operator, path: [:0]const u8, options: DeleteOptions) !void {
+        const opts = try makeOptions("delete", options);
+        defer c.opendal_delete_options_free(opts);
+        if (c.opendal_operator_delete_with(self.inner, path.ptr, opts)) |err| {
             defer c.opendal_error_free(err);
             return errorFromCode(err.*.code);
         }
     }
 
-    /// Creates a deleter that runs one backend task at a time.
-    pub fn deleter(self: *const Operator) !Deleter {
-        return self.deleterWith(null);
-    }
-
-    /// Creates a deleter with the supplied options, or the defaults for `null`.
-    /// The caller can reuse or free `options` as soon as this call returns.
-    ///
     /// `concurrent` sets the maximum number of in-flight backend tasks.
     /// Defaults to `0`. Both `0` and `1` run one backend task at a time. Each
     /// task handles an individual deletion or one batch when the service
@@ -288,30 +451,24 @@ pub const Operator = struct {
     /// A cleanup job can remove expired exports with up to two tasks in flight.
     ///
     /// ```zig
-    /// const opts = opendal.c.opendal_deleter_options_new() orelse return error.OutOfMemory;
-    /// defer opendal.c.opendal_deleter_options_free(opts);
-    /// opendal.c.opendal_deleter_options_set_concurrent(opts, 2);
-    /// var cleanup = try op.deleterWith(opts);
+    /// var cleanup = try op.deleter(.{ .concurrent = 2 });
     /// defer cleanup.deinit();
-    /// try cleanup.delete("exports/january.csv");
-    /// try cleanup.delete("exports/february.csv");
+    /// try cleanup.delete("exports/january.csv", .{});
+    /// try cleanup.delete("exports/february.csv", .{});
     /// try cleanup.flush();
     /// ```
-    pub fn deleterWith(self: *const Operator, options: ?*const c.opendal_deleter_options) !Deleter {
+    pub fn deleter(self: *const Operator, options: DeleterOptions) !Deleter {
+        const opts = try makeOptions("deleter", options);
+        defer c.opendal_deleter_options_free(opts);
         var handle: [*c]c.opendal_deleter = null;
-        if (c.opendal_operator_deleter_with_options(self.inner, options, null, &handle)) |err| {
+        if (c.opendal_operator_deleter_with_options(self.inner, opts, null, &handle)) |err| {
             defer c.opendal_error_free(err);
             return errorFromCode(err.*.code);
         }
         return .{ .inner = handle };
     }
 
-    /// Restores `path` from its latest deleted state.
-    pub fn restore(self: *const Operator, path: [:0]const u8) !void {
-        return self.restoreWith(path, null);
-    }
-
-    /// Restores `path` using borrowed C options, or the defaults for `null`.
+    /// Restores the latest deleted state or a selected version.
     /// `version` selects the historical version to promote. With `if_not_exists`,
     /// an existing file at `path` causes `error.ConditionNotMatch`. Setting
     /// this condition without a version returns `error.ConfigInvalid`.
@@ -322,41 +479,28 @@ pub const Operator = struct {
     /// a saved version without overwriting a recreated report.
     ///
     /// ```zig
-    /// const opts = opendal.c.opendal_restore_options_new() orelse return error.OutOfMemory;
-    /// defer opendal.c.opendal_restore_options_free(opts);
-    /// opendal.c.opendal_restore_options_set_version(opts, "v1");
-    /// opendal.c.opendal_restore_options_set_if_not_exists(opts, true);
-    /// try op.restoreWith("report.csv", opts);
+    /// try op.restore("report.csv", .{ .version = "v1", .if_not_exists = true });
     /// ```
-    pub fn restoreWith(self: *const Operator, path: [:0]const u8, opts: ?*const c.opendal_restore_options) !void {
+    pub fn restore(self: *const Operator, path: [:0]const u8, options: RestoreOptions) !void {
+        const opts = try makeOptions("restore", options);
+        defer c.opendal_restore_options_free(opts);
         if (c.opendal_operator_restore_with(self.inner, path.ptr, opts)) |err| {
             defer c.opendal_error_free(err);
             return errorFromCode(err.*.code);
         }
     }
 
-    pub fn stat(self: *const Operator, path: [:0]const u8) !Metadata {
-        var meta: [*c]c.opendal_metadata = null;
-        if (c.opendal_operator_stat(self.inner, path.ptr, &meta)) |err| {
-            defer c.opendal_error_free(err);
-            return errorFromCode(err.*.code);
-        }
-        return .{ .inner = meta };
-    }
-
-    /// Returns metadata using the caller's stat options. The operator borrows
-    /// `opts` for this call. Release the returned metadata with `deinit()`.
+    /// Returns owned metadata. Release it with `deinit()`.
     ///
     /// On a service with `OPENDAL_CAP_STAT_WITH_IF_MATCH`, check a cached ETag:
     ///
     /// ```zig
-    /// const opts = opendal.c.opendal_stat_options_new() orelse return error.OutOfMemory;
-    /// defer opendal.c.opendal_stat_options_free(opts);
-    /// opendal.c.opendal_stat_options_set_if_match(opts, "\"v1\"");
-    /// var meta = try op.statWith("/report.csv", opts);
+    /// var meta = try op.stat("/report.csv", .{ .if_match = "\"v1\"" });
     /// defer meta.deinit();
     /// ```
-    pub fn statWith(self: *const Operator, path: [:0]const u8, opts: *const c.opendal_stat_options) !Metadata {
+    pub fn stat(self: *const Operator, path: [:0]const u8, options: StatOptions) !Metadata {
+        const opts = try makeOptions("stat", options);
+        defer c.opendal_stat_options_free(opts);
         var meta: [*c]c.opendal_metadata = null;
         if (c.opendal_operator_stat_with(self.inner, path.ptr, opts, &meta)) |err| {
             defer c.opendal_error_free(err);
@@ -374,23 +518,10 @@ pub const Operator = struct {
         return is_exist;
     }
 
-    pub fn list(self: *const Operator, path: [:0]const u8) !Lister {
-        var lister: [*c]c.opendal_lister = null;
-        if (c.opendal_operator_list(self.inner, path.ptr, &lister)) |err| {
-            defer c.opendal_error_free(err);
-            return errorFromCode(err.*.code);
-        }
-        return .{ .inner = lister };
-    }
-
-    /// List entries with the generated C list options. The caller can reuse or
-    /// free `opts` as soon as `listWith` returns.
+    /// Opens a lister that snapshots the options before returning.
     ///
     /// ```zig
-    /// const opts = opendal.c.opendal_list_options_new() orelse return error.OutOfMemory;
-    /// defer opendal.c.opendal_list_options_free(opts);
-    /// opendal.c.opendal_list_options_set_glob(opts, "**/*.txt");
-    /// var lister = try op.listWith("docs/", opts);
+    /// var lister = try op.list("docs/", .{ .glob = "**/*.txt" });
     /// defer lister.deinit();
     /// ```
     ///
@@ -399,10 +530,12 @@ pub const Operator = struct {
     /// and `OPENDAL_CAP_LIST_WITH_DELETED`, request both before listing:
     ///
     /// ```zig
-    /// opendal.c.opendal_list_options_set_versions(opts, true);
-    /// opendal.c.opendal_list_options_set_deleted(opts, true);
+    /// var history = try op.list("docs/", .{ .versions = true, .deleted = true });
+    /// defer history.deinit();
     /// ```
-    pub fn listWith(self: *const Operator, path: [:0]const u8, opts: *const c.opendal_list_options) !Lister {
+    pub fn list(self: *const Operator, path: [:0]const u8, options: ListOptions) !Lister {
+        const opts = try makeOptions("list", options);
+        defer c.opendal_list_options_free(opts);
         var lister: [*c]c.opendal_lister = null;
         if (c.opendal_operator_list_with(self.inner, path.ptr, opts, &lister)) |err| {
             defer c.opendal_error_free(err);
@@ -418,95 +551,71 @@ pub const Operator = struct {
         }
     }
 
-    pub fn rename(self: *const Operator, src: [:0]const u8, dest: [:0]const u8) !void {
-        if (c.opendal_operator_rename(self.inner, src.ptr, dest.ptr)) |err| {
-            defer c.opendal_error_free(err);
-            return errorFromCode(err.*.code);
-        }
-    }
-
-    /// Renames `src` to `dest` using borrowed C options.
+    /// Renames `src` to `dest`.
     /// With `if_not_exists`, an existing destination file causes `error.ConditionNotMatch`.
     /// Services without `OPENDAL_CAP_RENAME_WITH_IF_NOT_EXISTS` return `error.Unsupported`
     /// when the condition is requested.
     ///
     /// ```zig
-    /// const opts = opendal.c.opendal_rename_options_new() orelse return error.OutOfMemory;
-    /// defer opendal.c.opendal_rename_options_free(opts);
-    /// opendal.c.opendal_rename_options_set_if_not_exists(opts, true);
-    /// try op.renameWith("report.tmp", "report.csv", opts);
+    /// try op.rename("report.tmp", "report.csv", .{ .if_not_exists = true });
     /// ```
-    pub fn renameWith(
+    pub fn rename(
         self: *const Operator,
         src: [:0]const u8,
         dest: [:0]const u8,
-        opts: *const c.opendal_rename_options,
+        options: RenameOptions,
     ) !void {
+        const opts = try makeOptions("rename", options);
+        defer c.opendal_rename_options_free(opts);
         if (c.opendal_operator_rename_with(self.inner, src.ptr, dest.ptr, opts)) |err| {
             defer c.opendal_error_free(err);
             return errorFromCode(err.*.code);
         }
     }
 
-    pub fn copy(self: *const Operator, src: [:0]const u8, dest: [:0]const u8) !void {
-        if (c.opendal_operator_copy(self.inner, src.ptr, dest.ptr)) |err| {
-            defer c.opendal_error_free(err);
-            return errorFromCode(err.*.code);
-        }
-    }
-
-    /// Copies `src` to `dest` and borrows `opts` for the duration of the call.
+    /// Copies `src` to `dest`.
     /// With `if_not_exists`, an existing destination file causes `error.ConditionNotMatch`.
     /// Services without `OPENDAL_CAP_COPY_WITH_IF_NOT_EXISTS` return `error.Unsupported`
     /// when the condition is requested.
     ///
     /// ```zig
-    /// const opts = opendal.c.opendal_copy_options_new() orelse return error.OutOfMemory;
-    /// defer opendal.c.opendal_copy_options_free(opts);
-    /// opendal.c.opendal_copy_options_set_if_not_exists(opts, true);
-    /// try op.copyWith("report.csv", "archive/report.csv", opts);
+    /// try op.copy("report.csv", "archive/report.csv", .{ .if_not_exists = true });
     /// ```
-    pub fn copyWith(
+    pub fn copy(
         self: *const Operator,
         src: [:0]const u8,
         dest: [:0]const u8,
-        opts: *const c.opendal_copy_options,
+        options: CopyOptions,
     ) !void {
+        const opts = try makeOptions("copy", options);
+        defer c.opendal_copy_options_free(opts);
         if (c.opendal_operator_copy_with(self.inner, src.ptr, dest.ptr, opts)) |err| {
             defer c.opendal_error_free(err);
             return errorFromCode(err.*.code);
         }
     }
 
-    /// Creates a copier with default options. Call `next()` until it returns
+    /// Creates a copier with the supplied options. Call `next()` until it returns
     /// `null` to finish the copy, then release the copier with `deinit()`.
-    pub fn copier(self: *const Operator, src: [:0]const u8, dest: [:0]const u8) !Copier {
-        return self.copierWith(src, dest, null);
-    }
-
-    /// Creates a copier using the generated C copy options, or the defaults
-    /// for `null`. The caller can reuse or free `opts` when this call returns.
-    ///
     /// An archive job can request 8 MiB chunks and report progress. Services
     /// that copy in a single request can ignore the chunk size.
     ///
     /// ```zig
-    /// const opts = opendal.c.opendal_copy_options_new() orelse return error.OutOfMemory;
-    /// defer opendal.c.opendal_copy_options_free(opts);
-    /// opendal.c.opendal_copy_options_set_chunk(opts, 8 * 1024 * 1024);
-    /// var job = try op.copierWith("report.csv", "archive/report.csv", opts);
+    /// var job = try op.copier("report.csv", "archive/report.csv", .{ .chunk = 8 * 1024 * 1024 });
     /// defer job.deinit();
     /// errdefer job.abort() catch {};
     /// while (try job.next()) |bytes| {
     ///     std.debug.print("Copied {d} bytes this step\n", .{bytes});
     /// }
     /// ```
-    pub fn copierWith(
+    pub fn copier(
         self: *const Operator,
         src: [:0]const u8,
         dest: [:0]const u8,
-        opts: ?*const c.opendal_copy_options,
+        options: CopyOptions,
     ) !Copier {
+        const opts = try makeOptions("copy", options);
+        defer c.opendal_copy_options_free(opts);
         var handle: [*c]c.opendal_copier = null;
         if (c.opendal_operator_copier_with(self.inner, src.ptr, dest.ptr, opts, &handle)) |err| {
             defer c.opendal_error_free(err);
@@ -516,29 +625,23 @@ pub const Operator = struct {
     }
 
     /// Signs a read for `expire_secs` seconds. Release the request with `deinit()`.
-    pub fn presignRead(self: *const Operator, path: [:0]const u8, expire_secs: u64) !PresignedRequest {
-        return self.presignReadWith(path, expire_secs, null);
-    }
-
-    /// Signs a read using borrowed options, or defaults for `null`.
     /// Setting `limit` returns `error.ConfigInvalid`, even for a zero limit.
     ///
     /// A download service can give a client five minutes to fetch a specific
     /// report version. The client must use the returned method, URI and headers.
     ///
     /// ```zig
-    /// const opts = opendal.c.opendal_read_options_new() orelse return error.OutOfMemory;
-    /// defer opendal.c.opendal_read_options_free(opts);
-    /// opendal.c.opendal_read_options_set_version(opts, "v1");
-    /// var request = try op.presignReadWith("report.csv", 300, opts);
+    /// var request = try op.presignRead("report.csv", 300, .{ .version = "v1" });
     /// defer request.deinit();
     /// ```
-    pub fn presignReadWith(
+    pub fn presignRead(
         self: *const Operator,
         path: [:0]const u8,
         expire_secs: u64,
-        opts: ?*const c.opendal_read_options,
+        options: PresignReadOptions,
     ) !PresignedRequest {
+        const opts = try makeOptions("read", options);
+        defer c.opendal_read_options_free(opts);
         var req: [*c]c.opendal_presigned_request = null;
         if (c.opendal_operator_presign_read_with(self.inner, path.ptr, expire_secs, opts, &req)) |err| {
             defer c.opendal_error_free(err);
@@ -548,17 +651,14 @@ pub const Operator = struct {
     }
 
     /// Signs a write for `expire_secs` seconds. Release the request with `deinit()`.
-    pub fn presignWrite(self: *const Operator, path: [:0]const u8, expire_secs: u64) !PresignedRequest {
-        return self.presignWriteWith(path, expire_secs, null);
-    }
-
-    /// Signs an upload with borrowed options such as `content_type`, or defaults for `null`.
-    pub fn presignWriteWith(
+    pub fn presignWrite(
         self: *const Operator,
         path: [:0]const u8,
         expire_secs: u64,
-        opts: ?*const c.opendal_write_options,
+        options: PresignWriteOptions,
     ) !PresignedRequest {
+        const opts = try makeOptions("write", options);
+        defer c.opendal_write_options_free(opts);
         var req: [*c]c.opendal_presigned_request = null;
         if (c.opendal_operator_presign_write_with(self.inner, path.ptr, expire_secs, opts, &req)) |err| {
             defer c.opendal_error_free(err);
@@ -568,17 +668,14 @@ pub const Operator = struct {
     }
 
     /// Signs a stat for `expire_secs` seconds. Release the request with `deinit()`.
-    pub fn presignStat(self: *const Operator, path: [:0]const u8, expire_secs: u64) !PresignedRequest {
-        return self.presignStatWith(path, expire_secs, null);
-    }
-
-    /// Signs a metadata check with borrowed options such as `if_match`, or defaults for `null`.
-    pub fn presignStatWith(
+    pub fn presignStat(
         self: *const Operator,
         path: [:0]const u8,
         expire_secs: u64,
-        opts: ?*const c.opendal_stat_options,
+        options: StatOptions,
     ) !PresignedRequest {
+        const opts = try makeOptions("stat", options);
+        defer c.opendal_stat_options_free(opts);
         var req: [*c]c.opendal_presigned_request = null;
         if (c.opendal_operator_presign_stat_with(self.inner, path.ptr, expire_secs, opts, &req)) |err| {
             defer c.opendal_error_free(err);
@@ -588,17 +685,15 @@ pub const Operator = struct {
     }
 
     /// Signs a delete for `expire_secs` seconds. Release the request with `deinit()`.
-    pub fn presignDelete(self: *const Operator, path: [:0]const u8, expire_secs: u64) !PresignedRequest {
-        return self.presignDeleteWith(path, expire_secs, null);
-    }
-
-    /// Signs a deletion with borrowed options such as `version`, or defaults for `null`.
-    pub fn presignDeleteWith(
+    /// Recursive deletion returns `error.Unsupported`.
+    pub fn presignDelete(
         self: *const Operator,
         path: [:0]const u8,
         expire_secs: u64,
-        opts: ?*const c.opendal_delete_options,
+        options: DeleteOptions,
     ) !PresignedRequest {
+        const opts = try makeOptions("delete", options);
+        defer c.opendal_delete_options_free(opts);
         var req: [*c]c.opendal_presigned_request = null;
         if (c.opendal_operator_presign_delete_with(self.inner, path.ptr, expire_secs, opts, &req)) |err| {
             defer c.opendal_error_free(err);
@@ -883,15 +978,11 @@ pub const Deleter = struct {
         c.opendal_deleter_free(self.inner);
     }
 
-    /// Submits `path` with default delete options.
-    pub fn delete(self: *Deleter, path: [:0]const u8) !void {
-        return self.deleteWith(path, null);
-    }
-
-    /// Submits `path` with per-path options, or the defaults for `null`.
-    /// The caller owns `options` and can free them when this call returns.
-    pub fn deleteWith(self: *Deleter, path: [:0]const u8, options: ?*const c.opendal_delete_options) !void {
-        if (c.opendal_deleter_delete_with(self.inner, path.ptr, options)) |err| {
+    /// Submits `path` with its own delete options.
+    pub fn delete(self: *Deleter, path: [:0]const u8, options: DeleteOptions) !void {
+        const opts = try makeOptions("delete", options);
+        defer c.opendal_delete_options_free(opts);
+        if (c.opendal_deleter_delete_with(self.inner, path.ptr, opts)) |err| {
             defer c.opendal_error_free(err);
             return errorFromCode(err.*.code);
         }
@@ -1245,51 +1336,65 @@ test "operator basic operations" {
     var op = try Operator.init("memory", null);
     defer op.deinit();
 
-    try testing.expectError(error.NotFound, op.read("/testpath"));
+    try testing.expectError(error.NotFound, op.read("/testpath", .{}));
 
     // Prepare some data to be written
     const data = "this_string_length_is_24";
 
     // Write this into path "/testpath"
-    try op.write("/testpath", data);
-    defer op.delete("/testpath") catch |err| {
+    try op.write("/testpath", data, .{});
+    defer op.delete("/testpath", .{}) catch |err| {
         std.debug.panic("Error deleting file: {}\n", .{err});
     };
 
     // We can read it out, make sure the data is the same
-    var read_bytes = try op.read("/testpath");
+    var read_bytes = try op.read("/testpath", .{});
     defer read_bytes.deinit();
     try testing.expectEqual(read_bytes.slice().len, 24);
     try testing.expectEqualStrings(read_bytes.slice(), data);
 }
 
-test "readWith applies the limit from the start of the suffix" {
+test "read applies the limit from the start of the suffix" {
     var op = try Operator.init("memory", null);
     defer op.deinit();
-    try op.write("data.parquet", "body\x04\x00\x00\x00PAR1");
+    try op.write("data.parquet", "body\x04\x00\x00\x00PAR1", .{});
 
-    const opts = c.opendal_read_options_new() orelse return error.OutOfMemory;
-    defer c.opendal_read_options_free(opts);
-    c.opendal_read_options_set_range_suffix(opts, 8);
-    var footer = try op.readWith("data.parquet", opts);
+    var opts = ReadOptions{ .range = .{ .suffix = 8 } };
+    var footer = try op.read("data.parquet", opts);
     defer footer.deinit();
     try testing.expectEqualStrings("\x04\x00\x00\x00PAR1", footer.slice());
 
-    c.opendal_read_options_set_limit(opts, 4);
-    var length = try op.readWith("data.parquet", opts);
+    opts.limit = 4;
+    var length = try op.read("data.parquet", opts);
     defer length.deinit();
     try testing.expectEqualStrings("\x04\x00\x00\x00", length.slice());
 
-    c.opendal_read_options_set_chunk(opts, 2);
-    try testing.expectError(error.ConfigInvalid, op.readWith("data.parquet", opts));
+    opts.chunk = 2;
+    try testing.expectError(error.ConfigInvalid, op.read("data.parquet", opts));
+}
+
+test "read distinguishes offsets, bounded ranges and an explicit zero limit" {
+    var op = try Operator.init("memory", null);
+    defer op.deinit();
+    try op.write("file", "abcdef", .{});
+
+    var rest = try op.read("file", .{ .range = .{ .from = 2 } });
+    defer rest.deinit();
+    try testing.expectEqualStrings("cdef", rest.slice());
+    var part = try op.read("file", .{ .range = .{ .bounded = .{ .offset = 1, .length = 3 } } });
+    defer part.deinit();
+    try testing.expectEqualStrings("bcd", part.slice());
+    var empty = try op.read("missing", .{ .limit = 0 });
+    defer empty.deinit();
+    try testing.expectEqual(0, empty.slice().len);
 }
 
 test "reader streams into a reusable buffer and seeks after EOF" {
     var stream = blk: {
         var op = try Operator.init("memory", null);
         defer op.deinit();
-        try op.write("file", "ab\x00de");
-        break :blk try op.reader("file");
+        try op.write("file", "ab\x00de", .{});
+        break :blk try op.reader("file", .{});
     };
     defer stream.deinit();
 
@@ -1315,31 +1420,29 @@ test "reader streams into a reusable buffer and seeks after EOF" {
 test "reader returns EOF for an empty file and preserves deferred errors" {
     var op = try Operator.init("memory", null);
     defer op.deinit();
-    try op.write("empty", "");
-    var empty = try op.reader("empty");
+    try op.write("empty", "", .{});
+    var empty = try op.reader("empty", .{});
     defer empty.deinit();
     var buf: [1]u8 = undefined;
     try testing.expectEqual(0, try empty.read(&buf));
 
-    var missing = try op.reader("missing");
+    var missing = try op.reader("missing", .{});
     defer missing.deinit();
     try testing.expectEqual(0, try missing.read(buf[0..0]));
     try testing.expectError(error.NotFound, missing.seek(0, .end));
     try testing.expectError(error.NotFound, missing.read(&buf));
 }
 
-test "readerWith snapshots the length hint and checks chunked reads at open" {
+test "reader snapshots the length hint and checks chunked reads at open" {
     var op = try Operator.init("memory", null);
     defer op.deinit();
     var stream = blk: {
-        const opts = c.opendal_reader_options_new() orelse return error.OutOfMemory;
-        defer c.opendal_reader_options_free(opts);
-        c.opendal_reader_options_set_chunk(opts, 4);
-        try testing.expectError(error.NotFound, op.readerWith("missing", opts));
+        var opts = ReaderOptions{ .chunk = 4 };
+        try testing.expectError(error.NotFound, op.reader("missing", opts));
 
-        c.opendal_reader_options_set_content_length_hint(opts, 12);
-        const result = try op.readerWith("missing", opts);
-        c.opendal_reader_options_set_content_length_hint(opts, 20);
+        opts.content_length_hint = 12;
+        const result = try op.reader("missing", opts);
+        opts.content_length_hint = 20;
         break :blk result;
     };
     defer stream.deinit();
@@ -1349,7 +1452,7 @@ test "readerWith snapshots the length hint and checks chunked reads at open" {
     try testing.expectError(error.NotFound, stream.read(&buf));
 }
 
-test "renameWith respects the destination condition and rename overwrites by default" {
+test "rename respects the destination condition and rename overwrites by default" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var buf: [std.fs.max_path_bytes]u8 = undefined;
@@ -1365,30 +1468,29 @@ test "renameWith respects the destination condition and rename overwrites by def
     defer info.deinit();
     const supports_condition = info.capability().has(c.OPENDAL_CAP_RENAME_WITH_IF_NOT_EXISTS);
 
-    const opts = c.opendal_rename_options_new() orelse return error.OutOfMemory;
-    defer c.opendal_rename_options_free(opts);
+    var opts = RenameOptions{};
 
-    try op.write("src", "original");
-    c.opendal_rename_options_set_if_not_exists(opts, supports_condition);
-    try op.renameWith("src", "dest", opts);
+    try op.write("src", "original", .{});
+    opts.if_not_exists = supports_condition;
+    try op.rename("src", "dest", opts);
     try testing.expect(!try op.exists("src"));
 
-    try op.write("src", "replacement");
-    c.opendal_rename_options_set_if_not_exists(opts, true);
+    try op.write("src", "replacement", .{});
+    opts.if_not_exists = true;
     const expected_error = if (supports_condition) error.ConditionNotMatch else error.Unsupported;
-    try testing.expectError(expected_error, op.renameWith("src", "dest", opts));
-    var dest = try op.read("dest");
+    try testing.expectError(expected_error, op.rename("src", "dest", opts));
+    var dest = try op.read("dest", .{});
     defer dest.deinit();
     try testing.expectEqualStrings("original", dest.slice());
 
-    try op.rename("src", "dest");
+    try op.rename("src", "dest", .{});
     try testing.expect(!try op.exists("src"));
-    var replaced = try op.read("dest");
+    var replaced = try op.read("dest", .{});
     defer replaced.deinit();
     try testing.expectEqualStrings("replacement", replaced.slice());
 }
 
-test "copyWith protects the destination and copy overwrites by default" {
+test "copy protects the destination and copy overwrites by default" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var buf: [std.fs.max_path_bytes]u8 = undefined;
@@ -1404,28 +1506,29 @@ test "copyWith protects the destination and copy overwrites by default" {
     defer info.deinit();
     const supports_condition = info.capability().has(c.OPENDAL_CAP_COPY_WITH_IF_NOT_EXISTS);
 
-    const opts = c.opendal_copy_options_new() orelse return error.OutOfMemory;
-    defer c.opendal_copy_options_free(opts);
-    try op.write("src", "original");
-    c.opendal_copy_options_set_if_not_exists(opts, supports_condition);
-    try op.copyWith("src", "dest", opts);
+    var opts = CopyOptions{};
+    try op.write("src", "original", .{});
+    opts.if_not_exists = supports_condition;
+    try op.copy("src", "dest", opts);
     try testing.expect(try op.exists("src"));
 
-    try op.write("src", "replacement");
-    c.opendal_copy_options_set_if_not_exists(opts, true);
+    try op.write("src", "replacement", .{});
+    opts.if_not_exists = true;
     const expected_error = if (supports_condition) error.ConditionNotMatch else error.Unsupported;
-    try testing.expectError(expected_error, op.copyWith("src", "dest", opts));
-    var dest = try op.read("dest");
+    try testing.expectError(expected_error, op.copy("src", "dest", opts));
+    var dest = try op.read("dest", .{});
     defer dest.deinit();
     try testing.expectEqualStrings("original", dest.slice());
 
-    try op.copy("src", "dest");
-    var replaced = try op.read("dest");
+    // Even an empty metadata map requires replace_metadata.
+    try testing.expectError(error.ConfigInvalid, op.copy("src", "dest", .{ .user_metadata = &.{} }));
+    try op.copy("src", "dest", .{});
+    var replaced = try op.read("dest", .{});
     defer replaced.deinit();
     try testing.expectEqualStrings("replacement", replaced.slice());
 }
 
-test "copierWith validates options and completes a filesystem copy on the first step" {
+test "copier validates options and completes a filesystem copy on the first step" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var buf: [std.fs.max_path_bytes]u8 = undefined;
@@ -1437,33 +1540,32 @@ test "copierWith validates options and completes a filesystem copy on the first 
     c.opendal_operator_options_set(config, "root", root.ptr);
     var op = try Operator.init("fs", config);
     defer op.deinit();
-    try op.write("src", "payload");
+    try op.write("src", "payload", .{});
 
     var job = blk: {
-        const opts = c.opendal_copy_options_new() orelse return error.OutOfMemory;
-        defer c.opendal_copy_options_free(opts);
+        var opts = CopyOptions{};
         // Setting a content type requires replace_metadata.
-        c.opendal_copy_options_set_content_type(opts, "text/plain");
-        try testing.expectError(error.ConfigInvalid, op.copierWith("src", "dest", opts));
-        c.opendal_copy_options_set_content_type(opts, null);
-        c.opendal_copy_options_set_chunk(opts, 2);
-        break :blk try op.copierWith("src", "dest", opts);
+        opts.content_type = "text/plain";
+        try testing.expectError(error.ConfigInvalid, op.copier("src", "dest", opts));
+        opts.content_type = null;
+        opts.chunk = 2;
+        break :blk try op.copier("src", "dest", opts);
     };
     defer job.deinit();
     try testing.expect(!try op.exists("dest"));
     try testing.expect(try job.next() == null);
     try testing.expect(try job.next() == null);
-    var dest = try op.read("dest");
+    var dest = try op.read("dest", .{});
     defer dest.deinit();
     try testing.expectEqualStrings("payload", dest.slice());
 
-    var pending = try op.copier("src", "cancelled");
+    var pending = try op.copier("src", "cancelled", .{});
     defer pending.deinit();
     try pending.abort();
     try testing.expect(try pending.next() == null);
     try testing.expect(!try op.exists("cancelled"));
 
-    var missing = try op.copier("missing", "dest");
+    var missing = try op.copier("missing", "dest", .{});
     defer missing.deinit();
     try testing.expectError(error.NotFound, missing.next());
     try missing.abort();
@@ -1480,45 +1582,18 @@ test "operator advanced operations" {
 
     // Test file operations in directory
     const data = "hello world";
-    try op.write("/testdir/file.txt", data);
+    try op.write("/testdir/file.txt", data, .{});
     try testing.expect(try op.exists("/testdir/file.txt"));
 
     // Test metadata
-    var meta = try op.stat("/testdir/file.txt");
+    var meta = try op.stat("/testdir/file.txt", .{});
     defer meta.deinit();
     try testing.expect(meta.isFile());
     try testing.expect(!meta.isDir());
     try testing.expectEqual(meta.contentLength(), data.len);
 
-    // ================================================================================
-    // "operator advanced operations" - Unsupported
-    // ================================================================================
-    // /home/kassane/opendal/bindings/zig/src/opendal.zig:269:5: 0x103d9a0 in codeToError (test)
-    //     return switch (code) {
-    //     ^
-    // /home/kassane/opendal/bindings/zig/src/opendal.zig:113:13: 0x103f725 in copy (test)
-    //             try codeToError(err.*.code);
-    //             ^
-    // /home/kassane/opendal/bindings/zig/src/opendal.zig:385:5: 0x1040031 in test.operator advanced operations (test)
-    //     try op.copy("/testdir/renamed.txt", "/testdir/copied.txt");
-    //     ^
-    // operator advanced operations (0.99ms)
-
-    // 3 of 4 tests passed
-
-    // Test rename operation
-    // try op.rename("/testdir/file.txt", "/testdir/renamed.txt");
-    // try testing.expect(!try op.exists("/testdir/file.txt"));
-    // try testing.expect(try op.exists("/testdir/renamed.txt"));
-
-    // Test copy operation
-    // try op.copy("/testdir/renamed.txt", "/testdir/copied.txt");
-    // try testing.expect(try op.exists("/testdir/renamed.txt"));
-    // try testing.expect(try op.exists("/testdir/copied.txt"));
-    //============================================
-
     // Test list operation
-    var lister = try op.list("/testdir/");
+    var lister = try op.list("/testdir/", .{});
     defer lister.deinit();
     var count: usize = 0;
     while (try lister.next()) |e| {
@@ -1535,28 +1610,26 @@ test "operator advanced operations" {
     }
     try testing.expectEqual(count, 2);
 
-    // Test delete operation
-    // try op.delete("/testdir/renamed.txt");
+    try op.delete("/testdir/file.txt", .{});
+    try testing.expect(!try op.exists("/testdir/file.txt"));
     try testing.expect(!try op.exists("/testdir/renamed.txt"));
 }
 
-test "restoreWith requires a version to protect the current file" {
+test "restore requires a version to protect the current file" {
     var op = try Operator.init("memory", null);
     defer op.deinit();
     const path = "report.csv";
-    try op.write(path, "recreated");
-    try testing.expectError(error.Unsupported, op.restore(path));
-    try testing.expectError(error.IsDirectory, op.restore("reports/"));
+    try op.write(path, "recreated", .{});
+    try testing.expectError(error.Unsupported, op.restore(path, .{}));
+    try testing.expectError(error.IsDirectory, op.restore("reports/", .{}));
 
-    const opts = c.opendal_restore_options_new() orelse return error.OutOfMemory;
-    defer c.opendal_restore_options_free(opts);
-    c.opendal_restore_options_set_if_not_exists(opts, true);
-    try testing.expectError(error.ConfigInvalid, op.restoreWith(path, opts));
+    var opts = RestoreOptions{ .if_not_exists = true };
+    try testing.expectError(error.ConfigInvalid, op.restore(path, opts));
 
     // Core validates the condition before checking Memory's restore capability.
-    c.opendal_restore_options_set_version(opts, "v1");
-    try testing.expectError(error.Unsupported, op.restoreWith(path, opts));
-    var current = try op.read(path);
+    opts.version = "v1";
+    try testing.expectError(error.Unsupported, op.restore(path, opts));
+    var current = try op.read(path, .{});
     defer current.deinit();
     try testing.expectEqualStrings("recreated", current.slice());
 }
@@ -1570,23 +1643,23 @@ fn expectOnlyPath(lister: *const Lister, expected: []const u8) !void {
     try testing.expect(try lister.next() == null);
 }
 
-test "listWith snapshots recursive and glob options before iteration" {
+test "list snapshots recursive and glob options before iteration" {
     var op = try Operator.init("memory", null);
     defer op.deinit();
-    try op.write("docs/sub/a.log", "a");
-    try op.write("docs/sub/b.txt", "b");
+    try op.write("docs/sub/a.log", "a", .{});
+    try op.write("docs/sub/b.txt", "b", .{});
 
-    const opts = c.opendal_list_options_new() orelse return error.OutOfMemory;
-    defer c.opendal_list_options_free(opts);
-    c.opendal_list_options_set_recursive(opts, true);
-    c.opendal_list_options_set_start_after(opts, "docs/sub/a.log");
-    var recursive = try op.listWith("docs/", opts);
+    var opts = ListOptions{
+        .recursive = true,
+        .start_after = "docs/sub/a.log",
+    };
+    var recursive = try op.list("docs/", opts);
     defer recursive.deinit();
 
-    c.opendal_list_options_set_recursive(opts, false);
-    c.opendal_list_options_set_start_after(opts, null);
-    c.opendal_list_options_set_glob(opts, "**/*.log");
-    var filtered = try op.listWith("docs/", opts);
+    opts.recursive = false;
+    opts.start_after = null;
+    opts.glob = "**/*.log";
+    var filtered = try op.list("docs/", opts);
     defer filtered.deinit();
 
     try expectOnlyPath(&recursive, "docs/sub/b.txt");
@@ -1597,10 +1670,10 @@ test "listed metadata outlives the entry and lister" {
     var op = try Operator.init("memory", null);
     defer op.deinit();
     const data = "report";
-    try op.write("docs/report.csv", data);
+    try op.write("docs/report.csv", data, .{});
 
     var meta = blk: {
-        var lister = try op.list("docs/");
+        var lister = try op.list("docs/", .{});
         defer lister.deinit();
         var entry = (try lister.next()) orelse return error.TestExpectedEntry;
         defer entry.deinit();
@@ -1625,102 +1698,104 @@ test "version strings outlive their metadata" {
     try testing.expectEqualStrings("v1", version.slice());
 }
 
-test "listWith reports unsupported versions and delete markers independently" {
+test "list reports unsupported versions and delete markers independently" {
     var op = try Operator.init("memory", null);
     defer op.deinit();
-    const opts = c.opendal_list_options_new() orelse return error.OutOfMemory;
-    defer c.opendal_list_options_free(opts);
-
-    c.opendal_list_options_set_versions(opts, true);
-    try testing.expectError(error.Unsupported, op.listWith("docs/", opts));
-    c.opendal_list_options_set_versions(opts, false);
-    c.opendal_list_options_set_deleted(opts, true);
-    try testing.expectError(error.Unsupported, op.listWith("docs/", opts));
+    var opts = ListOptions{ .versions = true };
+    try testing.expectError(error.Unsupported, op.list("docs/", opts));
+    opts.versions = false;
+    opts.deleted = true;
+    try testing.expectError(error.Unsupported, op.list("docs/", opts));
 }
 
-test "listWith propagates invalid glob errors" {
+test "list propagates invalid glob errors" {
     var op = try Operator.init("memory", null);
     defer op.deinit();
-    const opts = c.opendal_list_options_new() orelse return error.OutOfMemory;
-    defer c.opendal_list_options_free(opts);
-    c.opendal_list_options_set_glob(opts, "[");
-    try testing.expectError(error.ConfigInvalid, op.listWith("docs/", opts));
+    const opts = ListOptions{ .glob = "[" };
+    try testing.expectError(error.ConfigInvalid, op.list("docs/", opts));
 }
 
-test "deleteWith scopes recursive deletion to the directory" {
+test "delete scopes recursive deletion to the directory" {
     var op = try Operator.init("memory", null);
     defer op.deinit();
 
-    try op.write("logs/nested/file.txt", "remove");
-    try op.write("logs-archive/file.txt", "keep");
-    try testing.expectError(error.Unexpected, op.delete("logs/"));
+    try op.write("logs/nested/file.txt", "remove", .{});
+    try op.write("logs-archive/file.txt", "keep", .{});
+    try testing.expectError(error.Unexpected, op.delete("logs/", .{}));
     try testing.expect(try op.exists("logs/nested/file.txt"));
 
-    const options = c.opendal_delete_options_new();
-    defer c.opendal_delete_options_free(options);
-    c.opendal_delete_options_set_recursive(options, true);
-    try op.deleteWith("logs/", options);
+    const options = DeleteOptions{ .recursive = true };
+    try op.delete("logs/", options);
 
     try testing.expect(!try op.exists("logs/nested/file.txt"));
     try testing.expect(try op.exists("logs-archive/file.txt"));
 }
 
-test "deleteWith preserves the file when a condition is unsupported" {
+test "if_not_changed borrows metadata and rejects a missing identity" {
     var op = try Operator.init("memory", null);
     defer op.deinit();
-    try op.write("file.txt", "keep");
+    try op.write("file", "keep", .{});
+    var meta = try op.stat("file", .{});
+    defer meta.deinit();
+    try testing.expectError(error.ConfigInvalid, op.write("file", "changed", .{ .if_not_changed = &meta }));
+    try testing.expectError(error.ConfigInvalid, op.delete("file", .{ .if_not_changed = &meta }));
+    try testing.expectError(error.ConfigInvalid, op.copy("file", "dest", .{ .if_not_changed = &meta }));
+    try testing.expectEqual(4, meta.contentLength());
+    var data = try op.read("file", .{});
+    defer data.deinit();
+    try testing.expectEqualStrings("keep", data.slice());
+}
 
-    const options = c.opendal_delete_options_new();
-    defer c.opendal_delete_options_free(options);
-    c.opendal_delete_options_set_if_match(options, "\"etag\"");
-    try testing.expectError(error.Unsupported, op.deleteWith("file.txt", options));
+test "delete preserves the file when a condition is unsupported" {
+    var op = try Operator.init("memory", null);
+    defer op.deinit();
+    try op.write("file.txt", "keep", .{});
+
+    const options = DeleteOptions{ .if_match = "\"etag\"" };
+    try testing.expectError(error.Unsupported, op.delete("file.txt", options));
     try testing.expect(try op.exists("file.txt"));
 }
 
 test "deleter applies per-path options and stays usable after flush" {
     var op = try Operator.init("memory", null);
     defer op.deinit();
-    try op.write("logs/old.txt", "remove");
-    try op.write("logs-archive/keep.txt", "keep");
-    try op.write("temp.txt", "remove");
+    try op.write("logs/old.txt", "remove", .{});
+    try op.write("logs-archive/keep.txt", "keep", .{});
+    try op.write("temp.txt", "remove", .{});
 
-    var cleanup = try op.deleter();
+    var cleanup = try op.deleter(.{});
     defer cleanup.deinit();
-    try testing.expectError(error.Unexpected, cleanup.delete("logs/"));
+    try testing.expectError(error.Unexpected, cleanup.delete("logs/", .{}));
 
-    const opts = c.opendal_delete_options_new() orelse return error.OutOfMemory;
-    defer c.opendal_delete_options_free(opts);
-    c.opendal_delete_options_set_recursive(opts, true);
-    try cleanup.deleteWith("logs/", opts);
+    const opts = DeleteOptions{ .recursive = true };
+    try cleanup.delete("logs/", opts);
     try cleanup.flush();
     try testing.expect(!try op.exists("logs/old.txt"));
     try testing.expect(try op.exists("logs-archive/keep.txt"));
 
-    try cleanup.delete("temp.txt");
+    try cleanup.delete("temp.txt", .{});
     try cleanup.flush();
     try testing.expect(!try op.exists("temp.txt"));
 }
 
-test "deleterWith reports a concurrent deletion failure at flush and retries it" {
+test "deleter reports a concurrent deletion failure at flush and retries it" {
     var op = try Operator.init("memory", null);
     defer op.deinit();
     try op.createDir("logs/");
-    try op.write("logs/file.txt", "keep");
+    try op.write("logs/file.txt", "keep", .{});
 
     var cleanup = blk: {
-        const opts = c.opendal_deleter_options_new() orelse return error.OutOfMemory;
-        defer c.opendal_deleter_options_free(opts);
-        c.opendal_deleter_options_set_concurrent(opts, 2);
-        break :blk try op.deleterWith(opts);
+        const opts = DeleterOptions{ .concurrent = 2 };
+        break :blk try op.deleter(opts);
     };
     defer cleanup.deinit();
 
     // Memory rejects a non-empty directory in the backend task.
-    try cleanup.delete("logs/");
+    try cleanup.delete("logs/", .{});
     try testing.expectError(error.Unexpected, cleanup.flush());
     try testing.expect(try op.exists("logs/file.txt"));
 
-    try op.delete("logs/file.txt");
+    try op.delete("logs/file.txt", .{});
     try testing.expect(try op.exists("logs/"));
     try cleanup.flush();
     try testing.expect(!try op.exists("logs/"));
@@ -1729,15 +1804,13 @@ test "deleterWith reports a concurrent deletion failure at flush and retries it"
 test "presign reports unsupported operations and rejects read limits" {
     var op = try Operator.init("memory", null);
     defer op.deinit();
-    try testing.expectError(error.Unsupported, op.presignRead("report.csv", 60));
-    try testing.expectError(error.Unsupported, op.presignWrite("report.csv", 60));
-    try testing.expectError(error.Unsupported, op.presignStat("report.csv", 60));
-    try testing.expectError(error.Unsupported, op.presignDelete("report.csv", 60));
+    try testing.expectError(error.Unsupported, op.presignRead("report.csv", 60, .{}));
+    try testing.expectError(error.Unsupported, op.presignWrite("report.csv", 60, .{}));
+    try testing.expectError(error.Unsupported, op.presignStat("report.csv", 60, .{}));
+    try testing.expectError(error.Unsupported, op.presignDelete("report.csv", 60, .{}));
 
-    const opts = c.opendal_read_options_new() orelse return error.OutOfMemory;
-    defer c.opendal_read_options_free(opts);
-    c.opendal_read_options_set_limit(opts, 0);
-    try testing.expectError(error.ConfigInvalid, op.presignReadWith("report.csv", 60, opts));
+    const opts = PresignReadOptions{ .limit = 0 };
+    try testing.expectError(error.ConfigInvalid, op.presignRead("report.csv", 60, opts));
 }
 
 fn signedQueryValue(request: *const PresignedRequest, key: []const u8) ![]const u8 {
@@ -1774,39 +1847,40 @@ test "presign forwards options to the S3 signer offline" {
     var op = try Operator.init("s3", config);
     defer op.deinit();
 
-    var read_req = blk: {
-        const opts = c.opendal_read_options_new() orelse return error.OutOfMemory;
-        defer c.opendal_read_options_free(opts);
-        c.opendal_read_options_set_version(opts, "v1");
-        break :blk try op.presignReadWith("report.csv", 300, opts);
-    };
+    try testing.expectError(error.Unsupported, op.presignWrite("report.csv", 60, .{ .expires = 0 }));
+    try testing.expectError(error.ConfigInvalid, op.presignStat("report.csv", 60, .{ .if_unmodified_since = std.math.minInt(i64) }));
+    var read_req = try op.presignRead("report.csv", 300, .{
+        .version = "v1",
+        .range = .{ .from = 3 },
+        .if_modified_since = 0,
+    });
     defer read_req.deinit();
     try testing.expectEqualStrings("GET", read_req.method());
+    try expectHeader(&read_req, "range", "bytes=3-");
+    try expectHeader(&read_req, "if-modified-since", "Thu, 01 Jan 1970 00:00:00 GMT");
     try testing.expect(std.mem.indexOf(u8, read_req.uri(), "/report.csv?") != null);
     try testing.expectEqualStrings("v1", try signedQueryValue(&read_req, "versionId"));
     try testing.expectEqualStrings("300", try signedQueryValue(&read_req, "X-Amz-Expires"));
     try testing.expect((try signedQueryValue(&read_req, "X-Amz-Signature")).len > 0);
 
-    const write_opts = c.opendal_write_options_new() orelse return error.OutOfMemory;
-    defer c.opendal_write_options_free(write_opts);
-    c.opendal_write_options_set_content_type(write_opts, "text/csv");
-    var write_req = try op.presignWriteWith("report.csv", 60, write_opts);
+    const write_opts = PresignWriteOptions{
+        .content_type = "text/csv",
+        .user_metadata = &.{.{ .key = "owner", .value = "reports" }},
+    };
+    var write_req = try op.presignWrite("report.csv", 60, write_opts);
     defer write_req.deinit();
     try testing.expectEqualStrings("PUT", write_req.method());
     try expectHeader(&write_req, "content-type", "text/csv");
+    try expectHeader(&write_req, "x-amz-meta-owner", "reports");
 
-    const stat_opts = c.opendal_stat_options_new() orelse return error.OutOfMemory;
-    defer c.opendal_stat_options_free(stat_opts);
-    c.opendal_stat_options_set_if_match(stat_opts, "\"etag\"");
-    var stat_req = try op.presignStatWith("report.csv", 60, stat_opts);
+    const stat_opts = StatOptions{ .if_match = "\"etag\"" };
+    var stat_req = try op.presignStat("report.csv", 60, stat_opts);
     defer stat_req.deinit();
     try testing.expectEqualStrings("HEAD", stat_req.method());
     try expectHeader(&stat_req, "if-match", "\"etag\"");
 
-    const delete_opts = c.opendal_delete_options_new() orelse return error.OutOfMemory;
-    defer c.opendal_delete_options_free(delete_opts);
-    c.opendal_delete_options_set_version(delete_opts, "v2");
-    var delete_req = try op.presignDeleteWith("report.csv", 60, delete_opts);
+    const delete_opts = DeleteOptions{ .version = "v2" };
+    var delete_req = try op.presignDelete("report.csv", 60, delete_opts);
     defer delete_req.deinit();
     try testing.expectEqualStrings("DELETE", delete_req.method());
     try testing.expectEqualStrings("v2", try signedQueryValue(&delete_req, "versionId"));
@@ -1854,29 +1928,28 @@ test "operator info" {
     try testing.expect(cap.has(c.OPENDAL_CAP_STAT));
 }
 
-test "statWith forwards and borrows stat options" {
+test "stat validates conditions and accepts a checksum hint" {
     var op = try Operator.init("memory", null);
     defer op.deinit();
 
     const path = "/stat.txt";
     const data = "metadata";
-    try op.write(path, data);
+    try op.write(path, data, .{});
 
-    const opts = c.opendal_stat_options_new() orelse return error.OutOfMemory;
-    defer c.opendal_stat_options_free(opts);
+    var opts = StatOptions{};
 
     // Memory does not support conditional stat by ETag.
-    c.opendal_stat_options_set_if_match(opts, "\"v1\"");
-    try testing.expectError(error.Unsupported, op.statWith(path, opts));
+    opts.if_match = "\"v1\"";
+    try testing.expectError(error.Unsupported, op.stat(path, opts));
 
-    c.opendal_stat_options_set_if_match(opts, null);
-    c.opendal_stat_options_set_checksum(opts, true);
-    var meta = try op.statWith(path, opts);
+    opts.if_match = null;
+    opts.checksum = true;
+    var meta = try op.stat(path, opts);
     defer meta.deinit();
     try testing.expect(meta.isFile());
     try testing.expectEqual(@as(u64, data.len), meta.contentLength());
     try testing.expect(meta.checksum() == null);
-    try testing.expectError(error.NotFound, op.statWith("/missing.txt", opts));
+    try testing.expectError(error.NotFound, op.stat("/missing.txt", opts));
 }
 
 test "checksum borrows the algorithm and owns the binary digest" {
@@ -1885,8 +1958,8 @@ test "checksum borrows the algorithm and owns the binary digest" {
 
     // Memory omits checksums. Read a Rust-owned buffer to exercise the C result conversion.
     const digest = "\xff\x00\x80\x01";
-    try op.write("/digest", digest);
-    const bytes = try op.read("/digest");
+    try op.write("/digest", digest, .{});
+    const bytes = try op.read("/digest", .{});
     var sum = Checksum.fromC("crc32c", bytes.inner) orelse return error.TestExpectedChecksum;
     defer sum.deinit();
     try testing.expectEqualStrings("crc32c", sum.algorithm);
@@ -1900,15 +1973,12 @@ test "user metadata pairs outlive the stat result" {
     defer op.deinit();
 
     var tags = blk: {
-        const opts = c.opendal_write_options_new() orelse return error.OutOfMemory;
-        defer c.opendal_write_options_free(opts);
-        const pairs = [_]c.opendal_write_user_metadata_pair{
+        const pairs = [_]KeyValue{
             .{ .key = "owner", .value = "Zoë" },
             .{ .key = "note", .value = "" },
         };
-        c.opendal_write_options_set_user_metadata(opts, &pairs, pairs.len);
-        try op.writeWith("/report", "data", opts);
-        var meta = try op.stat("/report");
+        try op.write("/report", "data", .{ .user_metadata = &pairs });
+        var meta = try op.stat("/report", .{});
         defer meta.deinit();
         break :blk meta.userMetadata() orelse return error.TestExpectedUserMetadata;
     };
@@ -1933,11 +2003,16 @@ test "user metadata distinguishes an empty map from an omitted field" {
     defer op.deinit();
     const opts = c.opendal_write_options_new() orelse return error.OutOfMemory;
     defer c.opendal_write_options_free(opts);
-    // The C setter skips null keys, leaving a present, empty map.
+    // Zig's empty write slice omits metadata. Use the C setter's skipped null
+    // key to exercise a present but empty map in the metadata getter.
     const skipped = c.opendal_write_user_metadata_pair{ .key = null, .value = "ignored" };
     c.opendal_write_options_set_user_metadata(opts, &skipped, 1);
-    try op.writeWith("/report", "data", opts);
-    var meta = try op.stat("/report");
+    const bytes = c.opendal_bytes{ .data = null, .len = 0, .capacity = 0 };
+    if (c.opendal_operator_write_with(op.inner, "/report", &bytes, opts)) |err| {
+        defer c.opendal_error_free(err);
+        return errorFromCode(err.*.code);
+    }
+    var meta = try op.stat("/report", .{});
     defer meta.deinit();
     var tags = meta.userMetadata() orelse return error.TestExpectedUserMetadata;
     defer tags.deinit();
@@ -1945,8 +2020,8 @@ test "user metadata distinguishes an empty map from an omitted field" {
     var it = tags.iterator();
     try testing.expect(it.next() == null);
 
-    try op.write("/report", "replacement");
-    var replaced = try op.stat("/report");
+    try op.write("/report", "replacement", .{});
+    var replaced = try op.stat("/report", .{});
     defer replaced.deinit();
     try testing.expect(replaced.userMetadata() == null);
 }
@@ -1955,10 +2030,10 @@ test "metadata optional fields" {
     var op = try Operator.init("memory", null);
     defer op.deinit();
 
-    try op.write("/meta.txt", "metadata test");
-    defer op.delete("/meta.txt") catch {};
+    try op.write("/meta.txt", "metadata test", .{});
+    defer op.delete("/meta.txt", .{}) catch {};
 
-    var meta = try op.stat("/meta.txt");
+    var meta = try op.stat("/meta.txt", .{});
     defer meta.deinit();
     try testing.expect(meta.checksum() == null);
     try testing.expect(meta.contentType() == null);
@@ -1969,22 +2044,22 @@ test "metadata optional fields" {
     try testing.expect(meta.etag() == null);
     try testing.expectEqual(@as(i64, -1), meta.lastModified());
 
-    const opts = c.opendal_write_options_new() orelse return error.OutOfMemory;
-    defer c.opendal_write_options_free(opts);
-    c.opendal_write_options_set_content_type(opts, "text/plain");
-    c.opendal_write_options_set_cache_control(opts, "public, max-age=3600");
-    c.opendal_write_options_set_content_disposition(opts, "attachment; filename=\"typed.txt\"");
-    c.opendal_write_options_set_content_encoding(opts, "identity");
-    c.opendal_write_options_set_content_language(opts, "en-US");
+    const opts = WriteOptions{
+        .content_type = "text/plain",
+        .cache_control = "public, max-age=3600",
+        .content_disposition = "attachment; filename=\"typed.txt\"",
+        .content_encoding = "identity",
+        .content_language = "en-US",
+    };
     const payload: []const u8 = "typed payload";
-    try op.writeWith("/typed.txt", payload, opts);
-    defer op.delete("/typed.txt") catch {};
+    try op.write("/typed.txt", payload, opts);
+    defer op.delete("/typed.txt", .{}) catch {};
 
-    var typed_meta = try op.stat("/typed.txt");
+    var typed_meta = try op.stat("/typed.txt", .{});
     defer typed_meta.deinit();
     try testing.expect(typed_meta.isFile());
     try testing.expectEqual(@as(u64, payload.len), typed_meta.contentLength());
-    var typed_data = try op.read("/typed.txt");
+    var typed_data = try op.read("/typed.txt", .{});
     defer typed_data.deinit();
     try testing.expectEqualStrings(payload, typed_data.slice());
     var content_type = typed_meta.contentType() orelse return error.TestExpectedContentType;
@@ -2008,22 +2083,20 @@ test "metadata optional fields" {
     try testing.expectEqualStrings("en-US", language.slice());
 }
 
-test "writeWith protects an existing file and write overwrites by default" {
+test "write protects an existing file and write overwrites by default" {
     var op = try Operator.init("memory", null);
     defer op.deinit();
-    const opts = c.opendal_write_options_new() orelse return error.OutOfMemory;
-    defer c.opendal_write_options_free(opts);
-    c.opendal_write_options_set_if_not_exists(opts, true);
+    const opts = WriteOptions{ .if_not_exists = true };
 
     const path = "/report.csv";
-    try op.writeWith(path, "original", opts);
-    try testing.expectError(error.ConditionNotMatch, op.writeWith(path, "replacement", opts));
-    var original = try op.read(path);
+    try op.write(path, "original", opts);
+    try testing.expectError(error.ConditionNotMatch, op.write(path, "replacement", opts));
+    var original = try op.read(path, .{});
     defer original.deinit();
     try testing.expectEqualStrings("original", original.slice());
 
-    try op.write(path, "replacement");
-    var replaced = try op.read(path);
+    try op.write(path, "replacement", .{});
+    var replaced = try op.read(path, .{});
     defer replaced.deinit();
     try testing.expectEqualStrings("replacement", replaced.slice());
 }
@@ -2032,20 +2105,20 @@ test "writeWithMetadata honors write options and preserves metadata across overw
     var op = try Operator.init("memory", null);
     defer op.deinit();
     const path = "data.bin";
-    const opts = c.opendal_write_options_new() orelse return error.OutOfMemory;
-    defer c.opendal_write_options_free(opts);
-    c.opendal_write_options_set_content_type(opts, "application/octet-stream");
-    c.opendal_write_options_set_if_not_exists(opts, true);
+    const opts = WriteOptions{
+        .content_type = "application/octet-stream",
+        .if_not_exists = true,
+    };
 
     const payload = "a\x00b";
     var original = try op.writeWithMetadata(path, payload, opts);
     defer original.deinit();
     try testing.expectError(error.ConditionNotMatch, op.writeWithMetadata(path, "new", opts));
-    var data = try op.read(path);
+    var data = try op.read(path, .{});
     defer data.deinit();
     try testing.expectEqualStrings(payload, data.slice());
 
-    var empty = try op.writeWithMetadata(path, "", null);
+    var empty = try op.writeWithMetadata(path, "", .{});
     defer empty.deinit();
     try testing.expectEqual(0, empty.contentLength());
     try testing.expect(original.isFile());
@@ -2059,9 +2132,9 @@ test "writeWithMetadata honors write options and preserves metadata across overw
 test "writer commits chunks in order on close" {
     var op = try Operator.init("memory", null);
     defer op.deinit();
-    try testing.expectError(error.IsDirectory, op.writer("dir/"));
+    try testing.expectError(error.IsDirectory, op.writer("dir/", .{}));
 
-    var writer = try op.writer("data.bin");
+    var writer = try op.writer("data.bin", .{});
     defer writer.deinit();
     var chunk = [_]u8{ 'a', 0 };
     try testing.expectEqual(chunk.len, try writer.write(&chunk));
@@ -2071,22 +2144,20 @@ test "writer commits chunks in order on close" {
     try testing.expect(!try op.exists("data.bin"));
     try writer.close();
 
-    var data = try op.read("data.bin");
+    var data = try op.read("data.bin", .{});
     defer data.deinit();
     try testing.expectEqualStrings("a\x00b\x00", data.slice());
     try testing.expectError(error.Unexpected, writer.abort());
 }
 
-test "writerWith snapshots write options and checks the condition on close" {
+test "writer snapshots write options and checks the condition on close" {
     var op = try Operator.init("memory", null);
     defer op.deinit();
     const path = "report.csv";
     var report = open: {
-        const opts = c.opendal_write_options_new() orelse return error.OutOfMemory;
-        defer c.opendal_write_options_free(opts);
-        c.opendal_write_options_set_content_type(opts, "text/csv");
-        const result = try op.writerWith(path, opts);
-        c.opendal_write_options_set_content_type(opts, "text/plain");
+        var mime = "text/csv".*;
+        const result = try op.writer(path, .{ .content_type = &mime });
+        @memset(&mime, 'x');
         break :open result;
     };
     defer report.deinit();
@@ -2094,21 +2165,19 @@ test "writerWith snapshots write options and checks the condition on close" {
     _ = try report.write("1,42\n");
     try report.close();
 
-    var meta = try op.stat(path);
+    var meta = try op.stat(path, .{});
     defer meta.deinit();
     var content_type = meta.contentType() orelse return error.TestExpectedContentType;
     defer content_type.deinit();
     try testing.expectEqualStrings("text/csv", content_type.slice());
 
-    const opts = c.opendal_write_options_new() orelse return error.OutOfMemory;
-    defer c.opendal_write_options_free(opts);
-    c.opendal_write_options_set_if_not_exists(opts, true);
-    var replacement = try op.writerWith(path, opts);
+    const opts = WriteOptions{ .if_not_exists = true };
+    var replacement = try op.writer(path, opts);
     defer replacement.deinit();
     _ = try replacement.write("replacement");
     try testing.expectError(error.ConditionNotMatch, replacement.close());
     try replacement.abort();
-    var data = try op.read(path);
+    var data = try op.read(path, .{});
     defer data.deinit();
     try testing.expectEqualStrings("id,total\n1,42\n", data.slice());
 }
@@ -2117,14 +2186,14 @@ test "closeWithMetadata returns metadata that outlives the writer" {
     var op = try Operator.init("memory", null);
     defer op.deinit();
     var meta = write: {
-        var writer = try op.writer("report.csv");
+        var writer = try op.writer("report.csv", .{});
         defer writer.deinit();
         _ = try writer.write("id,total\n");
         _ = try writer.write("1,42\n");
         break :write try writer.closeWithMetadata();
     };
     defer meta.deinit();
-    var data = try op.read("report.csv");
+    var data = try op.read("report.csv", .{});
     defer data.deinit();
     try testing.expectEqualStrings("id,total\n1,42\n", data.slice());
     try testing.expect(meta.isFile());
@@ -2135,16 +2204,14 @@ test "closeWithMetadata returns metadata that outlives the writer" {
 test "closeWithMetadata reports a conflict if another writer creates the file first" {
     var op = try Operator.init("memory", null);
     defer op.deinit();
-    const opts = c.opendal_write_options_new() orelse return error.OutOfMemory;
-    defer c.opendal_write_options_free(opts);
-    c.opendal_write_options_set_if_not_exists(opts, true);
-    var writer = try op.writerWith("file", opts);
+    const opts = WriteOptions{ .if_not_exists = true };
+    var writer = try op.writer("file", opts);
     defer writer.deinit();
     _ = try writer.write("pending");
-    try op.write("file", "first");
+    try op.write("file", "first", .{});
     try testing.expectError(error.ConditionNotMatch, writer.closeWithMetadata());
     try writer.abort();
-    var data = try op.read("file");
+    var data = try op.read("file", .{});
     defer data.deinit();
     try testing.expectEqualStrings("first", data.slice());
 }
@@ -2152,7 +2219,7 @@ test "closeWithMetadata reports a conflict if another writer creates the file fi
 test "writer abort discards buffered data and prevents further writes" {
     var op = try Operator.init("memory", null);
     defer op.deinit();
-    var writer = try op.writer("cancelled");
+    var writer = try op.writer("cancelled", .{});
     defer writer.deinit();
     _ = try writer.write("partial");
     try writer.abort();
@@ -2165,7 +2232,7 @@ test "writer abort discards buffered data and prevents further writes" {
 test "writer deinit releases an unfinished writer without committing" {
     var op = try Operator.init("memory", null);
     defer op.deinit();
-    var writer = try op.writer("unfinished");
+    var writer = try op.writer("unfinished", .{});
     defer writer.deinit();
     _ = try writer.write("partial");
     writer.deinit();
@@ -2180,10 +2247,10 @@ test "empty write and read" {
     var op = try Operator.init("memory", null);
     defer op.deinit();
 
-    try op.write("/empty.txt", "");
-    defer op.delete("/empty.txt") catch {};
+    try op.write("/empty.txt", "", .{});
+    defer op.delete("/empty.txt", .{}) catch {};
 
-    var read_bytes = try op.read("/empty.txt");
+    var read_bytes = try op.read("/empty.txt", .{});
     defer read_bytes.deinit();
     try testing.expectEqual(@as(usize, 0), read_bytes.slice().len);
     try testing.expectEqualStrings("", read_bytes.slice());
@@ -2202,10 +2269,10 @@ test "runtime sentinel path" {
     defer allocator.free(path);
 
     const payload = "runtime path payload";
-    try op.write(path, payload);
-    defer op.delete(path) catch {};
+    try op.write(path, payload, .{});
+    defer op.delete(path, .{}) catch {};
 
-    var read_bytes = try op.read(path);
+    var read_bytes = try op.read(path, .{});
     defer read_bytes.deinit();
     try testing.expectEqualStrings(payload, read_bytes.slice());
 }
@@ -2255,9 +2322,9 @@ test "sync operations" {
 // }
 
 fn writeData(op: *Operator, path: [:0]const u8, data: []const u8) !void {
-    try op.write(path, data);
+    try op.write(path, data, .{});
 }
 
 fn readData(op: *Operator, path: [:0]const u8) !Bytes {
-    return try op.read(path);
+    return try op.read(path, .{});
 }

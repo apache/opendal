@@ -43,11 +43,18 @@ const opendal = @import("opendal");
 var op = try opendal.Operator.init("memory", null);
 defer op.deinit();
 
-try op.write("/hello.txt", "Hello, World!");
-var data = try op.read("/hello.txt");
+try op.write("/hello.txt", "Hello, World!", .{});
+var data = try op.read("/hello.txt", .{});
 defer data.deinit();
 std.debug.print("{s}\n", .{data.slice()});
 ```
+
+Pass options by value as in Zig 0.14's
+[`std.fs.Dir.openFile`](https://github.com/ziglang/zig/blob/0.14.0/lib/std/fs/Dir.zig#L800).
+Use `.{}` for defaults or set individual fields, for example
+`try op.delete("logs/", .{ .recursive = true })`. The binding borrows option
+values until the call returns and manages the C option handles internally.
+`Operator.init` still accepts C service options through `opendal.c`.
 
 Use `std.fmt.allocPrintZ` or `allocator.dupeZ` for paths and schemes you build
 at runtime. The operator accepts `[:0]const u8` for these inputs.

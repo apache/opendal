@@ -841,6 +841,13 @@ rollback test.
 
 ## Zig binding
 
+Pass operation options as the final argument. Use `.{}` for defaults and
+replace calls such as `op.readWith(path, opts)` with
+`op.read(path, .{ .limit = 4 })`. This also applies to `Deleter.delete`.
+`Operator.init` still takes C service options. To keep the metadata returned
+by a write, use `op.writeWithMetadata(path, data, .{})` or
+`writer.closeWithMetadata()` and call `deinit()` on the result.
+
 `Operator.read()` returns `Bytes`. Use `slice()` to borrow the data and defer
 `deinit()` to release the allocation. The scheme passed to `Operator.init()`
 and paths passed to operator methods, including both paths for `copy()` and
@@ -851,7 +858,7 @@ and paths passed to operator methods, including both paths for `copy()` and
 -    const data = try op.read(path);
 -    std.debug.print("{s}\n", .{data});
 +fn printObject(op: *const opendal.Operator, path: [:0]const u8) !void {
-+    var data = try op.read(path);
++    var data = try op.read(path, .{});
 +    defer data.deinit();
 +    std.debug.print("{s}\n", .{data.slice()});
  }

@@ -5,6 +5,7 @@
     - [Using a dev container environment](#using-a-dev-container-environment)
     - [Bring your own toolbox](#bring-your-own-toolbox)
   - [Build](#build)
+  - [Operation options](#operation-options)
   - [Test](#test)
 
 ## Setup
@@ -39,6 +40,24 @@ zig build libopendal_c
 >
 > - `zig build` adds the header file `opendal.h` under `../c/include`
 > - The library is under `../c/target/debug` or `../c/target/release` after building.
+
+## Operation options
+
+`makeOptions` uses Zig's `inline for` to bind fields to setters from the
+[generated C options](../c/src/options.rs). Keep the field names in sync.
+The following differences reflect what callers can use through this binding.
+
+- `read` selects one range. `reader` opens a seekable stream and supports
+  prefetch. Neither merges multiple ranges, so both omit `gap`. Only `read`
+  takes a range, limit and response overrides.
+- C exposes the checksum hint for `stat`. It has no read or reader checksum
+  setter and no write checksum option.
+- `presignRead` omits local chunking, concurrency and the length hint.
+  `presignWrite` omits chunking and concurrency. Keep fields that core
+  rejects explicitly, including read limits, write append and expiration,
+  and recursive delete. Stat and delete reuse their operation structs.
+- Write treats an empty metadata slice as omitted. Copy uses `null` for
+  omission and `&.{}` for an explicit empty map with `replace_metadata`.
 
 ## Test
 

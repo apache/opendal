@@ -105,7 +105,14 @@ pub const Operator = struct {
     }
 
     pub fn delete(self: *const Operator, path: [:0]const u8) !void {
-        if (c.opendal_operator_delete(self.inner, path.ptr)) |err| {
+        return self.deleteWith(path, null);
+    }
+
+    /// Deletes `path` with the supplied options, or the defaults for `null`.
+    /// The caller owns the options and must keep them valid and unchanged
+    /// until this call returns.
+    pub fn deleteWith(self: *const Operator, path: [:0]const u8, options: ?*const c.opendal_delete_options) !void {
+        if (c.opendal_operator_delete_with(self.inner, path.ptr, options)) |err| {
             defer c.opendal_error_free(err);
             return errorFromCode(err.*.code);
         }
@@ -114,6 +121,27 @@ pub const Operator = struct {
     pub fn stat(self: *const Operator, path: [:0]const u8) !Metadata {
         var meta: [*c]c.opendal_metadata = null;
         if (c.opendal_operator_stat(self.inner, path.ptr, &meta)) |err| {
+            defer c.opendal_error_free(err);
+            return errorFromCode(err.*.code);
+        }
+        return .{ .inner = meta };
+    }
+
+    /// Returns metadata using the caller's stat options. The operator borrows
+    /// `opts` for this call. Release the returned metadata with `deinit()`.
+    ///
+    /// On a service with `OPENDAL_CAP_STAT_WITH_IF_MATCH`, check a cached ETag:
+    ///
+    /// ```zig
+    /// const opts = opendal.c.opendal_stat_options_new() orelse return error.OutOfMemory;
+    /// defer opendal.c.opendal_stat_options_free(opts);
+    /// opendal.c.opendal_stat_options_set_if_match(opts, "\"v1\"");
+    /// var meta = try op.statWith("/report.csv", opts);
+    /// defer meta.deinit();
+    /// ```
+    pub fn statWith(self: *const Operator, path: [:0]const u8, opts: *const c.opendal_stat_options) !Metadata {
+        var meta: [*c]c.opendal_metadata = null;
+        if (c.opendal_operator_stat_with(self.inner, path.ptr, opts, &meta)) |err| {
             defer c.opendal_error_free(err);
             return errorFromCode(err.*.code);
         }
@@ -166,6 +194,29 @@ pub const Operator = struct {
 
     pub fn rename(self: *const Operator, src: [:0]const u8, dest: [:0]const u8) !void {
         if (c.opendal_operator_rename(self.inner, src.ptr, dest.ptr)) |err| {
+            defer c.opendal_error_free(err);
+            return errorFromCode(err.*.code);
+        }
+    }
+
+    /// Renames `src` to `dest` using borrowed C options.
+    /// With `if_not_exists`, an existing destination file causes `error.ConditionNotMatch`.
+    /// Services without `OPENDAL_CAP_RENAME_WITH_IF_NOT_EXISTS` return `error.Unsupported`
+    /// when the condition is requested.
+    ///
+    /// ```zig
+    /// const opts = opendal.c.opendal_rename_options_new() orelse return error.OutOfMemory;
+    /// defer opendal.c.opendal_rename_options_free(opts);
+    /// opendal.c.opendal_rename_options_set_if_not_exists(opts, true);
+    /// try op.renameWith("report.tmp", "report.csv", opts);
+    /// ```
+    pub fn renameWith(
+        self: *const Operator,
+        src: [:0]const u8,
+        dest: [:0]const u8,
+        opts: *const c.opendal_rename_options,
+    ) !void {
+        if (c.opendal_operator_rename_with(self.inner, src.ptr, dest.ptr, opts)) |err| {
             defer c.opendal_error_free(err);
             return errorFromCode(err.*.code);
         }
@@ -485,6 +536,45 @@ test "operator basic operations" {
     try testing.expectEqualStrings(read_bytes.slice(), data);
 }
 
+test "renameWith respects the destination condition and rename overwrites by default" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root = try testing.allocator.dupeZ(u8, try tmp.dir.realpath(".", &buf));
+    defer testing.allocator.free(root);
+
+    const config = c.opendal_operator_options_new() orelse return error.OutOfMemory;
+    defer c.opendal_operator_options_free(config);
+    c.opendal_operator_options_set(config, "root", root.ptr);
+    var op = try Operator.init("fs", config);
+    defer op.deinit();
+    var info = try op.info();
+    defer info.deinit();
+    const supports_condition = info.capability().has(c.OPENDAL_CAP_RENAME_WITH_IF_NOT_EXISTS);
+
+    const opts = c.opendal_rename_options_new() orelse return error.OutOfMemory;
+    defer c.opendal_rename_options_free(opts);
+
+    try op.write("src", "original");
+    c.opendal_rename_options_set_if_not_exists(opts, supports_condition);
+    try op.renameWith("src", "dest", opts);
+    try testing.expect(!try op.exists("src"));
+
+    try op.write("src", "replacement");
+    c.opendal_rename_options_set_if_not_exists(opts, true);
+    const expected_error = if (supports_condition) error.ConditionNotMatch else error.Unsupported;
+    try testing.expectError(expected_error, op.renameWith("src", "dest", opts));
+    var dest = try op.read("dest");
+    defer dest.deinit();
+    try testing.expectEqualStrings("original", dest.slice());
+
+    try op.rename("src", "dest");
+    try testing.expect(!try op.exists("src"));
+    var replaced = try op.read("dest");
+    defer replaced.deinit();
+    try testing.expectEqualStrings("replacement", replaced.slice());
+}
+
 test "operator advanced operations" {
     var op = try Operator.init("memory", null);
     defer op.deinit();
@@ -596,6 +686,36 @@ test "listWith propagates invalid glob errors" {
     try testing.expectError(error.ConfigInvalid, op.listWith("docs/", opts));
 }
 
+test "deleteWith scopes recursive deletion to the directory" {
+    var op = try Operator.init("memory", null);
+    defer op.deinit();
+
+    try op.write("logs/nested/file.txt", "remove");
+    try op.write("logs-archive/file.txt", "keep");
+    try testing.expectError(error.Unexpected, op.delete("logs/"));
+    try testing.expect(try op.exists("logs/nested/file.txt"));
+
+    const options = c.opendal_delete_options_new();
+    defer c.opendal_delete_options_free(options);
+    c.opendal_delete_options_set_recursive(options, true);
+    try op.deleteWith("logs/", options);
+
+    try testing.expect(!try op.exists("logs/nested/file.txt"));
+    try testing.expect(try op.exists("logs-archive/file.txt"));
+}
+
+test "deleteWith preserves the file when a condition is unsupported" {
+    var op = try Operator.init("memory", null);
+    defer op.deinit();
+    try op.write("file.txt", "keep");
+
+    const options = c.opendal_delete_options_new();
+    defer c.opendal_delete_options_free(options);
+    c.opendal_delete_options_set_if_match(options, "\"etag\"");
+    try testing.expectError(error.Unsupported, op.deleteWith("file.txt", options));
+    try testing.expect(try op.exists("file.txt"));
+}
+
 test "operator info" {
     var op = try Operator.init("memory", null);
     defer op.deinit();
@@ -622,6 +742,29 @@ test "operator info" {
     try testing.expect(cap.has(c.OPENDAL_CAP_READ));
     try testing.expect(cap.has(c.OPENDAL_CAP_WRITE));
     try testing.expect(cap.has(c.OPENDAL_CAP_STAT));
+}
+
+test "statWith forwards and borrows stat options" {
+    var op = try Operator.init("memory", null);
+    defer op.deinit();
+
+    const path = "/stat.txt";
+    const data = "metadata";
+    try op.write(path, data);
+
+    const opts = c.opendal_stat_options_new() orelse return error.OutOfMemory;
+    defer c.opendal_stat_options_free(opts);
+
+    // Memory does not support conditional stat by ETag.
+    c.opendal_stat_options_set_if_match(opts, "\"v1\"");
+    try testing.expectError(error.Unsupported, op.statWith(path, opts));
+
+    c.opendal_stat_options_set_if_match(opts, null);
+    var meta = try op.statWith(path, opts);
+    defer meta.deinit();
+    try testing.expect(meta.isFile());
+    try testing.expectEqual(@as(u64, data.len), meta.contentLength());
+    try testing.expectError(error.NotFound, op.statWith("/missing.txt", opts));
 }
 
 test "metadata optional fields" {

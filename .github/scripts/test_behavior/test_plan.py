@@ -40,7 +40,7 @@ class BehaviorTestPlan(unittest.TestCase):
         self.assertEqual(result["notes"], [])
 
     def test_shared_core_change_runs_local_smoke_only_without_binding_fanout(self):
-        result = plan(["core/Cargo.toml"])
+        result = plan(["rust/Cargo.toml"])
         self.assertTrue(result["components"]["core"])
         ubuntu_cases = result["core"][0]["cases"]
         actual_setups = {
@@ -55,8 +55,15 @@ class BehaviorTestPlan(unittest.TestCase):
             self.assertFalse(result["components"][f"binding_{language}"], language)
         self.assertFalse(result["components"]["integration_object_store"])
 
+    def test_virtual_workspace_paths(self):
+        self.assertEqual(plan(["rust/opendal/src/lib.rs"])["core"], plan(["rust/Cargo.toml"])["core"])
+        for directory in ("rust/core/benches", "rust/opendal/benches", "rust/core/src/docs"):
+            self.assertFalse(plan([f"{directory}/example.rs"])["components"]["core"])
+        memory = plan(["rust/core/src/services/memory/backend.rs"])
+        self.assertEqual({case["service"] for job in memory["core"] for case in job["cases"]}, {"memory"})
+
     def test_single_service_change_is_core_only_without_binding_fanout(self):
-        result = plan(["core/services/fs/src/lib.rs"])
+        result = plan(["rust/services/fs/src/lib.rs"])
         self.assertTrue(result["components"]["core"])
         cases = [v["service"] for v in result["core"][0]["cases"]]
         self.assertEqual(cases, ["fs"])
@@ -65,7 +72,7 @@ class BehaviorTestPlan(unittest.TestCase):
         self.assertFalse(result["components"]["integration_object_store"])
 
     def test_azure_common_expands_to_dependent_services(self):
-        result = plan(["core/services/azure-common/src/lib.rs"])
+        result = plan(["rust/services/azure-common/src/lib.rs"])
         self.assertTrue(result["components"]["core"])
         core_services = {c["service"] for c in result["core"][0]["cases"]}
         # azblob has a local Azurite fixture; azdls/azfile/ghac emit explicit notes.
@@ -76,7 +83,7 @@ class BehaviorTestPlan(unittest.TestCase):
         self.assertIn("ghac", notes_text)
 
     def test_live_only_service_emits_explicit_note_without_live_fixture(self):
-        result = plan(["core/services/gcs/src/backend.rs"])
+        result = plan(["rust/services/gcs/src/backend.rs"])
         self.assertFalse(result["components"]["core"])
         self.assertTrue(
             any("gcs" in note and "Nightly Tier B" in note for note in result["notes"])
@@ -88,13 +95,13 @@ class BehaviorTestPlan(unittest.TestCase):
         self.assertTrue(any("github" in note for note in result["notes"]))
 
     def test_core_services_hdfs_native_mapping(self):
-        result = plan(["core/services/hdfs-native/src/lib.rs"])
+        result = plan(["rust/services/hdfs-native/src/lib.rs"])
         self.assertTrue(result["components"]["core"])
         cases = [v["service"] for v in result["core"][0]["cases"]]
         self.assertEqual(cases, ["hdfs_native"])
 
     def test_s3_crate_schedules_local_presets(self):
-        result = plan(["core/services/s3/src/lib.rs"])
+        result = plan(["rust/services/s3/src/lib.rs"])
         core_cases = {
             (case["service"], case["feature"])
             for target in result["core"]
@@ -138,7 +145,7 @@ class BehaviorTestPlan(unittest.TestCase):
         self.assertNotIn("r2", ruby_services)
 
     def test_hf3fs_uses_ubuntu_22(self):
-        result = plan(["core/services/hf3fs/src/lib.rs"])
+        result = plan(["rust/services/hf3fs/src/lib.rs"])
         self.assertEqual(result["core"], [{
             "os": "ubuntu-22.04",
             "cases": [{
@@ -151,7 +158,7 @@ class BehaviorTestPlan(unittest.TestCase):
             self.assertEqual(result[f"binding_{language}"], [])
 
     def test_sftp_runs_windows_openssh_only_on_windows(self):
-        result = plan(["core/services/sftp/src/lib.rs"])
+        result = plan(["rust/services/sftp/src/lib.rs"])
         setups_by_os = {
             target["os"]: {
                 (case["service"], setup)
@@ -179,7 +186,7 @@ class BehaviorTestPlan(unittest.TestCase):
                 self.assertEqual(_filter_binding_cases(windows_only, language), [])
 
     def test_core_groups_multiple_setups(self):
-        result = plan(["core/services/webdav/src/lib.rs"])
+        result = plan(["rust/services/webdav/src/lib.rs"])
         cases = result["core"][0]["cases"]
         webdav = next(v for v in cases if v["service"] == "webdav")
         self.assertEqual(webdav["feature"], "services-webdav")
@@ -246,8 +253,8 @@ class BehaviorTestPlan(unittest.TestCase):
 
     def test_dependency_union_combines_core_and_service_and_binding(self):
         result = plan([
-            "core/core/src/types/operator/operator.rs",
-            "core/services/webdav/src/backend.rs",
+            "rust/core/src/types/operator/operator.rs",
+            "rust/services/webdav/src/backend.rs",
             "bindings/python/src/lib.rs",
         ])
         core_services = {c["service"] for c in result["core"][0]["cases"]}

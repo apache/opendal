@@ -1,5 +1,14 @@
 # Unreleased
 
+## Full-file checksum metadata
+
+`opendal_metadata_checksum(meta, &digest)` adds one function to ABI 2.
+Use a matching header and library to read the full-file checksum when present.
+The function returns a library-owned algorithm name and writes raw bytes to
+`digest`. Free the bytes with `opendal_bytes_free(&digest)` after use, including
+before reusing the output. If the checksum is absent, the function returns
+`NULL` and clears the output.
+
 ## Conditional rename
 
 Use `opendal_operator_rename_with` or `opendal_operator_rename_with_options_and_cancel`

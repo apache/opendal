@@ -48,7 +48,7 @@ When preparing a bump PR:
 
 - Run `just update-version` only after confirming the desired package versions.
 - Update `CHANGELOG.md`.
-- Update `core/core/src/docs/upgrade.md` only for core breaking changes.
+- Update `rust/core/src/docs/upgrade.md` only for core breaking changes.
 - Update binding upgrade docs only for released bindings that have breaking changes:
   - `bindings/java/upgrade.md`
   - `bindings/nodejs/upgrade.md`

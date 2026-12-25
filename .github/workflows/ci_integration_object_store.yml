@@ -22,13 +22,14 @@ on:
     branches:
       - main
     paths:
-      - "core/Cargo.toml"
-      - "core/Cargo.lock"
-      - "core/src/**"
-      - "core/core/Cargo.toml"
-      - "core/core/src/**"
-      - "!core/core/src/docs/**"
-      - "core/http-transports/**"
+      - "rust/Cargo.toml"
+      - "rust/opendal/Cargo.toml"
+      - "rust/Cargo.lock"
+      - "rust/opendal/src/**"
+      - "rust/core/Cargo.toml"
+      - "rust/core/src/**"
+      - "!rust/core/src/docs/**"
+      - "rust/http-transports/**"
       - "integrations/object_store/**"
       - ".github/workflows/ci_integration_object_store.yml"
   workflow_call:

@@ -71,7 +71,7 @@ def build_core(dir):
 
     subprocess.run(
         ["cargo", "build", "--release"],
-        cwd=dir / "core",
+        cwd=dir / ("rust" if dir.name.startswith("apache-opendal-rust-") else "core"),
         check=True,
     )
     print(f"{GREEN}Success to build opendal core{ENDCOLOR}")
@@ -141,6 +141,9 @@ def main(downloads):
     archives = sorted(downloads.glob("apache-opendal-*-src.tar.gz"))
     if not archives:
         raise ValueError("no OpenDAL source archives found")
+    rust_prefixes = ("apache-opendal-core-", "apache-opendal-rust-")
+    if sum(p.name.startswith(rust_prefixes) for p in archives) > 1:
+        raise ValueError("multiple Rust source archives")
     # Authenticate all downloads before extracting or executing any of them.
     for archive in archives:
         verify_archive(archive)
@@ -149,7 +152,7 @@ def main(downloads):
         for archive in archives:
             directory = extract_archive(archive, Path(temporary))
             check_license_files(directory)
-            if directory.name.startswith("apache-opendal-core-"):
+            if directory.name.startswith(rust_prefixes):
                 build_core(directory)
             if directory.name.startswith("apache-opendal-bindings-go-"):
                 build_go_binding(directory)

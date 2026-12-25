@@ -22,9 +22,9 @@ on:
     branches:
       - main
     paths:
-      - "core/**/Cargo.toml"
-      - "core/Cargo.toml"
-      - "core/Cargo.lock"
+      - "rust/**/Cargo.toml"
+      - "rust/Cargo.toml"
+      - "rust/Cargo.lock"
       - ".github/scripts/check_docsrs.py"
       - ".github/scripts/test_check_docsrs.py"
       - ".github/workflows/ci_docsrs.yml"
@@ -57,12 +57,12 @@ jobs:
           rustdoc +nightly --version
 
       - name: Verify opendal-core package tarball
-        working-directory: core
+        working-directory: rust
         run: cargo +nightly package --locked -p opendal-core
 
       - name: Build docs in docs.rs sandbox
         run: |
           python3 .github/scripts/check_docsrs.py \
             --toolchain nightly \
-            --manifest-path core/Cargo.toml \
-            --manifest-path core/services/rocksdb/Cargo.toml
+            --manifest-path rust/opendal/Cargo.toml \
+            --manifest-path rust/services/rocksdb/Cargo.toml

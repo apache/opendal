@@ -21,7 +21,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use syn::{Expr, ExprLit, Item, Lit, Meta};
 
-/// Parse the variant names of `pub enum ErrorKind` from `core/core/src/types/error.rs`.
+/// Parse the variant names of `pub enum ErrorKind` from `rust/core/src/types/error.rs`.
 pub(super) fn error_kind_variants(path: &Path) -> Result<Vec<String>> {
     let content =
         fs::read_to_string(path).with_context(|| format!("failed to read {}", path.display()))?;
@@ -338,7 +338,7 @@ mod tests {
     #[test]
     fn test_error_kind_variants_reads_core_enum() {
         let variants =
-            error_kind_variants(&crate::workspace_dir().join("core/core/src/types/error.rs"))
+            error_kind_variants(&crate::workspace_dir().join("rust/core/src/types/error.rs"))
                 .expect("core ErrorKind variants must parse");
         assert!(variants.contains(&"ConfigInvalid".to_string()));
         assert!(variants.contains(&"NotFound".to_string()));

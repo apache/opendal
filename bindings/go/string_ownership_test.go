@@ -232,6 +232,7 @@ func TestNewEntryCopiesAndFreesOwnedStrings(t *testing.T) {
 		assertMetadataPointer(t, metaInner, m)
 		return nil
 	}
+	ffi.cMetaChecksum = func(*opendalMetadata, *opendalBytes) *byte { return nil }
 	ffi.cMetaUserMetadata = func(m *opendalMetadata) *opendalMetadataUserMetadata {
 		assertMetadataPointer(t, metaInner, m)
 		return nil
@@ -358,6 +359,7 @@ func TestNewMetadataCopiesAllFieldsAndFreesOwnedValues(t *testing.T) {
 		assertUserMetadataPointer(t, userMetadataInner, m)
 		userMetadataFreed++
 	}
+	ffi.cMetaChecksum = func(*opendalMetadata, *opendalBytes) *byte { return nil }
 	ffi.cMetaUserMetadata = func(m *opendalMetadata) *opendalMetadataUserMetadata {
 		assertMetadataPointer(t, metadataInner, m)
 		return userMetadataInner
@@ -481,6 +483,7 @@ func TestNewMetadataOptionalValuesCanBeAbsent(t *testing.T) {
 		assertMetadataPointer(t, metadataInner, m)
 		return nil
 	}
+	ffi.cMetaChecksum = func(*opendalMetadata, *opendalBytes) *byte { return nil }
 	ffi.cMetaUserMetadata = func(m *opendalMetadata) *opendalMetadataUserMetadata {
 		assertMetadataPointer(t, metadataInner, m)
 		return nil
@@ -516,6 +519,9 @@ func TestNewMetadataOptionalValuesCanBeAbsent(t *testing.T) {
 	}
 	if !meta.LastModified().IsZero() {
 		t.Fatalf("LastModified() = %v, want zero", meta.LastModified())
+	}
+	if algorithm, digest, ok := meta.Checksum(); ok || algorithm != "" || digest != nil {
+		t.Fatalf("Checksum() = %q, %x, %t, want empty, nil, false", algorithm, digest, ok)
 	}
 	if meta.UserMetadata() != nil {
 		t.Fatalf("UserMetadata() = %v, want nil", meta.UserMetadata())

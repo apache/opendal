@@ -22,7 +22,7 @@ on:
     branches:
       - main
     paths:
-      - "core/**"
+      - "rust/**"
       - ".github/workflows/ci_core.yml"
   workflow_call:
 
@@ -53,7 +53,7 @@ jobs:
         run: rustup target add wasm32-unknown-unknown
 
       - name: Cargo doc
-        working-directory: core
+        working-directory: rust
         env:
           RUSTDOCFLAGS: >-
             -D rustdoc::broken_intra_doc_links
@@ -84,11 +84,11 @@ jobs:
 
       # Useful for debugging
       - name: Print Clippy version
-        working-directory: core
+        working-directory: rust
         run: cargo clippy --version
 
       - name: Cargo clippy
-        working-directory: core
+        working-directory: rust
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
   check_msrv:
@@ -105,11 +105,11 @@ jobs:
 
       # Useful for debugging
       - name: Print Clippy version
-        working-directory: core
+        working-directory: rust
         run: cargo +${OPENDAL_MSRV} clippy --version
 
       - name: Check
-        working-directory: core
+        working-directory: rust
         run: cargo +${OPENDAL_MSRV} clippy --locked --features services-fs -- -D warnings
 
   check_tls_features:
@@ -123,12 +123,12 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Fetch locked dependencies
-        working-directory: core
+        working-directory: rust
         run: cargo fetch --locked --target x86_64-unknown-linux-gnu
 
       - name: Check TLS and signing providers with default features disabled
         shell: bash
-        working-directory: core
+        working-directory: rust
         run: |
           feature=http-transport-reqwest-rustls-no-provider
           tree=$(cargo tree --frozen -p opendal \
@@ -162,7 +162,7 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build
-        working-directory: core
+        working-directory: rust
         run: cargo build --locked
 
   run_examples:
@@ -178,7 +178,7 @@ jobs:
       # Examples back the snippets shown in the website guide. Running them keeps
       # the docs honest: a broken example fails CI instead of shipping bad docs.
       - name: Run guide examples
-        working-directory: core
+        working-directory: rust
         run: cargo run -p opendal-examples-getting-started
 
   build_all_platforms:
@@ -214,7 +214,7 @@ jobs:
 
       - name: Build
         shell: bash
-        working-directory: core
+        working-directory: rust
         run: |
           FEATURES=(
             services-azblob
@@ -276,7 +276,7 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build
-        working-directory: core
+        working-directory: rust
         run: |
           FEATURES=(
             executors-tokio
@@ -331,7 +331,7 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Test
-        working-directory: core
+        working-directory: rust
         run: |
           cargo nextest run --workspace --no-fail-fast --all-features
         env:
@@ -353,21 +353,21 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Test
-        working-directory: core
+        working-directory: rust
         run: |
           cargo nextest run --locked --no-default-features \
             -p opendal -p opendal-core \
             --features opendal/auto-register-services,opendal/executors-tokio
 
       - name: Test explicit HTTP context initialization
-        working-directory: core
+        working-directory: rust
         run: |
           cargo nextest run --locked --no-default-features \
             -p opendal --features http-transport-reqwest-rustls,layers-retry \
             --test http_context_init
 
       - name: Test reqwest provider selection
-        working-directory: core
+        working-directory: rust
         run: |
           cargo nextest run --locked --no-default-features \
             -p opendal-http-transport-reqwest --features rustls-no-provider \
@@ -377,7 +377,7 @@ jobs:
             --test reqwest_feature_unification
 
       - name: Test signing without a crypto provider
-        working-directory: core
+        working-directory: rust
         run: |
           cargo nextest run --locked --no-default-features \
             -p opendal-core --features reqsign \
@@ -425,7 +425,7 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Test
-        working-directory: core
+        working-directory: rust
         run: |
           cargo test --workspace --doc --all-features
         env:

@@ -60,7 +60,7 @@ enum Repr {
     OptionalUsize,
     /// `Option<u64>` as `u64`. Go passes any supplied value, including `0`.
     OptionalU64,
-    /// `BytesRange` through separate bounded and open-ended range setters.
+    /// `BytesRange` through bounded, open-ended, and suffix range setters.
     Range,
     /// `Option<HashMap<String, String>>` as an array of key-value pairs that
     /// the setter copies. Only copy distinguishes empty from unset.
@@ -250,29 +250,13 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
                 ],
             ),
         ],
-        // The bindings do not expose Writer::copy_from_options or suffix ranges.
-        rewrites: &[
-            Rewrite {
-                core: "\n\n[`crate::Writer::copy_from_options`] copies at most the same number of\n\
-                       bytes from the start of the selected range.",
-                c: "",
-                go: "",
-            },
-            Rewrite {
-                core: "A chunked open-ended or nonempty suffix read can stat the file to learn\n\
-                       its length. The stat carries the requested version and conditions and\n\
-                       requires their corresponding capabilities. A configured\n\
-                       `content_length_hint` supplies the length directly. If a native suffix\n\
-                       read cannot obtain a length, OpenDAL streams the requested suffix in a\n\
-                       single request.",
-                c: "A chunked open-ended read stats the file to learn its length unless\n\
-                    `content_length_hint` is set. The stat carries the requested version and\n\
-                    conditions and requires their corresponding stat capabilities.",
-                go: "A chunked open-ended read stats the file to learn its length unless\n\
-                     `content_length_hint` is set. The stat carries the requested version and\n\
-                     conditions and requires their corresponding stat capabilities.",
-            },
-        ],
+        // The bindings do not expose Writer::copy_from_options.
+        rewrites: &[Rewrite {
+            core: "\n\n[`crate::Writer::copy_from_options`] copies at most the same number of\n\
+                   bytes from the start of the selected range.",
+            c: "",
+            go: "",
+        }],
     },
     OptionsSpec {
         core: "ReaderOptions",
@@ -537,6 +521,7 @@ struct FieldModel {
     setter_doc: Vec<String>,
     /// Doc of `_set_range_from`, the second setter of a `Repr::Range` field.
     range_from_setter_doc: Vec<String>,
+    range_suffix_setter_doc: Vec<String>,
     /// Go option function, e.g. `ListWithLimit`.
     go_option: String,
     /// Parameter of `go_option`, e.g. `startAfter`.
@@ -553,6 +538,7 @@ struct FieldModel {
     /// Doc of `<go_option>From`, the second Go option of a `Repr::Range`
     /// field.
     range_from_go_doc: Vec<String>,
+    range_suffix_go_doc: Vec<String>,
 }
 
 /// The binding names that code spans in core docs translate to.
@@ -568,7 +554,7 @@ struct Names {
 impl Names {
     fn parse(workspace_dir: &Path) -> Result<Self> {
         let capabilities =
-            capability::parse(&workspace_dir.join("core/core/src/types/capability.rs"))?;
+            capability::parse(&workspace_dir.join("rust/core/src/types/capability.rs"))?;
         let error_rs = workspace_dir.join("bindings/c/src/error.rs");
         let error_rs = std::fs::read_to_string(&error_rs)
             .with_context(|| format!("failed to read {}", error_rs.display()))?;
@@ -648,7 +634,7 @@ fn error_codes(
 }
 
 pub(super) fn generate(workspace_dir: &Path) -> Result<()> {
-    let source = workspace_dir.join("core/core/src/types/options.rs");
+    let source = workspace_dir.join("rust/core/src/types/options.rs");
     let names = Names::parse(workspace_dir)?;
     let models = build(&core_options::parse(&source)?, &names)?;
 
@@ -697,7 +683,7 @@ fn render_context(models: &[OptionsModel]) -> minijinja::Value {
         .map(|field| {
             field.go_ffi.len()
                 + if field.repr == Repr::Range {
-                    "From".len()
+                    "Suffix".len()
                 } else {
                     0
                 }
@@ -782,7 +768,7 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
             ));
             go_struct.extend(
                 [
-                    ("hasRange", "bool"),
+                    ("hasRangeOffset", "bool"),
                     ("hasRangeLength", "bool"),
                     ("rangeOffset", "uint64"),
                     ("rangeLength", "uint64"),
@@ -908,6 +894,7 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
             .chain(c_params)
             .collect(),
             range_from_setter_doc: Vec::new(),
+            range_suffix_setter_doc: Vec::new(),
             go_doc: with_note(
                 &[
                     format!("{go_option} sets the {name} option."),
@@ -919,6 +906,7 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
                 go_note.as_deref(),
             ),
             range_from_go_doc: Vec::new(),
+            range_suffix_go_doc: Vec::new(),
             go_option,
             go_param,
             go_param_type,
@@ -961,6 +949,7 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
         c_doc.push(format!("@see {c_name}_set_{}", field.name));
         if field.repr == Repr::Range {
             c_doc.push(format!("@see {c_name}_set_{}_from", field.name));
+            c_doc.push(format!("@see {c_name}_set_{}_suffix", field.name));
         }
     }
 
@@ -996,8 +985,7 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
     Ok(model)
 }
 
-/// The bounded and open-ended setters for core's `range`. `offset` and
-/// `length` supply their documentation in core's syntax.
+/// The bounded, open-ended, and suffix setters for core's `range`.
 fn range_model(
     spec: &OptionsSpec,
     names: &Names,
@@ -1036,6 +1024,12 @@ fn range_model(
     let offset_param = ("offset", "The byte offset to read from.");
     let length_param = ("length", "The number of bytes to read.");
     let go_option_from = format!("{go_option}From");
+    let suffix = vec![
+        "If the file is shorter, the read returns the whole file. A length of zero".to_owned(),
+        "returns an empty buffer after option and capability validation without".to_owned(),
+        "accessing storage. The last range setting wins. A read limit applies from".to_owned(),
+        "the start of the selected suffix.".to_owned(),
+    ];
     FieldModel {
         name: "range",
         repr: Repr::Range,
@@ -1051,6 +1045,11 @@ fn range_model(
             c_offset,
             params(&[offset_param]),
         ]),
+        range_suffix_setter_doc: paragraphs(&[
+            line("\\brief Read the last `length` bytes of the file."),
+            suffix.clone(),
+            params(&[length_param]),
+        ]),
         go_doc: paragraphs(&[
             line(&format!(
                 "{go_option} sets the range option to length bytes from offset."
@@ -1064,6 +1063,12 @@ fn range_model(
                 "continue to the end of the file.".to_owned(),
             ],
             go_offset,
+        ]),
+        range_suffix_go_doc: paragraphs(&[
+            line(&format!(
+                "{go_option}Suffix reads the last length bytes of the file."
+            )),
+            suffix,
         ]),
         go_option,
         // The range branches of the templates name their own parameters and
@@ -1131,12 +1136,12 @@ fn check_c_comments(model: &OptionsModel) -> Result<()> {
         .iter()
         .chain(&model.new_doc)
         .chain(&model.free_doc)
-        .chain(
-            model
-                .fields
+        .chain(model.fields.iter().flat_map(|f| {
+            f.setter_doc
                 .iter()
-                .flat_map(|f| f.setter_doc.iter().chain(&f.range_from_setter_doc)),
-        );
+                .chain(&f.range_from_setter_doc)
+                .chain(&f.range_suffix_setter_doc)
+        }));
     for line in docs {
         if line.contains("*/") || line.contains("/*") {
             bail!("{} doc line would break a C comment: {line}", model.c_name);
@@ -1256,7 +1261,7 @@ const C_DOC_WIDTH: usize = 97;
 /// The paragraph that core options docs use to point to the Rust performance
 /// guide.
 const PERFORMANCE_GUIDE: &str = "Refer to the \
-    [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance) \
+    [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance) \
     for more details.";
 
 /// Core indents the wrapped lines of a list item under the item, and the core
@@ -1386,7 +1391,7 @@ mod tests {
     use super::*;
 
     fn core_options() -> Vec<OptionsStruct> {
-        let source = crate::workspace_dir().join("core/core/src/types/options.rs");
+        let source = crate::workspace_dir().join("rust/core/src/types/options.rs");
         core_options::parse(&source).expect("core options must parse")
     }
 
@@ -1650,6 +1655,24 @@ mod tests {
             "C setter `range_from`"
         );
 
+        let suffix = line(
+            "If the file is shorter, the read returns the whole file. A length of zero \
+             returns an empty buffer after option and capability validation without \
+             accessing storage. The last range setting wins. A read limit applies from \
+             the start of the selected suffix.",
+        );
+        assert_eq!(
+            setter("range_suffix"),
+            doc(&[
+                &line("\\brief Read the last `length` bytes of the file."),
+                &suffix,
+                &line(&format!(
+                    "@param opts The {c_name} to modify, or NULL for a no-op. @param length The number of bytes to read."
+                )),
+            ]),
+            "C setter `range_suffix`"
+        );
+
         let option = |name: &str| paragraphs(doc_above(go, "//", &format!("func {name}(")));
         let chunk = format!("{go_prefix}WithChunk");
         let error = "an `*Error` whose `Code()` is `CodeRangeNotSatisfied`";
@@ -1674,6 +1697,16 @@ mod tests {
                 &offset(&chunk, error),
             ]),
             "Go option `range_from`"
+        );
+        assert_eq!(
+            option(&format!("{go_prefix}WithRangeSuffix")),
+            doc(&[
+                &line(&format!(
+                    "{go_prefix}WithRangeSuffix reads the last length bytes of the file."
+                )),
+                &suffix,
+            ]),
+            "Go option `range_suffix`"
         );
     }
 
@@ -2129,10 +2162,7 @@ mod tests {
     #[test]
     fn test_chunk_docs_describe_conditional_stat() {
         let (c, go) = render(&core_options());
-        for (prefix, go_prefix, condition) in [
-            ("read", "Read", "the requested version and conditions"),
-            ("reader", "Reader", "the reader's version and conditions"),
-        ] {
+        for (prefix, go_prefix) in [("read", "Read"), ("reader", "Reader")] {
             let setter =
                 format!("    pub unsafe extern \"C\" fn opendal_{prefix}_options_set_chunk(");
             let option = format!("func {go_prefix}WithChunk(");
@@ -2146,9 +2176,20 @@ mod tests {
                     format!("{go_prefix}WithContentLengthHint"),
                 ),
             ] {
+                if prefix == "read" {
+                    let expected = format!(
+                        "A chunked open-ended or nonempty suffix read can stat the file to learn \
+                         its length. The stat carries the requested version and conditions and \
+                         requires their corresponding capabilities. A configured `{hint}` supplies \
+                         the length directly. If a native suffix read cannot obtain a length, \
+                         OpenDAL streams the requested suffix in a single request."
+                    );
+                    assert!(paragraphs(doc).contains(&expected), "{expected}");
+                    continue;
+                }
                 let doc = doc.join(" ");
                 assert!(doc.contains(&format!("unless `{hint}` is set")), "{doc}");
-                assert!(doc.contains(condition), "{doc}");
+                assert!(doc.contains("the reader's version and conditions"), "{doc}");
                 assert!(
                     doc.contains("requires their corresponding stat capabilities"),
                     "{doc}"
@@ -2607,10 +2648,10 @@ mod tests {
             "Set `chunk`.",
             "`Some(0)` has the same behavior as `None`.",
             "",
-            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
+            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance)",
             "for more details.",
             "",
-            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
+            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance)",
             "for even more details.",
             "",
             "A read with a zero limit or an empty range validates the options.",
@@ -2625,7 +2666,7 @@ mod tests {
                 "",
                 // C wraps the line that `opendal.h` would show too wide.
                 "Refer to the [performance",
-                "guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
+                "guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance)",
                 "for even more details.",
                 "",
                 "A read with a zero limit or an empty range validates the options.",
@@ -2637,7 +2678,7 @@ mod tests {
                 "Set `ReadWithChunk`.",
                 "`0` has the same behavior as leaving it unset.",
                 "",
-                "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
+                "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance)",
                 "for even more details.",
                 "",
                 "A read with a zero limit or an empty range validates the options.",

@@ -53,7 +53,7 @@ opendal = { version = "0.59", features = ["services-s3"] }
 - **Services & configuration**: [/services](/services) · [capability matrix](/services/capabilities)
 - **Upgrade guide**: [dev documentation][Upgrade Guide]
 - **Changelog**: [dev documentation][Changelog]
-- **Source & examples**: [`core/`][source] · [`core/examples/`][examples]
+- **Source & examples**: [`rust/`][source] · [`rust/examples/`][examples]
 
 ## Next steps
 
@@ -68,5 +68,5 @@ opendal = { version = "0.59", features = ["services-s3"] }
 [Rust core guides]: https://opendal.apache.org/docs/rust/opendal/docs/
 [Upgrade Guide]: https://opendal.apache.org/docs/rust/opendal/docs/upgrade/
 [Changelog]: https://opendal.apache.org/docs/rust/opendal/docs/changelog/
-[source]: https://github.com/apache/opendal/tree/main/core
-[examples]: https://github.com/apache/opendal/tree/main/core/examples
+[source]: https://github.com/apache/opendal/tree/main/rust
+[examples]: https://github.com/apache/opendal/tree/main/rust/examples

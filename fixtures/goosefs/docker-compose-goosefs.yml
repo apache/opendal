@@ -58,7 +58,7 @@ services:
   # (9203, block I/O). The image's stock `local` entrypoint also starts
   # job_master + job_worker + table_master, which cost ~1.1 GiB RSS and
   # extra JVM start-up CPU but are never touched by OpenDAL
-  # (see `core/services/goosefs/src/core.rs`). Under the GitHub Actions
+  # (see `rust/services/goosefs/src/core.rs`). Under the GitHub Actions
   # ubuntu-latest runner's resource constraints, the unused JVMs
   # competing with `cargo build` / `dotnet test-compile` have been
   # empirically correlated with data-plane `transport error:

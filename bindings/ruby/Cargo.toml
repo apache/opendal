@@ -39,7 +39,7 @@ magnus = { version = "0.9", features = ["bytes", "io"] }
 #   we set it via rake copy_core. Read more in:
 #     - Rakefile
 #     - opendal.gemspec
-opendal = { version = ">=0", path = "../../core", features = [
+opendal = { version = ">=0", path = "../../rust/opendal", features = [
   "blocking",
   "layers-throttle",
   # These are default features before v0.46. TODO: change to optional features

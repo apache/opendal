@@ -225,7 +225,7 @@ napi = { version = "3.17.0", default-features = false, features = [
 ] }
 napi-derive = "3.8.0"
 # this crate won't be published, we always use the local version
-opendal = { version = ">=0", path = "../../core", features = [
+opendal = { version = ">=0", path = "../../rust/opendal", features = [
   "blocking",
   "layers-throttle",
 ] }

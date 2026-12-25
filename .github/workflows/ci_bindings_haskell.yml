@@ -207,7 +207,7 @@ jobs:
           import tomllib
           from pathlib import Path
 
-          core = tomllib.loads(Path("../../core/Cargo.toml").read_text())
+          core = tomllib.loads(Path("../../rust/Cargo.toml").read_text())
           core_version = core["workspace"]["package"]["version"]
           manifest = Path("target/package/Cargo.toml")
           contents = manifest.read_text()

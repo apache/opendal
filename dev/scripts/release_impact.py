@@ -26,7 +26,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from release_inventory import parse_package_versions
+from release_inventory import current_package_name, parse_package_versions, rust_package
 
 PLAN_PATH = ".release/plan.json"
 INVENTORY_PATH = "dev/src/release/package.rs"
@@ -65,7 +65,7 @@ ARCHIVED_COMPATIBLE_PULLS = {
 
 def package_names():
     inventory = Path(INVENTORY_PATH).read_text(encoding="utf-8")
-    return set(parse_package_versions(inventory))
+    return {current_package_name(name) for name in parse_package_versions(inventory)}
 
 
 def parse_version(value):
@@ -96,9 +96,7 @@ def configured_core_version(ref=None):
     else:
         inventory = Path(INVENTORY_PATH).read_text(encoding="utf-8")
     versions = parse_package_versions(inventory)
-    if "core" not in versions:
-        raise ValueError(f"core package missing from {INVENTORY_PATH}")
-    return versions["core"]
+    return versions[rust_package(versions)]
 
 
 def core_breaking_allowed(configured, baseline):
@@ -117,7 +115,7 @@ def ensure_core_breaking_allowed(configured, baseline):
         f"core breaking changes are closed on the {line} release line "
         f"(baseline {baseline}, configured core {configured}). "
         f"Make this change backwards-compatible, or defer it to the pending breaking changes tracking issue ({PENDING_BREAKING_ISSUE}). "
-        f"To open the next core breaking window, first bump core to {next_breaking} in {INVENTORY_PATH} on main."
+        f"To open the next core breaking window, first bump rust to {next_breaking} in {INVENTORY_PATH} on main."
     )
 
 
@@ -182,7 +180,7 @@ def breaking_declaration(pull, packages):
         raise ValueError(
             "expected Affected packages: <comma-separated names> followed by Migration: <instructions>"
         )
-    affected = [name.strip().strip("`") for name in match[1].split(",")]
+    affected = [current_package_name(name.strip().strip("`")) for name in match[1].split(",")]
     allowed = packages | NON_STANDALONE_COMPONENTS
     if not affected or len(affected) != len(set(affected)) or set(affected) - allowed:
         raise ValueError(
@@ -277,16 +275,14 @@ def prepare(baseline, source):
             plan = collect_plan(baseline, source, packages)
     else:
         plan = collect_plan(baseline, source, packages)
-    breaking = sorted(
-        {
-            package
-            for pull in plan["pulls"]
-            if pull["breaking"]
-            for package in pull["breaking"]["packages"]
-            if package in packages
-        }
-    )
-    if "core" in breaking:
+    breaking = set()
+    for pull in plan["pulls"]:
+        if pull["breaking"]:
+            names = [current_package_name(p) for p in pull["breaking"]["packages"]]
+            if len(names) != len(set(names)):
+                raise ValueError("duplicate affected packages in frozen plan")
+            breaking.update(packages.intersection(names))
+    if "rust" in breaking:
         ensure_core_breaking_allowed(configured_core_version(), baseline)
     with tempfile.TemporaryDirectory(prefix="opendal-release-plan-") as directory:
         report = Path(directory) / "versions.json"
@@ -304,12 +300,14 @@ def prepare(baseline, source):
             "--report",
             str(report),
         ]
-        for package in breaking:
+        for package in sorted(breaking):
             args += ["--breaking", package]
         subprocess.run(args, check=True)
         versions = json.loads(report.read_text(encoding="utf-8"))
         if "versions" in plan:
-            frozen = {v["package"]: v["target"] for v in plan["versions"]}
+            frozen = {current_package_name(v["package"]): v["target"] for v in plan["versions"]}
+            if len(frozen) != len(plan["versions"]):
+                raise ValueError("duplicate version targets in frozen plan")
             if frozen != {v["package"]: v["target"] for v in versions}:
                 raise ValueError(
                     "version targets differ from the existing plan; prepare from the fixed source commit"
@@ -349,13 +347,13 @@ def render_plan(plan):
             f"| {version['package']} | {version['previous'] or 'New package'} | {version['target']} | {'; '.join(reasons)} |"
         )
     lines += ["", "### Breaking changes and migration", ""]
-    released = {version["package"] for version in plan["versions"]}
+    released = {current_package_name(version["package"]) for version in plan["versions"]}
     for pull in plan["pulls"]:
         if pull["breaking"]:
             names = []
             for package in pull["breaking"]["packages"]:
                 name = f"`{package}`"
-                if package not in released:
+                if current_package_name(package) not in released:
                     name += " (no standalone artifact in this release)"
                 names.append(name)
             lines += [
@@ -382,19 +380,20 @@ def render_plan(plan):
 def core_packages(root):
     from release_lifecycle import command
 
+    workspace = "rust" if (root / "rust/Cargo.toml").is_file() else "core"
     metadata = json.loads(
         command(
             "cargo",
             "metadata",
             "--manifest-path",
-            "core/Cargo.toml",
+            f"{workspace}/Cargo.toml",
             "--no-deps",
             "--format-version",
             "1",
             cwd=root,
         )
     )
-    owners = {}
+    owners = {Path(workspace): SEMVER_FACADE_PACKAGE}
     publishable_libraries = set()
     for package in metadata["packages"]:
         directory = Path(package["manifest_path"]).resolve().parent.relative_to(root)
@@ -411,7 +410,7 @@ def semver_targets(base_ref, baseline=None, pull=None):
 
     # Use each revision's package layout, including both sides of directory moves.
     diff = command(
-        "git", "diff", "--name-status", "--no-renames", "-z", base_ref, "HEAD", "--", "core/"
+        "git", "diff", "--name-status", "--no-renames", "-z", base_ref, "HEAD", "--", "core/", "rust/"
     )
     if not diff:
         return {
@@ -437,7 +436,7 @@ def semver_targets(base_ref, baseline=None, pull=None):
             declaration = breaking_declaration(pull, package_names())
         except ValueError:
             declaration = None
-        core_declared = bool(declaration and "core" in declaration["packages"])
+        core_declared = bool(declaration and "rust" in declaration["packages"])
 
     head_owners, head_libraries = core_packages(Path.cwd().resolve())
     with tempfile.TemporaryDirectory() as directory:
@@ -463,7 +462,9 @@ def semver_targets(base_ref, baseline=None, pull=None):
     if SEMVER_CORE_PACKAGE in selected:
         selected.add(SEMVER_FACADE_PACKAGE)
     if SEMVER_FACADE_PACKAGE in selected and any(
-        path == "core/Cargo.toml" or path.startswith("core/src/") for _, path in changes
+        path in {"core/Cargo.toml", "rust/Cargo.toml", "rust/opendal/Cargo.toml"}
+        or path.startswith(("core/src/", "rust/opendal/src/"))
+        for _, path in changes
     ):
         selected.add(SEMVER_CORE_PACKAGE)
     selected &= base_libraries & head_libraries
@@ -490,7 +491,7 @@ def semver_command(package, base_ref):
         "cargo",
         "semver-checks",
         "--manifest-path",
-        "core/Cargo.toml",
+        "rust/Cargo.toml",
         "-p",
         package,
         "--baseline-rev",
@@ -499,7 +500,7 @@ def semver_command(package, base_ref):
         "minor",
     ]
     if package == SEMVER_FACADE_PACKAGE:
-        # core/Cargo.toml enables all-features for docs.rs; keep facade checks on default + blocking.
+        # rust/opendal/Cargo.toml enables all-features for docs.rs; keep facade checks on default + blocking.
         cmd += ["--default-features", "--features", "blocking"]
     elif package == SEMVER_WASM_PACKAGE:
         cmd += ["--all-features", "--target", "wasm32-unknown-unknown"]
@@ -529,7 +530,7 @@ def run_semver(base_ref, packages, allowed=False, core_declared=False):
         if allowed and not core_declared:
             message += (
                 " The core breaking window is open, so add the breaking-changes label and declare "
-                "`Affected packages: core` with migration instructions in the PR description."
+                "`Affected packages: rust` with migration instructions in the PR description."
             )
         elif not allowed:
             message += (
@@ -549,7 +550,7 @@ def run_semver(base_ref, packages, allowed=False, core_declared=False):
 
 def check_pull(pull, baseline=None, base_ref=None):
     declaration = breaking_declaration(pull, package_names())
-    if declaration and "core" in declaration["packages"]:
+    if declaration and "rust" in declaration["packages"]:
         resolved_baseline = resolve_baseline(baseline)
         configured = configured_core_version(base_ref)
         print(

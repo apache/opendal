@@ -155,12 +155,15 @@ fn checked_http_url(endpoint: &str) -> Result<Url> {
     {
         return Err(invalid());
     }
-    // Only allow escapes for non-ASCII UTF-8 bytes in internationalized hosts.
-    // URL parsing checks the complete encoding. Never decode ASCII delimiters.
+    // Allow RFC 3986 unreserved ASCII and leave UTF-8 validation and IDNA
+    // normalization to the URL parser. Escaped delimiters must stay invalid.
     for escape in authority.split('%').skip(1) {
         let hex = escape.get(..2).ok_or_else(invalid)?;
         let byte = u8::from_str_radix(hex, 16).map_err(|_| invalid())?;
-        if byte.is_ascii() {
+        if byte.is_ascii()
+            && !byte.is_ascii_alphanumeric()
+            && !matches!(byte, b'-' | b'.' | b'_' | b'~')
+        {
             return Err(invalid());
         }
     }
@@ -184,8 +187,21 @@ mod tests {
             parse_http_endpoint_url(input).unwrap().host_str(),
             Some("xn--fsqu00a.example")
         );
+        let encoded = "https://%61%31%2d%5F%7e%2Eexample";
+        assert_eq!(
+            parse_http_endpoint_url(encoded).unwrap().host_str(),
+            Some("a1-_~.example")
+        );
+        assert_eq!(
+            parse_http_endpoint(encoded).unwrap_err().kind(),
+            ErrorKind::ConfigInvalid
+        );
         for invalid in [
             "https://{bad}.example",
+            "https://bad%00.example",
+            "https://bad%20.example",
+            "https://bad%25.example",
+            "https://bad%3B.example",
             "https://user%40example.org",
             "https://bad%2Fhost.example",
             "https://bad%2Chost.example",

@@ -103,6 +103,7 @@ async fn presign_read(op: &Operator) -> (Url, String) {
 async fn signing_preserves_internationalized_hosts_and_routed_paths() {
     let endpoint = "https://例子.example:9443/base";
     let encoded = "https://%E4%BE%8B%E5%AD%90.example:9443/base";
+    let mixed = "https://%E4%BE%8B%E5%AD%90%2E%65xample:9443/base";
     let minio = |endpoint| {
         Minio::default()
             .bucket("bucket")
@@ -121,6 +122,8 @@ async fn signing_preserves_internationalized_hosts_and_routed_paths() {
     for op in [
         Operator::new(minio(endpoint)),
         Operator::new(minio(encoded)),
+        Operator::new(minio(mixed)),
+        Operator::new(s3(mixed)),
         Operator::new(s3(encoded)),
         Operator::new(s3(endpoint)),
         Operator::new(s3("例子.example:9443/base")),

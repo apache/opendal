@@ -27,6 +27,7 @@ use super::core::GdriveFile;
 use super::core::GdriveFileList;
 use super::core::GdriveRecentPathState;
 use super::core::metadata_from_gdrive_file;
+use super::core::normalize_dir_path;
 use super::core::parse_error;
 use super::core::{ErrorContext, GdriveCore};
 use opendal_core::raw::*;
@@ -386,8 +387,19 @@ impl GdriveFlatLister {
         if let GdriveRecentPathState::Deleted =
             self.core.recent_entry_for_path(&self.root_path).await
         {
-            self.done = true;
-            return Ok(());
+            // Directory deletions also cover the slashless alias. A deleted file
+            // only hides that entry, so its siblings can still match the prefix.
+            let dir = normalize_dir_path(&self.root_path);
+            if dir == self.root_path
+                || matches!(
+                    self.core.recent_entry_for_path(&dir).await,
+                    GdriveRecentPathState::Deleted
+                )
+            {
+                self.done = true;
+                return Ok(());
+            }
+            return self.initialize_prefix().await;
         }
 
         let root_id = match self.core.resolve_path(&self.ctx, &self.root_path).await? {
@@ -413,39 +425,7 @@ impl GdriveFlatLister {
                         self.done = true;
                         return Ok(());
                     }
-
-                    let prefix = self.root_path.clone();
-                    self.prefix = Some(prefix.clone());
-
-                    let mut parent_path = get_parent(&prefix).to_string();
-                    if parent_path == "/" {
-                        parent_path.clear();
-                    }
-
-                    let parent_id = match self.core.resolve_path(&self.ctx, &parent_path).await? {
-                        Some(id) => id,
-                        None => match self
-                            .core
-                            .resolve_path_after_refresh(&self.ctx, &parent_path)
-                            .await?
-                        {
-                            Some(id) => id,
-                            None => {
-                                self.done = true;
-                                return Ok(());
-                            }
-                        },
-                    };
-
-                    self.root_path = parent_path.clone();
-                    self.pending_dirs.push_back(PendingDir {
-                        id: parent_id,
-                        path: parent_path,
-                    });
-
-                    self.inject_recent_entries().await?;
-                    self.started = true;
-                    return Ok(());
+                    return self.initialize_prefix().await;
                 }
             },
         };
@@ -464,45 +444,11 @@ impl GdriveFlatLister {
 
             let root_id = match self.core.resolve_path(&self.ctx, &self.root_path).await? {
                 Some(id) => id,
-                None => {
-                    if self.root_path.ends_with('/') {
-                        self.done = true;
-                        return Ok(());
-                    }
-
-                    let prefix = self.root_path.clone();
-                    self.prefix = Some(prefix.clone());
-
-                    let mut parent_path = get_parent(&prefix).to_string();
-                    if parent_path == "/" {
-                        parent_path.clear();
-                    }
-
-                    let parent_id = match self.core.resolve_path(&self.ctx, &parent_path).await? {
-                        Some(id) => id,
-                        None => match self
-                            .core
-                            .resolve_path_after_refresh(&self.ctx, &parent_path)
-                            .await?
-                        {
-                            Some(id) => id,
-                            None => {
-                                self.done = true;
-                                return Ok(());
-                            }
-                        },
-                    };
-
-                    self.root_path = parent_path.clone();
-                    self.pending_dirs.push_back(PendingDir {
-                        id: parent_id,
-                        path: parent_path,
-                    });
-
-                    self.inject_recent_entries().await?;
-                    self.started = true;
+                None if self.root_path.ends_with('/') => {
+                    self.done = true;
                     return Ok(());
                 }
+                None => return self.initialize_prefix().await,
             };
 
             resp = self.core.gdrive_stat_by_id(&self.ctx, &root_id).await?;
@@ -540,36 +486,40 @@ impl GdriveFlatLister {
             });
             self.dir_id_to_path.insert(root_id, self.root_path.clone());
         } else {
-            // For file/prefix listing, start from its parent directory and filter results by prefix.
-            let prefix = self.root_path.clone();
-            self.prefix = Some(prefix.clone());
-
-            let mut parent_path = get_parent(&prefix).to_string();
-            if parent_path == "/" {
-                parent_path.clear();
-            }
-
-            let parent_id = match self.core.resolve_path(&self.ctx, &parent_path).await? {
-                Some(id) => id,
-                None => match self
-                    .core
-                    .resolve_path_after_refresh(&self.ctx, &parent_path)
-                    .await?
-                {
-                    Some(id) => id,
-                    None => {
-                        self.done = true;
-                        return Ok(());
-                    }
-                },
-            };
-
-            self.root_path = parent_path.clone();
-            self.pending_dirs.push_back(PendingDir {
-                id: parent_id,
-                path: parent_path,
-            });
+            return self.initialize_prefix().await;
         }
+
+        self.inject_recent_entries().await?;
+        self.started = true;
+        Ok(())
+    }
+
+    async fn initialize_prefix(&mut self) -> Result<()> {
+        let mut parent_path = get_parent(&self.root_path).to_string();
+        if parent_path == "/" {
+            parent_path.clear();
+        }
+
+        let parent_id = match self.core.resolve_path(&self.ctx, &parent_path).await? {
+            Some(id) => id,
+            None => match self
+                .core
+                .resolve_path_after_refresh(&self.ctx, &parent_path)
+                .await?
+            {
+                Some(id) => id,
+                None => {
+                    self.done = true;
+                    return Ok(());
+                }
+            },
+        };
+
+        self.prefix = Some(std::mem::replace(&mut self.root_path, parent_path.clone()));
+        self.pending_dirs.push_back(PendingDir {
+            id: parent_id,
+            path: parent_path,
+        });
 
         self.inject_recent_entries().await?;
         self.started = true;
@@ -794,6 +744,35 @@ mod tests {
 
     fn mock_operation_context() -> OperationContext {
         OperationContext::new()
+    }
+
+    #[tokio::test]
+    async fn test_recursive_prefix_after_recent_delete() -> Result<()> {
+        let core = mock_gdrive_core();
+        core.cache_dir_id("parent/", "parent-id").await;
+        core.record_recent_upsert("parent/prefix-child", MetadataBuilder::file(7).build())
+            .await;
+        core.record_recent_delete("parent/prefix", EntryMode::FILE)
+            .await;
+
+        let mut lister = GdriveFlatLister::new(
+            "parent/prefix".into(),
+            core.clone(),
+            mock_operation_context(),
+        );
+        let entry = oio::List::next(&mut lister)
+            .await?
+            .expect("matching sibling");
+        assert_eq!(entry.path(), "parent/prefix-child");
+
+        core.record_recent_delete("parent/prefix/", EntryMode::DIR)
+            .await;
+        for path in ["parent/prefix", "parent/prefix/"] {
+            let mut lister =
+                GdriveFlatLister::new(path.into(), core.clone(), mock_operation_context());
+            assert!(oio::List::next(&mut lister).await?.is_none());
+        }
+        Ok(())
     }
 
     #[tokio::test]

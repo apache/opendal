@@ -226,9 +226,18 @@ Both require a service that supports them; see
 ## Generate a presigned URL
 
 Give a third party temporary access to an object without sharing your
-credentials. Pass the lifetime in seconds. On services that support response
-header overrides, you can suggest a download filename without changing the
-stored object:
+credentials. In npm version 0.50.0, `presignRead`, `presignWrite`, `presignStat`,
+and `presignDelete` take two arguments, the path and the lifetime in seconds.
+
+```javascript
+const req = await op.presignRead("reports/latest", 3600);
+```
+
+### Request options in source builds
+
+Build from `main` to pass an optional third argument with the corresponding
+operation's request options. On services that support response header overrides,
+you can suggest a download filename without changing the stored object:
 
 ```javascript
 const req = await op.presignRead("reports/latest", 3600, {
@@ -236,8 +245,6 @@ const req = await op.presignRead("reports/latest", 3600, {
 });
 ```
 
-`presignRead`, `presignWrite`, `presignStat`, and `presignDelete` accept an
-optional third argument with the corresponding operation's request options.
 Support varies by service. Local transfer settings such as `chunk` and
 `concurrent` do not apply. Presigned requests cannot use a read `limit`,
 append data, set the object's expiration, or delete recursively.

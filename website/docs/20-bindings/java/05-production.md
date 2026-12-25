@@ -22,8 +22,8 @@ an existing object key.
 import org.apache.opendal.AsyncOperator;
 import org.apache.opendal.layer.RetryLayer;
 
-try (var base = AsyncOperator.of("s3", conf);
-     var op = base.layer(RetryLayer.builder().maxTimes(3).build())) {
+try (AsyncOperator base = AsyncOperator.of("s3", conf);
+     AsyncOperator op = base.layer(RetryLayer.builder().maxTimes(3).build())) {
     op.stat("hello.txt").join();
 }
 ```
@@ -52,9 +52,9 @@ import org.apache.opendal.AsyncOperator;
 import org.apache.opendal.layer.ConcurrentLimitLayer;
 import org.apache.opendal.layer.RetryLayer;
 
-try (var base = AsyncOperator.of("s3", conf);
-     var retry = base.layer(RetryLayer.builder().maxTimes(3).build());
-     var op = retry.layer(new ConcurrentLimitLayer(16))) {
+try (AsyncOperator base = AsyncOperator.of("s3", conf);
+     AsyncOperator retry = base.layer(RetryLayer.builder().maxTimes(3).build());
+     AsyncOperator op = retry.layer(new ConcurrentLimitLayer(16))) {
     op.stat("hello.txt").join();
 }
 ```

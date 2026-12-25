@@ -294,10 +294,14 @@ credentials and use your bucket and region in `conf`.
 
 ```java
 import java.time.Duration;
+import java.util.HashMap;
+import java.util.Map;
 import org.apache.opendal.AsyncOperator;
 import org.apache.opendal.PresignedRequest;
 
-var conf = java.util.Map.of("bucket", "my-bucket", "region", "us-west-2");
+Map<String, String> conf = new HashMap<>();
+conf.put("bucket", "my-bucket");
+conf.put("region", "us-west-2");
 try (AsyncOperator op = AsyncOperator.of("s3", conf)) {
     PresignedRequest req =
         op.presignRead("path/to/file", Duration.ofHours(1)).join();

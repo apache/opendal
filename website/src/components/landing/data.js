@@ -55,12 +55,15 @@ let bytes = op.read("hello.txt").await?;`,
     language: "java",
     install: "[org.apache.opendal:opendal](/docs/bindings/java)",
     code: `import org.apache.opendal.AsyncOperator;
+import java.util.HashMap;
 import java.util.Map;
 
 // Include the native JAR for your platform.
 // Use your bucket and region. Configure AWS credentials first.
-var config = Map.of("bucket", "my-bucket", "region", "us-west-2");
-try (var op = AsyncOperator.of("s3", config)) {
+Map<String, String> conf = new HashMap<>();
+conf.put("bucket", "my-bucket");
+conf.put("region", "us-west-2");
+try (AsyncOperator op = AsyncOperator.of("s3", conf)) {
     op.write("hello.txt", "Hello, World!").join();
     byte[] data = op.read("hello.txt").join();
 }`,

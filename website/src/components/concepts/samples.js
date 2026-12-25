@@ -65,15 +65,18 @@ data = op.read("hello.txt")`,
     language: "java",
     code: `import org.apache.opendal.AsyncOperator;
 import org.apache.opendal.layer.RetryLayer;
+import java.util.HashMap;
 import java.util.Map;
 
 // Include the native JAR for your platform.
 // Use your bucket and region. Configure AWS credentials first.
 // 1. Describe the service and 2. build the operator,
 //    3. wrapped with layers.
-var conf = Map.of("bucket", "my-bucket", "region", "us-west-2");
-try (var base = AsyncOperator.of("s3", conf);
-     var op = base.layer(RetryLayer.builder().build())) {
+Map<String, String> conf = new HashMap<>();
+conf.put("bucket", "my-bucket");
+conf.put("region", "us-west-2");
+try (AsyncOperator base = AsyncOperator.of("s3", conf);
+     AsyncOperator op = base.layer(RetryLayer.builder().build())) {
     // 4. Call operations.
     op.write("hello.txt", "Hello, World!").join();
     byte[] data = op.read("hello.txt").join();

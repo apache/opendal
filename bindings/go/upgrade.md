@@ -26,17 +26,33 @@ The first operator initializes the library for the process. Restart the process
 to change the library or retry a failed load.
 See the [source build instructions](CONTRIBUTING.md#run-the-guide).
 
-The first operator resolves the native setters for `ReadWithLimit`,
-`ReadWithIfVersionMatch`, and `ReadWithIfVersionNotMatch` even if you omit
-these options. Rebuild or upgrade any externally supplied `libopendal_c` to
-match the Go binding, whether you set `OPENDAL_C_LIB_PATH` or use the system
-loader.
+Use `op.Read(ctx, path, opendal.ReadWithRangeSuffix(8))` to read the last
+8 bytes of a file, or the whole file if it is shorter.
+
+The first operator resolves `opendal_read_options_set_range_suffix` and the
+native setters for `ReadWithLimit`, `ReadWithIfVersionMatch`, and
+`ReadWithIfVersionNotMatch` even if you omit these options. Rebuild or
+upgrade any externally supplied `libopendal_c` to match the Go binding,
+whether you set `OPENDAL_C_LIB_PATH` or use the system loader.
 
 The first operator also resolves `opendal_operator_rename_with_options_and_cancel`
 and the `opendal_rename_options_*` functions, even for callers that only use
 `Operator.Rename`. Upgrade your external `libopendal_c` with the Go binding.
 Bundled releases already pair the two. Use `Operator.RenameWithOptions` with
 `RenameWithIfNotExists(true)` to protect an existing destination.
+
+#### Full-file checksum metadata
+
+Rebuild or upgrade an external `libopendal_c` with the Go binding. The first
+operator resolves both `opendal_stat_options_set_checksum` and
+`opendal_metadata_checksum` even if you never request a checksum.
+Bundled releases include the matching library.
+
+Use `op.Stat(ctx, path, opendal.StatWithChecksum(true))` to request a stored
+full-file checksum. The hint defaults to `false`. Services can ignore it or
+return a checksum by default. After a successful stat, call
+`algorithm, digest, ok := meta.Checksum()`.
+When `ok` is true, `digest` is a Go-owned copy of the raw bytes.
 
 #### Deleter concurrency
 

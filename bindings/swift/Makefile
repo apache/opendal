@@ -63,6 +63,6 @@ $(DIRS):
 
 .PHONY: clean
 clean:
-	cargo clean
+	cd $(SWIFT_PKG_DIR) && swift package clean
 	rm -rf $(INCLUDE_DIR)
 	rm -rf $(LIB_DIR)

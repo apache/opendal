@@ -59,7 +59,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 scripts/release_go.py authorize --rc "$RC"
+          python3 dev/scripts/release_go.py authorize --rc "$RC"
           id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=go-signatures-$GITHUB_RUN_ID"             --jq '.artifacts[] | select(.expired == false) | .id')
           printf 'id=%s\n' "$id" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v8
@@ -80,7 +80,7 @@ jobs:
           GPG_SECRET_KEY: ${{ secrets.GPG_SECRET_KEY }}
           SOURCE_SIGNING_FINGERPRINT: ${{ vars.SOURCE_SIGNING_FINGERPRINT }}
         run: >-
-          python3 scripts/release_go.py sign --rc "$RC"
+          python3 dev/scripts/release_go.py sign --rc "$RC"
           --bundle "$RUNNER_TEMP/go-bundle" --signatures "$RUNNER_TEMP/go-signatures"
       - uses: actions/upload-artifact@v7
         if: steps.signatures.outputs.id == ''
@@ -92,5 +92,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: >-
-          python3 scripts/release_go.py upload --rc "$RC"
+          python3 dev/scripts/release_go.py upload --rc "$RC"
           --bundle "$RUNNER_TEMP/go-bundle" --signatures "$RUNNER_TEMP/go-signatures"

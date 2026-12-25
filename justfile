@@ -19,8 +19,23 @@
 generate language:
     cargo run --quiet --manifest-path=dev/Cargo.toml -- generate -l {{language}}
 
+# Format Rust packages, or check formatting with just fmt --check.
+fmt mode='':
+    ./dev/scripts/workspace.py cargo fmt -- {{ if mode == '--check' { '--check' } else if mode == '' { '' } else { error('expected --check') } }}
+
+# Check licenses or regenerate package dependency lists.
+dependencies action='check':
+    python3 dev/scripts/dependencies.py {{quote(action)}}
+
+# Verify source archives in the download directory.
+[no-cd]
+verify downloads='.':
+    cd {{quote(downloads)}} && python3 {{quote(justfile_directory() / 'dev/scripts/verify.py')}}
+
+# Update package versions.
 update-version:
     cargo run --quiet --manifest-path=dev/Cargo.toml -- update-version
 
+# Build and sign source archives.
 release:
     cargo run --quiet --manifest-path=dev/Cargo.toml -- release

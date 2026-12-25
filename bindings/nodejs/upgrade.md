@@ -121,7 +121,7 @@ With `ThrottleLayer`, exact range requests from chunked `read()` or
 
 For sequential reads, omit `chunk`. The layer acquires quota as it delivers
 bytes and can stream ranges larger than `burst`.
-See the [core throttle migration](https://github.com/apache/opendal/blob/main/core/core/src/docs/upgrade.md#throttlelayer-read-admission).
+See the [core throttle migration](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#throttlelayer-read-admission).
 
 # Upgrade to v0.48
 

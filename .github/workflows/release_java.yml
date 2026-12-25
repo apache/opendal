@@ -28,7 +28,7 @@ on:
       - main
     paths:
       - ".github/workflows/release_java.yml"
-      - "scripts/merge_local_staging.py"
+      - "dev/scripts/merge_local_staging.py"
       - "bindings/java/pom.xml"
       - "bindings/java/src/assembly/**"
       - "bindings/java/src/main/java/org/apache/opendal/Environment.java"
@@ -347,9 +347,9 @@ jobs:
           fi
           # Nexus keeps snapshot files and their index under deferred/.
           if [[ -f "$downloaded/java-all-local-staging/deferred/.index" ]]; then
-            python3 ./scripts/merge_local_staging.py "$LOCAL_STAGING_DIR" "${repositories[@]}"
+            python3 ./dev/scripts/merge_local_staging.py "$LOCAL_STAGING_DIR" "${repositories[@]}"
           else
-            python3 ./scripts/merge_local_staging.py "$LOCAL_STAGING_DIR/staging" "${repositories[@]/%//staging}"
+            python3 ./dev/scripts/merge_local_staging.py "$LOCAL_STAGING_DIR/staging" "${repositories[@]/%//staging}"
           fi
 
       - name: Deploy local staged artifacts

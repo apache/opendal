@@ -50,9 +50,12 @@ ASSERT_SIGNATURE(opendal_stat_options_set_override_cache_control,
     void (*)(struct opendal_stat_options*, const char*));
 ASSERT_SIGNATURE(opendal_stat_options_set_override_content_disposition,
     void (*)(struct opendal_stat_options*, const char*));
+ASSERT_SIGNATURE(opendal_stat_options_set_checksum,
+    void (*)(struct opendal_stat_options*, bool));
 
 TEST(OpendalStatOptionsTest, NullPointerGuards)
 {
+    opendal_stat_options_set_checksum(nullptr, true);
     opendal_stat_options_set_version(nullptr, "value");
     opendal_stat_options_set_if_modified_since(nullptr, 1);
 }
@@ -105,6 +108,8 @@ TEST_F(OpendalStatOptionsMemoryTest, StatWithEachOption)
     EXPECT_EQ(stat_code(nullptr), -1);
 
     opendal_stat_options* opts = opendal_stat_options_new();
+    EXPECT_EQ(stat_code(opts), -1);
+    opendal_stat_options_set_checksum(opts, true);
     EXPECT_EQ(stat_code(opts), -1);
     opendal_stat_options_set_override_content_type(opts, "text/plain");
     opendal_stat_options_set_override_cache_control(opts, "no-cache");

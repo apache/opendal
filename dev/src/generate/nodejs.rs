@@ -38,7 +38,7 @@ pub fn generate(workspace_dir: &Path) -> Result<()> {
 }
 
 fn generate_error_kind(workspace_dir: &Path) -> Result<()> {
-    let kinds = error_kind_variants(&workspace_dir.join("core/core/src/types/error.rs"))?;
+    let kinds = error_kind_variants(&workspace_dir.join("rust/core/src/types/error.rs"))?;
     let mut env = Environment::new();
     env.add_template_owned(
         "error_kind_rs",
@@ -55,12 +55,12 @@ fn generate_error_kind(workspace_dir: &Path) -> Result<()> {
 }
 
 /// Render `bindings/nodejs/src/capability.rs` from
-/// `core/core/src/types/capability.rs`, so that the JS `Capability` exposes
+/// `rust/core/src/types/capability.rs`, so that the JS `Capability` exposes
 /// every core capability field with its core doc comment.
 ///
 /// `generated.d.ts` is derived from this file by `napi build`.
 fn generate_capability(workspace_dir: &Path) -> Result<()> {
-    let source = workspace_dir.join("core/core/src/types/capability.rs");
+    let source = workspace_dir.join("rust/core/src/types/capability.rs");
     let manifest = capability::parse_manifest(&source)?;
     let fields: Vec<_> = manifest
         .fields
@@ -107,12 +107,12 @@ struct MetadataField {
 }
 
 /// Render `bindings/nodejs/src/metadata.rs` from the accessors of
-/// `core/core/src/types/metadata.rs`, so that the JS `Metadata` exposes every
+/// `rust/core/src/types/metadata.rs`, so that the JS `Metadata` exposes every
 /// core accessor with its core doc comment.
 ///
 /// `generated.d.ts` is derived from this file by `napi build`.
 fn generate_metadata(workspace_dir: &Path) -> Result<()> {
-    let source = workspace_dir.join("core/core/src/types/metadata.rs");
+    let source = workspace_dir.join("rust/core/src/types/metadata.rs");
     let fields: Vec<MetadataField> = metadata::parse_accessors(&source)?
         .into_iter()
         .map(metadata_field)
@@ -225,13 +225,13 @@ fn metadata_field(accessor: metadata::MetadataAccessor) -> Result<MetadataField>
 const CHECKSUM_FIELDS: [(&str, &str); 2] = [("algo", "algorithm"), ("value", "value")];
 
 /// Render `bindings/nodejs/src/checksum.rs` from
-/// `core/core/src/types/checksum.rs`: the JS `Checksum` object with the core
+/// `rust/core/src/types/checksum.rs`: the JS `Checksum` object with the core
 /// docs, and its conversions by the names in [`checksum::CHECKSUM_ALGORITHMS`]
 /// and [`checksum::WRITE_CHECKSUMS`].
 ///
 /// `generated.d.ts` is derived from this file by `napi build`.
 fn generate_checksum(workspace_dir: &Path) -> Result<()> {
-    let core = checksum::parse(&workspace_dir.join("core/core/src/types/checksum.rs"))?;
+    let core = checksum::parse(&workspace_dir.join("rust/core/src/types/checksum.rs"))?;
     let rendered = render_checksum(&core)?;
     let output = workspace_dir.join("bindings/nodejs/src/checksum.rs");
     fs::write(output, format!("{rendered}\n"))?;
@@ -925,12 +925,12 @@ struct OptionsConversion {
 }
 
 /// Render `bindings/nodejs/src/options/<module>.rs` for each core options
-/// struct that JS exposes, from `core/core/src/types/options.rs`.
+/// struct that JS exposes, from `rust/core/src/types/options.rs`.
 ///
 /// `generated.d.ts` is derived from these files by `napi build`.
 fn generate_options(workspace_dir: &Path) -> Result<()> {
-    let parsed = core_options::parse(&workspace_dir.join("core/core/src/types/options.rs"))?;
-    let capabilities = capability::parse(&workspace_dir.join("core/core/src/types/capability.rs"))?;
+    let parsed = core_options::parse(&workspace_dir.join("rust/core/src/types/options.rs"))?;
+    let capabilities = capability::parse(&workspace_dir.join("rust/core/src/types/capability.rs"))?;
 
     let dir = workspace_dir.join("bindings/nodejs/src/options");
     fs::create_dir_all(&dir)?;
@@ -1330,7 +1330,7 @@ fn js_doc(lines: &[String], options: &JsOptions, capabilities: &[CapabilityField
 /// The paragraph that core options docs use to point to the Rust performance
 /// guide.
 const PERFORMANCE_GUIDE: &str = "Refer to the \
-    [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance) \
+    [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance) \
     for more details.";
 
 /// The specifications that the website publishes, as `(crate path, page)`.
@@ -1417,7 +1417,7 @@ mod tests {
 
     #[test]
     fn test_render_core_metadata() {
-        let source = crate::workspace_dir().join("core/core/src/types/metadata.rs");
+        let source = crate::workspace_dir().join("rust/core/src/types/metadata.rs");
         let fields: Vec<MetadataField> = metadata::parse_accessors(&source)
             .unwrap()
             .into_iter()
@@ -1460,7 +1460,7 @@ mod tests {
     }
 
     fn core_options(name: &str) -> OptionsStruct {
-        let source = crate::workspace_dir().join("core/core/src/types/options.rs");
+        let source = crate::workspace_dir().join("rust/core/src/types/options.rs");
         core_options::parse(&source)
             .unwrap()
             .into_iter()
@@ -1469,7 +1469,7 @@ mod tests {
     }
 
     fn core_capabilities() -> Vec<CapabilityField> {
-        capability::parse(&crate::workspace_dir().join("core/core/src/types/capability.rs"))
+        capability::parse(&crate::workspace_dir().join("rust/core/src/types/capability.rs"))
             .unwrap()
     }
 
@@ -2439,7 +2439,7 @@ mod tests {
     }
 
     fn core_checksum() -> checksum::CoreChecksum {
-        checksum::parse(&crate::workspace_dir().join("core/core/src/types/checksum.rs")).unwrap()
+        checksum::parse(&crate::workspace_dir().join("rust/core/src/types/checksum.rs")).unwrap()
     }
 
     #[test]
@@ -2676,17 +2676,17 @@ mod tests {
         let lines = [
             "First paragraph.",
             "",
-            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
+            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance)",
             "for more details.",
             "",
             "`Some(0)` has the same behavior as `None`.",
             "- `Some(0)` has the same behavior as `None`",
             "Other `Some(1)` and `None` stay.",
             "",
-            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
+            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance)",
             "for more details.",
             "",
-            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
+            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance)",
             "for reads.",
         ]
         .map(String::from);
@@ -2700,7 +2700,7 @@ mod tests {
                 "- `0` has the same behavior as omitting it",
                 "Other `Some(1)` and `None` stay.",
                 "",
-                "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
+                "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance)",
                 "for reads.",
             ]
         );

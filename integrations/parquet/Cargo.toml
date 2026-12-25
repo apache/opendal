@@ -31,7 +31,7 @@ version = "0.11.0"
 async-trait = "0.1"
 bytes = "1"
 futures = "0.3"
-opendal = { version = "0.60.0", path = "../../core" }
+opendal = { version = "0.60.0", path = "../../rust/opendal" }
 parquet = { version = "60.2", default-features = false, features = [
   "async",
   "arrow",
@@ -39,7 +39,7 @@ parquet = { version = "60.2", default-features = false, features = [
 
 [dev-dependencies]
 arrow = { version = "60.2" }
-opendal = { version = "0.60.0", path = "../../core", features = [
+opendal = { version = "0.60.0", path = "../../rust/opendal", features = [
   "services-fs",
   "services-memory",
   "services-s3",

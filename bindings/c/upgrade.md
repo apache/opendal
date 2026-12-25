@@ -1,5 +1,18 @@
 # Unreleased
 
+## Full-file checksum metadata
+
+Use a matching header and library for two new ABI 2 functions. To request a
+stored checksum, allocate `opts` with `opendal_stat_options_new()`, call
+`opendal_stat_options_set_checksum(opts, true)` and pass `opts` to
+`opendal_operator_stat_with()`. Release it with `opendal_stat_options_free(opts)`.
+The hint defaults to `false`. Services can ignore it or return a checksum by default.
+
+`opendal_metadata_checksum(meta, &digest)` returns a library-owned algorithm
+name and writes raw bytes to `digest`. Free the bytes with
+`opendal_bytes_free(&digest)` after use, including before reusing the output.
+If the checksum is absent, the function returns `NULL` and clears the output.
+
 ## Conditional rename
 
 Use `opendal_operator_rename_with` or `opendal_operator_rename_with_options_and_cancel`

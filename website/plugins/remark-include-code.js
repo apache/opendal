@@ -21,7 +21,7 @@
 // snippets shown in the docs are slices of code that CI actually compiles and
 // runs. Usage in markdown:
 //
-//   ```rust file=core/examples/getting-started/src/main.rs region=quickstart
+//   ```rust file=rust/examples/getting-started/src/main.rs region=quickstart
 //   ```
 //
 // `file` is resolved from the repository root. `region` (optional) extracts the

@@ -60,10 +60,10 @@ bytes or increase `Burst`.
 
 For sequential reads, leave `ReadOptions.Chunk` unset. The layer acquires
 quota as it delivers bytes and can stream ranges larger than `Burst`.
-See the [core throttle migration](https://github.com/apache/opendal/blob/main/core/core/src/docs/upgrade.md#throttlelayer-read-admission).
+See the [core throttle migration](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#throttlelayer-read-admission).
 
 ## Native Alluxio service removal
 
 The .NET binding removes `OpenDAL.ServiceConfig.AlluxioServiceConfig` and
 the `alluxio` scheme. If you use this service, see the
-[Alluxio service migration guidance](https://github.com/apache/opendal/blob/main/core/core/src/docs/upgrade.md#native-alluxio-service-removal).
+[Alluxio service migration guidance](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-alluxio-service-removal).

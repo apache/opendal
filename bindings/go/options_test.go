@@ -60,6 +60,7 @@ var (
 	_ func(contentType string) WithStatFn        = StatWithOverrideContentType
 	_ func(cacheControl string) WithStatFn       = StatWithOverrideCacheControl
 	_ func(contentDisposition string) WithStatFn = StatWithOverrideContentDisposition
+	_ func(checksum bool) WithStatFn             = StatWithChecksum
 )
 
 // The delete options released before options.go was generated from core.
@@ -89,6 +90,7 @@ var (
 	_ func(limit uint64) WithReadFn              = ReadWithLimit
 	_ func(offset, length uint64) WithReadFn     = ReadWithRange
 	_ func(offset uint64) WithReadFn             = ReadWithRangeFrom
+	_ func(length uint64) WithReadFn             = ReadWithRangeSuffix
 	_ func(version string) WithReadFn            = ReadWithVersion
 	_ func(ifMatch string) WithReadFn            = ReadWithIfMatch
 	_ func(ifNoneMatch string) WithReadFn        = ReadWithIfNoneMatch
@@ -207,13 +209,12 @@ func TestListOptionsExportedSet(t *testing.T) {
 	}
 }
 
-// TestStatOptionsExportedSet fails when the generator adds or drops a stat
-// option, such as exposing `checksum` as StatWithChecksum.
+// TestStatOptionsExportedSet fails when the generator adds or drops a stat option.
 func TestStatOptionsExportedSet(t *testing.T) {
 	options := exportedFuncs(t, "StatWith")
 	want := []string{
-		"StatWithIfMatch", "StatWithIfModifiedSince", "StatWithIfNoneMatch", "StatWithIfUnmodifiedSince",
-		"StatWithIfVersionMatch", "StatWithIfVersionNotMatch",
+		"StatWithChecksum", "StatWithIfMatch", "StatWithIfModifiedSince", "StatWithIfNoneMatch",
+		"StatWithIfUnmodifiedSince", "StatWithIfVersionMatch", "StatWithIfVersionNotMatch",
 		"StatWithOverrideCacheControl", "StatWithOverrideContentDisposition", "StatWithOverrideContentType",
 		"StatWithVersion",
 	}
@@ -251,7 +252,7 @@ func TestReadOptionsExportedSet(t *testing.T) {
 		"ReadWithIfMatch", "ReadWithIfModifiedSince", "ReadWithIfNoneMatch", "ReadWithIfUnmodifiedSince",
 		"ReadWithIfVersionMatch", "ReadWithIfVersionNotMatch", "ReadWithLimit",
 		"ReadWithOverrideCacheControl", "ReadWithOverrideContentDisposition", "ReadWithOverrideContentType",
-		"ReadWithRange", "ReadWithRangeFrom", "ReadWithVersion",
+		"ReadWithRange", "ReadWithRangeFrom", "ReadWithRangeSuffix", "ReadWithVersion",
 	}
 	if !slices.Equal(options, want) {
 		t.Fatalf("exported read options = %v, want %v", options, want)
@@ -531,6 +532,7 @@ func TestStatOptionsOnMemory(t *testing.T) {
 		opts []WithStatFn
 	}{
 		{"none", nil},
+		{"checksum", []WithStatFn{StatWithChecksum(true)}},
 		{"overrides", []WithStatFn{
 			StatWithOverrideContentType("text/plain"),
 			StatWithOverrideCacheControl("no-cache"),
@@ -577,11 +579,14 @@ func TestStatOptionsOnMemory(t *testing.T) {
 }
 
 // TestStatOptionsReachC checks the values passed to C, including empty
-// strings and timestamps in Unix milliseconds. Omitted options skip setters.
+// strings, timestamps in Unix milliseconds and the default checksum hint.
 func TestStatOptionsReachC(t *testing.T) {
 	got := map[string]any{}
 	ffi := &bindings{}
 	ffi.cStatOptionsNew = func() *opendalStatOptions { return &opendalStatOptions{} }
+	ffi.cStatOptionsSetChecksum = func(_ *opendalStatOptions, value bool) {
+		got["checksum"] = value
+	}
 	for name, setter := range map[string]*func(*opendalStatOptions, *byte){
 		"version":                      &ffi.cStatOptionsSetVersion,
 		"if_match":                     &ffi.cStatOptionsSetIfMatch,
@@ -619,6 +624,7 @@ func TestStatOptionsReachC(t *testing.T) {
 		StatWithOverrideContentType("text/plain"),
 		StatWithOverrideCacheControl("no-cache"),
 		StatWithOverrideContentDisposition("attachment"),
+		StatWithChecksum(true),
 	))
 	if err != nil {
 		t.Fatal(err)
@@ -634,6 +640,7 @@ func TestStatOptionsReachC(t *testing.T) {
 		"override_content_type":        "text/plain",
 		"override_cache_control":       "no-cache",
 		"override_content_disposition": "attachment",
+		"checksum":                     true,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("C setters got %v, want %v", got, want)
@@ -649,19 +656,23 @@ func TestStatOptionsReachC(t *testing.T) {
 		StatWithOverrideContentType(""),
 		StatWithOverrideCacheControl(""),
 		StatWithOverrideContentDisposition(""),
+		StatWithChecksum(true), StatWithChecksum(false),
 	))
 	want = map[string]any{
 		"version": "", "if_match": "", "if_none_match": "",
 		"if_version_match": "", "if_version_not_match": "",
 		"override_content_type": "", "override_cache_control": "", "override_content_disposition": "",
+		"checksum": false,
 	}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("empty strings reached C setters %v, err %v, want %v", got, err, want)
 	}
 
 	clear(got)
-	if _, err := newOpendalStatOptions(ffi, parseStatOptions()); err != nil || len(got) != 0 {
-		t.Fatalf("no options reached C setters %v, err %v", got, err)
+	_, err = newOpendalStatOptions(ffi, parseStatOptions())
+	want = map[string]any{"checksum": false}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("default options reached C setters %v, err %v, want %v", got, err, want)
 	}
 }
 
@@ -910,6 +921,15 @@ func TestReadOptionsOnMemory(t *testing.T) {
 		{"range_shorter_than_limit", "file", []WithReadFn{ReadWithRange(2, 2), ReadWithLimit(3)}, "23"},
 		{"short_read", "file", []WithReadFn{ReadWithRange(14, 8), ReadWithLimit(8)}, "ef"},
 		{"range_from", "file", []WithReadFn{ReadWithRangeFrom(12)}, "cdef"},
+		{"suffix", "file", []WithReadFn{ReadWithRangeSuffix(4)}, "cdef"},
+		{"suffix_zero", "missing", []WithReadFn{ReadWithRangeSuffix(0)}, ""},
+		{"suffix_longer_than_file", "file", []WithReadFn{ReadWithRangeSuffix(20)}, "0123456789abcdef"},
+		{"suffix_chunked", "file", []WithReadFn{ReadWithRangeSuffix(5), ReadWithChunk(2)}, "bcdef"},
+		{"limit_with_suffix", "file", []WithReadFn{ReadWithRangeSuffix(5), ReadWithLimit(2)}, "bc"},
+		{"suffix_after_range", "file", []WithReadFn{ReadWithRange(2, 3), ReadWithRangeSuffix(4)}, "cdef"},
+		{"suffix_after_range_from", "file", []WithReadFn{ReadWithRangeFrom(12), ReadWithRangeSuffix(2)}, "ef"},
+		{"range_after_suffix", "file", []WithReadFn{ReadWithRangeSuffix(4), ReadWithRange(2, 3)}, "234"},
+		{"range_from_after_suffix", "file", []WithReadFn{ReadWithRangeSuffix(2), ReadWithRangeFrom(12)}, "cdef"},
 		{"last_range_wins", "file", []WithReadFn{ReadWithRangeFrom(12), ReadWithRange(2, 3)}, "234"},
 		{"last_range_from_wins", "file", []WithReadFn{ReadWithRange(2, 3), ReadWithRangeFrom(12)}, "cdef"},
 		{"offset_at_end", "file", []WithReadFn{ReadWithRangeFrom(16)}, ""},
@@ -961,6 +981,7 @@ func TestReadOptionsOnMemory(t *testing.T) {
 		{"if_version_not_match", "file", []WithReadFn{ReadWithIfVersionNotMatch("v1")}, CodeUnsupported},
 		{"if_modified_since", "file", []WithReadFn{ReadWithIfModifiedSince(now)}, CodeUnsupported},
 		{"if_unmodified_since", "file", []WithReadFn{ReadWithIfUnmodifiedSince(now)}, CodeUnsupported},
+		{"suffix_zero_if_match", "missing", []WithReadFn{ReadWithRangeSuffix(0), ReadWithIfMatch(`"etag"`)}, CodeUnsupported},
 		{"empty_range_if_match", "missing", []WithReadFn{ReadWithRange(0, 0), ReadWithIfMatch(`"etag"`)}, CodeUnsupported},
 		{"out_of_range_time", "file", []WithReadFn{ReadWithIfModifiedSince(time.Date(100000, 1, 1, 0, 0, 0, 0, time.UTC))}, CodeConfigInvalid},
 		{"length_past_end", "file", []WithReadFn{ReadWithRange(10, 100)}, CodeUnexpected},
@@ -997,6 +1018,9 @@ func TestReadOptionsReachC(t *testing.T) {
 	}
 	ffi.cReadOptionsSetRangeFrom = func(_ *opendalReadOptions, offset uint64) {
 		got["range_from"] = offset
+	}
+	ffi.cReadOptionsSetRangeSuffix = func(_ *opendalReadOptions, length uint64) {
+		got["range_suffix"] = length
 	}
 	for name, setter := range map[string]*func(*opendalReadOptions, *byte){
 		"version":                      &ffi.cReadOptionsSetVersion,
@@ -1110,6 +1134,13 @@ func TestReadOptionsReachC(t *testing.T) {
 	}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("zero options reached C setters %v, err %v, want %v", got, err, want)
+	}
+
+	clear(got)
+	_, err = newOpendalReadOptions(ffi, parseReadOptions(ReadWithRange(1, 2), ReadWithRangeSuffix(0)))
+	want = map[string]any{"range_suffix": uint64(0)}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("suffix reached C setters %v, err %v, want %v", got, err, want)
 	}
 
 	clear(got)

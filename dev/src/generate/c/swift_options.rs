@@ -1,0 +1,115 @@
+// Licensed to the Apache Software Foundation (ASF) under one
+// or more contributor license agreements.  See the NOTICE file
+// distributed with this work for additional information
+// regarding copyright ownership.  The ASF licenses this file
+// to you under the Apache License, Version 2.0 (the
+// "License"); you may not use this file except in compliance
+// with the License.  You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+//! Swift value types for operation options backed by the generated C setters.
+
+use std::path::Path;
+
+use anyhow::{Context, Result, ensure};
+use minijinja::value::Serde;
+use minijinja::{Environment, context};
+use serde::Serialize;
+
+use super::{lower_first, to_pascal};
+use crate::generate::core_options::{self, OptionKind, OptionsStruct};
+use crate::generate::rustdoc::rewrite_code_spans;
+
+#[derive(Clone, Debug, Serialize)]
+struct Field {
+    name: String,
+    ty: &'static str,
+    default: &'static str,
+    doc: Vec<String>,
+}
+
+pub(super) fn generate(workspace: &Path, names: &[&str]) -> Result<()> {
+    let parsed = core_options::parse(&workspace.join("rust/core/src/types/options.rs"))?;
+    let directory = workspace.join("bindings/swift/OpenDAL/Sources/OpenDAL");
+    for name in names {
+        let options = parsed
+            .iter()
+            .find(|item| item.name == *name)
+            .with_context(|| format!("missing core {name}"))?;
+        std::fs::write(directory.join(format!("{name}.swift")), render(options)?)?;
+    }
+    Ok(())
+}
+
+fn render(options: &OptionsStruct) -> Result<String> {
+    ensure!(
+        !options.has_unmirrored_fields,
+        "unhandled field in {}",
+        options.name
+    );
+    let mut fields = Vec::new();
+    for field in &options.fields {
+        let (ty, default) = match field.kind {
+            OptionKind::Bool => ("Bool", "false"),
+            OptionKind::Usize => ("UInt", "0"),
+            OptionKind::OptionUsize => ("UInt?", "nil"),
+            OptionKind::OptionString => ("String?", "nil"),
+            kind => anyhow::bail!(
+                "unsupported Swift option {}.{}: {kind:?}",
+                options.name,
+                field.name
+            ),
+        };
+        fields.push(Field {
+            name: lower_first(&to_pascal(&field.name)),
+            ty,
+            default,
+            doc: swift_docs(&field.doc),
+        });
+    }
+    let rendered = Environment::new().render_str(
+        include_str!("options_swift.j2"),
+        context!(
+            name => &options.name,
+            doc => swift_docs(&options.doc),
+            fields => Serde(&fields)
+        ),
+    )?;
+    Ok(format!("{rendered}\n"))
+}
+
+fn swift_docs(lines: &[String]) -> Vec<String> {
+    lines
+        .iter()
+        .map(|line| {
+            rewrite_code_spans(line, |span| {
+                let path = span.strip_prefix("crate::").unwrap_or(span);
+                if let Some(name) = path.strip_prefix("Capability::") {
+                    return Some(format!("Capability.{}", lower_first(&to_pascal(name))));
+                }
+                Some(
+                    match path {
+                        "Deleter" => "BlockingDeleter",
+                        "Self::recursive" => "recursive",
+                        "start_after" => "startAfter",
+                        "layers::SimulateLayer" => "SimulateLayer",
+                        "ErrorKind::NotFound" => "OPENDAL_NOT_FOUND",
+                        "ErrorKind::ConditionNotMatch" => "OPENDAL_CONDITION_NOT_MATCH",
+                        "ErrorKind::Unsupported" => "OPENDAL_UNSUPPORTED",
+                        "ErrorKind::ConfigInvalid" => "OPENDAL_CONFIG_INVALID",
+                        _ => return None,
+                    }
+                    .to_owned(),
+                )
+            })
+        })
+        .collect()
+}

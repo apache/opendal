@@ -20,6 +20,7 @@
 //! C bindings and the Go and Swift views of the C capability ABI.
 
 mod options;
+mod swift_options;
 
 use super::capability::{self, ManifestKind};
 use super::checksum;
@@ -88,6 +89,7 @@ struct MetadataAccessor {
 pub fn generate(workspace_dir: &Path) -> Result<()> {
     generate_capability(workspace_dir)?;
     generate_metadata(workspace_dir)?;
+    swift_options::generate(workspace_dir, &["RenameOptions"])?;
     options::generate(workspace_dir)
 }
 

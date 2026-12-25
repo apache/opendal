@@ -50,7 +50,7 @@ namespace OpenDAL.ServiceConfig
         /// </summary>
         public string? KerberosPrincipal { get; init; }
         /// <summary>
-        /// NameNode or cluster that the client connects to. - `default`: use `fs.defaultFS` from the Hadoop configuration or `options`. - `hdfs://mycluster`: use a logical nameservice configured in Hadoop. - `hdfs://127.0.0.1:9000`: connect to a single NameNode. - `hdfs://namenode1:9000,namenode2:9000`: connect to an HDFS HA cluster by its addresses. - `viewfs://mycluster`: use the ViewFS mount table `fs.viewfs.mounttable.mycluster.*` from the Hadoop configuration.
+        /// NameNode or cluster that the client connects to. - `default`: use `fs.defaultFS` from the Hadoop configuration or `options`. - `hdfs://mycluster`: use a logical nameservice configured in Hadoop. For a delegation token issued to `ha-hdfs:mycluster`, use this URI or `default` if `fs.defaultFS` points to `hdfs://mycluster`. - `hdfs://127.0.0.1:9000`: connect to a single NameNode. - `hdfs://namenode1:9000,namenode2:9000`: connect to an HDFS HA cluster by its addresses. - `viewfs://mycluster`: use the ViewFS mount table `fs.viewfs.mounttable.mycluster.*` from the Hadoop configuration.
         /// </summary>
         public string? NameNode { get; init; }
         /// <summary>

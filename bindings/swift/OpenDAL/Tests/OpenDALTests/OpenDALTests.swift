@@ -100,6 +100,45 @@ final class OpenDALTests: XCTestCase {
         }
     }
 
+    func testBlockingReaderSeeksAndResumesReading() throws {
+        let op = try Operator(scheme: "memory")
+        var data = Data([10, 20, 30, 40])
+        try op.blockingWrite(&data, to: "file")
+        let reader = try op.blockingReader("file")
+
+        var byte: UInt8 = 0
+        try withUnsafeMutableBytes(of: &byte) { buffer in
+            XCTAssertEqual(try reader.seek(1, from: .start), 1)
+            XCTAssertEqual(try reader.read(into: buffer), 1)
+            XCTAssertEqual(buffer[0], 20)
+
+            XCTAssertEqual(try reader.seek(-2, from: .current), 0)
+            XCTAssertEqual(try reader.read(into: buffer), 1)
+            XCTAssertEqual(buffer[0], 10)
+
+            XCTAssertEqual(try reader.seek(-1, from: .end), 3)
+            XCTAssertEqual(try reader.read(into: buffer), 1)
+            XCTAssertEqual(buffer[0], 40)
+            XCTAssertEqual(try reader.read(into: buffer), 0)
+
+            XCTAssertEqual(try reader.seek(0, from: .start), 0)
+            XCTAssertEqual(try reader.read(into: buffer), 1)
+            XCTAssertEqual(buffer[0], 10)
+        }
+    }
+
+    func testBlockingReaderSeekErrors() throws {
+        let op = try Operator(scheme: "memory")
+        let reader = try op.blockingReader("missing")
+
+        XCTAssertThrowsError(try reader.seek(-1, from: .start)) { error in
+            XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_UNEXPECTED.rawValue)
+        }
+        XCTAssertThrowsError(try reader.seek(0, from: .end)) { error in
+            XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_NOT_FOUND.rawValue)
+        }
+    }
+
     func testBlockingReaderThrowsOnFirstNonemptyReadOfMissingFile() throws {
         let op = try Operator(scheme: "memory")
         let reader = try op.blockingReader("missing")

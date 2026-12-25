@@ -170,7 +170,18 @@ while true {
 }
 ```
 
-Opening and reading can both throw `OperatorError`. Release the reader when
+Use `seek(_:from:)` to move relative to `.start`, `.current`, or `.end`.
+It returns the new byte position from the start of the file. Seeking from
+`.end` may require a stat request to determine the file size.
+
+```swift
+// Read the last two bytes of the four-byte demo file.
+let position = try reader.seek(-2, from: .end)
+let count = try buffer.withUnsafeMutableBytes { try reader.read(into: $0) }
+print(position, buffer.prefix(count))  // 2 [3, 4]
+```
+
+Opening, reading, and seeking can throw `OperatorError`. Release the reader when
 you finish or stop early.
 
 ## Copy a file in steps

@@ -1,7 +1,7 @@
 ---
 sidebar_label: Overview
 slug: /
-description: Read byte ranges, stream large files, and configure multipart uploads to S3 with Apache OpenDAL.
+description: Read byte ranges, stream large files, and upload large objects to S3 in parts with Apache OpenDAL.
 ---
 
 # Welcome to Apache OpenDAL™

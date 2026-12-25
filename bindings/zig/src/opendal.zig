@@ -162,6 +162,41 @@ pub const Operator = struct {
         }
     }
 
+    /// Creates a deleter that runs one backend task at a time.
+    pub fn deleter(self: *const Operator) !Deleter {
+        return self.deleterWith(null);
+    }
+
+    /// Creates a deleter with the supplied options, or the defaults for `null`.
+    /// The caller can reuse or free `options` as soon as this call returns.
+    ///
+    /// `concurrent` sets the maximum number of in-flight backend tasks.
+    /// Defaults to `0`. Both `0` and `1` run one backend task at a time. Each
+    /// task handles an individual deletion or one batch when the service
+    /// supports batching. A service can use multiple requests to process a
+    /// single task.
+    ///
+    /// A cleanup job can remove expired exports with up to two tasks in flight.
+    ///
+    /// ```zig
+    /// const opts = opendal.c.opendal_deleter_options_new() orelse return error.OutOfMemory;
+    /// defer opendal.c.opendal_deleter_options_free(opts);
+    /// opendal.c.opendal_deleter_options_set_concurrent(opts, 2);
+    /// var cleanup = try op.deleterWith(opts);
+    /// defer cleanup.deinit();
+    /// try cleanup.delete("exports/january.csv");
+    /// try cleanup.delete("exports/february.csv");
+    /// try cleanup.flush();
+    /// ```
+    pub fn deleterWith(self: *const Operator, options: ?*const c.opendal_deleter_options) !Deleter {
+        var handle: [*c]c.opendal_deleter = null;
+        if (c.opendal_operator_deleter_with_options(self.inner, options, null, &handle)) |err| {
+            defer c.opendal_error_free(err);
+            return errorFromCode(err.*.code);
+        }
+        return .{ .inner = handle };
+    }
+
     /// Restores `path` from its latest deleted state.
     pub fn restore(self: *const Operator, path: [:0]const u8) !void {
         return self.restoreWith(path, null);
@@ -416,6 +451,42 @@ pub const Entry = struct {
     }
 };
 
+/// Submits paths for deletion, using batches when the service supports them.
+/// Calls on the same handle must run one at a time. A submission may delete
+/// immediately or buffer work. Call `flush` before `deinit` to finish it.
+pub const Deleter = struct {
+    inner: *c.opendal_deleter,
+
+    /// Releases the handle and discards buffered work. Requests already
+    /// sent to the service may still complete.
+    pub fn deinit(self: *Deleter) void {
+        c.opendal_deleter_free(self.inner);
+    }
+
+    /// Submits `path` with default delete options.
+    pub fn delete(self: *Deleter, path: [:0]const u8) !void {
+        return self.deleteWith(path, null);
+    }
+
+    /// Submits `path` with per-path options, or the defaults for `null`.
+    /// The caller owns `options` and can free them when this call returns.
+    pub fn deleteWith(self: *Deleter, path: [:0]const u8, options: ?*const c.opendal_delete_options) !void {
+        if (c.opendal_deleter_delete_with(self.inner, path.ptr, options)) |err| {
+            defer c.opendal_error_free(err);
+            return errorFromCode(err.*.code);
+        }
+    }
+
+    /// Waits for pending deletions and keeps the deleter usable.
+    /// If a batch fails, call `flush` again to retry pending paths.
+    pub fn flush(self: *Deleter) !void {
+        if (c.opendal_deleter_flush(self.inner)) |err| {
+            defer c.opendal_error_free(err);
+            return errorFromCode(err.*.code);
+        }
+    }
+};
+
 pub const Metadata = struct {
     inner: *c.opendal_metadata,
 
@@ -590,6 +661,7 @@ test "Semantic Analyzer" {
     testing.refAllDecls(OperatorInfo);
     testing.refAllDecls(Lister);
     testing.refAllDecls(Entry);
+    testing.refAllDecls(Deleter);
     testing.refAllDecls(Metadata);
 }
 
@@ -889,6 +961,55 @@ test "deleteWith preserves the file when a condition is unsupported" {
     c.opendal_delete_options_set_if_match(options, "\"etag\"");
     try testing.expectError(error.Unsupported, op.deleteWith("file.txt", options));
     try testing.expect(try op.exists("file.txt"));
+}
+
+test "deleter applies per-path options and stays usable after flush" {
+    var op = try Operator.init("memory", null);
+    defer op.deinit();
+    try op.write("logs/old.txt", "remove");
+    try op.write("logs-archive/keep.txt", "keep");
+    try op.write("temp.txt", "remove");
+
+    var cleanup = try op.deleter();
+    defer cleanup.deinit();
+    try testing.expectError(error.Unexpected, cleanup.delete("logs/"));
+
+    const opts = c.opendal_delete_options_new() orelse return error.OutOfMemory;
+    defer c.opendal_delete_options_free(opts);
+    c.opendal_delete_options_set_recursive(opts, true);
+    try cleanup.deleteWith("logs/", opts);
+    try cleanup.flush();
+    try testing.expect(!try op.exists("logs/old.txt"));
+    try testing.expect(try op.exists("logs-archive/keep.txt"));
+
+    try cleanup.delete("temp.txt");
+    try cleanup.flush();
+    try testing.expect(!try op.exists("temp.txt"));
+}
+
+test "deleterWith reports a concurrent deletion failure at flush and retries it" {
+    var op = try Operator.init("memory", null);
+    defer op.deinit();
+    try op.createDir("logs/");
+    try op.write("logs/file.txt", "keep");
+
+    var cleanup = blk: {
+        const opts = c.opendal_deleter_options_new() orelse return error.OutOfMemory;
+        defer c.opendal_deleter_options_free(opts);
+        c.opendal_deleter_options_set_concurrent(opts, 2);
+        break :blk try op.deleterWith(opts);
+    };
+    defer cleanup.deinit();
+
+    // Memory rejects a non-empty directory in the backend task.
+    try cleanup.delete("logs/");
+    try testing.expectError(error.Unexpected, cleanup.flush());
+    try testing.expect(try op.exists("logs/file.txt"));
+
+    try op.delete("logs/file.txt");
+    try testing.expect(try op.exists("logs/"));
+    try cleanup.flush();
+    try testing.expect(!try op.exists("logs/"));
 }
 
 test "operator info" {

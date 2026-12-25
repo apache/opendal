@@ -201,6 +201,31 @@ for (Entry entry : op.list("dir/")) {
 }
 ```
 
+## List entries incrementally
+
+`Operator.list` and `AsyncOperator.list` collect the full result. With a source build,
+use `Operator.createLister("dir/")` for a blocking iterator, or pass the same
+`ListOptions` as for `list`. For example, print up to ten paths from a tree.
+
+```java
+import org.apache.opendal.ListOptions;
+import org.apache.opendal.OperatorLister;
+
+ListOptions options = ListOptions.builder().recursive(true).limit(100).build();
+try (OperatorLister lister = op.createLister("dir/", options)) {
+    for (int i = 0; i < 10 && lister.hasNext(); i++) {
+        System.out.println(lister.next().getPath());
+    }
+}
+```
+
+The loop sets the total cap. `limit` hints at the page size and services may
+ignore it. The iterator buffers one Java entry, so repeated `hasNext()` calls
+leave the same entry ready for `next()`. The service may buffer more entries.
+Closing the lister stops further pulls. Close it even after reaching the end,
+independently of the operator that created it. Closing the operator leaves the
+lister usable.
+
 ## Walk a tree recursively
 
 Pass a `ListOptions` with `recursive(true)`:

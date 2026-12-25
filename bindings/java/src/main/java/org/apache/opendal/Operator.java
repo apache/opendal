@@ -271,6 +271,41 @@ public class Operator extends NativeObject {
         useHandle(handle -> removeAll(handle, path));
     }
 
+    /**
+     * Opens a blocking iterator with default listing options.
+     *
+     * @param path directory or prefix to list
+     * @return a lister that the caller must close
+     * @see #createLister(String, ListOptions)
+     */
+    public OperatorLister createLister(String path) {
+        return createLister(path, ListOptions.builder().build());
+    }
+
+    /**
+     * Opens a blocking iterator without collecting the entire listing in Java.
+     * Use try-with-resources to stop early. The lister can outlive this operator.
+     * {@link ListOptions#limit} hints at page size and does not cap the total entry count.
+     * Service errors may surface during iteration.
+     *
+     * @param path directory or prefix to list
+     * @param options the same options as {@link #list(String, ListOptions)}
+     * @return a lister that the caller must close
+     * @throws OpenDALException if options are invalid, listing is unsupported, or opening fails
+     * @throws OpenDALPanicException if native construction panics
+     * @throws IllegalStateException if this operator is closed
+     */
+    public OperatorLister createLister(String path, ListOptions options) {
+        final long lister = withHandle(handle -> {
+            Objects.requireNonNull(path, "path");
+            Objects.requireNonNull(options, "options");
+            return createLister(handle, path, options);
+        });
+        return new OperatorLister(lister);
+    }
+
+    private static native long createLister(long operator, String path, ListOptions options);
+
     public List<Entry> list(String path) {
         return list(path, ListOptions.builder().build());
     }

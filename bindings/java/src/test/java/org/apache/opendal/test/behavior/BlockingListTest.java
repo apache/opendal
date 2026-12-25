@@ -32,6 +32,7 @@ import org.apache.opendal.Entry;
 import org.apache.opendal.ListOptions;
 import org.apache.opendal.Metadata;
 import org.apache.opendal.OpenDALException;
+import org.apache.opendal.OperatorLister;
 import org.apache.opendal.test.condition.OpenDALExceptionCondition;
 import org.assertj.core.util.Lists;
 import org.junit.jupiter.api.BeforeAll;
@@ -127,6 +128,13 @@ public class BlockingListTest extends BehaviorTestBase {
         final List<Entry> entries =
                 op().list(dir, ListOptions.builder().recursive(true).build());
         assertThat(entries).hasSize(4);
+        try (OperatorLister lister = op().createLister(
+                        dir, ListOptions.builder().recursive(true).limit(1).build())) {
+            assertThat(lister)
+                    .toIterable()
+                    .extracting(Entry::getPath)
+                    .containsExactlyInAnyOrder(dir, filePath, dirPath, nestedFile);
+        }
 
         final List<Entry> noRecursiveEntries =
                 op().list(dir, ListOptions.builder().recursive(false).build());

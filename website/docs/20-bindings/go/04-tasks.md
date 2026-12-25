@@ -111,9 +111,15 @@ When Go selects OpenDAL's `Writer.ReadFrom` or `Reader.WriteTo`, the method
 allocates one 256 KiB buffer and reuses it until EOF or an error. It returns the
 number of bytes written, including any bytes written before an error.
 
-Both methods leave the streams open. Call `w.Close(ctx)` to complete the write
-and get the object's metadata. Check both the copy and close errors. Close the
-reader after use.
+Both methods leave the streams open. Close the reader after use.
+
+When uploading to an OpenDAL `Writer`, call `w.Close(ctx)` only after the copy
+succeeds. Check the close error before using the returned metadata. Closing
+after a source error can commit a partial upload.
+
+If the copy fails, call `w.Abort(cleanupCtx)` with a context that is still
+active. Report any abort error alongside the copy error. The service may
+leave partial data at the destination.
 
 `io.CopyBuffer` also uses the method's own buffer when it selects either
 OpenDAL copy method.

@@ -36,6 +36,22 @@ op = opendal.Operator("fs", root="/tmp/opendal")
 
 Use `opendal.AsyncOperator` with the same arguments for the async API.
 
+## Build from a URI
+
+Use `from_uri` when your application already has a storage URI. For S3,
+the host names the bucket and the path sets the operator's root. Pass
+service options in the query string or as string keyword arguments.
+
+```python
+import opendal
+
+op = opendal.Operator.from_uri("s3://my-bucket/reports?region=us-east-1")
+async_op = opendal.AsyncOperator.from_uri("s3://my-bucket/reports", region="us-east-1")
+```
+
+Both operators resolve `summary.csv` to `reports/summary.csv` in `my-bucket`.
+Keep credentials out of URIs that may appear in logs.
+
 ## Credentials
 
 Credentials are just more configuration keys. Set them as keyword arguments — for

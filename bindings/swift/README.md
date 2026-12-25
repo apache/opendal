@@ -208,6 +208,20 @@ Each step reports a best-effort byte count, which can be zero. A service can
 finish on the first call and return `nil` immediately. Call `abort()` if you
 stop early or a step fails. Releasing the copier only frees its handle.
 
+Both methods accept `CopyOptions`. To archive a report only when the destination
+is absent, check the service capability and set `ifNotExists`.
+
+```swift
+if op.capability().copyWithIfNotExists {
+    let options = CopyOptions(ifNotExists: true)
+    try op.blockingCopy("report.csv", to: "archive/report.csv", options: options)
+}
+```
+
+An existing destination fails this conditional copy with `OPENDAL_CONDITION_NOT_MATCH`.
+Use `sourceVersion` to select a source version. Set `replaceMetadata` to `true`
+when passing `userMetadata`, `contentType` or `contentLanguage`.
+
 ## List entries
 
 Use `blockingLister` to open a nonrecursive listing. Use a trailing slash

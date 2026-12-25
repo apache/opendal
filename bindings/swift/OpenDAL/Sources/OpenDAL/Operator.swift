@@ -412,10 +412,20 @@ public class Operator {
     /// directory paths, identical normalized paths, or embedded NUL characters
     /// (U+0000) in either path.
     public func blockingCopy(_ source: String, to destination: String) throws {
+        try blockingCopy(source, to: destination, options: CopyOptions())
+    }
+
+    /// Copies a file with the supplied conditions, metadata and execution options.
+    /// Throws `OperatorError` if the copy fails or a path or option contains a NUL character.
+    @_disfavoredOverload
+    public func blockingCopy(_ source: String, to destination: String, options: CopyOptions) throws {
         try Self.validatePath(source)
         try Self.validatePath(destination)
 
-        if let err = opendal_operator_copy(nativeOp, source, destination) {
+        let nativeOptions = opendal_copy_options_new()
+        defer { opendal_copy_options_free(nativeOptions) }
+        try options.apply(to: nativeOptions)
+        if let err = opendal_operator_copy_with(nativeOp, source, destination, nativeOptions) {
             throw OperatorError(consuming: err)
         }
     }
@@ -425,11 +435,23 @@ public class Operator {
     /// The service must support copy. Throws `OperatorError` if opening fails
     /// or either path contains a NUL character (U+0000).
     public func blockingCopier(_ source: String, to destination: String) throws -> BlockingCopier {
+        try blockingCopier(source, to: destination, options: CopyOptions())
+    }
+
+    /// Opens a copy with the supplied options. Call `next()` until it returns `nil`.
+    /// Throws `OperatorError` if opening fails or a path or option contains a NUL character.
+    @_disfavoredOverload
+    public func blockingCopier(
+        _ source: String, to destination: String, options: CopyOptions
+    ) throws -> BlockingCopier {
         try Self.validatePath(source)
         try Self.validatePath(destination)
 
+        let nativeOptions = opendal_copy_options_new()
+        defer { opendal_copy_options_free(nativeOptions) }
+        try options.apply(to: nativeOptions)
         var result: UnsafeMutablePointer<opendal_copier>? = nil
-        if let err = opendal_operator_copier(nativeOp, source, destination, &result) {
+        if let err = opendal_operator_copier_with(nativeOp, source, destination, nativeOptions, &result) {
             throw OperatorError(consuming: err)
         }
         guard let copier = result else {
@@ -458,6 +480,69 @@ public class Operator {
                 code: OPENDAL_UNEXPECTED,
                 message: "Path contains a NUL character (U+0000)."
             )
+        }
+    }
+}
+
+private extension CopyOptions {
+    func apply(to options: OpaquePointer?) throws {
+        for (name, value) in [
+            ("ifMatch", ifMatch), ("ifNoneMatch", ifNoneMatch),
+            ("ifVersionMatch", ifVersionMatch), ("ifVersionNotMatch", ifVersionNotMatch),
+            ("sourceVersion", sourceVersion), ("contentType", contentType),
+            ("contentLanguage", contentLanguage),
+        ] where value?.utf8.contains(0) == true {
+            throw OperatorError(code: OPENDAL_UNEXPECTED, message: "\(name) contains a NUL character (U+0000).")
+        }
+
+        opendal_copy_options_set_if_not_exists(options, ifNotExists)
+        opendal_copy_options_set_if_match(options, ifMatch)
+        opendal_copy_options_set_if_none_match(options, ifNoneMatch)
+        opendal_copy_options_set_if_version_match(options, ifVersionMatch)
+        opendal_copy_options_set_if_version_not_match(options, ifVersionNotMatch)
+        ifNotChanged?.withNativeMetadata { opendal_copy_options_set_if_not_changed(options, $0) }
+        opendal_copy_options_set_source_version(options, sourceVersion)
+        opendal_copy_options_set_replace_metadata(options, replaceMetadata)
+        if let userMetadata {
+            try setUserMetadata(userMetadata, on: options)
+        }
+        opendal_copy_options_set_content_type(options, contentType)
+        opendal_copy_options_set_content_language(options, contentLanguage)
+        if let sourceContentLengthHint {
+            opendal_copy_options_set_source_content_length_hint(options, sourceContentLengthHint)
+        }
+        opendal_copy_options_set_concurrent(options, concurrent)
+        if let chunk {
+            opendal_copy_options_set_chunk(options, chunk)
+        }
+    }
+
+    func setUserMetadata(_ metadata: [String: String], on options: OpaquePointer?) throws {
+        // C distinguishes an empty map from a null pointer, which clears the option.
+        if metadata.isEmpty {
+            var placeholder = opendal_write_user_metadata_pair()
+            opendal_copy_options_set_user_metadata(options, &placeholder, 0)
+            return
+        }
+
+        var strings = [CChar]()
+        var offsets = [(key: Int, value: Int)]()
+        for (key, value) in metadata {
+            guard !key.utf8.contains(0), !value.utf8.contains(0) else {
+                throw OperatorError(
+                    code: OPENDAL_UNEXPECTED, message: "userMetadata contains a NUL character (U+0000)."
+                )
+            }
+            let keyOffset = strings.count
+            strings.append(contentsOf: key.utf8CString)
+            offsets.append((keyOffset, strings.count))
+            strings.append(contentsOf: value.utf8CString)
+        }
+        strings.withUnsafeBufferPointer { buffer in
+            let pairs = offsets.map {
+                opendal_write_user_metadata_pair(key: buffer.baseAddress! + $0.key, value: buffer.baseAddress! + $0.value)
+            }
+            opendal_copy_options_set_user_metadata(options, pairs, UInt(pairs.count))
         }
     }
 }

@@ -61,6 +61,9 @@ fn render(options: &OptionsStruct) -> Result<String> {
             OptionKind::Bool => ("Bool", "false"),
             OptionKind::Usize => ("UInt", "0"),
             OptionKind::OptionUsize => ("UInt?", "nil"),
+            OptionKind::OptionU64 => ("UInt64?", "nil"),
+            OptionKind::OptionStringMap => ("[String: String]?", "nil"),
+            OptionKind::OptionMetadata => ("Metadata?", "nil"),
             OptionKind::OptionString => ("String?", "nil"),
             kind => anyhow::bail!(
                 "unsupported Swift option {}.{}: {kind:?}",
@@ -99,6 +102,13 @@ fn swift_docs(lines: &[String]) -> Vec<String> {
                     match path {
                         "Deleter" => "BlockingDeleter",
                         "Self::recursive" => "recursive",
+                        "Self::replace_metadata" => "replaceMetadata",
+                        "Self::source_version" => "sourceVersion",
+                        "if_match" => "ifMatch",
+                        "if_version_match" => "ifVersionMatch",
+                        "Some(0)" => "0",
+                        "None" => "nil",
+                        "ErrorKind::Conflict" => "OPENDAL_CONFLICT",
                         "start_after" => "startAfter",
                         "layers::SimulateLayer" => "SimulateLayer",
                         "ErrorKind::NotFound" => "OPENDAL_NOT_FOUND",
@@ -192,6 +202,64 @@ mod tests {
             "Capability.listWithDeleted",
             "OPENDAL_UNSUPPORTED",
             "OPENDAL_CONFIG_INVALID",
+        ] {
+            assert!(swift.contains(&format!("`{token}`")), "missing {token}");
+        }
+    }
+
+    #[test]
+    fn test_copy_options_surface_and_docs() {
+        let workspace = crate::workspace_dir();
+        let options = core_options::parse(&workspace.join("rust/core/src/types/options.rs"))
+            .unwrap()
+            .into_iter()
+            .find(|item| item.name == "CopyOptions")
+            .unwrap();
+        let swift = render(&options).unwrap();
+        let members: Vec<_> = swift
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("public var "))
+            .collect();
+        assert_eq!(
+            members,
+            [
+                "ifNotExists: Bool",
+                "ifMatch: String?",
+                "ifNoneMatch: String?",
+                "ifVersionMatch: String?",
+                "ifVersionNotMatch: String?",
+                "ifNotChanged: Metadata?",
+                "sourceVersion: String?",
+                "replaceMetadata: Bool",
+                "userMetadata: [String: String]?",
+                "contentType: String?",
+                "contentLanguage: String?",
+                "sourceContentLengthHint: UInt64?",
+                "concurrent: UInt",
+                "chunk: UInt?",
+            ]
+        );
+        let docs: Vec<_> = swift
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("///"))
+            .map(str::trim_start)
+            .collect();
+        let expected = std::iter::once(&options.doc)
+            .chain(options.fields.iter().map(|field| &field.doc))
+            .flat_map(|lines| swift_docs(lines))
+            .collect::<Vec<_>>();
+        assert_eq!(docs, expected);
+        for token in [
+            "ifMatch",
+            "ifVersionMatch",
+            "replaceMetadata",
+            "sourceVersion",
+            "Capability.copyWithIfNotExists",
+            "Capability.copyWithUserMetadata",
+            "Capability.copyMultiMinSize",
+            "OPENDAL_CONDITION_NOT_MATCH",
+            "OPENDAL_CONFLICT",
+            "nil",
         ] {
             assert!(swift.contains(&format!("`{token}`")), "missing {token}");
         }

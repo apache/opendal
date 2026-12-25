@@ -41,6 +41,46 @@ final class BlockingCopierTests: XCTestCase {
         }
     }
 
+    func testCopyOptionsRejectEmbeddedNuls() throws {
+        let op = try Operator(scheme: "memory")
+        let invalid = "a\0b"
+        for options in [
+            CopyOptions(ifMatch: invalid), CopyOptions(ifNoneMatch: invalid),
+            CopyOptions(ifVersionMatch: invalid), CopyOptions(ifVersionNotMatch: invalid),
+            CopyOptions(sourceVersion: invalid), CopyOptions(contentType: invalid),
+            CopyOptions(contentLanguage: invalid), CopyOptions(userMetadata: [invalid: "value"]),
+            CopyOptions(userMetadata: ["key": invalid]),
+        ] {
+            XCTAssertThrowsError(try op.blockingCopy("source", to: "dest", options: options)) { error in
+                XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_UNEXPECTED.rawValue)
+            }
+            XCTAssertThrowsError(try op.blockingCopier("source", to: "dest", options: options)) { error in
+                XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_UNEXPECTED.rawValue)
+            }
+        }
+    }
+
+    func testCopyMetadataOptions() throws {
+        let op = try Operator(scheme: "memory")
+        var data = Data([1])
+        try op.blockingWrite(&data, to: "dest")
+        let condition = CopyOptions(ifNotChanged: try op.blockingStat("dest"))
+        // Memory supplies neither a version nor a strong ETag. Metadata overrides
+        // also require replaceMetadata, even for an explicitly empty dictionary.
+        for options in [
+            condition, CopyOptions(userMetadata: [:]),
+            CopyOptions(userMetadata: ["owner": "张", "tag": ""]),
+            CopyOptions(contentType: "text/plain"), CopyOptions(contentLanguage: "fr"),
+        ] {
+            XCTAssertThrowsError(try op.blockingCopy("source", to: "dest", options: options)) { error in
+                XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_CONFIG_INVALID.rawValue)
+            }
+            XCTAssertThrowsError(try op.blockingCopier("source", to: "dest", options: options)) { error in
+                XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_CONFIG_INVALID.rawValue)
+            }
+        }
+    }
+
     func testFileSystemCopyAndAbort() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -55,7 +95,30 @@ final class BlockingCopierTests: XCTestCase {
 
         var data = Data([0, 1, 255])
         try op.blockingWrite(&data, to: "source")
-        let copier = try op.blockingCopier("source", to: "destination")
+        let copy = op.blockingCopy
+        let open = op.blockingCopier
+        try copy("source", "existing")
+        for options in [
+            CopyOptions(ifNotExists: true), CopyOptions(ifMatch: "etag"),
+            CopyOptions(ifNoneMatch: "etag"), CopyOptions(ifVersionMatch: "version"),
+            CopyOptions(ifVersionNotMatch: "version"), CopyOptions(sourceVersion: "version"),
+            CopyOptions(replaceMetadata: true),
+        ] {
+            XCTAssertThrowsError(try op.blockingCopy("source", to: "existing", options: options)) { error in
+                XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_UNSUPPORTED.rawValue)
+            }
+            XCTAssertThrowsError(try op.blockingCopier("source", to: "existing", options: options)) { error in
+                XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_UNSUPPORTED.rawValue)
+            }
+        }
+        let options = CopyOptions(sourceContentLengthHint: UInt64(data.count), concurrent: 2, chunk: 1)
+        try op.blockingCopy("source", to: "single", options: options)
+        XCTAssertEqual(try op.blockingRead("single"), data)
+        let stepwise = try op.blockingCopier("source", to: "stepwise", options: options)
+        XCTAssertNil(try stepwise.next())
+        XCTAssertEqual(try op.blockingRead("stepwise"), data)
+
+        let copier = try open("source", "destination")
         XCTAssertFalse(try op.blockingExists("destination"))
         XCTAssertNil(try copier.next())
         XCTAssertNil(try copier.next())

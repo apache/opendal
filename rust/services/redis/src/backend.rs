@@ -191,36 +191,23 @@ impl Builder for RedisBuilder {
 
         let core = if let Some(endpoints) = self.config.cluster_endpoints.clone() {
             let mut cluster_endpoints: Vec<ConnectionInfo> = Vec::default();
-            let parts: Vec<&str> = endpoints.split(',').collect();
-            for (i, endpoint) in parts.iter().enumerate() {
-                // A comma in a password splits it, so the "@" that ends the
-                // credentials may be in a later part that has no supported scheme.
-                let splits_credentials = parts[i + 1..]
-                    .iter()
-                    .take_while(|part| {
-                        let trimmed =
-                            part.trim_start_matches(|c: char| c.is_whitespace() || c.is_control());
-                        ![
-                            "tcp://",
-                            "redis://",
-                            "rediss://",
-                            "unix://",
-                            "redis+unix://",
-                        ]
-                        .iter()
-                        .any(|scheme| {
-                            trimmed
-                                .get(..scheme.len())
-                                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(scheme))
-                        })
-                    })
-                    .any(|part| part.contains('@'));
-                let redacted = if splits_credentials {
+            let last_at = endpoints.rfind('@');
+            let mut offset = 0;
+            for (i, endpoint) in endpoints.split(',').enumerate() {
+                // A comma in a password can split credentials across fragments,
+                // leaving no "@" in the failing fragment itself. Even a later
+                // fragment starting with a recognized scheme and "@" is
+                // ambiguous, so redact conservatively and report the index.
+                let redacted = if last_at.is_some_and(|at| at > offset + endpoint.len()) {
                     "[REDACTED]".to_string()
                 } else {
                     redact_endpoint(endpoint)
                 };
-                cluster_endpoints.push(self.parse_connection_info(endpoint, &redacted)?);
+                cluster_endpoints.push(
+                    self.parse_connection_info(endpoint, &redacted)
+                        .map_err(|err| err.with_context("endpoint_index", i.to_string()))?,
+                );
+                offset += endpoint.len() + 1;
             }
             let mut client_builder = ClusterClientBuilder::new(cluster_endpoints);
             if self.config.read_from_replicas {
@@ -865,25 +852,37 @@ mod tests {
             (
                 "redis://127.0.0.1, redis://test-user:test-secret@127.0.0.2",
                 " redis://[REDACTED]@127.0.0.2",
+                1,
             ),
             // The comma in the password splits it into two endpoints.
             (
                 "redis://test-user:test-secret ,rest@127.0.0.1",
                 "[REDACTED]",
+                0,
             ),
             // A later fragment of the password may contain "://" before "@".
             (
                 "redis://test-user:test-secret ,rest://x@127.0.0.1",
                 "[REDACTED]",
+                0,
             ),
-            // The next endpoint has its own credentials.
+            // A later fragment starting with a recognized scheme and "@" is
+            // still ambiguous with a password containing a comma.
+            (
+                "redis://test-user:test-secret ,redis://other-user:other-secret@127.0.0.1:6379",
+                "[REDACTED]",
+                0,
+            ),
+            // The next endpoint has its own credentials, so the earlier
+            // fragment is conservatively redacted and identified by index.
             (
                 "redis://bad host,redis://test-user:test-secret@127.0.0.1",
-                "redis://bad host",
+                "[REDACTED]",
+                0,
             ),
         ];
 
-        for (endpoints, expected) in cases {
+        for (endpoints, expected, expected_index) in cases {
             let err = RedisBuilder::default()
                 .cluster_endpoints(endpoints)
                 .build()
@@ -895,7 +894,11 @@ mod tests {
                     rendered.contains(&format!("endpoint: {expected}")),
                     "{rendered}"
                 );
-                for secret in ["test-user", "test-secret"] {
+                assert!(
+                    rendered.contains(&format!("endpoint_index: {expected_index}")),
+                    "{rendered}"
+                );
+                for secret in ["test-user", "test-secret", "other-user", "other-secret"] {
                     assert!(!rendered.contains(secret), "{rendered}");
                 }
             }

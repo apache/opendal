@@ -21,12 +21,12 @@
 #![deny(missing_docs)]
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::future::Future;
+use std::future::{Future, poll_fn};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::task::Poll;
 use std::time::Duration;
 
-use futures::future::Either;
 use futures::future::select;
 use opendal_core::raw::*;
 use opendal_core::*;
@@ -132,10 +132,12 @@ pub enum TimeoutOperation {
 /// the timeout bounds:
 ///
 /// - Adding `TimeoutLayer` before `RetryLayer` applies the timeout to each
-///   individual attempt so `RetryLayer` can retry timed-out attempts. Because an
-///   inner `TimeoutLayer` drops the in-flight future on timeout, an outer
-///   `RetryLayer` retrying a timed-out write can similarly replay a partially
-///   written buffer on streaming or append backends.
+///   individual attempt. When a deadline cancels a writer's `write`, `copy_from`,
+///   or `close`, the error is non-temporary because the call may have made
+///   progress. At the deadline the layer gives the writer one final poll so a
+///   concurrent part can report its own timeout. `RetryLayer` can still retry
+///   timed-out `abort` calls and temporary errors returned by the writer,
+///   including recoverable part timeouts.
 /// - Adding `TimeoutLayer` after `RetryLayer` bounds total time across all
 ///   retries of one call without losing `RetryLayer` handle state.
 ///
@@ -150,7 +152,7 @@ pub enum TimeoutOperation {
 /// #
 /// # fn main() -> Result<()> {
 /// let op = Operator::new(services::Memory::default())?
-///     // Time out each retry attempt so RetryLayer can retry it.
+///     // Apply a deadline to each attempt.
 ///     .layer(TimeoutLayer::default().with_io_timeout(Duration::from_secs(10)))
 ///     .layer(RetryLayer::default())
 ///     // Optional outer deadline across all retries of one call.
@@ -320,14 +322,7 @@ impl TimeoutService {
             .get(&op)
             .copied()
             .unwrap_or(self.config.timeout);
-        execute_with_timeout(
-            ctx.executor().inner(),
-            timeout,
-            op.into_static(),
-            "operation timeout reached",
-            fut,
-        )
-        .await
+        execute_with_timeout(ctx.executor(), timeout, TimeoutKind::Service(op), fut).await
     }
 
     fn io_context(&self, ctx: &OperationContext, op: Operation) -> (Duration, OperationContext) {
@@ -587,15 +582,14 @@ impl<R> TimeoutWrapper<R> {
         op: Operation,
         fut: F,
     ) -> Result<T> {
-        execute_with_timeout(
-            executor.inner(),
-            timeout,
-            op.into_static(),
-            "io operation timeout reached",
-            fut,
-        )
-        .await
+        execute_with_timeout(executor, timeout, TimeoutKind::Io(op), fut).await
     }
+}
+
+enum TimeoutKind {
+    Service(Operation),
+    Io(Operation),
+    WriterMutation,
 }
 
 fn timer(executor: &dyn Execute, duration: Duration) -> Option<BoxedStaticFuture<()>> {
@@ -606,13 +600,17 @@ fn timer(executor: &dyn Execute, duration: Duration) -> Option<BoxedStaticFuture
 }
 
 async fn execute_with_timeout<F: Future<Output = Result<T>>, T>(
-    executor: &dyn Execute,
+    executor: &Executor,
     duration: Duration,
-    operation: &'static str,
-    message: &'static str,
+    kind: TimeoutKind,
     fut: F,
 ) -> Result<T> {
-    let deadline = timer(executor, duration).ok_or_else(|| {
+    let (operation, message) = match kind {
+        TimeoutKind::Service(op) => (op, "operation timeout reached"),
+        TimeoutKind::Io(op) => (op, "io operation timeout reached"),
+        TimeoutKind::WriterMutation => (Operation::Write, "io operation timeout reached"),
+    };
+    let mut deadline = timer(executor.inner(), duration).ok_or_else(|| {
         Error::new(
             ErrorKind::ConfigInvalid,
             "TimeoutLayer requires Execute::sleep to return a timer on wasm32-unknown-unknown",
@@ -620,13 +618,28 @@ async fn execute_with_timeout<F: Future<Output = Result<T>>, T>(
         .with_operation(operation)
     })?;
     futures::pin_mut!(fut);
-    match select(fut, deadline).await {
-        Either::Left((result, _)) => result,
-        Either::Right(_) => Err(Error::new(ErrorKind::Unexpected, message)
+    let mut expired = false;
+    poll_fn(|cx| {
+        if let Poll::Ready(result) = fut.as_mut().poll(cx) {
+            return Poll::Ready(result);
+        }
+        if !expired {
+            std::task::ready!(deadline.as_mut().poll(cx));
+            if matches!(kind, TimeoutKind::WriterMutation) {
+                // A concurrent part can hit the same deadline. Give its task one
+                // turn to report a recoverable error before cancelling the writer.
+                expired = true;
+                cx.waker().wake_by_ref();
+                return Poll::Pending;
+            }
+        }
+        // Dropping the writer future leaves its progress unknown.
+        Poll::Ready(Err(Error::new(ErrorKind::Unexpected, message)
             .with_operation(operation)
             .with_context("timeout", duration.as_secs_f64().to_string())
-            .set_temporary()),
-    }
+            .with_temporary(!matches!(kind, TimeoutKind::WriterMutation))))
+    })
+    .await
 }
 
 impl<R: oio::ReadStream> oio::ReadStream for TimeoutWrapper<R> {
@@ -673,17 +686,35 @@ impl<R: oio::Read> oio::Read for TimeoutWrapper<R> {
 impl<R: oio::Write> oio::Write for TimeoutWrapper<R> {
     async fn write(&mut self, bs: Buffer) -> Result<()> {
         let fut = self.inner.write(bs);
-        Self::io_timeout(&self.executor, self.timeout, Operation::Write, fut).await
+        execute_with_timeout(
+            &self.executor,
+            self.timeout,
+            TimeoutKind::WriterMutation,
+            fut,
+        )
+        .await
     }
 
     async fn copy_from(&mut self, path: &str, args: OpRead, range: BytesRange) -> Result<()> {
         let fut = self.inner.copy_from(path, args, range);
-        Self::io_timeout(&self.executor, self.timeout, Operation::Write, fut).await
+        execute_with_timeout(
+            &self.executor,
+            self.timeout,
+            TimeoutKind::WriterMutation,
+            fut,
+        )
+        .await
     }
 
     async fn close(&mut self) -> Result<Metadata> {
         let fut = self.inner.close();
-        Self::io_timeout(&self.executor, self.timeout, Operation::Write, fut).await
+        execute_with_timeout(
+            &self.executor,
+            self.timeout,
+            TimeoutKind::WriterMutation,
+            fut,
+        )
+        .await
     }
 
     async fn abort(&mut self) -> Result<()> {

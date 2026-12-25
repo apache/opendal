@@ -322,6 +322,11 @@ struct TailCutConfig {
 /// Active deadlines use the operation context's executor timer. The layer
 /// falls back to Tokio timers when [`Execute::sleep`] returns `None`.
 ///
+/// When a deadline cancels a writer's `write`, `copy_from`, or `close`, the error
+/// is non-temporary because the call may have made progress. Use `Writer::abort`
+/// for cleanup. An outer `RetryLayer` can still retry cancelled `abort` calls
+/// and temporary errors returned by the writer.
+///
 /// Create this layer with [`TailCutLayer::builder()`]. Clone it to share
 /// statistics across multiple operators.
 ///
@@ -646,7 +651,7 @@ impl<R: oio::Write> oio::Write for TailCutWrapper<R> {
             .with_deadline(
                 &self.executor,
                 StatKey::Write(None),
-                DeadlineKind::Io,
+                DeadlineKind::WriterAbort,
                 self.inner.abort(),
             )
             .await
@@ -805,13 +810,18 @@ impl TailCutState {
         let result = result.map_err(|deadline| {
             let message = match kind {
                 DeadlineKind::Service => "cancelled by tail cut",
-                DeadlineKind::Io | DeadlineKind::BufferedIo => "io cancelled by tail cut",
+                DeadlineKind::Io | DeadlineKind::BufferedIo | DeadlineKind::WriterAbort => {
+                    "io cancelled by tail cut"
+                }
             };
             Error::new(ErrorKind::Unexpected, message)
                 .with_operation(key.operation())
                 .with_context("percentile", format!("P{}", self.config.percentile))
                 .with_context("deadline", format!("{:?}", deadline))
-                .set_temporary()
+                // A cancelled write may have committed data before yielding.
+                .with_temporary(
+                    !matches!(key, StatKey::Write(_)) || matches!(kind, DeadlineKind::WriterAbort),
+                )
         })?;
 
         if record_sample && result.is_ok() {
@@ -825,6 +835,7 @@ enum DeadlineKind {
     Service,
     Io,
     BufferedIo,
+    WriterAbort,
 }
 
 async fn run_with_deadline<F: Future>(
@@ -2326,6 +2337,57 @@ mod tests {
         async fn abort(&mut self) -> Result<()> {
             Ok(())
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cancelled_writer_calls_are_not_temporary() {
+        let layer = TailCutLayer::builder()
+            .min_samples(1)
+            .min_deadline(Duration::from_millis(10))
+            .max_deadline(Duration::from_millis(10))
+            .build();
+        for size in [Some(5), None] {
+            layer
+                .state
+                .stats
+                .histogram(StatKey::Write(size))
+                .record(Duration::from_millis(1));
+        }
+        let mut writer = TailCutWrapper::new(
+            SizeSensitiveWriter {
+                small_delay: Duration::from_secs(1),
+                large_delay: Duration::from_secs(1),
+            },
+            &layer.state,
+            &Executor::with(()),
+        );
+        let err = oio::Write::write(&mut writer, Buffer::from("hello"))
+            .await
+            .unwrap_err();
+        assert_eq!(err.message(), "io cancelled by tail cut");
+        assert!(!err.is_temporary());
+        let err = oio::Write::copy_from(
+            &mut writer,
+            "source",
+            OpRead::default(),
+            BytesRange::new(0, Some(5)),
+        )
+        .await
+        .unwrap_err();
+        assert!(!err.is_temporary());
+        oio::Write::abort(&mut writer).await.unwrap();
+        let mut writer = TailCutWrapper::new(
+            oio::OneShotWriter::new(SlowOneShotWrite {
+                delay: Duration::from_secs(1),
+            }),
+            &layer.state,
+            &Executor::with(()),
+        );
+        oio::Write::write(&mut writer, Buffer::from("hello"))
+            .await
+            .unwrap();
+        let err = oio::Write::close(&mut writer).await.unwrap_err();
+        assert!(!err.is_temporary());
     }
 
     #[tokio::test]

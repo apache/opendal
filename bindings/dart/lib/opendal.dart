@@ -83,11 +83,11 @@ class Storage {
       }
       // Fallback to default release dir when cross-compilation target dir
       // does not exist (e.g. native builds on macOS arm64).
-      final libName = nameLower == "windows"
-          ? "opendal_dart.dll"
-          : nameLower == "linux"
-              ? "libopendal_dart.so"
-              : "libopendal_dart.dylib";
+      final libName = switch (nameLower) {
+        "windows" => "opendal_dart.dll",
+        "linux" || "android" => "libopendal_dart.so",
+        _ => "libopendal_dart.dylib",
+      };
       if (!io.File("$path$libName").existsSync()) {
         path = "rust/target/release/";
       }

@@ -1,6 +1,8 @@
 import 'dart:io' as io;
 import 'dart:typed_data';
 
+import 'package:flutter_rust_bridge/flutter_rust_bridge.dart'
+    show AnyhowException;
 import 'package:opendal/opendal.dart';
 import 'package:test/test.dart';
 
@@ -30,7 +32,42 @@ void main() {
       });
     });
 
+    test('Unknown scheme reports an unsupported service', () async {
+      await expectLater(
+        Storage.init(schemeStr: 'unknown', map: {}),
+        throwsA(
+          isA<AnyhowException>().having(
+            (e) => e.message,
+            'message',
+            contains('Unsupported'),
+          ),
+        ),
+      );
+    });
+
     group('opendal memory schema', () {
+      test(
+        'Missing stat reports NotFound and leaves the file usable',
+        () async {
+          final storage = await Storage.init(schemeStr: 'memory', map: {});
+          final File file = storage.initFile()('missing.txt');
+          final notFound = throwsA(
+            isA<AnyhowException>().having(
+              (e) => e.message,
+              'message',
+              contains('NotFound'),
+            ),
+          );
+
+          await expectLater(file.stat(), notFound);
+          expect(file.statSync, notFound);
+
+          final data = Uint8List.fromList([1, 2, 3]);
+          file.writeSync(data);
+          expect(await file.read(), data);
+        },
+      );
+
       test('File and Directory functions in memory schema', () async {
         final storage = await Storage.init(
           schemeStr: "memory",

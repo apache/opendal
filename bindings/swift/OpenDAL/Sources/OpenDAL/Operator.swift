@@ -418,7 +418,7 @@ public class Operator {
     /// Copies a file with the supplied conditions, metadata and execution options.
     /// Throws `OperatorError` if the copy fails or a path or option contains a NUL character.
     @_disfavoredOverload
-    public func blockingCopy(_ source: String, to destination: String, options: CopyOptions) throws {
+    public final func blockingCopy(_ source: String, to destination: String, options: CopyOptions) throws {
         try Self.validatePath(source)
         try Self.validatePath(destination)
 
@@ -441,7 +441,7 @@ public class Operator {
     /// Opens a copy with the supplied options. Call `next()` until it returns `nil`.
     /// Throws `OperatorError` if opening fails or a path or option contains a NUL character.
     @_disfavoredOverload
-    public func blockingCopier(
+    public final func blockingCopier(
         _ source: String, to destination: String, options: CopyOptions
     ) throws -> BlockingCopier {
         try Self.validatePath(source)

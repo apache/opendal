@@ -81,14 +81,17 @@ let op = try Operator(scheme: "memory")
 
 // Write bytes to a path.
 var data = Data([1, 2, 3, 4])
-try op.blockingWrite(&data, to: "/demo")
+let metadata = try op.blockingWriteWithMetadata(&data, to: "/demo")
+print(metadata.contentLength)
 
 // Read them back.
 let result = try op.blockingRead("/demo")
 print(result)
 ```
 
-Both `blockingWrite` and `blockingRead` throw `OperatorError` on failure.
+`blockingWrite`, `blockingWriteWithMetadata`, and `blockingRead` throw
+`OperatorError` on failure. `blockingWriteWithMetadata` returns metadata from
+the write operation without issuing a separate stat request.
 
 The default build includes only the Memory service. To enable S3, run the
 following command from the repository root.

@@ -143,6 +143,35 @@ pub const Operator = struct {
         }
     }
 
+    /// Restores `path` from its latest deleted state.
+    pub fn restore(self: *const Operator, path: [:0]const u8) !void {
+        return self.restoreWith(path, null);
+    }
+
+    /// Restores `path` using borrowed C options, or the defaults for `null`.
+    /// `version` selects the historical version to promote. With `if_not_exists`,
+    /// an existing file at `path` causes `error.ConditionNotMatch`. Setting
+    /// this condition without a version returns `error.ConfigInvalid`.
+    /// Services that lack a requested capability return `error.Unsupported`.
+    ///
+    /// On a service with `OPENDAL_CAP_RESTORE_WITH_VERSION` and
+    /// `OPENDAL_CAP_RESTORE_WITH_IF_NOT_EXISTS`, a recovery job can restore
+    /// a saved version without overwriting a recreated report.
+    ///
+    /// ```zig
+    /// const opts = opendal.c.opendal_restore_options_new() orelse return error.OutOfMemory;
+    /// defer opendal.c.opendal_restore_options_free(opts);
+    /// opendal.c.opendal_restore_options_set_version(opts, "v1");
+    /// opendal.c.opendal_restore_options_set_if_not_exists(opts, true);
+    /// try op.restoreWith("report.csv", opts);
+    /// ```
+    pub fn restoreWith(self: *const Operator, path: [:0]const u8, opts: ?*const c.opendal_restore_options) !void {
+        if (c.opendal_operator_restore_with(self.inner, path.ptr, opts)) |err| {
+            defer c.opendal_error_free(err);
+            return errorFromCode(err.*.code);
+        }
+    }
+
     pub fn stat(self: *const Operator, path: [:0]const u8) !Metadata {
         var meta: [*c]c.opendal_metadata = null;
         if (c.opendal_operator_stat(self.inner, path.ptr, &meta)) |err| {
@@ -728,6 +757,27 @@ test "operator advanced operations" {
     // Test delete operation
     // try op.delete("/testdir/renamed.txt");
     try testing.expect(!try op.exists("/testdir/renamed.txt"));
+}
+
+test "restoreWith requires a version to protect the current file" {
+    var op = try Operator.init("memory", null);
+    defer op.deinit();
+    const path = "report.csv";
+    try op.write(path, "recreated");
+    try testing.expectError(error.Unsupported, op.restore(path));
+    try testing.expectError(error.IsDirectory, op.restore("reports/"));
+
+    const opts = c.opendal_restore_options_new() orelse return error.OutOfMemory;
+    defer c.opendal_restore_options_free(opts);
+    c.opendal_restore_options_set_if_not_exists(opts, true);
+    try testing.expectError(error.ConfigInvalid, op.restoreWith(path, opts));
+
+    // Core validates the condition before checking Memory's restore capability.
+    c.opendal_restore_options_set_version(opts, "v1");
+    try testing.expectError(error.Unsupported, op.restoreWith(path, opts));
+    var current = try op.read(path);
+    defer current.deinit();
+    try testing.expectEqualStrings("recreated", current.slice());
 }
 
 fn expectOnlyPath(lister: *const Lister, expected: []const u8) !void {

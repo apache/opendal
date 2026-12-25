@@ -123,6 +123,8 @@ Send the returned `method` and `uri` with every field in `headers`. Each field
 has a `name` and a raw `Data` value. Preserve repeated names and keep the signed
 URI private. `blockingPresignWrite`, `blockingPresignStat`, and
 `blockingPresignDelete` also return a `PresignedRequest`.
+To sign a delete for a specific version, pass `options: DeleteOptions(version: "v2")`
+to `blockingPresignDelete` on a service that supports versioned deletes.
 
 See the [user guide](https://opendal.apache.org/docs/bindings/swift) for more
 examples, and [Services](https://opendal.apache.org/services) for the full list

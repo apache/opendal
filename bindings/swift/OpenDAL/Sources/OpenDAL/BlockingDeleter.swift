@@ -46,7 +46,11 @@ public final class BlockingDeleter {
     @_disfavoredOverload
     public func delete(_ path: String, options: DeleteOptions) throws {
         try Operator.validatePath(path)
-        try options.withNativeOptions { opendal_deleter_delete_with(nativeDeleter, path, $0) }
+        try options.withNativeOptions { nativeOptions in
+            if let err = opendal_deleter_delete_with(nativeDeleter, path, nativeOptions) {
+                throw OperatorError(consuming: err)
+            }
+        }
     }
 
     /// Waits for pending deletions to complete. You can submit more paths afterward.
@@ -60,7 +64,7 @@ public final class BlockingDeleter {
 }
 
 extension DeleteOptions {
-    func withNativeOptions(_ delete: (OpaquePointer?) -> UnsafeMutablePointer<opendal_error>?) throws {
+    func withNativeOptions<T>(_ body: (OpaquePointer?) throws -> T) throws -> T {
         for (name, value) in [
             ("version", version), ("ifMatch", ifMatch), ("ifNoneMatch", ifNoneMatch),
             ("ifVersionMatch", ifVersionMatch), ("ifVersionNotMatch", ifVersionNotMatch),
@@ -91,8 +95,6 @@ extension DeleteOptions {
         }
         ifNotChanged?.withNativeMetadata { opendal_delete_options_set_if_not_changed(options, $0) }
 
-        if let err = delete(options) {
-            throw OperatorError(consuming: err)
-        }
+        return try body(options)
     }
 }

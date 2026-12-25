@@ -70,6 +70,12 @@ final class PresignedRequestTests: XCTestCase {
             } catch let error as OperatorError where error.code == OPENDAL_UNSUPPORTED.rawValue {
                 throw XCTSkip("Build with OPENDAL_FEATURES=opendal/services-s3 to exercise signing.")
             }
+            let versioned = try op.blockingPresignDelete(
+                "a file", expiresInSeconds: 123, options: DeleteOptions(version: "v2")
+            )
+            XCTAssertEqual(versioned.method, "DELETE")
+            let query = URLComponents(string: versioned.uri)?.queryItems
+            XCTAssertEqual(query?.first { $0.name == "versionId" }?.value, "v2")
             return try [
                 op.blockingPresignRead("a file", expiresInSeconds: 123),
                 op.blockingPresignWrite("a file", expiresInSeconds: 123),

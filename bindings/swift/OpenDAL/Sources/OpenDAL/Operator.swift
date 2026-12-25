@@ -117,6 +117,18 @@ public class Operator {
         }
     }
 
+    /// Signs a delete request with the supplied version or conditions.
+    @_disfavoredOverload
+    public final func blockingPresignDelete(
+        _ path: String, expiresInSeconds: UInt64, options: DeleteOptions
+    ) throws -> PresignedRequest {
+        try options.withNativeOptions { nativeOptions in
+            try presign(path) { path, request in
+                opendal_operator_presign_delete_with(nativeOp, path, expiresInSeconds, nativeOptions, &request)
+            }
+        }
+    }
+
     private func presign(
         _ path: String,
         using sign: (
@@ -371,9 +383,13 @@ public class Operator {
     /// Use a trailing slash to scope recursive deletion to a directory.
     /// Throws `OperatorError` on failure or if the path or an option contains a NUL character.
     @_disfavoredOverload
-    public func blockingDelete(_ path: String, options: DeleteOptions) throws {
+    public final func blockingDelete(_ path: String, options: DeleteOptions) throws {
         try Self.validatePath(path)
-        try options.withNativeOptions { opendal_operator_delete_with(nativeOp, path, $0) }
+        try options.withNativeOptions { nativeOptions in
+            if let err = opendal_operator_delete_with(nativeOp, path, nativeOptions) {
+                throw OperatorError(consuming: err)
+            }
+        }
     }
 
     /// Opens a reusable deleter for multiple paths. The service must support delete.

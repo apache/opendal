@@ -102,10 +102,10 @@ classifier.
 
 ## Quickstart
 
-Build the Java and native JARs [from source](CONTRIBUTING.md) to use `fromUri`.
-With Maven Central 0.51.0,
-replace `Operator.fromUri("memory://")` with
-`Operator.of("memory", java.util.Collections.emptyMap())`.
+Build the Java and native JARs [from source](CONTRIBUTING.md) to use
+`Operator.fromUri` and `AsyncOperator.fromUri`. Maven Central 0.51.0 has neither
+factory. For the memory example on 0.51.0, replace `Operator.fromUri("memory://")`
+with `Operator.of("memory", java.util.Collections.emptyMap())`.
 
 Each `memory://` operator starts with an empty, private store. Reuse the operator
 within a test to share data without credentials or mocks.
@@ -133,11 +133,12 @@ public class Main {
 }
 ```
 
-To use S3, replace `memory://` with a trusted URI such as
+With a source build, replace `memory://` with a trusted URI such as
 `s3://my-bucket/reports?region=us-west-2` and configure credentials separately.
 
-Use `AsyncOperator.fromUri` for `CompletableFuture`-based calls. Both URI
-factories accept a map of extra options that override matching query keys.
+For `CompletableFuture`-based calls, use `AsyncOperator.fromUri` in a source
+build or `AsyncOperator.of("memory", java.util.Collections.emptyMap())` on 0.51.0.
+Both URI factories accept a map of extra options that override matching query keys.
 See [Connecting to your storage](../../website/docs/20-bindings/java/03-connecting.md#from-an-operator-uri)
 for executor, layer and context options.
 

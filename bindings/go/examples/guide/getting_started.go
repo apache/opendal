@@ -46,7 +46,6 @@ func run() error {
 
 	ctx := context.Background()
 
-	// The same verbs work on every service.
 	if _, err := op.Write(ctx, "hello.txt", []byte("Hello, World!")); err != nil {
 		return err
 	}

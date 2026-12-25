@@ -20,6 +20,31 @@ and their capability properties have been removed. A write with
 `user_metadata`, including an empty dictionary, requires
 `op.capability().write_with_user_metadata`.
 
+## Native TiKV service removal
+
+Custom builds can no longer enable `services-tikv`. If you enabled it,
+replace operators that use the `tikv` scheme.
+See the [TiKV migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-tikv-service-removal).
+
+## Native monoiofs service removal
+
+Custom builds can no longer enable `services-monoiofs`. Use `fs` for
+ordinary local file I/O.
+See the [monoiofs migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-monoiofs-service-removal).
+
+## Native IPFS and IPMFS service removal
+
+The Python binding removes the `ipfs` and `ipmfs` schemes, `Scheme.Ipfs` and
+`Scheme.Ipmfs` from `opendal.services`, and `IpfsConfig` and `IpmfsConfig`
+from `opendal.config`. Remove `services-ipfs` and `services-ipmfs` from custom
+Cargo builds.
+
+Removing enum members shifts the integer values of later members in builds
+that included them. Before upgrading, use the same version and feature set
+that wrote any stored integers to map `int(member)` to `member.value`. Store
+the scheme strings and compare named members instead of integer literals.
+See the [IPFS and IPMFS migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-ipfs-and-ipmfs-service-removal).
+
 ## Python 3.11 minimum version
 
 Upgrade to Python 3.11 or later before installing the new binding. If you

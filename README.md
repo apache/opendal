@@ -136,11 +136,11 @@ OpenDAL connects to 50+ services through one `Operator`. A selection by category
 | Category | Services |
 | --- | --- |
 | Object storage | s3, gcs, azblob, oss, cos, obs, tos, b2, swift, vercel-blob, … |
-| File storage | fs, hdfs, hdfs-native, webhdfs, azdls, azfile, lakefs, ipfs, dbfs, … |
+| File storage | fs, hdfs, hdfs-native, webhdfs, azdls, azfile, lakefs, dbfs, … |
 | Cloud SaaS | gdrive, dropbox, onedrive, hf, github, aliyun-drive, koofr, pcloud, … |
 | Standard protocols | http, ftp, webdav, sftp, git, remotestorage |
 | Databases | sqlite, mysql, postgresql, mongodb, surrealdb, d1, … |
-| Key-value and embedded | redis, etcd, tikv, rocksdb, foundationdb, memcached, moka, foyer, … |
+| Key-value and embedded | redis, etcd, rocksdb, foundationdb, memcached, moka, foyer, … |
 
 See the [services documentation][Services Docs] for every service and its configuration keys.
 

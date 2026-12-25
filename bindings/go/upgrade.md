@@ -48,6 +48,17 @@ and the `opendal_rename_options_*` functions, even for callers that only use
 Bundled releases already pair the two. Use `Operator.RenameWithOptions` with
 `RenameWithIfNotExists(true)` to protect an existing destination.
 
+#### Native IPFS, IPMFS, TiKV, and monoiofs service removal
+
+The bundled C libraries no longer include `ipfs` or `ipmfs`. Replace these
+schemes in operator configuration and URIs before upgrading the library.
+See the [IPFS and IPMFS migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-ipfs-and-ipmfs-service-removal).
+
+If you load a custom C library, including through `OPENDAL_C_LIB_PATH` or
+a build with `-tags opendal_external_lib`, follow the
+[C upgrade guide](https://github.com/apache/opendal/blob/main/bindings/c/upgrade.md#native-ipfs-ipmfs-tikv-and-monoiofs-service-removal)
+to remove any of the four retired features and rebuild the library.
+
 #### Full-file checksum metadata
 
 Rebuild or upgrade an external `libopendal_c` with the Go binding. The first

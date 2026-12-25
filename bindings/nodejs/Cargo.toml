@@ -35,7 +35,6 @@ default = [
   "services-gcs",
   "services-ghac",
   "services-http",
-  "services-ipmfs",
   "services-memory",
   "services-minio",
   "services-obs",
@@ -94,7 +93,6 @@ services-all = [
   # "services-hdfs",
   # "services-hdfs-native",
   "services-hf",
-  "services-ipfs",
   "services-memcached",
   "services-mini-moka",
   "services-moka",
@@ -109,8 +107,6 @@ services-all = [
   "services-sled",
   "services-swift",
   "services-tos",
-  # FIXME this service need protoc
-  # "services-tikv",
   "services-vercel-artifacts",
   "services-mongodb",
   "services-gridfs",
@@ -142,7 +138,6 @@ services-http = ["opendal/services-http"]
 services-ibm-cos = ["opendal/services-ibm-cos"]
 services-idrive-e2 = ["opendal/services-idrive-e2"]
 services-ionos = ["opendal/services-ionos"]
-services-ipmfs = ["opendal/services-ipmfs"]
 services-lakefs-s3 = ["opendal/services-lakefs-s3"]
 services-memory = ["opendal/services-memory"]
 services-minio = ["opendal/services-minio"]
@@ -185,13 +180,11 @@ services-hdfs = ["opendal/services-hdfs"]
 services-hdfs-native = ["opendal/services-hdfs-native"]
 services-hf = ["opendal/services-hf"]
 services-huggingface = ["services-hf"]
-services-ipfs = ["opendal/services-ipfs"]
 services-koofr = ["opendal/services-koofr"]
 services-memcached = ["opendal/services-memcached"]
 services-mini-moka = ["opendal/services-mini-moka"]
 services-moka = ["opendal/services-moka"]
 services-mongodb = ["opendal/services-mongodb"]
-services-monoiofs = ["opendal/services-monoiofs"]
 services-mysql = ["opendal/services-mysql"]
 services-onedrive = ["opendal/services-onedrive"]
 services-persy = ["opendal/services-persy"]
@@ -206,7 +199,6 @@ services-sled = ["opendal/services-sled"]
 services-sqlite = ["opendal/services-sqlite"]
 services-swift = ["opendal/services-swift"]
 services-swift-s3api = ["opendal/services-swift-s3api"]
-services-tikv = ["opendal/services-tikv"]
 services-tos = ["opendal/services-tos"]
 services-tos-s3 = ["opendal/services-tos-s3"]
 services-upyun = ["opendal/services-upyun"]

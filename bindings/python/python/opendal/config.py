@@ -863,28 +863,6 @@ class IonosConfig(TypedDict):
     """Secret access key. Set this field together with `access_key_id`."""
 
 
-class IpfsConfig(TypedDict):
-    """Configuration for the `ipfs` service."""
-
-    scheme: Required[Literal["ipfs"]]
-    """The service scheme; fixed to `"ipfs"`."""
-    endpoint: NotRequired[str]
-    """IPFS gateway endpoint."""
-    root: NotRequired[str | os.PathLike[str]]
-    """IPFS root."""
-
-
-class IpmfsConfig(TypedDict):
-    """Configuration for the `ipmfs` service."""
-
-    scheme: Required[Literal["ipmfs"]]
-    """The service scheme; fixed to `"ipmfs"`."""
-    endpoint: NotRequired[str]
-    """Endpoint for ipfs."""
-    root: NotRequired[str | os.PathLike[str]]
-    """Root for ipfs."""
-
-
 class KoofrConfig(TypedDict):
     """Configuration for the `koofr` service."""
 
@@ -1971,8 +1949,6 @@ ServiceConfig = (
     | IbmCosConfig
     | IdriveE2Config
     | IonosConfig
-    | IpfsConfig
-    | IpmfsConfig
     | KoofrConfig
     | LakefsS3Config
     | MemcachedConfig
@@ -2066,8 +2042,6 @@ __all__ = [
     "IbmCosConfig",
     "IdriveE2Config",
     "IonosConfig",
-    "IpfsConfig",
-    "IpmfsConfig",
     "KoofrConfig",
     "LakefsS3Config",
     "MemcachedConfig",

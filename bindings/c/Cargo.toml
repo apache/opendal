@@ -93,8 +93,6 @@ services-go-common = [
   "opendal/services-ibm-cos",
   "opendal/services-idrive-e2",
   "opendal/services-ionos",
-  "opendal/services-ipfs",
-  "opendal/services-ipmfs",
   "opendal/services-koofr",
   "opendal/services-lakefs-s3",
   "opendal/services-memcached",

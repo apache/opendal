@@ -1279,7 +1279,6 @@ dependencies = [
  "opendal-service-gcs",
  "opendal-service-ghac",
  "opendal-service-http",
- "opendal-service-ipmfs",
  "opendal-service-obs",
  "opendal-service-oss",
  "opendal-service-s3",
@@ -1534,18 +1533,6 @@ dependencies = [
  "log",
  "opendal-core",
  "serde",
-]
-
-[[package]]
-name = "opendal-service-ipmfs"
-version = "0.60.0"
-dependencies = [
- "bytes",
- "http",
- "log",
- "opendal-core",
- "serde",
- "serde_json",
 ]
 
 [[package]]

@@ -119,13 +119,11 @@ opendal supports:
 | gcs     | Y               | Y                                       |
 | hdfs    | Y               | Y *(via [datafusion-objectstore-hdfs])* |
 | http    | Y *(read only)* | N                                       |
-| ipfs    | Y *(read only)* | N                                       |
-| ipmfs   | Y               | N                                       |
 | memory  | Y               | Y                                       |
 | obs     | Y               | N                                       |
 | s3      | Y               | Y                                       |
 
-opendal has an idea called [`Capability`][crate::Capability], so it's services may have different capability sets. For example, opendal's `http` and `ipfs` are read only.
+OpenDAL reports each service's supported operations through [`Capability`][crate::Capability]. For example, the `http` service is read-only.
 
 ### Features
 

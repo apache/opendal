@@ -275,7 +275,7 @@ struct OptionProperty {
 fn enabled_service(srv: &str) -> bool {
     match srv {
         // not enabled in bindings/java/Cargo.toml
-        "foundationdb" | "ftp" | "git" | "hdfs" | "hf3fs" | "rocksdb" | "tikv" => false,
+        "foundationdb" | "ftp" | "git" | "hdfs" | "hf3fs" | "rocksdb" => false,
         _ => true,
     }
 }
@@ -2079,7 +2079,20 @@ mod tests {
         assert!(service_config.contains("briefly return {@link OpenDALException.Code#NotFound}"));
         assert!(service_config.contains("through {@link Operator}, fails with"));
         assert!(service_config.contains("{@link OpenDALException.Code#ConfigInvalid}"));
-        assert!(service_config.contains("Building the operator will return error if not set."));
+        let field = Config {
+            name: "root".to_string(),
+            value: ConfigType::String,
+            optional: true,
+            deprecated: None,
+            comments: "Builder::build will return error if not set.".to_string(),
+            group: None,
+            default_value: None,
+            example: None,
+            minimal: false,
+        };
+        let rendered = make_field(Serde(field), &[]).unwrap();
+        assert!(rendered.contains("Building the operator will return error if not set."));
+        assert!(!rendered.contains("Builder::build"));
         assert!(
             service_config.contains(
                 "<a href=\"https://docs.rs/moka/latest/moka/future/struct.CacheBuilder.html#method.max_capacity\"><code>moka::future::CacheBuilder::max_capacity</code></a>"

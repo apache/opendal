@@ -1,5 +1,10 @@
 # Unreleased
 
+## Native IPMFS service removal
+
+The Ruby binding drops the `ipmfs` scheme for Kubo's mutable file system.
+See the [IPFS and IPMFS migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-ipfs-and-ipmfs-service-removal).
+
 ## Capabilities and storage hints
 
 Use `op.hints.shared` in place of `op.capability.shared`. The same hints

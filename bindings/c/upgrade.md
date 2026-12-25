@@ -22,6 +22,21 @@ name and writes raw bytes to `digest`. Free the bytes with
 `opendal_bytes_free(&digest)` after use, including before reusing the output.
 If the checksum is absent, the function returns `NULL` and clears the output.
 
+## Native IPFS, IPMFS, TiKV, and monoiofs service removal
+
+Libraries built with `services-go-common` or its platform features no longer
+include `ipfs` or `ipmfs`. The default CMake build is unchanged.
+
+Remove `opendal/services-ipfs`, `opendal/services-ipmfs`, `opendal/services-tikv`,
+and `opendal/services-monoiofs` from CMake `FEATURES` or Cargo `--features`
+and rebuild the library. Swift users building the C library with `make build-c`
+should remove the same entries from `OPENDAL_FEATURES`. For ordinary local
+file I/O, replace `opendal/services-monoiofs` with `opendal/services-fs`.
+
+See the migration guides for [IPFS and IPMFS](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-ipfs-and-ipmfs-service-removal),
+[TiKV](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-tikv-service-removal),
+and [monoiofs](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-monoiofs-service-removal).
+
 ## Conditional rename
 
 Use `opendal_operator_rename_with` or `opendal_operator_rename_with_options_and_cancel`

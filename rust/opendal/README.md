@@ -75,9 +75,9 @@ OpenDAL talks to 50+ backends through one API. A selection by category:
 |----------------------------|-----------------------------------------------------------------|
 | Standard Protocols         | ftp, http, sftp, webdav                                         |
 | Object Storage             | s3, gcs, azblob, oss, cos, obs, b2, vercel-blob, …             |
-| File Storage               | fs, hdfs, azdls, azfile, webhdfs, ipfs, …                      |
+| File Storage               | fs, hdfs, azdls, azfile, webhdfs, …                           |
 | Consumer Cloud Storage     | gdrive, onedrive, dropbox, aliyun-drive, koofr, …             |
-| Key-Value & Database       | redis, etcd, tikv, rocksdb, sqlite, postgresql, mongodb, …    |
+| Key-Value & Database       | redis, etcd, rocksdb, sqlite, postgresql, mongodb, …    |
 | Cache                      | memcached, moka, mini-moka, ghac, vercel-artifacts            |
 
 See [Services](https://opendal.apache.org/services) for the full list and each

@@ -91,14 +91,45 @@ the parent host (for example `https://store.test:9100`). Virtual-hosted-style
 mode, standard AWS S3 endpoint normalization, and region detection for AWS, R2,
 OSS, and Neon are unchanged.
 
-## `monoiofs` deprecation
+## Native TiKV service removal
 
-OpenDAL now marks `monoiofs` as deprecated in the documentation. For ordinary
-local file I/O, enable `services-fs` and use `opendal::services::Fs`. The `fs`
-service does not reproduce the `monoio` runtime's I/O behavior.
+OpenDAL removes the `services-tikv` feature, the `opendal-service-tikv` crate,
+and the `Tikv` builder and `TikvConfig` in `opendal::services`. The default
+registry returns `ErrorKind::Unsupported` for the `tikv` scheme.
 
-The `services-monoiofs` feature and the existing API remain available.
-No removal version has been set.
+Use a TiKV RawKV client to access existing data. Configure the same PD
+endpoints and TLS settings. OpenDAL used the normalized path without a
+leading slash as the key. For example, the path `dir/file` maps to the
+RawKV key `dir/file`. Read a known key to verify the mapping before writing.
+To defer migration, pin a release that includes the service.
+
+## Native monoiofs service removal
+
+OpenDAL removes the `services-monoiofs` feature, the `opendal-service-monoiofs`
+crate, and `opendal::services::{Monoiofs, MonoiofsConfig}`. The default
+registry returns `ErrorKind::Unsupported` for the `monoiofs` scheme.
+
+For ordinary local file I/O, enable `services-fs` and use `opendal::services::Fs`
+or the `fs` scheme with the same root. The `fs` service does not reproduce
+the `monoio` runtime’s I/O behavior. If you rely on that behavior, use
+`monoio` directly or pin an earlier release that includes `monoiofs`.
+
+## Native IPFS and IPMFS service removal
+
+OpenDAL removes the `ipfs` gateway reader and the `ipmfs` service for Kubo's
+mutable file system (MFS). Remove the `services-ipfs` and `services-ipmfs` Cargo
+features and dependencies on `opendal-service-ipfs` and `opendal-service-ipmfs`.
+`opendal::services` no longer exports `Ipfs`, `Ipmfs`, their configuration types,
+scheme constants, or registration functions. With the default registry,
+`Operator::via_iter` and `Operator::from_uri` return `ErrorKind::Unsupported`
+for either scheme. Bindings that included these services also reject those schemes.
+
+For reads by content ID, use an IPFS gateway client and verify how it handles
+paths, directory listings, and byte ranges. For mutable paths, use a client
+that supports Kubo's MFS API. An HTTP gateway URL alone cannot replace MFS
+operations. To defer migration, pin a previous release that includes the
+service. Python users who store integer scheme values should first follow the
+[Python upgrade guide](https://github.com/apache/opendal/blob/main/bindings/python/upgrade.md#native-ipfs-and-ipmfs-service-removal).
 
 ## Removed `docs::rfcs` module
 

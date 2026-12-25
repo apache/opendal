@@ -2856,74 +2856,6 @@ public interface ServiceConfig {
     }
 
     /**
-     * Configuration for service ipfs.
-     */
-    @Builder
-    @Data
-    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-    class Ipfs implements ServiceConfig {
-        /**
-         * <p>IPFS gateway endpoint.</p>
-         */
-        public final String endpoint;
-        /**
-         * <p>IPFS root.</p>
-         */
-        public final String root;
-
-        @Override
-        public String scheme() {
-            return "ipfs";
-        }
-
-        @Override
-        public Map<String, String> configMap() {
-            final HashMap<String, String> map = new HashMap<>();
-            if (endpoint != null) {
-                map.put("endpoint", endpoint);
-            }
-            if (root != null) {
-                map.put("root", root);
-            }
-            return map;
-        }
-    }
-
-    /**
-     * Configuration for service ipmfs.
-     */
-    @Builder
-    @Data
-    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-    class Ipmfs implements ServiceConfig {
-        /**
-         * <p>Endpoint for ipfs.</p>
-         */
-        public final String endpoint;
-        /**
-         * <p>Root for ipfs.</p>
-         */
-        public final String root;
-
-        @Override
-        public String scheme() {
-            return "ipmfs";
-        }
-
-        @Override
-        public Map<String, String> configMap() {
-            final HashMap<String, String> map = new HashMap<>();
-            if (endpoint != null) {
-                map.put("endpoint", endpoint);
-            }
-            if (root != null) {
-                map.put("root", root);
-            }
-            return map;
-        }
-    }
-
-    /**
      * Configuration for service koofr.
      */
     @Builder
@@ -3477,35 +3409,6 @@ public interface ServiceConfig {
             }
             if (valueField != null) {
                 map.put("value_field", valueField);
-            }
-            return map;
-        }
-    }
-
-    /**
-     * Configuration for service monoiofs.
-     */
-    @Builder
-    @Data
-    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-    class Monoiofs implements ServiceConfig {
-        /**
-         * <p>The Root of this backend.</p>
-         * <p>All operations will happen under this root.</p>
-         * <p>Building the operator will return error if not set.</p>
-         */
-        public final String root;
-
-        @Override
-        public String scheme() {
-            return "monoiofs";
-        }
-
-        @Override
-        public Map<String, String> configMap() {
-            final HashMap<String, String> map = new HashMap<>();
-            if (root != null) {
-                map.put("root", root);
             }
             return map;
         }

@@ -4,6 +4,11 @@
 
 ### Breaking Changes
 
+#### Native IPMFS service removal
+
+The OCaml binding drops the `ipmfs` scheme for Kubo's mutable file system.
+See the [IPFS and IPMFS migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-ipfs-and-ipmfs-service-removal).
+
 #### Capabilities and storage hints
 
 Use `Operator.Hints.shared (Operator.OperatorInfo.hints (Operator.info op))`

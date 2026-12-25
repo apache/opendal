@@ -38,7 +38,6 @@ default = [
   "services-ghac",
   "services-github",
   "services-http",
-  "services-ipmfs",
   "services-memory",
   "services-minio",
   "services-obs",
@@ -94,7 +93,6 @@ services-all = [
   'services-gridfs',
   'services-hdfs-native',
   'services-hf',
-  'services-ipfs',
   'services-koofr',
   'services-memcached',
   'services-mini-moka',
@@ -185,8 +183,6 @@ services-huggingface = ["services-hf"]
 services-ibm-cos = ["opendal/services-ibm-cos"]
 services-idrive-e2 = ["opendal/services-idrive-e2"]
 services-ionos = ["opendal/services-ionos"]
-services-ipfs = ["opendal/services-ipfs"]
-services-ipmfs = ["opendal/services-ipmfs"]
 services-koofr = ["opendal/services-koofr"]
 services-lakefs = [
   "opendal/services-lakefs",
@@ -198,9 +194,6 @@ services-mini-moka = ["opendal/services-mini-moka"]
 services-minio = ["opendal/services-minio"]
 services-moka = ["opendal/services-moka"]
 services-mongodb = ["opendal/services-mongodb"]
-services-monoiofs = [
-  "opendal/services-monoiofs",
-] # FIXME EXCLUDED: Needs tests/ maintenance
 services-mysql = ["opendal/services-mysql"]
 services-neon = ["opendal/services-neon"]
 services-obs = ["opendal/services-obs"]
@@ -243,9 +236,6 @@ services-surrealdb = [
 services-swift = ["opendal/services-swift"]
 services-swift-s3api = ["opendal/services-swift-s3api"]
 services-tigris = ["opendal/services-tigris"]
-services-tikv = [
-  "opendal/services-tikv",
-] # FIXME EXCLUDED: this service needs protoc
 services-tos = ["opendal/services-tos"]
 services-tos-s3 = ["opendal/services-tos-s3"]
 services-upyun = ["opendal/services-upyun"]

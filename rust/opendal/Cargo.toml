@@ -156,8 +156,6 @@ services-huggingface = ["services-hf"]
 services-ibm-cos = ["dep:opendal-service-s3"]
 services-idrive-e2 = ["dep:opendal-service-s3"]
 services-ionos = ["dep:opendal-service-s3"]
-services-ipfs = ["dep:opendal-service-ipfs"]
-services-ipmfs = ["dep:opendal-service-ipmfs"]
 services-koofr = ["dep:opendal-service-koofr"]
 services-lakefs = ["dep:opendal-service-lakefs"]
 services-lakefs-s3 = ["dep:opendal-service-s3"]
@@ -168,7 +166,6 @@ services-mini-moka = ["dep:opendal-service-mini-moka"]
 services-minio = ["dep:opendal-service-s3"]
 services-moka = ["dep:opendal-service-moka"]
 services-mongodb = ["dep:opendal-service-mongodb"]
-services-monoiofs = ["dep:opendal-service-monoiofs"]
 services-mysql = ["dep:opendal-service-mysql"]
 services-neon = ["dep:opendal-service-s3"]
 services-obs = ["dep:opendal-service-obs"]
@@ -207,7 +204,6 @@ services-surrealdb = ["dep:opendal-service-surrealdb"]
 services-swift = ["dep:opendal-service-swift"]
 services-swift-s3api = ["dep:opendal-service-s3"]
 services-tigris = ["dep:opendal-service-s3"]
-services-tikv = ["dep:opendal-service-tikv"]
 services-tos = ["dep:opendal-service-tos"]
 services-tos-s3 = ["dep:opendal-service-s3"]
 services-upyun = ["dep:opendal-service-upyun"]
@@ -298,15 +294,12 @@ opendal-service-hdfs-native = { path = "../services/hdfs-native", version = "0.6
 opendal-service-hf = { path = "../services/hf", version = "0.60.0", optional = true, default-features = false }
 opendal-service-hf3fs = { path = "../services/hf3fs", version = "0.60.0", optional = true, default-features = false }
 opendal-service-http = { path = "../services/http", version = "0.60.0", optional = true, default-features = false }
-opendal-service-ipfs = { path = "../services/ipfs", version = "0.60.0", optional = true, default-features = false }
-opendal-service-ipmfs = { path = "../services/ipmfs", version = "0.60.0", optional = true, default-features = false }
 opendal-service-koofr = { path = "../services/koofr", version = "0.60.0", optional = true, default-features = false }
 opendal-service-lakefs = { path = "../services/lakefs", version = "0.60.0", optional = true, default-features = false }
 opendal-service-memcached = { path = "../services/memcached", version = "0.60.0", optional = true, default-features = false }
 opendal-service-mini-moka = { path = "../services/mini_moka", version = "0.60.0", optional = true, default-features = false }
 opendal-service-moka = { path = "../services/moka", version = "0.60.0", optional = true, default-features = false }
 opendal-service-mongodb = { path = "../services/mongodb", version = "0.60.0", optional = true, default-features = false }
-opendal-service-monoiofs = { path = "../services/monoiofs", version = "0.60.0", optional = true, default-features = false }
 opendal-service-mysql = { path = "../services/mysql", version = "0.60.0", optional = true, default-features = false }
 opendal-service-obs = { path = "../services/obs", version = "0.60.0", optional = true, default-features = false }
 opendal-service-onedrive = { path = "../services/onedrive", version = "0.60.0", optional = true, default-features = false }
@@ -325,7 +318,6 @@ opendal-service-sled = { path = "../services/sled", version = "0.60.0", optional
 opendal-service-sqlite = { path = "../services/sqlite", version = "0.60.0", optional = true, default-features = false }
 opendal-service-surrealdb = { path = "../services/surrealdb", version = "0.60.0", optional = true, default-features = false }
 opendal-service-swift = { path = "../services/swift", version = "0.60.0", optional = true, default-features = false }
-opendal-service-tikv = { path = "../services/tikv", version = "0.60.0", optional = true, default-features = false }
 opendal-service-tos = { path = "../services/tos", version = "0.60.0", optional = true, default-features = false }
 opendal-service-upyun = { path = "../services/upyun", version = "0.60.0", optional = true, default-features = false }
 opendal-service-vercel-artifacts = { path = "../services/vercel-artifacts", version = "0.60.0", optional = true, default-features = false }

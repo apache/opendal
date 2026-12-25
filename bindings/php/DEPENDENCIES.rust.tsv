@@ -166,7 +166,6 @@ opendal-service-fs@0.60.0		X
 opendal-service-gcs@0.60.0		X														
 opendal-service-ghac@0.60.0		X														
 opendal-service-http@0.60.0		X														
-opendal-service-ipmfs@0.60.0		X														
 opendal-service-obs@0.60.0		X														
 opendal-service-oss@0.60.0		X														
 opendal-service-s3@0.60.0		X														

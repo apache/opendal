@@ -2224,32 +2224,6 @@
       }
     },
     {
-      "name": "ipfs",
-      "scheme": "ipfs",
-      "native": {
-        "dir_stat": true,
-        "list": true,
-        "read": true,
-        "read_with_suffix": true,
-        "shared": true,
-        "stat": true
-      }
-    },
-    {
-      "name": "ipmfs",
-      "scheme": "ipmfs",
-      "native": {
-        "create_dir": true,
-        "delete": true,
-        "dir_stat": true,
-        "list": true,
-        "read": true,
-        "shared": true,
-        "stat": true,
-        "write": true
-      }
-    },
-    {
       "name": "koofr",
       "scheme": "koofr",
       "native": {
@@ -2507,23 +2481,6 @@
         "stat": true,
         "write": true,
         "write_can_empty": true
-      }
-    },
-    {
-      "name": "monoiofs",
-      "scheme": "monoiofs",
-      "native": {
-        "copy": true,
-        "create_dir": true,
-        "delete": true,
-        "dir_stat": true,
-        "read": true,
-        "rename": true,
-        "rename_with_if_not_exists": "Linux only",
-        "shared": true,
-        "stat": true,
-        "write": true,
-        "write_can_append": true
       }
     },
     {
@@ -4085,19 +4042,6 @@
         "write_total_max_size": {
           "display": "50,000 GiB"
         }
-      }
-    },
-    {
-      "name": "tikv",
-      "scheme": "tikv",
-      "native": {
-        "delete": true,
-        "file_and_dir_coexist": true,
-        "read": true,
-        "shared": true,
-        "stat": true,
-        "write": true,
-        "write_can_empty": true
       }
     },
     {

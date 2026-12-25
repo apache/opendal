@@ -1276,10 +1276,8 @@ mod tests {
             fs::read_to_string(service_config_dir.join("HuggingfaceServiceConfig.cs")).unwrap();
         assert!(!hf.contains("HfBuilder::"));
 
-        let monoiofs =
-            fs::read_to_string(service_config_dir.join("MonoiofsServiceConfig.cs")).unwrap();
-        assert!(monoiofs.contains("Building the operator will return error if not set."));
-        assert!(!monoiofs.contains("Builder::build"));
+        let doc = service_config_doc("Builder::build will return error if not set.", &[]);
+        assert_eq!(doc, "Building the operator will return error if not set.");
 
         let moka = fs::read_to_string(service_config_dir.join("MokaServiceConfig.cs")).unwrap();
         assert!(

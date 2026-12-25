@@ -162,7 +162,9 @@ export default function SearchBar(props) {
     }
   }, [indexReady, props.autoFocus]);
 
-  if (shouldHideSearchBar) {
+  // DocSearch binds autocomplete to the input and installs a document shortcut.
+  // Keep that input mounted once ready so showing it reuses both bindings.
+  if (shouldHideSearchBar && !indexReady) {
     return null;
   }
 
@@ -171,6 +173,7 @@ export default function SearchBar(props) {
       className={classNames("navbar__search", {
         "navbar__search--no-icon": !showSearchIcon,
       })}
+      hidden={shouldHideSearchBar}
       key="search-box"
     >
       {showSearchIcon && (

@@ -204,13 +204,13 @@ impl OssBuilder {
                 let uri = ep.parse::<Uri>().map_err(|err| {
                     Error::new(ErrorKind::ConfigInvalid, "endpoint is invalid")
                         .with_context("service", OSS_SCHEME)
-                        .with_context("endpoint", &ep)
+                        .with_context("endpoint", redact_endpoint(&ep))
                         .set_source(err)
                 })?;
                 let host = uri.host().ok_or_else(|| {
                     Error::new(ErrorKind::ConfigInvalid, "endpoint host is empty")
                         .with_context("service", OSS_SCHEME)
-                        .with_context("endpoint", &ep)
+                        .with_context("endpoint", redact_endpoint(&ep))
                 })?;
                 let full_host = match addressing_style {
                     AddressingStyle::Virtual => {
@@ -952,6 +952,34 @@ impl Service for OssBackend {
             parts.headers,
         )))
     }
+}
+
+fn redact_endpoint(endpoint: &str) -> String {
+    let mut redacted = endpoint.to_string();
+    let trimmed_start = redacted
+        .find(|c: char| !c.is_ascii_whitespace())
+        .unwrap_or(redacted.len());
+    let rest = &redacted[trimmed_start..];
+    let authority_start = rest
+        .split_once("://")
+        // Without a valid scheme, "://" can only come from a nested value.
+        .filter(|(scheme, _)| {
+            !scheme.is_empty()
+                && scheme.as_bytes()[0].is_ascii_alphabetic()
+                && scheme
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+        })
+        .map(|(scheme, _)| trimmed_start + scheme.len() + 3)
+        .or_else(|| rest.starts_with("//").then_some(trimmed_start + 2))
+        .unwrap_or(trimmed_start);
+    let end = redacted[authority_start..]
+        .find(['/', '?', '#'])
+        .map_or(redacted.len(), |offset| authority_start + offset);
+    if let Some(offset) = redacted[authority_start..end].rfind('@') {
+        redacted.replace_range(authority_start..authority_start + offset, "[REDACTED]");
+    }
+    HttpUri::new(redacted).redacted_uri().to_string()
 }
 
 #[cfg(test)]
@@ -1733,5 +1761,61 @@ mod tests {
             .oss_put_object_request("empty.txt", Some(0), &OpWrite::new(), Buffer::new(), false)
             .unwrap();
         assert_eq!(empty_put_req.headers()[http::header::CONTENT_LENGTH], "0");
+    }
+
+    #[test]
+    fn invalid_endpoint_errors_redact_credentials() {
+        let cases = [
+            (
+                "https://test-user:test-secret@[malformed-ipv6",
+                "https://[REDACTED]@[malformed-ipv6",
+            ),
+            (
+                "https://test-user:p@ssword@oss.example.com/bad path?security-token=query-secret",
+                "https://[REDACTED]@oss.example.com/bad path?security-token=[REDACTED]",
+            ),
+            (
+                "oss://test-user:test-secret@[malformed-ipv6?x-oss-security-token=query-secret",
+                "oss://[REDACTED]@[malformed-ipv6?x-oss-security-token=[REDACTED]",
+            ),
+            (
+                " https://test-user:test-secret@[malformed-ipv6",
+                " https://[REDACTED]@[malformed-ipv6",
+            ),
+            (
+                "//test-user:test-secret@oss.example.com?token=query-secret",
+                "//[REDACTED]@oss.example.com?token=[REDACTED]",
+            ),
+            (
+                "not_a_scheme://test-user:test-secret@oss.example.com?token=query-secret",
+                "not_a_scheme://test-user:test-secret@oss.example.com?token=[REDACTED]",
+            ),
+            (
+                "/just/a/path?password=query-secret",
+                "/just/a/path?password=[REDACTED]",
+            ),
+        ];
+
+        for (endpoint, expected) in cases {
+            let err = OssBuilder::default()
+                .bucket("test-bucket")
+                .endpoint(endpoint)
+                .skip_signature()
+                .disable_config_load()
+                .build()
+                .expect_err(&format!("invalid endpoint {endpoint:?} must fail"));
+            assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+
+            for rendered in [err.to_string(), format!("{err:?}")] {
+                assert!(rendered.contains(expected), "{rendered}");
+                if !endpoint.starts_with("not_a_scheme://") {
+                    for secret in ["test-user", "test-secret", "p@ssword", "query-secret"] {
+                        assert!(!rendered.contains(secret), "{rendered}");
+                    }
+                } else {
+                    assert!(!rendered.contains("query-secret"), "{rendered}");
+                }
+            }
+        }
     }
 }

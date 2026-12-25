@@ -68,6 +68,42 @@ fn unsupported_components_list_registered_names() {
 }
 
 #[test]
+fn lookup_hints_distinguish_feature_conventions_from_registration() {
+    let registry = memory_registry();
+    for (uri, feature) in [
+        ("s3://bucket/", "services-s3"),
+        ("file:///tmp", "services-fs"),
+        ("https://example.com/", "services-http"),
+        ("cosn://bucket/", "services-cos"),
+        ("s33", "services-s33"),
+        ("memory:///?layers=retry", "layers-retry"),
+        (
+            "memory:///?layers=concurrent_limit",
+            "layers-concurrent-limit",
+        ),
+    ] {
+        let err = registry.load(uri).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unsupported);
+        for message in [err.to_string(), format!("{err:?}")] {
+            assert!(message.contains(&format!("`{feature}`")), "{message}");
+            assert!(message.contains("if available"), "{message}");
+            assert!(message.contains("opendal::install_default"), "{message}");
+            assert!(message.contains("register custom"), "{message}");
+        }
+    }
+    for name in ["http", "custom"] {
+        let err = registry
+            .load(format!("memory:///?context.{name}.key=private"))
+            .unwrap_err();
+        for message in [err.to_string(), format!("{err:?}")] {
+            assert!(message.contains("register_context"), "{message}");
+            assert!(!message.contains("contexts-") && !message.contains("private"));
+            assert_eq!(message.contains("http-transport-reqwest"), name == "http");
+        }
+    }
+}
+
+#[test]
 fn registry_diagnostics_identify_invalid_options_without_echoing_input() {
     let registry = memory_registry();
     for (key, value, detail) in [
@@ -106,6 +142,7 @@ fn bare_scheme_redaction_only_affects_diagnostics() {
     for message in [err.to_string(), format!("{err:?}")] {
         assert!(message.contains("scheme is not registered"));
         assert!(message.contains("custom"));
+        assert!(!message.contains("services-"));
         assert!(!message.contains("private") && !message.contains('\x1b'));
     }
 }

@@ -271,11 +271,41 @@ fn lookup_factory<F: Clone>(
     } else {
         "<redacted>"
     };
+    let hint = match (kind, name) {
+        ("scheme", "<redacted>") => "Check the scheme or register a custom service".to_owned(),
+        ("scheme", scheme) => {
+            let service = match scheme {
+                "file" => "fs",
+                "https" => "http",
+                "cosn" => "cos",
+                _ => scheme,
+            };
+            format!(
+                "For built-ins, check Cargo feature `services-{service}` if available and \
+                 `opendal::install_default()`, or register custom services directly"
+            )
+        }
+        ("layer", "capability_override") => {
+            "Check `opendal::install_default()` or register the layer directly".to_owned()
+        }
+        ("layer", layer) => {
+            let feature = layer.replace('_', "-");
+            format!(
+                "For built-ins, check Cargo feature `layers-{feature}` if available and \
+                 `opendal::install_default()`, or register custom layers directly"
+            )
+        }
+        ("context", "http") => "Check `opendal::install_default()` with an \
+            `http-transport-reqwest*` feature or use `OperatorRegistry::register_context`"
+            .to_owned(),
+        _ => "Register the provider with `OperatorRegistry::register_context`".to_owned(),
+    };
     Err(
         Error::new(ErrorKind::Unsupported, format!("{kind} is not registered"))
             .with_operation("OperatorRegistry::load")
             .with_context(kind, name)
-            .with_context("available", available.join(", ").escape_debug()),
+            .with_context("available", available.join(", ").escape_debug())
+            .with_context("hint", hint),
     )
 }
 

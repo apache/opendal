@@ -24,8 +24,9 @@ import XCTest
 final class PresignedRequestTests: XCTestCase {
     func testPresignErrors() throws {
         let op = try Operator(scheme: "memory")
+        let signRead = op.blockingPresignRead
         let operations = [
-            op.blockingPresignRead, op.blockingPresignWrite,
+            signRead, op.blockingPresignWrite,
             op.blockingPresignStat, op.blockingPresignDelete,
         ]
         for sign in operations {

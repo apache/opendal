@@ -278,28 +278,17 @@ impl Builder for GcsGrpcBuilder {
 }
 
 fn build_endpoint(endpoint: &str) -> Result<Endpoint> {
-    let mut endpoint_builder = Endpoint::from_shared(endpoint.to_string()).map_err(|err| {
-        Error::new(ErrorKind::ConfigInvalid, "invalid GCS gRPC endpoint").set_source(err)
-    })?;
-    match endpoint_builder.uri().scheme() {
-        Some(scheme) if scheme == &http::uri::Scheme::HTTPS => {
-            endpoint_builder = endpoint_builder
-                .tls_config(ClientTlsConfig::new().with_webpki_roots())
-                .map_err(|err| {
-                    Error::new(
-                        ErrorKind::ConfigInvalid,
-                        "invalid GCS gRPC TLS configuration",
-                    )
-                    .set_source(err)
-                })?;
-        }
-        Some(scheme) if scheme == &http::uri::Scheme::HTTP => {}
-        _ => {
-            return Err(Error::new(
-                ErrorKind::ConfigInvalid,
-                "GCS gRPC endpoint must use http or https",
-            ));
-        }
+    let mut endpoint_builder = Endpoint::from(parse_http_endpoint(endpoint)?);
+    if endpoint_builder.uri().scheme() == Some(&http::uri::Scheme::HTTPS) {
+        endpoint_builder = endpoint_builder
+            .tls_config(ClientTlsConfig::new().with_webpki_roots())
+            .map_err(|err| {
+                Error::new(
+                    ErrorKind::ConfigInvalid,
+                    "invalid GCS gRPC TLS configuration",
+                )
+                .set_source(err)
+            })?;
     }
     Ok(endpoint_builder)
 }
@@ -581,6 +570,13 @@ mod tests {
     fn endpoint_accepts_http_schemes_case_insensitively() {
         assert!(build_endpoint("HTTPS://storage.googleapis.com").is_ok());
         assert!(build_endpoint("ftp://storage.googleapis.com").is_err());
+        let reset = GcsGrpcBuilder::default()
+            .bucket("example")
+            .endpoint("https://custom.example")
+            .endpoint("")
+            .build_backend()
+            .unwrap();
+        assert!(reset.capability().write_with_checksum());
     }
 
     #[test]

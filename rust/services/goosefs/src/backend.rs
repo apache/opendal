@@ -200,6 +200,10 @@ fn apply_master_addr_precedence(
             config.master_addrs = if addrs.len() > 1 { addrs } else { Vec::new() };
         }
         source => {
+            validate_master_addr(&config.master_addr)?;
+            for addr in &config.master_addrs {
+                validate_master_addr(addr)?;
+            }
             if let Some(addrs) = explicit_addrs {
                 debug!(
                     "GoosefsBuilder ignores master_addr {addrs:?}: {source:?} supplies {} (addrs={:?})",
@@ -209,6 +213,17 @@ fn apply_master_addr_precedence(
         }
     }
 
+    Ok(())
+}
+
+fn validate_master_addr(addr: &str) -> Result<()> {
+    if addr.contains(['@', '?', '#']) {
+        return Err(Error::new(
+            ErrorKind::ConfigInvalid,
+            "master_addr must not contain userinfo, a query, or a fragment",
+        )
+        .with_context("service", GOOSEFS_SCHEME));
+    }
     Ok(())
 }
 
@@ -283,6 +298,18 @@ impl Builder for GoosefsBuilder {
 
     /// Build the backend and return a GoosefsBackend.
     fn build(self) -> Result<impl Service> {
+        if let Some(addr) = &self.config.master_addr {
+            validate_master_addr(addr)?;
+        }
+        // The SDK logs malformed gfs:// values and separates the path before
+        // we can check the resolved addresses. A valid root may contain '@'.
+        if let Ok(addr) = std::env::var(goosefs_sdk::config::ENV_MASTER_ADDR)
+            && addr.trim_start().starts_with("gfs://")
+            && (addr.contains(['?', '#'])
+                || goosefs_sdk::config::GoosefsConfig::from_uri(addr.trim()).is_err())
+        {
+            validate_master_addr(&addr)?;
+        }
         debug!("GoosefsBuilder::build started: {:?}", self);
 
         let root = normalize_root(&self.config.root.clone().unwrap_or_default());
@@ -628,6 +655,31 @@ mod tests {
         );
 
         clear_site_properties(&path);
+    }
+
+    #[test]
+    fn rejects_sensitive_master_addresses_before_use() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let path = site_properties(
+            "sensitive",
+            "goosefs.master.rpc.addresses=first:9200,second:9200?secret",
+        );
+        let site = GoosefsBuilder::default().build();
+        unsafe { std::env::set_var(ENV_MASTER_ADDR, "gfs://master:9200/root#secret") };
+        let env = GoosefsBuilder::default().build();
+        unsafe { std::env::set_var(ENV_MASTER_ADDR, "master:9200") };
+        let builder = GoosefsBuilder::default()
+            .master_addr("first:9200,alice:{{PASSWORD_s2rl6o5b}}@second:9200");
+        let debug = format!("{builder:?}");
+        let explicit = builder.build();
+        clear_site_properties(&path);
+
+        assert!(!debug.contains("secret"));
+        for result in [site, env, explicit] {
+            let err = result.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+            assert!(!format!("{err} {err:?}").contains("secret"));
+        }
     }
 
     /// A site file without master keys leaves `master_addr` in charge, so a

@@ -160,6 +160,7 @@ impl Builder for TosBuilder {
         }
 
         let endpoint = config.endpoint.clone().unwrap();
+        validate_http_endpoint(&endpoint)?;
         let bucket = config.bucket.clone();
         let root = normalize_root(&config.root.clone().unwrap_or_default());
 

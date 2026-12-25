@@ -15,13 +15,14 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use opendal_core::raw::RedactedEndpoint;
 use serde::Deserialize;
 use serde::Serialize;
 
 use crate::backend::IpfsBuilder;
 
 /// Config for IPFS file system support.
-#[derive(Default, Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[derive(Default, Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(default)]
 #[non_exhaustive]
 pub struct IpfsConfig {
@@ -29,6 +30,15 @@ pub struct IpfsConfig {
     pub endpoint: Option<String>,
     /// IPFS root.
     pub root: Option<String>,
+}
+
+impl std::fmt::Debug for IpfsConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IpfsConfig")
+            .field("root", &self.root)
+            .field("endpoint", &self.endpoint.as_deref().map(RedactedEndpoint))
+            .finish()
+    }
 }
 
 impl opendal_core::Configurator for IpfsConfig {

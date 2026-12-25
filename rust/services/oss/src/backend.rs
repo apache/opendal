@@ -201,16 +201,14 @@ impl OssBuilder {
     ) -> Result<(String, String)> {
         let (endpoint, host) = match endpoint.clone() {
             Some(ep) => {
-                let uri = ep.parse::<Uri>().map_err(|err| {
+                validate_http_endpoint(&ep)?;
+                let uri = ep.parse::<Uri>().map_err(|_| {
                     Error::new(ErrorKind::ConfigInvalid, "endpoint is invalid")
                         .with_context("service", OSS_SCHEME)
-                        .with_context("endpoint", redact_endpoint(&ep))
-                        .set_source(err)
                 })?;
                 let host = uri.host().ok_or_else(|| {
                     Error::new(ErrorKind::ConfigInvalid, "endpoint host is empty")
                         .with_context("service", OSS_SCHEME)
-                        .with_context("endpoint", redact_endpoint(&ep))
                 })?;
                 let full_host = match addressing_style {
                     AddressingStyle::Virtual => {
@@ -441,6 +439,9 @@ impl Builder for OssBuilder {
     type Config = OssConfig;
 
     fn build(self) -> Result<impl Service> {
+        if let Some(endpoint) = self.config.sts_endpoint.as_deref() {
+            validate_http_endpoint(endpoint)?;
+        }
         debug!("backend build started: {:?}", self);
 
         #[allow(deprecated)]
@@ -952,28 +953,6 @@ impl Service for OssBackend {
             parts.headers,
         )))
     }
-}
-
-fn redact_endpoint(endpoint: &str) -> String {
-    let mut redacted = endpoint.to_string();
-    let trimmed_start = redacted
-        .find(|c: char| !c.is_ascii_whitespace())
-        .unwrap_or(redacted.len());
-    let rest = &redacted[trimmed_start..];
-    let authority_start = rest
-        .split_once("://")
-        // Ignore "://" that only appears inside a path, query, or fragment.
-        .filter(|(scheme, _)| !scheme.contains(['/', '?', '#']))
-        .map(|(scheme, _)| trimmed_start + scheme.len() + 3)
-        .or_else(|| rest.starts_with("//").then_some(trimmed_start + 2))
-        .unwrap_or(trimmed_start);
-    let end = redacted[authority_start..]
-        .find(['/', '?', '#'])
-        .map_or(redacted.len(), |offset| authority_start + offset);
-    if let Some(offset) = redacted[authority_start..end].rfind('@') {
-        redacted.replace_range(authority_start..authority_start + offset, "[REDACTED]");
-    }
-    HttpUri::new(redacted).redacted_uri().to_string()
 }
 
 #[cfg(test)]
@@ -1758,54 +1737,23 @@ mod tests {
     }
 
     #[test]
-    fn invalid_endpoint_errors_redact_credentials() {
-        let cases = [
-            (
-                "https://test-user:test-secret@[malformed-ipv6",
-                "https://[REDACTED]@[malformed-ipv6",
-            ),
-            (
-                "https://test-user:p@ssword@oss.example.com/bad path?security-token=query-secret",
-                "https://[REDACTED]@oss.example.com/bad path?security-token=[REDACTED]",
-            ),
-            (
-                "oss://test-user:test-secret@[malformed-ipv6?x-oss-security-token=query-secret",
-                "oss://[REDACTED]@[malformed-ipv6?x-oss-security-token=[REDACTED]",
-            ),
-            (
-                " https://test-user:test-secret@[malformed-ipv6",
-                " https://[REDACTED]@[malformed-ipv6",
-            ),
-            (
-                "//test-user:test-secret@oss.example.com?token=query-secret",
-                "//[REDACTED]@oss.example.com?token=[REDACTED]",
-            ),
-            (
-                "not_a_scheme://test-user:test-secret@oss.example.com?token=query-secret",
-                "not_a_scheme://[REDACTED]@oss.example.com?token=[REDACTED]",
-            ),
-            (
-                "/just/a/path?password=query-secret",
-                "/just/a/path?password=[REDACTED]",
-            ),
-        ];
-
-        for (endpoint, expected) in cases {
-            let err = OssBuilder::default()
+    fn build_rejects_credentials_in_all_endpoints() {
+        let builder = || {
+            OssBuilder::default()
                 .bucket("test-bucket")
-                .endpoint(endpoint)
+                .endpoint("https://oss-cn-hangzhou.aliyuncs.com")
                 .skip_signature()
                 .disable_config_load()
-                .build()
-                .expect_err(&format!("invalid endpoint {endpoint:?} must fail"));
+        };
+        let invalid = "https://test-user:{{PASSWORD_5pjqqgs9}}@oss.example.com";
+        for builder in [
+            builder().endpoint(invalid),
+            builder().presign_endpoint(invalid),
+            builder().sts_endpoint(invalid),
+        ] {
+            let err = builder.build().unwrap_err();
             assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
-
-            for rendered in [err.to_string(), format!("{err:?}")] {
-                assert!(rendered.contains(expected), "{rendered}");
-                for secret in ["test-user", "test-secret", "p@ssword", "query-secret"] {
-                    assert!(!rendered.contains(secret), "{rendered}");
-                }
-            }
+            assert!(!format!("{err} {err:?}").contains("secret"));
         }
     }
 }

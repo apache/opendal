@@ -113,30 +113,7 @@ impl Builder for HttpBuilder {
             }
         };
 
-        let uri = endpoint.parse::<http::Uri>().map_err(|err| {
-            Error::new(ErrorKind::ConfigInvalid, "endpoint is invalid")
-                .with_context("service", HTTP_SCHEME)
-                .set_source(err)
-        })?;
-        let is_http_scheme = matches!(
-            uri.scheme(),
-            Some(scheme)
-                if *scheme == http::uri::Scheme::HTTP || *scheme == http::uri::Scheme::HTTPS
-        );
-        if !is_http_scheme || uri.host().is_none_or(str::is_empty) {
-            return Err(Error::new(
-                ErrorKind::ConfigInvalid,
-                "endpoint must be a valid http or https URI with a host",
-            )
-            .with_context("service", HTTP_SCHEME));
-        }
-        if uri.query().is_some() || endpoint.contains('#') {
-            return Err(Error::new(
-                ErrorKind::ConfigInvalid,
-                "endpoint must not contain a query or fragment",
-            )
-            .with_context("service", HTTP_SCHEME));
-        }
+        parse_http_endpoint(endpoint)?;
 
         let root = normalize_root(&self.config.root.unwrap_or_default());
         debug!("backend use root {root}");

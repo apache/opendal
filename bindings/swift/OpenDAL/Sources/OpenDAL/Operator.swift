@@ -135,7 +135,11 @@ public class Operator {
         return PresignedRequest(consuming: request)
     }
 
+    /// Writes a file. The service must support write.
+    /// Throws `OperatorError` if the write fails or the path contains a NUL character.
     public func blockingWrite(_ data: inout Data, to path: String) throws {
+        try Self.validatePath(path)
+
         try withWriteBytes(&data) { bytes in
             opendal_operator_write(nativeOp, path, bytes)
         }
@@ -193,7 +197,11 @@ public class Operator {
         return BlockingWriter(consuming: writer)
     }
 
+    /// Reads an entire file. The service must support read.
+    /// Throws `OperatorError` if the read fails or the path contains a NUL character.
     public func blockingRead(_ path: String) throws -> Data {
+        try Self.validatePath(path)
+
         var data = opendal_bytes()
         if let err = opendal_operator_read(nativeOp, path, &data) {
             throw OperatorError(consuming: err)

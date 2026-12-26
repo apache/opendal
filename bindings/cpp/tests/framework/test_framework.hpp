@@ -30,8 +30,6 @@
 #include <vector>
 #include <algorithm>
 #include <memory>
-#include <functional>
-#include <numeric>
 
 #include "gtest/gtest.h"
 #include "helpers/mock_operator.hpp"
@@ -202,36 +200,6 @@ public:
 };
 
 /**
- * @brief Performance measurement utilities
- */
-class PerformanceTimer {
-public:
-    void start() {
-        start_time_ = std::chrono::high_resolution_clock::now();
-    }
-    
-    void stop() {
-        end_time_ = std::chrono::high_resolution_clock::now();
-    }
-    
-    std::chrono::duration<double> elapsed() const {
-        return end_time_ - start_time_;
-    }
-    
-    double elapsed_ms() const {
-        return std::chrono::duration_cast<std::chrono::duration<double, std::milli>>(elapsed()).count();
-    }
-    
-    double elapsed_us() const {
-        return std::chrono::duration_cast<std::chrono::duration<double, std::micro>>(elapsed()).count();
-    }
-    
-private:
-    std::chrono::high_resolution_clock::time_point start_time_;
-    std::chrono::high_resolution_clock::time_point end_time_;
-};
-
-/**
  * @brief Base test fixture for OpenDAL tests
  */
 class OpenDALTest : public ::testing::Test {
@@ -314,40 +282,6 @@ protected:
     }
 };
 #endif
-
-/**
- * @brief Benchmark test fixture
- */
-class BenchmarkTest : public OpenDALTest {
-protected:
-    PerformanceTimer timer_;
-    
-    void benchmark_operation(const std::string& operation_name, std::function<void()> operation, int iterations = 1000) {
-        std::vector<double> times;
-        times.reserve(iterations);
-        
-        for (int i = 0; i < iterations; ++i) {
-            timer_.start();
-            operation();
-            timer_.stop();
-            times.push_back(timer_.elapsed_ms());
-        }
-        
-        // Calculate statistics
-        std::sort(times.begin(), times.end());
-        double min_time = times.front();
-        double max_time = times.back();
-        double median_time = times[times.size() / 2];
-        double avg_time = std::accumulate(times.begin(), times.end(), 0.0) / times.size();
-        
-        std::cout << "Benchmark: " << operation_name << std::endl;
-        std::cout << "  Iterations: " << iterations << std::endl;
-        std::cout << "  Min: " << min_time << " ms" << std::endl;
-        std::cout << "  Max: " << max_time << " ms" << std::endl;
-        std::cout << "  Avg: " << avg_time << " ms" << std::endl;
-        std::cout << "  Median: " << median_time << " ms" << std::endl;
-    }
-};
 
 // Initialization function to be called in main()
 inline void initialize_test_framework() {

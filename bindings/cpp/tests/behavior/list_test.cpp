@@ -314,13 +314,25 @@ OPENDAL_TEST_F(ListBehaviorTest, ListerIterator) {
 // Test listing root directory
 OPENDAL_TEST_F(ListBehaviorTest, ListRootDirectory) {
     OPENDAL_SKIP_IF_UNSUPPORTED_LIST();
-    // List root directory (empty path or "/")
+    auto path = random_path();
+    if (supports_write()) {
+        op_.Write(path, "root entry");
+    }
+
     auto entries = op_.List("/");
-    
-    // Should not throw and return some entries
-    EXPECT_NO_THROW({
-        auto entries = op_.List("/");
-    });
+    bool found = false;
+    for (const auto& entry : entries) {
+        EXPECT_FALSE(entry.path.empty());
+        if (entry.path == path) {
+            found = true;
+        }
+    }
+    if (supports_write()) {
+        EXPECT_TRUE(found) << "Missing root entry: " << path;
+        if (supports_delete()) {
+            op_.Remove(path);
+        }
+    }
 }
 
 // Test metadata in list results

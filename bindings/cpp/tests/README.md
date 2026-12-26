@@ -13,9 +13,9 @@ tests/
 │   ├── write_test.cpp      # Write operation tests
 │   ├── delete_test.cpp     # Delete operation tests
 │   ├── list_test.cpp       # List operation tests
-│   └── async_read_test.cpp # Async read tests (if OPENDAL_ENABLE_ASYNC)
-├── benchmark/              # Performance benchmarks
-│   └── benchmark_test.cpp  # Comprehensive benchmarks
+│   ├── async_read_test.cpp  # Async read tests (if OPENDAL_ENABLE_ASYNC)
+│   ├── async_write_test.cpp # Async write tests
+│   └── async_list_test.cpp  # Async list tests
 ├── test_main.cpp           # Main test runner
 ├── basic_test.cpp          # Legacy basic tests (for compatibility)
 ├── async_test.cpp          # Legacy async tests (for compatibility)
@@ -27,14 +27,12 @@ tests/
 ### 🚀 Comprehensive Test Coverage
 - **Behavior-based testing**: Tests organized by functionality (read, write, delete, list, etc.)
 - **Async testing**: Full support for async operations when enabled
-- **Performance benchmarks**: Detailed performance measurement and analysis
 - **Error handling**: Comprehensive error condition testing
 - **Concurrency testing**: Multi-threaded operation validation
 
 ### 🔧 Test Framework Features
 - **Environment configuration**: Automatic test environment setup from environment variables
 - **Random data generation**: Utilities for generating test data
-- **Performance measurement**: Built-in timing and benchmarking utilities
 - **Service abstraction**: Tests work with any OpenDAL service (memory, fs, s3, etc.)
 - **Capability-based testing**: Skip tests based on service capabilities
 
@@ -45,13 +43,7 @@ tests/
 - **Write operations**: File writing, overwriting, binary data
 - **Delete operations**: File/directory deletion, recursive operations
 - **List operations**: Directory listing, metadata validation
-- **Async operations**: All above operations in async mode
-
-#### Benchmark Tests
-- **Performance measurement**: Latency and throughput testing
-- **Memory usage**: Memory allocation pattern analysis
-- **Concurrent operations**: Multi-threaded performance testing
-- **Different file sizes**: Performance across various data sizes
+- **Async operations**: Read, write, and list tests when async support is enabled
 
 ## Usage
 
@@ -69,7 +61,6 @@ make opendal_cpp_test
 
 # Run specific test suites
 ./opendal_cpp_test --gtest_filter="ReadBehaviorTest.*"
-./opendal_cpp_test --gtest_filter="*Benchmark*"
 ```
 
 ### Environment Configuration
@@ -126,8 +117,8 @@ OPENDAL_TEST_F(MyBehaviorTest, TestSomething) {
     auto content = random_string(100);
     
     // Your test logic here
-    op_.write(path, content);
-    auto result = op_.read(path);
+    op_.Write(path, content);
+    auto result = op_.Read(path);
     EXPECT_EQ(result, content);
 }
 
@@ -155,42 +146,17 @@ OPENDAL_TEST_F(MyAsyncBehaviorTest, TestAsyncSomething) {
 #endif
 ```
 
-### Benchmark Test Structure
-
-```cpp
-class MyBenchmarkTest : public BenchmarkTest {
-    // Inherit from BenchmarkTest
-};
-
-OPENDAL_TEST_F(MyBenchmarkTest, BenchmarkMyOperation) {
-    benchmark_operation(
-        "My operation description",
-        [&]() {
-            // Operation to benchmark
-            auto path = random_path();
-            op_.write(path, random_string(1024));
-        },
-        100 // iterations
-    );
-}
-```
-
 ## Test Framework API
 
 ### Base Classes
 - `OpenDALTest`: Base class for sync tests
 - `AsyncOpenDALTest`: Base class for async tests (when enabled)
-- `BenchmarkTest`: Base class for performance tests
 
 ### Utility Functions
 - `random_path()`: Generate random file path
 - `random_dir_path()`: Generate random directory path
 - `random_string(size)`: Generate random string data
 - `random_bytes(size)`: Generate random binary data
-
-### Performance Utilities
-- `PerformanceTimer`: High-resolution timing
-- `benchmark_operation()`: Automated benchmarking with statistics
 
 ### Environment
 - `TestConfig::instance()`: Access test configuration
@@ -213,11 +179,8 @@ OPENDAL_TEST_F(MyBenchmarkTest, BenchmarkMyOperation) {
 ### Test Selection
 
 ```bash
-# Run only basic functionality tests
-./opendal_cpp_test --gtest_filter="*BehaviorTest*" --gtest_filter="-*Benchmark*"
-
-# Run only benchmarks
-./opendal_cpp_test --gtest_filter="*Benchmark*"
+# Run only behavior tests
+./opendal_cpp_test --gtest_filter="*BehaviorTest*"
 
 # Run only async tests
 ./opendal_cpp_test --gtest_filter="*Async*"
@@ -241,9 +204,8 @@ When adding new tests:
 
 1. **Organize by behavior**: Group related tests in behavior files
 2. **Include async variants**: When adding sync tests, consider async equivalents
-3. **Add benchmarks**: For performance-critical operations
-4. **Document thoroughly**: Include clear test descriptions
-5. **Follow patterns**: Use existing test patterns and utilities
+3. **Document thoroughly**: Include clear test descriptions
+4. **Follow patterns**: Use existing test patterns and utilities
 
 ## Troubleshooting
 

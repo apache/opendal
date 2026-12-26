@@ -25,7 +25,6 @@
 #include <initializer_list>
 #include <limits>
 #include <optional>
-#include <random>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -43,12 +42,8 @@ class AsyncOpendalTest : public ::testing::Test {
   std::string scheme;
   std::unordered_map<std::string, std::string> config;
 
-  // random number generator
-  std::mt19937 rng;
-
   void SetUp() override {
     scheme = "memory";
-    rng.seed(time(nullptr));
 
     op = opendal::async::Operator(scheme, config);
   }
@@ -287,6 +282,10 @@ TEST_F(AsyncOpendalTest, AsyncListerTest) {
     auto empty_lister = opendal::async::Lister(empty_lister_id);
 
     auto first_entry = co_await empty_lister.Next();
+    EXPECT_EQ(std::string(first_entry), empty_dir);
+    auto end = co_await empty_lister.Next();
+    EXPECT_TRUE(end.empty());
+
     // Test: Move semantics
     auto lister_id2 = co_await op->GetLister(base_dir);
     auto lister2 = opendal::async::Lister(lister_id2);

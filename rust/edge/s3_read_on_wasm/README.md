@@ -3,6 +3,9 @@
 This edge test verifies that OpenDAL can write an S3 object on
 `wasm32-unknown-unknown` and read back the same payload in Node.js and Chrome.
 
+With `opendal` defaults disabled, enabling `reqsign-default-crypto` on
+`opendal-core` selects only the signing algorithms needed for S3.
+
 ## Setup
 
 Install [wasm-pack](https://wasm-bindgen.github.io/wasm-pack/installer/) and the

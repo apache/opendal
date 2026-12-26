@@ -324,10 +324,10 @@ impl Service for DropboxBackend {
 
             match status {
                 StatusCode::OK => {
-                    let decoded_response: DropboxMetadataResponse =
+                    let result: DropboxRelocationResult =
                         serde_json::from_reader(resp.into_body().reader())
                             .map_err(new_json_deserialize_error)?;
-                    DropboxWriter::parse_metadata(decoded_response)
+                    DropboxWriter::parse_metadata(result.metadata)
                 }
                 _ => Err(parse_error(
                     ErrorContext::new(ServiceOperation("CopyFile")),
@@ -346,17 +346,12 @@ impl Service for DropboxBackend {
     ) -> Result<RpRename> {
         let resp = self.core.dropbox_move(ctx, from, to).await?;
 
-        let status = resp.status();
-
-        match status {
+        match resp.status() {
             StatusCode::OK => Ok(RpRename::default()),
-            _ => {
-                let err = parse_error(ErrorContext::new(ServiceOperation("MoveFile")), resp);
-                match err.kind() {
-                    ErrorKind::NotFound => Ok(RpRename::default()),
-                    _ => Err(err),
-                }
-            }
+            _ => Err(parse_error(
+                ErrorContext::new(ServiceOperation("MoveFile")),
+                resp,
+            )),
         }
     }
 

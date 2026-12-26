@@ -74,6 +74,11 @@ public class LayerTest {
         @Cleanup final AsyncOperator op = AsyncOperator.of(memory);
         @Cleanup final AsyncOperator layeredOp = op.layer(retryLayer);
         assertThat(layeredOp.info).isNotNull();
+        assertThatThrownBy(() -> layeredOp.read("missing").join())
+                .is(OpenDALExceptionCondition.ofAsync(OpenDALException.Code.NotFound));
+        final byte[] content = {1, 2, 3};
+        op.write("file", content).join();
+        assertThat(layeredOp.read("file").join()).containsExactly(content);
     }
 
     @Test
@@ -107,13 +112,20 @@ public class LayerTest {
     }
 
     @Test
-    void testOperatorWithConcurrentLimitLayer() {
+    void testOperatorWithConcurrentLimitLayer() throws Exception {
         final ServiceConfig.Memory memory =
                 ServiceConfig.Memory.builder().root("/opendal/").build();
-        final Layer concurrentLimitLayer = new ConcurrentLimitLayer(1024);
+        final Layer concurrentLimitLayer = new ConcurrentLimitLayer(1);
         @Cleanup final AsyncOperator op = AsyncOperator.of(memory);
         @Cleanup final AsyncOperator layeredOp = op.layer(concurrentLimitLayer);
         assertThat(layeredOp.info).isNotNull();
+
+        // A failed operation must release the only shared permit for subsequent operations.
+        assertThatThrownBy(() -> layeredOp.stat("file").get(5, TimeUnit.SECONDS))
+                .is(OpenDALExceptionCondition.ofAsync(OpenDALException.Code.NotFound));
+        final byte[] content = {1, 2, 3};
+        layeredOp.write("file", content).get(5, TimeUnit.SECONDS);
+        assertThat(layeredOp.read("file").get(5, TimeUnit.SECONDS)).containsExactly(content);
     }
 
     @Test

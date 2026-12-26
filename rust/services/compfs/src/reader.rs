@@ -15,7 +15,6 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use super::core::CompfsBuffer;
 use super::core::CompfsCore;
 use super::core::ensure_parent_dir;
 use super::core::refine_path_error;
@@ -94,10 +93,15 @@ impl oio::PositionRead for CompfsReader {
             })
             .await?;
 
-        let frozen = bs.split_to(n).freeze();
+        let buf = if n == 0 {
+            // An empty split would keep the pooled allocation alive at EOF.
+            Buffer::new()
+        } else {
+            Buffer::from(bs.split_to(n).freeze())
+        };
         handle.core.buf_pool.put(bs);
 
-        Ok(CompfsBuffer::from(Buffer::from(frozen)).into())
+        Ok(buf)
     }
 }
 

@@ -73,4 +73,15 @@ for (const { Operator } of [esm, require('../index.cjs')]) {
   const syncLister = op.listerSync('dir/')
   syncLister[Symbol.dispose]()
   assert.throws(() => [...syncLister], /closed/)
+
+  const payload = new Uint8Array(150000).map((_, i) => i % 251)
+  await op.write('source', payload)
+  const source = (await op.reader('source')).createReadableStream()
+  const destination = (await op.writer('target')).createWritableStream()
+  await source.pipeTo(destination)
+  const response = new Response((await op.reader('target')).createReadableStream())
+  assert.deepEqual(new Uint8Array(await response.arrayBuffer()), payload)
+  const upload = await op.writer('cancelled')
+  await upload.createWritableStream().abort()
+  await assert.rejects(upload.close(), /after abort/)
 }

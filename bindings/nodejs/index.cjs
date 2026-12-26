@@ -20,6 +20,7 @@
 /// <reference types="node" />
 
 const { Writable, Readable } = require('stream')
+const { isUint8Array } = require('util').types
 
 function toWriterInput(chunk, encoding) {
   if (typeof chunk === 'string' && encoding && encoding !== 'utf8' && encoding !== 'utf-8') {
@@ -223,6 +224,75 @@ BlockingWriter.prototype.createWriteStream = function (options) {
 
 Writer.prototype.createWriteStream = function (options) {
   return new WriteStream(this, options)
+}
+
+Reader.prototype.createReadableStream = function () {
+  const reader = this
+  let cancelled = false
+  return new ReadableStream(
+    {
+      async pull(controller) {
+        let chunk
+        try {
+          chunk = await reader.readChunk(64 * 1024)
+        } catch (error) {
+          if (cancelled) return
+          await reader.close()
+          throw error
+        }
+        if (cancelled) return
+        if (chunk === null) {
+          await reader.close()
+          if (!cancelled) controller.close()
+        } else {
+          controller.enqueue(chunk)
+        }
+      },
+      cancel() {
+        cancelled = true
+        return reader.close()
+      },
+    },
+    { highWaterMark: 0 },
+  )
+}
+
+Writer.prototype.createWritableStream = function () {
+  const writer = this
+  let aborting
+  function abort() {
+    if (!aborting) aborting = writer.abort()
+    return aborting
+  }
+
+  // Web Streams do not call the sink's abort hook when write or close rejects.
+  async function fail(error) {
+    try {
+      await abort()
+    } catch {
+      // Keep the original storage error, including its kind and retry status.
+    }
+    throw error
+  }
+
+  return new WritableStream({
+    async write(chunk) {
+      try {
+        if (!isUint8Array(chunk)) throw new TypeError('Expected a Uint8Array')
+        await writer.write(chunk)
+      } catch (error) {
+        return fail(error)
+      }
+    },
+    async close() {
+      try {
+        await writer.close()
+      } catch (error) {
+        return fail(error)
+      }
+    },
+    abort,
+  })
 }
 
 module.exports = { ...generated, isOpenDALError: require('./errors.cjs') }

@@ -183,6 +183,13 @@ describe('entrypoint exports parity', () => {
         const next: Entry | null = blocking.next()
         for (const entry of blocking) entry.path()
 
+        await using reader = await op.reader('source')
+        await using writer = await op.writer('destination')
+        const input: ReadableStream<Uint8Array> = reader.createReadableStream()
+        const output: WritableStream<Uint8Array> = writer.createWritableStream()
+        await input.pipeTo(output)
+        new Response(input)
+
         const bytes = new Uint8Array(8)
         await op.write('file', bytes)
         op.writeSync('file', bytes)
@@ -245,6 +252,7 @@ describe('entrypoint exports parity', () => {
       const require = createRequire(import.meta.url)
       const methods = ({ Reader, BlockingReader, Writer, BlockingWriter, Lister, BlockingLister }) => [
         Lister.prototype[Symbol.asyncIterator], BlockingLister.prototype[Symbol.iterator],
+        Reader.prototype.createReadableStream, Writer.prototype.createWritableStream,
         Reader.prototype.createReadStream, BlockingReader.prototype.createReadStream,
         Writer.prototype.createWriteStream, BlockingWriter.prototype.createWriteStream,
       ]

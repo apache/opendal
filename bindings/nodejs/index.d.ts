@@ -67,6 +67,9 @@ declare module './generated' {
     createReadStream(options?: ReadableOptions): Readable
   }
   interface Reader extends AsyncDisposable {
+    /** Read on demand. End of input, cancellation and read errors close this reader. */
+    createReadableStream(): ReadableStream<Uint8Array>
+
     /** Create a readable stream from the underlying reader. */
     createReadStream(options?: ReadableOptions): Readable
   }
@@ -83,6 +86,12 @@ declare module './generated' {
   }
 
   interface Writer extends AsyncDisposable {
+    /**
+     * Commit on close and attempt to abort on failure or cancellation.
+     * Keep each chunk unchanged until its write promise settles.
+     */
+    createWritableStream(): WritableStream<Uint8Array>
+
     /**
      * Create a writable stream that commits the write on successful completion.
      * Destroying an unfinished stream waits for pending I/O and attempts to abort the writer.

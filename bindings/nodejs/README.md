@@ -101,6 +101,29 @@ Both loops share the cursor with `next()`. After a `break`, resume with another
 loop or call `next()` to get the next entry. At the end, `next()` still returns
 `null` (a promise resolving to `null` for the asynchronous lister).
 
+## Web Streams
+
+On runtimes with global Web Streams, pipe bytes directly between storage and
+Web APIs such as `Response`:
+
+```javascript
+const { signal } = new AbortController();
+const reader = await op.reader("source.txt");
+const response = new Response(reader.createReadableStream());
+const writer = await op.writer("copy.txt");
+await response.body.pipeTo(writer.createWritableStream(), { signal });
+```
+
+Use each handle exclusively through its stream. The readable stream pulls up
+to 64 KiB at a time and closes the reader on EOF, cancellation or error. The
+writable stream accepts `Uint8Array` chunks, including Node.js buffers. Keep
+each chunk unchanged until its write settles. The stream waits for each
+write and commits on close. Await `pipeTo()` to observe commit failures.
+
+Aborting the pipe waits for in-flight writes and attempts to abort the upload.
+Write and commit failures also trigger cleanup and preserve the original error.
+An abort cannot undo a successful commit or guarantee removal of partial data.
+
 ## Resource disposal
 
 On runtimes with explicit resource management, use `await using` for readers,

@@ -246,7 +246,6 @@ impl Builder for TosBuilder {
             endpoint: endpoint.clone(),
             endpoint_domain: endpoint_domain.to_string(),
             root,
-            default_storage_class: None,
             skip_signature: config.skip_signature,
             sign_ctx: ctx,
             credential_provider,

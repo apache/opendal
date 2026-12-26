@@ -737,7 +737,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_upload_rejects_invalid_filename_header() {
+    async fn test_upload_filename_header() {
+        let upload_link = (
+            "/api2/repos/repo-id/upload-link/",
+            Some("Token first"),
+            r#""http://example.com/upload""#,
+        );
         let transport = AuthTransport::new(&[
             ("/api2/auth-token/", None, r#"{"token":"first"}"#),
             (
@@ -745,20 +750,30 @@ mod tests {
                 Some("Token first"),
                 r#"[{"name":"test","id":"repo-id"}]"#,
             ),
-            (
-                "/api2/repos/repo-id/upload-link/",
-                Some("Token first"),
-                r#""http://example.com/upload""#,
-            ),
+            upload_link,
+            upload_link,
+            ("/upload", None, ""),
         ]);
         transport.repositories.release(1);
-        let err = auth_core()
-            .upload_file(&transport.context(), "private\nname", Buffer::new())
+        let core = auth_core();
+        let ctx = transport.context();
+        let err = core
+            .upload_file(&ctx, "private\nname", Buffer::new())
             .await
             .unwrap_err();
         assert_eq!(err.kind(), ErrorKind::Unexpected);
         assert!(!err.is_temporary());
         assert!(!format!("{err:?}").contains("private"));
+        let source = std::error::Error::source(&err)
+            .unwrap()
+            .downcast_ref::<http::Error>()
+            .unwrap();
+        assert!(source.is::<header::InvalidHeaderValue>());
+
+        core.upload_file(&ctx, "中文.txt", Buffer::new())
+            .await
+            .unwrap();
+        assert!(transport.responses.lock().await.is_empty());
     }
 
     #[tokio::test]

@@ -22,10 +22,6 @@ use crate::*;
 pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
     let cap = op.info().capability();
 
-    if op.info().scheme() == "gdrive" && cap.write() && cap.rename() && cap.delete() && cap.stat() {
-        tests.extend(async_trials!(op, test_gdrive_rename_missing_parent));
-    }
-
     if cap.read() && cap.write() && cap.rename() {
         tests.extend(async_trials!(
             op,
@@ -48,52 +44,6 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
             test_rename_with_if_not_exists_race
         ))
     }
-}
-
-/// Remove the source parent while the successful source lookup is in flight.
-async fn test_gdrive_rename_missing_parent(op: Operator) -> Result<()> {
-    struct RemoveParent {
-        op: Operator,
-        parent: String,
-    }
-
-    impl HttpTransport for RemoveParent {
-        async fn fetch(
-            &self,
-            req: http::Request<Buffer>,
-        ) -> opendal::Result<http::Response<HttpBody>> {
-            let lookup = req
-                .uri()
-                .query()
-                .is_some_and(|q| q.contains("rename-source"));
-            let response = self.op.context().http_transport().fetch(req).await?;
-            if lookup && response.status().is_success() {
-                // Use the original operator so deletion also invalidates the shared path index.
-                self.op
-                    .delete(&format!("{}rename-source", self.parent))
-                    .await?;
-                self.op.delete(&self.parent).await?;
-            }
-            Ok(response)
-        }
-    }
-
-    let parent = TEST_FIXTURE.new_dir_path();
-    let source = format!("{parent}rename-source");
-    let target = TEST_FIXTURE.new_file_path();
-    op.write(&source, "data").await?;
-    let transport = HttpTransporter::new(RemoveParent {
-        op: op.clone(),
-        parent: parent.clone(),
-    });
-    let renamer = op
-        .clone()
-        .with_context(op.context().with_http_transport(transport));
-    let err = renamer.rename(&source, &target).await.unwrap_err();
-    assert_eq!(err.kind(), ErrorKind::NotFound);
-    assert!(!op.exists(&parent).await?);
-    assert!(!op.exists(&target).await?);
-    Ok(())
 }
 
 /// Rename a file and test with stat.

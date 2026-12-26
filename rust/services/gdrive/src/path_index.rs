@@ -223,6 +223,14 @@ impl<Q: GdrivePathQueryer> GdrivePathIndex<Q> {
         Self::remove_path_candidates(&mut state.entries, path);
     }
 
+    /// Preserve a newer mapping if the file was recreated during the lookup.
+    pub async fn invalidate_file_if_matches(&self, path: &str, id: &str) {
+        let mut state = self.state.lock().await;
+        if state.entries.get(path).is_some_and(|current| current == id) {
+            Self::remove_path_candidates(&mut state.entries, path);
+        }
+    }
+
     /// Remove a directory mapping and all known descendants.
     pub async fn invalidate_dir(&self, path: &str) {
         let dir_path = Self::canonical_dir_path(path);
@@ -418,6 +426,9 @@ mod tests {
         let ctx = OperationContext::new();
         index.upsert_file("root/file", "old-id").await;
         index.upsert_file("root/file", "new-id").await;
+        index
+            .invalidate_file_if_matches("root/file", "old-id")
+            .await;
 
         assert_eq!(
             index.get(&ctx, "root/file").await.unwrap().as_deref(),

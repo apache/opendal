@@ -87,7 +87,6 @@ impl B2Core {
         ctx: &OperationContext,
         path: &str,
         range: BytesRange,
-        _args: &OpRead,
     ) -> Result<Response<HttpBody>> {
         let path = build_absolute_path(&self.root, path);
 
@@ -1013,9 +1012,7 @@ pub(super) fn parse_file_info(file: &File) -> MetadataBuilder {
             .iter()
             .map(|(k, v)| (k.to_lowercase(), percent_decode_path(v)))
             .collect();
-        if !user_metadata.is_empty() {
-            metadata.user_metadata(user_metadata);
-        }
+        metadata.user_metadata(user_metadata);
     }
 
     metadata

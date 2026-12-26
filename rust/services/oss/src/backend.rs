@@ -226,11 +226,6 @@ impl OssBuilder {
                         }
                     }
                 };
-                if let Some(port) = uri.port_u16() {
-                    format!("{bucket}.{host}:{port}")
-                } else {
-                    format!("{bucket}.{host}")
-                };
                 let endpoint = match uri.scheme_str() {
                     Some(scheme_str) => match scheme_str {
                         "http" | "https" => format!("{scheme_str}://{full_host}"),

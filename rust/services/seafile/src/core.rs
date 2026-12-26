@@ -191,13 +191,12 @@ impl SeafileCore {
             (filename, build_absolute_path(&self.root, relative_path))
         };
 
+        let disposition = format!("form-data; name=\"file\"; filename=\"{filename}\"");
+        // Multipart filenames can contain UTF-8 bytes outside the ASCII header string grammar.
+        let disposition = header::HeaderValue::from_bytes(disposition.as_bytes())
+            .map_err(|err| new_request_build_error(err.into()))?;
         let file_part = FormDataPart::new("file")
-            .header(
-                header::CONTENT_DISPOSITION,
-                format!("form-data; name=\"file\"; filename=\"{filename}\"")
-                    .parse()
-                    .unwrap(),
-            )
+            .header(header::CONTENT_DISPOSITION, disposition)
             .content(body);
 
         let multipart = Multipart::new()
@@ -735,6 +734,31 @@ mod tests {
         let error = op.stat("file.txt").await.unwrap_err();
         assert!(error.is_temporary());
         assert!(error.to_string().contains("custom provider failed"));
+    }
+
+    #[tokio::test]
+    async fn test_upload_rejects_invalid_filename_header() {
+        let transport = AuthTransport::new(&[
+            ("/api2/auth-token/", None, r#"{"token":"first"}"#),
+            (
+                "/api2/repos",
+                Some("Token first"),
+                r#"[{"name":"test","id":"repo-id"}]"#,
+            ),
+            (
+                "/api2/repos/repo-id/upload-link/",
+                Some("Token first"),
+                r#""http://example.com/upload""#,
+            ),
+        ]);
+        transport.repositories.release(1);
+        let err = auth_core()
+            .upload_file(&transport.context(), "private\nname", Buffer::new())
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(!err.is_temporary());
+        assert!(!format!("{err:?}").contains("private"));
     }
 
     #[tokio::test]

@@ -817,23 +817,19 @@ impl OssCore {
     }
 
     /// Creates a request to upload a part
-    #[allow(clippy::too_many_arguments)]
     pub async fn oss_upload_part_request(
         &self,
         ctx: &OperationContext,
         path: &str,
         upload_id: &str,
         part_number: usize,
-        is_presign: bool,
         size: u64,
         body: Buffer,
     ) -> Result<Response<Buffer>> {
         let p = build_absolute_path(&self.root, path);
-        let endpoint = self.get_endpoint(is_presign);
-
         let url = format!(
             "{}/{}?partNumber={}&uploadId={}",
-            endpoint,
+            self.get_endpoint(false),
             percent_encode_path(&p),
             part_number,
             percent_encode_path(upload_id)

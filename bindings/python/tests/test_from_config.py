@@ -395,3 +395,14 @@ def test_config_type_hints_are_resolvable_at_runtime():
     assert typing.get_origin(hints["bucket"]) is typing.Required
     assert typing.get_origin(hints["allow_anonymous"]) is typing.NotRequired
     assert S3Config.__required_keys__ == {"scheme", "bucket"}
+
+
+@pytest.mark.skipif(
+    not hasattr(opendal.services.Scheme, "B2S3")
+    and not hasattr(opendal.services.Scheme, "B2s3"),
+    reason="requires the services-b2-s3 feature",
+)
+def test_scheme_b2s3_name():
+    scheme = opendal.services.Scheme.B2S3
+    assert scheme.name == "B2S3"
+    assert scheme.value == "b2-s3"

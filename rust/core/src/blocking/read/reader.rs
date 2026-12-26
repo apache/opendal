@@ -85,8 +85,8 @@ impl Reader {
         Ok(BufferIterator::new(self.handle.clone(), iter))
     }
 
-    /// Convert reader into [`StdReader`] which implements [`futures::AsyncRead`],
-    /// [`futures::AsyncSeek`] and [`futures::AsyncBufRead`].
+    /// Converts this reader into a [`StdReader`] that implements [`std::io::Read`],
+    /// [`std::io::Seek`], and [`std::io::BufRead`].
     #[inline]
     pub fn into_std_read(mut self, range: impl Into<BytesRange>) -> Result<StdReader> {
         let inner = self

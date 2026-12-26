@@ -20,9 +20,10 @@ use std::future::Future;
 use crate::raw::*;
 use crate::*;
 
-/// OneShotDelete is used to implement [`oio::Delete`] based on one shot operation.
+/// Provides the single-path delete operation used by [`OneShotDeleter`].
 ///
-/// OneShotDeleter will perform delete operation while calling `close`.
+/// [`OneShotDeleter`] forwards each `delete` directly to [`Self::delete_once`].
+/// Its `close` method does nothing.
 pub trait OneShotDelete: Send + Sync + Unpin + 'static {
     /// delete_once delete one path at once.
     ///

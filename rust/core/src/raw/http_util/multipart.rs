@@ -611,7 +611,7 @@ impl RelatedPart {
         }
     }
 
-    /// Build a mixed part from a request.
+    /// Builds a related part from the request headers and body.
     pub fn from_request(req: Request<Buffer>) -> Self {
         let (parts, content) = req.into_parts();
 
@@ -621,7 +621,7 @@ impl RelatedPart {
         }
     }
 
-    /// Consume a mixed part to build a response.
+    /// Builds a response from the related part's headers and body.
     pub fn into_response(mut self) -> Response<Buffer> {
         let mut builder = Response::builder();
 

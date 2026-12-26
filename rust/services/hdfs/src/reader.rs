@@ -77,7 +77,7 @@ pub struct HdfsLazyWriter {
     core: Arc<HdfsCore>,
     path: String,
     op: OpWrite,
-    inner: Option<HdfsWriter<hdrs::AsyncFile>>,
+    inner: Option<HdfsWriter>,
 }
 
 impl HdfsLazyWriter {
@@ -90,7 +90,7 @@ impl HdfsLazyWriter {
         }
     }
 
-    async fn inner(&mut self) -> Result<&mut HdfsWriter<hdrs::AsyncFile>> {
+    async fn inner(&mut self) -> Result<&mut HdfsWriter> {
         if self.inner.is_none() {
             let (target_path, tmp_path, file, target_exists, initial_size) =
                 self.core.hdfs_write(&self.path, &self.op).await?;

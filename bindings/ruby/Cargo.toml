@@ -89,7 +89,9 @@ opendal = { version = ">=0", path = "../../rust/opendal", features = [
   "services-azfile",
 ] }
 # TODO: Remove the compiled fallback when rb-sys supports Ruby 4.1 in Rust.
-rb-sys = { version = "0.9.130", default-features = false, features = ["stable-api-compiled-fallback"] }
+rb-sys = { version = "0.9.130", default-features = false, features = [
+  "stable-api-compiled-fallback",
+] }
 # should be in sync with opendal
 bytes = "1.12"
 tokio = { version = "1", features = ["full"] }

@@ -379,7 +379,7 @@ impl opendal_metadata_user_metadata {
         inner.pairs.len()
     }
 
-    /// \brief Free the user metadata returned by opendal_metadata_user_metadata.
+    /// \brief Free the user metadata returned by opendal_metadata_get_user_metadata().
     #[no_mangle]
     pub unsafe extern "C" fn opendal_metadata_user_metadata_free(metadata: *mut Self) {
         if !metadata.is_null() {

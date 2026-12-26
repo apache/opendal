@@ -420,9 +420,7 @@
 #define OPENDAL_SEEK_END 2
 
 /**
- * \brief The error code for all opendal APIs in C binding.
- * \todo The error handling is not complete, the error with error message will be
- * added in the future.
+ * \brief Error codes reported in opendal_error.
  */
 typedef enum opendal_code {
   /**
@@ -892,7 +890,7 @@ typedef struct opendal_cancel_token {
  */
 typedef struct opendal_bytes {
   /**
-   * Pointing to the byte array on heap
+   * Pointer to the byte array, or NULL for an empty buffer.
    */
   uint8_t *data;
   /**
@@ -948,12 +946,11 @@ typedef struct opendal_lister {
 } opendal_lister;
 
 /**
- * \brief opendal_list_entry is the entry under a path, which is listed from the opendal_lister
+ * \brief An opendal_entry returned by opendal_lister_next().
  *
- * For examples, please see the comment section of opendal_operator_list()
  * @see opendal_operator_list()
- * @see opendal_list_entry_path()
- * @see opendal_list_entry_name()
+ * @see opendal_entry_path()
+ * @see opendal_entry_name()
  */
 typedef struct opendal_entry {
   /**
@@ -1047,14 +1044,10 @@ typedef struct opendal_metadata_user_metadata_pair {
  *
  * \note The opendal_operator owns an async `opendal::Operator` together with
  * the Tokio runtime handle used to drive its operations.
- *
- * \remark You may use the field `ptr` to check whether this is a NULL
- * operator.
  */
 typedef struct opendal_operator {
   /**
-   * The pointer to the internal Rust operator state.
-   * Only touch this on judging whether it is NULL.
+   * Opaque operator state managed by OpenDAL.
    */
   void *inner;
 } opendal_operator;
@@ -1561,7 +1554,7 @@ const struct opendal_metadata_user_metadata_pair *opendal_metadata_user_metadata
 uintptr_t opendal_metadata_user_metadata_len(const struct opendal_metadata_user_metadata *metadata);
 
 /**
- * \brief Free the user metadata returned by opendal_metadata_user_metadata.
+ * \brief Free the user metadata returned by opendal_metadata_get_user_metadata().
  */
 void opendal_metadata_user_metadata_free(struct opendal_metadata_user_metadata *metadata);
 
@@ -1661,17 +1654,14 @@ struct opendal_error *opendal_operator_new_with_layers(const char *scheme,
                                                        struct opendal_operator **op);
 
 /**
- * \brief Blocking write raw bytes to `path`.
+ * \brief Write bytes to `path` and block until the operation completes.
  *
- * Write the `bytes` into the `path` blocking by `op_ptr`.
- * Error is NULL if successful, otherwise it contains the error code and error message.
+ * \note OpenDAL borrows `bytes` and its data only for the duration of the call.
+ * The caller retains ownership and may reuse or release both after it returns.
  *
- * \note It is important to notice that the `bytes` that is passes in will be consumed by this
- *       function. Therefore, you should not use the `bytes` after this function returns.
- *
- * @param op The opendal_operator created previously
- * @param path The designated path you want to write your bytes in
- * @param bytes The opendal_byte typed bytes to be written
+ * @param op The operator to use.
+ * @param path The destination path.
+ * @param bytes A pointer to the opendal_bytes to write.
  * @see opendal_operator
  * @see opendal_bytes
  * @see opendal_error
@@ -1679,19 +1669,12 @@ struct opendal_error *opendal_operator_new_with_layers(const char *scheme,
  *
  * # Example
  *
- * Following is an example
+ * Use an operator `op` that supports writes.
  * ```C
- * //...prepare your opendal_operator, named op for example
- *
- * // prepare your data
- * char* data = "Hello, World!";
- * opendal_bytes bytes = opendal_bytes { .data = (uint8_t*)data, .len = 13 };
- *
- * // now you can write!
- * opendal_error *err = opendal_operator_write(op, "/testpath", bytes);
- *
- * // Assert that this succeeds
- * assert(err == NULL);
+ * uint8_t data[] = "Hello, World!";
+ * opendal_bytes bytes = { .data = data, .len = sizeof(data) - 1 };
+ * opendal_error *error = opendal_operator_write(op, "/testpath", &bytes);
+ * assert(error == NULL);
  * ```
  *
  * # Safety
@@ -2066,21 +2049,14 @@ struct opendal_error *opendal_operator_writer_with_cancel(const struct opendal_o
  *
  * # Example
  *
- * Following is an example
+ * Use an operator `op` that supports writes and deletes.
  * ```C
- * //...prepare your opendal_operator, named op for example
- *
- * // prepare your data
- * char* data = "Hello, World!";
- * opendal_bytes bytes = opendal_bytes { .data = (uint8_t*)data, .len = 13 };
- * opendal_error *error = opendal_operator_write(op, "/testpath", bytes);
- *
+ * uint8_t data[] = "Hello, World!";
+ * opendal_bytes bytes = { .data = data, .len = sizeof(data) - 1 };
+ * opendal_error *error = opendal_operator_write(op, "/testpath", &bytes);
  * assert(error == NULL);
  *
- * // now you can delete!
- * opendal_error *error = opendal_operator_delete(op, "/testpath");
- *
- * // Assert that this succeeds
+ * error = opendal_operator_delete(op, "/testpath");
  * assert(error == NULL);
  * ```
  *
@@ -2542,29 +2518,20 @@ struct opendal_error *opendal_operator_create_dir_with_cancel(const struct opend
  *
  * # Example
  *
- * Following is an example
+ * Use an operator `op` that supports writes and renames.
  * ```C
- * //...prepare your opendal_operator, named op for example
- *
- * // prepare your data
- * char* data = "Hello, World!";
- * opendal_bytes bytes = opendal_bytes { .data = (uint8_t*)data, .len = 13 };
- * opendal_error *error = opendal_operator_write(op, "/testpath", bytes);
- *
+ * uint8_t data[] = "Hello, World!";
+ * opendal_bytes bytes = { .data = data, .len = sizeof(data) - 1 };
+ * opendal_error *error = opendal_operator_write(op, "/testpath", &bytes);
  * assert(error == NULL);
  *
- * // now you can rename!
- * opendal_error *error = opendal_operator_rename(op, "/testpath", "/testpath2");
- *
- * // Assert that this succeeds
+ * error = opendal_operator_rename(op, "/testpath", "/testpath2");
  * assert(error == NULL);
  * ```
  *
  * # Safety
  *
- * It is **safe** under the cases below
- * * The memory pointed to by `path` must contain a valid nul terminator at the end of
- *   the string.
+ * * Both `src` and `dest` must point to valid nul-terminated strings.
  *
  * # Panic
  *
@@ -2633,29 +2600,20 @@ struct opendal_error *opendal_operator_rename_with_options_and_cancel(const stru
  *
  * # Example
  *
- * Following is an example
+ * Use an operator `op` that supports writes and copies.
  * ```C
- * //...prepare your opendal_operator, named op for example
- *
- * // prepare your data
- * char* data = "Hello, World!";
- * opendal_bytes bytes = opendal_bytes { .data = (uint8_t*)data, .len = 13 };
- * opendal_error *error = opendal_operator_write(op, "/testpath", bytes);
- *
+ * uint8_t data[] = "Hello, World!";
+ * opendal_bytes bytes = { .data = data, .len = sizeof(data) - 1 };
+ * opendal_error *error = opendal_operator_write(op, "/testpath", &bytes);
  * assert(error == NULL);
  *
- * // now you can rename!
- * opendal_error *error = opendal_operator_copy(op, "/testpath", "/testpath2");
- *
- * // Assert that this succeeds
+ * error = opendal_operator_copy(op, "/testpath", "/testpath2");
  * assert(error == NULL);
  * ```
  *
  * # Safety
  *
- * It is **safe** under the cases below
- * * The memory pointed to by `path` must contain a valid nul terminator at the end of
- *   the string.
+ * * Both `src` and `dest` must point to valid nul-terminated strings.
  *
  * # Panic
  *
@@ -2683,29 +2641,23 @@ struct opendal_error *opendal_operator_copy(const struct opendal_operator *op,
  *
  * # Example
  *
- * Following is an example
+ * Use an operator `op` that supports writes and copies. This example assumes
+ * `/testpath2` does not exist. If the service cannot enforce `if_not_exists`,
+ * the copy returns `OPENDAL_UNSUPPORTED`.
  * ```C
- * //...prepare your opendal_operator, named op for example
- *
- * // prepare your data
- * char* data = "Hello, World!";
- * opendal_bytes bytes = opendal_bytes { .data = (uint8_t*)data, .len = 13 };
- * opendal_error *error = opendal_operator_write(op, "/testpath", bytes);
- *
+ * uint8_t data[] = "Hello, World!";
+ * opendal_bytes bytes = { .data = data, .len = sizeof(data) - 1 };
+ * opendal_error *error = opendal_operator_write(op, "/testpath", &bytes);
  * assert(error == NULL);
  *
- * // prepare options
  * opendal_copy_options *opts = opendal_copy_options_new();
  * opendal_copy_options_set_if_not_exists(opts, true);
- *
- * // now you can copy with options!
- * opendal_error *error = opendal_operator_copy_with(op, "/testpath", "/testpath2", opts);
- *
- * // Assert that this succeeds
- * assert(error == NULL);
- *
- * // remember to free the options
+ * error = opendal_operator_copy_with(op, "/testpath", "/testpath2", opts);
  * opendal_copy_options_free(opts);
+ * if (error != NULL) {
+ *     assert(error->code == OPENDAL_UNSUPPORTED);
+ *     opendal_error_free(error);
+ * }
  * ```
  *
  * # Safety
@@ -5236,7 +5188,7 @@ char *opendal_entry_name(const struct opendal_entry *self);
 struct opendal_metadata *opendal_entry_metadata(const struct opendal_entry *self);
 
 /**
- * \brief Frees the heap memory used by the opendal_list_entry
+ * \brief Frees an opendal_entry.
  */
 void opendal_entry_free(struct opendal_entry *ptr);
 

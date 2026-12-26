@@ -97,7 +97,7 @@ describe('basic io with memory', function () {
 
     it('create dir', function () use ($op) {
         $op->create_dir('test/');
-        expect(is_dir('/tmp/test'))->toBeTrue();
+        expect($op->stat('test/')->mode->is_dir)->toBe(1);
     });
 });
 

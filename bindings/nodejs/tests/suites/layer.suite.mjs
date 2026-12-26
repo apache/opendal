@@ -17,30 +17,41 @@
  * under the License.
  */
 
-import { test, assert } from 'vitest'
+import { randomUUID } from 'node:crypto'
+import { test, assert, expect } from 'vitest'
 
-import { RetryLayer, ConcurrentLimitLayer, TimeoutLayer, LoggingLayer, ThrottleLayer } from '../../index.mjs'
+import { ErrorKind, RetryLayer, ConcurrentLimitLayer, TimeoutLayer, LoggingLayer, ThrottleLayer } from '../../index.mjs'
 
 /**
  * @param {import("../../index").Operator} op
  */
 export function run(op) {
+  const capability = op.capability()
+
+  async function checkLayer(layerOp) {
+    const layered = layerOp.capability()
+    assert.strictEqual(layered.read, capability.read)
+    assert.strictEqual(layered.write, capability.write)
+    assert.strictEqual(layered.stat, capability.stat)
+    if (capability.stat) {
+      await expect(layerOp.stat(`missing_${randomUUID()}`)).rejects.toMatchObject({ kind: ErrorKind.NotFound })
+    }
+  }
+
   test('test operator with retry layer', () => {
     const retryLayer = new RetryLayer()
     retryLayer.maxTimes = 3
     retryLayer.jitter = true
 
     const layerOp = op.layer(retryLayer.build())
-    assert.ok(layerOp)
-    assert.ok(layerOp.capability())
+    return checkLayer(layerOp)
   })
 
   test('test operator with concurrent limit layer', () => {
     const concurrentLimitLayer = new ConcurrentLimitLayer(1024)
     const layerOp = op.layer(concurrentLimitLayer.build())
 
-    assert.ok(layerOp)
-    assert.ok(layerOp.capability())
+    return checkLayer(layerOp)
   })
 
   test('test operator with concurrent limit layer and http permits', () => {
@@ -49,8 +60,7 @@ export function run(op) {
 
     const layerOp = op.layer(concurrentLimitLayer.build())
 
-    assert.ok(layerOp)
-    assert.ok(layerOp.capability())
+    return checkLayer(layerOp)
   })
 
   test('test operator with timeout layer', () => {
@@ -60,8 +70,7 @@ export function run(op) {
 
     const layerOp = op.layer(timeoutLayer.build())
 
-    assert.ok(layerOp)
-    assert.ok(layerOp.capability())
+    return checkLayer(layerOp)
   })
 
   test('test operator with timeout layer using default values', () => {
@@ -69,8 +78,7 @@ export function run(op) {
 
     const layerOp = op.layer(timeoutLayer.build())
 
-    assert.ok(layerOp)
-    assert.ok(layerOp.capability())
+    return checkLayer(layerOp)
   })
 
   test('test operator with logging layer', () => {
@@ -78,8 +86,7 @@ export function run(op) {
 
     const layerOp = op.layer(loggingLayer.build())
 
-    assert.ok(layerOp)
-    assert.ok(layerOp.capability())
+    return checkLayer(layerOp)
   })
 
   test('test operator with throttle layer', () => {
@@ -87,8 +94,7 @@ export function run(op) {
 
     const layerOp = op.layer(throttleLayer.build())
 
-    assert.ok(layerOp)
-    assert.ok(layerOp.capability())
+    return checkLayer(layerOp)
   })
 
   test('test operator with multiple layers', () => {
@@ -106,7 +112,6 @@ export function run(op) {
       .layer(retryLayer.build())
       .layer(throttleLayer.build())
 
-    assert.ok(layerOp)
-    assert.ok(layerOp.capability())
+    return checkLayer(layerOp)
   })
 }

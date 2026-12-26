@@ -28,8 +28,7 @@ import { run as LayerTestRun } from './layer.suite.mjs'
 import { run as StatOptionsTestRun } from './statOptions.suite.mjs'
 import { run as ReadOptionsTestRun } from './readOptions.suite.mjs'
 import { run as ListOptionsTestRun } from './listOptions.suite.mjs'
-import { run as AsyncListerTestRun } from './asyncLister.suite.mjs'
-import { run as SyncListerTestRun } from './syncLister.suite.mjs'
+import { run as ListerTestRun } from './lister.suite.mjs'
 import { run as DeleteOptionsTestRun } from './deleteOptions.suite.mjs'
 import { run as WriteOptionsTestRun } from './writeOptions.suite.mjs'
 import { run as CopyOptionsTestRun } from './copyOptions.suite.mjs'
@@ -100,8 +99,7 @@ export function runner(testName, scheme) {
     runBothModes(StatOptionsTestRun)
     runBothModes(ReadOptionsTestRun)
     runBothModes(ListOptionsTestRun, scheme)
-    AsyncListerTestRun(operator)
-    SyncListerTestRun(operator)
+    runBothModes(ListerTestRun)
     runBothModes(DeleteOptionsTestRun)
     runBothModes(WriteOptionsTestRun, scheme)
     runBothModes(CopyOptionsTestRun)

@@ -19,7 +19,7 @@
 
 import { assert, describe, test } from 'vitest'
 
-import { ConcurrentLimitLayer, RetryLayer, ThrottleLayer, TimeoutLayer } from '../index.mjs'
+import { ConcurrentLimitLayer, Operator, RetryLayer, ThrottleLayer, TimeoutLayer } from '../index.mjs'
 
 function assertInvalidArgument(createLayer, field) {
   let error
@@ -92,7 +92,9 @@ describe('RetryLayer', () => {
     layer.factor = 2
     layer.minDelay = 0.5
     layer.maxDelay = 25.5
-    assert.ok(layer.build())
+    const op = new Operator('memory')
+    op.writeSync('file', 'content')
+    assert.equal(op.layer(layer.build()).readSync('file').toString(), 'content')
   })
 })
 
@@ -101,6 +103,8 @@ describe('TimeoutLayer', () => {
     const layer = new TimeoutLayer()
     layer.timeout = 10.5
     layer.ioTimeout = 5.5
-    assert.ok(layer.build())
+    const op = new Operator('memory')
+    op.writeSync('file', 'content')
+    assert.equal(op.layer(layer.build()).readSync('file').toString(), 'content')
   })
 })

@@ -17,13 +17,23 @@
  * under the License.
  */
 
+import { assert, test } from 'vitest'
+import { Capability, layers } from '../../index.mjs'
+
 export function run(operator) {
   test('get capability', () => {
-    assert.ok(operator.capability())
+    const capability = operator.capability()
+    assert.instanceOf(capability, Capability)
+    assert.isBoolean(capability.read)
+    assert.isBoolean(capability.write)
+    assert.isBoolean(capability.list)
+    assert.isUndefined(capability.nonExist)
   })
 
-  test('try to non-exist capability', () => {
-    assert.ok(operator.capability())
-    assert.ifError(operator.capability().nonExist, 'try get a non-exist capability should return undefined')
+  test('capability overrides apply only to the layered operator', () => {
+    const read = operator.capability().read
+    const layered = operator.layer(new layers.CapabilityOverrideLayer(`read=${!read}`).build())
+    assert.strictEqual(layered.capability().read, !read)
+    assert.strictEqual(operator.capability().read, read)
   })
 }

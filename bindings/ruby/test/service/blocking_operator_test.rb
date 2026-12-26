@@ -145,10 +145,13 @@ module Service
       io.close
     end
 
-    test "middleware applies a middleware" do
-      @op.middleware(OpenDal::Middleware::Retry.new)
+    test "middleware preserves the service and root" do
+      layered = @op.middleware(OpenDal::Middleware::Retry.new)
 
-      assert @op.is_a?(OpenDal::Operator)
+      assert_kind_of OpenDal::Operator, layered
+      assert_not_same @op, layered
+      assert_equal @op.info.scheme, layered.info.scheme
+      assert_equal @op.info.root, layered.info.root
     end
 
     private

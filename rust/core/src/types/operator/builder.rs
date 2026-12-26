@@ -185,9 +185,14 @@ mod tests {
 
     #[test]
     fn via_iter_delegates_to_registry() {
-        let op = Operator::via_iter(services::MEMORY_SCHEME, [])
+        let options = [("root".to_string(), "data".to_string())];
+        let op = Operator::via_iter(services::MEMORY_SCHEME, options)
             .expect("memory scheme should be registered");
-        let _ = op;
+        assert_eq!(op.info().scheme(), services::MEMORY_SCHEME);
+        assert_eq!(op.info().root(), "/data/");
+
+        let err = Operator::via_iter("unregistered-scheme", []).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unsupported);
     }
 
     #[test]

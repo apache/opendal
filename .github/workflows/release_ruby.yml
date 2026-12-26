@@ -172,6 +172,8 @@ jobs:
         uses: ruby/setup-ruby@c04864c8440636611d91260c6d4f607989d5d39e # v1.351.0
         with:
           ruby-version: "3.3"
+          # All four builds reuse this lockfile. Bundler 2.5 calls Pathname::SEPARATOR_PAT, removed in Ruby 4.1.
+          bundler: "4.1.4"
           bundler-cache: true
           working-directory: bindings/ruby
 

@@ -2756,110 +2756,32 @@ class Operator {
                 expected
             );
         }
-        let mut without_recursive = parsed.clone();
-        without_recursive
-            .iter_mut()
-            .find(|s| s.name == "DeleteOptions")
-            .unwrap()
-            .fields
-            .retain(|f| f.name != "recursive");
-        assert_eq!(
-            options_models(&without_recursive, OPTIONS, &core_names())
-                .unwrap_err()
-                .to_string(),
-            "OPTIONS member `DeleteOptions::recursive` is missing from core"
-        );
-        let mut without_range = parsed.clone();
-        without_range
-            .iter_mut()
-            .find(|s| s.name == "ReadOptions")
-            .unwrap()
-            .fields
-            .retain(|f| f.name != "range");
-        assert_eq!(
-            options_models(&without_range, OPTIONS, &core_names())
-                .unwrap_err()
-                .to_string(),
-            "OPTIONS member `ReadOptions::range` is missing from core"
-        );
-        let mut without_prefetch = parsed.clone();
-        without_prefetch
-            .iter_mut()
-            .find(|s| s.name == "ReaderOptions")
-            .unwrap()
-            .fields
-            .retain(|f| f.name != "prefetch");
-        assert_eq!(
-            options_models(&without_prefetch, OPTIONS, &core_names())
-                .unwrap_err()
-                .to_string(),
-            "OPTIONS member `ReaderOptions::prefetch` is missing from core"
-        );
-        let mut without_user_metadata = parsed.clone();
-        without_user_metadata
-            .iter_mut()
-            .find(|s| s.name == "WriteOptions")
-            .unwrap()
-            .fields
-            .retain(|f| f.name != "user_metadata");
-        assert_eq!(
-            options_models(&without_user_metadata, OPTIONS, &core_names())
-                .unwrap_err()
-                .to_string(),
-            "OPTIONS member `WriteOptions::user_metadata` is missing from core"
-        );
-        let mut without_source_version = parsed.clone();
-        without_source_version
-            .iter_mut()
-            .find(|s| s.name == "CopyOptions")
-            .unwrap()
-            .fields
-            .retain(|f| f.name != "source_version");
-        assert_eq!(
-            options_models(&without_source_version, OPTIONS, &core_names())
-                .unwrap_err()
-                .to_string(),
-            "OPTIONS member `CopyOptions::source_version` is missing from core"
-        );
-        let mut without_if_not_exists = parsed.clone();
-        without_if_not_exists
-            .iter_mut()
-            .find(|s| s.name == "RenameOptions")
-            .unwrap()
-            .fields
-            .retain(|f| f.name != "if_not_exists");
-        assert_eq!(
-            options_models(&without_if_not_exists, OPTIONS, &core_names())
-                .unwrap_err()
-                .to_string(),
-            "OPTIONS member `RenameOptions::if_not_exists` is missing from core"
-        );
-        let mut without_deleter_concurrent = parsed.clone();
-        without_deleter_concurrent
-            .iter_mut()
-            .find(|s| s.name == "DeleterOptions")
-            .unwrap()
-            .fields
-            .retain(|f| f.name != "concurrent");
-        assert_eq!(
-            options_models(&without_deleter_concurrent, OPTIONS, &core_names())
-                .unwrap_err()
-                .to_string(),
-            "OPTIONS member `DeleterOptions::concurrent` is missing from core"
-        );
-        for missing_field in ["version", "if_not_exists"] {
-            let mut without_restore_field = parsed.clone();
-            without_restore_field
-                .iter_mut()
-                .find(|s| s.name == "RestoreOptions")
-                .unwrap()
+        let names = core_names();
+        for (name, missing) in [
+            ("DeleteOptions", "recursive"),
+            ("ReadOptions", "range"),
+            ("ReaderOptions", "prefetch"),
+            ("WriteOptions", "user_metadata"),
+            ("CopyOptions", "source_version"),
+            ("RenameOptions", "if_not_exists"),
+            ("DeleterOptions", "concurrent"),
+            ("RestoreOptions", "version"),
+            ("RestoreOptions", "if_not_exists"),
+        ] {
+            let mut changed = parsed.clone();
+            let core = changed.iter_mut().find(|s| s.name == name).unwrap();
+            let index = core
                 .fields
-                .retain(|f| f.name != missing_field);
+                .iter()
+                .position(|f| f.name == missing)
+                .unwrap_or_else(|| panic!("missing fixture field {name}::{missing}"));
+            core.fields.remove(index);
             assert_eq!(
-                options_models(&without_restore_field, OPTIONS, &core_names())
-                    .unwrap_err()
+                options_models(&changed, OPTIONS, &names)
+                    .err()
+                    .unwrap_or_else(|| panic!("accepted missing {name}::{missing}"))
                     .to_string(),
-                format!("OPTIONS member `RestoreOptions::{missing_field}` is missing from core")
+                format!("OPTIONS member `{name}::{missing}` is missing from core")
             );
         }
         // In C++, `Self::source_version` names a member that this spec does
@@ -2911,191 +2833,140 @@ class Operator {
 
     #[test]
     fn test_options_models_reject_stale_rewrites() {
-        let read = OPTIONS.iter().find(|s| s.name == "ReadOptions").unwrap();
-        let (from, _) = read.cpp_rewrites[0];
-        let mut reworded = parsed_options();
-        for line in &mut reworded
-            .iter_mut()
-            .find(|s| s.name == "ReadOptions")
-            .unwrap()
-            .doc
-        {
-            *line = line.replace("zero limit", "limit of zero");
-        }
-        assert_eq!(
-            options_models(&reworded, OPTIONS, &core_names())
-                .unwrap_err()
-                .to_string(),
-            format!("core `ReadOptions` docs no longer contain `{from}`; review its C++ rewrite")
+        let parsed = parsed_options();
+        let names = core_names();
+        // An empty field list targets the struct doc. A rewrite stays valid
+        // until its last occurrence disappears from the exposed docs.
+        let check = |name: &str, cases: &[(&[&str], &str, &str)]| {
+            let spec = OPTIONS.iter().find(|s| s.name == name).unwrap();
+            assert_eq!(cases.len(), spec.cpp_rewrites.len(), "{name}");
+            for (&(fields, before, after), &(from, _)) in cases.iter().zip(spec.cpp_rewrites) {
+                let mut changed = parsed.clone();
+                let core = changed.iter_mut().find(|s| s.name == name).unwrap();
+                let reword = |doc: &mut [String]| {
+                    assert!(
+                        doc.iter().any(|line| line.contains(before)),
+                        "{name} {fields:?}: {before}"
+                    );
+                    for line in doc {
+                        *line = line.replace(before, after);
+                    }
+                };
+                if fields.is_empty() {
+                    reword(&mut core.doc);
+                } else {
+                    for &field in fields {
+                        let member = core
+                            .fields
+                            .iter_mut()
+                            .find(|f| f.name == field)
+                            .unwrap_or_else(|| panic!("missing fixture field {name}::{field}"));
+                        reword(&mut member.doc);
+                    }
+                }
+                assert_eq!(
+                    options_models(&changed, OPTIONS, &names)
+                        .err()
+                        .unwrap_or_else(|| panic!(
+                            "accepted stale {name} rewrite for {fields:?}: {from}"
+                        ))
+                        .to_string(),
+                    format!(
+                        "core `{name}` docs no longer contain `{from}`; review its C++ rewrite"
+                    ),
+                    "{name} {fields:?}: {before}"
+                );
+            }
+        };
+        check(
+            "ReadOptions",
+            &[
+                (&[], "zero limit", "limit of zero"),
+                (
+                    &[
+                        "override_content_type",
+                        "override_cache_control",
+                        "override_content_disposition",
+                    ],
+                    "presigned read requests",
+                    "presigned reads",
+                ),
+            ],
         );
-
-        // Each `ReaderOptions` rewrite is checked where it applies: the
-        // struct doc (`None`) or a member doc.
-        let reader = OPTIONS.iter().find(|s| s.name == "ReaderOptions").unwrap();
-        let rewordings = [
-            (
-                None,
-                "without accessing storage.",
-                "without contacting storage.",
-            ),
-            (Some("version"), "before using this", "before you use this"),
-            (
-                Some("if_match"),
-                "read_with_if_match`].",
-                "read_with_if_match`] first.",
-            ),
-            (
-                Some("if_none_match"),
-                "read_with_if_none_match`].",
-                "read_with_if_none_match`] first.",
-            ),
-            (
-                Some("if_modified_since"),
-                "read_with_if_modified_since`].",
-                "read_with_if_modified_since`] first.",
-            ),
-            (
-                Some("if_unmodified_since"),
-                "read_with_if_unmodified_since`].",
-                "read_with_if_unmodified_since`] first.",
-            ),
-            (
-                Some("content_length_hint"),
-                "or consistency condition.",
-                "or consistency check.",
-            ),
-            (
-                Some("concurrent"),
-                "with one request per merged range.",
-                "with a request per merged range.",
-            ),
-        ];
-        assert_eq!(rewordings.len(), reader.cpp_rewrites.len());
-        for (i, (field, core_text, reworded_text)) in rewordings.into_iter().enumerate() {
-            let (from, _) = reader.cpp_rewrites[i];
-            let mut reworded = parsed_options();
-            let core = reworded
-                .iter_mut()
-                .find(|s| s.name == "ReaderOptions")
-                .unwrap();
-            let doc = match field {
-                None => &mut core.doc,
-                Some(field) => {
-                    &mut core
-                        .fields
-                        .iter_mut()
-                        .find(|f| f.name == field)
-                        .unwrap()
-                        .doc
-                }
-            };
-            assert!(
-                doc.iter().any(|line| line.contains(core_text)),
-                "{core_text}"
-            );
-            for line in doc.iter_mut() {
-                *line = line.replace(core_text, reworded_text);
-            }
-            assert_eq!(
-                options_models(&reworded, OPTIONS, &core_names())
-                    .unwrap_err()
-                    .to_string(),
-                format!(
-                    "core `ReaderOptions` docs no longer contain `{from}`; review its C++ rewrite"
-                )
-            );
-        }
-
-        let write = OPTIONS.iter().find(|s| s.name == "WriteOptions").unwrap();
-        let rewordings = [
-            (None, "without accessing", "without contacting"),
-            (
-                Some("concurrent"),
-                "pass the whole buffer",
-                "send the whole buffer",
-            ),
-        ];
-        assert_eq!(rewordings.len(), write.cpp_rewrites.len());
-        for (i, (field, core_text, reworded_text)) in rewordings.into_iter().enumerate() {
-            let (from, _) = write.cpp_rewrites[i];
-            let mut reworded = parsed_options();
-            let core = reworded
-                .iter_mut()
-                .find(|s| s.name == "WriteOptions")
-                .unwrap();
-            let doc = match field {
-                None => &mut core.doc,
-                Some(field) => {
-                    &mut core
-                        .fields
-                        .iter_mut()
-                        .find(|f| f.name == field)
-                        .unwrap()
-                        .doc
-                }
-            };
-            assert!(
-                doc.iter().any(|line| line.contains(core_text)),
-                "{core_text}"
-            );
-            for line in doc.iter_mut() {
-                *line = line.replace(core_text, reworded_text);
-            }
-            assert_eq!(
-                options_models(&reworded, OPTIONS, &core_names())
-                    .unwrap_err()
-                    .to_string(),
-                format!(
-                    "core `WriteOptions` docs no longer contain `{from}`; review its C++ rewrite"
-                )
-            );
-        }
-
-        let copy = OPTIONS.iter().find(|s| s.name == "CopyOptions").unwrap();
-        let rewordings = [
-            ("replace_metadata", "supplied metadata", "provided metadata"),
-            ("replace_metadata", "It returns", "It reports"),
-            (
-                "source_content_length_hint",
-                "construct the returned metadata",
-                "build the returned metadata",
-            ),
-            (
-                "source_content_length_hint",
-                "an authoritative copied size",
-                "an exact copied size",
-            ),
-            ("concurrent", "for this copier", "for the copier"),
-        ];
-        assert_eq!(rewordings.len(), copy.cpp_rewrites.len());
-        for (i, (field, core_text, reworded_text)) in rewordings.into_iter().enumerate() {
-            let (from, _) = copy.cpp_rewrites[i];
-            let mut reworded = parsed_options();
-            let doc = &mut reworded
-                .iter_mut()
-                .find(|s| s.name == "CopyOptions")
-                .unwrap()
-                .fields
-                .iter_mut()
-                .find(|f| f.name == field)
-                .unwrap()
-                .doc;
-            assert!(
-                doc.iter().any(|line| line.contains(core_text)),
-                "{core_text}"
-            );
-            for line in doc.iter_mut() {
-                *line = line.replace(core_text, reworded_text);
-            }
-            assert_eq!(
-                options_models(&reworded, OPTIONS, &core_names())
-                    .unwrap_err()
-                    .to_string(),
-                format!(
-                    "core `CopyOptions` docs no longer contain `{from}`; review its C++ rewrite"
-                )
-            );
-        }
+        check(
+            "ReaderOptions",
+            &[
+                (
+                    &[],
+                    "without accessing storage.",
+                    "without contacting storage.",
+                ),
+                (&["version"], "before using this", "before you use this"),
+                (
+                    &["if_match"],
+                    "read_with_if_match`].",
+                    "read_with_if_match`] first.",
+                ),
+                (
+                    &["if_none_match"],
+                    "read_with_if_none_match`].",
+                    "read_with_if_none_match`] first.",
+                ),
+                (
+                    &["if_modified_since"],
+                    "read_with_if_modified_since`].",
+                    "read_with_if_modified_since`] first.",
+                ),
+                (
+                    &["if_unmodified_since"],
+                    "read_with_if_unmodified_since`].",
+                    "read_with_if_unmodified_since`] first.",
+                ),
+                (
+                    &["content_length_hint"],
+                    "or consistency condition.",
+                    "or consistency check.",
+                ),
+                (
+                    &["concurrent"],
+                    "with one request per merged range.",
+                    "with a request per merged range.",
+                ),
+            ],
+        );
+        check(
+            "WriteOptions",
+            &[
+                (&[], "without accessing", "without contacting"),
+                (
+                    &["concurrent"],
+                    "pass the whole buffer",
+                    "send the whole buffer",
+                ),
+            ],
+        );
+        check(
+            "CopyOptions",
+            &[
+                (
+                    &["replace_metadata"],
+                    "supplied metadata",
+                    "provided metadata",
+                ),
+                (&["replace_metadata"], "It returns", "It reports"),
+                (
+                    &["source_content_length_hint"],
+                    "construct the returned metadata",
+                    "build the returned metadata",
+                ),
+                (
+                    &["source_content_length_hint"],
+                    "an authoritative copied size",
+                    "an exact copied size",
+                ),
+                (&["concurrent"], "for this copier", "for the copier"),
+            ],
+        );
 
         // A rewrite also applies to member docs, and a match there counts.
         let spec = OptionsSpec {

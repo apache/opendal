@@ -287,23 +287,27 @@ impl DeletedKeysState {
         queued_repair
     }
 
+    fn evict(&mut self, key: &FoyerKey) {
+        self.idle.remove(key);
+        self.pending_repairs.remove(key);
+        if self.active_reads.contains_key(key) {
+            self.epoch += 1;
+            self.pinned.insert(
+                key.clone(),
+                PinnedEntry {
+                    epoch: self.epoch,
+                    kind: PinnedKind::Evict,
+                },
+            );
+        } else {
+            self.pinned.remove(key);
+        }
+    }
+
     fn apply_invalidation(&mut self, keys: &[FoyerKey], evict_keys: &[FoyerKey]) -> bool {
         let mut queued_repair = false;
         for key in evict_keys {
-            self.idle.remove(key);
-            self.pending_repairs.remove(key);
-            if self.active_reads.contains_key(key) {
-                self.epoch += 1;
-                self.pinned.insert(
-                    key.clone(),
-                    PinnedEntry {
-                        epoch: self.epoch,
-                        kind: PinnedKind::Evict,
-                    },
-                );
-            } else {
-                self.pinned.remove(key);
-            }
+            self.evict(key);
         }
 
         for key in keys {
@@ -675,21 +679,7 @@ impl DeletedKeys {
             }
 
             if let Some(evict_key) = evict_key {
-                state.idle.remove(evict_key);
-                state.pending_repairs.remove(evict_key);
-                if state.active_reads.contains_key(evict_key) {
-                    state.epoch += 1;
-                    let epoch = state.epoch;
-                    state.pinned.insert(
-                        evict_key.clone(),
-                        PinnedEntry {
-                            epoch,
-                            kind: PinnedKind::Evict,
-                        },
-                    );
-                } else {
-                    state.pinned.remove(evict_key);
-                }
+                state.evict(evict_key);
             }
         }
 
@@ -701,29 +691,7 @@ impl DeletedKeys {
     }
 
     fn evict(&self, cache: &HybridCache<FoyerKey, FoyerValue>, key: &FoyerKey) {
-        let cache_guard = self.lock_cache();
-        self.drain_repairs_locked(&cache_guard, cache);
-        {
-            let mut state = self.lock_state();
-            state.idle.remove(key);
-            state.pending_repairs.remove(key);
-            if state.active_reads.contains_key(key) {
-                state.epoch += 1;
-                let epoch = state.epoch;
-                state.pinned.insert(
-                    key.clone(),
-                    PinnedEntry {
-                        epoch,
-                        kind: PinnedKind::Evict,
-                    },
-                );
-            } else {
-                state.pinned.remove(key);
-            }
-        }
-
-        cache.remove(key);
-        self.drain_repairs_locked(&cache_guard, cache);
+        self.invalidate(cache, &[], std::slice::from_ref(key));
     }
 
     #[cfg(test)]

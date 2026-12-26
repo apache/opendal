@@ -915,12 +915,7 @@ impl<I: LoggingInterceptor> LoggingDeleter<I> {
 
 impl<I: LoggingInterceptor> oio::Delete for LoggingDeleter<I> {
     async fn delete(&mut self, path: &str, args: OpDelete) -> Result<()> {
-        let version = args
-            .version()
-            .map(|v| v.to_string())
-            .unwrap_or_else(|| "<latest>".to_string());
-
-        let res = self.inner.delete(path, args).await;
+        let res = self.inner.delete(path, args.clone()).await;
 
         match &res {
             Ok(_) => {
@@ -932,7 +927,7 @@ impl<I: LoggingInterceptor> oio::Delete for LoggingDeleter<I> {
                     Operation::Delete,
                     &[
                         ("path", path),
-                        ("version", &version),
+                        ("version", args.version().unwrap_or("<latest>")),
                         ("deleted", &self.deleted.to_string()),
                     ],
                     "failed",

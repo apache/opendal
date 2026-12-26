@@ -101,7 +101,7 @@ pub struct MetricsInterceptor;
 
 impl observe::MetricsIntercept for MetricsInterceptor {
     fn observe(&self, labels: observe::MetricLabels, value: observe::MetricValue) {
-        let labels = OperationLabels(labels).into_labels();
+        let labels = into_labels(labels);
 
         match value {
             observe::MetricValue::OperationBytes(v) => {
@@ -161,42 +161,37 @@ impl observe::MetricsIntercept for MetricsInterceptor {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct OperationLabels(observe::MetricLabels);
+fn into_labels(input: observe::MetricLabels) -> Vec<Label> {
+    let mut labels = Vec::with_capacity(7);
 
-impl OperationLabels {
-    fn into_labels(self) -> Vec<Label> {
-        let mut labels = Vec::with_capacity(7);
+    labels.extend([
+        Label::new(observe::LABEL_SCHEME, input.scheme),
+        Label::new(observe::LABEL_NAMESPACE, input.namespace),
+        Label::new(observe::LABEL_ROOT, input.root),
+        Label::new(observe::LABEL_OPERATION, input.operation),
+    ]);
 
-        labels.extend([
-            Label::new(observe::LABEL_SCHEME, self.0.scheme),
-            Label::new(observe::LABEL_NAMESPACE, self.0.namespace),
-            Label::new(observe::LABEL_ROOT, self.0.root),
-            Label::new(observe::LABEL_OPERATION, self.0.operation),
-        ]);
-
-        if let Some(error) = self.0.error {
-            labels.push(Label::new(observe::LABEL_ERROR, error.into_static()));
-        }
-
-        if let Some(status_code) = self.0.status_code {
-            labels.push(Label::new(
-                observe::LABEL_STATUS_CODE,
-                status_code.as_str().to_owned(),
-            ));
-        }
-
-        if let Some(service_operation) = self.0.service_operation {
-            labels.push(Label::new(
-                observe::LABEL_SERVICE_OPERATION,
-                service_operation,
-            ));
-        }
-
-        if let Some(http_method) = self.0.http_method {
-            labels.push(Label::new(observe::LABEL_HTTP_METHOD, http_method));
-        }
-
-        labels
+    if let Some(error) = input.error {
+        labels.push(Label::new(observe::LABEL_ERROR, error.into_static()));
     }
+
+    if let Some(status_code) = input.status_code {
+        labels.push(Label::new(
+            observe::LABEL_STATUS_CODE,
+            status_code.as_str().to_owned(),
+        ));
+    }
+
+    if let Some(service_operation) = input.service_operation {
+        labels.push(Label::new(
+            observe::LABEL_SERVICE_OPERATION,
+            service_operation,
+        ));
+    }
+
+    if let Some(http_method) = input.http_method {
+        labels.push(Label::new(observe::LABEL_HTTP_METHOD, http_method));
+    }
+
+    labels
 }

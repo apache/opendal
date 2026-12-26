@@ -20,6 +20,7 @@
 #include <gmock/gmock.h>
 
 #include <atomic>
+#include <chrono>
 #include <iostream>
 #include <thread>
 #include <utility>
@@ -261,8 +262,19 @@ OPENDAL_TEST_F(DeleteBehaviorTest, DeleteNestedStructure) {
     for (const auto& path : paths) {
         op_.Remove(path);
     }
+
+    // Directory Exists uses COS ListObjects, which can still return deleted markers.
+    using namespace std::chrono_literals;
+    const bool is_cos = TestConfig::instance().service_name() == "cos";
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
     for (const auto& path : paths) {
-        EXPECT_FALSE(op_.Exists(path)) << path;
+        bool exists = op_.Exists(path);
+        while (exists && is_cos && path.back() == '/' &&
+               std::chrono::steady_clock::now() + 250ms <= deadline) {
+            std::this_thread::sleep_for(250ms);
+            exists = op_.Exists(path);
+        }
+        EXPECT_FALSE(exists) << path;
     }
 }
 

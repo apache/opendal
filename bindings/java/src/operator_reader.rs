@@ -59,7 +59,7 @@ pub unsafe extern "system" fn Java_org_apache_opendal_OperatorReader_readBytes<'
         let reader = unsafe { &*reader };
         let range = convert::offset_length_to_range(offset, length)?;
         let content = reader.read(range)?;
-        convert::bytes_to_jbytearray(env, content.to_vec())
+        convert::bytes_to_jbytearray(env, content.to_bytes())
     })
     .resolve::<ThrowException>()
 }

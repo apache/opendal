@@ -494,8 +494,6 @@ public class AsyncOperator extends NativeObject {
     private static native long write(
             long nativeHandle, long executorHandle, String path, byte[] content, WriteOptions options);
 
-    private static native long append(long nativeHandle, long executorHandle, String path, byte[] content);
-
     private static native long delete(long nativeHandle, long executorHandle, String path, DeleteOptions options);
 
     private static native long restore(long nativeHandle, long executorHandle, String path, RestoreOptions options);

@@ -78,7 +78,9 @@ impl<T: Part> Multipart<T> {
 
     /// Parse a response with multipart body into Multipart.
     pub fn parse(mut self, bs: Bytes) -> Result<Self> {
-        let s = String::from_utf8(bs.to_vec()).map_err(|err| {
+        let s = std::str::from_utf8(&bs).map_err(|_| {
+            // Preserve the FromUtf8Error source and its bytes only on failure.
+            let err = String::from_utf8(bs.to_vec()).unwrap_err();
             Error::new(
                 ErrorKind::Unexpected,
                 "multipart response contains invalid utf-8 chars",
@@ -1260,6 +1262,22 @@ Content-Length: 846
             assert_eq!(multipart.parts[0].status_code, Some(StatusCode::ACCEPTED));
             assert_eq!(multipart.parts[1].status_code, Some(StatusCode::NOT_FOUND));
         }
+    }
+
+    #[test]
+    fn test_multipart_invalid_utf8_preserves_response_bytes() {
+        let body = Bytes::from_static(b"--batch--\r\n\xff");
+        let err = Multipart::<MixedPart>::new()
+            .with_boundary("batch")
+            .parse(body.clone())
+            .err()
+            .expect("invalid UTF-8 in the epilogue must be rejected");
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        let source = std::error::Error::source(&err)
+            .unwrap()
+            .downcast_ref::<std::string::FromUtf8Error>()
+            .unwrap();
+        assert_eq!(source.as_bytes(), body.as_ref());
     }
 
     #[test]

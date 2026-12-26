@@ -572,6 +572,27 @@ mod tests {
     }
 
     #[test]
+    fn builder_applies_connection_settings_and_root() -> Result<()> {
+        let endpoint = "redis://localhost:6380";
+        let builder = RedisBuilder::default()
+            .endpoint(endpoint)
+            .username("testuser")
+            .password("testpass")
+            .db(1)
+            .root("/test");
+
+        let info = builder.get_connection_info(endpoint)?;
+        assert_eq!(info.redis_settings().username(), Some("testuser"));
+        assert_eq!(info.redis_settings().password(), Some("testpass"));
+        assert_eq!(info.redis_settings().db(), 1);
+
+        let op = Operator::new(builder)?;
+        assert_eq!(op.info().name(), endpoint);
+        assert_eq!(op.info().root(), "/test/");
+        Ok(())
+    }
+
+    #[test]
     fn connection_info_handles_ipv6_and_schemeless_endpoints() -> Result<()> {
         let builder = RedisBuilder::default();
 

@@ -677,7 +677,7 @@ mod tests {
                 .filesystem("test")
                 .endpoint("https://myaccount.dfs.core.windows.net")
         };
-        let invalid = "https://alice:{{PASSWORD_a426n2r7}}@example.com";
+        let invalid = "https://alice:secret@example.com";
         for builder in [
             builder().endpoint(invalid),
             builder().authority_host(invalid),

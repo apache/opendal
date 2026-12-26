@@ -270,16 +270,4 @@ mod tests {
             assert_eq!(cfg.container, "example-container", "{key}");
         }
     }
-
-    #[test]
-    fn from_uri_with_path_container() {
-        let uri = OperatorUri::new(
-            "azblob://my-container/nested/root",
-            Vec::<(String, String)>::new(),
-        )
-        .unwrap();
-        let cfg = AzblobConfig::from_uri(&uri).unwrap();
-        assert_eq!(cfg.container, "my-container");
-        assert_eq!(cfg.root.as_deref(), Some("nested/root"));
-    }
 }

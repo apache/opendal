@@ -238,26 +238,4 @@ mod tests {
         assert_eq!(cfg.default_ttl, Some(Duration::from_secs(5)));
         Ok(())
     }
-
-    #[test]
-    fn test_redis_builder_interface() {
-        // Test that RedisBuilder still works with the new implementation
-        let builder = RedisBuilder::default()
-            .endpoint("redis://localhost:6379")
-            .username("testuser")
-            .password("testpass")
-            .db(1)
-            .root("/test");
-
-        // The builder should be able to create configuration
-        assert!(builder.config.endpoint.is_some());
-        assert_eq!(
-            builder.config.endpoint.as_ref().unwrap(),
-            "redis://localhost:6379"
-        );
-        assert_eq!(builder.config.username.as_ref().unwrap(), "testuser");
-        assert_eq!(builder.config.password.as_ref().unwrap(), "testpass");
-        assert_eq!(builder.config.db, 1);
-        assert_eq!(builder.config.root.as_ref().unwrap(), "/test");
-    }
 }

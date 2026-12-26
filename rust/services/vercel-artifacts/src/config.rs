@@ -107,8 +107,10 @@ mod tests {
     }
 
     #[test]
-    fn defaults_are_none() {
-        let cfg = VercelArtifactsConfig::default();
+    fn from_uri_without_options_leaves_credentials_and_team_unset() {
+        let uri =
+            OperatorUri::new("vercel-artifacts://cache", Vec::<(String, String)>::new()).unwrap();
+        let cfg = VercelArtifactsConfig::from_uri(&uri).unwrap();
         assert!(cfg.access_token.is_none());
         assert!(cfg.endpoint.is_none());
         assert!(cfg.team_id.is_none());

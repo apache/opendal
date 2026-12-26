@@ -68,19 +68,7 @@ mod tests {
     use opendal_core::OperatorUri;
 
     #[test]
-    fn from_uri_sets_datadir_from_authority() {
-        let uri = OperatorUri::new(
-            "cacache:///var/cache/opendal",
-            Vec::<(String, String)>::new(),
-        )
-        .unwrap();
-
-        let cfg = CacacheConfig::from_uri(&uri).unwrap();
-        assert_eq!(cfg.datadir.as_deref(), Some("/var/cache/opendal"));
-    }
-
-    #[test]
-    fn from_uri_falls_back_to_path() {
+    fn from_uri_sets_datadir_from_path() {
         let uri = OperatorUri::new("cacache:///tmp/cache", Vec::<(String, String)>::new()).unwrap();
 
         let cfg = CacacheConfig::from_uri(&uri).unwrap();

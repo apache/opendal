@@ -47,6 +47,16 @@ public class OpenDALException : Exception
         Code = parsed;
     }
 
+    /// <summary>
+    /// Creates the exception that matches a native error payload.
+    /// </summary>
+    internal static OpenDALException FromError(OpenDALError error)
+    {
+        return error.Code == OpenDALPanicException.NativeCode
+            ? new OpenDALPanicException(error)
+            : new OpenDALException(error);
+    }
+
     private static bool TryParse(int value, out ErrorCode result)
     {
         if ((uint)value <= (uint)ErrorCode.ChecksumMismatch)

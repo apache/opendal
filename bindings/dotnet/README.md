@@ -76,6 +76,9 @@ dotnet build
 dotnet test
 ```
 
+`NativePanicTest` needs a panicking operator that regular builds leave out. Build
+the native library with `cargo build --features test-native-panics` to run it.
+
 For a complete guide on building, testing, and contributing, see the project's
 [CONTRIBUTING](https://github.com/apache/opendal/blob/main/CONTRIBUTING.md) guide.
 

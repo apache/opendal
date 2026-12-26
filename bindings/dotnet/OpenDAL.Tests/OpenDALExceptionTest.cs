@@ -17,6 +17,9 @@
  * under the License.
  */
 
+using OpenDAL.Interop.NativeObject;
+using OpenDAL.Interop.Result;
+
 namespace OpenDAL.Tests;
 
 public sealed class OpenDALExceptionTest
@@ -31,5 +34,31 @@ public sealed class OpenDALExceptionTest
         var exception = new OpenDALException(new OpenDALError { HasError = 1, Code = code });
 
         Assert.Equal(expected, exception.Code);
+    }
+
+    [Fact]
+    public void NativePanic_ThrowsPanicException()
+    {
+        // The requested capacity makes the native allocation panic.
+        var error = Assert.Throws<OpenDALPanicException>(() =>
+            Operator.ToValueOrThrowAndRelease<OpenDALWriteBuffer, OpenDALWriteResult>(
+                NativeMethods.write_buffer_create(nuint.MaxValue)));
+
+        Assert.Equal(ErrorCode.Unexpected, error.Code);
+        Assert.StartsWith("native code panicked: ", error.Message);
+    }
+
+    [Fact]
+    public void SizeResultWithError_ThrowsInsteadOfReturningZero()
+    {
+        // No test can make a real buffer copy fail, so this checks only its result
+        // type. A read stream takes 0 for the end of the data.
+        var result = new OpenDALSizeResult
+        {
+            Error = new OpenDALError { HasError = 1, Code = OpenDALPanicException.NativeCode },
+        };
+
+        Assert.Throws<OpenDALPanicException>(
+            () => Operator.ToValueOrThrowAndRelease<nuint, OpenDALSizeResult>(result));
     }
 }

@@ -21,7 +21,10 @@ use std::num::NonZeroUsize;
 use std::sync::{Arc, OnceLock};
 use std::thread::available_parallelism;
 
+use futures::FutureExt;
+
 use crate::error::OpenDALError;
+use crate::panic::{catch_panic, catch_panic_async, catch_release_panic};
 use crate::result::OpendalExecutorResult;
 use crate::utils::config_invalid_error;
 
@@ -68,18 +71,36 @@ impl Executor {
         self.runtime().block_on(future)
     }
 
-    pub fn spawn<F>(self: &Arc<Self>, future: F) -> tokio::task::JoinHandle<F::Output>
+    fn spawn<F>(self: &Arc<Self>, future: F) -> tokio::task::JoinHandle<F::Output>
     where
         F: Future + Send + 'static,
         F::Output: Send + 'static,
     {
         // Keep the executor alive until the spawned future finishes so freeing
-        // the caller's handles does not cancel in-flight FFI callbacks.
+        // the caller's handles does not cancel in-flight FFI callbacks. An `async`
+        // block would store the future twice.
         let keep_alive = Arc::clone(self);
-        self.runtime().spawn(async move {
-            let _keep_alive = keep_alive;
-            future.await
-        })
+        self.runtime().spawn(future.inspect(|_| drop(keep_alive)))
+    }
+
+    /// Run an operation in the background and pass its result to `callback`.
+    ///
+    /// The callback runs exactly once, whether or not the operation panics, and
+    /// only after the operation has released the operator or stream that it used.
+    pub fn spawn_operation<T, R>(
+        self: &Arc<Self>,
+        callback: extern "C" fn(context: i64, result: R),
+        context: i64,
+        operation: impl Future<Output = Result<T, OpenDALError>> + Send + 'static,
+    ) where
+        T: 'static,
+        R: From<Result<T, OpenDALError>> + 'static,
+    {
+        // The callback stays outside the guard, so a panic cannot skip it. An
+        // `async` block would store the operation twice here, too.
+        self.spawn(
+            catch_panic_async(operation).map(move |result| callback(context, result.into())),
+        );
     }
 }
 
@@ -89,10 +110,10 @@ impl Drop for Executor {
             return;
         };
 
-        // Dropping a Tokio runtime inside an async runtime context panics and
-        // aborts across `extern "C"`. Use non-blocking shutdown when the last
-        // reference drops on a runtime thread (for example when the final
-        // in-flight task finishes or a completion callback frees handles).
+        // Dropping a Tokio runtime inside an async runtime context panics. Use
+        // non-blocking shutdown when the last reference drops on a runtime
+        // thread (for example when the final in-flight task finishes or a
+        // completion callback frees handles).
         if tokio::runtime::Handle::try_current().is_ok() {
             runtime.shutdown_background();
         } else {
@@ -146,7 +167,7 @@ pub(crate) unsafe fn executor_or_default(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn executor_create(threads: usize) -> OpendalExecutorResult {
-    match Executor::new(threads) {
+    match catch_panic(|| Executor::new(threads)) {
         Ok(executor) => OpendalExecutorResult::ok(Arc::into_raw(Arc::new(executor)) as *mut c_void),
         Err(error) => OpendalExecutorResult::from_error(error),
     }
@@ -166,16 +187,16 @@ pub unsafe extern "C" fn executor_free(executor: *mut c_void) {
     // SAFETY: reclaims the reference handed out by `executor_create`.
     // Operators and in-flight spawned tasks hold their own clones, so work
     // keeps its runtime alive until completion.
-    unsafe {
-        drop(Arc::from_raw(executor as *const Executor));
-    }
+    catch_release_panic(|| drop(unsafe { Arc::from_raw(executor as *const Executor) }));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::mpsc;
-    use std::time::Duration;
+    use crate::error::ErrorCode;
+    use crate::result::{OpendalResult, opendal_error_release};
+    use std::sync::{Mutex, mpsc};
+    use std::time::{Duration, Instant};
 
     #[test]
     fn spawn_keeps_runtime_alive_after_external_drop() {
@@ -204,6 +225,47 @@ mod tests {
             "in-flight task must finish without cancellation or panic on final executor drop",
         );
         assert_eq!(output, 42);
+    }
+
+    #[test]
+    fn operation_completes_exactly_once_with_or_without_a_panic() {
+        static COMPLETIONS: Mutex<Vec<(i64, u8, i32)>> = Mutex::new(Vec::new());
+
+        extern "C" fn on_completed(context: i64, result: OpendalResult) {
+            let completion = (context, result.error.has_error, result.error.code);
+            COMPLETIONS.lock().unwrap().push(completion);
+            opendal_error_release(result.error);
+        }
+
+        let executor = Arc::new(Executor::new(1).expect("create executor"));
+        executor.spawn_operation(on_completed, 1, async { Ok(()) });
+        executor.spawn_operation(on_completed, 2, async { panic!("panic on the first poll") });
+        executor.spawn_operation(on_completed, 3, async {
+            tokio::task::yield_now().await;
+            panic!("panic on a later poll")
+        });
+        executor.spawn_operation(on_completed, 4, async {
+            Err(config_invalid_error("ordinary error"))
+        });
+
+        // Each operation holds a reference to the executor until it is done.
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while Arc::strong_count(&executor) > 1 {
+            assert!(Instant::now() < deadline, "an operation is still running");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+
+        let mut completions = COMPLETIONS.lock().unwrap().clone();
+        completions.sort_unstable();
+        assert_eq!(
+            completions,
+            [
+                (1, 0, 0),
+                (2, 1, ErrorCode::Panic as i32),
+                (3, 1, ErrorCode::Panic as i32),
+                (4, 1, ErrorCode::ConfigInvalid as i32),
+            ]
+        );
     }
 
     #[test]

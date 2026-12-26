@@ -182,6 +182,16 @@ describe('entrypoint exports parity', () => {
         const blocking = op.listerSync('dir/')
         const next: Entry | null = blocking.next()
         for (const entry of blocking) entry.path()
+
+        const bytes = new Uint8Array(8)
+        await op.write('file', bytes)
+        op.writeSync('file', bytes)
+        await (await op.writer('file')).write(bytes)
+        op.writerSync('file').write(bytes)
+        await (await op.reader('file')).read(bytes)
+        op.readerSync('file').read(bytes)
+        // @ts-expect-error only byte views are accepted
+        await op.write('file', new Uint16Array(1))
       }
     `
     const diagnostics = typeCheckModule(`__handles__.${extension}`, source)

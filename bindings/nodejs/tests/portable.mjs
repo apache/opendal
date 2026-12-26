@@ -1,0 +1,51 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import * as esm from '../index.mjs'
+
+const require = createRequire(import.meta.url)
+for (const { Operator } of [esm, require('../index.cjs')]) {
+  const op = new Operator('memory')
+  const bytes = Uint8Array.of(0, 255, 128, 0)
+  const view = bytes.subarray(1, 3)
+  op.writeSync('dir/a', view)
+  const writer = op.writerSync('dir/b')
+  writer.write(view)
+  writer.close()
+  const asyncWriter = await op.writer('dir/c')
+  const pending = [asyncWriter.write(view), op.write('dir/d', view)]
+  bytes.fill(42)
+  await Promise.all(pending)
+  await asyncWriter.close()
+
+  const paths = []
+  for await (const entry of await op.lister('dir/')) paths.push(entry.path())
+  assert.deepEqual(paths.sort(), ['dir/a', 'dir/b', 'dir/c', 'dir/d'])
+  assert.deepEqual([...op.listerSync('dir/')].map((entry) => entry.path()).sort(), paths)
+  for (const path of paths) {
+    for (const reader of [op.readerSync(path), await op.reader(path)]) {
+      bytes.fill(42)
+      assert.equal(await reader.read(view), 2n)
+      assert.deepEqual([...bytes], [42, 255, 128, 42])
+    }
+  }
+  assert.throws(() => op.writeSync('bad', new Uint16Array(1)))
+}

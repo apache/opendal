@@ -52,8 +52,13 @@ let assert_utf8_error label = function
         (Printf.sprintf "%s: expected UTF-8 error, got %S" label err)
         (contains_substring err "UTF-8")
 
-(** Basic operator creation tests *)
-let test_new_block_operator _ = ignore new_test_block_operator
+(** The filesystem operator must resolve paths under the configured root. *)
+let test_new_block_operator test_ctxt =
+  let root = bracket_tmpdir test_ctxt in
+  let bo = test_check_result (Operator.new_operator "fs" [ ("root", root) ]) in
+  ignore (test_check_result (Operator.create_dir bo "child/"));
+  assert_bool "directory under configured root"
+    (Sys.is_directory (Filename.concat root "child"))
 
 (** Test directory creation and recursive removal *)
 let test_create_dir_and_remove_all test_ctxt =

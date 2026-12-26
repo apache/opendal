@@ -313,7 +313,7 @@ mod tests {
     }
 
     #[test]
-    fn borrowed_string_map_copies_and_names_null_values() {
+    fn borrowed_string_map_copies_pairs_and_identifies_null_keys_and_values() {
         let key = CString::new("root").unwrap();
         let value = CString::new("/tmp").unwrap();
         let keys = [key.as_ptr()];
@@ -322,8 +322,16 @@ mod tests {
         assert_eq!(map["root"], "/tmp");
 
         let nulls = [std::ptr::null()];
-        let err = borrowed_string_map(keys.as_ptr(), nulls.as_ptr(), 1, "option").unwrap_err();
-        let message = cstr_to_str(err.message).unwrap();
-        assert!(message.contains("value of option root is null"));
+        for (keys, values, diagnostic) in [
+            (nulls, values, "option key is null or invalid UTF-8"),
+            (keys, nulls, "value of option root is null"),
+        ] {
+            let err = borrowed_string_map(keys.as_ptr(), values.as_ptr(), 1, "option").unwrap_err();
+            assert!(!err.message.is_null());
+            // SAFETY: The error owns the CString allocated by into_string_ptr.
+            let message = unsafe { CString::from_raw(err.message) };
+            assert_eq!(err.code, ErrorCode::ConfigInvalid as i32);
+            assert!(message.to_str().unwrap().contains(diagnostic));
+        }
     }
 }

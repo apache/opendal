@@ -904,13 +904,13 @@ func TestPresignDeleteWithOptions(t *testing.T) {
 func presignTestBindings(t *testing.T, method, uri string) (*bindings, *opendalPresignedRequest, *int) {
 	t.Helper()
 
-	methodData, err := byteSliceFromString(method)
+	methodPtr, err := BytePtrFromString(method)
 	if err != nil {
-		t.Fatalf("byteSliceFromString(%q) failed: %v", method, err)
+		t.Fatalf("BytePtrFromString(%q) failed: %v", method, err)
 	}
-	uriData, err := byteSliceFromString(uri)
+	uriPtr, err := BytePtrFromString(uri)
 	if err != nil {
-		t.Fatalf("byteSliceFromString(%q) failed: %v", uri, err)
+		t.Fatalf("BytePtrFromString(%q) failed: %v", uri, err)
 	}
 	reqInner := &opendalPresignedRequest{}
 	freeCount := 0
@@ -918,11 +918,11 @@ func presignTestBindings(t *testing.T, method, uri string) (*bindings, *opendalP
 	ffi := &bindings{}
 	ffi.cPresignedRequestMethod = func(req *opendalPresignedRequest) *byte {
 		assertPresignedRequestPointer(t, reqInner, req)
-		return &methodData[0]
+		return methodPtr
 	}
 	ffi.cPresignedRequestUri = func(req *opendalPresignedRequest) *byte {
 		assertPresignedRequestPointer(t, reqInner, req)
-		return &uriData[0]
+		return uriPtr
 	}
 	ffi.cPresignedRequestHeaders = func(req *opendalPresignedRequest) *opendalHttpHeaderPair {
 		assertPresignedRequestPointer(t, reqInner, req)

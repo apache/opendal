@@ -7248,6 +7248,7 @@ name = "opendal-layer-hedge"
 version = "0.60.0"
 dependencies = [
  "futures",
+ "http 1.6.0",
  "opendal-core",
  "opendal-layer-retry",
  "opendal-layer-timeout",

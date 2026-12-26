@@ -20,7 +20,6 @@
 package org.apache.opendal.test.behavior;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import java.util.Objects;
 import java.util.UUID;
@@ -173,7 +172,8 @@ class AsyncCopyTest extends BehaviorTestBase {
 
         final String targetPath = UUID.randomUUID().toString();
         final byte[] targetContent = generateBytes();
-        assertNotEquals(sourceContent, targetContent);
+        targetContent[0] = (byte) ~sourceContent[0];
+        Assertions.assertThat(sourceContent).isNotEqualTo(targetContent);
 
         asyncOp().write(targetPath, targetContent).join();
 

@@ -473,10 +473,6 @@ pub async fn test_batch_delete_with_version_keeps_newer_objects(op: Operator) ->
 }
 
 pub async fn test_delete_with_recursive_basic(op: Operator) -> Result<()> {
-    if !op.info().capability().delete_with_recursive() {
-        return Ok(());
-    }
-
     #[cfg(feature = "services-hf")]
     {
         if op.info().scheme() == services::HF_SCHEME {
@@ -688,10 +684,6 @@ pub async fn test_batch_delete_with_version(op: Operator) -> Result<()> {
 
 /// Delete with a matching `If-Match` ETag should succeed and remove the object.
 pub async fn test_delete_with_if_match_match(op: Operator) -> Result<()> {
-    if !op.info().capability().delete_with_if_match() {
-        return Ok(());
-    }
-
     let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
     op.write(&path, content).await.expect("write must succeed");
 
@@ -708,10 +700,6 @@ pub async fn test_delete_with_if_match_match(op: Operator) -> Result<()> {
 /// Delete with a stale `If-Match` ETag should fail with
 /// [`ErrorKind::ConditionNotMatch`] and leave the replacement intact.
 pub async fn test_delete_with_if_match_mismatch(op: Operator) -> Result<()> {
-    if !op.info().capability().delete_with_if_match() {
-        return Ok(());
-    }
-
     let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
     op.write(&path, content).await.expect("write must succeed");
 

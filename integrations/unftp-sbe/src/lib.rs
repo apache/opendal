@@ -480,12 +480,32 @@ impl<User: UserDetail> StorageBackend<User> for OpendalStorage {
         self.op.delete(&path).await.map_err(convert_err)
     }
 
-    async fn mkd<P: AsRef<Path> + Send + Debug>(&self, _: &User, path: P) -> storage::Result<()> {
-        let mut path_str = convert_path(path.as_ref())?;
-        if !path_str.ends_with('/') {
-            path_str.push('/');
+    async fn mkd<P: AsRef<Path> + Send + Debug>(
+        &self,
+        user: &User,
+        path: P,
+    ) -> storage::Result<()> {
+        let path = convert_path(path.as_ref())?;
+        let name = path.trim_end_matches('/');
+
+        // `create_dir` succeeds on an existing directory, and services that
+        // keep `foo` and `foo/` as separate keys also create a directory next
+        // to a file of the same name. MKD must fail in both cases.
+        match self.metadata(user, name).await {
+            Ok(_) => {
+                return Err(Error::new(
+                    storage::ErrorKind::PermanentFileNotAvailable,
+                    format!("{path} already exists"),
+                ));
+            }
+            Err(e) if e.kind() == storage::ErrorKind::PermanentFileNotAvailable => {}
+            Err(e) => return Err(e),
         }
-        self.op.create_dir(&path_str).await.map_err(convert_err)
+
+        self.op
+            .create_dir(&format!("{name}/"))
+            .await
+            .map_err(convert_err)
     }
 
     async fn rename<P: AsRef<Path> + Send + Debug>(

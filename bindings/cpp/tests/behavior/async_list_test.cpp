@@ -17,6 +17,7 @@
  * under the License.
  */
 
+#include <algorithm>
 #include <set>
 #include <thread>
 
@@ -102,12 +103,19 @@ OPENDAL_TEST_F(AsyncListBehaviorTest, ConcurrentLists) {
   sync_wait(async_op_->CreateDir(dir));
   std::vector<std::string> expected{dir};
   auto content = random_bytes(50);
-  std::vector<async::Operator::WriteFuture> writes;
-  for (int i = 0; i < 100; ++i) {
-    expected.push_back(dir + "file_" + std::to_string(i) + ".txt");
-    writes.push_back(async_op_->Write(expected.back(), content));
+  // vsftpd limits connections per client. Keep all 100 writes concurrent
+  // elsewhere to exercise connection pool wakeups (apache/opendal#10268).
+  constexpr int file_count = 100;
+  const int batch_size =
+      TestConfig::instance().service_name() == "ftp" ? 10 : file_count;
+  for (int start = 0; start < file_count; start += batch_size) {
+    std::vector<async::Operator::WriteFuture> writes;
+    for (int i = start; i < std::min(start + batch_size, file_count); ++i) {
+      expected.push_back(dir + "file_" + std::to_string(i) + ".txt");
+      writes.push_back(async_op_->Write(expected.back(), content));
+    }
+    sync_wait(cppcoro::when_all(std::move(writes)));
   }
-  sync_wait(cppcoro::when_all(std::move(writes)));
 
   ASSERT_NO_FATAL_FAILURE(WaitForCosVisibility(dir, expected));
   std::vector<async::Operator::ListFuture> lists;

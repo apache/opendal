@@ -575,12 +575,11 @@ mod tests {
         assert!(result.is_err());
 
         // Test list on non-existent directory
-        let result = backend.list(&ctx, "non_existent_dir/", OpList::default());
-        // This should succeed but return empty results
-        if let Ok(mut lister) = result {
-            let entry = lister.next().await.expect("next should succeed");
-            assert!(entry.is_none());
-        }
+        let mut lister = backend
+            .list(&ctx, "non_existent_dir/", OpList::default())
+            .expect("listing a missing directory should succeed");
+        let entry = lister.next().await.expect("next should succeed");
+        assert!(entry.is_none());
     }
 
     fn new_object_store_operator() -> Operator {

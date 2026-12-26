@@ -701,6 +701,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn unconditional_append_skips_blob_initialization_when_container_is_missing() {
+        let transport = ScriptedTransport::new(vec![
+            Response::builder()
+                .status(StatusCode::NOT_FOUND)
+                .header("x-ms-error-code", "ContainerNotFound")
+                .body(Bytes::new())
+                .unwrap(),
+        ]);
+        let requests = transport.requests.clone();
+        let op = test_operator(transport);
+
+        let err = op
+            .write_with("missing.log", "hello")
+            .append(true)
+            .await
+            .expect_err("append to a missing container must fail");
+        assert_eq!(err.kind(), ErrorKind::NotFound);
+
+        let recorded = requests.lock().unwrap();
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].method, Method::HEAD);
+    }
+
+    #[tokio::test]
     async fn append_with_if_match_distinguishes_missing_blob_from_missing_container() {
         for (code, expected) in [
             ("BlobNotFound", ErrorKind::ConditionNotMatch),

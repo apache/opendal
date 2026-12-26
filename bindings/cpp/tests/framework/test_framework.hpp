@@ -39,9 +39,10 @@
 #include "opendal.hpp"
 
 #ifdef OPENDAL_ENABLE_ASYNC
+#include <optional>
 #include "opendal_async.hpp"
 #include "cppcoro/sync_wait.hpp"
-#include "cppcoro/task.hpp"
+#include "cppcoro/when_all.hpp"
 #endif
 
 #ifndef _WIN32
@@ -300,31 +301,17 @@ protected:
 /**
  * @brief Base test fixture for async OpenDAL tests
  */
-class AsyncOpenDALTest : public ::testing::Test {
+class AsyncOpenDALTest : public OpenDALTest {
 protected:
-    std::optional<opendal::async::Operator> op_;
-    std::mt19937 rng_;
-    
+    std::optional<opendal::async::Operator> async_op_;
+
     void SetUp() override {
-        auto& config = TestConfig::instance();
-        rng_.seed(std::time(nullptr));
-        
-        try {
-            op_ = opendal::async::Operator(config.service_name(), config.config());
-        } catch (const std::exception& e) {
-            FAIL() << "Failed to create async operator: " << e.what();
-        }
+        // The async operator has no Info(). Use the same service configuration
+        // and capability overrides as the blocking behavior tests.
+        ASSERT_NO_FATAL_FAILURE(OpenDALTest::SetUp());
+        const auto& config = TestConfig::instance();
+        async_op_.emplace(config.service_name(), config.config());
     }
-    
-    void TearDown() override {
-        // Cleanup if needed
-    }
-    
-    // Helper methods
-    std::string random_path() { return TestData::random_path(); }
-    std::string random_dir_path() { return TestData::random_dir_path(); }
-    std::string random_string(size_t len = 100) { return TestData::random_string(len); }
-    std::vector<uint8_t> random_bytes(size_t len = 100) { return TestData::random_bytes(len); }
 };
 #endif
 

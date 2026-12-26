@@ -20,6 +20,7 @@
 package org.apache.opendal.test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -46,30 +47,46 @@ final class ChildJvm {
 
     private ChildJvm() {}
 
+    static List<String> testClasspath() {
+        return Arrays.asList(
+                "-cp", System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")));
+    }
+
     static void assertExits(
             Class<?> application, List<String> arguments, String completionMarker, String... forbiddenOutput)
+            throws Exception {
+        assertExits(testClasspath(), null, 0, application, arguments, completionMarker, forbiddenOutput);
+    }
+
+    // A positive timeout covers the entire process. Shutdown probes time exit from the marker instead.
+    static void assertExits(
+            List<String> jvmOptions,
+            File directory,
+            int totalTimeoutSeconds,
+            Class<?> application,
+            List<String> arguments,
+            String completionMarker,
+            String... forbiddenOutput)
             throws Exception {
         final String executable = System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java";
         final Path java = Paths.get(System.getProperty("java.home"), "bin", executable);
         final List<String> command = new ArrayList<>(Arrays.asList(
-                java.toString(),
-                "-Xcheck:jni",
-                "-Djava.library.path=" + System.getProperty("java.library.path"),
-                "-cp",
-                System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")),
-                application.getName()));
+                java.toString(), "-Xcheck:jni", "-Djava.library.path=" + System.getProperty("java.library.path")));
+        command.addAll(jvmOptions);
+        command.add(application.getName());
         command.addAll(arguments);
         final String probe = application.getName() + arguments;
-        final Process process =
-                new ProcessBuilder(command).redirectErrorStream(true).start();
-        // Allow time for JVM startup and JNI library loading before timing JVM exit.
+        final Process process = new ProcessBuilder(command)
+                .directory(directory)
+                .redirectErrorStream(true)
+                .start();
         final long probeDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(PROBE_TIMEOUT_SECONDS);
         final CompletableFuture<Long> markerObserved = new CompletableFuture<>();
         final StringBuffer output = new StringBuffer();
         final FutureTask<Set<String>> readOutput = new FutureTask<>(() ->
                 captureOutput(process.getInputStream(), output, completionMarker, markerObserved, forbiddenOutput));
 
-        final boolean probeFinished;
+        boolean markerInTime = false;
         final boolean exited;
         try {
             process.getOutputStream().close();
@@ -77,13 +94,19 @@ final class ChildJvm {
             final Thread reader = new Thread(readOutput, "child-jvm-output");
             reader.setDaemon(true);
             reader.start();
-            final Long markerTime = waitForMarker(markerObserved, probeDeadline);
-            probeFinished = markerTime != null && probeDeadline - markerTime >= 0;
-            if (probeFinished) {
-                final long exitWait = markerTime + TimeUnit.SECONDS.toNanos(EXIT_TIMEOUT_SECONDS) - System.nanoTime();
-                exited = exitWait > 0 && process.waitFor(exitWait, TimeUnit.NANOSECONDS);
+            if (totalTimeoutSeconds > 0) {
+                exited = process.waitFor(totalTimeoutSeconds, TimeUnit.SECONDS);
             } else {
-                exited = false;
+                // Allow time for JVM startup and JNI library loading before timing JVM exit.
+                final Long markerTime = waitForMarker(markerObserved, probeDeadline);
+                markerInTime = markerTime != null && probeDeadline - markerTime >= 0;
+                if (markerInTime) {
+                    final long exitWait =
+                            markerTime + TimeUnit.SECONDS.toNanos(EXIT_TIMEOUT_SECONDS) - System.nanoTime();
+                    exited = exitWait > 0 && process.waitFor(exitWait, TimeUnit.NANOSECONDS);
+                } else {
+                    exited = false;
+                }
             }
         } finally {
             if (process.isAlive()) {
@@ -102,16 +125,25 @@ final class ChildJvm {
         final String diagnostics = matchedOutput.isEmpty()
                 ? output.toString()
                 : "Unexpected child JVM output: " + matchedOutput + System.lineSeparator() + output;
-        assertThat(probeFinished)
-                .as(
-                        "%s must print %s within %s seconds%n%s",
-                        probe, completionMarker, PROBE_TIMEOUT_SECONDS, diagnostics)
-                .isTrue();
-        assertThat(exited)
-                .as(
-                        "%s must exit within %s seconds of %s%n%s",
-                        probe, EXIT_TIMEOUT_SECONDS, completionMarker, diagnostics)
-                .isTrue();
+        if (totalTimeoutSeconds > 0) {
+            assertThat(exited)
+                    .as("%s must exit within %s seconds%n%s", probe, totalTimeoutSeconds, diagnostics)
+                    .isTrue();
+            assertThat(markerObserved.getNow(null))
+                    .as("%s must print %s%n%s", probe, completionMarker, diagnostics)
+                    .isNotNull();
+        } else {
+            assertThat(markerInTime)
+                    .as(
+                            "%s must print %s within %s seconds%n%s",
+                            probe, completionMarker, PROBE_TIMEOUT_SECONDS, diagnostics)
+                    .isTrue();
+            assertThat(exited)
+                    .as(
+                            "%s must exit within %s seconds of %s%n%s",
+                            probe, EXIT_TIMEOUT_SECONDS, completionMarker, diagnostics)
+                    .isTrue();
+        }
         assertThat(process.exitValue())
                 .as("Child JVM exit status for %s%n%s", probe, diagnostics)
                 .isZero();

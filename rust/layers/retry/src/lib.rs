@@ -1915,12 +1915,10 @@ mod tests {
         let mut w = op.writer("test_write").await?;
         w.write("aaa").await?;
         w.write("bbb").await?;
-        match w.close().await {
-            Ok(_) => (),
-            Err(_) => {
-                w.abort().await?;
-            }
-        };
+        let err = w.close().await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(err.is_persistent());
+        w.abort().await?;
         Ok(())
     }
 

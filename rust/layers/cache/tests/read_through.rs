@@ -2342,9 +2342,6 @@ async fn partial_chunk_miss_reuses_cached_trailing_chunks_without_rereading() ->
         writes: Arc<Mutex<HashMap<String, usize>>>,
     }
     impl KeyCounter {
-        fn read_exact(&self, key: &str) -> usize {
-            self.reads.lock().unwrap().get(key).copied().unwrap_or(0)
-        }
         fn read_prefix(&self, prefix: &str) -> usize {
             self.reads
                 .lock()
@@ -2546,18 +2543,27 @@ async fn partial_chunk_miss_reuses_cached_trailing_chunks_without_rereading() ->
         "chunk 2 must be read from cache once"
     );
 
-    // Reusing one Reader across multiple ranges caches v1/meta and v1/gen in the reader
-    // and invalidates immediately when a local mutation runs.
+    // The reader resolves the metadata pointer once and reads only the requested chunks.
     counter.clear();
     let reader = op.reader("obj").await?;
-    for offset in [0u64, 4, 8, 0, 4] {
-        let buf = reader.read(offset..offset + 4).await?;
-        assert_eq!(buf.len(), 4);
+    for (offset, expected) in [
+        (0, b"aaaa"),
+        (4, b"bbbb"),
+        (8, b"cccc"),
+        (0, b"aaaa"),
+        (4, b"bbbb"),
+    ] {
+        assert_eq!(reader.read(offset..offset + 4).await?.to_vec(), expected);
     }
+    assert_eq!(probe.observed.reads.load(Ordering::Relaxed), 2);
+    let chunk_reads = [0, 1, 2].map(|index| counter.read_chunk(index));
+    assert!(chunk_reads[0] <= 2);
+    assert!(chunk_reads[1] <= 2);
+    assert!(chunk_reads[2] <= 1);
     assert_eq!(
-        counter.read_exact("v1/gen"),
-        0,
-        "steady-state hot reads must reuse cached generation"
+        counter.read_prefix(""),
+        1 + chunk_reads.iter().sum::<usize>(),
+        "only metadata and requested chunks may be read"
     );
     assert_eq!(
         counter.read_prefix("v1/meta/"),

@@ -409,17 +409,12 @@ pub struct ContentResponse {
     pub content: Entry,
 }
 
-#[derive(Default, Debug, Deserialize)]
-#[allow(dead_code)]
+#[derive(Deserialize)]
 struct GithubError {
-    error: GithubSubError,
-}
-
-#[derive(Default, Debug, Deserialize)]
-#[allow(dead_code)]
-struct GithubSubError {
     message: String,
-    documentation_url: String,
+    // Preserve optional diagnostics such as documentation_url, status and validation errors.
+    #[serde(flatten)]
+    details: serde_json::Map<String, serde_json::Value>,
 }
 
 /// Context needed to classify an error from this service.
@@ -452,9 +447,13 @@ pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
         _ => (ErrorKind::Unexpected, false),
     };
 
-    let message = serde_json::from_reader::<_, GithubError>(bs.clone().reader())
-        .map(|github_content_err| format!("{github_content_err:?}"))
-        .unwrap_or_else(|_| String::from_utf8_lossy(&bs).into_owned());
+    let message = match serde_json::from_slice::<GithubError>(&bs) {
+        Ok(GithubError { message, details }) if details.is_empty() => message,
+        Ok(GithubError { message, details }) => {
+            format!("{message} {}", serde_json::Value::Object(details))
+        }
+        Err(_) => String::from_utf8_lossy(&bs).into_owned(),
+    };
 
     let mut err = Error::new(kind, message);
 
@@ -485,25 +484,39 @@ mod tests {
         assert!(!err.is_temporary());
     }
 
-    #[tokio::test]
-    async fn test_parse_error() {
-        let err_res = vec![(
-            r#"{
-                "message": "Not Found",
-                "documentation_url": "https://docs.github.com/rest/repos/contents#get-repository-content"
-            }"#,
-            ErrorKind::NotFound,
-            StatusCode::NOT_FOUND,
-        )];
+    #[test]
+    fn test_parse_error() {
+        let body = r#"{
+            "message": "Not Found",
+            "documentation_url": "https://docs.github.com/rest/repos/contents#get-repository-content",
+            "status": "404"
+        }"#;
+        let resp = Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .body(Buffer::from(body))
+            .unwrap();
+        let err = parse_error(ErrorContext::new(ServiceOperation("Test")), resp);
+        assert_eq!(err.kind(), ErrorKind::NotFound);
+        assert!(err.is_permanent());
+        assert!(err.message().starts_with("Not Found"));
+        assert!(
+            err.message()
+                .contains("https://docs.github.com/rest/repos/contents#get-repository-content")
+        );
+        assert!(err.message().contains("404"));
 
-        for res in err_res {
-            let bs = bytes::Bytes::from(res.0);
-            let body = Buffer::from(bs);
-            let resp = Response::builder().status(res.2).body(body).unwrap();
-
+        for (body, expected) in [
+            (r#"{"message":"Unavailable"}"#, "Unavailable"),
+            ("Bad gateway", "Bad gateway"),
+        ] {
+            let resp = Response::builder()
+                .status(StatusCode::BAD_GATEWAY)
+                .body(Buffer::from(body))
+                .unwrap();
             let err = parse_error(ErrorContext::new(ServiceOperation("Test")), resp);
-
-            assert_eq!(err.kind(), res.1);
+            assert_eq!(err.kind(), ErrorKind::Unexpected);
+            assert!(err.is_temporary());
+            assert_eq!(err.message(), expected);
         }
     }
 }

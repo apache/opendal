@@ -240,7 +240,6 @@ pub fn update_package_version(package: &Package, sync: bool) -> bool {
 
         "bindings/c" => false,   // C bindings has no version to update
         "bindings/cpp" => false, // C++ bindings has no version to update
-        "bindings/lua" => false, // Lua bindings has no version to update
 
         "bindings/python" => update_cargo_version(&package.path, &package.version, &[]),
         "bindings/ruby" => {

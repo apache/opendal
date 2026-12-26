@@ -435,3 +435,557 @@ async fn read_hedges_preserve_options_and_return_the_winning_stream_intact() {
     assert_eq!(readers.load(Ordering::Relaxed), 1);
     assert!(attempts.try_recv().is_err());
 }
+
+#[test]
+fn histogram_bucket_mapping_is_monotonic_and_bounded() {
+    use crate::policy::WindowedHistogram;
+
+    let mut prev_bucket = 0;
+    let mut prev_latency = Duration::ZERO;
+    for ms in [
+        0u64, 1, 2, 3, 4, 5, 7, 8, 9, 10, 15, 16, 20, 31, 32, 39, 40, 64, 100, 250, 500, 1000,
+        5000, 32768, 65535, 65536, 120_000,
+    ] {
+        let input = Duration::from_millis(ms);
+        let bucket = WindowedHistogram::latency_to_bucket(input);
+        let upper = WindowedHistogram::bucket_to_latency(bucket);
+        assert!(bucket >= prev_bucket, "bucket regressed at {ms}ms");
+        assert!(upper >= prev_latency, "upper bound regressed at {ms}ms");
+        if ms <= 65535 {
+            assert!(
+                upper >= input.max(Duration::from_millis(1)),
+                "upper bound {upper:?} below input {input:?}"
+            );
+            if ms >= 8 {
+                assert!(
+                    upper.as_millis() as f64 <= (ms as f64) * 1.26,
+                    "quantization error too wide at {ms}ms: upper={upper:?}"
+                );
+            }
+        }
+        prev_bucket = bucket;
+        prev_latency = upper;
+    }
+}
+
+#[test]
+fn config_builders_validate_bounds_without_panicking() {
+    assert!(
+        AdaptiveHedgeDelay::builder()
+            .percentile(49)
+            .build()
+            .is_err()
+    );
+    assert!(
+        AdaptiveHedgeDelay::builder()
+            .percentile(100)
+            .build()
+            .is_err()
+    );
+    assert!(
+        AdaptiveHedgeDelay::builder()
+            .window(Duration::ZERO)
+            .build()
+            .is_err()
+    );
+    assert!(
+        AdaptiveHedgeDelay::builder()
+            .window(Duration::from_secs(121))
+            .build()
+            .is_err()
+    );
+    assert!(
+        AdaptiveHedgeDelay::builder()
+            .min_samples(0)
+            .build()
+            .is_err()
+    );
+    assert!(
+        AdaptiveHedgeDelay::builder()
+            .min_delay(Duration::from_millis(200))
+            .max_delay(Duration::from_millis(100))
+            .build()
+            .is_err()
+    );
+    let valid = AdaptiveHedgeDelay::builder()
+        .percentile(95)
+        .window(Duration::from_secs(30))
+        .min_samples(16)
+        .min_delay(Duration::from_millis(15))
+        .max_delay(Duration::from_secs(2))
+        .build()
+        .unwrap();
+    assert_eq!(valid.percentile(), 95);
+    assert_eq!(valid.window(), Duration::from_secs(30));
+    assert_eq!(valid.min_samples(), 16);
+    assert_eq!(valid.min_delay(), Duration::from_millis(15));
+    assert_eq!(valid.max_delay(), Duration::from_secs(2));
+
+    assert!(HedgeBudget::new(0.0, 5).is_err());
+    assert!(HedgeBudget::new(-0.1, 5).is_err());
+    assert!(HedgeBudget::new(1.01, 5).is_err());
+    assert!(HedgeBudget::new(f64::NAN, 5).is_err());
+    assert!(HedgeBudget::new(0.05, 0).is_err());
+    let budget = HedgeBudget::new(0.05, 8).unwrap();
+    assert_eq!(budget.max_ratio(), 0.05);
+    assert_eq!(budget.burst(), 8);
+}
+
+#[tokio::test(start_paused = true)]
+async fn adaptive_delay_warms_up_from_fallback_ignores_errors_and_clamps() {
+    let fallback = Duration::from_secs(2);
+    let adaptive = AdaptiveHedgeDelay::builder()
+        .percentile(95)
+        .window(Duration::from_secs(10))
+        .min_samples(4)
+        .min_delay(Duration::from_millis(25))
+        .max_delay(Duration::from_millis(500))
+        .build()
+        .unwrap();
+    let (op, mut attempts, _) = setup(
+        HedgeLayer::new()
+            .with_delay(fallback)
+            .with_adaptive_delay(adaptive),
+    );
+    let executor = RecordingExecutor::default();
+    let context = op.context().with_executor(Executor::with(executor.clone()));
+    let op = op.with_context(context);
+
+    // Fast errors must not count toward warm-up or drag the adaptive delay down.
+    for _ in 0..5 {
+        let mut stat = pin!(op.stat("missing"));
+        assert!(poll!(&mut stat).is_pending());
+        let primary = attempts.try_recv().unwrap();
+        advance(Duration::from_millis(2)).await;
+        primary
+            .reply
+            .send(Err(Error::new(ErrorKind::NotFound, "missing")))
+            .unwrap();
+        assert_eq!(stat.await.unwrap_err().kind(), ErrorKind::NotFound);
+    }
+
+    // First 4 successful calls (at 10ms) still use static fallback while warming up.
+    for _ in 0..4 {
+        let mut stat = pin!(op.stat("object"));
+        assert!(poll!(&mut stat).is_pending());
+        let primary = attempts.try_recv().unwrap();
+        advance(Duration::from_millis(10)).await;
+        primary.reply.send(Ok("ok")).unwrap();
+        assert_eq!(stat.await.unwrap().content_length(), 2);
+    }
+    assert!(executor.0.lock().unwrap().iter().all(|&d| d == fallback));
+    executor.0.lock().unwrap().clear();
+
+    // After min_samples=4 at 10ms, P95 (~12ms) is clamped up to min_delay (25ms).
+    let mut stat = pin!(op.stat("slow"));
+    assert!(poll!(&mut stat).is_pending());
+    assert_eq!(*executor.0.lock().unwrap(), [Duration::from_millis(25)]);
+    let primary = attempts.try_recv().unwrap();
+    advance(Duration::from_millis(25)).await;
+    assert!(poll!(&mut stat).is_pending());
+    let hedge = attempts.try_recv().unwrap();
+    hedge.reply.send(Ok("fast")).unwrap();
+    assert_eq!(stat.await.unwrap().content_length(), 4);
+    assert!(primary.reply.is_closed());
+}
+
+#[tokio::test(start_paused = true)]
+async fn adaptive_delay_isolates_stat_open_and_read_size_buckets() {
+    let fallback = Duration::from_secs(3);
+    let adaptive = AdaptiveHedgeDelay::builder()
+        .percentile(95)
+        .window(Duration::from_secs(30))
+        .min_samples(4)
+        .min_delay(Duration::from_millis(10))
+        .max_delay(Duration::from_secs(2))
+        .build()
+        .unwrap();
+    let (op, mut attempts, _) = setup(
+        HedgeLayer::new()
+            .with_delay(fallback)
+            .with_adaptive_delay(adaptive),
+    );
+    let executor = RecordingExecutor::default();
+    let context = op.context().with_executor(Executor::with(executor.clone()));
+    let op = op.with_context(context);
+
+    // Warm up `stat` with fast 15ms calls.
+    for _ in 0..4 {
+        let mut stat = pin!(op.stat("obj"));
+        assert!(poll!(&mut stat).is_pending());
+        let p = attempts.try_recv().unwrap();
+        advance(Duration::from_millis(15)).await;
+        p.reply.send(Ok("ok")).unwrap();
+        stat.await.unwrap();
+    }
+
+    // Warm up small bounded reads (< 64 KiB) with 20ms calls.
+    let reader = op
+        .service()
+        .read(op.context(), "obj", OpRead::new())
+        .unwrap();
+    let small_range = BytesRange::from(0..1024);
+    for _ in 0..4 {
+        let mut read = pin!(reader.read(small_range));
+        assert!(poll!(&mut read).is_pending());
+        let p = attempts.try_recv().unwrap();
+        advance(Duration::from_millis(20)).await;
+        p.reply.send(Ok("ok")).unwrap();
+        read.await.unwrap();
+    }
+
+    executor.0.lock().unwrap().clear();
+
+    // Large bounded read (>= 1 MiB) and stream `open` must still be cold and use fallback.
+    let large_range = BytesRange::from(0..(4 * 1024 * 1024));
+    let mut large_read = pin!(reader.read(large_range));
+    assert!(poll!(&mut large_read).is_pending());
+    let p_large = attempts.try_recv().unwrap();
+    let mut open = pin!(reader.open(small_range));
+    assert!(poll!(&mut open).is_pending());
+    let p_open = attempts.try_recv().unwrap();
+
+    assert_eq!(*executor.0.lock().unwrap(), [fallback, fallback]);
+
+    p_large.reply.send(Ok("ok")).unwrap();
+    p_open.reply.send(Ok("ok")).unwrap();
+    large_read.await.unwrap();
+    open.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn adaptive_delay_tracks_baseline_latency_shift_across_window() {
+    let adaptive = AdaptiveHedgeDelay::builder()
+        .percentile(95)
+        .window(Duration::from_secs(2))
+        .min_samples(4)
+        .min_delay(Duration::from_millis(10))
+        .max_delay(Duration::from_secs(2))
+        .build()
+        .unwrap();
+    let (op, mut attempts, _) = setup(
+        HedgeLayer::new()
+            .with_delay(Duration::from_secs(5))
+            .with_adaptive_delay(adaptive),
+    );
+    let executor = RecordingExecutor::default();
+    let context = op.context().with_executor(Executor::with(executor.clone()));
+    let op = op.with_context(context);
+
+    // Phase 1: fast 20ms baseline.
+    for _ in 0..5 {
+        let mut stat = pin!(op.stat("obj"));
+        assert!(poll!(&mut stat).is_pending());
+        let p = attempts.try_recv().unwrap();
+        advance(Duration::from_millis(20)).await;
+        p.reply.send(Ok("ok")).unwrap();
+        stat.await.unwrap();
+    }
+    executor.0.lock().unwrap().clear();
+    let mut check1 = pin!(op.stat("obj"));
+    assert!(poll!(&mut check1).is_pending());
+    let fast_delay = executor.0.lock().unwrap()[0];
+    assert!(
+        fast_delay <= Duration::from_millis(32),
+        "expected fast adaptive delay, got {fast_delay:?}"
+    );
+    attempts.try_recv().unwrap().reply.send(Ok("ok")).unwrap();
+    check1.await.unwrap();
+
+    // Advance past the 2s window + 200ms slice margin so Phase 1 samples expire.
+    advance(Duration::from_secs(3)).await;
+
+    // Phase 2: backend baseline shifts up to 200ms.
+    for _ in 0..5 {
+        let mut stat = pin!(op.stat("obj"));
+        assert!(poll!(&mut stat).is_pending());
+        let p = attempts.try_recv().unwrap();
+        advance(Duration::from_millis(200)).await;
+        p.reply.send(Ok("ok")).unwrap();
+        stat.await.unwrap();
+    }
+    executor.0.lock().unwrap().clear();
+    let mut check2 = pin!(op.stat("obj"));
+    assert!(poll!(&mut check2).is_pending());
+    let shifted_delay = executor.0.lock().unwrap()[0];
+    assert!(
+        shifted_delay >= Duration::from_millis(192) && shifted_delay <= Duration::from_millis(260),
+        "expected adaptive delay near 200ms after shift, got {shifted_delay:?}"
+    );
+    attempts.try_recv().unwrap().reply.send(Ok("ok")).unwrap();
+    check2.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn budget_caps_hedges_and_refills_proportionally_on_primary_requests() {
+    let delay = Duration::from_millis(50);
+    let (op, mut attempts, _) = setup(
+        HedgeLayer::new()
+            .with_delay(delay)
+            .with_budget(HedgeBudget::new(0.1, 1).unwrap()),
+    );
+
+    // Request 1 uses the initial burst token of 1.
+    let mut stat1 = pin!(op.stat("obj"));
+    assert!(poll!(&mut stat1).is_pending());
+    let p1 = attempts.try_recv().unwrap();
+    advance(delay).await;
+    assert!(poll!(&mut stat1).is_pending());
+    let h1 = attempts.try_recv().unwrap();
+    h1.reply.send(Ok("hedge")).unwrap();
+    assert_eq!(stat1.await.unwrap().content_length(), 5);
+    assert!(p1.reply.is_closed());
+
+    // Next 9 slow requests accumulate 0.9 tokens (< 1.0): none may fire a hedge,
+    // yet each primary still completes without blocking.
+    for _ in 0..9 {
+        let mut stat = pin!(op.stat("obj"));
+        assert!(poll!(&mut stat).is_pending());
+        let p = attempts.try_recv().unwrap();
+        advance(delay * 2).await;
+        assert!(poll!(&mut stat).is_pending());
+        assert!(
+            attempts.try_recv().is_err(),
+            "budget should suppress hedge while tokens < 1.0"
+        );
+        p.reply.send(Ok("primary")).unwrap();
+        assert_eq!(stat.await.unwrap().content_length(), 7);
+    }
+
+    // The 10th primary brings tokens to 1.0 (10 * 0.1) so hedging resumes cleanly.
+    let mut stat10 = pin!(op.stat("obj"));
+    assert!(poll!(&mut stat10).is_pending());
+    let p10 = attempts.try_recv().unwrap();
+    advance(delay).await;
+    assert!(poll!(&mut stat10).is_pending());
+    let h10 = attempts.try_recv().unwrap();
+    h10.reply.send(Ok("hedge")).unwrap();
+    assert_eq!(stat10.await.unwrap().content_length(), 5);
+    assert!(p10.reply.is_closed());
+}
+
+struct MockHttpTransport {
+    status: StatusCode,
+    retry_after: Option<&'static str>,
+}
+
+impl HttpTransport for MockHttpTransport {
+    async fn fetch(&self, _: http::Request<Buffer>) -> Result<http::Response<HttpBody>> {
+        let mut builder = http::Response::builder().status(self.status);
+        if let Some(ra) = self.retry_after {
+            builder = builder.header("retry-after", ra);
+        }
+        Ok(builder
+            .body(HttpBody::new(futures::stream::empty(), Some(0)))
+            .expect("valid mock response"))
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn throttle_suppression_honors_http_503_retry_after_and_resumes_after_cooldown() {
+    let delay = Duration::from_millis(50);
+    let layer = HedgeLayer::new()
+        .with_delay(delay)
+        .with_budget(HedgeBudget::new(0.05, 1).unwrap())
+        .with_throttle_suppression(Duration::from_secs(2));
+
+    let (attempts_tx, mut attempts) = mpsc::unbounded_channel();
+    let service = Arc::new(TestService {
+        attempts: attempts_tx,
+        readers: Arc::new(AtomicUsize::new(0)),
+    });
+    let base_ctx =
+        OperationContext::default().with_http_transport(HttpTransporter::new(MockHttpTransport {
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            retry_after: Some("5"),
+        }));
+    let op = Operator::from_parts(base_ctx, service).layer(layer.clone());
+
+    // Trigger an HTTP 503 with Retry-After: 5 through the wrapped HttpTransport.
+    let req = http::Request::builder()
+        .uri("https://example.test/object")
+        .body(Buffer::new())
+        .unwrap();
+    let resp = op.context().http_transport().fetch(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+    // At t = 3s (> 2s cooldown, < 5s Retry-After), hedging must still be suppressed
+    // and must NOT consume the single burst token.
+    advance(Duration::from_secs(3)).await;
+    let mut stat_suppressed = pin!(op.stat("obj"));
+    assert!(poll!(&mut stat_suppressed).is_pending());
+    let p_sup = attempts.try_recv().unwrap();
+    advance(delay * 2).await;
+    assert!(poll!(&mut stat_suppressed).is_pending());
+    assert!(attempts.try_recv().is_err());
+    p_sup.reply.send(Ok("primary")).unwrap();
+    stat_suppressed.await.unwrap();
+
+    // Advance past the 5s Retry-After deadline; a cloned layer shares the same state
+    // and now resumes hedging with its burst token intact.
+    advance(Duration::from_secs(3)).await;
+    let (op2, mut attempts2, _) = setup(layer);
+    let mut stat_resumed = pin!(op2.stat("obj"));
+    assert!(poll!(&mut stat_resumed).is_pending());
+    let p_res = attempts2.try_recv().unwrap();
+    advance(delay).await;
+    assert!(poll!(&mut stat_resumed).is_pending());
+    let h_res = attempts2.try_recv().unwrap();
+    h_res.reply.send(Ok("hedge")).unwrap();
+    assert_eq!(stat_resumed.await.unwrap().content_length(), 5);
+    assert!(p_res.reply.is_closed());
+}
+
+#[tokio::test(start_paused = true)]
+async fn throttle_suppression_reacts_to_service_rate_limited_errors() {
+    let delay = Duration::from_millis(50);
+    let (op, mut attempts, _) = setup(
+        HedgeLayer::new()
+            .with_delay(delay)
+            .with_throttle_suppression(Duration::from_secs(2)),
+    );
+
+    let mut limited = pin!(op.stat("obj"));
+    assert!(poll!(&mut limited).is_pending());
+    attempts
+        .try_recv()
+        .unwrap()
+        .reply
+        .send(Err(
+            Error::new(ErrorKind::RateLimited, "slow down").set_temporary()
+        ))
+        .unwrap();
+    assert_eq!(limited.await.unwrap_err().kind(), ErrorKind::RateLimited);
+
+    // Immediately afterward, hedging is suppressed during the 2s cooldown.
+    let mut during = pin!(op.stat("obj"));
+    assert!(poll!(&mut during).is_pending());
+    let p = attempts.try_recv().unwrap();
+    advance(delay * 2).await;
+    assert!(poll!(&mut during).is_pending());
+    assert!(attempts.try_recv().is_err());
+    p.reply.send(Ok("primary")).unwrap();
+    during.await.unwrap();
+
+    // Once cooldown expires, hedging resumes.
+    advance(Duration::from_secs(2)).await;
+    let mut after = pin!(op.stat("obj"));
+    assert!(poll!(&mut after).is_pending());
+    let p2 = attempts.try_recv().unwrap();
+    advance(delay).await;
+    assert!(poll!(&mut after).is_pending());
+    let h2 = attempts.try_recv().unwrap();
+    h2.reply.send(Ok("hedge")).unwrap();
+    assert_eq!(after.await.unwrap().content_length(), 5);
+    assert!(p2.reply.is_closed());
+}
+
+#[test]
+fn registry_parses_enhanced_hedge_options_and_rejects_invalid_values() {
+    let registry = OperatorRegistry::get();
+    register_hedge_layer(registry);
+
+    // Valid combined configuration via OperatorRegistry.
+    let op = registry
+        .load((
+            services::MEMORY_SCHEME,
+            [
+                ("layers", "hedge"),
+                ("layer.hedge.delay", "200ms"),
+                ("layer.hedge.adaptive", "true"),
+                ("layer.hedge.adaptive_percentile", "95"),
+                ("layer.hedge.adaptive_window", "30s"),
+                ("layer.hedge.adaptive_min_samples", "32"),
+                ("layer.hedge.adaptive_min_delay", "15ms"),
+                ("layer.hedge.adaptive_max_delay", "2s"),
+                ("layer.hedge.budget_ratio", "0.05"),
+                ("layer.hedge.budget_burst", "8"),
+                ("layer.hedge.throttle_cooldown", "10s"),
+            ],
+        ))
+        .unwrap();
+    assert_eq!(op.info().scheme(), services::MEMORY_SCHEME);
+
+    // Invalid option values fail fast with ConfigInvalid.
+    for (key, value) in [
+        ("layer.hedge.adaptive", "maybe"),
+        ("layer.hedge.adaptive_percentile", "40"),
+        ("layer.hedge.adaptive_window", "0s"),
+        ("layer.hedge.adaptive_window", "121s"),
+        ("layer.hedge.adaptive_min_samples", "0"),
+        ("layer.hedge.budget_ratio", "0"),
+        ("layer.hedge.budget_ratio", "1.5"),
+        ("layer.hedge.budget_burst", "0"),
+        ("layer.hedge.throttle_cooldown", "-1s"),
+    ] {
+        let err = registry
+            .load((services::MEMORY_SCHEME, [("layers", "hedge"), (key, value)]))
+            .unwrap_err();
+        assert_eq!(
+            err.kind(),
+            ErrorKind::ConfigInvalid,
+            "expected ConfigInvalid for {key}={value}"
+        );
+    }
+
+    // Inconsistent adaptive_min_delay > adaptive_max_delay fails even with adaptive=false.
+    let err = registry
+        .load((
+            services::MEMORY_SCHEME,
+            [
+                ("layers", "hedge"),
+                ("layer.hedge.adaptive", "false"),
+                ("layer.hedge.adaptive_min_delay", "500ms"),
+                ("layer.hedge.adaptive_max_delay", "100ms"),
+            ],
+        ))
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+}
+
+#[tokio::test(start_paused = true)]
+async fn adaptive_delay_records_winning_attempt_latency_without_hedge_wait_inflation() {
+    let adaptive = AdaptiveHedgeDelay::builder()
+        .percentile(95)
+        .window(Duration::from_secs(30))
+        .min_samples(4)
+        .min_delay(Duration::from_millis(10))
+        .max_delay(Duration::from_secs(2))
+        .build()
+        .unwrap();
+    let (op, mut attempts, _) = setup(
+        HedgeLayer::new()
+            .with_delay(Duration::from_millis(500))
+            .with_adaptive_delay(adaptive),
+    );
+    let executor = RecordingExecutor::default();
+    let context = op.context().with_executor(Executor::with(executor.clone()));
+    let op = op.with_context(context);
+
+    // Four requests where primary stalls 500ms and the hedge wins in 20ms.
+    // Recording the winning attempt's own latency (~20ms) prevents P95 from
+    // inflating to ~520ms.
+    for _ in 0..4 {
+        let mut stat = pin!(op.stat("obj"));
+        assert!(poll!(&mut stat).is_pending());
+        let primary = attempts.try_recv().unwrap();
+        advance(Duration::from_millis(500)).await;
+        assert!(poll!(&mut stat).is_pending());
+        let hedge = attempts.try_recv().unwrap();
+        advance(Duration::from_millis(20)).await;
+        hedge.reply.send(Ok("fast")).unwrap();
+        stat.await.unwrap();
+        assert!(primary.reply.is_closed());
+    }
+
+    executor.0.lock().unwrap().clear();
+    let mut check = pin!(op.stat("obj"));
+    assert!(poll!(&mut check).is_pending());
+    let chosen = executor.0.lock().unwrap()[0];
+    assert!(
+        chosen <= Duration::from_millis(32),
+        "expected adaptive delay near winning hedge latency (~20ms), got {chosen:?}"
+    );
+    attempts.try_recv().unwrap().reply.send(Ok("ok")).unwrap();
+    check.await.unwrap();
+}

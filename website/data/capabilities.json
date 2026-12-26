@@ -1312,6 +1312,7 @@
         "copy": true,
         "create_dir": true,
         "delete": true,
+        "delete_with_recursive": true,
         "dir_stat": true,
         "list": true,
         "list_with_recursive": true,

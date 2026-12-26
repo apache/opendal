@@ -193,10 +193,12 @@ impl DropboxCore {
         &self,
         ctx: &OperationContext,
         path: &str,
+        parent_rev: Option<String>,
     ) -> Result<Response<Buffer>> {
         let url = "https://api.dropboxapi.com/2/files/delete_v2".to_string();
         let args = DropboxDeleteArgs {
             path: self.build_path(path),
+            parent_rev,
         };
 
         let bs = Bytes::from(serde_json::to_string(&args).map_err(new_json_serialize_error)?);
@@ -456,6 +458,8 @@ impl Default for DropboxUploadArgs {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct DropboxDeleteArgs {
     path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parent_rev: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -607,8 +611,8 @@ pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
         .unwrap_or_else(|_| (String::from_utf8_lossy(&bs).into_owned(), None));
 
     if let Some(dropbox_err) = dropbox_err {
-        (kind, retryable) =
-            parse_dropbox_error_summary(&dropbox_err.error_summary).unwrap_or((kind, retryable));
+        (kind, retryable) = parse_dropbox_error_summary(ctx, &dropbox_err.error_summary)
+            .unwrap_or((kind, retryable));
     }
 
     let mut err = Error::new(kind, message);
@@ -628,12 +632,18 @@ pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
 /// we need to parse it to get the correct error type and then error kind.
 ///
 /// See <https://www.dropbox.com/developers/documentation/http/documentation#error-handling>
-pub fn parse_dropbox_error_summary(summary: &str) -> Option<(ErrorKind, bool)> {
+fn parse_dropbox_error_summary(ctx: ErrorContext, summary: &str) -> Option<(ErrorKind, bool)> {
     if summary.starts_with("path/not_found")
         || summary.starts_with("path_lookup/not_found")
         || summary.starts_with("from_lookup/not_found")
     {
         Some((ErrorKind::NotFound, false))
+    } else if ctx.service_operation.0 == "DeleteFile"
+        && (summary.starts_with("path_lookup/not_file")
+            || summary.starts_with("path_write/conflict/file"))
+    {
+        // The file changed after get_metadata supplied parent_rev.
+        Some((ErrorKind::Conflict, false))
     } else if summary.starts_with("path/conflict") {
         Some((ErrorKind::AlreadyExists, false))
     } else if summary.starts_with("too_many_write_operations") {
@@ -675,6 +685,21 @@ mod tests {
                     StatusCode::OK,
                     r#"{"size":1,"client_modified":"2026-01-01T00:00:00Z"}"#,
                 ),
+                "/2/files/get_metadata" => {
+                    let args: serde_json::Value =
+                        serde_json::from_slice(&req.body().to_bytes()).unwrap();
+                    match args["path"].as_str() {
+                        Some("/root/dir") => (StatusCode::OK, r#"{".tag":"folder"}"#),
+                        Some("/root/file") => {
+                            (StatusCode::OK, r#"{".tag":"file","rev":"123456789"}"#)
+                        }
+                        _ => panic!("unexpected Dropbox metadata path"),
+                    }
+                }
+                "/2/files/list_folder" => (
+                    StatusCode::OK,
+                    r#"{"entries":[{".tag":"file","name":"child"}],"has_more":false}"#,
+                ),
                 path => panic!("unexpected Dropbox request to {path}"),
             };
             self.requests.lock().unwrap().push(req);
@@ -710,6 +735,21 @@ mod tests {
             })),
         );
         Ok((op, requests))
+    }
+
+    #[tokio::test]
+    async fn delete_respects_folder_boundaries() -> Result<()> {
+        let (op, _) = operator("/root/", StatusCode::OK, TOKEN_RESPONSE)?;
+        for (path, recursive, kind) in [
+            ("dir/", false, ErrorKind::Conflict),
+            ("dir", false, ErrorKind::Conflict),
+            ("file/", false, ErrorKind::NotADirectory),
+            ("file/", true, ErrorKind::NotADirectory),
+        ] {
+            let err = op.delete_with(path).recursive(recursive).await.unwrap_err();
+            assert_eq!(err.kind(), kind, "{path}, recursive={recursive}");
+        }
+        Ok(())
     }
 
     #[tokio::test]

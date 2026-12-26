@@ -14,6 +14,18 @@ Depending on its configuration and the backing system, this service can expose:
 Inspect the effective capability set with [`opendal_core::Operator::info`] and
 [`opendal_core::OperatorInfo::capability`] after building an operator.
 
+## Deleting files and folders
+
+Recursive delete removes the exact file or folder tree with one `delete_v2`
+request. A trailing slash requires a folder. Deleting `a/` never removes `ab`.
+
+Ordinary delete returns `Conflict` for a non-empty folder or a file whose
+revision changed during deletion. Dropbox cannot atomically check and delete
+an empty folder. A write between those requests can be deleted too.
+
+These checks require `files.metadata.read` in addition to `files.content.write`.
+Dropbox does not support deleting the account root.
+
 ## Configuration
 
 Use [`crate::DropboxConfig`] for serializable configuration and this builder's

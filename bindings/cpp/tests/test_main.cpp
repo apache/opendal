@@ -35,9 +35,6 @@ int main(int argc, char **argv) {
     std::cout << "Random root disabled: " << (config.disable_random_root() ? "yes" : "no") << std::endl;
     std::cout << "===============================" << std::endl;
     
-    // Add custom test listener for better output
-    ::testing::TestEventListeners& listeners = ::testing::UnitTest::GetInstance()->listeners();
-    
     // Run all tests
     int result = RUN_ALL_TESTS();
     

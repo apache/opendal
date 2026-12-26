@@ -273,7 +273,7 @@ class Operator {
  * @details It provides basic read and seek operations with a stream-like
  * interface.
  * @code{.cpp}
- * opendal::ReaderStream stream(operator.reader("path"));
+ * opendal::ReaderStream stream(op.GetReader("path"));
  * @endcode
  */
 class Reader {
@@ -545,7 +545,7 @@ class ReaderStream : public std::istream {
  * @details It provides next operation to get the next entry. You can also use
  * it like an iterator.
  * @code{.cpp}
- * auto lister = operator.lister("dir/");
+ * auto lister = op.GetLister("dir/");
  * for (const auto &entry : lister) {
  *   // Do something with entry
  * }

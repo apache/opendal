@@ -17,10 +17,8 @@
  * under the License.
  */
 
-#include <ctime>
 #include <iterator>
 #include <limits>
-#include <random>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -35,25 +33,6 @@
 #include "helpers/mock_operator.hpp"
 
 namespace opendal::test {
-
-class OpenDALBasicTest : public ::testing::Test {
- protected:
-  opendal::Operator op_;
-
-  std::string scheme;
-  std::unordered_map<std::string, std::string> config;
-
-  // random number generator
-  std::mt19937 rng;
-
-  void SetUp() override {
-    scheme = "memory";
-    rng.seed(time(nullptr));
-
-    op_ = opendal::Operator(scheme, config);
-    EXPECT_TRUE(op_.Available());
-  }
-};
 
 // Scenario: OpenDAL Blocking Operations
 OPENDAL_TEST_F(OpenDALTest, BasicTest) {

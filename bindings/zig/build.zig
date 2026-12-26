@@ -70,10 +70,7 @@ pub fn build(b: *std.Build) void {
     libopendal_c.step.dependOn(config_libopendal_c);
     build_libopendal_c.dependOn(&libopendal_c.step);
 
-    // =============== OpenDAL C bindings ===============
-
-    // Creates a step for unit testing. This only builds the test executable
-    // but does not run it.
+    // =============== Tests ===============
 
     const custom_test_runner: std.Build.Step.Compile.TestRunner = .{
         .path = b.dependency("test_runner", .{}).path("test_runner.zig"),

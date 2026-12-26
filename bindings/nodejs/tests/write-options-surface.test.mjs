@@ -59,8 +59,8 @@ const FROZEN_MEMBERS = [
 const CHECKSUM_ALGORITHMS = Object.keys(CHECK_DIGESTS)
 
 const FROZEN_SIGNATURES = [
-  'write(path: string, content: Buffer | string, options?: WriteOptions | undefined | null): Promise<Metadata>',
-  'writeSync(path: string, content: Buffer | string, options?: WriteOptions | undefined | null): Metadata',
+  'write(path: string, content: Uint8Array | string, options?: WriteOptions | undefined | null): Promise<Metadata>',
+  'writeSync(path: string, content: Uint8Array | string, options?: WriteOptions | undefined | null): Metadata',
   'writer(path: string, options?: WriteOptions | undefined | null): Promise<Writer>',
   'writerSync(path: string, options?: WriteOptions | undefined | null): BlockingWriter',
 ]

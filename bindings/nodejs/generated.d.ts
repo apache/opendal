@@ -39,7 +39,7 @@ export declare class BlockingLister {
  * manner.
  */
 export declare class BlockingReader {
-  read(buf: Buffer): bigint
+  read(buf: Uint8Array): bigint
 }
 
 /**
@@ -57,7 +57,7 @@ export declare class BlockingWriter {
    * writer.close();
    * ```
    */
-  write(content: Buffer | string): void
+  write(content: Uint8Array | string): void
   /**
    * Close this writer.
    *
@@ -602,7 +602,7 @@ export declare class Operator {
    * });
    * ```
    */
-  write(path: string, content: Buffer | string, options?: WriteOptions | undefined | null): Promise<Metadata>
+  write(path: string, content: Uint8Array | string, options?: WriteOptions | undefined | null): Promise<Metadata>
   /**
    * Write multiple bytes into a path.
    *
@@ -632,7 +632,7 @@ export declare class Operator {
    * });
    * ```
    */
-  writeSync(path: string, content: Buffer | string, options?: WriteOptions | undefined | null): Metadata
+  writeSync(path: string, content: Uint8Array | string, options?: WriteOptions | undefined | null): Metadata
   /**
    * Copy file according to given `from` and `to` path.
    *
@@ -1097,7 +1097,7 @@ export declare class Reader {
    *
    * Wait for the promise to settle before accessing the buffer again.
    */
-  read(buf: Buffer): Promise<bigint>
+  read(buf: Uint8Array): Promise<bigint>
   /**
    * Read up to `maxBytes` bytes from the same cursor as `read`.
    *
@@ -1236,7 +1236,7 @@ export declare class Writer {
    * await writer.close();
    * ```
    */
-  write(content: Buffer | string): Promise<void>
+  write(content: Uint8Array | string): Promise<void>
   /**
    * Close this writer.
    *

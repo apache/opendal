@@ -287,7 +287,7 @@ pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
     };
 
     let message = match serde_json::from_slice::<DbfsError>(&bs) {
-        Ok(dbfs_error) => format!("{:?}", dbfs_error.message),
+        Ok(dbfs_error) => format!("{dbfs_error:?}"),
         Err(_) => String::from_utf8_lossy(&bs).into_owned(),
     };
 
@@ -475,5 +475,22 @@ mod tests {
         assert_eq!(sub_core.dbfs_path("/"), "/workspace");
         assert_eq!(sub_core.dbfs_path("dir/"), "/workspace/dir");
         assert_eq!(sub_core.dbfs_path("file.txt"), "/workspace/file.txt");
+    }
+
+    #[test]
+    fn parse_error_reports_error_code() {
+        let resp = Response::builder()
+            .status(StatusCode::BAD_REQUEST)
+            .body(Buffer::from(
+                r#"{"error_code":"INVALID_PARAMETER_VALUE","message":"bad\npath"}"#,
+            ))
+            .unwrap();
+
+        let err = parse_error(ErrorContext::new(ServiceOperation("Read")), resp);
+
+        assert_eq!(
+            err.message(),
+            r#"DbfsError { error_code: "INVALID_PARAMETER_VALUE", message: "bad path" }"#
+        );
     }
 }

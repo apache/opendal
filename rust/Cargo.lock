@@ -2706,6 +2706,7 @@ name = "edge_test_s3_read_on_wasm"
 version = "0.60.0"
 dependencies = [
  "opendal",
+ "opendal-core",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "wasm-bindgen-test",

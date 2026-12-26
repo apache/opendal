@@ -26,15 +26,17 @@
     {2 Basic Usage}
 
     {[
+    let open Opendal in
     (* Create an operator for local filesystem *)
     let op = Operator.new_operator "fs" [ ("root", "/tmp") ] |> Result.get_ok in
 
     (* Write data to a file *)
-    let _ = Operator.write op "hello.txt" (Bytes.of_string "Hello, World!") in
+    let data = Bytes.of_string "Hello, World!" in
+    Operator.write op "hello.txt" data |> Result.get_ok;
 
     (* Read data back *)
     let content = Operator.read op "hello.txt" |> Result.get_ok in
-    print_endline (String.of_bytes content)
+    content |> Array.to_seq |> String.of_seq |> print_endline
     ]} *)
 
 (** {2 Core Operations} *)

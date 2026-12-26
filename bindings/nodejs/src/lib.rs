@@ -41,6 +41,8 @@ use crate::validate::parse_expires_secs;
 
 mod capability;
 mod checksum;
+mod config;
+mod config_schema;
 mod error;
 mod error_kind;
 mod layer;
@@ -108,6 +110,46 @@ impl Operator {
         } else {
             opendal::Operator::from_uri((uri.as_str(), options)).map_err(format_napi_error(env))?
         };
+
+        let blocking_op =
+            opendal::blocking::Operator::new(async_op.clone()).map_err(format_napi_error(env))?;
+
+        Ok(Operator {
+            async_op,
+            blocking_op,
+        })
+    }
+
+    /// Create a new operator from typed configuration.
+    ///
+    /// Pass a `ServiceConfig` object keyed by `scheme` (for example,
+    /// `{ scheme: 's3', bucket: 'my-bucket' }`) and optional runtime `context`
+    /// settings and ordered declarative `layers` applied from innermost to
+    /// outermost.
+    ///
+    /// ### Example
+    ///
+    /// ```typescript
+    /// import { Operator } from 'opendal'
+    ///
+    /// const op = Operator.fromConfig(
+    ///   { scheme: 's3', bucket: 'my-bucket', region: 'us-east-1' },
+    ///   {
+    ///     context: { http: { timeout: '10s' } },
+    ///     layers: [{ name: 'timeout', timeout: 5000 }, { name: 'retry', maxTimes: 3 }],
+    ///   },
+    /// )
+    /// ```
+    #[napi(factory, async_runtime)]
+    pub fn from_config(
+        env: &Env,
+        #[napi(ts_arg_type = "ServiceConfig")] config: Unknown<'_>,
+        #[napi(ts_arg_type = "FromConfigOptions | undefined | null")] options: Option<Unknown<'_>>,
+    ) -> Result<Self> {
+        let (scheme, options) = config::extract_typed_config(env, config, options)?;
+
+        let async_op =
+            opendal::Operator::via_iter(scheme, options).map_err(format_napi_error(env))?;
 
         let blocking_op =
             opendal::blocking::Operator::new(async_op.clone()).map_err(format_napi_error(env))?;

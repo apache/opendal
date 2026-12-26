@@ -210,8 +210,24 @@ describe('entrypoint exports parity', () => {
     expect(cjs.ErrorKind).toBe(esm.ErrorKind)
   })
 
+  test.each(['import', 'require'])('loading %s first preserves stream methods across entrypoints', (first) => {
+    const script = `
+      import assert from 'node:assert/strict'
+      import { createRequire } from 'node:module'
+      const require = createRequire(import.meta.url)
+      const methods = ({ Reader, BlockingReader, Writer, BlockingWriter }) => [
+        Reader.prototype.createReadStream, BlockingReader.prototype.createReadStream,
+        Writer.prototype.createWriteStream, BlockingWriter.prototype.createWriteStream,
+      ]
+      const importFirst = ${first === 'import'}
+      const before = methods(importFirst ? await import('opendal') : require('opendal'))
+      const after = methods(importFirst ? require('opendal') : await import('opendal'))
+      assert.deepEqual(after, before)
+    `
+    execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: packageDirectory, stdio: 'inherit' })
+  })
+
   test('CJS stream wrappers handle errors, string encodings, and destroy in isolation', () => {
-    // Run in a fresh Node process so index.mjs does not overwrite shared prototypes.
     const script = `
       const assert = require('node:assert/strict')
       const { once } = require('node:events')

@@ -1,5 +1,11 @@
 # Unreleased
 
+## Check generic bounds on `raw::oio::PrefixLister`
+
+If your generic code requires `PrefixLister<L>: Sync`, add an `L: Sync` bound.
+Code that already requires `L: oio::List` needs no changes because `oio::List`
+requires `Sync`.
+
 ## Handle errors from `raw::BytesContentRange::to_header`
 
 `to_header()` now returns `opendal::Result<String>`. Invalid outgoing ranges

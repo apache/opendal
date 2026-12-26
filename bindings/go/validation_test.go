@@ -33,16 +33,10 @@ func TestStringConversionsValidateUTF8AndNul(t *testing.T) {
 		if ptr, err := BytePtrFromString(s); err == nil || ptr != nil {
 			t.Fatalf("BytePtrFromString(%q) = (%v, %v), want nil and error", s, ptr, err)
 		}
-		if data, err := byteSliceFromString(s); err == nil || data != nil {
-			t.Fatalf("byteSliceFromString(%q) = (%v, %v), want nil and error", s, data, err)
-		}
 	}
 
 	if ptr, err := BytePtrFromString("a\x00b"); err == nil || ptr != nil {
 		t.Fatalf("BytePtrFromString(nul) = (%v, %v), want nil and error", ptr, err)
-	}
-	if data, err := byteSliceFromString("a\x00b"); err == nil || data != nil {
-		t.Fatalf("byteSliceFromString(nul) = (%v, %v), want nil and error", data, err)
 	}
 
 	valid := []string{"", "hello.txt", "dir/世界.txt"}
@@ -51,15 +45,11 @@ func TestStringConversionsValidateUTF8AndNul(t *testing.T) {
 		if err != nil || ptr == nil {
 			t.Fatalf("BytePtrFromString(%q) = (%v, %v), want non-nil and nil error", s, ptr, err)
 		}
+		if got, want := string(unsafe.Slice(ptr, len(s)+1)), s+"\x00"; got != want {
+			t.Fatalf("BytePtrFromString(%q) bytes = %q, want %q", s, got, want)
+		}
 		if got := BytePtrToString(ptr); got != s {
 			t.Fatalf("BytePtrToString(BytePtrFromString(%q)) = %q", s, got)
-		}
-		data, err := byteSliceFromString(s)
-		if err != nil || len(data) != len(s)+1 || data[len(s)] != 0 {
-			t.Fatalf("byteSliceFromString(%q) = (%v, %v), want nul-terminated bytes", s, data, err)
-		}
-		if got := string(data[:len(s)]); got != s {
-			t.Fatalf("byteSliceFromString(%q) content = %q", s, got)
 		}
 	}
 

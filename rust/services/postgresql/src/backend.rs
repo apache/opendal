@@ -235,10 +235,8 @@ impl Service for PostgresqlBackend {
             Ok(RpStat::new(MetadataBuilder::dir().build()))
         } else {
             match self.core.get_length(&p).await? {
-                Some(length) => Ok(RpStat::new({
-                    let metadata = MetadataBuilder::file(length as u64);
-                    metadata.build()
-                })),
+                Some(_) if path.ends_with('/') => Ok(RpStat::new(MetadataBuilder::dir().build())),
+                Some(length) => Ok(RpStat::new(MetadataBuilder::file(length as u64).build())),
                 None => Err(Error::new(
                     ErrorKind::NotFound,
                     "kv not found in postgresql",
@@ -320,6 +318,30 @@ impl Service for PostgresqlBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    #[ignore = "requires the PostgreSQL data table at OPENDAL_POSTGRESQL_CONNECTION_STRING"]
+    async fn stat_existing_directory_key() -> Result<()> {
+        let url = std::env::var("OPENDAL_POSTGRESQL_CONNECTION_STRING").unwrap();
+        let op = opendal_core::Operator::new(
+            crate::Postgresql::default()
+                .connection_string(&url)
+                .table("data"),
+        )?;
+        let pool = sqlx::PgPool::connect(&url).await.unwrap();
+        let key: String = sqlx::query_scalar(
+            "INSERT INTO data (key, value) VALUES (gen_random_uuid()::text || '/', 'marker') RETURNING key",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+        let metadata = op.stat(&key).await;
+        op.delete(&key).await?;
+        assert!(metadata?.is_dir());
+        assert_eq!(op.stat(&key).await.unwrap_err().kind(), ErrorKind::NotFound);
+        Ok(())
+    }
 
     fn valid_config() -> PostgresqlConfig {
         PostgresqlConfig {

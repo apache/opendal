@@ -31,6 +31,9 @@ may be outdated and incompatible.
 
 ## Configuration
 
+Set `enable_blob_files` to keep large values in separate blob files (integrated
+BlobDB), so compaction does not rewrite them.
+
 Use [`crate::RocksdbConfig`] for serializable configuration and this builder's
 methods for direct construction. The field and method documentation defines
 accepted values, defaults, and environment interaction.

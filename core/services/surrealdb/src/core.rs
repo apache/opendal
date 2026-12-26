@@ -22,6 +22,7 @@ use asyncband::once::OnceCell;
 use surrealdb::Surreal;
 use surrealdb::engine::any::Any;
 use surrealdb::opt::auth::Database;
+use surrealdb::types::Bytes;
 use surrealdb::types::NotFoundError;
 use surrealdb::types::Number;
 use surrealdb::types::Value;
@@ -41,6 +42,7 @@ pub struct SurrealdbCore {
     pub table: String,
     pub key_field: String,
     pub value_field: String,
+    pub binary_values: bool,
 }
 
 impl Debug for SurrealdbCore {
@@ -53,6 +55,7 @@ impl Debug for SurrealdbCore {
             .field("table", &self.table)
             .field("key_field", &self.key_field)
             .field("value_field", &self.value_field)
+            .field("binary_values", &self.binary_values)
             .finish_non_exhaustive()
     }
 }
@@ -181,13 +184,18 @@ impl SurrealdbCore {
             VALUES ($path, $value) \
             ON DUPLICATE KEY UPDATE {value_field} = $value"
         );
-        self.get_connection()
+        let req = self
+            .get_connection()
             .await?
             .query(query)
-            .bind(("path", path.to_string()))
+            .bind(("path", path.to_string()));
+        let req = if self.binary_values {
+            req.bind(("value", Bytes::from(value.to_bytes())))
+        } else {
             // Vec<u8> binds as a numeric array, which older OpenDAL readers expect.
-            .bind(("value", value.to_vec()))
-            .await
+            req.bind(("value", value.to_vec()))
+        };
+        req.await
             .map_err(parse_surrealdb_error)?
             .check()
             .map_err(parse_surrealdb_error)?;
@@ -290,16 +298,20 @@ fn parse_surrealdb_error(err: surrealdb::Error) -> Error {
 #[cfg(test)]
 mod tests {
     use surrealdb::types::Array;
-    use surrealdb::types::Bytes;
     use surrealdb::types::SurrealValue;
 
     use super::*;
 
     #[tokio::test]
     #[ignore = "requires an isolated SurrealDB database and OPENDAL_SURREALDB_* configuration"]
-    async fn set_stores_numeric_arrays() {
+    async fn set_stores_numeric_arrays_or_bytes() {
         let setting = |name| std::env::var(format!("OPENDAL_SURREALDB_{name}")).unwrap();
-        for (key_field, key_expression) in [("key", "key"), ("id", "record::id(id)")] {
+        for (key_field, key_expression, binary_values) in [
+            ("key", "key", false),
+            ("id", "record::id(id)", false),
+            ("key", "key", true),
+            ("id", "record::id(id)", true),
+        ] {
             let core = SurrealdbCore {
                 db: OnceCell::new(),
                 connection_string: setting("CONNECTION_STRING"),
@@ -310,6 +322,7 @@ mod tests {
                 table: format!("opendal_stored_format_{key_field}"),
                 key_field: key_field.to_string(),
                 value_field: "value".to_string(),
+                binary_values,
             };
             for (path, payload) in [("empty", &[][..]), ("nonempty", &[0, 42, 255][..])] {
                 core.delete(path).await.unwrap();
@@ -333,15 +346,20 @@ mod tests {
                     .unwrap()
                     .take(0)
                     .unwrap();
-                let numbers = payload
-                    .iter()
-                    .map(|&byte| Value::Number(Number::Int(i64::from(byte))))
-                    .collect::<Vec<_>>();
+                let expected = if binary_values {
+                    Value::Bytes(Bytes::from(payload.to_vec()))
+                } else {
+                    let numbers = payload
+                        .iter()
+                        .map(|&byte| Value::Number(Number::Int(i64::from(byte))))
+                        .collect::<Vec<_>>();
+                    Value::Array(Array::from(numbers))
+                };
                 core.delete(path).await.unwrap();
                 assert_eq!(
                     stored,
-                    Some(Value::Array(Array::from(numbers))),
-                    "{key_field} {path}"
+                    Some(expected),
+                    "{key_field} {path} binary_values={binary_values}"
                 );
             }
         }

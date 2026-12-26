@@ -20,6 +20,7 @@ use std::sync::Arc;
 use opendal_core::raw::*;
 use opendal_core::*;
 use rocksdb::DB;
+use rocksdb::Options;
 
 use super::ROCKSDB_SCHEME;
 use super::config::RocksdbConfig;
@@ -40,6 +41,22 @@ impl RocksdbBuilder {
     /// Set the path to the rocksdb data directory. Creates if not exists.
     pub fn datadir(mut self, path: &str) -> Self {
         self.config.datadir = Some(path.into());
+        self
+    }
+
+    /// Store large values in separate blob files instead of inline in SSTables.
+    ///
+    /// default: false
+    pub fn enable_blob_files(mut self, enable: bool) -> Self {
+        self.config.enable_blob_files = Some(enable);
+        self
+    }
+
+    /// Set the minimum value size that goes to blob files when they are enabled.
+    ///
+    /// default: 4096
+    pub fn min_blob_size(mut self, size: u64) -> Self {
+        self.config.min_blob_size = Some(size);
         self
     }
 
@@ -65,7 +82,15 @@ impl Builder for RocksdbBuilder {
             Error::new(ErrorKind::ConfigInvalid, "datadir is required but not set")
                 .with_context("service", ROCKSDB_SCHEME)
         })?;
-        let db = DB::open_default(&path).map_err(|e| {
+        let mut opts = Options::default();
+        opts.create_if_missing(true);
+        if self.config.enable_blob_files.unwrap_or(false) {
+            opts.set_enable_blob_files(true);
+            opts.set_min_blob_size(self.config.min_blob_size.unwrap_or(4096));
+            opts.set_blob_file_size(256 * 1024 * 1024);
+            opts.set_enable_blob_gc(true);
+        }
+        let db = DB::open(&opts, &path).map_err(|e| {
             Error::new(ErrorKind::ConfigInvalid, "open default transaction db")
                 .with_context("service", ROCKSDB_SCHEME)
                 .with_context("datadir", path)

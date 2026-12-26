@@ -17,6 +17,11 @@ Inspect the effective capability set with [`opendal_core::Operator::info`] and
 
 ## Configuration
 
+Values are stored as arrays of numbers by default, one number per byte, which
+every OpenDAL release can read. Set `binary_values` to store each value as a
+single SurrealDB bytes value instead, once no reader of the table predates that
+option.
+
 Use [`crate::SurrealdbConfig`] for serializable configuration and this builder's
 methods for direct construction. The field and method documentation defines
 accepted values, defaults, and environment interaction.

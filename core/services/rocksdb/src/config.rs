@@ -28,6 +28,15 @@ use super::backend::RocksdbBuilder;
 pub struct RocksdbConfig {
     /// The path to the rocksdb data directory.
     pub datadir: Option<String>,
+    /// Store large values in separate blob files (RocksDB integrated BlobDB), so
+    /// compaction only rewrites keys and blob references instead of the values.
+    ///
+    /// default is false
+    pub enable_blob_files: Option<bool>,
+    /// Values at or above this size go to blob files when `enable_blob_files` is set.
+    ///
+    /// default is 4096
+    pub min_blob_size: Option<u64>,
     /// the working directory of the service. Can be "/path/to/dir"
     ///
     /// default is "/"

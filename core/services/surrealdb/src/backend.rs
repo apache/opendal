@@ -125,6 +125,17 @@ impl SurrealdbBuilder {
         }
         self
     }
+
+    /// Store values as SurrealDB bytes instead of arrays of numbers.
+    ///
+    /// Readers accept both formats, but OpenDAL releases that predate this
+    /// option can only read arrays.
+    ///
+    /// Default to `false` if not specified.
+    pub fn binary_values(mut self, enabled: bool) -> Self {
+        self.config.binary_values = Some(enabled);
+        self
+    }
 }
 
 impl Builder for SurrealdbBuilder {
@@ -193,6 +204,7 @@ impl Builder for SurrealdbBuilder {
             table,
             key_field,
             value_field,
+            binary_values: self.config.binary_values.unwrap_or(false),
         })
         .with_normalized_root(root))
     }

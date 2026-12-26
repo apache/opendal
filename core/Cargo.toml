@@ -252,6 +252,7 @@ services-sqlite = ["dep:opendal-service-sqlite"]
 services-storj = ["dep:opendal-service-s3"]
 services-supabase = ["dep:opendal-service-s3"]
 services-surrealdb = ["dep:opendal-service-surrealdb"]
+services-surrealkv = ["dep:opendal-service-surrealkv"]
 services-swift = ["dep:opendal-service-swift"]
 services-swift-s3api = ["dep:opendal-service-s3"]
 services-tigris = ["dep:opendal-service-s3"]
@@ -380,6 +381,7 @@ opendal-service-sftp = { path = "services/sftp", version = "0.60.0", optional = 
 opendal-service-sled = { path = "services/sled", version = "0.60.0", optional = true, default-features = false }
 opendal-service-sqlite = { path = "services/sqlite", version = "0.60.0", optional = true, default-features = false }
 opendal-service-surrealdb = { path = "services/surrealdb", version = "0.60.0", optional = true, default-features = false }
+opendal-service-surrealkv = { path = "services/surrealkv", version = "0.60.0", optional = true, default-features = false }
 opendal-service-swift = { path = "services/swift", version = "0.60.0", optional = true, default-features = false }
 opendal-service-tikv = { path = "services/tikv", version = "0.60.0", optional = true, default-features = false }
 opendal-service-tos = { path = "services/tos", version = "0.60.0", optional = true, default-features = false }

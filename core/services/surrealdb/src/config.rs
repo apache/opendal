@@ -45,6 +45,14 @@ pub struct SurrealdbConfig {
     pub value_field: Option<String>,
     /// The root for surrealdb.
     pub root: Option<String>,
+    /// Store values as SurrealDB bytes instead of arrays of numbers.
+    ///
+    /// Readers accept both formats. OpenDAL releases that predate this option
+    /// can only read the array format, so enable it only when every reader of
+    /// the table understands bytes.
+    ///
+    /// default is false
+    pub binary_values: Option<bool>,
 }
 
 impl Debug for SurrealdbConfig {
@@ -57,6 +65,7 @@ impl Debug for SurrealdbConfig {
             .field("key_field", &self.key_field)
             .field("value_field", &self.value_field)
             .field("root", &self.root)
+            .field("binary_values", &self.binary_values)
             .finish_non_exhaustive()
     }
 }

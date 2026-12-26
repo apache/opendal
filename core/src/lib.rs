@@ -374,6 +374,8 @@ fn init_default_registry_inner(registry: &OperatorRegistry) {
 
     #[cfg(feature = "services-surrealdb")]
     opendal_service_surrealdb::register_surrealdb_service(registry);
+    #[cfg(feature = "services-surrealkv")]
+    opendal_service_surrealkv::register_surrealkv_service(registry);
 
     #[cfg(feature = "services-swift")]
     opendal_service_swift::register_swift_service(registry);
@@ -673,6 +675,8 @@ pub mod services {
     pub use opendal_service_sqlite::*;
     #[cfg(feature = "services-surrealdb")]
     pub use opendal_service_surrealdb::*;
+    #[cfg(feature = "services-surrealkv")]
+    pub use opendal_service_surrealkv::*;
     #[cfg(feature = "services-swift")]
     pub use opendal_service_swift::*;
     #[cfg(feature = "services-tikv")]

@@ -441,7 +441,12 @@ impl GdriveCore {
             None => self
                 .resolve_path_after_refresh(ctx, source_parent)
                 .await?
-                .expect("old parent must exist"),
+                .ok_or_else(|| {
+                    Error::new(
+                        ErrorKind::NotFound,
+                        format!("source parent not found: {source_parent}"),
+                    )
+                })?,
         };
 
         let target_parent_id = self.ensure_dir(ctx, get_parent(target)).await?;

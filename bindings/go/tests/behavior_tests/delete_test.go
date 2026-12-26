@@ -61,7 +61,7 @@ func testDeleteFile(ctx context.Context, assert *require.Assertions, op *opendal
 
 	assert.Nil(op.Delete(ctx, path))
 
-	assert.False(op.IsExist(ctx, path))
+	assertAllGone(ctx, assert, op, path)
 }
 
 func testDeleteWithIfNotChanged(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
@@ -124,7 +124,7 @@ func testDeleteWithSpecialChars(ctx context.Context, assert *require.Assertions,
 
 	assert.Nil(op.Delete(ctx, path))
 
-	assert.False(op.IsExist(ctx, path))
+	assertAllGone(ctx, assert, op, path)
 }
 
 func testDeleteNotExisting(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
@@ -248,5 +248,5 @@ func testDeleteWithVersion(ctx context.Context, assert *require.Assertions, op *
 
 	assert.Nil(op.Delete(ctx, path, opendal.DeleteWithVersion(version)))
 
-	assert.False(op.IsExist(ctx, path))
+	assertAllGone(ctx, assert, op, path)
 }

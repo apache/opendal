@@ -184,6 +184,17 @@ const {
   Writer,
 } = generated
 
+if (Symbol.dispose) {
+  BlockingReader.prototype[Symbol.dispose] = BlockingReader.prototype.close
+  BlockingLister.prototype[Symbol.dispose] = BlockingLister.prototype.close
+  BlockingWriter.prototype[Symbol.dispose] = BlockingWriter.prototype.dispose
+}
+if (Symbol.asyncDispose) {
+  Reader.prototype[Symbol.asyncDispose] = Reader.prototype.close
+  Lister.prototype[Symbol.asyncDispose] = Lister.prototype.close
+  Writer.prototype[Symbol.asyncDispose] = Writer.prototype.dispose
+}
+
 BlockingLister.prototype[Symbol.iterator] = function* () {
   let entry
   while ((entry = this.next()) !== null) {

@@ -313,7 +313,7 @@ impl Operator {
             let r = op.reader_options(&path, options).await?;
             let inner = r.into_futures_async_read(std::ops::RangeFull).await?;
             Ok(Reader {
-                inner: Arc::new(Mutex::new(inner)),
+                inner: Arc::new(Cursor::new(inner)),
             })
         })
     }
@@ -356,7 +356,7 @@ impl Operator {
             .reader_options(&path, options)
             .map_err(format_napi_error(env))?;
         Ok(BlockingReader {
-            inner: r.into_std_read(..).map_err(format_napi_error(env))?,
+            inner: Some(r.into_std_read(..).map_err(format_napi_error(env))?),
         })
     }
 
@@ -410,7 +410,10 @@ impl Operator {
             let options = WriteOptions::try_from(options.unwrap_or_default())?;
             let writer = op.writer_options(&path, options).await?;
             Ok(Writer {
-                inner: Arc::new(Mutex::new(writer)),
+                inner: Arc::new(Mutex::new(WriterState {
+                    writer,
+                    finished: false,
+                })),
             })
         })
     }
@@ -430,7 +433,10 @@ impl Operator {
             .blocking_op
             .writer_options(&path, options)
             .map_err(format_napi_error(env))?;
-        Ok(BlockingWriter(writer))
+        Ok(BlockingWriter {
+            writer,
+            finished: false,
+        })
     }
 
     /// Write bytes into a path synchronously.
@@ -1028,7 +1034,7 @@ impl Operator {
             let l = op.lister_options(&path, options).await?;
 
             Ok(Lister {
-                inner: Arc::new(Mutex::new(l)),
+                inner: Arc::new(Cursor::new(l)),
             })
         })
     }
@@ -1075,7 +1081,7 @@ impl Operator {
             .lister_options(&path, options)
             .map_err(format_napi_error(env))?;
 
-        Ok(BlockingLister(l))
+        Ok(BlockingLister(Some(l)))
     }
 
     /// Get a presigned read request. On services that support response
@@ -1266,7 +1272,7 @@ impl From<opendal::EntryMode> for EntryMode {
 /// manner.
 #[napi]
 pub struct BlockingReader {
-    inner: opendal::blocking::StdReader,
+    inner: Option<opendal::blocking::StdReader>,
 }
 
 #[napi]
@@ -1280,8 +1286,52 @@ impl BlockingReader {
         // SAFETY: The synchronous call holds the destination exclusively until
         // read returns. No JavaScript runs on this thread during the read.
         self.inner
+            .as_mut()
+            .ok_or_else(|| Error::from_reason("Cursor is closed"))?
             .read(unsafe { buf.as_mut() })
             .map_err(format_napi_error(env))
+    }
+
+    /// Release the cursor. Further calls throw.
+    #[napi]
+    pub fn close(&mut self) {
+        self.inner.take();
+    }
+}
+
+// A pending read or list owns the cursor even if JS drops its handle. Explicit
+// close interrupts the operation holding the lock before releasing the cursor.
+struct Cursor<T> {
+    inner: Mutex<Option<T>>,
+    closed: watch::Sender<bool>,
+}
+
+impl<T> Cursor<T> {
+    fn new(inner: T) -> Self {
+        Self {
+            inner: Mutex::new(Some(inner)),
+            closed: watch::Sender::new(false),
+        }
+    }
+
+    async fn run<R>(
+        &self,
+        operation: impl AsyncFnOnce(&mut T) -> std::result::Result<R, CallError>,
+    ) -> std::result::Result<R, CallError> {
+        let mut closed = self.closed.subscribe();
+        let mut inner = self.inner.lock().await;
+        let interrupted = || Error::new(Status::Cancelled, "Cursor is closed");
+        let inner = inner.as_mut().ok_or_else(interrupted)?;
+        let cancelled = pin!(closed.wait_for(|value| *value));
+        match future::select(cancelled, pin!(operation(inner))).await {
+            future::Either::Left(_) => Err(interrupted().into()),
+            future::Either::Right((result, _)) => result,
+        }
+    }
+
+    async fn close(&self) {
+        self.closed.send_replace(true);
+        self.inner.lock().await.take();
     }
 }
 
@@ -1291,7 +1341,7 @@ impl BlockingReader {
 pub struct Reader {
     // Node can free this object while a read is pending, for example when its
     // worker terminates. Pending reads own a clone instead of borrowing `self`.
-    inner: Arc<Mutex<opendal::FuturesAsyncReader>>,
+    inner: Arc<Cursor<opendal::FuturesAsyncReader>>,
 }
 
 #[napi]
@@ -1309,7 +1359,9 @@ impl Reader {
         // Only the JS thread may inspect the view. Keep it rooted while I/O runs.
         let requested_len = buf.len();
         spawn(env, async move {
-            let chunk = inner.lock().await.read_buffer(requested_len).await?;
+            let chunk = inner
+                .run(async |reader| Ok(reader.read_buffer(requested_len).await?))
+                .await?;
             Ok(ReadIntoBuffer {
                 target: buf,
                 requested_len,
@@ -1339,8 +1391,20 @@ impl Reader {
                 .into());
             }
 
-            let chunk = inner.lock().await.read_buffer(max_bytes as usize).await?;
+            let chunk = inner
+                .run(async |reader| Ok(reader.read_buffer(max_bytes as usize).await?))
+                .await?;
             Ok((!chunk.is_empty()).then_some(ReadChunk(chunk)))
+        })
+    }
+
+    /// Cancel pending I/O and release the cursor. Further calls reject.
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn close<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, ()>> {
+        let inner = self.inner.clone();
+        spawn(env, async move {
+            inner.close().await;
+            Ok(())
         })
     }
 }
@@ -1529,7 +1593,10 @@ impl ToNapiValue for ReadChunk {
 /// BlockingWriter is designed to write data into a given path in a blocking
 /// manner.
 #[napi]
-pub struct BlockingWriter(opendal::blocking::Writer);
+pub struct BlockingWriter {
+    writer: opendal::blocking::Writer,
+    finished: bool,
+}
 
 #[napi]
 impl BlockingWriter {
@@ -1551,7 +1618,7 @@ impl BlockingWriter {
             Either::A(buf) => buf.0,
             Either::B(s) => s.into_bytes(),
         };
-        self.0.write(c).map_err(format_napi_error(env))
+        self.writer.write(c).map_err(format_napi_error(env))
     }
 
     /// Close this writer.
@@ -1568,7 +1635,9 @@ impl BlockingWriter {
     /// ```
     #[napi]
     pub fn close(&mut self, env: &Env) -> Result<()> {
-        self.0.close().map(|_| ()).map_err(format_napi_error(env))
+        self.writer.close().map_err(format_napi_error(env))?;
+        self.finished = true;
+        Ok(())
     }
 
     /// Abort an unfinished write and release resources held by the service.
@@ -1591,7 +1660,18 @@ impl BlockingWriter {
     /// ```
     #[napi]
     pub fn abort(&mut self, env: &Env) -> Result<()> {
-        self.0.abort().map_err(format_napi_error(env))
+        self.writer.abort().map_err(format_napi_error(env))?;
+        self.finished = true;
+        Ok(())
+    }
+
+    /// Abort an unfinished write. A successful close or abort needs no cleanup.
+    #[napi]
+    pub fn dispose(&mut self, env: &Env) -> Result<()> {
+        if !self.finished {
+            self.abort(env)?;
+        }
+        Ok(())
     }
 }
 
@@ -1601,7 +1681,12 @@ impl BlockingWriter {
 pub struct Writer {
     // Node can free this object while a call is pending, for example when its
     // worker terminates. Pending calls own a clone instead of borrowing `self`.
-    inner: Arc<Mutex<opendal::Writer>>,
+    inner: Arc<Mutex<WriterState>>,
+}
+
+struct WriterState {
+    writer: opendal::Writer,
+    finished: bool,
 }
 
 #[napi]
@@ -1629,7 +1714,7 @@ impl Writer {
                 Either::B(s) => s.into_bytes(),
             };
             let mut inner = inner.lock().await;
-            inner.write(c).await.map_err(Into::into)
+            inner.writer.write(c).await.map_err(Into::into)
         })
     }
 
@@ -1649,7 +1734,8 @@ impl Writer {
         let inner = self.inner.clone();
         spawn(env, async move {
             let mut inner = inner.lock().await;
-            inner.close().await?;
+            inner.writer.close().await?;
+            inner.finished = true;
             Ok(())
         })
     }
@@ -1664,7 +1750,23 @@ impl Writer {
         let inner = self.inner.clone();
         spawn(env, async move {
             let mut inner = inner.lock().await;
-            inner.abort().await.map_err(Into::into)
+            inner.writer.abort().await?;
+            inner.finished = true;
+            Ok(())
+        })
+    }
+
+    /// Abort an unfinished write. A successful close or abort needs no cleanup.
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn dispose<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, ()>> {
+        let inner = self.inner.clone();
+        spawn(env, async move {
+            let mut inner = inner.lock().await;
+            if !inner.finished {
+                inner.writer.abort().await?;
+                inner.finished = true;
+            }
+            Ok(())
         })
     }
 }
@@ -1675,7 +1777,7 @@ impl Writer {
 pub struct Lister {
     // Node can free this object while a call is pending, for example when its
     // worker terminates. Pending calls own a clone instead of borrowing `self`.
-    inner: Arc<Mutex<opendal::Lister>>,
+    inner: Arc<Cursor<opendal::Lister>>,
 }
 
 #[napi]
@@ -1687,8 +1789,19 @@ impl Lister {
     pub fn next<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, Option<Entry>>> {
         let inner = self.inner.clone();
         spawn(env, async move {
-            let mut inner = inner.lock().await;
-            Ok(inner.try_next().await?.map(Entry))
+            inner
+                .run(async |lister| Ok(lister.try_next().await?.map(Entry)))
+                .await
+        })
+    }
+
+    /// Cancel pending I/O and release the cursor. Further calls reject.
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn close<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, ()>> {
+        let inner = self.inner.clone();
+        spawn(env, async move {
+            inner.close().await;
+            Ok(())
         })
     }
 }
@@ -1696,7 +1809,7 @@ impl Lister {
 /// BlockingLister is designed to list entries at a given path in a blocking
 /// manner.
 #[napi]
-pub struct BlockingLister(opendal::blocking::Lister);
+pub struct BlockingLister(Option<opendal::blocking::Lister>);
 
 /// Method `next` can be confused for the standard trait method `std::iter::Iterator::next`.
 /// But in JavaScript, it is also customary to use the next method directly to get the next element.
@@ -1710,10 +1823,18 @@ impl BlockingLister {
     pub fn next(&mut self, env: &Env) -> Result<Option<Entry>> {
         Ok(self
             .0
+            .as_mut()
+            .ok_or_else(|| Error::from_reason("Cursor is closed"))?
             .next()
             .transpose()
             .map_err(format_napi_error(env))?
             .map(Entry))
+    }
+
+    /// Release the cursor. Further calls throw.
+    #[napi]
+    pub fn close(&mut self) {
+        self.0.take();
     }
 }
 

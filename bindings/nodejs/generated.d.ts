@@ -32,6 +32,8 @@ export declare class ExternalObject<T> {
  */
 export declare class BlockingLister {
   next(): Entry | null
+  /** Release the cursor. Further calls throw. */
+  close(): void
 }
 
 /**
@@ -40,6 +42,8 @@ export declare class BlockingLister {
  */
 export declare class BlockingReader {
   read(buf: Uint8Array): bigint
+  /** Release the cursor. Further calls throw. */
+  close(): void
 }
 
 /**
@@ -94,6 +98,8 @@ export declare class BlockingWriter {
    * ```
    */
   abort(): void
+  /** Abort an unfinished write. A successful close or abort needs no cleanup. */
+  dispose(): void
 }
 
 /**
@@ -350,6 +356,8 @@ export declare class Lister {
    * Concurrent calls are serialized, so each entry is returned exactly once.
    */
   next(): Promise<Entry | null>
+  /** Cancel pending I/O and release the cursor. Further calls reject. */
+  close(): Promise<void>
 }
 
 /**
@@ -1105,6 +1113,8 @@ export declare class Reader {
    * resolves to a writable Buffer, or `null` at the end of the input.
    */
   readChunk(maxBytes: number): Promise<Buffer | null>
+  /** Cancel pending I/O and release the cursor. Further calls reject. */
+  close(): Promise<void>
 }
 
 /**
@@ -1259,6 +1269,8 @@ export declare class Writer {
    * destination may leave partial data.
    */
   abort(): Promise<void>
+  /** Abort an unfinished write. A successful close or abort needs no cleanup. */
+  dispose(): Promise<void>
 }
 
 /**

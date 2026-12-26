@@ -175,11 +175,11 @@ describe('entrypoint exports parity', () => {
       import { Entry, Operator } from 'opendal'
 
       async function consume(op: Operator) {
-        const lister = await op.lister('dir/')
+        await using lister = await op.lister('dir/')
         const first: Promise<Entry | null> = lister.next()
         await first
         for await (const entry of lister) entry.path()
-        const blocking = op.listerSync('dir/')
+        using blocking = op.listerSync('dir/')
         const next: Entry | null = blocking.next()
         for (const entry of blocking) entry.path()
 

@@ -101,6 +101,23 @@ Both loops share the cursor with `next()`. After a `break`, resume with another
 loop or call `next()` to get the next entry. At the end, `next()` still returns
 `null` (a promise resolving to `null` for the asynchronous lister).
 
+## Resource disposal
+
+On runtimes with explicit resource management, use `await using` for readers,
+listers and writers, and `using` for their blocking counterparts.
+
+```javascript
+await using writer = await op.writer("report.txt");
+await writer.write("complete report");
+await writer.close();
+```
+
+Disposing a reader or lister closes its cursor and interrupts pending I/O.
+Disposing an unfinished writer attempts to abort it. Always await each write
+and explicitly close the writer to commit. Cleanup depends on the service and
+may leave partial data. On older runtimes, call `close()` on readers and
+listers, and `dispose()` on writers in a `finally` block.
+
 ## Contributing
 
 - Start with the [Contributing Guide](CONTRIBUTING.md).

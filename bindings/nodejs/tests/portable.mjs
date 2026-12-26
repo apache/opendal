@@ -48,4 +48,29 @@ for (const { Operator } of [esm, require('../index.cjs')]) {
     }
   }
   assert.throws(() => op.writeSync('bad', new Uint16Array(1)))
+
+  await asyncWriter[Symbol.asyncDispose]()
+  writer[Symbol.dispose]()
+  const abandoned = await op.writer('unfinished')
+  await abandoned.write(view)
+  await abandoned[Symbol.asyncDispose]()
+  await assert.rejects(abandoned.close(), /after abort/)
+  const blocking = op.writerSync('unfinished')
+  blocking.write(view)
+  blocking[Symbol.dispose]()
+  assert.throws(() => blocking.close(), /after abort/)
+  assert.equal(op.existsSync('unfinished'), false)
+
+  const reader = await op.reader('dir/a')
+  await reader[Symbol.asyncDispose]()
+  await assert.rejects(reader.readChunk(2), /closed/)
+  const lister = await op.lister('dir/')
+  await lister[Symbol.asyncDispose]()
+  await assert.rejects(lister[Symbol.asyncIterator]().next(), /closed/)
+  const syncReader = op.readerSync('dir/a')
+  syncReader[Symbol.dispose]()
+  assert.throws(() => syncReader.read(bytes), /closed/)
+  const syncLister = op.listerSync('dir/')
+  syncLister[Symbol.dispose]()
+  assert.throws(() => [...syncLister], /closed/)
 }

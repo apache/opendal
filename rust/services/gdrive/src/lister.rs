@@ -562,7 +562,7 @@ impl GdriveFlatLister {
             }
 
             if !self.apply_refreshed_batch(refreshed_batch) {
-                self.done = true;
+                self.fill_batch();
                 return Ok(());
             }
 

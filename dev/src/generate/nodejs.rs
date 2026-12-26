@@ -824,10 +824,9 @@ const DELETER_OPTIONS: JsOptions = JsOptions {
     fields: &[("concurrent", Js::Count)],
     renamed: &[],
     docs: &[],
-    // JS has no `Deleter`; `remove()` and `removeSync()` take these options.
     rewrites: &[(
         "Options for creating a `crate::Deleter`.",
-        "Options for `remove()` and `removeSync()`.",
+        "Options for `deleter()`, `deleterSync()`, `remove()` and `removeSync()`.",
     )],
     path: None,
 };
@@ -2248,9 +2247,9 @@ mod tests {
             "                .transpose()?\n",
             "                .unwrap_or_default(),\n",
         )));
-        // JS has no `Deleter`, so the struct doc names the methods that take
-        // these options.
-        assert!(rendered.contains("/// Options for `remove()` and `removeSync()`.\n"));
+        assert!(rendered.contains(
+            "/// Options for `deleter()`, `deleterSync()`, `remove()` and `removeSync()`.\n"
+        ));
     }
 
     #[test]
@@ -2955,7 +2954,7 @@ mod tests {
         for (options, summary) in [
             (
                 &DELETER_OPTIONS,
-                "Options for `remove()` and `removeSync()`.",
+                "Options for `deleter()`, `deleterSync()`, `remove()` and `removeSync()`.",
             ),
             (
                 &COMPOSE_SOURCE_OPTIONS,

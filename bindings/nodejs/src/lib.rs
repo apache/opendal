@@ -313,7 +313,7 @@ impl Operator {
             let r = op.reader_options(&path, options).await?;
             let inner = r.into_futures_async_read(std::ops::RangeFull).await?;
             Ok(Reader {
-                inner: Arc::new(Mutex::new(inner)),
+                inner: Arc::new(Cursor::new(inner)),
             })
         })
     }
@@ -356,7 +356,7 @@ impl Operator {
             .reader_options(&path, options)
             .map_err(format_napi_error(env))?;
         Ok(BlockingReader {
-            inner: r.into_std_read(..).map_err(format_napi_error(env))?,
+            inner: Some(r.into_std_read(..).map_err(format_napi_error(env))?),
         })
     }
 
@@ -380,7 +380,7 @@ impl Operator {
         &self,
         env: &'env Env,
         path: String,
-        #[napi(ts_arg_type = "Buffer | string")] content: Either<OwnedBuffer, String>,
+        #[napi(ts_arg_type = "Uint8Array | string")] content: Either<OwnedBuffer, String>,
         options: Option<options::WriteOptions>,
     ) -> Result<PromiseRaw<'env, Metadata>> {
         let op = self.async_op.clone();
@@ -410,7 +410,10 @@ impl Operator {
             let options = WriteOptions::try_from(options.unwrap_or_default())?;
             let writer = op.writer_options(&path, options).await?;
             Ok(Writer {
-                inner: Arc::new(Mutex::new(writer)),
+                inner: Arc::new(Mutex::new(WriterState {
+                    writer,
+                    finished: false,
+                })),
             })
         })
     }
@@ -430,7 +433,10 @@ impl Operator {
             .blocking_op
             .writer_options(&path, options)
             .map_err(format_napi_error(env))?;
-        Ok(BlockingWriter(writer))
+        Ok(BlockingWriter {
+            writer,
+            finished: false,
+        })
     }
 
     /// Write bytes into a path synchronously.
@@ -453,11 +459,11 @@ impl Operator {
         &self,
         env: &Env,
         path: String,
-        content: Either<Buffer, String>,
+        #[napi(ts_arg_type = "Uint8Array | string")] content: Either<OwnedBuffer, String>,
         options: Option<options::WriteOptions>,
     ) -> Result<Metadata> {
         let c = match content {
-            Either::A(buf) => buf.as_ref().to_owned(),
+            Either::A(buf) => buf.0,
             Either::B(s) => s.into_bytes(),
         };
         let options = WriteOptions::try_from(options.unwrap_or_default())?;
@@ -794,6 +800,36 @@ impl Operator {
             .map_err(format_napi_error(env))
     }
 
+    /// Create a deleter that accepts paths incrementally.
+    /// Await each delete before calling close to finish all accepted deletions.
+    #[napi(ts_return_type = "Promise<Deleter>")]
+    pub fn deleter<'env>(
+        &self,
+        env: &'env Env,
+        options: Option<options::DeleterOptions>,
+    ) -> Result<PromiseRaw<'env, Deleter>> {
+        let op = self.async_op.clone();
+        spawn(env, async move {
+            let options = DeleterOptions::try_from(options.unwrap_or_default())?;
+            let deleter = op.deleter_options(options).await?;
+            Ok(Deleter(Arc::new(Mutex::new(deleter))))
+        })
+    }
+
+    /// Create a blocking deleter. Call close to finish all accepted deletions.
+    #[napi]
+    pub fn deleter_sync(
+        &self,
+        env: &Env,
+        options: Option<options::DeleterOptions>,
+    ) -> Result<BlockingDeleter> {
+        let options = DeleterOptions::try_from(options.unwrap_or_default())?;
+        self.blocking_op
+            .deleter_options(options)
+            .map(BlockingDeleter)
+            .map_err(format_napi_error(env))
+    }
+
     /// Remove given paths.
     ///
     /// ### Notes
@@ -1028,7 +1064,7 @@ impl Operator {
             let l = op.lister_options(&path, options).await?;
 
             Ok(Lister {
-                inner: Arc::new(Mutex::new(l)),
+                inner: Arc::new(Cursor::new(l)),
             })
         })
     }
@@ -1075,7 +1111,7 @@ impl Operator {
             .lister_options(&path, options)
             .map_err(format_napi_error(env))?;
 
-        Ok(BlockingLister(l))
+        Ok(BlockingLister(Some(l)))
     }
 
     /// Get a presigned read request. On services that support response
@@ -1266,16 +1302,66 @@ impl From<opendal::EntryMode> for EntryMode {
 /// manner.
 #[napi]
 pub struct BlockingReader {
-    inner: opendal::blocking::StdReader,
+    inner: Option<opendal::blocking::StdReader>,
 }
 
 #[napi]
 impl BlockingReader {
     #[napi]
-    pub fn read(&mut self, env: &Env, mut buf: Buffer) -> Result<usize> {
-        let buf = buf.as_mut();
-        let n = self.inner.read(buf).map_err(format_napi_error(env))?;
-        Ok(n)
+    pub fn read(
+        &mut self,
+        env: &Env,
+        #[napi(ts_arg_type = "Uint8Array")] mut buf: Uint8ArraySlice<'_>,
+    ) -> Result<usize> {
+        // SAFETY: The synchronous call holds the destination exclusively until
+        // read returns. No JavaScript runs on this thread during the read.
+        self.inner
+            .as_mut()
+            .ok_or_else(|| Error::from_reason("Cursor is closed"))?
+            .read(unsafe { buf.as_mut() })
+            .map_err(format_napi_error(env))
+    }
+
+    /// Release the cursor. Further calls throw.
+    #[napi]
+    pub fn close(&mut self) {
+        self.inner.take();
+    }
+}
+
+// A pending read or list owns the cursor even if JS drops its handle. Explicit
+// close interrupts the operation holding the lock before releasing the cursor.
+struct Cursor<T> {
+    inner: Mutex<Option<T>>,
+    closed: watch::Sender<bool>,
+}
+
+impl<T> Cursor<T> {
+    fn new(inner: T) -> Self {
+        Self {
+            inner: Mutex::new(Some(inner)),
+            closed: watch::Sender::new(false),
+        }
+    }
+
+    async fn run<R>(
+        &self,
+        operation: impl AsyncFnOnce(&mut T) -> std::result::Result<R, CallError>,
+    ) -> std::result::Result<R, CallError> {
+        let mut closed = self.closed.subscribe();
+        let mut inner = self.inner.lock().await;
+        let interrupted = || Error::new(Status::Cancelled, "Cursor is closed");
+        let inner = inner.as_mut().ok_or_else(interrupted)?;
+        let cancelled = pin!(closed.wait_for(|value| *value));
+        match future::select(cancelled, pin!(operation(inner))).await {
+            future::Either::Left(_) => Err(interrupted().into()),
+            future::Either::Right((result, _)) => result,
+        }
+    }
+
+    async fn close(&self) {
+        self.closed.send_replace(true);
+        self.inner.lock().await.take();
     }
 }
 
@@ -1285,7 +1371,7 @@ impl BlockingReader {
 pub struct Reader {
     // Node can free this object while a read is pending, for example when its
     // worker terminates. Pending reads own a clone instead of borrowing `self`.
-    inner: Arc<Mutex<opendal::FuturesAsyncReader>>,
+    inner: Arc<Cursor<opendal::FuturesAsyncReader>>,
 }
 
 #[napi]
@@ -1297,12 +1383,20 @@ impl Reader {
     pub fn read<'env>(
         &self,
         env: &'env Env,
-        #[napi(ts_arg_type = "Buffer")] buf: ReadTarget,
+        buf: Uint8Array,
     ) -> Result<PromiseRaw<'env, ReadIntoBuffer>> {
         let inner = self.inner.clone();
+        // Only the JS thread may inspect the view. Keep it rooted while I/O runs.
+        let requested_len = buf.len();
         spawn(env, async move {
-            let chunk = inner.lock().await.read_buffer(buf.requested_len).await?;
-            Ok(ReadIntoBuffer { target: buf, chunk })
+            let chunk = inner
+                .run(async |reader| Ok(reader.read_buffer(requested_len).await?))
+                .await?;
+            Ok(ReadIntoBuffer {
+                target: buf,
+                requested_len,
+                chunk,
+            })
         })
     }
 
@@ -1327,8 +1421,20 @@ impl Reader {
                 .into());
             }
 
-            let chunk = inner.lock().await.read_buffer(max_bytes as usize).await?;
+            let chunk = inner
+                .run(async |reader| Ok(reader.read_buffer(max_bytes as usize).await?))
+                .await?;
             Ok((!chunk.is_empty()).then_some(ReadChunk(chunk)))
+        })
+    }
+
+    /// Cancel pending I/O and release the cursor. Further calls reject.
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn close<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, ()>> {
+        let inner = self.inner.clone();
+        spawn(env, async move {
+            inner.close().await;
+            Ok(())
         })
     }
 }
@@ -1394,14 +1500,14 @@ async fn unless_env_shutdown<F: Future>(
     }
 }
 
-/// Copies a JS `Buffer` into an owned `Vec<u8>` on the JS thread so async
+/// Copies a JS `Uint8Array` into an owned `Vec<u8>` on the JS thread so async
 /// writes never read from an `ArrayBuffer` that JS may detach or mutate.
 #[derive(Debug)]
 pub struct OwnedBuffer(Vec<u8>);
 
 impl TypeName for OwnedBuffer {
     fn type_name() -> &'static str {
-        "Buffer"
+        "Uint8Array"
     }
 
     fn value_type() -> ValueType {
@@ -1414,7 +1520,7 @@ impl ValidateNapiValue for OwnedBuffer {
         env: napi::sys::napi_env,
         napi_val: napi::sys::napi_value,
     ) -> Result<napi::sys::napi_value> {
-        unsafe { BufferSlice::validate(env, napi_val) }
+        unsafe { Uint8ArraySlice::validate(env, napi_val) }
     }
 }
 
@@ -1423,7 +1529,7 @@ impl FromNapiValue for OwnedBuffer {
         env: napi::sys::napi_env,
         napi_val: napi::sys::napi_value,
     ) -> Result<Self> {
-        let slice = unsafe { BufferSlice::from_napi_value(env, napi_val)? };
+        let slice = unsafe { Uint8ArraySlice::from_napi_value(env, napi_val)? };
         Ok(Self(slice.as_ref().to_vec()))
     }
 }
@@ -1434,99 +1540,31 @@ impl ToNapiValue for OwnedBuffer {
     }
 }
 
-/// Rooted JS `Buffer` destination whose requested length is captured on the JS
-/// thread so background async reads never touch V8's backing store.
-pub struct ReadTarget {
-    buf: Buffer,
-    requested_len: usize,
-}
-
-impl TypeName for ReadTarget {
-    fn type_name() -> &'static str {
-        "Buffer"
-    }
-
-    fn value_type() -> ValueType {
-        ValueType::Object
-    }
-}
-
-impl ValidateNapiValue for ReadTarget {
-    unsafe fn validate(
-        env: napi::sys::napi_env,
-        napi_val: napi::sys::napi_value,
-    ) -> Result<napi::sys::napi_value> {
-        unsafe { Buffer::validate(env, napi_val) }
-    }
-}
-
-impl FromNapiValue for ReadTarget {
-    unsafe fn from_napi_value(
-        env: napi::sys::napi_env,
-        napi_val: napi::sys::napi_value,
-    ) -> Result<Self> {
-        unsafe { Buffer::validate(env, napi_val)? };
-        let mut data = std::ptr::null_mut();
-        let mut requested_len = 0usize;
-        napi::check_status!(
-            unsafe {
-                napi::sys::napi_get_buffer_info(env, napi_val, &mut data, &mut requested_len)
-            },
-            "Failed to get Buffer pointer and length"
-        )?;
-        let buf = unsafe { Buffer::from_napi_value(env, napi_val)? };
-        Ok(Self { buf, requested_len })
-    }
-}
-
-/// Copies an async read result into the caller's JS `Buffer` on the JS thread
-/// at Promise resolution after re-checking the live backing store.
+/// Copy into the caller's current view on the JS thread at promise resolution.
 pub struct ReadIntoBuffer {
-    target: ReadTarget,
+    target: Uint8Array,
+    requested_len: usize,
     chunk: opendal::Buffer,
 }
 
 impl ToNapiValue for ReadIntoBuffer {
     unsafe fn to_napi_value(env: napi::sys::napi_env, val: Self) -> Result<napi::sys::napi_value> {
-        let js_buf = unsafe { Buffer::to_napi_value(env, val.target.buf)? };
-        let mut data = std::ptr::null_mut();
-        let mut current_len = 0usize;
-        napi::check_status!(
-            unsafe { napi::sys::napi_get_buffer_info(env, js_buf, &mut data, &mut current_len) },
-            "Failed to get Buffer pointer and length"
-        )?;
-
-        let copied = val.chunk.len();
-        if current_len < val.target.requested_len || current_len < copied {
+        // The original pointer may be stale after detachment or resizing. Reacquire
+        // the view and finish copying before returning control to JavaScript.
+        let view = unsafe { Uint8Array::to_napi_value(env, val.target)? };
+        let buf = unsafe { <&mut [u8]>::from_napi_value(env, view)? };
+        if buf.len() < val.requested_len {
             return Err(Error::new(
                 Status::GenericFailure,
                 "Destination buffer was detached or shrunk while read was in progress",
             ));
         }
 
-        if copied > 0 {
-            if data.is_null() {
-                return Err(Error::new(
-                    Status::GenericFailure,
-                    "Destination buffer backing store is unavailable",
-                ));
-            }
-            let mut offset = 0;
-            for part in val.chunk {
-                // SAFETY: `napi_get_buffer_info` just returned a live pointer
-                // of at least `copied` bytes on the JS thread, and `part` is an
-                // owned OpenDAL chunk disjoint from V8's ArrayBuffer memory.
-                unsafe {
-                    std::ptr::copy_nonoverlapping(
-                        part.as_ptr(),
-                        data.cast::<u8>().add(offset),
-                        part.len(),
-                    );
-                }
-                offset += part.len();
-            }
+        let mut copied = 0;
+        for part in val.chunk {
+            buf[copied..copied + part.len()].copy_from_slice(&part);
+            copied += part.len();
         }
-
         unsafe { usize::to_napi_value(env, copied) }
     }
 }
@@ -1585,7 +1623,10 @@ impl ToNapiValue for ReadChunk {
 /// BlockingWriter is designed to write data into a given path in a blocking
 /// manner.
 #[napi]
-pub struct BlockingWriter(opendal::blocking::Writer);
+pub struct BlockingWriter {
+    writer: opendal::blocking::Writer,
+    finished: bool,
+}
 
 #[napi]
 impl BlockingWriter {
@@ -1598,12 +1639,16 @@ impl BlockingWriter {
     /// writer.close();
     /// ```
     #[napi]
-    pub fn write(&mut self, env: &Env, content: Either<Buffer, String>) -> Result<()> {
+    pub fn write(
+        &mut self,
+        env: &Env,
+        #[napi(ts_arg_type = "Uint8Array | string")] content: Either<OwnedBuffer, String>,
+    ) -> Result<()> {
         let c = match content {
-            Either::A(buf) => buf.as_ref().to_owned(),
+            Either::A(buf) => buf.0,
             Either::B(s) => s.into_bytes(),
         };
-        self.0.write(c).map_err(format_napi_error(env))
+        self.writer.write(c).map_err(format_napi_error(env))
     }
 
     /// Close this writer.
@@ -1620,7 +1665,9 @@ impl BlockingWriter {
     /// ```
     #[napi]
     pub fn close(&mut self, env: &Env) -> Result<()> {
-        self.0.close().map(|_| ()).map_err(format_napi_error(env))
+        self.writer.close().map_err(format_napi_error(env))?;
+        self.finished = true;
+        Ok(())
     }
 
     /// Abort an unfinished write and release resources held by the service.
@@ -1643,7 +1690,18 @@ impl BlockingWriter {
     /// ```
     #[napi]
     pub fn abort(&mut self, env: &Env) -> Result<()> {
-        self.0.abort().map_err(format_napi_error(env))
+        self.writer.abort().map_err(format_napi_error(env))?;
+        self.finished = true;
+        Ok(())
+    }
+
+    /// Abort an unfinished write. A successful close or abort needs no cleanup.
+    #[napi]
+    pub fn dispose(&mut self, env: &Env) -> Result<()> {
+        if !self.finished {
+            self.abort(env)?;
+        }
+        Ok(())
     }
 }
 
@@ -1653,7 +1711,12 @@ impl BlockingWriter {
 pub struct Writer {
     // Node can free this object while a call is pending, for example when its
     // worker terminates. Pending calls own a clone instead of borrowing `self`.
-    inner: Arc<Mutex<opendal::Writer>>,
+    inner: Arc<Mutex<WriterState>>,
+}
+
+struct WriterState {
+    writer: opendal::Writer,
+    finished: bool,
 }
 
 #[napi]
@@ -1672,7 +1735,7 @@ impl Writer {
     pub fn write<'env>(
         &self,
         env: &'env Env,
-        #[napi(ts_arg_type = "Buffer | string")] content: Either<OwnedBuffer, String>,
+        #[napi(ts_arg_type = "Uint8Array | string")] content: Either<OwnedBuffer, String>,
     ) -> Result<PromiseRaw<'env, ()>> {
         let inner = self.inner.clone();
         spawn(env, async move {
@@ -1681,7 +1744,7 @@ impl Writer {
                 Either::B(s) => s.into_bytes(),
             };
             let mut inner = inner.lock().await;
-            inner.write(c).await.map_err(Into::into)
+            inner.writer.write(c).await.map_err(Into::into)
         })
     }
 
@@ -1701,7 +1764,8 @@ impl Writer {
         let inner = self.inner.clone();
         spawn(env, async move {
             let mut inner = inner.lock().await;
-            inner.close().await?;
+            inner.writer.close().await?;
+            inner.finished = true;
             Ok(())
         })
     }
@@ -1716,8 +1780,89 @@ impl Writer {
         let inner = self.inner.clone();
         spawn(env, async move {
             let mut inner = inner.lock().await;
-            inner.abort().await.map_err(Into::into)
+            inner.writer.abort().await?;
+            inner.finished = true;
+            Ok(())
         })
+    }
+
+    /// Abort an unfinished write. A successful close or abort needs no cleanup.
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn dispose<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, ()>> {
+        let inner = self.inner.clone();
+        spawn(env, async move {
+            let mut inner = inner.lock().await;
+            if !inner.finished {
+                inner.writer.abort().await?;
+                inner.finished = true;
+            }
+            Ok(())
+        })
+    }
+}
+
+/// Accepts individual deletions and lets the service batch them.
+#[napi]
+pub struct Deleter(Arc<Mutex<opendal::Deleter>>);
+
+#[napi]
+impl Deleter {
+    /// Submit a path with optional conditions or a version. Await each call in order.
+    /// Success means the path was accepted. Errors can also surface at close.
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn delete<'env>(
+        &self,
+        env: &'env Env,
+        path: String,
+        options: Option<options::DeleteOptions>,
+    ) -> Result<PromiseRaw<'env, ()>> {
+        let inner = self.0.clone();
+        spawn(env, async move {
+            let options = options.map_or_else(DeleteOptions::default, DeleteOptions::from);
+            inner
+                .lock()
+                .await
+                .delete((path, options))
+                .await
+                .map_err(Into::into)
+        })
+    }
+
+    /// Flush accepted deletions and wait for completion. Failures can leave some paths deleted.
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn close<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, ()>> {
+        let inner = self.0.clone();
+        spawn(env, async move {
+            inner.lock().await.close().await.map_err(Into::into)
+        })
+    }
+}
+
+/// Blocking counterpart of Deleter.
+#[napi]
+pub struct BlockingDeleter(opendal::blocking::Deleter);
+
+#[napi]
+impl BlockingDeleter {
+    /// Submit a path with optional conditions or a version.
+    /// Success means the path was accepted. Errors can also surface at close.
+    #[napi]
+    pub fn delete(
+        &mut self,
+        env: &Env,
+        path: String,
+        options: Option<options::DeleteOptions>,
+    ) -> Result<()> {
+        let options = options.map_or_else(DeleteOptions::default, DeleteOptions::from);
+        self.0
+            .delete((path, options))
+            .map_err(format_napi_error(env))
+    }
+
+    /// Flush accepted deletions and wait for completion. Failures can leave some paths deleted.
+    #[napi]
+    pub fn close(&mut self, env: &Env) -> Result<()> {
+        self.0.close().map_err(format_napi_error(env))
     }
 }
 
@@ -1727,7 +1872,7 @@ impl Writer {
 pub struct Lister {
     // Node can free this object while a call is pending, for example when its
     // worker terminates. Pending calls own a clone instead of borrowing `self`.
-    inner: Arc<Mutex<opendal::Lister>>,
+    inner: Arc<Cursor<opendal::Lister>>,
 }
 
 #[napi]
@@ -1739,8 +1884,19 @@ impl Lister {
     pub fn next<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, Option<Entry>>> {
         let inner = self.inner.clone();
         spawn(env, async move {
-            let mut inner = inner.lock().await;
-            Ok(inner.try_next().await?.map(Entry))
+            inner
+                .run(async |lister| Ok(lister.try_next().await?.map(Entry)))
+                .await
+        })
+    }
+
+    /// Cancel pending I/O and release the cursor. Further calls reject.
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn close<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, ()>> {
+        let inner = self.inner.clone();
+        spawn(env, async move {
+            inner.close().await;
+            Ok(())
         })
     }
 }
@@ -1748,7 +1904,7 @@ impl Lister {
 /// BlockingLister is designed to list entries at a given path in a blocking
 /// manner.
 #[napi]
-pub struct BlockingLister(opendal::blocking::Lister);
+pub struct BlockingLister(Option<opendal::blocking::Lister>);
 
 /// Method `next` can be confused for the standard trait method `std::iter::Iterator::next`.
 /// But in JavaScript, it is also customary to use the next method directly to get the next element.
@@ -1762,10 +1918,18 @@ impl BlockingLister {
     pub fn next(&mut self, env: &Env) -> Result<Option<Entry>> {
         Ok(self
             .0
+            .as_mut()
+            .ok_or_else(|| Error::from_reason("Cursor is closed"))?
             .next()
             .transpose()
             .map_err(format_napi_error(env))?
             .map(Entry))
+    }
+
+    /// Release the cursor. Further calls throw.
+    #[napi]
+    pub fn close(&mut self) {
+        self.0.take();
     }
 }
 

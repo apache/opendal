@@ -112,6 +112,15 @@ OPENDAL_TEST=fs
 OPENDAL_FS_ROOT=/tmp
 ```
 
+After building the native module, run the same memory-backed compatibility
+checks with each installed runtime:
+
+```shell
+node tests/portable.mjs
+bun tests/portable.mjs
+deno run --allow-read --allow-env --allow-ffi tests/portable.mjs
+```
+
 ## Docs
 
 To build the docs locally:

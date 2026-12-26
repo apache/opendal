@@ -21,6 +21,7 @@ import { Readable, ReadableOptions, Writable, WritableOptions } from 'node:strea
 import type {
   CapabilityOverrideLayer,
   ConcurrentLimitLayer,
+  Entry,
   ErrorKind,
   LoggingLayer,
   RetryLayer,
@@ -51,16 +52,29 @@ export const layers: {
 }
 
 declare module './generated' {
-  interface BlockingReader {
+  interface BlockingLister extends Disposable {
+    /** Iterate from the current position. Breaking leaves the remaining entries available to next(). */
+    [Symbol.iterator](): IterableIterator<Entry>
+  }
+
+  interface Lister extends AsyncDisposable {
+    /** Iterate from the current position. Breaking leaves the remaining entries available to next(). */
+    [Symbol.asyncIterator](): AsyncIterableIterator<Entry>
+  }
+
+  interface BlockingReader extends Disposable {
     /** Create a readable stream from the underlying reader. */
     createReadStream(options?: ReadableOptions): Readable
   }
-  interface Reader {
+  interface Reader extends AsyncDisposable {
+    /** Read on demand. End of input, cancellation and read errors close this reader. */
+    createReadableStream(): ReadableStream<Uint8Array>
+
     /** Create a readable stream from the underlying reader. */
     createReadStream(options?: ReadableOptions): Readable
   }
 
-  interface BlockingWriter {
+  interface BlockingWriter extends Disposable {
     /**
      * Create a writable stream that commits the write on successful completion.
      *
@@ -71,7 +85,13 @@ declare module './generated' {
     createWriteStream(options?: WritableOptions): Writable
   }
 
-  interface Writer {
+  interface Writer extends AsyncDisposable {
+    /**
+     * Commit on close and attempt to abort on failure or cancellation.
+     * Keep each chunk unchanged until its write promise settles.
+     */
+    createWritableStream(): WritableStream<Uint8Array>
+
     /**
      * Create a writable stream that commits the write on successful completion.
      * Destroying an unfinished stream waits for pending I/O and attempts to abort the writer.

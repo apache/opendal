@@ -26,12 +26,25 @@ export declare class ExternalObject<T> {
     [K: symbol]: T
   }
 }
+/** Blocking counterpart of Deleter. */
+export declare class BlockingDeleter {
+  /**
+   * Submit a path with optional conditions or a version.
+   * Success means the path was accepted. Errors can also surface at close.
+   */
+  delete(path: string, options?: DeleteOptions | undefined | null): void
+  /** Flush accepted deletions and wait for completion. Failures can leave some paths deleted. */
+  close(): void
+}
+
 /**
  * BlockingLister is designed to list entries at a given path in a blocking
  * manner.
  */
 export declare class BlockingLister {
   next(): Entry | null
+  /** Release the cursor. Further calls throw. */
+  close(): void
 }
 
 /**
@@ -39,7 +52,9 @@ export declare class BlockingLister {
  * manner.
  */
 export declare class BlockingReader {
-  read(buf: Buffer): bigint
+  read(buf: Uint8Array): bigint
+  /** Release the cursor. Further calls throw. */
+  close(): void
 }
 
 /**
@@ -57,7 +72,7 @@ export declare class BlockingWriter {
    * writer.close();
    * ```
    */
-  write(content: Buffer | string): void
+  write(content: Uint8Array | string): void
   /**
    * Close this writer.
    *
@@ -94,6 +109,8 @@ export declare class BlockingWriter {
    * ```
    */
   abort(): void
+  /** Abort an unfinished write. A successful close or abort needs no cleanup. */
+  dispose(): void
 }
 
 /**
@@ -314,6 +331,17 @@ export declare class ConcurrentLimitLayer {
   build(): ExternalObject<Layer>
 }
 
+/** Accepts individual deletions and lets the service batch them. */
+export declare class Deleter {
+  /**
+   * Submit a path with optional conditions or a version. Await each call in order.
+   * Success means the path was accepted. Errors can also surface at close.
+   */
+  delete(path: string, options?: DeleteOptions | undefined | null): Promise<void>
+  /** Flush accepted deletions and wait for completion. Failures can leave some paths deleted. */
+  close(): Promise<void>
+}
+
 /** Entry returned by Lister or BlockingLister to represent a path, and it's a relative metadata. */
 export declare class Entry {
   /** Return the path of this entry. */
@@ -350,6 +378,8 @@ export declare class Lister {
    * Concurrent calls are serialized, so each entry is returned exactly once.
    */
   next(): Promise<Entry | null>
+  /** Cancel pending I/O and release the cursor. Further calls reject. */
+  close(): Promise<void>
 }
 
 /**
@@ -602,7 +632,7 @@ export declare class Operator {
    * });
    * ```
    */
-  write(path: string, content: Buffer | string, options?: WriteOptions | undefined | null): Promise<Metadata>
+  write(path: string, content: Uint8Array | string, options?: WriteOptions | undefined | null): Promise<Metadata>
   /**
    * Write multiple bytes into a path.
    *
@@ -632,7 +662,7 @@ export declare class Operator {
    * });
    * ```
    */
-  writeSync(path: string, content: Buffer | string, options?: WriteOptions | undefined | null): Metadata
+  writeSync(path: string, content: Uint8Array | string, options?: WriteOptions | undefined | null): Metadata
   /**
    * Copy file according to given `from` and `to` path.
    *
@@ -839,6 +869,13 @@ export declare class Operator {
    * ```
    */
   deleteSync(path: string, options?: DeleteOptions | undefined | null): void
+  /**
+   * Create a deleter that accepts paths incrementally.
+   * Await each delete before calling close to finish all accepted deletions.
+   */
+  deleter(options?: DeleterOptions | undefined | null): Promise<Deleter>
+  /** Create a blocking deleter. Call close to finish all accepted deletions. */
+  deleterSync(options?: DeleterOptions | undefined | null): BlockingDeleter
   /**
    * Remove given paths.
    *
@@ -1097,7 +1134,7 @@ export declare class Reader {
    *
    * Wait for the promise to settle before accessing the buffer again.
    */
-  read(buf: Buffer): Promise<bigint>
+  read(buf: Uint8Array): Promise<bigint>
   /**
    * Read up to `maxBytes` bytes from the same cursor as `read`.
    *
@@ -1105,6 +1142,8 @@ export declare class Reader {
    * resolves to a writable Buffer, or `null` at the end of the input.
    */
   readChunk(maxBytes: number): Promise<Buffer | null>
+  /** Cancel pending I/O and release the cursor. Further calls reject. */
+  close(): Promise<void>
 }
 
 /**
@@ -1236,7 +1275,7 @@ export declare class Writer {
    * await writer.close();
    * ```
    */
-  write(content: Buffer | string): Promise<void>
+  write(content: Uint8Array | string): Promise<void>
   /**
    * Close this writer.
    *
@@ -1259,6 +1298,8 @@ export declare class Writer {
    * destination may leave partial data.
    */
   abort(): Promise<void>
+  /** Abort an unfinished write. A successful close or abort needs no cleanup. */
+  dispose(): Promise<void>
 }
 
 /**
@@ -1703,7 +1744,7 @@ export interface DeleteOptions {
 }
 
 /**
- * Options for `remove()` and `removeSync()`.
+ * Options for `deleter()`, `deleterSync()`, `remove()` and `removeSync()`.
  *
  * # Groups
  * - Execution: `concurrent`.

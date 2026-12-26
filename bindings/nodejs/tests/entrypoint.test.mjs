@@ -170,6 +170,48 @@ describe('entrypoint exports parity', () => {
     expect(invalidDiagnostics.some((d) => d.code === 2339)).toBe(true)
   })
 
+  test.each(['mts', 'cts'])('public handle types work in .%s consumers', (extension) => {
+    const source = `
+      import { Entry, Operator } from 'opendal'
+
+      async function consume(op: Operator) {
+        await using lister = await op.lister('dir/')
+        const first: Promise<Entry | null> = lister.next()
+        await first
+        for await (const entry of lister) entry.path()
+        using blocking = op.listerSync('dir/')
+        const next: Entry | null = blocking.next()
+        for (const entry of blocking) entry.path()
+
+        await using reader = await op.reader('source')
+        await using writer = await op.writer('destination')
+        const input: ReadableStream<Uint8Array> = reader.createReadableStream()
+        const output: WritableStream<Uint8Array> = writer.createWritableStream()
+        await input.pipeTo(output)
+        new Response(input)
+
+        const deleter = await op.deleter({ concurrent: 2 })
+        await deleter.delete('old', { version: 'v1' })
+        await deleter.close()
+        const syncDeleter = op.deleterSync()
+        syncDeleter.delete('old')
+        syncDeleter.close()
+
+        const bytes = new Uint8Array(8)
+        await op.write('file', bytes)
+        op.writeSync('file', bytes)
+        await (await op.writer('file')).write(bytes)
+        op.writerSync('file').write(bytes)
+        await (await op.reader('file')).read(bytes)
+        op.readerSync('file').read(bytes)
+        // @ts-expect-error only byte views are accepted
+        await op.write('file', new Uint16Array(1))
+      }
+    `
+    const diagnostics = typeCheckModule(`__handles__.${extension}`, source)
+    expect(diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'))).toEqual([])
+  })
+
   test('runtime enums type-check under isolatedModules and expose runtime values', () => {
     const source = `
       import { EntryMode, ErrorKind, isOpenDALError, Operator } from 'opendal'
@@ -210,18 +252,21 @@ describe('entrypoint exports parity', () => {
     expect(cjs.ErrorKind).toBe(esm.ErrorKind)
   })
 
-  test.each(['import', 'require'])('loading %s first preserves stream methods across entrypoints', (first) => {
+  test.each(['import', 'require'])('loading %s first preserves prototype methods across entrypoints', (first) => {
     const script = `
       import assert from 'node:assert/strict'
       import { createRequire } from 'node:module'
       const require = createRequire(import.meta.url)
-      const methods = ({ Reader, BlockingReader, Writer, BlockingWriter }) => [
+      const methods = ({ Reader, BlockingReader, Writer, BlockingWriter, Lister, BlockingLister }) => [
+        Lister.prototype[Symbol.asyncIterator], BlockingLister.prototype[Symbol.iterator],
+        Reader.prototype.createReadableStream, Writer.prototype.createWritableStream,
         Reader.prototype.createReadStream, BlockingReader.prototype.createReadStream,
         Writer.prototype.createWriteStream, BlockingWriter.prototype.createWriteStream,
       ]
       const importFirst = ${first === 'import'}
       const before = methods(importFirst ? await import('opendal') : require('opendal'))
       const after = methods(importFirst ? require('opendal') : await import('opendal'))
+      assert.ok(before.every((method) => typeof method === 'function'))
       assert.deepEqual(after, before)
     `
     execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: packageDirectory, stdio: 'inherit' })

@@ -26,6 +26,7 @@ use http::{Request, Response, StatusCode};
 use opendal_core::raw::{BoxedStaticFuture, oio::ReadStream};
 use opendal_core::*;
 use opendal_layer_retry::RetryLayer;
+use opendal_layer_throttle::ThrottleLayer;
 use opendal_service_http::Http;
 
 use super::*;
@@ -698,6 +699,58 @@ fn http_stat_operator(wire: &ControlledTransport) -> Operator {
     Operator::new(Http::default().endpoint("https://example.invalid"))
         .unwrap()
         .with_context(wire.context(Executor::with(RecordingExecutor::default())))
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_backend_throttling_decreases_the_rate_in_either_layer_order() -> Result<()> {
+    use opendal_core::raw::{OpRead, Service, oio::Read};
+
+    struct LimitedTransport;
+
+    impl HttpTransport for LimitedTransport {
+        async fn fetch(&self, _: Request<Buffer>) -> Result<Response<HttpBody>> {
+            Err(Error::new(ErrorKind::RateLimited, "backend quota exceeded")
+                .set_source(std::io::Error::other("quota exceeded")))
+        }
+    }
+
+    for throttle_first in [true, false] {
+        let aimd = AimdLayer::builder().initial_rate(8.0).build()?;
+        let throttle = ThrottleLayer::new(4, 4);
+        let op = Operator::new(Http::default().endpoint("https://example.invalid"))?.with_context(
+            OperationContext::from_parts(
+                HttpTransporter::new(LimitedTransport),
+                Executor::with(()),
+            ),
+        );
+        let op = if throttle_first {
+            op.layer(throttle).layer(aimd.clone())
+        } else {
+            op.layer(aimd.clone()).layer(throttle)
+        };
+        let reader = op.service().read(op.context(), "file", OpRead::default())?;
+        for size in [5, u64::from(u32::MAX) + 1] {
+            let err = reader
+                .read(BytesRange::new(0, Some(size)))
+                .await
+                .unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::RateLimited);
+            assert!(err.is_permanent());
+        }
+
+        tokio::time::advance(Duration::from_secs(1)).await;
+        aimd.buckets.read.acquire(&()).await?;
+        assert_eq!(aimd.buckets.read.rate(), 8.0);
+
+        let err = reader.read(BytesRange::from(0..4)).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::RateLimited);
+        assert_eq!(err.message(), "backend quota exceeded");
+
+        tokio::time::advance(Duration::from_secs(1)).await;
+        aimd.buckets.read.acquire(&()).await?;
+        assert_eq!(aimd.buckets.read.rate(), 4.0);
+    }
+    Ok(())
 }
 
 #[tokio::test(start_paused = true)]

@@ -7110,6 +7110,7 @@ dependencies = [
  "http 1.6.0",
  "opendal-core",
  "opendal-layer-retry",
+ "opendal-layer-throttle",
  "opendal-service-http",
  "tokio",
 ]

@@ -15,13 +15,14 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::error::Error as _;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use asyncband::event::ManualResetEvent;
 use asyncband::mutex::Mutex as AsyncMutex;
 use futures::future::select;
-use opendal_core::raw::{Instant, Operation};
+use opendal_core::raw::{Instant, LocalRateLimit, Operation};
 use opendal_core::{Error, ErrorKind, Execute, Result};
 
 use crate::{AimdConfig, monotonic_now};
@@ -264,9 +265,11 @@ impl Bucket {
     }
 
     pub(crate) fn observe<T>(&self, result: &Result<T>) {
-        if result
-            .as_ref()
-            .is_err_and(|err| err.kind() == ErrorKind::RateLimited)
+        if let Err(err) = result
+            && err.kind() == ErrorKind::RateLimited
+            && !err
+                .source()
+                .is_some_and(|source| source.is::<LocalRateLimit>())
         {
             self.record_feedback(Feedback::Throttled);
         }

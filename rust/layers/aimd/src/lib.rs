@@ -113,9 +113,8 @@ pub fn register_aimd_layer(registry: &OperatorRegistry) {
 /// can differ from the request's budget for a composite operation such as copy.
 ///
 /// This layer does not retry. Add it before a retry layer so it observes errors
-/// from each attempt. Add layers that produce local rate-limit errors, such as
-/// a bandwidth throttle, outside it to avoid treating those errors as backend
-/// congestion.
+/// from each attempt. Local quota rejections from `ThrottleLayer` do not
+/// reduce the backend rate in either layer order.
 ///
 /// Add `ConcurrentLimitLayer::new(N).with_http_concurrent_limit(M)` before
 /// AIMD, then add `RetryLayer`. This lets each HTTP request wait for admission

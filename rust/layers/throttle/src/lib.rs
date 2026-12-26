@@ -151,6 +151,7 @@ impl BandwidthLimiter {
                 ErrorKind::RateLimited,
                 "request size exceeds throttle quota capacity",
             )
+            .set_source(LocalRateLimit)
         })?;
         let Some(len) = NonZeroU32::new(len) else {
             return Ok(());
@@ -161,13 +162,15 @@ impl BandwidthLimiter {
             return Err(Error::new(
                 ErrorKind::RateLimited,
                 "burst size is smaller than the request size",
-            ));
+            )
+            .set_source(LocalRateLimit));
         }
         self.inner.until_n_ready(len).await.map_err(|_| {
             Error::new(
                 ErrorKind::RateLimited,
                 "burst size is smaller than the request size",
             )
+            .set_source(LocalRateLimit)
         })
     }
 }

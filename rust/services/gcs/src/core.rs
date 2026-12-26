@@ -2902,11 +2902,7 @@ mod uri {
     use percent_encoding::NON_ALPHANUMERIC;
     use percent_encoding::utf8_percent_encode;
 
-    /// PATH_ENCODE_SET is the encode set for http url path.
-    ///
-    /// This set follows [encodeURIComponent](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/encodeURIComponent) which will encode all non-ASCII characters except `A-Z a-z 0-9 - _ . ! ~ * ' ( )`
-    ///
-    /// Following characters is allowed in GCS, check "https://cloud.google.com/storage/docs/request-endpoints#encoding" for details
+    /// Characters to escape in [GCS object names](https://cloud.google.com/storage/docs/request-endpoints#encoding).
     static GCS_PATH_ENCODE_SET: AsciiSet = NON_ALPHANUMERIC
         .remove(b'-')
         .remove(b'_')

@@ -153,8 +153,6 @@ impl oio::PageList for S3ListerV1 {
             if let Some(etag) = &object.etag {
                 meta.etag(etag);
             }
-            // object.last_modified provides more precise time that contains
-            // nanosecond, let's trim them.
             meta.last_modified(object.last_modified.parse::<Timestamp>()?);
 
             let de = oio::Entry::with(path, meta.build());
@@ -270,8 +268,6 @@ impl oio::PageList for S3ListerV2 {
             if let Some(etag) = &object.etag {
                 meta.etag(etag);
             }
-            // object.last_modified provides more precise time that contains
-            // nanosecond, let's trim them.
             meta.last_modified(object.last_modified.parse::<Timestamp>()?);
 
             let de = oio::Entry::with(path, meta.build());

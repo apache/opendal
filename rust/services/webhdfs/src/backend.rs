@@ -92,12 +92,9 @@ impl WebhdfsBuilder {
         self
     }
 
-    /// Set the delegation token of this backend,
-    /// used for authentication
+    /// Set the delegation token for authentication.
     ///
-    /// # Note
-    /// The builder prefers using delegation token over username.
-    /// If both are set, delegation token will be used.
+    /// If a username is also configured, NameNode requests include both query parameters.
     pub fn delegation(mut self, delegation: &str) -> Self {
         if !delegation.is_empty() {
             self.config.delegation = Some(delegation.to_string());
@@ -294,10 +291,6 @@ impl Service for WebhdfsBackend {
         let resp = self.core.webhdfs_create_dir(ctx, path).await?;
 
         let status = resp.status();
-        // WebHDFS's has a two-step create/append to prevent clients to send out
-        // data before creating it.
-        // According to the redirect policy of `reqwest` HTTP Client we are using,
-        // the redirection should be done automatically.
         match status {
             StatusCode::CREATED | StatusCode::OK => {
                 let bs = resp.into_body();

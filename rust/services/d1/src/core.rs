@@ -230,8 +230,7 @@ pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
 
     let (mut kind, mut retryable) = match parts.status {
         StatusCode::NOT_FOUND => (ErrorKind::NotFound, false),
-        // Some services (like owncloud) return 403 while file locked.
-        StatusCode::FORBIDDEN => (ErrorKind::PermissionDenied, true),
+        StatusCode::FORBIDDEN => (ErrorKind::PermissionDenied, false),
         // Allowing retry for resource locked.
         StatusCode::LOCKED => (ErrorKind::Unexpected, true),
         StatusCode::INTERNAL_SERVER_ERROR
@@ -342,6 +341,19 @@ mod tests {
             key_field: key_field.to_string(),
             value_field: value_field.to_string(),
         }
+    }
+
+    #[test]
+    fn forbidden_response_is_not_temporary() {
+        let resp = Response::builder()
+            .status(StatusCode::FORBIDDEN)
+            .body(Buffer::from("Forbidden"))
+            .unwrap();
+
+        let err = parse_error(ErrorContext::new(ServiceOperation("Query")), resp);
+
+        assert_eq!(err.kind(), ErrorKind::PermissionDenied);
+        assert!(!err.is_temporary());
     }
 
     #[tokio::test]

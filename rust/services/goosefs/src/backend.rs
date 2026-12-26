@@ -668,8 +668,7 @@ mod tests {
         unsafe { std::env::set_var(ENV_MASTER_ADDR, "gfs://master:9200/root#secret") };
         let env = GoosefsBuilder::default().build();
         unsafe { std::env::set_var(ENV_MASTER_ADDR, "master:9200") };
-        let builder = GoosefsBuilder::default()
-            .master_addr("first:9200,alice:{{PASSWORD_s2rl6o5b}}@second:9200");
+        let builder = GoosefsBuilder::default().master_addr("first:9200,alice:secret@second:9200");
         let debug = format!("{builder:?}");
         let explicit = builder.build();
         clear_site_properties(&path);

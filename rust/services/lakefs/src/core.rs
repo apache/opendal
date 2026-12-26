@@ -443,17 +443,18 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_error() -> Result<()> {
-        let resp = r#"
-            {
-                "error": "Invalid username or password."
-            }
-            "#;
-        let decoded_response = serde_json::from_slice::<LakefsError>(resp.as_bytes())
-            .map_err(new_json_deserialize_error)?;
+    fn parse_error_extracts_unauthorized_message() {
+        let resp = Response::builder()
+            .status(StatusCode::UNAUTHORIZED)
+            .body(Buffer::from(r#"{"error":"Invalid username or password."}"#))
+            .unwrap();
+        let err = parse_error(ErrorContext::new(ServiceOperation("StatObject")), resp);
 
-        assert_eq!(decoded_response.error, "Invalid username or password.");
-
-        Ok(())
+        assert_eq!(err.kind(), ErrorKind::PermissionDenied);
+        assert!(!err.is_temporary());
+        assert_eq!(
+            err.message().trim_matches('"'),
+            "Invalid username or password."
+        );
     }
 }

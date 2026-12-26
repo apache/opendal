@@ -170,6 +170,24 @@ describe('entrypoint exports parity', () => {
     expect(invalidDiagnostics.some((d) => d.code === 2339)).toBe(true)
   })
 
+  test.each(['mts', 'cts'])('public handle types work in .%s consumers', (extension) => {
+    const source = `
+      import { Entry, Operator } from 'opendal'
+
+      async function consume(op: Operator) {
+        const lister = await op.lister('dir/')
+        const first: Promise<Entry | null> = lister.next()
+        await first
+        for await (const entry of lister) entry.path()
+        const blocking = op.listerSync('dir/')
+        const next: Entry | null = blocking.next()
+        for (const entry of blocking) entry.path()
+      }
+    `
+    const diagnostics = typeCheckModule(`__handles__.${extension}`, source)
+    expect(diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'))).toEqual([])
+  })
+
   test('runtime enums type-check under isolatedModules and expose runtime values', () => {
     const source = `
       import { EntryMode, ErrorKind, isOpenDALError, Operator } from 'opendal'
@@ -210,18 +228,20 @@ describe('entrypoint exports parity', () => {
     expect(cjs.ErrorKind).toBe(esm.ErrorKind)
   })
 
-  test.each(['import', 'require'])('loading %s first preserves stream methods across entrypoints', (first) => {
+  test.each(['import', 'require'])('loading %s first preserves prototype methods across entrypoints', (first) => {
     const script = `
       import assert from 'node:assert/strict'
       import { createRequire } from 'node:module'
       const require = createRequire(import.meta.url)
-      const methods = ({ Reader, BlockingReader, Writer, BlockingWriter }) => [
+      const methods = ({ Reader, BlockingReader, Writer, BlockingWriter, Lister, BlockingLister }) => [
+        Lister.prototype[Symbol.asyncIterator], BlockingLister.prototype[Symbol.iterator],
         Reader.prototype.createReadStream, BlockingReader.prototype.createReadStream,
         Writer.prototype.createWriteStream, BlockingWriter.prototype.createWriteStream,
       ]
       const importFirst = ${first === 'import'}
       const before = methods(importFirst ? await import('opendal') : require('opendal'))
       const after = methods(importFirst ? require('opendal') : await import('opendal'))
+      assert.ok(before.every((method) => typeof method === 'function'))
       assert.deepEqual(after, before)
     `
     execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: packageDirectory, stdio: 'inherit' })

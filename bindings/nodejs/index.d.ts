@@ -21,6 +21,7 @@ import { Readable, ReadableOptions, Writable, WritableOptions } from 'node:strea
 import type {
   CapabilityOverrideLayer,
   ConcurrentLimitLayer,
+  Entry,
   ErrorKind,
   LoggingLayer,
   RetryLayer,
@@ -51,6 +52,16 @@ export const layers: {
 }
 
 declare module './generated' {
+  interface BlockingLister {
+    /** Iterate from the current position. Breaking leaves the remaining entries available to next(). */
+    [Symbol.iterator](): IterableIterator<Entry>
+  }
+
+  interface Lister {
+    /** Iterate from the current position. Breaking leaves the remaining entries available to next(). */
+    [Symbol.asyncIterator](): AsyncIterableIterator<Entry>
+  }
+
   interface BlockingReader {
     /** Create a readable stream from the underlying reader. */
     createReadStream(options?: ReadableOptions): Readable

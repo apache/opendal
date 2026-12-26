@@ -3,6 +3,7 @@ title: "Apache OpenDAL™ participates in Google Summer of Code 2024"
 date: 2024-02-28
 slug: apache-opendal-participates-in-gsoc-2024
 tags: [announcement]
+description: "Find project ideas and learn how to get involved with Apache OpenDAL through Google Summer of Code 2024."
 authors: xuanwo
 ---
 

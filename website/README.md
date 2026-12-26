@@ -51,6 +51,14 @@ Website images are resolved locally by `plugins/local-images.js`. The resolver r
 
 Run `pnpm test` to check image paths in API HTML, independent package versions, and errors for unknown external images. To test a nested deployment path, run `OPENDAL_WEBSITE_BASE_URL=/opendal/opendal-docs-stable/ pnpm build`.
 
+## Social previews
+
+The build renders a site card and a card for each blog post from its title,
+authors and publication date. Set a short `description` in the post front matter.
+To use your own image, set `image` to a relative asset (`./cover.png`), a static
+path (`/img/cover.png`) or an HTTPS URL. Docusaurus resolves these images.
+Generated cards live in `.cache/social/` and stay out of Git.
+
 ## Contributors page
 
 `/community/contributors` and a page per contributor (`/community/contributors/<login>/`) are built from the repository's history and from GitHub: commits, reviews on merged pull requests, issues and discussions. Gather that data before building:

@@ -57,7 +57,7 @@ const config = {
 
   // .cache/contributors/static holds the contributors' pictures, fetched by
   // `pnpm contributors` (plugins/contributors-plugin.js)
-  staticDirectories: ["static", ".cache/contributors/static"],
+  staticDirectories: ["static", ".cache/contributors/static", ".cache/social"],
 
   // Always set trailingSlash to true to avoid redirecting to a URL with a trailing slash
   trailingSlash: true,
@@ -100,6 +100,8 @@ const config = {
           rehypePlugins: [localImages.rehype],
         },
         blog: {
+          blogTitle: "Engineering Blog",
+          blogDescription: "Release highlights, storage engineering and stories from the Apache OpenDAL community.",
           showReadingTime: true,
           editUrl: "https://github.com/apache/opendal/tree/main/website/",
           onUntruncatedBlogPosts: "warn",
@@ -168,6 +170,7 @@ const config = {
     require.resolve("./plugins/services-docs-plugin"),
     // Supplies the Community directory and generates individual contributor profiles.
     require.resolve("./plugins/contributors-plugin"),
+    require.resolve("./plugins/social-images"),
     localImages.plugin,
     [
       require.resolve("./plugins/llms"),
@@ -215,8 +218,8 @@ const config = {
   themeConfig:
     /** @type {import('@docusaurus/preset-classic').ThemeConfig} */
     ({
-      // TODO social card image
-      // image: 'img/opendal-social-card.jpg',
+      image: "/img/social/site.png",
+      metadata: [{ property: "og:type", content: "website" }],
       colorMode: {
         defaultMode: "light",
         disableSwitch: false,

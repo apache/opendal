@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "scripts": {
-    "test": "node --test plugins/llms.test.js plugins/local-images.test.js plugins/contributors.test.js src/components/contributors/lib/page.test.mjs",
+    "test": "node --test plugins/llms.test.js plugins/local-images.test.js plugins/social-images.test.js plugins/contributors.test.js src/components/contributors/lib/page.test.mjs",
     "contributors": "node scripts/contributors/index.mjs",
     "docusaurus": "docusaurus",
     "start": "docusaurus start",

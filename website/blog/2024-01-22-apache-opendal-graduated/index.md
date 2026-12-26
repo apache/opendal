@@ -3,6 +3,7 @@ title: "Apache OpenDAL™ is now Graduated"
 date: 2024-01-22
 slug: apache-opendal-graduated
 tags: [announcement]
+description: "Apache OpenDAL has graduated from the Apache Incubator. Learn what becoming an Apache top-level project means for the community."
 authors: xuanwo
 ---
 

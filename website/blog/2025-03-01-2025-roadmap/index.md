@@ -2,6 +2,7 @@
 title: "Apache OpenDAL 2025 Roadmap: Perfecting Production Adoption"
 date: 2025-03-01
 tags: [announcement]
+description: "The OpenDAL community outlines its 2025 priorities for production use, including versioning, checksums and caching."
 authors: xuanwo
 ---
 

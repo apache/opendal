@@ -38,7 +38,10 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
             test_copier_file,
             test_copier_completion,
             test_copier_abort
-        ))
+        ));
+        if cap.create_dir() && op.info().scheme() == "webdav" {
+            tests.extend(async_trials!(op, test_copy_target_dir_without_slash));
+        }
     }
 
     #[cfg(feature = "services-baidu-netdisk")]
@@ -284,6 +287,36 @@ pub async fn test_copy_target_dir(op: Operator) -> Result<()> {
 
     op.delete(&source_path).await.expect("delete must succeed");
     op.delete(&target_path).await.expect("delete must succeed");
+    Ok(())
+}
+
+/// Copy onto a directory named without a trailing slash preserves its contents.
+pub async fn test_copy_target_dir_without_slash(op: Operator) -> Result<()> {
+    let source_path = TEST_FIXTURE.new_file_path();
+    let target_path = uuid::Uuid::new_v4().to_string();
+    let target_dir = format!("{target_path}/");
+    let child_path = format!("{target_dir}child");
+    TEST_FIXTURE.add_path(child_path.clone());
+    TEST_FIXTURE.add_path(target_dir.clone());
+
+    op.write(&source_path, "source").await?;
+    op.create_dir(&target_dir).await?;
+    op.write(&child_path, "keep").await?;
+
+    let reports_dir = op.stat(&target_path).await.is_ok_and(|m| m.is_dir());
+    let result = op.copy(&source_path, &target_path).await;
+    if result.is_ok() {
+        TEST_FIXTURE.add_path(target_path);
+    }
+
+    let child = op.read(&child_path).await;
+    assert!(
+        matches!(&child, Ok(content) if content.to_vec() == b"keep"),
+        "copy returned {result:?}. Reading the target directory child returned {child:?}"
+    );
+    if reports_dir {
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::IsADirectory);
+    }
     Ok(())
 }
 

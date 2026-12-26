@@ -355,6 +355,18 @@ impl WebdavCore {
         ctx.http_transport().send(req).await
     }
 
+    async fn check_overwrite_destination(&self, ctx: &OperationContext, path: &str) -> Result<()> {
+        match self.webdav_stat(ctx, path).await {
+            Ok(meta) if meta.is_dir() => Err(Error::new(
+                ErrorKind::IsADirectory,
+                "destination path is a directory",
+            )),
+            Ok(_) => Ok(()),
+            Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(err),
+        }
+    }
+
     pub async fn webdav_copy(
         &self,
         ctx: &OperationContext,
@@ -362,6 +374,7 @@ impl WebdavCore {
         to: &str,
     ) -> Result<Response<Buffer>> {
         self.webdav_mkcol(ctx, get_parent(to)).await?;
+        self.check_overwrite_destination(ctx, to).await?;
 
         let source = build_rooted_absolute_path(&self.root, from);
         let source_uri = format!("{}{}", self.endpoint, percent_encode_path(&source));
@@ -394,6 +407,10 @@ impl WebdavCore {
         to: &str,
         if_not_exists: bool,
     ) -> Result<Response<Buffer>> {
+        if !if_not_exists {
+            self.check_overwrite_destination(ctx, to).await?;
+        }
+
         let source = build_rooted_absolute_path(&self.root, from);
         let source_uri = format!("{}{}", self.endpoint, percent_encode_path(&source));
 

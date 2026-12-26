@@ -166,6 +166,7 @@ impl Builder for DropboxBuilder {
                     .with_write(true)
                     .with_create_dir(true)
                     .with_delete(true)
+                    .with_delete_with_recursive(true)
                     .with_list(true)
                     .with_list_with_recursive(true)
                     .with_copy(true)

@@ -28,8 +28,6 @@ from typing import Any
 SCRIPT_PATH = Path(__file__).parent.absolute()
 # The path for `.github` dir.
 GITHUB_DIR = SCRIPT_PATH.parent.parent
-# The project dir for opendal.
-PROJECT_DIR = GITHUB_DIR.parent
 
 LANGUAGE_BINDING = ["java", "python", "ruby", "nodejs", "go", "c", "cpp", "dotnet"]
 

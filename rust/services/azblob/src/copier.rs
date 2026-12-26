@@ -16,6 +16,8 @@
 // under the License.
 
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 
 use http::StatusCode;
 use uuid::Uuid;
@@ -52,14 +54,39 @@ pub fn new_azblob_copier(
     };
 
     let Some(chunk) = chunk else {
-        return Ok(TwoWays::One(oio::OneShotCopier::new(async move {
-            let source_size = match source_content_length_hint {
-                Some(size) => size,
-                None => copier.source_metadata().await?.content_length(),
-            };
-            let mut metadata = copier.copy_once().await?.into_builder();
-            metadata.set_file(source_size);
-            Ok(metadata.build())
+        let state = Arc::new((copier, AtomicBool::new(false)));
+        return Ok(TwoWays::One(oio::OneShotCopier::new_with(move || {
+            let state = state.clone();
+            async move {
+                let (copier, consumed) = &*state;
+                // Canceled polls resume the same future. Allow a new future only
+                // after a temporary HEAD failure, never after Copy Blob starts.
+                if consumed.swap(true, Ordering::Relaxed) {
+                    return Err(Error::new(
+                        ErrorKind::Unexpected,
+                        "one-shot copier has already been consumed",
+                    )
+                    .set_persistent());
+                }
+                let source_size = match source_content_length_hint {
+                    Some(size) => size,
+                    None => match copier.source_metadata().await {
+                        Ok(meta) => meta.content_length(),
+                        Err(err) if err.is_temporary() => {
+                            consumed.store(false, Ordering::Relaxed);
+                            return Err(err);
+                        }
+                        Err(err) => return Err(err.set_persistent()),
+                    },
+                };
+                let mut metadata = copier
+                    .copy_once()
+                    .await
+                    .map_err(Error::set_persistent)?
+                    .into_builder();
+                metadata.set_file(source_size);
+                Ok(metadata.build())
+            }
         })));
     };
 
@@ -170,6 +197,113 @@ impl oio::BlockCopy for AzblobCopier {
     }
 
     async fn abort_block(&self, _block_ids: Vec<Uuid>) -> Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use http::Method;
+    use opendal_core::raw::oio::Copy;
+    use opendal_executor_tokio::TokioExecutor;
+    use opendal_layer_retry::RetryLayer;
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    #[derive(Default, Clone)]
+    struct CopyTransport(Arc<Mutex<Vec<Method>>>);
+
+    impl HttpTransport for CopyTransport {
+        async fn fetch(&self, req: http::Request<Buffer>) -> Result<http::Response<HttpBody>> {
+            let attempt = {
+                let mut requests = self.0.lock().unwrap();
+                requests.push(req.method().clone());
+                requests.len()
+            };
+            match *req.method() {
+                Method::HEAD if attempt == 1 && req.uri().path().ends_with("/retry") => {
+                    Err(Error::new(ErrorKind::Unexpected, "lost HEAD").set_temporary())
+                }
+                Method::HEAD => Ok(http::Response::builder()
+                    .header("content-length", 42)
+                    .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                    .unwrap()),
+                Method::PUT if req.uri().path().ends_with("/lost") => {
+                    tokio::task::yield_now().await;
+                    Err(Error::new(ErrorKind::Unexpected, "lost PUT").set_temporary())
+                }
+                Method::PUT => {
+                    assert_eq!(req.headers()["if-none-match"], "*");
+                    Ok(http::Response::builder()
+                        .status(StatusCode::ACCEPTED)
+                        .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                        .unwrap())
+                }
+                _ => panic!("unexpected request"),
+            }
+        }
+    }
+
+    fn operator(transport: CopyTransport) -> Operator {
+        Operator::new(
+            crate::Azblob::default()
+                .container("test")
+                .endpoint("https://myaccount.blob.core.windows.net")
+                .skip_signature(),
+        )
+        .unwrap()
+        .with_context(
+            OperationContext::new()
+                .with_http_transport(HttpTransporter::new(transport))
+                .with_executor(Executor::with(TokioExecutor::default())),
+        )
+        .layer(
+            RetryLayer::new()
+                .with_min_delay(Duration::from_millis(1))
+                .with_max_times(1),
+        )
+    }
+
+    #[tokio::test]
+    async fn retry_source_metadata_before_conditional_copy() -> Result<()> {
+        let transport = CopyTransport::default();
+        let meta = operator(transport.clone())
+            .copy_with("retry", "dst")
+            .if_not_exists(true)
+            .await?;
+        assert_eq!(meta.content_length(), 42);
+        assert_eq!(
+            *transport.0.lock().unwrap(),
+            [Method::HEAD, Method::HEAD, Method::PUT]
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn never_replay_copy_after_cancellation_or_response_loss() -> Result<()> {
+        for (hint, expected) in [
+            (None, vec![Method::HEAD, Method::PUT]),
+            (Some(42), vec![Method::PUT]),
+        ] {
+            let transport = CopyTransport::default();
+            let op = operator(transport.clone());
+            let args = OpCopy::from_options(
+                &op.info().capability(),
+                options::CopyOptions {
+                    source_content_length_hint: hint,
+                    ..Default::default()
+                },
+            )?;
+            let mut copier = op.service().copy_dyn(op.context(), "src", "lost", args)?;
+            assert!(futures::poll!(Box::pin(copier.next())).is_pending());
+            assert_eq!(*transport.0.lock().unwrap(), expected);
+            let err = copier.close().await.unwrap_err();
+            assert!(err.is_persistent());
+            assert!(err.to_string().contains("lost PUT"));
+            assert!(copier.next().await.is_err());
+            assert_eq!(*transport.0.lock().unwrap(), expected);
+        }
         Ok(())
     }
 }

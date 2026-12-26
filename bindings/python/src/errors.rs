@@ -169,15 +169,3 @@ pub fn format_pyerr_from_write_error(err: ocore::Error) -> PyErr {
         _ => PyIOError::new_err(err.to_string()),
     }
 }
-
-/// Format a std::io::Error into a PyErr, checking if it wraps an OpenDAL error
-pub fn format_pyerr_from_io_error(err: std::io::Error) -> PyErr {
-    // Check if this io::Error wraps an OpenDAL error
-    if let Some(opendal_err) = err.get_ref().and_then(|e| e.downcast_ref::<ocore::Error>()) {
-        // If it does, format it as an OpenDAL error to preserve the error type
-        format_pyerr_impl(opendal_err)
-    } else {
-        // Otherwise, format it as a regular IO error
-        PyIOError::new_err(err.to_string())
-    }
-}

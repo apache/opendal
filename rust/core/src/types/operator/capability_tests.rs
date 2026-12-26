@@ -33,6 +33,7 @@ struct MockService {
     capability: Capability,
     calls: Arc<AtomicUsize>,
     checksum_hints: Arc<Mutex<Vec<(Operation, bool)>>>,
+    last_presign: Mutex<Option<PresignOperation>>,
     list: Option<fn(OpList) -> Result<MockLister>>,
 }
 
@@ -141,12 +142,7 @@ impl Service for MockService {
     }
 
     async fn presign(&self, _: &OperationContext, _: &str, args: OpPresign) -> Result<RpPresign> {
-        if let PresignOperation::Stat(stat) = args.operation() {
-            self.checksum_hints
-                .lock()
-                .unwrap()
-                .push((Operation::Presign, stat.checksum()));
-        }
+        *self.last_presign.lock().unwrap() = Some(args.into_parts().1);
         Err(Error::new(
             ErrorKind::Unsupported,
             "operation is not supported",
@@ -330,10 +326,7 @@ async fn test_read_and_reader_honor_capability_override() -> Result<()> {
 async fn test_checksum_metadata_hint_reaches_read_and_stat_services() -> Result<()> {
     let hints = Arc::new(Mutex::new(Vec::new()));
     let op = Operator::new(MockService {
-        capability: Capability::new()
-            .with_stat(true)
-            .with_read(true)
-            .with_presign_stat(true),
+        capability: Capability::new().with_stat(true).with_read(true),
         checksum_hints: hints.clone(),
         ..Default::default()
     })?;
@@ -341,10 +334,6 @@ async fn test_checksum_metadata_hint_reaches_read_and_stat_services() -> Result<
     let meta = op.stat_with("path").checksum(true).await?;
     assert_eq!(meta.checksum(), None);
     op.stat("path").await?;
-    op.presign_stat_with("path", Duration::from_secs(60))
-        .checksum(true)
-        .await
-        .expect_err("mock service rejects presign");
     op.read_with("path").checksum(true).await?;
     op.read("path").await?;
     let reader = op.reader_with("path").checksum(true).await?;
@@ -360,7 +349,6 @@ async fn test_checksum_metadata_hint_reaches_read_and_stat_services() -> Result<
         [
             (Operation::Stat, true),
             (Operation::Stat, false),
-            (Operation::Presign, true),
             (Operation::Read, true),
             (Operation::Read, false),
             (Operation::Read, true),
@@ -1225,6 +1213,78 @@ async fn presign_capabilities_are_independent_of_direct_operations() -> Result<(
 }
 
 #[tokio::test]
+async fn presign_forwards_stat_and_delete_options() -> Result<()> {
+    let service = Arc::new(MockService {
+        capability: Capability::new()
+            .with_presign_stat(true)
+            .with_stat_with_version(true)
+            .with_stat_with_if_modified_since(true)
+            .with_stat_with_if_unmodified_since(true)
+            .with_stat_with_if_version_match(true)
+            .with_stat_with_if_version_not_match(true)
+            .with_presign_delete(true)
+            .with_delete_with_version(true)
+            .with_delete_with_if_match(true)
+            .with_delete_with_if_none_match(true)
+            .with_delete_with_if_version_match(true)
+            .with_delete_with_if_version_not_match(true),
+        ..Default::default()
+    });
+    let op = Operator::from_parts(OperationContext::default(), service.clone());
+    let expire = Duration::from_secs(60);
+    let start = Timestamp::from_second(1_700_000_000)?;
+    let end = start + Duration::from_secs(3600);
+    for checksum in [true, false] {
+        op.presign_stat_with("file", expire)
+            .version("v2")
+            .if_version_match("v2")
+            .if_version_not_match("v1")
+            .if_modified_since(start)
+            .if_unmodified_since(end)
+            .checksum(checksum)
+            .await
+            .expect_err("mock service rejects presign");
+        let Some(PresignOperation::Stat(stat)) = service.last_presign.lock().unwrap().take() else {
+            panic!("expected a stat request");
+        };
+        assert_eq!(stat.version(), Some("v2"));
+        assert_eq!(stat.if_version_match(), Some("v2"));
+        assert_eq!(stat.if_version_not_match(), Some("v1"));
+        assert_eq!(stat.if_modified_since(), Some(start));
+        assert_eq!(stat.if_unmodified_since(), Some(end));
+        assert_eq!(stat.checksum(), checksum);
+    }
+
+    op.presign_delete_with("file", expire)
+        .version("v2")
+        .if_match("current")
+        .if_none_match("old")
+        .if_version_match("v2")
+        .if_version_not_match("v1")
+        .await
+        .expect_err("mock service rejects presign");
+    let Some(PresignOperation::Delete(delete)) = service.last_presign.lock().unwrap().take() else {
+        panic!("expected a delete request");
+    };
+    assert_eq!(delete.version(), Some("v2"));
+    assert_eq!(delete.if_match(), Some("current"));
+    assert_eq!(delete.if_none_match(), Some("old"));
+    assert_eq!(delete.if_version_match(), Some("v2"));
+    assert_eq!(delete.if_version_not_match(), Some("v1"));
+
+    let mut metadata = MetadataBuilder::unknown();
+    metadata.etag("current");
+    let err = op
+        .presign_delete_with("file", expire)
+        .if_not_changed(&metadata.build())
+        .if_match("old")
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
+    Ok(())
+}
+
+#[tokio::test]
 async fn test_presign_conditions_validate_against_capabilities() {
     let op = new_test_operator(
         Capability::new()
@@ -1232,27 +1292,6 @@ async fn test_presign_conditions_validate_against_capabilities() {
             .with_presign_read(true)
             .with_presign_delete(true),
     );
-
-    let expire = Duration::from_secs(60);
-    let stat = || op.presign_stat_with("path", expire);
-    let delete = || op.presign_delete_with("path", expire);
-    for (result, option) in [
-        (stat().if_version_match("v1").await, "if_version_match"),
-        (
-            stat().if_version_not_match("v1").await,
-            "if_version_not_match",
-        ),
-        (delete().if_none_match("etag").await, "if_none_match"),
-        (delete().if_version_match("v1").await, "if_version_match"),
-        (
-            delete().if_version_not_match("v1").await,
-            "if_version_not_match",
-        ),
-    ] {
-        let err = result.unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::Unsupported);
-        assert!(err.message().contains(option), "{err}");
-    }
 
     let err = op
         .presign_stat_options(

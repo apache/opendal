@@ -26,6 +26,7 @@ use super::core::AzblobCore;
 use super::core::ErrorContext;
 use super::core::constants::X_MS_VERSION_ID;
 use super::core::parse_error;
+use super::core::parse_error_with_code;
 use opendal_core::raw::*;
 use opendal_core::*;
 
@@ -109,11 +110,12 @@ impl oio::AppendWrite for AzblobWriter {
                 Ok(parse_content_length(headers)?.unwrap_or_default())
             }
             StatusCode::NOT_FOUND => {
-                let err = parse_error(
+                let (err, code) = parse_error_with_code(
                     ErrorContext::new(ServiceOperation("GetBlobProperties")),
                     resp,
                 );
-                if err.kind() != ErrorKind::NotFound {
+                if err.kind() != ErrorKind::NotFound || code.as_deref() == Some("ContainerNotFound")
+                {
                     return Err(err);
                 }
                 if self.op.if_match().is_some() {
@@ -185,10 +187,11 @@ impl oio::AppendWrite for AzblobWriter {
                     Ok(meta)
                 }
                 _ => {
-                    let err = parse_error(error_ctx, resp);
+                    let (err, code) = parse_error_with_code(error_ctx, resp);
                     if include_conditions
                         && self.op.if_match().is_some()
                         && err.kind() == ErrorKind::NotFound
+                        && code.as_deref() != Some("ContainerNotFound")
                     {
                         Err(Error::new(
                             ErrorKind::ConditionNotMatch,
@@ -228,13 +231,14 @@ impl oio::AppendWrite for AzblobWriter {
                 } else {
                     ErrorContext::new(ServiceOperation("AppendBlock"))
                 };
-                let err = parse_error(
+                let (err, code) = parse_error_with_code(
                     error_ctx.with_request_crc64(self.op.checksum().is_some()),
                     resp,
                 );
                 if include_conditions
                     && self.op.if_match().is_some()
                     && err.kind() == ErrorKind::NotFound
+                    && code.as_deref() != Some("ContainerNotFound")
                 {
                     Err(Error::new(
                         ErrorKind::ConditionNotMatch,
@@ -697,28 +701,50 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn append_with_if_match_rejects_missing_blob_without_initializing() {
-        let transport = ScriptedTransport::new(vec![
-            Response::builder()
-                .status(StatusCode::NOT_FOUND)
-                .header("x-ms-error-code", "BlobNotFound")
-                .body(Bytes::new())
-                .unwrap(),
-        ]);
-        let requests = transport.requests.clone();
-        let op = test_operator(transport);
+    async fn append_with_if_match_distinguishes_missing_blob_from_missing_container() {
+        for (code, expected) in [
+            ("BlobNotFound", ErrorKind::ConditionNotMatch),
+            ("ContainerNotFound", ErrorKind::NotFound),
+        ] {
+            // The target can disappear after the initial offset check.
+            for (body, methods) in [
+                ("hello", vec![Method::HEAD]),
+                ("hello", vec![Method::HEAD, Method::PUT]),
+                ("", vec![Method::HEAD, Method::HEAD]),
+            ] {
+                let mut responses = Vec::new();
+                if methods.len() == 2 {
+                    responses.push(
+                        Response::builder()
+                            .status(StatusCode::OK)
+                            .header("x-ms-blob-type", "AppendBlob")
+                            .header("content-length", "3")
+                            .body(Bytes::new())
+                            .unwrap(),
+                    );
+                }
+                responses.push(
+                    Response::builder()
+                        .status(StatusCode::NOT_FOUND)
+                        .header("x-ms-error-code", code)
+                        .body(Bytes::new())
+                        .unwrap(),
+                );
+                let transport = ScriptedTransport::new(responses);
+                let requests = transport.requests.clone();
+                let op = test_operator(transport);
 
-        let err = op
-            .write_with("missing.log", "hello")
-            .append(true)
-            .if_match("\"etag-1\"")
-            .await
-            .expect_err("append with if_match on missing blob must fail");
-        assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
-
-        let recorded = requests.lock().unwrap();
-        assert_eq!(recorded.len(), 1);
-        assert_eq!(recorded[0].method, Method::HEAD);
+                let err = op
+                    .write_with("missing.log", body)
+                    .append(true)
+                    .if_match("\"etag-1\"")
+                    .await
+                    .expect_err("append with if_match must fail");
+                assert_eq!(err.kind(), expected, "{code} after {methods:?}");
+                let recorded = requests.lock().unwrap();
+                assert!(recorded.iter().map(|r| &r.method).eq(&methods));
+            }
+        }
     }
 
     #[tokio::test]

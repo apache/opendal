@@ -155,7 +155,7 @@ impl Builder for LakefsBuilder {
 
         Ok(LakefsBackend {
             core: Arc::new(LakefsCore {
-                info: ServiceInfo::new(LAKEFS_SCHEME, "", ""),
+                info: ServiceInfo::new(LAKEFS_SCHEME, &root, &repository),
                 capability: Capability::new()
                     .with_stat(true)
                     .with_list(true)

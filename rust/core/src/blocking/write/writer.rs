@@ -106,11 +106,7 @@ impl Writer {
 
     /// Convert writer into [`StdWriter`] which implements [`std::io::Write`],
     pub fn into_std_write(mut self) -> StdWriter {
-        let inner = self
-            .inner
-            .take()
-            .ok_or_else(|| Error::new(ErrorKind::Unexpected, "writer has been dropped"))
-            .expect("writer has been dropped");
+        let inner = self.inner.take().expect("writer has been dropped");
 
         StdWriter::new(self.handle.clone(), inner)
     }

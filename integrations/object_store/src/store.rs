@@ -3109,11 +3109,6 @@ mod tests {
         }
     }
 
-    /// A layer that controls list metadata and counts stat calls.
-    ///
-    /// `Missing` lists files without `last_modified`, `etag`, or a known
-    /// size, like an incomplete list entry. `Complete` provides the full
-    /// metadata in list, so the store must not issue a stat for those entries.
     #[tokio::test]
     async fn test_get_ranges_gap_configuration() {
         use std::sync::Mutex as StdMutex;

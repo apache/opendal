@@ -455,88 +455,41 @@ impl Service for GdriveBackend {
         Ok(oio::OneShotCopier::new(async move {
             let source = build_absolute_path(&core.root, &from);
             let target = build_absolute_path(&core.root, &to);
-            let resp = core.gdrive_copy(&ctx, &from, &to).await?;
-
-            match resp.status() {
-                StatusCode::OK => {
-                    let body = resp.into_body();
-                    let meta: GdriveFile = serde_json::from_reader(body.reader())
-                        .map_err(new_json_deserialize_error)?;
-
-                    let to_path = build_absolute_path(&core.root, &to);
-                    let is_dir = meta.mime_type == "application/vnd.google-apps.folder";
-                    let metadata = if is_dir {
-                        MetadataBuilder::dir()
-                    } else {
-                        let size = meta.size.as_deref().ok_or_else(|| {
-                            Error::new(
-                                ErrorKind::Unexpected,
-                                "gdrive copy response does not contain file size",
-                            )
-                        })?;
-                        MetadataBuilder::file(size.parse::<u64>().map_err(|e| {
-                            Error::new(ErrorKind::Unexpected, "parse content length").set_source(e)
-                        })?)
-                    };
-
-                    if is_dir {
-                        core.cache_dir_id(&to_path, &meta.id).await;
-                    } else {
-                        core.cache_file_id(&to_path, &meta.id).await;
-                    }
-                    let metadata = metadata.build();
-                    core.record_recent_upsert(&to_path, metadata.clone()).await;
-
-                    Ok(metadata)
-                }
-                StatusCode::NOT_FOUND => {
-                    core.refresh_path(&source).await;
-                    core.refresh_path(&target).await;
-                    let resp = core.gdrive_copy(&ctx, &from, &to).await?;
-                    match resp.status() {
-                        StatusCode::OK => {
-                            let body = resp.into_body();
-                            let meta: GdriveFile = serde_json::from_reader(body.reader())
-                                .map_err(new_json_deserialize_error)?;
-
-                            let to_path = build_absolute_path(&core.root, &to);
-                            let is_dir = meta.mime_type == "application/vnd.google-apps.folder";
-                            let metadata = if is_dir {
-                                MetadataBuilder::dir()
-                            } else {
-                                let size = meta.size.as_deref().ok_or_else(|| {
-                                    Error::new(
-                                        ErrorKind::Unexpected,
-                                        "gdrive copy response does not contain file size",
-                                    )
-                                })?;
-                                MetadataBuilder::file(size.parse::<u64>().map_err(|e| {
-                                    Error::new(ErrorKind::Unexpected, "parse content length")
-                                        .set_source(e)
-                                })?)
-                            };
-
-                            if is_dir {
-                                core.cache_dir_id(&to_path, &meta.id).await;
-                            } else {
-                                core.cache_file_id(&to_path, &meta.id).await;
-                            }
-                            let metadata = metadata.build();
-                            core.record_recent_upsert(&to_path, metadata.clone()).await;
-
-                            Ok(metadata)
-                        }
-                        _ => Err(parse_error(
-                            ErrorContext::new(ServiceOperation("CopyFile")),
-                            resp,
-                        )),
-                    }
-                }
-                _ => Err(parse_error(
+            let mut resp = core.gdrive_copy(&ctx, &from, &to).await?;
+            if resp.status() == StatusCode::NOT_FOUND {
+                core.refresh_path(&source).await;
+                core.refresh_path(&target).await;
+                resp = core.gdrive_copy(&ctx, &from, &to).await?;
+            }
+            if resp.status() != StatusCode::OK {
+                return Err(parse_error(
                     ErrorContext::new(ServiceOperation("CopyFile")),
                     resp,
-                )),
+                ));
             }
+
+            let meta: GdriveFile = serde_json::from_reader(resp.into_body().reader())
+                .map_err(new_json_deserialize_error)?;
+            let metadata = if meta.mime_type == "application/vnd.google-apps.folder" {
+                core.cache_dir_id(&target, &meta.id).await;
+                MetadataBuilder::dir()
+            } else {
+                let size = meta.size.as_deref().ok_or_else(|| {
+                    Error::new(
+                        ErrorKind::Unexpected,
+                        "gdrive copy response does not contain file size",
+                    )
+                })?;
+                let size = size.parse::<u64>().map_err(|e| {
+                    Error::new(ErrorKind::Unexpected, "parse content length").set_source(e)
+                })?;
+                core.cache_file_id(&target, &meta.id).await;
+                MetadataBuilder::file(size)
+            };
+            let metadata = metadata.build();
+            core.record_recent_upsert(&target, metadata.clone()).await;
+
+            Ok(metadata)
         }))
     }
 
@@ -556,108 +509,40 @@ impl Service for GdriveBackend {
             .await?;
         // Only trash the destination after resolving the source, once across retries.
         self.core.trash_path_if_exists(ctx, &target).await?;
-        let resp = ctx.http_transport().send(req).await?;
-
-        let status = resp.status();
-
-        match status {
-            StatusCode::OK => {
-                let body = resp.into_body();
-                let meta: GdriveFile =
-                    serde_json::from_reader(body.reader()).map_err(new_json_deserialize_error)?;
-
-                let source_path = if meta.mime_type == "application/vnd.google-apps.folder" {
-                    normalize_dir_path(&build_absolute_path(&self.core.root, from))
-                } else {
-                    build_absolute_path(&self.core.root, from)
-                };
-                let target_path = if meta.mime_type == "application/vnd.google-apps.folder" {
-                    normalize_dir_path(&build_absolute_path(&self.core.root, to))
-                } else {
-                    build_absolute_path(&self.core.root, to)
-                };
-                let is_dir = meta.mime_type == "application/vnd.google-apps.folder";
-                let metadata = metadata_from_gdrive_file(&meta)?;
-
-                if is_dir {
-                    self.core.invalidate_dir_id(&source_path).await;
-                    self.core.cache_dir_id(&target_path, &meta.id).await;
-                } else {
-                    self.core.invalidate_file_id(&source_path).await;
-                    self.core.cache_file_id(&target_path, &meta.id).await;
-                }
-                self.core
-                    .record_recent_delete(
-                        &source_path,
-                        if is_dir {
-                            EntryMode::DIR
-                        } else {
-                            EntryMode::FILE
-                        },
-                    )
-                    .await;
-                self.core.record_recent_upsert(&target_path, metadata).await;
-
-                Ok(RpRename::default())
-            }
-            StatusCode::NOT_FOUND => {
-                self.core.refresh_path(&target).await;
-                let req = self
-                    .core
-                    .build_rename_request(ctx, &source, &target)
-                    .await?;
-                let resp = ctx.http_transport().send(req).await?;
-
-                if resp.status() != StatusCode::OK {
-                    return Err(parse_error(
-                        ErrorContext::new(ServiceOperation("MoveFile")),
-                        resp,
-                    ));
-                }
-
-                let body = resp.into_body();
-                let meta: GdriveFile =
-                    serde_json::from_reader(body.reader()).map_err(new_json_deserialize_error)?;
-
-                let source_path = if meta.mime_type == "application/vnd.google-apps.folder" {
-                    normalize_dir_path(&build_absolute_path(&self.core.root, from))
-                } else {
-                    build_absolute_path(&self.core.root, from)
-                };
-                let target_path = if meta.mime_type == "application/vnd.google-apps.folder" {
-                    normalize_dir_path(&build_absolute_path(&self.core.root, to))
-                } else {
-                    build_absolute_path(&self.core.root, to)
-                };
-                let is_dir = meta.mime_type == "application/vnd.google-apps.folder";
-                let metadata = metadata_from_gdrive_file(&meta)?;
-
-                if is_dir {
-                    self.core.invalidate_dir_id(&source_path).await;
-                    self.core.cache_dir_id(&target_path, &meta.id).await;
-                } else {
-                    self.core.invalidate_file_id(&source_path).await;
-                    self.core.cache_file_id(&target_path, &meta.id).await;
-                }
-                self.core
-                    .record_recent_delete(
-                        &source_path,
-                        if is_dir {
-                            EntryMode::DIR
-                        } else {
-                            EntryMode::FILE
-                        },
-                    )
-                    .await;
-                self.core.record_recent_upsert(&target_path, metadata).await;
-
-                Ok(RpRename::default())
-            }
-            _ => Err(parse_error(
+        let mut resp = ctx.http_transport().send(req).await?;
+        if resp.status() == StatusCode::NOT_FOUND {
+            self.core.refresh_path(&target).await;
+            let req = self
+                .core
+                .build_rename_request(ctx, &source, &target)
+                .await?;
+            resp = ctx.http_transport().send(req).await?;
+        }
+        if resp.status() != StatusCode::OK {
+            return Err(parse_error(
                 ErrorContext::new(ServiceOperation("MoveFile")),
                 resp,
-            )),
+            ));
         }
+
+        let meta: GdriveFile = serde_json::from_reader(resp.into_body().reader())
+            .map_err(new_json_deserialize_error)?;
+        let metadata = metadata_from_gdrive_file(&meta)?;
+        let (source, target, mode) = if meta.mime_type == "application/vnd.google-apps.folder" {
+            let source = normalize_dir_path(&source);
+            let target = normalize_dir_path(&target);
+            self.core.invalidate_dir_id(&source).await;
+            self.core.cache_dir_id(&target, &meta.id).await;
+            (source, target, EntryMode::DIR)
+        } else {
+            self.core.invalidate_file_id(&source).await;
+            self.core.cache_file_id(&target, &meta.id).await;
+            (source, target, EntryMode::FILE)
+        };
+        self.core.record_recent_delete(&source, mode).await;
+        self.core.record_recent_upsert(&target, metadata).await;
+
+        Ok(RpRename::default())
     }
 
     async fn presign(

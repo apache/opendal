@@ -210,6 +210,27 @@ describe('entrypoint exports parity', () => {
     expect(cjs.ErrorKind).toBe(esm.ErrorKind)
   })
 
+  test('LoggingLayer options type-check with string levels and LogLevel under isolatedModules', () => {
+    const source = `
+      import { LoggingLayer, LogLevel } from 'opendal'
+
+      new LoggingLayer({
+        level: 'warn',
+        onLog(event) {
+          const level: 'debug' | 'warn' | 'error' = event.level
+          void level
+        },
+      })
+      new LoggingLayer({ level: LogLevel.Warn, onLog(event) { void event.level } })
+    `
+    const diagnostics = typeCheckModule('__logging_layer_options_typecheck__.mts', source, {
+      isolatedModules: true,
+    })
+    expect(diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'))).toEqual([])
+    expect(esm.LogLevel.Warn).toBe('warn')
+    expect(cjs.LogLevel).toBe(esm.LogLevel)
+  })
+
   test.each(['import', 'require'])('loading %s first preserves stream methods across entrypoints', (first) => {
     const script = `
       import assert from 'node:assert/strict'

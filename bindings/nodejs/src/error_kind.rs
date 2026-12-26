@@ -19,6 +19,7 @@
 
 /// The kind of failure reported by an OpenDAL error.
 #[napi(string_enum)]
+#[derive(Clone, Copy, Debug)]
 pub enum ErrorKind {
     Unexpected,
     Unsupported,

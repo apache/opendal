@@ -547,3 +547,4 @@ module.exports.TimeoutLayer = nativeBinding.TimeoutLayer
 module.exports.Writer = nativeBinding.Writer
 module.exports.EntryMode = nativeBinding.EntryMode
 module.exports.ErrorKind = nativeBinding.ErrorKind
+module.exports.LogLevel = nativeBinding.LogLevel

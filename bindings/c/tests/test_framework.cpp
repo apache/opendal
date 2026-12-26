@@ -316,35 +316,3 @@ void opendal_print_test_summary()
         printf("\nAll tests PASSED!\n");
     }
 }
-
-opendal_test_data* opendal_test_data_new(const char* path,
-    const char* content)
-{
-    opendal_test_data* data = (opendal_test_data*)malloc(sizeof(opendal_test_data));
-    if (!data)
-        return NULL;
-
-    data->path = strdup(path);
-
-    size_t content_len = strlen(content);
-    data->content.data = (uint8_t*)malloc(content_len);
-    data->content.len = content_len;
-    data->content.capacity = content_len;
-    memcpy(data->content.data, content, content_len);
-
-    return data;
-}
-
-void opendal_test_data_free(opendal_test_data* data)
-{
-    if (!data)
-        return;
-
-    if (data->path) {
-        free(data->path);
-    }
-    if (data->content.data) {
-        free(data->content.data);
-    }
-    free(data);
-}

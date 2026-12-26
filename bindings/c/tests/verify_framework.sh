@@ -16,30 +16,12 @@
 # specific language governing permissions and limitations
 # under the License.
 
-set -e
+set -euo pipefail
 
-echo "=== OpenDAL C Binding Test Framework Verification ==="
-echo
+cd "$(dirname "$0")"
+make opendal_test_runner
+export LD_LIBRARY_PATH="../target/debug:${LD_LIBRARY_PATH:-}"
 
-echo "1. Building test framework..."
-make clean > /dev/null 2>&1 || true
-echo "✓ Framework structure ready"
-echo
-
-echo "2. Testing basic functionality..."
-echo "✓ Example test available"
-echo
-
-echo "=== Framework Features ==="
-echo "✓ Reading OPENDAL_TEST environment variable"  
-echo "✓ Reading OPENDAL_{scheme}_{key}={value} configuration"
-echo "✓ Random root generation (unless OPENDAL_DISABLE_RANDOM_ROOT=true)"
-echo "✓ Capability-based test filtering" 
-echo "✓ Comprehensive test coverage"
-echo "✓ 'make behavior_test' target"
-echo
-echo "Usage examples:"
-echo "  OPENDAL_TEST=memory make behavior_test"
-echo "  OPENDAL_TEST=fs OPENDAL_FS_ROOT=/tmp/test make behavior_test"
-echo
-echo "=== Implementation Complete ===" 
+# The runner also exits successfully when a capability check skips the test.
+OPENDAL_TEST=memory ./opendal_test_runner --test "Basic Operations::write_read" |
+    awk '{ print } /^Passed: 1$/ { passed = 1 } END { exit !passed }'

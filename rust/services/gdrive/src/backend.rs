@@ -411,12 +411,7 @@ impl Service for GdriveBackend {
 
     fn write(&self, ctx: &OperationContext, path: &str, _: OpWrite) -> Result<Self::Writer> {
         let path = build_absolute_path(&self.core.root, path);
-        Ok(GdriveWriter::new(
-            self.core.clone(),
-            ctx.clone(),
-            path,
-            None,
-        ))
+        Ok(GdriveWriter::new(self.core.clone(), ctx.clone(), path))
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {

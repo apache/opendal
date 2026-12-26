@@ -223,11 +223,6 @@ impl GdriveCore {
                 {
                     return None;
                 }
-                if let Some(latest_entry) = lookup_recent_entry(&recent_entries.entries, path)
-                    && latest_entry.expires_at > entry.expires_at
-                {
-                    return None;
-                }
                 if recent_entry_in_scope(scope_path, path, metadata.mode(), recursive) {
                     Some((path.clone(), metadata))
                 } else {

@@ -111,12 +111,11 @@ impl<Q: GdrivePathQueryer> GdrivePathIndex<Q> {
         &self,
         ctx: &OperationContext,
         chain: Vec<String>,
-        start_index: usize,
         start_id: String,
     ) -> Result<Option<String>> {
         let mut current_id = start_id;
 
-        for path in chain.into_iter().skip(start_index) {
+        for path in chain {
             let name = get_basename(&path);
             current_id = match self.query.query(ctx, &current_id, name).await? {
                 Some(id) => {
@@ -187,17 +186,11 @@ impl<Q: GdrivePathQueryer> GdrivePathIndex<Q> {
         }
 
         let (start_id, missing_paths) = self.lookup_resolve_plan(ctx, path).await?;
-        match start_id {
-            Some(start_id) => {
-                self.resolve_from_chain(ctx, missing_paths, 0, start_id)
-                    .await
-            }
-            None => {
-                let root_id = self.root_id(ctx).await?;
-                self.resolve_from_chain(ctx, missing_paths, 0, root_id)
-                    .await
-            }
-        }
+        let start_id = match start_id {
+            Some(id) => id,
+            None => self.root_id(ctx).await?,
+        };
+        self.resolve_from_chain(ctx, missing_paths, start_id).await
     }
 
     /// Insert or replace a file mapping.

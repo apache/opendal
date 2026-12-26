@@ -24,32 +24,67 @@ from opendal.exceptions import ConditionNotMatch, Unsupported
 VERSION_CONDITIONS = ("if_version_match", "if_version_not_match")
 
 
+@pytest.fixture
+def stat_file(operator):
+    path = f"test_stat_{uuid4()}.txt"
+    operator.write(path, b"first")
+    version = None
+    try:
+        meta = operator.stat(path)
+        version = meta.version
+        yield path, meta
+    finally:
+        cap = operator.capability()
+        if cap.delete_with_version and version is not None:
+            operator.delete(path, version=version)
+        elif cap.delete:
+            operator.delete(path)
+
+
+@pytest.fixture
+def previous_version(operator, stat_file):
+    path, meta = stat_file
+    if meta.version is None:
+        pytest.skip("backend does not return version")
+    operator.write(path, b"second")
+    current = None
+    try:
+        current = operator.stat(path).version
+        assert current is not None
+        assert current != meta.version
+        yield path, meta.version
+    finally:
+        if operator.capability().delete_with_version:
+            operator.delete(path, version=current)
+
+
 @pytest.mark.need_capability("write", "stat", "stat_with_if_match")
-def test_stat_accepts_if_match_param(service_name, operator, async_operator):
-    path = f"test_stat_if_match_{uuid4()}.txt"
-    operator.write(path, b"test content")
-    meta = operator.stat(path)
-    etag = meta.etag
-    if etag is None:
+def test_stat_if_match(operator, stat_file):
+    path, meta = stat_file
+    if meta.etag is None:
         pytest.skip("backend does not return etag")
-    operator.stat(path, if_match=etag)
+    matched = operator.stat(path, if_match=meta.etag)
+    assert matched.etag == meta.etag
+    with pytest.raises(ConditionNotMatch):
+        operator.stat(path, if_match='"different"')
 
 
 @pytest.mark.need_capability("write", "stat", "stat_with_if_none_match")
-def test_stat_accepts_if_none_match_param(service_name, operator, async_operator):
-    path = f"test_stat_if_none_match_{uuid4()}.txt"
-    operator.write(path, b"test content")
-    operator.stat(path, if_none_match="etag456")
+def test_stat_if_none_match(operator, stat_file):
+    path, meta = stat_file
+    matched = operator.stat(path, if_none_match='"different"')
+    assert matched.content_length == len(b"first")
+    if meta.etag is not None:
+        with pytest.raises(ConditionNotMatch):
+            operator.stat(path, if_none_match=meta.etag)
 
 
 @pytest.mark.need_capability("write", "stat", "stat_with_version")
-def test_stat_accepts_version_param(service_name, operator, async_operator):
-    path = f"test_stat_version_{uuid4()}.txt"
-    operator.write(path, b"test content")
-    meta = operator.stat(path)
-    if meta.version is None:
-        pytest.skip("backend does not return version")
-    operator.stat(path, version=meta.version)
+def test_stat_version(operator, previous_version):
+    path, version = previous_version
+    selected = operator.stat(path, version=version)
+    assert selected.version == version
+    assert selected.content_length == len(b"first")
 
 
 @pytest.mark.need_capability("write", "stat")
@@ -62,37 +97,34 @@ def test_stat_default_params_unchanged(service_name, operator, async_operator):
 
 @pytest.mark.need_capability("write", "stat", "stat_with_if_match")
 @pytest.mark.asyncio
-async def test_async_stat_accepts_if_match_param(
-    service_name, operator, async_operator
-):
-    path = f"test_async_stat_if_match_{uuid4()}.txt"
-    await async_operator.write(path, b"test content")
-    meta = await async_operator.stat(path)
-    etag = meta.etag
-    if etag is None:
+async def test_async_stat_if_match(async_operator, stat_file):
+    path, meta = stat_file
+    if meta.etag is None:
         pytest.skip("backend does not return etag")
-    await async_operator.stat(path, if_match=etag)
+    matched = await async_operator.stat(path, if_match=meta.etag)
+    assert matched.etag == meta.etag
+    with pytest.raises(ConditionNotMatch):
+        await async_operator.stat(path, if_match='"different"')
 
 
 @pytest.mark.need_capability("write", "stat", "stat_with_if_none_match")
 @pytest.mark.asyncio
-async def test_async_stat_accepts_if_none_match_param(
-    service_name, operator, async_operator
-):
-    path = f"test_async_stat_if_none_match_{uuid4()}.txt"
-    await async_operator.write(path, b"test content")
-    await async_operator.stat(path, if_none_match="etag456")
+async def test_async_stat_if_none_match(async_operator, stat_file):
+    path, meta = stat_file
+    matched = await async_operator.stat(path, if_none_match='"different"')
+    assert matched.content_length == len(b"first")
+    if meta.etag is not None:
+        with pytest.raises(ConditionNotMatch):
+            await async_operator.stat(path, if_none_match=meta.etag)
 
 
 @pytest.mark.need_capability("write", "stat", "stat_with_version")
 @pytest.mark.asyncio
-async def test_async_stat_accepts_version_param(service_name, operator, async_operator):
-    path = f"test_async_stat_version_{uuid4()}.txt"
-    await async_operator.write(path, b"test content")
-    meta = await async_operator.stat(path)
-    if meta.version is None:
-        pytest.skip("backend does not return version")
-    await async_operator.stat(path, version=meta.version)
+async def test_async_stat_version(async_operator, previous_version):
+    path, version = previous_version
+    selected = await async_operator.stat(path, version=version)
+    assert selected.version == version
+    assert selected.content_length == len(b"first")
 
 
 @pytest.mark.need_capability("write", "stat", "delete")

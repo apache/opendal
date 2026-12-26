@@ -19,7 +19,7 @@ from uuid import uuid4
 
 import pytest
 
-from opendal.exceptions import ConditionNotMatch, ConfigInvalid, Unsupported
+from opendal.exceptions import ConditionNotMatch, ConfigInvalid, NotFound, Unsupported
 
 DELETE_CONDITIONS = ("if_none_match", "if_version_match", "if_version_not_match")
 
@@ -30,55 +30,88 @@ def has_identity(meta):
     )
 
 
-@pytest.mark.need_capability(
-    "write", "delete", "delete_with_version", "stat_with_version"
-)
-def test_delete_accepts_version_param(service_name, operator, async_operator):
+@pytest.fixture
+def versioned_file(operator):
     path = f"test_delete_version_{uuid4()}.txt"
-    operator.write(path, b"test content")
-    meta = operator.stat(path)
-    if meta.version is None:
+    operator.write(path, b"first")
+    first = operator.stat(path).version
+    if first is None:
+        operator.delete(path)
         pytest.skip("backend does not return version")
-    operator.delete(path, version=meta.version)
+    operator.write(path, b"second")
+    current = operator.stat(path).version
+    try:
+        assert current is not None
+        assert current != first
+        assert operator.stat(path, version=first).version == first
+        yield path, first, current
+    finally:
+        operator.delete(path, version=current)
 
 
-@pytest.mark.need_capability("write", "delete", "delete_with_recursive")
-def test_delete_accepts_recursive_param(service_name, operator, async_operator):
-    path = f"test_delete_recursive_{uuid4()}.txt"
+@pytest.mark.need_capability(
+    "write", "stat", "delete", "delete_with_version", "stat_with_version"
+)
+def test_delete_version(operator, versioned_file):
+    path, first, current = versioned_file
+    operator.delete(path, version=first)
+    with pytest.raises(NotFound):
+        operator.stat(path, version=first)
+    assert operator.stat(path).version == current
+
+
+@pytest.mark.need_capability("write", "stat", "delete", "delete_with_recursive")
+@pytest.mark.parametrize("suffix", ["", "/nested/file.txt"])
+def test_delete_recursive(operator, suffix):
+    base = f"test_delete_recursive_{uuid4()}"
+    path = base + suffix
     operator.write(path, b"test content")
-    operator.delete(path, recursive=True)
+    assert operator.exists(path)
+    operator.delete(base + "/" if suffix else base, recursive=True)
+    assert not operator.exists(path)
 
 
-@pytest.mark.need_capability("write", "delete")
-def test_delete_default_params_unchanged(service_name, operator, async_operator):
+@pytest.mark.need_capability("write", "stat", "delete")
+def test_delete_default_params_unchanged(operator):
     path = f"test_delete_default_{uuid4()}.txt"
     operator.write(path, b"test content")
+    assert operator.exists(path)
     operator.delete(path)
+    assert not operator.exists(path)
 
 
 @pytest.mark.need_capability(
-    "write", "delete", "delete_with_version", "stat_with_version"
+    "write", "stat", "delete", "delete_with_version", "stat_with_version"
 )
 @pytest.mark.asyncio
-async def test_async_delete_accepts_version_param(
-    service_name, operator, async_operator
-):
-    path = f"test_async_delete_version_{uuid4()}.txt"
-    await async_operator.write(path, b"test content")
-    meta = await async_operator.stat(path)
-    if meta.version is None:
-        pytest.skip("backend does not return version")
-    await async_operator.delete(path, version=meta.version)
+async def test_async_delete_version(async_operator, versioned_file):
+    path, first, current = versioned_file
+    await async_operator.delete(path, version=first)
+    with pytest.raises(NotFound):
+        await async_operator.stat(path, version=first)
+    assert (await async_operator.stat(path)).version == current
 
 
-@pytest.mark.need_capability("write", "delete", "delete_with_recursive")
+@pytest.mark.need_capability("write", "stat", "delete", "delete_with_recursive")
+@pytest.mark.parametrize("suffix", ["", "/nested/file.txt"])
 @pytest.mark.asyncio
-async def test_async_delete_accepts_recursive_param(
-    service_name, operator, async_operator
-):
-    path = f"test_async_delete_recursive_{uuid4()}.txt"
+async def test_async_delete_recursive(async_operator, suffix):
+    base = f"test_delete_recursive_{uuid4()}"
+    path = base + suffix
     await async_operator.write(path, b"test content")
-    await async_operator.delete(path, recursive=True)
+    assert await async_operator.exists(path)
+    await async_operator.delete(base + "/" if suffix else base, recursive=True)
+    assert not await async_operator.exists(path)
+
+
+@pytest.mark.need_capability("write", "stat", "delete")
+@pytest.mark.asyncio
+async def test_async_delete_default_params_unchanged(async_operator):
+    path = f"test_delete_default_{uuid4()}.txt"
+    await async_operator.write(path, b"test content")
+    assert await async_operator.exists(path)
+    await async_operator.delete(path)
+    assert not await async_operator.exists(path)
 
 
 @pytest.mark.need_capability("write", "stat", "delete")

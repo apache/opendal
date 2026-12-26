@@ -66,10 +66,14 @@ h4 {
 }
 
 /* Tabs/Prism code surfaces align to the system. */
-.theme-code-block,
-pre[class*="language-"] {
+.theme-code-block {
   border: 1px solid var(--odl-code-border);
   border-radius: var(--odl-radius-md);
+}
+
+.theme-code-block pre[class*="language-"] {
+  border: 0;
+  border-radius: 0;
 }
 
 /* The signature OpenDAL bar: a sharp solid rectangle used as a structural marker. */

@@ -1,7 +1,7 @@
 ---
 title: "Apache OpenDAL™ Beijing Meetup 1st"
 date: 2024-09-09
-tags: [announcement]
+tags: [community]
 description: "The first Apache OpenDAL Beijing meetup on September 14, 2024 brings users and contributors together for talks and group discussions."
 authors: xuanwo
 ---

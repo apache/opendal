@@ -2,7 +2,7 @@
 title: "Apache OpenDAL™ participates in Open Source Promotion Plan 2024"
 date: 2024-04-30
 slug: apache-opendal-participates-in-ospp-2024
-tags: [announcement]
+tags: [community]
 description: "Explore Apache OpenDAL project ideas and learn how to participate in the 2024 Open Source Promotion Plan."
 authors: xuanwo
 ---

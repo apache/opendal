@@ -17,10 +17,16 @@
 
 xuanwo:
   name: Xuanwo
+  title: Apache OpenDAL PMC
   url: https://github.com/Xuanwo
+  image_url: /img/authors/xuanwo.jpg
 psiace:
   name: PsiACE
+  title: Apache OpenDAL PMC
   url: https://github.com/PsiACE
+  image_url: /img/authors/psiace.jpg
 tison:
   name: tison
+  title: ScopeDB · Apache OpenDAL PMC
   url: https://github.com/tisonkun
+  image_url: /img/authors/tison.jpg

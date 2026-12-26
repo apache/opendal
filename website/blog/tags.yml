@@ -1,0 +1,41 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+use-case:
+  label: Use Case
+  permalink: /use-case
+  description: How teams run Apache OpenDAL in production — architecture, trade-offs, and lessons learned.
+
+engineering:
+  label: Engineering
+  permalink: /engineering
+  description: Deep dives into OpenDAL's design and internal implementation, written by its maintainers.
+
+release:
+  label: Release
+  permalink: /release
+  description: Major releases, roadmaps, and the OwO series on what shipped and what comes next.
+
+community:
+  label: Community
+  permalink: /community
+  description: Community events, meetups, GSoC, OSPP, and contributor programs.
+
+announcement:
+  label: Announcement
+  permalink: /announcement
+  description: Project milestones, Apache governance news, and subproject announcements.

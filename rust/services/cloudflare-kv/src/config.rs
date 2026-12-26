@@ -27,6 +27,7 @@ use super::backend::CloudflareKvBuilder;
 
 /// Cloudflare KV Service Support.
 #[derive(Default, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CloudflareKvConfig {
     /// The token used to authenticate with CloudFlare.
     pub api_token: Option<String>,

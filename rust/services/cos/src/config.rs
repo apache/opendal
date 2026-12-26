@@ -30,6 +30,7 @@ use super::backend::CosBuilder;
 /// Tencent-Cloud COS services support.
 #[derive(Default, Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(default)]
+#[non_exhaustive]
 pub struct CosConfig {
     /// Root of this backend.
     pub root: Option<String>,

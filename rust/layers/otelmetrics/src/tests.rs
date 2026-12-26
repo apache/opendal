@@ -27,13 +27,12 @@ use opentelemetry_sdk::metrics::{InMemoryMetricExporter, PeriodicReader, SdkMete
 use super::OtelMetricsLayer;
 
 fn base_labels() -> observe::MetricLabels {
-    observe::MetricLabels {
-        scheme: "s3",
-        namespace: "bucket".into(),
-        root: "/prefix/".into(),
-        operation: "read",
-        ..Default::default()
-    }
+    let mut labels = observe::MetricLabels::default();
+    labels.scheme = "s3";
+    labels.namespace = "bucket".into();
+    labels.root = "/prefix/".into();
+    labels.operation = "read";
+    labels
 }
 
 fn new_test_layer() -> (OtelMetricsLayer, InMemoryMetricExporter, SdkMeterProvider) {

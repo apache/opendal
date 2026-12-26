@@ -22,6 +22,7 @@ use super::backend::CacacheBuilder;
 
 /// cacache service support.
 #[derive(Default, Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CacacheConfig {
     /// That path to the cacache data directory.
     pub datadir: Option<String>,

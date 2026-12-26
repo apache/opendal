@@ -28,9 +28,26 @@ returns an error.
 
 `opendal_layer_observe_metrics_common::MetricLabels` has a new public field,
 `http_method: Option<&'static str>`. Storage operations set it to `None`.
-A struct literal or pattern that names every field and has no
-`..` no longer compiles. In a literal, add `http_method: None` or end it with
-`..Default::default()`. In a pattern, add `http_method` or end it with `..`.
+The struct is also `#[non_exhaustive]` now, as described in the next section.
+
+## Build service configs from `Default`
+
+`AzblobConfig`, `AzdlsConfig`, `AzfileConfig`, `CacacheConfig`,
+`CloudflareKvConfig`, `CompfsConfig`, `CosConfig`, and `DbfsConfig` are now
+`#[non_exhaustive]`, like the other service configs. So are
+`opendal_layer_observe_metrics_common::MetricLabels` and
+`opendal_service_azure_common::AzureStorageConfig`. Struct literals outside the
+defining crate no longer compile, even with `..Default::default()`. Start from
+the default value and set the fields. End patterns with `..`.
+
+```diff
+-let config = CosConfig {
+-    bucket: Some("bucket".to_string()),
+-    ..Default::default()
+-};
++let mut config = CosConfig::default();
++config.bucket = Some("bucket".to_string());
+```
 
 ## Use `BufferCursor` to seek within a `Buffer`
 

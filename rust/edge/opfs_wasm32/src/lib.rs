@@ -53,6 +53,14 @@ mod tests {
     #[wasm_bindgen_test]
     async fn test_create_directory_handle() {
         let op = new_operator();
+        op.create_dir("/").await.expect("origin root");
+
+        let root = "create-dir/nested/";
+        let rooted = Operator::new(Opfs::default().root(root)).expect("config");
+        rooted.create_dir("/").await.expect("create root");
+        assert!(op.exists(root).await.expect("check configured root"));
+        rooted.create_dir("/").await.expect("existing root");
+
         op.create_dir("/dir/").await.expect("directory");
         op.create_dir("/dir///").await.expect("directory");
         op.create_dir("/dir:/").await.expect("directory");

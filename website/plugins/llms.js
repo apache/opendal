@@ -21,6 +21,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const llmsBuilder = require("docusaurus-plugin-llms-builder");
 const { addRustdocLlmSessions } = require("../config/site-helpers");
+const { publicationUrl } = require("../config/publication");
 
 const languages = {
   rust: ["Rust", "rust/opendal", "10-core"],
@@ -41,11 +42,8 @@ module.exports = function llms(context, options) {
   const { siteDir, outDir, siteConfig } = context;
   // The canonical site URL stays on opendal.apache.org for every build.
   // Staging hosts vary by preview branch or RC tag, so keep links local there.
-  const { baseUrl, customFields, url } = siteConfig;
-  const origin = baseUrl.startsWith("/opendal/opendal-docs-")
-    ? "https://nightlies.apache.org"
-    : url;
-  const base = customFields.isStaging ? baseUrl : new URL(baseUrl, origin).href;
+  const { baseUrl, customFields } = siteConfig;
+  const base = customFields.isStaging ? baseUrl : publicationUrl(siteConfig, baseUrl);
   const read = (file) => fs.readFileSync(path.resolve(siteDir, file), "utf8");
   function prepare(ctx) {
     addRustdocLlmSessions(ctx, siteConfig.baseUrl);

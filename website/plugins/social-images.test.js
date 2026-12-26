@@ -24,6 +24,20 @@ const path = require("node:path");
 const { test } = require("node:test");
 const { loadImage } = require("@napi-rs/canvas");
 const socialImages = require("./social-images");
+const { publicationUrl } = require("../config/publication");
+
+test("local social images use the publication host without moving explicit URLs", () => {
+  const url = "https://opendal.apache.org";
+  const image = "/img/social/site.png";
+  assert.equal(publicationUrl({ url, baseUrl: "/" }, image), url + image);
+  for (const baseUrl of ["/opendal/opendal-docs-stable/", "/opendal/opendal-docs-release-v0.60.0/"]) {
+    const site = { url, baseUrl };
+    const asset = baseUrl + "assets/images/cover-abc.png";
+    assert.equal(publicationUrl(site, asset), "https://nightlies.apache.org" + asset);
+    assert.equal(publicationUrl(site, url + asset), url + asset);
+    assert.equal(publicationUrl(site, "https://example.org/cover.jpg"), "https://example.org/cover.jpg");
+  }
+});
 
 test("blog cards use resolved metadata and leave custom images to Docusaurus", async (t) => {
   const siteDir = await fs.mkdtemp(path.join(os.tmpdir(), "opendal-social-"));

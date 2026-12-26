@@ -19,7 +19,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { setTimeout } from 'node:timers/promises'
-import { test, describe, expect, assert } from 'vitest'
+import { test, describe, expect, assert, onTestFinished } from 'vitest'
 
 import { EntryMode, Metadata } from '../../index.mjs'
 import { CHECK_DIGESTS, CHECK_INPUT, generateBytes, generateFixedBytes } from '../utils.mjs'
@@ -218,6 +218,10 @@ export function run(capability, { mode, bind, expectError }, scheme) {
       const contentOne = generateBytes()
       const contentTwo = generateBytes()
 
+      if (capability.delete) {
+        onTestFinished(() => del(filename))
+      }
+
       await write(filename, contentOne, { append: true })
       const meta = await stat(filename)
 
@@ -227,10 +231,8 @@ export function run(capability, { mode, bind, expectError }, scheme) {
 
       const ds = await read(filename)
       expect(contentOne.length + contentTwo.length).toBe(ds.length)
-      expect(contentOne.length).toEqual(ds.subarray(0, contentOne.length).length)
-      expect(contentTwo.length).toEqual(ds.subarray(contentOne.length).length)
-
-      await del(filename)
+      assert.equal(Buffer.compare(ds.subarray(0, contentOne.length), contentOne), 0)
+      assert.equal(Buffer.compare(ds.subarray(contentOne.length), contentTwo), 0)
     })
 
     test.runIf(capability.writeCanAppend)('write with append returns metadata', async () => {

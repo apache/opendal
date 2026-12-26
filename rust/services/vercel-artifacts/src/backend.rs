@@ -28,7 +28,6 @@ use super::writer::VercelArtifactsWriter;
 use opendal_core::raw::*;
 use opendal_core::*;
 
-#[doc = include_str!("docs.md")]
 use std::fmt::Debug;
 
 use super::VERCEL_ARTIFACTS_SCHEME;

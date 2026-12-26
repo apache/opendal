@@ -191,11 +191,6 @@ impl oio::PageList for OssObjectVersionsLister {
         let body = resp.into_body();
         let output: ListObjectVersionsOutput = de::from_reader(body.reader())
             .map_err(new_xml_deserialize_error)
-            // Allow Cos list to retry on XML deserialization errors.
-            //
-            // This is because the Cos list API may return incomplete XML data under high load.
-            // We are confident that our XML decoding logic is correct. When this error occurs,
-            // we allow retries to obtain the correct data.
             .map_err(Error::set_temporary)?;
 
         let next_key_marker = output.next_key_marker.as_deref().unwrap_or_default();

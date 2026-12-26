@@ -155,7 +155,6 @@ impl Endpoint {
     }
 }
 
-/// A connection manager for `memcache_async::ascii::Protocol`.
 #[derive(Clone)]
 struct MemcacheConnectionManager {
     endpoint: Endpoint,
@@ -393,9 +392,6 @@ mod tests {
         assert!(!err.is_temporary());
     }
 
-    // regression test for connecting to a webdav server.
-    // Because setting up a dedicated behavior test is expensive, we choose to test `SocketStream::connect_tcp` instead.
-    // In the future, we could set up a webdav server to test TCP connection properly.
     #[tokio::test]
     async fn connect_tcp_socket() -> std::io::Result<()> {
         for addr in &["127.0.0.1:11211", "localhost:11211", "[::1]:11211"] {
@@ -417,9 +413,6 @@ mod tests {
         Ok(())
     }
 
-    // regression test for connecting to a webdav server.
-    // Because setting up a dedicated behavior test is expensive, we choose to test `SocketStream::connect_unix` instead.
-    // In the future, we could set up a webdav server to test UNIX socket connection properly.
     #[cfg(unix)]
     #[tokio::test]
     async fn connect_unix_socket() -> std::io::Result<()> {

@@ -291,7 +291,6 @@ impl Builder for HdfsNativeBuilder {
                 _ => parse_hdfs_error(err),
             })?;
 
-        // need to check if root dir exists, create if not
         Ok(HdfsNativeBackend {
             core: Arc::new(HdfsNativeCore {
                 info: ServiceInfo::new(HDFS_NATIVE_SCHEME, &root, ""),
@@ -315,14 +314,6 @@ impl Builder for HdfsNativeBuilder {
         })
     }
 }
-
-// #[inline]
-// fn tmp_file_of(path: &str) -> String {
-//     let name = get_basename(path);
-//     let uuid = Uuid::new_v4().to_string();
-
-//     format!("{name}.{uuid}")
-// }
 
 /// Backend for hdfs-native services.
 #[derive(Debug, Clone)]

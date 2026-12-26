@@ -413,7 +413,7 @@ impl AzdlsBuilder {
     }
 }
 
-/// Backend for azblob services.
+/// Backend for Azure Data Lake Storage.
 #[derive(Debug, Clone)]
 pub struct AzdlsBackend {
     pub(crate) core: Arc<AzdlsCore>,

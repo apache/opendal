@@ -58,7 +58,7 @@ pub const ACTIONS_RUNTIME_TOKEN: &str = "ACTIONS_RUNTIME_TOKEN";
 pub const ACTIONS_CACHE_SERVICE_V2: &str = "ACTIONS_CACHE_SERVICE_V2";
 /// The results url env for ghac.
 pub const ACTIONS_RESULTS_URL: &str = "ACTIONS_RESULTS_URL";
-/// The content type for protobuf.
+/// The content type for JSON.
 pub const CONTENT_TYPE_JSON: &str = "application/json";
 /// The content type for protobuf.
 pub const CONTENT_TYPE_PROTOBUF: &str = "application/protobuf";
@@ -505,9 +505,6 @@ pub fn new_prost_decode_error(e: prost::DecodeError) -> Error {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GhacQueryResponse {
-    // Not used fields.
-    // cache_key: String,
-    // scope: String,
     pub archive_location: String,
 }
 

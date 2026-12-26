@@ -1,5 +1,6 @@
 ---
 title: Vision
+description: The Apache OpenDAL charter and the principles that guide decisions about reliability, performance and storage support.
 sidebar_label: Vision
 ---
 

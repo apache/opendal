@@ -31,6 +31,7 @@ export default function Metadata() {
   return (
     <>
       <SiteMetadata />
+      <PageMetadata description="Apache OpenDAL provides one API for reading and writing data across object stores, file systems and other storage services." />
       {preview !== null && (
         <PageMetadata image={preview?.image}>
           <meta property="og:image:type" content="image/png" />

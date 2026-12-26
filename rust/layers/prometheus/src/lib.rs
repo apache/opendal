@@ -671,7 +671,6 @@ impl OperationLabelNames {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct OperationLabels(observe::MetricLabels);
 
 impl OperationLabels {

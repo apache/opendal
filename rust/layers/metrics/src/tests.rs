@@ -25,7 +25,7 @@ use metrics::{
 use opendal_core::ErrorKind;
 use opendal_layer_observe_metrics_common::{self as observe, MetricsIntercept};
 
-use super::{MetricsInterceptor, OperationLabels};
+use super::{MetricsInterceptor, into_labels};
 
 #[derive(Clone, Debug, PartialEq)]
 enum RecordedMetric {
@@ -170,7 +170,7 @@ fn base_labels() -> observe::MetricLabels {
 
 #[test]
 fn operation_labels_preserve_required_and_optional_fields() {
-    let minimal = OperationLabels(base_labels()).into_labels();
+    let minimal = into_labels(base_labels());
     let minimal_pairs: Vec<(&str, &str)> = minimal.iter().map(|l| (l.key(), l.value())).collect();
     assert_eq!(
         minimal_pairs,
@@ -187,7 +187,7 @@ fn operation_labels_preserve_required_and_optional_fields() {
     full_input.status_code = Some(http::StatusCode::NOT_FOUND);
     full_input.service_operation = Some("GetObject");
 
-    let full = OperationLabels(full_input).into_labels();
+    let full = into_labels(full_input);
     let full_pairs: Vec<(&str, &str)> = full.iter().map(|l| (l.key(), l.value())).collect();
     assert_eq!(
         full_pairs,

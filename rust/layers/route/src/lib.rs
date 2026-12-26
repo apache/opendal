@@ -445,7 +445,6 @@ impl oio::Delete for RouteDeleter {
     }
 }
 
-#[derive(Debug, Hash, PartialEq, Eq)]
 enum RouteKey {
     Default,
     Target(usize),

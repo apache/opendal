@@ -105,24 +105,6 @@ impl opendal_operator_layers {
     }
 
     /// \brief Add a retry layer.
-    pub fn add_retry(
-        &mut self,
-        jitter: bool,
-        factor: f32,
-        min_delay_ns: u64,
-        max_delay_ns: u64,
-        max_times: u64,
-    ) {
-        self.deref_mut().push(OperatorLayer::Retry {
-            jitter,
-            factor,
-            min_delay: Duration::from_nanos(min_delay_ns),
-            max_delay: Duration::from_nanos(max_delay_ns),
-            max_times,
-        });
-    }
-
-    /// \brief Add a retry layer.
     #[no_mangle]
     pub unsafe extern "C" fn opendal_operator_layers_add_retry(
         layers: *mut opendal_operator_layers,
@@ -135,14 +117,12 @@ impl opendal_operator_layers {
         if layers.is_null() || (*layers).inner.is_null() {
             return;
         }
-        (*layers).add_retry(jitter, factor, min_delay_ns, max_delay_ns, max_times);
-    }
-
-    /// \brief Add a timeout layer.
-    pub fn add_timeout(&mut self, timeout_ns: u64, io_timeout_ns: u64) {
-        self.deref_mut().push(OperatorLayer::Timeout {
-            timeout: Duration::from_nanos(timeout_ns),
-            io_timeout: Duration::from_nanos(io_timeout_ns),
+        (*layers).deref_mut().push(OperatorLayer::Retry {
+            jitter,
+            factor,
+            min_delay: Duration::from_nanos(min_delay_ns),
+            max_delay: Duration::from_nanos(max_delay_ns),
+            max_times,
         });
     }
 
@@ -156,7 +136,10 @@ impl opendal_operator_layers {
         if layers.is_null() || (*layers).inner.is_null() {
             return;
         }
-        (*layers).add_timeout(timeout_ns, io_timeout_ns);
+        (*layers).deref_mut().push(OperatorLayer::Timeout {
+            timeout: Duration::from_nanos(timeout_ns),
+            io_timeout: Duration::from_nanos(io_timeout_ns),
+        });
     }
 
     /// \brief Free the allocated memory used by opendal_operator_layers.

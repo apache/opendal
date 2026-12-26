@@ -243,13 +243,4 @@ void opendal_run_test_suite(opendal_test_suite* suite, opendal_test_config* conf
 void opendal_run_test_case(opendal_test_case* test_case, opendal_test_config* config, const char* suite_name);
 void opendal_print_test_summary();
 
-// Test data utilities
-typedef struct opendal_test_data {
-    char* path;
-    opendal_bytes content;
-} opendal_test_data;
-
-opendal_test_data* opendal_test_data_new(const char* path, const char* content);
-void opendal_test_data_free(opendal_test_data* data);
-
 #endif // _OPENDAL_TEST_FRAMEWORK_H

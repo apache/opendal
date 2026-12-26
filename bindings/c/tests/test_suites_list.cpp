@@ -133,16 +133,8 @@ void test_list_empty_dir(opendal_test_context* ctx)
         opendal_entry_free(entry);
     }
 
-    // Some services include the directory itself, others don't
-    bool dir_included = found_paths.count(dir_path) > 0;
-    size_t expected_count = dir_included ? 1 : 0;
-    OPENDAL_ASSERT_EQ(expected_count, found_paths.size(),
-        "Should find empty listing or just the directory");
-
-    if (dir_included) {
-        OPENDAL_ASSERT(found_paths.count(dir_path) > 0,
-            "Should find the directory itself if it's included");
-    }
+    OPENDAL_ASSERT(found_paths.empty() || found_paths == std::set<std::string> { dir_path },
+        "An empty directory listing may only contain the directory itself");
 
     // Cleanup
     opendal_lister_free(lister);
@@ -316,7 +308,6 @@ void test_entry_metadata(opendal_test_context* ctx)
     OPENDAL_ASSERT_NO_ERROR(error, "List operation should succeed");
 
     bool found_file = false;
-    bool found_dir = false;
     while (true) {
         opendal_entry* entry = NULL;
         error = opendal_lister_next(lister, &entry);
@@ -340,7 +331,6 @@ void test_entry_metadata(opendal_test_context* ctx)
             OPENDAL_ASSERT_EQ((long)content_len, (long)opendal_metadata_content_length(meta),
                 "Content length should match written data");
         } else if (strcmp(path, dir_path) == 0) {
-            found_dir = true;
             OPENDAL_ASSERT(opendal_metadata_is_dir(meta), "Dir entry should be a dir");
             OPENDAL_ASSERT(!opendal_metadata_is_file(meta), "Dir entry should not be a file");
         }

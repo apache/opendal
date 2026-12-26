@@ -24,7 +24,7 @@ use std::future::Future;
 use std::mem::ManuallyDrop;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
-use std::task::{Context, Poll};
+use std::task::{Context, Poll, Wake, Waker};
 
 #[cxx::bridge(namespace = opendal::ffi::async_op)]
 mod ffi {
@@ -108,6 +108,18 @@ unsafe impl Future for RustFutureEntryOption {
     type Output = String;
 }
 
+// cxx_async holds the receiver mutex while polling and polls again inline on
+// wake. A transport can wake a waiter while holding its connection pool lock,
+// reversing the lock order. Queue only the wake so the caller still owns and
+// can drop the operation, including before its first poll.
+struct DeferredWake(Waker);
+
+impl Wake for DeferredWake {
+    fn wake(self: Arc<Self>) {
+        crate::RUNTIME.spawn(async move { self.0.wake_by_ref() });
+    }
+}
+
 /// Wraps an async future so polling and dropping always run inside the binding's
 /// Tokio runtime context. `cxx_async` polls and drops futures directly on the
 /// C++ caller thread, where Tokio-backed services would otherwise panic with
@@ -133,7 +145,8 @@ impl<F: Future> Future for TokioRuntimeFuture<F> {
         // of `self.future`, and `Drop` drops it in place before `self` is
         // deallocated.
         let future = unsafe { self.map_unchecked_mut(|this| &mut *this.future) };
-        future.poll(cx)
+        let waker = Waker::from(Arc::new(DeferredWake(cx.waker().clone())));
+        future.poll(&mut Context::from_waker(&waker))
     }
 }
 
@@ -395,4 +408,42 @@ fn delete_lister(lister: usize) {
     let removed = lock(get_lister_storage()).remove(&lister);
     let _guard = crate::RUNTIME.enter();
     drop(removed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration;
+
+    #[test]
+    fn service_wake_does_not_reenter_cpp_inline() {
+        struct Receiver(mpsc::Sender<thread::ThreadId>);
+
+        impl Wake for Receiver {
+            fn wake(self: Arc<Self>) {
+                self.0.send(thread::current().id()).unwrap();
+            }
+        }
+
+        for by_ref in [false, true] {
+            let (tx, rx) = mpsc::channel();
+            let waker = Waker::from(Arc::new(Receiver(tx)));
+            let mut cx = Context::from_waker(&waker);
+            let service = std::future::poll_fn(|cx| {
+                let wake = cx.waker().clone();
+                if by_ref {
+                    wake.wake_by_ref();
+                } else {
+                    wake.wake();
+                }
+                Poll::<()>::Pending
+            });
+            let future = std::pin::pin!(TokioRuntimeFuture::new(service));
+            assert!(future.poll(&mut cx).is_pending());
+            let receiver = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_ne!(receiver, thread::current().id());
+        }
+    }
 }

@@ -22,10 +22,22 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 	"unsafe"
 )
+
+func byteSliceFromString(value string) ([]byte, error) {
+	if strings.IndexByte(value, 0) >= 0 {
+		return nil, errors.New("string contains nul")
+	}
+	if !utf8.ValidString(value) {
+		return nil, errInvalidUTF8
+	}
+	return append([]byte(value), 0), nil
+}
 
 func TestStringConversionsValidateUTF8AndNul(t *testing.T) {
 	invalidUTF8 := []string{"\xff", "prefix\xfe\xffsuffix", string([]byte{0xc3, 0x28})}

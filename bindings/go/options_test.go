@@ -852,9 +852,8 @@ func TestDeleteConditionsReachC(t *testing.T) {
 	}
 }
 
-// TestDeleteOptionsReachC covers what memory cannot show: each option reaches
-// its C setter with its value, an empty version still reaches C, and the
-// version bytes are returned to keep alive.
+// TestDeleteOptionsReachC checks the values passed to C, including the
+// distinction between an empty version and an omitted version.
 func TestDeleteOptionsReachC(t *testing.T) {
 	var versions []string
 	var recursive []bool
@@ -2087,8 +2086,7 @@ func TestCopyOptionsOnFs(t *testing.T) {
 }
 
 // TestCopyOptionsReachC checks the values passed to C, including empty strings
-// and the default boolean. Zero counts skip setters. The strings that C borrows
-// are returned to keep alive.
+// and the default boolean. Zero counts skip setters.
 func TestCopyOptionsReachC(t *testing.T) {
 	got := map[string]any{}
 	ffi := &bindings{}

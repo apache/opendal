@@ -270,7 +270,7 @@ impl GithubCore {
         }
     }
 
-    pub async fn list(&self, ctx: &OperationContext, path: &str) -> Result<ListResponse> {
+    pub async fn list(&self, ctx: &OperationContext, path: &str) -> Result<Option<ListResponse>> {
         let path = build_absolute_path(&self.root, path);
 
         let url = format!(
@@ -297,9 +297,9 @@ impl GithubCore {
                 let resp: ListResponse =
                     serde_json::from_reader(body.reader()).map_err(new_json_deserialize_error)?;
 
-                Ok(resp)
+                Ok(Some(resp))
             }
-            StatusCode::NOT_FOUND => Ok(ListResponse::default()),
+            StatusCode::NOT_FOUND => Ok(None),
             _ => Err(parse_error(
                 ErrorContext::new(ServiceOperation("GetRepositoryContent")),
                 resp,
@@ -389,7 +389,7 @@ pub struct Tree {
     pub sha: String,
 }
 
-#[derive(Default, Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct ListResponse {
     pub git_url: String,
     pub entries: Vec<Entry>,

@@ -277,6 +277,8 @@ protected:
         // The async operator has no Info(). Use the same service configuration
         // and capability overrides as the blocking behavior tests.
         ASSERT_NO_FATAL_FAILURE(OpenDALTest::SetUp());
+        // Release exclusive database locks before opening the async operator.
+        op_ = opendal::Operator{};
         const auto& config = TestConfig::instance();
         async_op_.emplace(config.service_name(), config.config());
     }

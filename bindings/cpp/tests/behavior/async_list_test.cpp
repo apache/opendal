@@ -102,12 +102,10 @@ OPENDAL_TEST_F(AsyncListBehaviorTest, ConcurrentLists) {
   sync_wait(async_op_->CreateDir(dir));
   std::vector<std::string> expected{dir};
   auto content = random_bytes(50);
-  std::vector<async::Operator::WriteFuture> writes;
   for (int i = 0; i < 100; ++i) {
     expected.push_back(dir + "file_" + std::to_string(i) + ".txt");
-    writes.push_back(async_op_->Write(expected.back(), content));
+    sync_wait(async_op_->Write(expected.back(), content));
   }
-  sync_wait(cppcoro::when_all(std::move(writes)));
 
   ASSERT_NO_FATAL_FAILURE(WaitForCosVisibility(dir, expected));
   std::vector<async::Operator::ListFuture> lists;

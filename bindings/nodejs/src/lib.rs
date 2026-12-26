@@ -800,6 +800,36 @@ impl Operator {
             .map_err(format_napi_error(env))
     }
 
+    /// Create a deleter that accepts paths incrementally.
+    /// Await each delete before calling close to finish all accepted deletions.
+    #[napi(ts_return_type = "Promise<Deleter>")]
+    pub fn deleter<'env>(
+        &self,
+        env: &'env Env,
+        options: Option<options::DeleterOptions>,
+    ) -> Result<PromiseRaw<'env, Deleter>> {
+        let op = self.async_op.clone();
+        spawn(env, async move {
+            let options = DeleterOptions::try_from(options.unwrap_or_default())?;
+            let deleter = op.deleter_options(options).await?;
+            Ok(Deleter(Arc::new(Mutex::new(deleter))))
+        })
+    }
+
+    /// Create a blocking deleter. Call close to finish all accepted deletions.
+    #[napi]
+    pub fn deleter_sync(
+        &self,
+        env: &Env,
+        options: Option<options::DeleterOptions>,
+    ) -> Result<BlockingDeleter> {
+        let options = DeleterOptions::try_from(options.unwrap_or_default())?;
+        self.blocking_op
+            .deleter_options(options)
+            .map(BlockingDeleter)
+            .map_err(format_napi_error(env))
+    }
+
     /// Remove given paths.
     ///
     /// ### Notes
@@ -1768,6 +1798,71 @@ impl Writer {
             }
             Ok(())
         })
+    }
+}
+
+/// Accepts individual deletions and lets the service batch them.
+#[napi]
+pub struct Deleter(Arc<Mutex<opendal::Deleter>>);
+
+#[napi]
+impl Deleter {
+    /// Submit a path with optional conditions or a version. Await each call in order.
+    /// Success means the path was accepted. Errors can also surface at close.
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn delete<'env>(
+        &self,
+        env: &'env Env,
+        path: String,
+        options: Option<options::DeleteOptions>,
+    ) -> Result<PromiseRaw<'env, ()>> {
+        let inner = self.0.clone();
+        spawn(env, async move {
+            let options = options.map_or_else(DeleteOptions::default, DeleteOptions::from);
+            inner
+                .lock()
+                .await
+                .delete((path, options))
+                .await
+                .map_err(Into::into)
+        })
+    }
+
+    /// Flush accepted deletions and wait for completion. Failures can leave some paths deleted.
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn close<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, ()>> {
+        let inner = self.0.clone();
+        spawn(env, async move {
+            inner.lock().await.close().await.map_err(Into::into)
+        })
+    }
+}
+
+/// Blocking counterpart of Deleter.
+#[napi]
+pub struct BlockingDeleter(opendal::blocking::Deleter);
+
+#[napi]
+impl BlockingDeleter {
+    /// Submit a path with optional conditions or a version.
+    /// Success means the path was accepted. Errors can also surface at close.
+    #[napi]
+    pub fn delete(
+        &mut self,
+        env: &Env,
+        path: String,
+        options: Option<options::DeleteOptions>,
+    ) -> Result<()> {
+        let options = options.map_or_else(DeleteOptions::default, DeleteOptions::from);
+        self.0
+            .delete((path, options))
+            .map_err(format_napi_error(env))
+    }
+
+    /// Flush accepted deletions and wait for completion. Failures can leave some paths deleted.
+    #[napi]
+    pub fn close(&mut self, env: &Env) -> Result<()> {
+        self.0.close().map_err(format_napi_error(env))
     }
 }
 

@@ -190,6 +190,13 @@ describe('entrypoint exports parity', () => {
         await input.pipeTo(output)
         new Response(input)
 
+        const deleter = await op.deleter({ concurrent: 2 })
+        await deleter.delete('old', { version: 'v1' })
+        await deleter.close()
+        const syncDeleter = op.deleterSync()
+        syncDeleter.delete('old')
+        syncDeleter.close()
+
         const bytes = new Uint8Array(8)
         await op.write('file', bytes)
         op.writeSync('file', bytes)

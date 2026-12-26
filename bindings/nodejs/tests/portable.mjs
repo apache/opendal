@@ -84,4 +84,18 @@ for (const { Operator } of [esm, require('../index.cjs')]) {
   const upload = await op.writer('cancelled')
   await upload.createWritableStream().abort()
   await assert.rejects(upload.close(), /after abort/)
+
+  const deleter = await op.deleter({ concurrent: 2 })
+  await assert.rejects(deleter.delete('target', { version: 'v1' }), { kind: 'Unsupported' })
+  for (const path of paths) await deleter.delete(path)
+  await deleter.close()
+  assert.equal((await op.list('dir/')).length, 0)
+  assert.equal(await op.exists('target'), true)
+
+  const syncDeleter = op.deleterSync()
+  assert.throws(() => syncDeleter.delete('source', { version: 'v1' }), { kind: 'Unsupported' })
+  syncDeleter.delete('target')
+  syncDeleter.close()
+  assert.equal(op.existsSync('target'), false)
+  assert.equal(op.existsSync('source'), true)
 }

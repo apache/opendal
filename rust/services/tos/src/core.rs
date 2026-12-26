@@ -42,8 +42,6 @@ pub mod constants {
     pub const X_TOS_COPY_SOURCE_RANGE: &str = "x-tos-copy-source-range";
     pub const X_TOS_FORBID_OVERWRITE: &str = "x-tos-forbid-overwrite";
 
-    pub const X_TOS_STORAGE_CLASS: &str = "x-tos-storage-class";
-
     pub const X_TOS_META_PREFIX: &str = "x-tos-meta-";
 
     pub const X_TOS_VERSION_ID: &str = "x-tos-version-id";
@@ -67,7 +65,6 @@ pub struct TosCore {
     pub endpoint: String, // full endpoint with scheme, e.g. https://tos-cn-beijing.volces.com
     pub endpoint_domain: String, // endpoint domain without scheme, e.g. tos-cn-beijing.volces.com
     pub root: String,
-    pub default_storage_class: Option<String>,
     pub skip_signature: bool,
 
     pub sign_ctx: Context,
@@ -228,13 +225,6 @@ impl TosCore {
 
         if args.if_not_exists() {
             req = req.header(http::header::IF_NONE_MATCH, "*");
-        }
-
-        if let Some(v) = &self.default_storage_class {
-            req = req.header(
-                http::HeaderName::from_static(constants::X_TOS_STORAGE_CLASS),
-                v,
-            );
         }
 
         if let Some(user_metadata) = args.user_metadata() {
@@ -587,16 +577,8 @@ impl TosCore {
             percent_encode_path(&p)
         );
 
-        let mut req = Request::post(&url).header(constants::X_TOS_ACL, "default");
-
-        if let Some(v) = &self.default_storage_class {
-            req = req.header(
-                http::HeaderName::from_static(constants::X_TOS_STORAGE_CLASS),
-                v,
-            );
-        }
-
-        let req = req
+        let req = Request::post(&url)
+            .header(constants::X_TOS_ACL, "default")
             .extension(Operation::Copy)
             .extension(ServiceOperation("CreateMultipartUpload"))
             .body(Buffer::new())
@@ -816,13 +798,6 @@ impl TosCore {
 
         if let Some(content_disposition) = args.content_disposition() {
             req = req.header(http::header::CONTENT_DISPOSITION, content_disposition);
-        }
-
-        if let Some(v) = &self.default_storage_class {
-            req = req.header(
-                http::HeaderName::from_static(constants::X_TOS_STORAGE_CLASS),
-                v,
-            );
         }
 
         if let Some(user_metadata) = args.user_metadata() {

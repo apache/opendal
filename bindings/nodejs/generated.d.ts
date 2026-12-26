@@ -48,10 +48,6 @@ export declare class BlockingReader {
  */
 export declare class BlockingWriter {
   /**
-   * # Safety
-   *
-   * > &mut self in async napi methods should be marked as unsafe
-   *
    * Write bytes into this writer.
    *
    * ### Example
@@ -63,10 +59,6 @@ export declare class BlockingWriter {
    */
   write(content: Buffer | string): void
   /**
-   * # Safety
-   *
-   * > &mut self in async napi methods should be marked as unsafe
-   *
    * Close this writer.
    *
    * A failed close can leave an unfinished upload, such as an S3 multipart

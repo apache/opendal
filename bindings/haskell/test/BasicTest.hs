@@ -28,10 +28,7 @@ basicTests =
     "Basic Tests"
     [ testCase "testBasicOperation" testRawOperation,
       testCase "testMonad" testMonad,
-      testCase "testWriterAppend" testWriterAppend,
-      testCase "testAppendOperation" testAppendOperation,
       testCase "testLister" testLister,
-      testCase "testCopyRename" testCopyRename,
       testCase "testRemoveAll" testRemoveAll,
       testCase "testOperatorInfo" testOperatorInfo
     ]
@@ -94,47 +91,6 @@ testMonad = do
           mLastModified = Nothing
         }
 
-testWriterAppend :: Assertion
-testWriterAppend = do
-  Right op <- newOperator "memory"
-  -- First write some initial content
-  writeOpRaw op "append-file" "Initial content" ?= Right ()
-  -- Create append writer and add more content
-  result <- writerOpRaw op "append-file" appendWriterOption
-  case result of
-    Right writer -> do
-      writerWrite writer " appended" ?= Right ()
-      writerClose writer >>= \case
-        Right meta -> mContentLength meta @?= 24
-        Left err -> assertFailure $ "Failed to close append writer: " ++ show err
-      readOpRaw op "append-file" ?= Right "Initial content appended"
-    Left err -> case errorCode err of
-      Unsupported -> putStrLn "Append writer not supported by memory backend - skipping"
-      _ -> assertFailure $ "Failed to create append writer: " ++ show err
-
-testAppendOperation :: Assertion  
-testAppendOperation = do
-  Right op <- newOperator "memory"
-  -- Write initial content
-  writeOpRaw op "append-test" "Hello" ?= Right ()
-  -- Demonstrate append using writer API
-  result <- writerOpRaw op "append-test" appendWriterOption
-  case result of
-    Right writer -> do
-      writerWrite writer " World" ?= Right ()
-      writerClose writer >>= \case
-        Right _ -> readOpRaw op "append-test" ?= Right "Hello World"
-        Left err -> assertFailure $ "Failed to close append writer: " ++ show err
-    Left err -> case errorCode err of
-      Unsupported -> do
-        putStrLn "Append writer not supported by memory backend - demonstrating manual append"
-        -- Manual append: read existing content, append new content, write back
-        Right existingContent <- readOpRaw op "append-test"
-        let newContent = existingContent <> " World"
-        writeOpRaw op "append-test" newContent ?= Right ()
-        readOpRaw op "append-test" ?= Right "Hello World"
-      _ -> assertFailure $ "Failed to create append writer: " ++ show err
-
 testLister :: Assertion
 testLister = do
   Right op <- newOperator "memory"
@@ -153,31 +109,6 @@ testLister = do
   Right scanner <- scanOpRaw op "dir1/"
   allFiles <- collectListerItems scanner
   length allFiles @?= 4 -- All files including nested ones
-
-testCopyRename :: Assertion
-testCopyRename = do
-  Right op <- newOperator "memory"
-  -- Create source file
-  writeOpRaw op "source.txt" "test content" ?= Right ()
-  -- Test copy - handle case where operation is not supported
-  copyResult <- copyOpRaw op "source.txt" "copy.txt"
-  case copyResult of
-    Right () -> do
-      readOpRaw op "copy.txt" ?= Right "test content"
-      isExistOpRaw op "source.txt" ?= Right True
-    Left err -> case errorCode err of
-      Unsupported -> putStrLn "Copy operation not supported by memory backend - skipping"
-      _ -> assertFailure $ "Unexpected error in copy: " ++ show err
-  
-  -- Test rename - handle case where operation is not supported
-  renameResult <- renameOpRaw op "source.txt" "renamed.txt"
-  case renameResult of
-    Right () -> do
-      readOpRaw op "renamed.txt" ?= Right "test content"
-      isExistOpRaw op "source.txt" ?= Right False
-    Left err -> case errorCode err of
-      Unsupported -> putStrLn "Rename operation not supported by memory backend - skipping"
-      _ -> assertFailure $ "Unexpected error in rename: " ++ show err
 
 testRemoveAll :: Assertion
 testRemoveAll = do

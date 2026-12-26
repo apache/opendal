@@ -42,10 +42,10 @@ withTempFile :: Operator -> (FilePath -> Assertion) -> Assertion
 withTempFile op = bracket create cleanup
   where
     create = do
-      -- An empty directory gives OpenDAL a path relative to the operator root.
-      (path, handle) <- openTempFile "" "opendal.tmp"
+      (path, handle) <- openTempFile "." "opendal.tmp"
       hClose handle
-      pure path
+      -- The operator is rooted at ".". Keep native directory and drive prefixes out of its keys.
+      pure $ reverse $ takeWhile (`notElem` ['/', '\\', ':']) $ reverse path
     cleanup path = deleteOpRaw op path >>= (@?= Right ())
 
 testWriterAppend :: Assertion

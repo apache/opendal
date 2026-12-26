@@ -158,16 +158,7 @@ impl Service for FoundationdbBackend {
             Ok(RpStat::new(MetadataBuilder::dir().build()))
         } else {
             let bs = self.core.get(&p).await?;
-            match bs {
-                Some(bs) => Ok(RpStat::new({
-                    let metadata = MetadataBuilder::file(bs.len() as u64);
-                    metadata.build()
-                })),
-                None => Err(Error::new(
-                    ErrorKind::NotFound,
-                    "kv not found in foundationdb",
-                )),
-            }
+            Ok(RpStat::new(MetadataBuilder::file(bs.len() as u64).build()))
         }
     }
     fn read(&self, _ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {

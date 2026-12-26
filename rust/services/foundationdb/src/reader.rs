@@ -39,15 +39,7 @@ impl oio::StreamRead for FoundationdbReader {
         let backend = &self.backend;
         let path = self.path.as_str();
         let p = build_absolute_path(&backend.root, path);
-        let bs = match backend.core.get(&p).await? {
-            Some(bs) => bs,
-            None => {
-                return Err(Error::new(
-                    ErrorKind::NotFound,
-                    "kv not found in foundationdb",
-                ));
-            }
-        };
+        let bs = backend.core.get(&p).await?;
         let content = bs.slice(range.to_content_range(bs.len())?);
         let metadata = {
             let metadata = MetadataBuilder::file(bs.len() as u64);

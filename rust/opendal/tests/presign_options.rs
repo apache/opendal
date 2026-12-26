@@ -21,9 +21,10 @@ use std::time::Duration;
 
 use http::Method;
 use http::header;
-use opendal::raw::PresignedRequest;
+use opendal::raw::{PresignedRequest, Timestamp};
 use opendal::{
-    Checksum, ChecksumAlgo, ErrorKind, Operator, Result, WriteChecksum, options, services,
+    Checksum, ChecksumAlgo, ErrorKind, MetadataBuilder, Operator, Result, WriteChecksum, options,
+    services,
 };
 
 fn s3_operator() -> Result<Operator> {
@@ -42,6 +43,64 @@ fn assert_same_request(fluent: PresignedRequest, options: PresignedRequest) {
     assert_eq!(fluent.method(), options.method());
     assert_eq!(fluent.uri(), options.uri());
     assert_eq!(fluent.header(), options.header());
+}
+
+#[tokio::test]
+async fn presign_stat_matches_options() -> Result<()> {
+    let op = s3_operator()?;
+    let expire = Duration::from_secs(60);
+    let start = Timestamp::from_second(1_700_000_000)?;
+    let end = start + Duration::from_secs(3600);
+    let fluent = op
+        .presign_stat_with("file", expire)
+        .version("a+b")
+        .if_modified_since(start)
+        .if_unmodified_since(end)
+        .await?;
+    let opts = options::StatOptions {
+        version: Some("a+b".to_string()),
+        if_modified_since: Some(start),
+        if_unmodified_since: Some(end),
+        ..Default::default()
+    };
+    assert_same_request(fluent, op.presign_stat_options("file", expire, opts).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn presign_delete_matches_options() -> Result<()> {
+    let op = s3_operator()?;
+    let expire = Duration::from_secs(60);
+    let mut metadata = MetadataBuilder::unknown();
+    metadata.version("a+b").etag("\"etag\"");
+    let metadata = metadata.build();
+    let delete = || {
+        op.presign_delete_with("file", expire)
+            .version("a+b")
+            .if_not_changed(&metadata)
+    };
+    let mut opts = options::DeleteOptions {
+        version: Some("a+b".to_string()),
+        if_not_changed: Some(metadata.clone()),
+        ..Default::default()
+    };
+    let fluent = delete().await?;
+    let options = op
+        .presign_delete_options("file", expire, opts.clone())
+        .await?;
+    assert_eq!(fluent.header()[header::IF_MATCH], "\"etag\"");
+    assert_same_request(fluent, options);
+
+    let fluent = delete().if_match("\"other\"").await.unwrap_err();
+    opts.if_match = Some("\"other\"".to_string());
+    let options = op
+        .presign_delete_options("file", expire, opts)
+        .await
+        .unwrap_err();
+    assert_eq!(fluent.kind(), ErrorKind::ConditionNotMatch);
+    assert_eq!(fluent.kind(), options.kind());
+    assert_eq!(fluent.message(), options.message());
+    Ok(())
 }
 
 #[tokio::test]

@@ -140,7 +140,13 @@ impl Service for MockService {
         Ok(RpRestore::default())
     }
 
-    async fn presign(&self, _: &OperationContext, _: &str, _: OpPresign) -> Result<RpPresign> {
+    async fn presign(&self, _: &OperationContext, _: &str, args: OpPresign) -> Result<RpPresign> {
+        if let PresignOperation::Stat(stat) = args.operation() {
+            self.checksum_hints
+                .lock()
+                .unwrap()
+                .push((Operation::Presign, stat.checksum()));
+        }
         Err(Error::new(
             ErrorKind::Unsupported,
             "operation is not supported",
@@ -324,7 +330,10 @@ async fn test_read_and_reader_honor_capability_override() -> Result<()> {
 async fn test_checksum_metadata_hint_reaches_read_and_stat_services() -> Result<()> {
     let hints = Arc::new(Mutex::new(Vec::new()));
     let op = Operator::new(MockService {
-        capability: Capability::new().with_stat(true).with_read(true),
+        capability: Capability::new()
+            .with_stat(true)
+            .with_read(true)
+            .with_presign_stat(true),
         checksum_hints: hints.clone(),
         ..Default::default()
     })?;
@@ -332,6 +341,10 @@ async fn test_checksum_metadata_hint_reaches_read_and_stat_services() -> Result<
     let meta = op.stat_with("path").checksum(true).await?;
     assert_eq!(meta.checksum(), None);
     op.stat("path").await?;
+    op.presign_stat_with("path", Duration::from_secs(60))
+        .checksum(true)
+        .await
+        .expect_err("mock service rejects presign");
     op.read_with("path").checksum(true).await?;
     op.read("path").await?;
     let reader = op.reader_with("path").checksum(true).await?;
@@ -347,6 +360,7 @@ async fn test_checksum_metadata_hint_reaches_read_and_stat_services() -> Result<
         [
             (Operation::Stat, true),
             (Operation::Stat, false),
+            (Operation::Presign, true),
             (Operation::Read, true),
             (Operation::Read, false),
             (Operation::Read, true),
@@ -1218,6 +1232,27 @@ async fn test_presign_conditions_validate_against_capabilities() {
             .with_presign_read(true)
             .with_presign_delete(true),
     );
+
+    let expire = Duration::from_secs(60);
+    let stat = || op.presign_stat_with("path", expire);
+    let delete = || op.presign_delete_with("path", expire);
+    for (result, option) in [
+        (stat().if_version_match("v1").await, "if_version_match"),
+        (
+            stat().if_version_not_match("v1").await,
+            "if_version_not_match",
+        ),
+        (delete().if_none_match("etag").await, "if_none_match"),
+        (delete().if_version_match("v1").await, "if_version_match"),
+        (
+            delete().if_version_not_match("v1").await,
+            "if_version_not_match",
+        ),
+    ] {
+        let err = result.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unsupported);
+        assert!(err.message().contains(option), "{err}");
+    }
 
     let err = op
         .presign_stat_options(

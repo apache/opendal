@@ -184,12 +184,10 @@ impl FuturesAsyncReader {
     }
 
     fn poll_next_buffer(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<Option<Buffer>>> {
+        // A cancelled length probe may hold the permit needed to reopen the stream.
+        self.end_fut = None;
         if self.eof {
             return Poll::Ready(Ok(None));
-        }
-        if self.suffix.is_some() {
-            // Release a cancelled length probe before reopening the suffix.
-            self.end_fut = None;
         }
 
         loop {
@@ -305,6 +303,12 @@ impl FuturesAsyncReader {
 
         if self.end_fut.is_none() {
             let ctx = self.ctx.clone();
+            if ctx.args().content_length_hint().is_none() && ctx.metadata().is_none() {
+                // Release the read permit before stat. If the seek fails or is
+                // cancelled, resume after the bytes we still have buffered.
+                let offset = self.start + self.pos + self.buf.remaining() as u64;
+                self.stream = BufferStream::new(ctx.clone(), offset, None, false);
+            }
             self.end_fut = Some(Box::pin(async move { ctx.content_length().await }));
         }
 

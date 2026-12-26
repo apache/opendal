@@ -4196,7 +4196,8 @@
         "stat": true,
         "write": true,
         "write_can_empty": true,
-        "write_can_multi": true
+        "write_can_multi": true,
+        "write_with_user_metadata": true
       },
       "limits": {
         "write_multi_max_size": {

@@ -176,11 +176,27 @@ const {
   RetryLayer,
   ThrottleLayer,
   TimeoutLayer,
+  BlockingLister,
+  Lister,
   BlockingReader,
   Reader,
   BlockingWriter,
   Writer,
 } = generated
+
+BlockingLister.prototype[Symbol.iterator] = function* () {
+  let entry
+  while ((entry = this.next()) !== null) {
+    yield entry
+  }
+}
+
+Lister.prototype[Symbol.asyncIterator] = async function* () {
+  let entry
+  while ((entry = await this.next()) !== null) {
+    yield entry
+  }
+}
 
 BlockingReader.prototype.createReadStream = function (options) {
   return new BlockingReadStream(this, options)

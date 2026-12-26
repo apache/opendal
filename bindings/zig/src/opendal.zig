@@ -2362,44 +2362,8 @@ test "sync operations" {
 
     const data = [_]u8{ 1, 2, 3, 4, 5 };
 
-    // Test first path
-    try writeData(&op, "test_path", &data);
-    var read_bytes1 = try readData(&op, "test_path");
-    defer read_bytes1.deinit();
-    try testing.expectEqualSlices(u8, &data, read_bytes1.slice());
-}
-
-// FIXME: test async operations
-// test "async operations" {
-//     const coro = @import("libcoro");
-
-//     const allocator = std.testing.allocator;
-//     const stack = try coro.stackAlloc(allocator, null);
-//     defer allocator.free(stack);
-
-//     var op = try Operator.init("memory", null);
-//     defer op.deinit();
-
-//     const data = [_]u8{ 1, 2, 3, 4, 5 };
-
-//     // Test first path
-//     const write_frame1 = try coro.xasync(writeData, .{ &op, "test_path", &data }, stack);
-//     const read_frame1 = try coro.xasync(readData, .{ &op, "test_path" }, stack);
-//     try testing.expectEqual(write_frame1.status(), .Suspended);
-//     try testing.expectEqual(read_frame1.status(), .Suspended);
-
-//     try coro.xawait(write_frame1);
-//     var read_bytes1 = try coro.xawait(read_frame1);
-//     defer read_bytes1.deinit();
-//     try testing.expectEqual(write_frame1.status(), .Done);
-//     try testing.expectEqual(read_frame1.status(), .Done);
-//     try testing.expectEqualSlices(u8, &data, read_bytes1.slice());
-// }
-
-fn writeData(op: *Operator, path: [:0]const u8, data: []const u8) !void {
-    try op.write(path, data, .{});
-}
-
-fn readData(op: *Operator, path: [:0]const u8) !Bytes {
-    return try op.read(path, .{});
+    try op.write("test_path", &data, .{});
+    var read_bytes = try op.read("test_path", .{});
+    defer read_bytes.deinit();
+    try testing.expectEqualSlices(u8, &data, read_bytes.slice());
 }

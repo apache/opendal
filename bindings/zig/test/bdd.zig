@@ -18,7 +18,6 @@
 const opendal = @import("opendal");
 const std = @import("std");
 const testing = std.testing;
-const Code = opendal.Code;
 
 test "Opendal BDD test" {
     const c_str = [*:0]const u8; // define a type for 'const char*' in C
@@ -57,13 +56,12 @@ test "Opendal BDD test" {
     var testkit = OpendalBDDTest.init();
     defer testkit.deinit();
 
-    const allocator = std.heap.page_allocator;
-    const dupe_content = try allocator.dupeZ(u8, std.mem.span(testkit.content));
     // When Blocking write path "test" with content "Hello, World!"
+    const content = std.mem.span(testkit.content);
     const data: opendal.c.opendal_bytes = .{
-        .data = dupe_content.ptr,
-        .len = dupe_content.len,
-        .capacity = dupe_content.len,
+        .data = @constCast(content.ptr),
+        .len = content.len,
+        .capacity = content.len,
     };
     const result = opendal.c.opendal_operator_write(testkit.p, testkit.path, &data);
     try testing.expectEqual(result, null);

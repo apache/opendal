@@ -28,8 +28,6 @@ use super::core::{ErrorContext, parse_error};
 use opendal_core::raw::*;
 use opendal_core::*;
 
-pub type GoosefsWriters = GoosefsWriter;
-
 /// Process-wide monotonic counter used to disambiguate temporary file
 /// names within a single process. Combined with the PID and a
 /// nanosecond timestamp, this gives us a collision-free temporary

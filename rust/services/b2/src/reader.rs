@@ -66,7 +66,7 @@ impl oio::StreamRead for B2Reader {
             (
                 backend
                     .core
-                    .download_file_by_name(&self.ctx, path, range, &self.args)
+                    .download_file_by_name(&self.ctx, path, range)
                     .await?,
                 ServiceOperation("DownloadFileByName"),
             )

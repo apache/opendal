@@ -65,11 +65,6 @@ impl oio::PageList for YandexDiskLister {
             .metainformation(&self.ctx, &self.path, self.limit, offset)
             .await?;
 
-        if resp.status() == http::StatusCode::NOT_FOUND {
-            ctx.done = true;
-            return Ok(());
-        }
-
         match resp.status() {
             http::StatusCode::OK => {
                 let body = resp.into_body();

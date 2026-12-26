@@ -279,8 +279,6 @@ impl Service for DbfsBackend {
 
 #[derive(Deserialize)]
 struct DbfsStatus {
-    // Not used fields.
-    // path: String,
     is_dir: bool,
     file_size: i64,
     modification_time: i64,

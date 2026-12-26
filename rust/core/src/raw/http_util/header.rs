@@ -202,9 +202,24 @@ pub fn parse_etag(headers: &HeaderMap) -> Result<Option<&str>> {
     parse_header_to_str(headers, ETAG)
 }
 
-/// Parse Content-Disposition for header map
+/// Return the complete Content-Disposition value, including UTF-8 filenames.
 pub fn parse_content_disposition(headers: &HeaderMap) -> Result<Option<&str>> {
-    parse_header_to_str(headers, CONTENT_DISPOSITION)
+    let Some(value) = headers.get(CONTENT_DISPOSITION) else {
+        return Ok(None);
+    };
+
+    // Some servers send raw UTF-8 in filename alongside the encoded filename*.
+    std::str::from_utf8(value.as_bytes())
+        .map(Some)
+        .map_err(|e| {
+            Error::new(
+                ErrorKind::Unexpected,
+                "Content-Disposition is not valid UTF-8",
+            )
+            .with_operation("http_util::parse_content_disposition")
+            .with_context("header_name", CONTENT_DISPOSITION.as_str())
+            .set_source(e)
+        })
 }
 
 /// Parse multipart boundary from header map.
@@ -662,6 +677,27 @@ mod tests {
             let err = parse_content_length(&headers).expect_err("invalid content length must fail");
             assert_eq!(err.kind(), ErrorKind::Unexpected, "value: {value:?}");
         }
+    }
+
+    #[test]
+    fn test_parse_into_metadata_content_disposition() {
+        let mut headers = HeaderMap::new();
+        headers.insert(CONTENT_LENGTH, HeaderValue::from_static("3"));
+        let value = "attachment;filename*=utf-8''%E4%B8%AD;filename=\"中\"";
+        headers.insert(
+            CONTENT_DISPOSITION,
+            HeaderValue::from_bytes(value.as_bytes()).unwrap(),
+        );
+        let meta = parse_into_metadata("file", &headers).unwrap();
+        assert_eq!(meta.content_disposition(), Some(value));
+
+        headers.insert(
+            CONTENT_DISPOSITION,
+            HeaderValue::from_bytes(b"attachment;filename=\"\xff\"").unwrap(),
+        );
+        let err = parse_into_metadata("file", &headers).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(!err.is_temporary());
     }
 
     #[test]

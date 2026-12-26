@@ -270,6 +270,10 @@ OPENDAL_TEST_F(ListBehaviorTest, ListerIterator) {
     OPENDAL_SKIP_IF_UNSUPPORTED_WRITE();
     OPENDAL_SKIP_IF_UNSUPPORTED_CREATE_DIR();
     OPENDAL_SKIP_IF_UNSUPPORTED_LIST();
+    if (!capability_.stat) {
+        GTEST_SKIP() << "Stat operations not supported by service: "
+                     << TestConfig::instance().service_name();
+    }
     auto dir_path = random_dir_path();
     auto file1_path = dir_path + "file1.txt";
     auto file2_path = dir_path + "file2.txt";
@@ -279,8 +283,7 @@ OPENDAL_TEST_F(ListBehaviorTest, ListerIterator) {
     op_.Write(file1_path, random_string(100));
     op_.Write(file2_path, random_string(200));
     
-    // Use lister
-    auto lister = op_.List(dir_path);
+    auto lister = op_.GetLister(dir_path);
     std::set<std::string> expected_paths = {file1_path, file2_path};
     std::set<std::string> actual_paths;
     

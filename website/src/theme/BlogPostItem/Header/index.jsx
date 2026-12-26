@@ -17,7 +17,7 @@
  * under the License.
  */
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "@docusaurus/Link";
 import { useBlogPost } from "@docusaurus/plugin-content-blog/client";
 import TOCCollapsible from "@theme/TOCCollapsible";
@@ -74,21 +74,28 @@ export default function BlogPostItemHeader() {
     },
   } = metadata;
 
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState("idle");
+  const copied = copyState === "copied";
   const primaryTag = tags?.[0];
   const readTime = formatReadingTime(readingTime);
 
-  function handleCopyLink() {
-    if (typeof window === "undefined") return;
-    const url = window.location.href;
-    const finish = () => {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
-    };
-    if (navigator.clipboard && window.isSecureContext) {
-      navigator.clipboard.writeText(url).then(finish, finish);
-    } else {
-      finish();
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopyState("idle"), 1800);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
+  async function handleCopyLink() {
+    setCopyState("pending");
+    try {
+      if (!window.isSecureContext || !navigator.clipboard?.writeText) {
+        setCopyState("failed");
+        return;
+      }
+      await navigator.clipboard.writeText(window.location.href);
+      setCopyState("copied");
+    } catch {
+      setCopyState("failed");
     }
   }
 
@@ -131,11 +138,17 @@ export default function BlogPostItemHeader() {
             .filter(Boolean)
             .join(" ")}
           onClick={handleCopyLink}
+          disabled={copyState === "pending"}
           aria-label="Copy link to this post"
         >
           {copied ? <CheckIcon /> : <LinkIcon />}
           <span>{copied ? "Copied" : "Copy link"}</span>
         </button>
+      </div>
+
+      <div role="status">
+        {copyState === "failed" &&
+          "Couldn’t copy link. Copy the URL from the address bar."}
       </div>
 
       {!hideTableOfContents && toc.length > 0 && (

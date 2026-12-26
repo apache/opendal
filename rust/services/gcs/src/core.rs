@@ -396,22 +396,17 @@ impl GcsCore {
             .unwrap();
         }
 
-        let mut req = Request::post(&url);
-
-        req = req.header(CONTENT_LENGTH, size.unwrap_or_default());
+        let mut req = Request::post(url)
+            .extension(Operation::Write)
+            .extension(ServiceOperation("InsertObject"));
         if let Some(token) = idempotency_token {
             req = req.header(X_GOOG_GCS_IDEMPOTENCY_TOKEN, token);
         }
 
         if request_metadata.is_empty() {
-            let req = req
-                .extension(Operation::Write)
-                .extension(ServiceOperation("InsertObject"));
-            // If the metadata is empty, we do not set any `Content-Type` header,
-            // since if we had it in the `op.content_type()`, it would be already set in the
-            // `multipart` metadata body and this branch won't be executed.
-            let req = req.body(body).map_err(new_request_build_error)?;
-            Ok(req)
+            req.header(CONTENT_LENGTH, size.unwrap_or_default())
+                .body(body)
+                .map_err(new_request_build_error)
         } else {
             let mut multipart = Multipart::new();
             let metadata_part = RelatedPart::new()
@@ -431,15 +426,7 @@ impl GcsCore {
                 .content(body);
             multipart = multipart.part(media_part);
 
-            let mut req = Request::post(url)
-                .extension(Operation::Write)
-                .extension(ServiceOperation("InsertObject"));
-            if let Some(token) = idempotency_token {
-                req = req.header(X_GOOG_GCS_IDEMPOTENCY_TOKEN, token);
-            }
-            let req = multipart.apply(req)?;
-
-            Ok(req)
+            multipart.apply(req)
         }
     }
 

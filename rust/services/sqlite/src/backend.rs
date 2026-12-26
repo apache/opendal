@@ -158,9 +158,14 @@ impl Builder for SqliteBuilder {
 }
 
 pub fn parse_sqlite_error(err: sqlx::Error) -> Error {
+    // sqlx returns extended result codes, such as SQLITE_LOCKED_SHAREDCACHE (262).
+    // The low 8 bits hold the primary code: SQLITE_BUSY (5) or SQLITE_LOCKED (6).
     let is_temporary = matches!(
         &err,
-        sqlx::Error::Database(db_err) if db_err.code().is_some_and(|c| c == "5" || c == "6")
+        sqlx::Error::Database(db_err) if db_err
+            .code()
+            .and_then(|c| c.parse::<i32>().ok())
+            .is_some_and(|c| matches!(c & 0xff, 5 | 6))
     );
 
     let message = if is_temporary {
@@ -463,6 +468,35 @@ mod test {
             op.read("target-neighbor").await.unwrap().to_vec(),
             b"source value"
         );
+    }
+
+    #[tokio::test]
+    async fn test_sqlite_shared_cache_lock_is_temporary() {
+        // `sqlite::memory:` shares one cache between pooled connections, so an
+        // open schema change makes SQLite report SQLITE_LOCKED_SHAREDCACHE.
+        let config = SqliteConnectOptions::from_str("sqlite::memory:").unwrap();
+        let pool = SqlitePoolOptions::new()
+            .max_connections(2)
+            .connect_with(config)
+            .await
+            .unwrap();
+        sqlx::query("CREATE TABLE test_table (key TEXT PRIMARY KEY, value BLOB)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let core = SqliteCore::with_pool(pool.clone(), "test_table", "key", "value");
+
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::query("CREATE TABLE other (id INTEGER)")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+
+        let err = core.set("key", Buffer::from("value")).await.unwrap_err();
+        assert!(err.is_temporary(), "{err:?}");
+
+        tx.commit().await.unwrap();
+        core.set("key", Buffer::from("value")).await.unwrap();
     }
 
     #[tokio::test]

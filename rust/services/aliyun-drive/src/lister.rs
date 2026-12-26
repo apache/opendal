@@ -33,12 +33,10 @@ pub struct AliyunDriveLister {
     core: Arc<AliyunDriveCore>,
     ctx: OperationContext,
 
-    parent: Option<AliyunDriveParent>,
-    path: Option<String>,
+    path: String,
     limit: Option<usize>,
 }
 
-#[derive(Clone)]
 pub struct AliyunDriveParent {
     pub file_id: String,
     pub path: String,
@@ -55,22 +53,13 @@ impl AliyunDriveLister {
         AliyunDriveLister {
             core,
             ctx,
-            parent: None,
-            path: Some(path),
+            path,
             limit,
         }
     }
 
     async fn parent(&self) -> Result<Option<AliyunDriveParent>> {
-        if let Some(parent) = &self.parent {
-            return Ok(Some(parent.clone()));
-        }
-
-        let Some(path) = &self.path else {
-            return Ok(None);
-        };
-
-        match self.core.get_by_path(&self.ctx, path).await {
+        match self.core.get_by_path(&self.ctx, &self.path).await {
             Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
             Err(err) => Err(err),
             Ok(res) => {
@@ -78,7 +67,7 @@ impl AliyunDriveLister {
                     serde_json::from_reader(res.reader()).map_err(new_json_serialize_error)?;
                 Ok(Some(AliyunDriveParent {
                     file_id: file.file_id,
-                    path: path.to_string(),
+                    path: self.path.clone(),
                     updated_at: file.updated_at,
                 }))
             }

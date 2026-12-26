@@ -156,10 +156,6 @@ impl PcloudCore {
                     if result != 0 {
                         return Err(Error::new(ErrorKind::Unexpected, format!("{resp:?}")));
                     }
-
-                    if result != 0 {
-                        return Err(Error::new(ErrorKind::Unexpected, format!("{resp:?}")));
-                    }
                 }
                 _ => {
                     return Err(parse_error(

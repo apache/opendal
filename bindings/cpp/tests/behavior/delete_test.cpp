@@ -234,7 +234,12 @@ OPENDAL_TEST_F(DeleteBehaviorTest, DeleteNestedStructure) {
     OPENDAL_SKIP_IF_UNSUPPORTED_WRITE();
     OPENDAL_SKIP_IF_UNSUPPORTED_CREATE_DIR();
     OPENDAL_SKIP_IF_UNSUPPORTED_DELETE();
-    std::string base_dir = "test_nested/";
+    if (!capability_.stat) {
+        GTEST_SKIP() << "Stat operations not supported by service: "
+                     << TestConfig::instance().service_name();
+    }
+
+    auto base_dir = random_dir_path();
     auto level1_dir = base_dir + "level1/";
     auto level2_dir = level1_dir + "level2/";
     auto level3_dir = level2_dir + "level3/";
@@ -247,12 +252,18 @@ OPENDAL_TEST_F(DeleteBehaviorTest, DeleteNestedStructure) {
     op_.CreateDir(level3_dir);
     op_.Write(deep_file, random_string(100));
     
-    // Verify structure exists
-    EXPECT_TRUE(op_.Exists(base_dir));
-    EXPECT_TRUE(op_.Exists(level1_dir));
-    EXPECT_TRUE(op_.Exists(level2_dir));
-    EXPECT_TRUE(op_.Exists(level3_dir));
-    EXPECT_TRUE(op_.Exists(deep_file));
+    const std::vector<std::string> paths = {deep_file, level3_dir, level2_dir, level1_dir, base_dir};
+    for (const auto& path : paths) {
+        ASSERT_TRUE(op_.Exists(path)) << path;
+    }
+
+    // Remove children before their parents on services that require empty directories.
+    for (const auto& path : paths) {
+        op_.Remove(path);
+    }
+    for (const auto& path : paths) {
+        EXPECT_FALSE(op_.Exists(path)) << path;
+    }
 }
 
 // Test batch deletion via a concurrent deleter

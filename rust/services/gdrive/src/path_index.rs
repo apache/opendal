@@ -226,7 +226,7 @@ impl<Q: GdrivePathQueryer> GdrivePathIndex<Q> {
     /// Preserve a newer mapping if the file was recreated during the lookup.
     pub async fn invalidate_file_if_matches(&self, path: &str, id: &str) {
         let mut state = self.state.lock().await;
-        if state.entries.get(path).is_some_and(|current| current == id) {
+        if Self::lookup_cached_id(&state.entries, path).as_deref() == Some(id) {
             Self::remove_path_candidates(&mut state.entries, path);
         }
     }
@@ -442,6 +442,9 @@ mod tests {
         let ctx = OperationContext::new();
         index.upsert_file("root/dir", "file-id").await;
         index.upsert_dir("root/dir", "dir-id").await;
+        index
+            .invalidate_file_if_matches("root/dir", "file-id")
+            .await;
 
         assert_eq!(
             index.get(&ctx, "root/dir").await.unwrap().as_deref(),
@@ -451,6 +454,10 @@ mod tests {
             index.get(&ctx, "root/dir/").await.unwrap().as_deref(),
             Some("dir-id")
         );
+
+        index.invalidate_file_if_matches("root/dir", "dir-id").await;
+        assert_eq!(index.get(&ctx, "root/dir").await.unwrap(), None);
+        assert_eq!(index.get(&ctx, "root/dir/").await.unwrap(), None);
     }
 
     #[tokio::test]

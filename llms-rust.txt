@@ -1,0 +1,354 @@
+# Apache OpenDAL for Rust · 0.60.0
+
+Use the `opendal` facade with default features and Tokio (`cargo add tokio
+--features full`). The defaults register enabled services before `main`.
+Memory is always available. For S3 add the `services-s3` feature. A service
+crate in the dependency graph alone does not imply registration.
+
+## Test a complete operation
+
+```rust
+use opendal::{ErrorKind, Operator, Result};
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let op = Operator::from_uri("memory://")?;
+    op.write("hello.txt", "Hello").await?;
+    let bytes = op.read("hello.txt").await?;
+    assert_eq!(bytes.to_vec(), b"Hello");
+    assert_eq!(op.stat("hello.txt").await?.content_length(), 5);
+    op.delete("hello.txt").await?;
+    match op.read("hello.txt").await {
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err),
+        Ok(_) => panic!("expected a missing object"),
+    }
+}
+```
+
+Each fresh memory operator has its own store. Clone the operator to share it
+across tasks. Construction is synchronous. Await each I/O operation and keep
+its error kind when adding application context.
+
+## Connect and transfer
+
+- Pass a trusted URI and extra options as one tuple, for example
+  `Operator::from_uri(("s3://my-bucket/reports", [("region", "us-west-2")]))?`.
+  Keep credentials separate. Read `2025.csv` to access `reports/2025.csv`.
+  Use `op.info().capability()` to check optional operations on this stack.
+- `op.read(path).await?` returns a `Buffer`. Use `to_vec()` when a contiguous
+  allocation is needed. For a bounded read use
+  `op.read_with(path).range(0..1024).await?`. The end is exclusive.
+- For large inputs use `op.reader(path).await?.into_bytes_stream(..).await?`
+  with `futures::TryStreamExt`. Process each chunk before fetching the next.
+  For uploads use `let mut writer = op.writer(path).await?;`, await each
+  `writer.write(chunk)` and finish with `writer.close().await?`. On source
+  failure abort the unfinished writer and report cleanup failures too.
+- `op.list("daily/").await?` collects entries. Stream large directories with
+  `op.lister("daily/").await?` and `try_next().await?`. Use `entry.path()`
+  directly. Keep the trailing slash for directory operations.
+- For a consumer of the `object_store::ObjectStore` trait, use the separate
+  `object_store_opendal` crate and `object_store_opendal::OpendalStore::new(op)`.
+  Check that the adapter and application resolve compatible versions of both
+  crates. Two different versions of the same trait are distinct Rust types.
+
+## Configure a service
+
+The following templates show locations and **separate string options**.
+Replace example names with values from trusted application configuration.
+Omit unused options. An empty value can override a working default.
+
+- Local files — `fs:///var/data/reports/`. The empty authority matters. The
+  third slash starts an absolute path on the machine running the application.
+  `fs://var/data` gives the URI a host and fails for the filesystem service.
+- Amazon S3 — `s3://my-bucket/reports?region=us-west-2`. Use the workload's
+  configured identity where available. For explicit credentials supply
+  `access_key_id` and `secret_access_key` together, plus `session_token`
+  for temporary credentials. Match the region to the bucket.
+- S3-compatible storage — use the S3 URI with `endpoint` set to an approved
+  service URL such as `https://objects.example.org` and the signing region
+  expected by the deployment. The authority of the S3 URI is the bucket.
+  Keep a custom endpoint separate from it.
+- Google Cloud Storage — `gcs://my-bucket/reports`. If using a service
+  account file, set `credential_path` to its path in the application
+  environment. Mount it only where needed. A path on a developer laptop
+  may be absent inside a worker container.
+- Azure Blob Storage — `azblob://my-container/reports`. Set `endpoint` to
+  `https://myaccount.blob.core.windows.net`. For account key authentication
+  set `account_name` to `myaccount` and load `account_key` from the secret
+  store. The URI names the container within that account.
+
+## Pass options safely
+
+Give the application control of the URI and extra options. For user-selected
+objects, accept a validated relative key under a known operator. An arbitrary
+URI can select a different endpoint, local path, layer or credential source.
+Overriding a single option leaves other query parameters active. Keep secret
+values, signed URLs and complete configuration maps out of logs, traces,
+exception messages and test fixtures.
+
+Use the URI query for simple non-secret defaults. For example, these two
+configurations select the same region and endpoint.
+
+```text
+s3://my-bucket/reports?region=us-west-2&endpoint=https%3A%2F%2Fobjects.example.org
+
+s3://my-bucket/reports
+region = us-west-2
+endpoint = https://objects.example.org
+```
+
+Use a URL encoder for individual query values. Pass literal strings in the
+options map. Encoding a map value a second time can turn a URL into an invalid
+endpoint. Keep option names consistent and use one spelling per key. If the
+query sets `region=us-east-1` and the extra options set `region` to
+`us-west-2`, the latter wins. Structural fields such as a bucket in the URI
+follow the service's own rules. Avoid supplying the same location twice.
+
+## Diagnose failures in order
+
+- A missing constructor usually means a version or import mismatch. Check
+  the installed package, native component and generated types together.
+- For `Unsupported` during construction, check the scheme and the registered
+  services, context providers and layers. Start with a minimal known URI and
+  add non-secret settings one at a time. An unsupported operation on an
+  existing operator calls for a capability check.
+- For `ConfigInvalid`, inspect required fields, key spelling, duration units,
+  query encoding and duplicate layer names. Use sanitized values to reproduce.
+- Construction can succeed before any remote request. If the first operation
+  fails, distinguish transport errors, authorization failures and missing
+  objects. Check the expected bucket, region, root and relative key before
+  changing credentials. Handle a failed condition as a conflict with the
+  caller's assumptions and re-evaluate the intended update before retrying.
+
+[URI options and precedence](https://opendal.apache.org/llms-uri.txt)
+
+The following independent examples assume an open operator `op` and a service supporting the requested operation.
+
+## Read a whole file
+
+```rust
+let bytes = op.read("path/to/file").await?;
+let text = String::from_utf8(bytes.to_vec())?;
+```
+
+## Read part of a file
+
+```rust
+let bytes = op.read_with("path/to/file").range(0..1024).await?;
+```
+
+## Read conditionally
+
+Use an ETag to make the read succeed only while the object still has the ETag
+you inspected:
+
+```rust
+let meta = op.stat("config.json").await?;
+if let Some(etag) = meta.etag() {
+    let bytes = op.read_with("config.json").if_match(etag).await?;
+}
+```
+
+If the ETag no longer matches between `stat` and `read_with`, the read returns
+`ErrorKind::ConditionNotMatch`. `read_with` and `reader_with` also support
+`if_none_match`, `if_modified_since`, and `if_unmodified_since`. The same
+conditions are available on `stat_with` for conditional metadata checks. See
+[Conditional operations] for the portable condition and error contract.
+
+## Stream a large file
+
+Don't buffer gigabytes in memory — stream chunks instead:
+
+```rust
+use futures::TryStreamExt;
+
+let mut stream = op.reader("big.bin").await?.into_bytes_stream(..).await?;
+while let Some(chunk) = stream.try_next().await? {
+    // process chunk (bytes::Bytes)
+}
+```
+
+## Write a whole file
+
+```rust
+let _meta = op.write("path/to/file", "Hello, World!").await?;
+let _meta = op.write("path/to/file", vec![0u8; 1024]).await?;
+```
+
+## Write conditionally
+
+Use `if_match` for optimistic concurrency control. The write succeeds only if
+the target still has the ETag returned by `stat`:
+
+```rust
+let meta = op.stat("config.json").await?;
+if let Some(etag) = meta.etag() {
+    let _meta = op
+        .write_with("config.json", r#"{"enabled":true}"#)
+        .if_match(etag)
+        .await?;
+}
+```
+
+Use `if_not_exists` to create an object without overwriting an existing one:
+
+```rust
+let _meta = op
+    .write_with("jobs/123.json", r#"{"state":"queued"}"#)
+    .if_not_exists(true)
+    .await?;
+```
+
+A false condition returns `ErrorKind::ConditionNotMatch`. `if_none_match` is
+also available on services that advertise `write_with_if_none_match`. See
+[Conditional operations] for atomicity semantics and the behavior when the
+file does not exist.
+
+## Stream a large upload
+
+Use a [`Writer`] for data produced incrementally. Call `write` repeatedly, then
+`close` to commit (use `abort` to discard):
+
+```rust
+let mut writer = op.writer("big.bin").await?;
+writer.write(first_chunk).await?;
+writer.write(second_chunk).await?;
+let _meta = writer.close().await?;
+```
+
+## Upload concurrently
+
+Use an S3 operator with your bucket, region, and AWS credentials.
+Set `chunk` to split a single 32 MiB buffer into four 8 MiB parts.
+`concurrent` limits how many parts can upload in parallel. On S3,
+setting only the concurrency limit sends this buffer in a single PUT.
+
+```rust
+let chunk = 8 * 1024 * 1024;
+let mut writer = op.writer_with("big.bin").chunk(chunk).concurrent(4).await?;
+writer.write(vec![0; 4 * chunk]).await?;
+writer.close().await?;
+```
+
+## Check existence and metadata
+
+```rust
+if op.exists("path/to/file").await? {
+    let meta = op.stat("path/to/file").await?;
+    println!("{} bytes, dir = {}", meta.content_length(), meta.is_dir());
+}
+```
+
+## List a directory
+
+`list` returns the direct children of a directory:
+
+```rust
+for entry in op.list("dir/").await? {
+    println!("{} ({:?})", entry.path(), entry.metadata().mode());
+}
+```
+
+For large directories, stream entries with a [`Lister`] instead of collecting
+them into a `Vec`:
+
+```rust
+use futures::TryStreamExt;
+
+let mut lister = op.lister("dir/").await?;
+while let Some(entry) = lister.try_next().await? {
+    println!("{}", entry.path());
+}
+```
+
+## Walk a tree recursively
+
+```rust
+let entries = op.list_with("dir/").recursive(true).await?;
+```
+
+`lister_with("dir/").recursive(true)` gives the streaming equivalent.
+
+## Delete a file or a whole tree
+
+```rust
+op.delete("path/to/file").await?;
+op.delete_with("a/").recursive(true).await?;
+```
+
+`delete` succeeds even if the path does not exist. For recursive deletion,
+use a trailing slash to scope deletion to a directory across services.
+Prefix matching for paths without a trailing slash is service-specific.
+For example, `"a"` can also match entries under `"ab/"` on prefix-based
+services.
+
+## Delete a specific version
+
+Version-aware services can delete one stored version without deleting other
+versions of the same path:
+
+```rust
+let meta = op.stat("report.csv").await?;
+if let Some(version) = meta.version() {
+    op.delete_with("report.csv").version(version).await?;
+}
+```
+
+Check `delete_with_version` before using this option. A version-scoped delete
+remains idempotent if that version is missing.
+
+## Create a directory
+
+```rust
+op.create_dir("path/to/dir/").await?;   // the trailing slash is required
+```
+
+## Copy and rename
+
+```rust
+let _meta = op.copy("from.txt", "to.txt").await?;
+op.rename("old.txt", "new.txt").await?;
+```
+
+Both operate within a single operator and require a service that supports them;
+see [capability checks](https://opendal.apache.org/docs/core/production/#capability-checks).
+
+## Copy or rename without overwriting
+
+Some services can make copy or rename fail instead of replacing an existing
+target:
+
+```rust
+let _meta = op
+    .copy_with("from.txt", "to.txt")
+    .if_not_exists(true)
+    .await?;
+
+op.rename_with("old.txt", "new.txt")
+    .if_not_exists(true)
+    .await?;
+```
+
+Check `copy_with_if_not_exists` or `rename_with_if_not_exists` before using
+these conditions. If the target exists, the operation returns
+`ErrorKind::ConditionNotMatch`. Conditions guard the destination; see
+[Conditional operations] for the complete contract.
+
+## Generate a presigned URL
+
+Hand a time-limited URL to a third party so they can access an object without
+your credentials:
+
+```rust
+use std::time::Duration;
+
+let req = op.presign_read("path/to/file", Duration::from_secs(3600)).await?;
+// req.method(), req.uri(), req.header() describe the HTTP request to make
+```
+
+[operator]: https://docs.rs/opendal/latest/opendal/struct.Operator.html
+[`Buffer`]: https://docs.rs/opendal/latest/opendal/struct.Buffer.html
+[`Writer`]: https://docs.rs/opendal/latest/opendal/struct.Writer.html
+[`Lister`]: https://docs.rs/opendal/latest/opendal/struct.Lister.html
+[Conditional operations]: https://opendal.apache.org/docs/specifications/conditional-operations/

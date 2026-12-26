@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["TempUrlHashAlgorithm"],"struct":["CatalogEntry","Credential","DefaultCredentialProvider","DefaultCredentialProviderBuilder","Endpoint","EnvCredentialProvider","KeystoneCredentialProvider","RequestSigner","StaticCredentialProvider","TempUrlKey","TempUrlSigner"]};

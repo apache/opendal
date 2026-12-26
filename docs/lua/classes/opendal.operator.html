@@ -1,0 +1,324 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN"
+   "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<html>
+<meta http-equiv="Content-Type" content="text/html; charset=UTF-8"/>
+<head>
+    <title>Reference</title>
+    <link rel="stylesheet" href="../ldoc.css" type="text/css" />
+</head>
+<body>
+
+<div id="container">
+
+<div id="product">
+	<div id="product_logo"></div>
+	<div id="product_name"><big><b></b></big></div>
+	<div id="product_description"></div>
+</div> <!-- id="product" -->
+
+
+<div id="main">
+
+
+<!-- Menu -->
+
+<div id="navigation">
+<br/>
+<h1>ldoc</h1>
+
+
+<ul>
+  <li><a href="../index.html">Index</a></li>
+</ul>
+
+<h2>Contents</h2>
+<ul>
+<li><a href="#Functions">Functions</a></li>
+<li><a href="#Methods">Methods</a></li>
+</ul>
+
+
+<h2>Classes</h2>
+<ul class="nowrap">
+  <li><a href="../classes/opendal.metadata.html">opendal.metadata</a></li>
+  <li><strong>opendal.operator</strong></li>
+</ul>
+
+</div>
+
+<div id="content">
+
+<h1>Class <code>opendal.operator</code></h1>
+<p>OpenDAL operator.</p>
+<p>
+ Operations block until completion and raise Lua errors on failure.
+ Use pcall to catch errors, including those raised by opendal.operator.new.</p>
+
+
+<h2><a href="#Functions">Functions</a></h2>
+<table class="function_list">
+	<tr>
+	<td class="name" nowrap><a href="#opendal.operator.new">opendal.operator.new (scheme, options)</a></td>
+	<td class="summary">Create an operator for a storage service.</td>
+	</tr>
+</table>
+<h2><a href="#Methods">Methods</a></h2>
+<table class="function_list">
+	<tr>
+	<td class="name" nowrap><a href="#opendal.operator:write">opendal.operator:write (path, bytes)</a></td>
+	<td class="summary">Write raw bytes to a file.</td>
+	</tr>
+	<tr>
+	<td class="name" nowrap><a href="#opendal.operator:read">opendal.operator:read (path)</a></td>
+	<td class="summary">Read raw bytes from a file.</td>
+	</tr>
+	<tr>
+	<td class="name" nowrap><a href="#opendal.operator:delete">opendal.operator:delete (path)</a></td>
+	<td class="summary">Delete an object.</td>
+	</tr>
+	<tr>
+	<td class="name" nowrap><a href="#opendal.operator:rename">opendal.operator:rename (src, dst)</a></td>
+	<td class="summary">Rename an object.</td>
+	</tr>
+	<tr>
+	<td class="name" nowrap><a href="#opendal.operator:create_dir">opendal.operator:create_dir (path)</a></td>
+	<td class="summary">Create a directory.</td>
+	</tr>
+	<tr>
+	<td class="name" nowrap><a href="#opendal.operator:is_exist">opendal.operator:is_exist (path)</a></td>
+	<td class="summary">Check whether a path exists.</td>
+	</tr>
+	<tr>
+	<td class="name" nowrap><a href="#opendal.operator:stat">opendal.operator:stat (path)</a></td>
+	<td class="summary">Get metadata for a path.</td>
+	</tr>
+</table>
+
+<br/>
+<br/>
+
+
+    <h2 class="section-header "><a name="Functions"></a>Functions</h2>
+    Methods
+    <dl class="function">
+    <dt>
+    <a name = "opendal.operator.new"></a>
+    <strong>opendal.operator.new (scheme, options)</strong>
+    </dt>
+    <dd>
+    Create an operator for a storage service.
+
+
+    <h3>Parameters:</h3>
+    <ul>
+        <li><span class="parameter">scheme</span>
+            <span class="types"><a class="type" href="https://www.lua.org/manual/5.1/manual.html#5.4">string</a></span>
+         Service scheme, such as "fs" or "s3".
+        </li>
+        <li><span class="parameter">options</span>
+            <span class="types"><a class="type" href="https://www.lua.org/manual/5.1/manual.html#5.5">table</a></span>
+         Service configuration as key-value pairs.
+ See https://opendal.apache.org/services/ for supported options.
+        </li>
+    </ul>
+
+    <h3>Returns:</h3>
+    <ol>
+
+           <span class="types"><a class="type" href="https://www.lua.org/manual/5.1/manual.html#5.5">table</a></span>
+        The operator.
+    </ol>
+
+
+
+
+</dd>
+</dl>
+    <h2 class="section-header "><a name="Methods"></a>Methods</h2>
+
+    <dl class="function">
+    <dt>
+    <a name = "opendal.operator:write"></a>
+    <strong>opendal.operator:write (path, bytes)</strong>
+    </dt>
+    <dd>
+    Write raw bytes to a file.
+
+
+    <h3>Parameters:</h3>
+    <ul>
+        <li><span class="parameter">path</span>
+            <span class="types"><a class="type" href="https://www.lua.org/manual/5.1/manual.html#5.4">string</a></span>
+         File path to write to.
+        </li>
+        <li><span class="parameter">bytes</span>
+            <span class="types"><a class="type" href="https://www.lua.org/manual/5.1/manual.html#5.4">string</a></span>
+         Data to write.
+        </li>
+    </ul>
+
+
+
+
+
+</dd>
+    <dt>
+    <a name = "opendal.operator:read"></a>
+    <strong>opendal.operator:read (path)</strong>
+    </dt>
+    <dd>
+    Read raw bytes from a file.
+
+
+    <h3>Parameters:</h3>
+    <ul>
+        <li><span class="parameter">path</span>
+            <span class="types"><a class="type" href="https://www.lua.org/manual/5.1/manual.html#5.4">string</a></span>
+         File path to read from.
+        </li>
+    </ul>
+
+    <h3>Returns:</h3>
+    <ol>
+
+           <span class="types"><a class="type" href="https://www.lua.org/manual/5.1/manual.html#5.4">string</a></span>
+        The file contents.
+    </ol>
+
+
+
+
+</dd>
+    <dt>
+    <a name = "opendal.operator:delete"></a>
+    <strong>opendal.operator:delete (path)</strong>
+    </dt>
+    <dd>
+    Delete an object.
+
+
+    <h3>Parameters:</h3>
+    <ul>
+        <li><span class="parameter">path</span>
+            <span class="types"><a class="type" href="https://www.lua.org/manual/5.1/manual.html#5.4">string</a></span>
+         Path to delete.
+        </li>
+    </ul>
+
+
+
+
+
+</dd>
+    <dt>
+    <a name = "opendal.operator:rename"></a>
+    <strong>opendal.operator:rename (src, dst)</strong>
+    </dt>
+    <dd>
+    Rename an object.
+
+
+    <h3>Parameters:</h3>
+    <ul>
+        <li><span class="parameter">src</span>
+            <span class="types"><a class="type" href="https://www.lua.org/manual/5.1/manual.html#5.4">string</a></span>
+         Source path.
+        </li>
+        <li><span class="parameter">dst</span>
+            <span class="types"><a class="type" href="https://www.lua.org/manual/5.1/manual.html#5.4">string</a></span>
+         Destination path.
+        </li>
+    </ul>
+
+
+
+
+
+</dd>
+    <dt>
+    <a name = "opendal.operator:create_dir"></a>
+    <strong>opendal.operator:create_dir (path)</strong>
+    </dt>
+    <dd>
+    Create a directory.
+
+
+    <h3>Parameters:</h3>
+    <ul>
+        <li><span class="parameter">path</span>
+            <span class="types"><a class="type" href="https://www.lua.org/manual/5.1/manual.html#5.4">string</a></span>
+         Directory path ending in a slash.
+        </li>
+    </ul>
+
+
+
+
+
+</dd>
+    <dt>
+    <a name = "opendal.operator:is_exist"></a>
+    <strong>opendal.operator:is_exist (path)</strong>
+    </dt>
+    <dd>
+    Check whether a path exists.
+
+
+    <h3>Parameters:</h3>
+    <ul>
+        <li><span class="parameter">path</span>
+            <span class="types"><a class="type" href="https://www.lua.org/manual/5.1/manual.html#5.4">string</a></span>
+         Path to check.
+        </li>
+    </ul>
+
+    <h3>Returns:</h3>
+    <ol>
+
+           <span class="types"><span class="type">boolean</span></span>
+        True if the path exists, false otherwise.
+    </ol>
+
+
+
+
+</dd>
+    <dt>
+    <a name = "opendal.operator:stat"></a>
+    <strong>opendal.operator:stat (path)</strong>
+    </dt>
+    <dd>
+    Get metadata for a path.
+
+
+    <h3>Parameters:</h3>
+    <ul>
+        <li><span class="parameter">path</span>
+            <span class="types"><a class="type" href="https://www.lua.org/manual/5.1/manual.html#5.4">string</a></span>
+         Path to inspect.
+        </li>
+    </ul>
+
+    <h3>Returns:</h3>
+    <ol>
+
+           <span class="types"><a class="type" href="https://www.lua.org/manual/5.1/manual.html#5.5">table</a></span>
+        An opendal.metadata instance.
+    </ol>
+
+
+
+
+</dd>
+</dl>
+
+
+</div> <!-- id="content" -->
+</div> <!-- id="main" -->
+<div id="about">
+<i>generated by <a href="http://github.com/lunarmodules/LDoc">LDoc 1.5.0</a></i>
+<i style="float:right;">Last updated 2026-12-26 18:47:56 </i>
+</div> <!-- id="about" -->
+</div> <!-- id="container" -->
+</body>
+</html>

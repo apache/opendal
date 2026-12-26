@@ -1,0 +1,1 @@
+"use strict";(self.webpackChunkopendal_website=self.webpackChunkopendal_website||[]).push([["61833"],{55513(e){e.exports=JSON.parse('{"title":"Recent posts","items":[]}')}}]);

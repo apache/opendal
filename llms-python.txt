@@ -1,0 +1,315 @@
+# Apache OpenDAL for Python · 0.48.0
+
+Install `opendal` in the interpreter that runs your application. Use the
+blocking `Operator` in synchronous code and `AsyncOperator` in an event loop.
+Each new `memory://` operator starts empty. Pass one instance into the code
+under test so writes and reads share the same store.
+
+## Test a complete operation
+
+```python
+import opendal
+from opendal.exceptions import NotFound
+
+op = opendal.Operator.from_uri("memory://")
+op.write("hello.txt", b"Hello")
+data = op.read("hello.txt")
+assert data.decode("utf-8") == "Hello"
+assert op.stat("hello.txt").content_length == len(data)
+with op.open("hello.txt", "rb") as source:
+    assert source.read(2) == b"He"
+op.delete("hello.txt")
+try:
+    op.read("hello.txt")
+except NotFound:
+    pass
+else:
+    raise AssertionError("expected a missing object")
+```
+
+Catch `NotFound` only where absence is expected. Let permission, configuration
+and transport errors propagate. A successful delete alone cannot tell you
+whether the object existed.
+
+## Connect and transfer
+
+- Start with a trusted URI. For example,
+  `opendal.Operator.from_uri("s3://my-bucket/reports", region="us-west-2")`
+  roots paths under `reports/`. Supply credentials separately. Pass extra
+  options as string keyword arguments. Use `**options` for a dictionary
+  with dotted keys. A matching keyword overrides the query value.
+- Use `op.read(path, offset=0, size=1024)` for a byte range. Whole reads
+  return `bytes`. Decode only when the encoding is known. For larger objects,
+  read from `op.open(path, "rb")` until `read(n)` returns empty bytes. Write
+  chunks under `with op.open(path, "wb") as out:` and handle errors from
+  leaving the block as well as from `out.write(chunk)`.
+- Iterate `op.list("daily/", recursive=True)` and use each `entry.path` as
+  returned. Keep directory slashes. Check `op.capability()` for optional
+  operations before relying on them.
+- For pandas or other fsspec clients install `opendalfs` separately. It
+  registers protocols such as `opendal+s3://` with fsspec. Pass `s3://` to
+  OpenDAL itself. Reopening a memory URI through another client creates a
+  separate store.
+
+## Use async I/O
+
+```python
+import asyncio
+import opendal
+
+
+async def main():
+    op = opendal.AsyncOperator.from_uri("memory://")
+    await op.write("hello.txt", b"Hello")
+    async with await op.open("hello.txt", "rb") as source:
+        assert await source.read() == b"Hello"
+    await op.delete("hello.txt")
+
+
+asyncio.run(main())
+```
+
+In an existing event loop use `await main()`. Construct the operator before
+awaiting its I/O methods. The factory itself is synchronous.
+
+## Configure a service
+
+The following templates show locations and **separate string options**.
+Replace example names with values from trusted application configuration.
+Omit unused options. An empty value can override a working default.
+
+- Local files — `fs:///var/data/reports/`. The empty authority matters. The
+  third slash starts an absolute path on the machine running the application.
+  `fs://var/data` gives the URI a host and fails for the filesystem service.
+- Amazon S3 — `s3://my-bucket/reports?region=us-west-2`. Use the workload's
+  configured identity where available. For explicit credentials supply
+  `access_key_id` and `secret_access_key` together, plus `session_token`
+  for temporary credentials. Match the region to the bucket.
+- S3-compatible storage — use the S3 URI with `endpoint` set to an approved
+  service URL such as `https://objects.example.org` and the signing region
+  expected by the deployment. The authority of the S3 URI is the bucket.
+  Keep a custom endpoint separate from it.
+- Google Cloud Storage — `gcs://my-bucket/reports`. If using a service
+  account file, set `credential_path` to its path in the application
+  environment. Mount it only where needed. A path on a developer laptop
+  may be absent inside a worker container.
+- Azure Blob Storage — `azblob://my-container/reports`. Set `endpoint` to
+  `https://myaccount.blob.core.windows.net`. For account key authentication
+  set `account_name` to `myaccount` and load `account_key` from the secret
+  store. The URI names the container within that account.
+
+## Pass options safely
+
+Give the application control of the URI and extra options. For user-selected
+objects, accept a validated relative key under a known operator. An arbitrary
+URI can select a different endpoint, local path, layer or credential source.
+Overriding a single option leaves other query parameters active. Keep secret
+values, signed URLs and complete configuration maps out of logs, traces,
+exception messages and test fixtures.
+
+Use the URI query for simple non-secret defaults. For example, these two
+configurations select the same region and endpoint.
+
+```text
+s3://my-bucket/reports?region=us-west-2&endpoint=https%3A%2F%2Fobjects.example.org
+
+s3://my-bucket/reports
+region = us-west-2
+endpoint = https://objects.example.org
+```
+
+Use a URL encoder for individual query values. Pass literal strings in the
+options map. Encoding a map value a second time can turn a URL into an invalid
+endpoint. Keep option names consistent and use one spelling per key. If the
+query sets `region=us-east-1` and the extra options set `region` to
+`us-west-2`, the latter wins. Structural fields such as a bucket in the URI
+follow the service's own rules. Avoid supplying the same location twice.
+
+## Diagnose failures in order
+
+- A missing constructor usually means a version or import mismatch. Check
+  the installed package, native component and generated types together.
+- For `Unsupported` during construction, check the scheme and the registered
+  services, context providers and layers. Start with a minimal known URI and
+  add non-secret settings one at a time. An unsupported operation on an
+  existing operator calls for a capability check.
+- For `ConfigInvalid`, inspect required fields, key spelling, duration units,
+  query encoding and duplicate layer names. Use sanitized values to reproduce.
+- Construction can succeed before any remote request. If the first operation
+  fails, distinguish transport errors, authorization failures and missing
+  objects. Check the expected bucket, region, root and relative key before
+  changing credentials. Handle a failed condition as a conflict with the
+  caller's assumptions and re-evaluate the intended update before retrying.
+
+[URI options and precedence](https://opendal.apache.org/llms-uri.txt)
+
+The following independent examples assume an open operator `op` and a service supporting the requested operation.
+
+## Read a whole file
+
+```python
+data = op.read("path/to/file")     # bytes
+text = data.decode()
+```
+
+## Read part of a file
+
+```python
+data = op.read("path/to/file", offset=0, size=1024)
+```
+
+## Stream a large file
+
+Don't load gigabytes into memory — open a file-like object and read in chunks:
+
+```python
+with op.open("big.bin", "rb") as f:
+    while chunk := f.read(8192):
+        ...  # process chunk (bytes)
+```
+
+## Write a whole file
+
+```python
+op.write("path/to/file", b"Hello, World!")
+```
+
+## Stream a large upload
+
+Use `shutil.copyfileobj` to stream a local file to a service that supports
+incremental writes. Use the same chunk size for local reads and OpenDAL writes.
+
+```python
+import shutil
+
+chunk_size = 8 * 1024 * 1024  # 8 MiB
+
+with open("big.bin", "rb") as src:
+    with op.open("uploads/big.bin", "wb", chunk=chunk_size, concurrent=8) as dst:
+        shutil.copyfileobj(src, dst, length=chunk_size)
+```
+
+`length` controls how many bytes `copyfileobj` reads at a time. `chunk` sets the
+OpenDAL write chunk size, subject to service limits. On services that support
+parallel uploads, lowering `concurrent` reduces the number of chunks in flight
+and can lower peak memory use at the cost of throughput.
+
+The destination closes when the `with` block exits, even when reading the local
+file raises an exception. Closing can commit the bytes already written.
+
+## Upload concurrently
+
+Use an S3 operator with your bucket, region, and AWS credentials.
+Set `chunk` to split a single 32 MiB buffer into four 8 MiB parts.
+`concurrent` limits how many parts can upload in parallel. On S3,
+setting only the concurrency limit sends this buffer in a single PUT.
+
+```python
+chunk = 8 * 1024 * 1024
+data = bytes(4 * chunk)
+op.write("big.bin", data, chunk=chunk, concurrent=4)
+```
+
+## Check existence and metadata
+
+```python
+if op.exists("path/to/file"):
+    meta = op.stat("path/to/file")
+    print(meta.content_length, meta.is_dir)
+```
+
+## List a directory
+
+`list` yields the entries under a path:
+
+```python
+for entry in op.list("dir/"):
+    print(entry.path, entry.metadata.mode)
+```
+
+## Walk a tree recursively
+
+```python
+for entry in op.list("dir/", recursive=True):
+    print(entry.path)
+```
+
+## Delete a file or a whole tree
+
+```python
+op.delete("path/to/file")    # single path; succeeds even if missing
+op.remove_all("a/")
+```
+
+Pass a trailing slash to limit recursive deletion to the directory. On
+prefix-based services, `"a"` can also match entries under `"ab/"`.
+
+## Create a directory
+
+```python
+op.create_dir("path/to/dir/")   # the trailing slash is required
+```
+
+## Copy and rename
+
+```python
+op.copy("from.txt", "to.txt")
+op.rename("old.txt", "new.txt")
+```
+
+Both require a service that supports them; see
+[capability checks](https://opendal.apache.org/docs/bindings/python/production/#capability-checks).
+
+## Read data with fsspec
+
+On Python 3.12 or newer, install the separate
+[opendalfs](https://github.com/fsspec/opendalfs) adapter with
+`pip install opendalfs`. It registers protocols such as `opendal+s3://`
+with fsspec. You can also select a service by passing `scheme` to the
+generic `opendal` protocol. This example uses pandas and in-memory storage.
+
+```python
+import fsspec
+import pandas as pd
+
+fs = fsspec.filesystem("opendal", scheme="memory")
+fs.pipe("summary.csv", b"year,total\n2025,42\n")
+with fs.open("summary.csv", "rb") as f:
+    df = pd.read_csv(f)
+```
+
+You can pass the same kind of file to `polars.read_csv` or
+`pyarrow.csv.read_csv`. For DuckDB, call `con.register_filesystem(fs)` on
+your connection before querying `opendal:///summary.csv`. See the
+[opendalfs integration examples](https://opendalfs.readthedocs.io/en/latest/integrations/index.html).
+
+## Generate a presigned URL
+
+Hand a time-limited URL to a third party so they can access an object without
+your credentials. For S3, configure AWS credentials and use your bucket and region.
+
+Call `presign_read` on `opendal.Operator` to get the request directly.
+
+```python
+import opendal
+
+op = opendal.Operator("s3", bucket="my-bucket", region="us-east-1")
+req = op.presign_read("path/to/file", 3600)  # expires in 3600s
+print(req.method, req.url)
+print(req.headers)
+```
+
+With `opendal.AsyncOperator`, await `presign_read` to get the request.
+
+```python
+import asyncio
+import opendal
+
+async def main():
+    op = opendal.AsyncOperator("s3", bucket="my-bucket", region="us-east-1")
+    req = await op.presign_read("path/to/file", 3600)  # expires in 3600s
+    print(req.method, req.url)
+    print(req.headers)
+
+asyncio.run(main())
+```

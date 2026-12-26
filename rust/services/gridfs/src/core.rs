@@ -162,8 +162,10 @@ impl GridfsCore {
             .open_upload_stream(path)
             .await
             .map_err(parse_mongodb_error)?;
+        // Reuse contiguous bytes and keep fragmented input in one write so the
+        // driver can batch full chunks into a single insert_many call.
         upload_stream
-            .write_all(&value.to_vec())
+            .write_all(&value.to_bytes())
             .await
             .map_err(new_std_io_error)?;
         upload_stream.close().await.map_err(new_std_io_error)?;

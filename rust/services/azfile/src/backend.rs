@@ -108,8 +108,8 @@ impl AzfileBuilder {
 
     /// Set account_name of this backend.
     ///
-    /// - If account_name is set, we will take user's input first.
-    /// - If not, we will try to load it from environment.
+    /// For Shared Key authentication, a nonempty account name takes precedence.
+    /// Otherwise, the builder infers it from a recognized Azure endpoint.
     pub fn account_name(mut self, account_name: &str) -> Self {
         if !account_name.is_empty() {
             self.config.account_name = Some(account_name.to_string());
@@ -130,7 +130,7 @@ impl AzfileBuilder {
         self
     }
 
-    /// Set file share name of this backend.
+    /// Set the required, nonempty file share name.
     ///
     /// # Notes
     /// You can find more about from: <https://learn.microsoft.com/en-us/rest/api/storageservices/operations-on-shares--file-service>
@@ -277,11 +277,17 @@ impl AzfileBuilder {
         }?;
         debug!("backend use endpoint {}", endpoint);
 
+        if self.config.share_name.is_empty() {
+            return Err(Error::new(ErrorKind::ConfigInvalid, "share name is empty")
+                .with_operation("Builder::build")
+                .with_context("service", AZFILE_SCHEME));
+        }
+
         let account_name = self
             .config
             .account_name
-            .clone()
-            .or_else(|| azure_account_name_from_endpoint(endpoint.as_str()));
+            .filter(|name| !name.is_empty())
+            .or_else(|| azure_account_name_from_endpoint(&endpoint));
 
         let ctx = opendal_core::raw::reqsign_context()
             .with_file_read(TokioFileRead)
@@ -334,7 +340,7 @@ impl AzfileBuilder {
         };
 
         if let (Some(account_name), Some(account_key)) = (
-            account_name.as_deref().filter(|v| !v.is_empty()),
+            account_name.as_deref(),
             self.config.account_key.as_deref().filter(|v| !v.is_empty()),
         ) {
             credential_providers = credential_providers.push_front(
@@ -612,16 +618,30 @@ mod tests {
         assert!(backend.capability().rename_with_if_not_exists());
     }
 
+    #[test]
+    fn build_rejects_empty_share_name() {
+        let err = AzfileBuilder::default()
+            .endpoint("https://account.file.core.windows.net")
+            .build_backend()
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    }
+
     #[tokio::test]
-    async fn placeholder_sas_token_falls_back_to_shared_key() {
-        for sas_token in ["", "?"] {
+    async fn empty_config_fields_allow_shared_key_signing() {
+        for (endpoint, account_name, sas_token) in [
+            ("http://127.0.0.1:10002", "account", Some("")),
+            ("http://127.0.0.1:10002", "account", Some("?")),
+            ("https://account.file.core.windows.net", "", None),
+            ("https://alias.file.core.windows.net", "account", None),
+        ] {
             let backend = AzfileBuilder {
                 config: AzfileConfig {
-                    endpoint: Some("http://127.0.0.1:10002".to_string()),
+                    endpoint: Some(endpoint.to_string()),
                     share_name: "share".to_string(),
-                    account_name: Some("account".to_string()),
+                    account_name: Some(account_name.to_string()),
                     account_key: Some("a2V5".to_string()),
-                    sas_token: Some(sas_token.to_string()),
+                    sas_token: sas_token.map(str::to_string),
                     ..Default::default()
                 },
                 credential_provider: None,
@@ -631,7 +651,7 @@ mod tests {
             let signer = backend.core.signer_with_context(
                 opendal_core::raw::reqsign_context().with_env(reqsign_core::StaticEnv::default()),
             );
-            let (mut parts, _) = http::Request::get("http://127.0.0.1:10002/share/file.txt")
+            let (mut parts, _) = http::Request::get(format!("{endpoint}/share/file.txt"))
                 .body(())
                 .unwrap()
                 .into_parts();
@@ -642,7 +662,7 @@ mod tests {
                     .to_str()
                     .unwrap()
                     .starts_with("SharedKey account:"),
-                "{sas_token:?}"
+                "{endpoint} account_name={account_name:?} sas_token={sas_token:?}"
             );
         }
     }

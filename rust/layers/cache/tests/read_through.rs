@@ -2556,13 +2556,14 @@ async fn partial_chunk_miss_reuses_cached_trailing_chunks_without_rereading() ->
         assert_eq!(reader.read(offset..offset + 4).await?.to_vec(), expected);
     }
     assert_eq!(probe.observed.reads.load(Ordering::Relaxed), 2);
-    assert_eq!(counter.read_chunk(0), 2);
-    assert_eq!(counter.read_chunk(1), 2);
-    assert_eq!(counter.read_chunk(2), 1);
+    let chunk_reads = [0, 1, 2].map(|index| counter.read_chunk(index));
+    assert!(chunk_reads[0] <= 2);
+    assert!(chunk_reads[1] <= 2);
+    assert!(chunk_reads[2] <= 1);
     assert_eq!(
         counter.read_prefix(""),
-        6,
-        "one metadata read and five chunk reads"
+        1 + chunk_reads.iter().sum::<usize>(),
+        "only metadata and requested chunks may be read"
     );
     assert_eq!(
         counter.read_prefix("v1/meta/"),

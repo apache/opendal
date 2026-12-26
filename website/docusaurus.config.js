@@ -20,7 +20,7 @@
 // @ts-check
 // Note: type annotations allow type checking and IDEs autocompletion
 
-const { themes } = require("prism-react-renderer");
+const prismTheme = require("./config/prism-theme");
 const {
   applyGeneratedConfig,
   createLegacyDocsRedirect,
@@ -101,11 +101,26 @@ const config = {
         },
         blog: {
           blogTitle: "Engineering Blog",
-          blogDescription: "Release highlights, storage engineering and stories from the Apache OpenDAL community.",
+          blogDescription:
+            "Release highlights, storage engineering and stories from the Apache OpenDAL community.",
           showReadingTime: true,
+          blogSidebarCount: 0,
+          postsPerPage: "ALL",
+          tags: "tags.yml",
+          onInlineTags: "throw",
           editUrl: "https://github.com/apache/opendal/tree/main/website/",
           onUntruncatedBlogPosts: "warn",
-          rehypePlugins: [localImages.rehype],
+          feedOptions: {
+            type: ["rss", "atom"],
+            title: "Apache OpenDAL™ Blog",
+            description:
+              "Release highlights, storage engineering and stories from the Apache OpenDAL community.",
+            copyright: `Copyright © 2022-${new Date().getFullYear()} The Apache Software Foundation`,
+          },
+          rehypePlugins: [
+            localImages.rehype,
+            require("./plugins/rehype-blog-figure"),
+          ],
         },
         pages: {
           rehypePlugins: [localImages.rehype],
@@ -171,6 +186,8 @@ const config = {
     // Supplies the Community directory and generates individual contributor profiles.
     require.resolve("./plugins/contributors-plugin"),
     require.resolve("./plugins/social-images"),
+    // Exposes global blog tag counts so tag pages render the full filter bar.
+    require.resolve("./plugins/blog-tags-index"),
     localImages.plugin,
     [
       require.resolve("./plugins/llms"),
@@ -327,8 +344,8 @@ const config = {
         copyright: `Copyright © 2022-${new Date().getFullYear()}, The Apache Software Foundation<br/>Apache OpenDAL, OpenDAL, Apache, the Apache feather and the Apache OpenDAL project logo are either registered trademarks or trademarks of the Apache Software Foundation.`,
       },
       prism: {
-        theme: themes.github,
-        darkTheme: themes.dracula,
+        theme: prismTheme.light,
+        darkTheme: prismTheme.dark,
         additionalLanguages: ["rust", "java", "groovy", "python", "ruby", "cpp"],
       },
       zoom: {

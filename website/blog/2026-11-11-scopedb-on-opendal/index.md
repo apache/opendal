@@ -4,6 +4,7 @@ date: 2026-11-11
 tags: [use-case]
 description: "How ScopeDB uses Apache OpenDAL for object storage across clouds, from range reads and authentication to running workloads above 10 PB."
 authors: tison
+image: ./scopedb-opendal-architecture.png
 ---
 
 [ScopeDB](https://www.scopedb.io/) is a columnar database built in Rust on cloud object storage for high-volume event workloads such as operational logs, product events, and AI agent traces. ScopeDB has used [Apache OpenDAL](https://opendal.apache.org/) since our very first version in 2024, and in production we have run single-cluster workloads exceeding 10 PB. Today, we want to share why we chose OpenDAL from day one, how we use its interfaces and layers in practice, and what we have learned running analytical I/O across cloud object stores.

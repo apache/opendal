@@ -153,7 +153,7 @@ async fn completion_reports_json_rejection_and_can_be_retried() {
     assert_eq!(transport.remaining(), 1);
 
     let meta = writer.close().await.unwrap();
-    assert_eq!(meta.etag(), Some("complete"));
+    assert_eq!(meta.etag(), Some("\"complete\""));
     assert_eq!(meta.version(), Some("version"));
     assert_eq!(
         meta.checksum(),
@@ -294,7 +294,7 @@ async fn plain_multipart_write_accepts_success_without_a_checksum() {
     let error = assert_error(writer.close().await, ErrorKind::Unexpected);
     assert_eq!(error.message(), "the target already exists");
     let meta = writer.close().await.unwrap();
-    assert_eq!(meta.etag(), Some("complete"));
+    assert_eq!(meta.etag(), Some("\"complete\""));
     assert_eq!(meta.version(), Some("version"));
     assert!(meta.checksum().is_none());
     assert_eq!(transport.remaining(), 0);

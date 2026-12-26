@@ -32,6 +32,42 @@ LANGUAGE = "fr-CA, en"
 EXPIRES = timedelta(minutes=1)
 
 
+@pytest.mark.skipif(
+    sys.getfilesystemencoding() != "utf-8", reason="requires UTF-8 filesystem paths"
+)
+def test_write_non_ascii_path(tmp_path):
+    op = opendal.Operator("fs", root=str(tmp_path))
+    path = Path("résumé.txt")
+    op.write(path, b"content")
+    assert op.read(str(path)) == b"content"
+    assert (tmp_path / path).read_bytes() == b"content"
+
+
+@pytest.mark.skipif(
+    os.name != "posix" or sys.getfilesystemencoding() != "utf-8",
+    reason="requires POSIX UTF-8 filesystem paths",
+)
+@pytest.mark.asyncio
+async def test_non_utf8_paths_preserve_existing_file(tmp_path):
+    async_op = opendal.AsyncOperator("fs", root=str(tmp_path))
+    op = async_op.to_operator()
+    valid = "report-\ufffd"
+    op.write(valid, b"existing")
+    first = os.fsdecode(b"report-\xfe")
+    second = Path(os.fsdecode(b"report-\xff"))
+
+    with pytest.raises(ValueError, match="UTF-8"):
+        op.write(first, b"first")
+    with pytest.raises(ValueError, match="UTF-8"):
+        await async_op.write(second, b"second")
+    with pytest.raises(ValueError, match="UTF-8"):
+        op.delete_many([valid, first])
+    with pytest.raises(ValueError, match="UTF-8"):
+        op.compose([second], "out")
+    assert op.read(valid) == b"existing"
+    assert (tmp_path / valid).read_bytes() == b"existing"
+
+
 @pytest.mark.asyncio
 async def test_empty_user_metadata_requires_capability():
     async_op = opendal.AsyncOperator("memory").layer(

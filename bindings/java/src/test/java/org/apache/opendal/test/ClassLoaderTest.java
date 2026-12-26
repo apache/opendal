@@ -19,13 +19,11 @@
 
 package org.apache.opendal.test;
 
-import static org.assertj.core.api.Assertions.assertThat;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
@@ -34,19 +32,13 @@ import org.apache.opendal.AsyncExecutor;
 import org.apache.opendal.AsyncOperator;
 import org.apache.opendal.Entry;
 import org.apache.opendal.OpenDALException;
-import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 public class ClassLoaderTest {
-    @TempDir
-    Path tempDir;
-
     @ParameterizedTest
     @ValueSource(strings = {"default", "explicit"})
     void testAsyncOperationsWithIsolatedClassLoader(String mode) throws Exception {
-        final String executable = System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java";
-        final Path java = Paths.get(System.getProperty("java.home"), "bin", executable);
         final String tests = Paths.get(ClassLoaderTest.class
                         .getProtectionDomain()
                         .getCodeSource()
@@ -58,36 +50,14 @@ public class ClassLoaderTest {
                 .getCodeSource()
                 .getLocation()
                 .toExternalForm();
-        final Path log = tempDir.resolve(mode + ".log");
         // The system loader sees only test classes; OpenDAL is exclusively in the child loader.
-        final Process process = new ProcessBuilder(
-                        java.toString(),
-                        "-ea",
-                        "-Xcheck:jni",
-                        "-Djava.library.path=" + System.getProperty("java.library.path"),
-                        "-cp",
-                        tests,
-                        Application.class.getName(),
-                        classes,
-                        mode)
-                .redirectErrorStream(true)
-                .redirectOutput(log.toFile())
-                .start();
-        final boolean exited;
-        try {
-            exited = process.waitFor(20, TimeUnit.SECONDS);
-        } finally {
-            if (process.isAlive()) {
-                process.destroyForcibly();
-                process.waitFor(5, TimeUnit.SECONDS);
-            }
-        }
-        final String output = new String(Files.readAllBytes(log), StandardCharsets.UTF_8);
-        assertThat(output).contains("ASYNC_OPERATIONS_COMPLETED");
-        assertThat(exited)
-                .as("JVM must exit after releasing the executor: %s", output)
-                .isTrue();
-        assertThat(process.exitValue()).as(output).isZero();
+        ChildJvm.assertExits(
+                Arrays.asList("-ea", "-cp", tests),
+                null,
+                20,
+                Application.class,
+                Arrays.asList(classes, mode),
+                "ASYNC_OPERATIONS_COMPLETED");
     }
 
     public static class Application {

@@ -26,9 +26,8 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
+import java.util.Collections;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -51,37 +50,15 @@ public class AsyncOperatorCancellationTest {
         // The failure happens on a native worker thread, so run the scenario in a
         // child JVM and inspect its output. The child only exits after its Tokio
         // runtime shuts down, which happens after the in-flight tasks complete.
-        final String executable = System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java";
-        final Path java = Paths.get(System.getProperty("java.home"), "bin", executable);
-        final Path log = tempDir.resolve("async-completion.log");
-        final Process process = new ProcessBuilder(
-                        java.toString(),
-                        "-Xcheck:jni",
-                        "-Djava.library.path=" + System.getProperty("java.library.path"),
-                        "-cp",
-                        System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")),
-                        Application.class.getName())
-                .directory(tempDir.toFile())
-                .redirectErrorStream(true)
-                .redirectOutput(log.toFile())
-                .start();
-        final boolean exited;
-        try {
-            exited = process.waitFor(45, TimeUnit.SECONDS);
-        } finally {
-            if (process.isAlive()) {
-                process.destroyForcibly();
-                process.waitFor(5, TimeUnit.SECONDS);
-            }
-        }
-        final String output = new String(Files.readAllBytes(log), StandardCharsets.UTF_8);
-        assertThat(exited)
-                .as("child JVM must exit after the native tasks finish: %s", output)
-                .isTrue();
-        assertThat(process.exitValue()).as(output).isZero();
-        assertThat(output).contains("ASYNC_COMPLETION_CHECKS_PASSED");
-        assertThat(output).doesNotContain("panicked at");
-        assertThat(output).doesNotContain("complete future must succeed");
+        ChildJvm.assertExits(
+                ChildJvm.testClasspath(),
+                tempDir.toFile(),
+                45,
+                Application.class,
+                Collections.emptyList(),
+                "ASYNC_COMPLETION_CHECKS_PASSED",
+                "panicked at",
+                "complete future must succeed");
     }
 
     public static class Application {

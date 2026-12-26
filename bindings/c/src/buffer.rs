@@ -43,7 +43,7 @@ pub unsafe extern "C" fn opendal_string_free(ptr: *mut c_char) {
 /// @see opendal_bytes_free
 #[repr(C)]
 pub struct opendal_bytes {
-    /// Pointing to the byte array on heap
+    /// Pointer to the byte array, or NULL for an empty buffer.
     pub data: *mut u8,
     /// The length of the byte array
     pub len: usize,

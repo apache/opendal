@@ -19,9 +19,9 @@
 
 local opendal = require("opendal")
 
-local op, err = opendal.operator.new("fs",{root="/tmp"})
-if err ~= nil then
-    print(err)
+local ok, op = pcall(opendal.operator.new, "fs", { root = "/tmp" })
+if not ok then
+    print(op)
     return
 end
 op:write("test.txt","hello world")

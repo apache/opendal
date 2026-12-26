@@ -63,7 +63,6 @@ fn operator_new(lua: &Lua, (scheme, option): (String, LuaTable)) -> LuaResult<Lu
     let _guard = handle.enter();
     let op = od::blocking::Operator::new(op).map_err(LuaError::external)?;
 
-    // this prevents the operator memory from being dropped by the Box
     let op = ODOperator { operator: op };
 
     let operator = lua.create_table()?;

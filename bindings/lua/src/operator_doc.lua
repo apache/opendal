@@ -18,65 +18,52 @@
 ]]
 
 --- OpenDAL operator.
+-- Operations block until completion and raise Lua errors on failure.
+-- Use pcall to catch errors, including those raised by opendal.operator.new.
 -- @classmod opendal.operator
 -- @pragma nostrip
 
 local _M = {}
 
---- Construct an operator based on scheme and option. Uses an table of key-value pairs to initialize
---- the operator based on provided scheme and options. For each scheme, i.e. Backend,
---- different options could be set, you may  reference the https://opendal.apache.org/docs/category/services/
---- for each service, especially for the **Configuration Part**.
--- @param string scheme the service scheme you want to specify, e.g. "fs", "s3"
--- @param table options the table to the options for this operators
--- @return table, error  opendal operator table which contain opendal operator instance, error nil if success, others otherwise
+--- Create an operator for a storage service.
+-- @tparam string scheme Service scheme, such as "fs" or "s3".
+-- @tparam table options Service configuration as key-value pairs.
+-- See https://opendal.apache.org/services/ for supported options.
+-- @treturn table The operator.
+-- @static
 -- @function new
 
-
---- Blockingly write raw bytes to path.
----  Write the bytes into the path blockingly, returns nil if success, others otherwise
--- @param string path the designated path you want to write your bytes in
--- @param string bytes the bytes to be written
--- @return error nil if success, otherwise error message
+--- Write raw bytes to a file.
+-- @tparam string path File path to write to.
+-- @tparam string bytes Data to write.
 -- @function write
 
---- Blockingly read raw bytes from path.
----  Read the data out from `path` blockingly by operator, returns the string if success, others otherwise
--- @param string path the designated path you want to write your bytes in
--- @return string, error read data, error nil if success, otherwise error message
+--- Read raw bytes from a file.
+-- @tparam string path File path to read from.
+-- @treturn string The file contents.
 -- @function read
 
---- Blockingly delete the object in path.
----  Delete the object in path blockingly, returns error nil
----  if success, others otherwise
--- @param string path the designated path you want to write your delete
--- @return error error nil if success, otherwise error message
+--- Delete an object.
+-- @tparam string path Path to delete.
 -- @function delete
 
---- Blockingly rename the object of src to dst.
----  Rename the object in path blockingly, returns error nil
----  if success, others otherwise
--- @param string src the designated path you want to rename your source path
--- @param string dst the designated path you want to rename your destination path
--- @return error error nil if success, otherwise error message
+--- Rename an object.
+-- @tparam string src Source path.
+-- @tparam string dst Destination path.
 -- @function rename
 
---- Blockingly create the object in path.
----  Create directory the object in path blockingly, returns error nil
----  if success, others otherwise
--- @param string path the designated path you want to create your directory
--- @return error error nil if success, otherwise error message
+--- Create a directory.
+-- @tparam string path Directory path ending in a slash.
 -- @function create_dir
 
---- Check whether the path exists.
--- @param string path the designated path you want to write your delete
--- @return bool, error true or false depend on operator instance and path, error nil if success, otherwise error message
+--- Check whether a path exists.
+-- @tparam string path Path to check.
+-- @treturn boolean True if the path exists, false otherwise.
 -- @function is_exist
 
---- Stat the path, return its metadata.
--- @param string ,path the designated path you want to write your delete
--- @return table , error opendal.metadata instance table, error nil if success, otherwise error message
+--- Get metadata for a path.
+-- @tparam string path Path to inspect.
+-- @treturn table An opendal.metadata instance.
 -- @function stat
-
 
 return _M

@@ -366,7 +366,6 @@ mod tests {
 
     #[test]
     fn test_azure_config_from_connection_string() {
-        #[allow(unused_mut)]
         let mut test_cases = vec![
             ("minimal fields",
                 (AzureStorageService::Blob, "BlobEndpoint=https://testaccount.blob.core.windows.net/"),
@@ -574,7 +573,7 @@ mod tests {
             let actual = azure_config_from_connection_string(conn_str, storage);
 
             if let Some(expected) = expected {
-                assert_azure_storage_config_eq(&actual.expect(name), &expected, name);
+                assert_eq!(actual.expect(name), expected, "{name}");
             } else {
                 assert!(actual.is_err(), "Expected error for case: {name}");
             }
@@ -616,29 +615,5 @@ mod tests {
             .unwrap();
         let expected = "https://foo.bar/path?foo=foo&bar=bar";
         assert_eq!(censor_sas_uri(&uri), expected);
-    }
-
-    /// Helper function to compare AzureStorageConfig fields manually.
-    fn assert_azure_storage_config_eq(
-        actual: &AzureStorageConfig,
-        expected: &AzureStorageConfig,
-        name: &str,
-    ) {
-        assert_eq!(
-            actual.account_name, expected.account_name,
-            "account_name mismatch: {name}"
-        );
-        assert_eq!(
-            actual.account_key, expected.account_key,
-            "account_key mismatch: {name}"
-        );
-        assert_eq!(
-            actual.endpoint, expected.endpoint,
-            "endpoint mismatch: {name}"
-        );
-        assert_eq!(
-            actual.sas_token, expected.sas_token,
-            "sas_token mismatch: {name}"
-        );
     }
 }

@@ -18,8 +18,28 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "open3"
 
 class MiddlewaresTest < ActiveSupport::TestCase
+  test "require raises when a middleware class cannot be defined" do
+    lib = File.expand_path("../lib", __dir__)
+    output, status = Open3.capture2e(RbConfig.ruby, "-I", lib, "-e", <<~RUBY)
+      module OpenDal
+        module Middleware
+          Retry = 42
+        end
+      end
+      begin
+        require "opendal"
+      rescue TypeError => error
+        puts error.message
+      end
+    RUBY
+
+    assert status.success?, output
+    assert_includes output, "Retry"
+  end
+
   test "builds a retry middleware" do
     assert_nothing_raised do
       OpenDal::Middleware::Retry.new

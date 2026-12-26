@@ -21,21 +21,13 @@
 #include <random>
 
 std::vector<unsigned char> generateRandomBytes(std::size_t size) {
-  // Create a random device to generate random numbers
   std::random_device rd;
-
-  // Create a random engine and seed it with the random device
   std::mt19937_64 gen(rd());
+  std::uniform_int_distribution<int> dist(0, 255);
 
-  // Create a distribution to produce random bytes
-  std::uniform_int_distribution<unsigned char> dist(0, 255);
-
-  // Create a vector to hold the random bytes
   std::vector<unsigned char> randomBytes(size);
-
-  // Generate random bytes and store them in the vector
-  for (std::size_t i = 0; i < size; ++i) {
-    randomBytes[i] = dist(gen);
+  for (auto& byte : randomBytes) {
+    byte = static_cast<unsigned char>(dist(gen));
   }
 
   return randomBytes;

@@ -67,3 +67,18 @@ pub trait Layer: Send + Sync + Debug + Unpin + 'static {
         inner
     }
 }
+
+/// Error source for a layer that rejects a request against a local quota.
+///
+/// Attach this to [`ErrorKind::RateLimited`] so outer layers can distinguish
+/// local limits from backend congestion without relying on retry status.
+#[derive(Debug)]
+pub struct LocalRateLimit;
+
+impl std::fmt::Display for LocalRateLimit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("local rate limit")
+    }
+}
+
+impl std::error::Error for LocalRateLimit {}

@@ -40,5 +40,6 @@ opendal-core = { path = "../../core", version = "0.60.0", default-features = fal
 [dev-dependencies]
 futures = { workspace = true, features = ["executor"] }
 opendal-layer-retry = { path = "../retry", version = "0.60.0" }
+opendal-layer-throttle = { path = "../throttle", version = "0.60.0" }
 opendal-service-http = { path = "../../services/http", version = "0.60.0" }
 tokio = { workspace = true, features = ["macros", "rt", "test-util", "time"] }

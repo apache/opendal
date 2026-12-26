@@ -34,9 +34,10 @@ clamped to those bounds. Burst capacity and additive increment have independent
 defaults.
 
 Add AIMD before retry so it observes each attempt's errors. AIMD does not own
-retries, modify errors, or replace bandwidth and concurrency limits. Place a
-bandwidth throttle outside AIMD so locally generated `RateLimited` errors do
-not reduce the backend budget.
+retries, modify errors, or replace bandwidth and concurrency limits.
+Local quota rejections from `ThrottleLayer` leave the backend rate unchanged
+in either layer order. Custom layers can mark local `RateLimited` errors
+with `opendal_core::raw::LocalRateLimit` as their source.
 
 Add `ConcurrentLimitLayer::new(N).with_http_concurrent_limit(M)` first, then
 `AimdLayer`, then `RetryLayer`. HTTP requests wait for AIMD admission before

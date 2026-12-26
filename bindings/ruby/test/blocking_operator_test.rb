@@ -104,9 +104,26 @@ class BlockingOperatorTest < ActiveSupport::TestCase
     io.close
   end
 
-  test "middleware applies a middleware" do
-    @op.middleware(OpenDal::Middleware::Retry.new)
+  test "built-in middleware can be reused without replacing the original operator" do
+    middlewares = [
+      OpenDal::Middleware::Retry.new,
+      OpenDal::Middleware::ConcurrentLimit.new(1),
+      OpenDal::Middleware::Throttle.new(1024, 1024),
+      OpenDal::Middleware::Timeout.new(10, 10)
+    ]
 
-    assert @op.is_a?(OpenDal::Operator)
+    other = OpenDal::Operator.new("memory", {})
+    other.write("sample", "in memory")
+
+    middlewares.each do |middleware|
+      layered = @op.middleware(middleware)
+      assert_kind_of OpenDal::Operator, layered
+      assert_not_same @op, layered
+      assert_equal "Sample data for testing", layered.read("sample")
+
+      reused = other.middleware(middleware)
+      assert_not_same other, reused
+      assert_equal "in memory", reused.read("sample")
+    end
   end
 end

@@ -270,7 +270,6 @@ fn http_method_label(method: &http::Method) -> &'static str {
 /// [`ServiceInfo`]. HTTP requests provide request-level labels: [`Operation`] and
 /// [`ServiceOperation`] through extensions, and `http_method` from the request method.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-#[non_exhaustive]
 pub struct MetricLabels {
     /// The storage scheme identifier (e.g., "s3", "gcs", "azblob", "fs").
     /// Used to differentiate between different storage backends.

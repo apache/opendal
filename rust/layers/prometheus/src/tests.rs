@@ -25,12 +25,13 @@ use prometheus::proto::MetricFamily;
 use super::{OperationLabels, PrometheusLayer};
 
 fn base_labels() -> observe::MetricLabels {
-    let mut labels = observe::MetricLabels::default();
-    labels.scheme = "s3";
-    labels.namespace = "bucket".into();
-    labels.root = "/prefix/".into();
-    labels.operation = "read";
-    labels
+    observe::MetricLabels {
+        scheme: "s3",
+        namespace: "bucket".into(),
+        root: "/prefix/".into(),
+        operation: "read",
+        ..Default::default()
+    }
 }
 
 fn find_family<'a>(families: &'a [MetricFamily], name: &str) -> &'a MetricFamily {

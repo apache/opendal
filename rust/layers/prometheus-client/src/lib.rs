@@ -557,11 +557,13 @@ mod tests {
     fn observe_stat_duration(layer: &PrometheusClientLayer, root: &str) {
         // Memory derives its namespace from an allocation address, so drive the
         // interceptor directly to observe two roots within one namespace.
-        let mut labels = observe::MetricLabels::default();
-        labels.scheme = "memory";
-        labels.namespace = "test".into();
-        labels.root = root.into();
-        labels.operation = "stat";
+        let labels = observe::MetricLabels {
+            scheme: "memory",
+            namespace: "test".into(),
+            root: root.into(),
+            operation: "stat",
+            ..Default::default()
+        };
         layer.interceptor.observe(
             labels,
             observe::MetricValue::OperationDurationSeconds(Duration::from_millis(1)),
@@ -624,12 +626,13 @@ mod tests {
     }
 
     fn base_labels() -> observe::MetricLabels {
-        let mut labels = observe::MetricLabels::default();
-        labels.scheme = "s3";
-        labels.namespace = "bucket".into();
-        labels.root = "/prefix".into();
-        labels.operation = "read";
-        labels
+        observe::MetricLabels {
+            scheme: "s3",
+            namespace: "bucket".into(),
+            root: "/prefix".into(),
+            operation: "read",
+            ..Default::default()
+        }
     }
 
     fn histogram_buckets(output: &str, metric: &str) -> Vec<String> {

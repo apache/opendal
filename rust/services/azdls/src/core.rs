@@ -215,11 +215,7 @@ impl AzdlsCore {
         if let Some(user_metadata) = args.user_metadata()
             && !user_metadata.is_empty()
         {
-            let user_metadata = user_metadata
-                .into_iter()
-                .map(|(key, value)| (key.to_owned(), value.to_owned()))
-                .collect();
-            req = req.header(X_MS_PROPERTIES, encode_user_metadata(&user_metadata));
+            req = req.header(X_MS_PROPERTIES, encode_user_metadata(user_metadata));
         }
 
         let operation = if resource == DIRECTORY {
@@ -650,9 +646,9 @@ impl AzdlsCore {
     }
 }
 
-fn encode_user_metadata(metadata: &HashMap<String, String>) -> String {
+fn encode_user_metadata(metadata: UserMetadata<'_>) -> String {
     metadata
-        .iter()
+        .into_iter()
         .map(|(k, v)| format!("{k}={}", BASE64_STANDARD.encode(v)))
         .collect::<Vec<_>>()
         .join(",")
@@ -995,7 +991,9 @@ mod tests {
             ("greeting".to_string(), "你好".to_string()),
         ]);
 
-        let encoded = encode_user_metadata(&metadata);
+        let mut builder = MetadataBuilder::file(0);
+        builder.user_metadata(metadata.clone());
+        let encoded = encode_user_metadata(builder.build().user_metadata().unwrap());
         let mut entries: Vec<_> = encoded.split(',').collect();
         entries.sort_unstable();
         assert_eq!(

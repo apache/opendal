@@ -3,7 +3,7 @@ title: "Apache OpenDAL™: Access Data Freely"
 date: 2023-07-07
 slug: opendal-access-data-freely
 tags: [announcement]
-description: "If you're committed to building cloud-native, cross-cloud-first applications and services, or you want to support configurable storage backends to meet complex data access needs, or if you're tired of juggling various SDKs and hoping for a unified abstraction and development experience, Apache OpenDAL™ will be your perfect partner."
+description: "How Apache OpenDAL brings local files, object stores and other storage services together behind one API across programming languages."
 authors: [psiace, xuanwo]
 ---
 

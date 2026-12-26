@@ -2,6 +2,7 @@
 title: "Skipping Cloud Vendor SDKs: How ScopeDB Accesses Object Storage with Apache OpenDAL"
 date: 2026-11-11
 tags: [use-case]
+description: "How ScopeDB uses Apache OpenDAL for object storage across clouds, from range reads and authentication to running workloads above 10 PB."
 authors: tison
 ---
 

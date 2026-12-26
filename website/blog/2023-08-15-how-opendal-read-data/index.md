@@ -3,7 +3,7 @@ title: "Apache OpenDAL™ Internal: Data Reading"
 date: 2023-08-15
 slug: how-opendal-read-data
 tags: [internal]
-description: "The first article will discuss OpenDAL's most commonly used data reading function. I will start from the outermost interface and then gradually unfold according to the calling sequence of OpenDAL."
+description: "Follow a read request through the OpenDAL operator, layers and storage service to see how the Rust implementation retrieves data."
 authors: xuanwo
 ---
 

@@ -3,7 +3,7 @@ title: "Way to Go: OpenDAL successfully entered Apache Incubator"
 date: 2023-03-16
 slug: opendal-entered-apache-incubator
 tags: [announcement]
-description: "On February 27th, 2023, the OpenDAL project achieved a milestone by winning the approval to join the incubator of the Apache Software Foundation (ASF), the world's leading open source software organization. On March 15th, the OpenDAL project was officially transferred to the Apache Software Foundation."
+description: "OpenDAL joined the Apache Incubator in March 2023. Learn how the project started and what joining the Apache community means for its contributors."
 authors: psiace
 ---
 

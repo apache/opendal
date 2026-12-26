@@ -3,6 +3,7 @@ title: "OwO #1: The v0.40 Release"
 date: 2023-09-15
 slug: owo-1
 tags: [owo]
+description: "OpenDAL v0.40 brings a new lister API, buffered writes and a unified interface for writes and appends. Explore the changes across core and bindings."
 authors: xuanwo
 ---
 

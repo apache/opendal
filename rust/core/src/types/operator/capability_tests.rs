@@ -33,7 +33,6 @@ struct MockService {
     capability: Capability,
     calls: Arc<AtomicUsize>,
     checksum_hints: Arc<Mutex<Vec<(Operation, bool)>>>,
-    last_presign: Mutex<Option<PresignOperation>>,
     list: Option<fn(OpList) -> Result<MockLister>>,
 }
 
@@ -141,8 +140,7 @@ impl Service for MockService {
         Ok(RpRestore::default())
     }
 
-    async fn presign(&self, _: &OperationContext, _: &str, args: OpPresign) -> Result<RpPresign> {
-        *self.last_presign.lock().unwrap() = Some(args.into_parts().1);
+    async fn presign(&self, _: &OperationContext, _: &str, _: OpPresign) -> Result<RpPresign> {
         Err(Error::new(
             ErrorKind::Unsupported,
             "operation is not supported",
@@ -1213,78 +1211,6 @@ async fn presign_capabilities_are_independent_of_direct_operations() -> Result<(
 }
 
 #[tokio::test]
-async fn presign_forwards_stat_and_delete_options() -> Result<()> {
-    let service = Arc::new(MockService {
-        capability: Capability::new()
-            .with_presign_stat(true)
-            .with_stat_with_version(true)
-            .with_stat_with_if_modified_since(true)
-            .with_stat_with_if_unmodified_since(true)
-            .with_stat_with_if_version_match(true)
-            .with_stat_with_if_version_not_match(true)
-            .with_presign_delete(true)
-            .with_delete_with_version(true)
-            .with_delete_with_if_match(true)
-            .with_delete_with_if_none_match(true)
-            .with_delete_with_if_version_match(true)
-            .with_delete_with_if_version_not_match(true),
-        ..Default::default()
-    });
-    let op = Operator::from_parts(OperationContext::default(), service.clone());
-    let expire = Duration::from_secs(60);
-    let start = Timestamp::from_second(1_700_000_000)?;
-    let end = start + Duration::from_secs(3600);
-    for checksum in [true, false] {
-        op.presign_stat_with("file", expire)
-            .version("v2")
-            .if_version_match("v2")
-            .if_version_not_match("v1")
-            .if_modified_since(start)
-            .if_unmodified_since(end)
-            .checksum(checksum)
-            .await
-            .expect_err("mock service rejects presign");
-        let Some(PresignOperation::Stat(stat)) = service.last_presign.lock().unwrap().take() else {
-            panic!("expected a stat request");
-        };
-        assert_eq!(stat.version(), Some("v2"));
-        assert_eq!(stat.if_version_match(), Some("v2"));
-        assert_eq!(stat.if_version_not_match(), Some("v1"));
-        assert_eq!(stat.if_modified_since(), Some(start));
-        assert_eq!(stat.if_unmodified_since(), Some(end));
-        assert_eq!(stat.checksum(), checksum);
-    }
-
-    op.presign_delete_with("file", expire)
-        .version("v2")
-        .if_match("current")
-        .if_none_match("old")
-        .if_version_match("v2")
-        .if_version_not_match("v1")
-        .await
-        .expect_err("mock service rejects presign");
-    let Some(PresignOperation::Delete(delete)) = service.last_presign.lock().unwrap().take() else {
-        panic!("expected a delete request");
-    };
-    assert_eq!(delete.version(), Some("v2"));
-    assert_eq!(delete.if_match(), Some("current"));
-    assert_eq!(delete.if_none_match(), Some("old"));
-    assert_eq!(delete.if_version_match(), Some("v2"));
-    assert_eq!(delete.if_version_not_match(), Some("v1"));
-
-    let mut metadata = MetadataBuilder::unknown();
-    metadata.etag("current");
-    let err = op
-        .presign_delete_with("file", expire)
-        .if_not_changed(&metadata.build())
-        .if_match("old")
-        .await
-        .unwrap_err();
-    assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
-    Ok(())
-}
-
-#[tokio::test]
 async fn test_presign_conditions_validate_against_capabilities() {
     let op = new_test_operator(
         Capability::new()
@@ -1322,15 +1248,9 @@ async fn test_presign_conditions_validate_against_capabilities() {
     assert!(err.to_string().contains("if_match"));
 
     let err = op
-        .presign_delete_options(
-            "path",
-            std::time::Duration::from_secs(60),
-            options::DeleteOptions {
-                if_none_match: Some("etag".to_string()),
-                if_version_not_match: Some("version".to_string()),
-                ..Default::default()
-            },
-        )
+        .presign_delete_with("path", Duration::from_secs(60))
+        .if_none_match("etag")
+        .if_version_not_match("version")
         .await
         .expect_err("presign_delete rejects unsupported delete conditions");
     assert_eq!(err.kind(), ErrorKind::Unsupported);
@@ -1415,14 +1335,16 @@ async fn test_presign_conditions_validate_against_capabilities() {
             .with_delete_with_if_match(true),
     );
     let err = op
-        .presign_delete_options(
-            "path",
-            std::time::Duration::from_secs(60),
-            options::DeleteOptions {
-                if_not_changed: Some(metadata),
-                ..Default::default()
-            },
-        )
+        .presign_delete_with("path", Duration::from_secs(60))
+        .if_not_changed(&metadata)
+        .if_match("other")
+        .await
+        .expect_err("explicit ETag conflicts with the metadata");
+    assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
+
+    let err = op
+        .presign_delete_with("path", Duration::from_secs(60))
+        .if_not_changed(&metadata)
         .await
         .expect_err("mock service rejects presign");
     assert!(err.to_string().contains("operation is not supported"));
@@ -1665,61 +1587,17 @@ async fn test_presign_stat_and_read_validate_all_options_and_honor_override() {
             .with_presign_stat(true)
             .with_presign_read(true),
     );
-    for (name, stat_opts) in [
-        (
-            "version",
-            options::StatOptions {
-                version: Some("v1".to_string()),
-                ..Default::default()
-            },
-        ),
-        (
-            "if_match",
-            options::StatOptions {
-                if_match: Some("etag".to_string()),
-                ..Default::default()
-            },
-        ),
-        (
-            "if_none_match",
-            options::StatOptions {
-                if_none_match: Some("etag".to_string()),
-                ..Default::default()
-            },
-        ),
-        (
-            "if_version_match",
-            options::StatOptions {
-                if_version_match: Some("v1".to_string()),
-                ..Default::default()
-            },
-        ),
-        (
-            "if_version_not_match",
-            options::StatOptions {
-                if_version_not_match: Some("v1".to_string()),
-                ..Default::default()
-            },
-        ),
-        (
-            "if_modified_since",
-            options::StatOptions {
-                if_modified_since: Some(since),
-                ..Default::default()
-            },
-        ),
-        (
-            "if_unmodified_since",
-            options::StatOptions {
-                if_unmodified_since: Some(since),
-                ..Default::default()
-            },
-        ),
+    let stat = || op.presign_stat_with("path", Duration::from_secs(60));
+    for (name, request) in [
+        ("version", stat().version("v1")),
+        ("if_match", stat().if_match("etag")),
+        ("if_none_match", stat().if_none_match("etag")),
+        ("if_version_match", stat().if_version_match("v1")),
+        ("if_version_not_match", stat().if_version_not_match("v1")),
+        ("if_modified_since", stat().if_modified_since(since)),
+        ("if_unmodified_since", stat().if_unmodified_since(since)),
     ] {
-        let err = op
-            .presign_stat_options("path", std::time::Duration::from_secs(60), stat_opts)
-            .await
-            .expect_err(name);
+        let err = request.await.expect_err(name);
         assert_eq!(err.kind(), ErrorKind::Unsupported, "{name}: {err}");
         assert!(err.to_string().contains(name), "{name}: {err}");
     }

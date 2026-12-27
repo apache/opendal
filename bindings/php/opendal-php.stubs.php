@@ -81,6 +81,12 @@ namespace OpenDAL {
         public function __construct(string $scheme_str, array $config) {}
 
         /**
+         * Create an operator from a trusted URI and optional string options.
+         * Explicit options override matching query keys.
+         */
+        public static function from_uri(string $uri, array $config = []): \OpenDAL\Operator {}
+
+        /**
          * Write a PHP string to the given path, preserving every byte.
          */
         public function write(string $path, string $content): mixed {}

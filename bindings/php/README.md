@@ -45,18 +45,24 @@ Save the example as `quickstart.php` and run `php quickstart.php`.
 <?php
 use OpenDAL\Operator;
 
-$op = new Operator("s3", [
-    "bucket" => "my-bucket",
+$op = Operator::from_uri("s3://my-bucket/opendal-quickstart/", [
     "region" => "us-east-1",
 ]);
 
-$path = "opendal-quickstart/hello.txt";
+$path = "hello.txt";
 $op->write($path, "Hello, OpenDAL!");
 echo $op->read($path) . "\n";
 echo $op->stat($path)->content_length . " bytes\n";
 ```
 
-For tests without credentials, use `new Operator("memory", [])`.
+The URI path sets the S3 root. Pass only trusted URIs and configuration to
+`Operator::from_uri`. The optional array of string options overrides matching
+query keys, even with an empty string. Other query options still apply.
+Keys are case-insensitive for ASCII letters. Use only one spelling of each
+key in the array because the binding passes it as an unordered map.
+
+For tests without credentials, use `Operator::from_uri("memory:///")` or run
+`php examples/getting-started.php` from `bindings/php`.
 
 ## Build and install the extension
 

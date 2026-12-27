@@ -28,20 +28,25 @@ Save this as `quickstart.php` and run `php quickstart.php`.
 <?php
 use OpenDAL\Operator;
 
-$op = new Operator("s3", [
-    "bucket" => "my-bucket",
+$op = Operator::from_uri("s3://my-bucket/opendal-quickstart/", [
     "region" => "us-east-1",
 ]);
 
-$path = "opendal-quickstart/hello.txt";
+$path = "hello.txt";
 $op->write($path, "Hello, OpenDAL!");
 echo $op->read($path) . "\n";
 echo $op->stat($path)->content_length . " bytes\n";
 ```
 
-To use a local directory, change the constructor to
-`new Operator("fs", ["root" => "/tmp/opendal"])`. The second argument is
-an associative array of [service options](/services).
+The URI path sets the S3 root. Pass only trusted URIs and configuration to
+`Operator::from_uri`. The optional array of string options overrides matching
+query keys, even with an empty string. Other query options still apply.
+Keys are case-insensitive for ASCII letters. Use only one spelling of each
+key in the array because the binding passes it as an unordered map.
+
+To use a local directory, call `Operator::from_uri("fs:///tmp/opendal/")`.
+You can also pass a scheme and [service options](/services) to the constructor,
+as in `new Operator("fs", ["root" => "/tmp/opendal"])`.
 
 <details>
 <summary>Test without credentials using the built-in <code>memory</code> service</summary>

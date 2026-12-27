@@ -34,6 +34,21 @@
 
 namespace opendal::test {
 
+TEST(OpenDALOperatorTest, FromUriOverridesMatchingQueryKeys) {
+  auto op = Operator::FromUri(
+      "memory:///?layers=capability_override"
+      "&layer.capability_override.overrides=invalid",
+      {{"layer.capability_override.overrides",
+        "write_with_if_not_exists=false"}});
+  EXPECT_FALSE(op.Info().write_with_if_not_exists);
+}
+
+TEST(OpenDALOperatorTest, FromUriRejectsMalformedUri) {
+  EXPECT_THAT([] { Operator::FromUri("memory://["); },
+              ::testing::ThrowsMessage<std::exception>(
+                  ::testing::StartsWith("ConfigInvalid")));
+}
+
 // Scenario: OpenDAL Blocking Operations
 OPENDAL_TEST_F(OpenDALTest, BasicTest) {
   std::string file_path = "test";

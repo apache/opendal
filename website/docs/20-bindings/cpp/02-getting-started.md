@@ -45,10 +45,7 @@ and S3 API URL. For example, add
 #include <iostream>
 
 int main() {
-    opendal::Operator op("s3", {
-        {"bucket", "my-bucket"},
-        {"region", "us-east-1"},
-    });
+    auto op = opendal::Operator::FromUri("s3://my-bucket", {{"region", "us-east-1"}});
 
     const char* path = "opendal-quickstart/hello.txt";
     op.Write(path, "Hello, OpenDAL!");
@@ -56,6 +53,9 @@ int main() {
     std::cout << "size=" << op.Stat(path).ContentLength() << "\n";
 }
 ```
+
+Pass only trusted URIs and configuration. The configuration map overrides
+matching query keys, but other query settings still apply.
 
 Save the example as `quickstart/main.cpp`. From `bindings/cpp/`, run
 

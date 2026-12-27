@@ -26,6 +26,34 @@ extern "C" {
 #include "opendal.h"
 }
 
+TEST(OpendalOperatorFromUri, OptionsOverrideQuery)
+{
+    opendal_operator_options* opts = opendal_operator_options_new();
+    opendal_operator_options_set(opts, "root", "/explicit/");
+    opendal_operator* op = nullptr;
+    opendal_error* err = opendal_operator_from_uri("memory:///?root=/query/", opts, &op);
+    opendal_operator_options_free(opts);
+    ASSERT_EQ(err, nullptr);
+    ASSERT_NE(op, nullptr);
+
+    opendal_operator_info* info = opendal_operator_info_new(op);
+    char* root = opendal_operator_info_get_root(info);
+    EXPECT_STREQ(root, "/explicit/");
+    opendal_string_free(root);
+    opendal_operator_info_free(info);
+    opendal_operator_free(op);
+}
+
+TEST(OpendalOperatorFromUri, MalformedUri)
+{
+    opendal_operator* op = nullptr;
+    opendal_error* err = opendal_operator_from_uri("memory://[", nullptr, &op);
+    ASSERT_NE(err, nullptr);
+    EXPECT_EQ(err->code, OPENDAL_CONFIG_INVALID);
+    EXPECT_EQ(op, nullptr);
+    opendal_error_free(err);
+}
+
 class OpendalOperatorInfoTest : public ::testing::Test {
 protected:
     opendal_operator* p;

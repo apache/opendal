@@ -32,6 +32,7 @@
 
 #include "cppcoro/sync_wait.hpp"
 #include "cppcoro/task.hpp"
+#include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "opendal_async.hpp"
 
@@ -48,6 +49,15 @@ class AsyncOpendalTest : public ::testing::Test {
     op = opendal::async::Operator(scheme, config);
   }
 };
+
+TEST(AsyncOperatorTest, FromUriOverridesQueryLayers) {
+  constexpr auto uri = "memory:///?layers=unknown";
+  EXPECT_THAT([&] { opendal::async::Operator::FromUri(uri); },
+              ::testing::ThrowsMessage<std::exception>(
+                  ::testing::StartsWith("Unsupported")));
+  auto op = opendal::async::Operator::FromUri(uri, {{"layers", ""}});
+  EXPECT_FALSE(cppcoro::sync_wait(op.Exists("missing")));
+}
 
 TEST_F(AsyncOpendalTest, BasicTest) {
   auto path = "test_path";

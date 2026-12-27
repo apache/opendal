@@ -35,6 +35,16 @@ class Operator {
   Operator(std::string_view scheme,
            const std::unordered_map<std::string, std::string> &config = {});
 
+  /**
+   * @brief Create an async operator from a trusted URI and trusted config.
+   * Config overrides matching query keys. Other query settings still apply.
+   */
+  static Operator FromUri(
+      std::string_view uri,
+      const std::unordered_map<std::string, std::string> &config = {}) {
+    return Operator(uri, config);
+  }
+
   // Disable copy and assign
   Operator(const Operator &) = delete;
   Operator &operator=(const Operator &) = delete;

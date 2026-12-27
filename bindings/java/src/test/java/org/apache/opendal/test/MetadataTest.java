@@ -409,7 +409,6 @@ public class MetadataTest {
                 .region("us-east-1")
                 .endpoint("http://127.0.0.1:" + server.getAddress().getPort())
                 .skipSignature(true)
-                .enableVersioning(true)
                 .build())) {
             final Metadata metadata = op.stat("dir/file");
             assertThat(metadata.getContentLength()).isEqualTo(5L);

@@ -69,6 +69,9 @@ impl FsBuilder {
     }
 
     /// Bypass the page cache for file reads and writes on Linux. Defaults to `false`.
+    ///
+    /// `copy` still uses reflink or buffered copying rather than `O_DIRECT`, and
+    /// `append` is unsupported when `direct_io` is enabled.
     pub fn direct_io(mut self, enabled: bool) -> Self {
         self.config.direct_io = enabled;
         self
@@ -257,6 +260,13 @@ impl Service for FsBackend {
         FsLister::new(self.core.clone(), path, args)
     }
 
+    /// Copy a single regular file (preserving permissions and supported user
+    /// metadata on Unix) from `from` to `to`.
+    ///
+    /// Rejects directory sources, non-regular files, directory targets, and
+    /// same-file aliases before touching the destination. On Linux, attempts a
+    /// copy-on-write reflink before falling back to kernel-assisted or buffered
+    /// copying.
     fn copy(
         &self,
         _ctx: &OperationContext,

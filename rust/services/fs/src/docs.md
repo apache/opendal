@@ -103,6 +103,18 @@ A trailing `/` requires a directory target. A symbolic link to a file returns
 target is missing, deletion through a directory path succeeds and leaves the
 link in place.
 
+## Copy
+
+`copy` operates on a single regular file. It rejects directory sources and
+directory targets with [`opendal_core::ErrorKind::IsADirectory`], rejects
+non-regular sources (such as device files) without modifying the destination,
+and rejects same-file aliases (including hard links and symbolic links) with
+[`opendal_core::ErrorKind::IsSameFile`] before truncating the destination.
+
+On Linux, `copy` attempts a copy-on-write reflink when supported by the
+filesystem and falls back to kernel-assisted or buffered copying. It preserves
+file permissions and supported user metadata (on Unix).
+
 ## Rename
 
 On Linux, `rename_with(...).if_not_exists(true)` atomically moves the source
@@ -123,7 +135,8 @@ Enable `direct_io` on Linux to bypass the kernel page cache for file reads and
 writes. The service handles the alignment of buffers, offsets, and lengths.
 Opening a file for direct I/O returns [`opendal_core::ErrorKind::Unsupported`]
 if the backing filesystem or file does not support it. `copy` still uses
-`tokio::fs::copy`. Append is unsupported when `direct_io` is enabled.
+reflink or buffered copying rather than `O_DIRECT`. Append is unsupported when
+`direct_io` is enabled.
 
 On Linux, finish all direct I/O before calling `fork()`. The service uses
 heap-allocated buffers, and running `O_DIRECT` operations concurrently with

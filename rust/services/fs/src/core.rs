@@ -187,10 +187,13 @@ impl FsCore {
         }
     }
 
+    /// Copy a single regular file from `from` to `to`, preserving permissions
+    /// and supported user metadata on Unix while rejecting directories,
+    /// non-regular files, and same-file aliases before touching `to`.
     pub async fn fs_copy(&self, from: &str, to: &str) -> Result<u64> {
         let from = self.root_join(from)?;
-        // Fetch source metadata first so missing or directory sources fail
-        // before creating destination parent directories.
+        // Fetch source metadata first so missing, directory, or non-regular
+        // sources fail before creating destination parent directories.
         let from_meta = match tokio::fs::metadata(&from).await {
             Ok(meta) => meta,
             Err(err) => return Err(new_std_io_error(refine_path_error(err, &from).await)),
@@ -199,6 +202,12 @@ impl FsCore {
             return Err(Error::new(
                 ErrorKind::IsADirectory,
                 "copy source is a directory",
+            ));
+        }
+        if !from_meta.is_file() {
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                "copy source is not a regular file",
             ));
         }
 
@@ -235,9 +244,13 @@ impl FsCore {
 
         let to = self.ensure_write_abs_path(&self.root, to_trimmed).await?;
 
-        let size = tokio::fs::copy(&from, &to)
-            .await
-            .map_err(new_std_io_error)?;
+        let from_for_copy = from.clone();
+        let to_for_copy = to.clone();
+        let size =
+            tokio::task::spawn_blocking(move || copy_regular_file(&from_for_copy, &to_for_copy))
+                .await
+                .map_err(new_task_join_error)?
+                .map_err(new_std_io_error)?;
 
         // Copying truncates an existing destination in place, so stale user
         // metadata from the previous file must be replaced explicitly.
@@ -282,6 +295,8 @@ impl FsCore {
                 .map_err(new_task_join_error)?;
         }
 
+        // Cross-filesystem renames (`EXDEV`) intentionally surface as a
+        // permanent error rather than falling back to non-atomic copy-and-delete.
         if let Err(err) = tokio::fs::rename(from, &to).await {
             return Err(new_std_io_error(refine_path_error(err, &to).await));
         }
@@ -385,6 +400,70 @@ impl FsCore {
         }
 
         Ok(())
+    }
+}
+
+/// Copy bytes and permissions of a single regular file from `from` to `to`,
+/// returning the copied file length.
+///
+/// On Linux, goes beyond `std::fs::copy` by:
+/// - Verifying `is_file()` on the opened source descriptor before creating or
+///   truncating the destination.
+/// - Creating new destinations with mode `0o600` and applying source
+///   permissions to regular-file destinations before transferring bytes,
+///   avoiding exposing private data on a partial copy failure while leaving
+///   special-file (e.g. FIFO) destination permissions untouched.
+/// - Attempting an explicit O(1) copy-on-write reflink (`ioctl_ficlone`) first
+///   and falling back to `std::io::copy` (`copy_file_range` / buffered copy) on
+///   unsupported filesystems or cross-filesystem (`EXDEV`) copies.
+///
+/// On non-Linux platforms, delegates to `std::fs::copy` to preserve native
+/// platform optimizations (APFS `fclonefileat` on macOS, `CopyFileExW` on
+/// Windows).
+fn copy_regular_file(from: &Path, to: &Path) -> std::io::Result<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let mut src = std::fs::File::open(from)?;
+        let src_meta = src.metadata()?;
+        if !src_meta.is_file() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "the source path is neither a regular file nor a symlink to a regular file",
+            ));
+        }
+
+        // Create new files with `0o600` so private sources are never exposed
+        // before permissions are synchronized below.
+        let mut dst = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(to)?;
+
+        // Match `std::fs::copy`: apply source permissions before transferring
+        // bytes so a partial copy over an existing permissive file cannot leak
+        // private content, and avoid modifying permissions of special files
+        // such as FIFOs or device nodes.
+        if dst.metadata()?.is_file() {
+            dst.set_permissions(src_meta.permissions())?;
+        }
+
+        // `ioctl_ficlone` fails with `EXDEV` across filesystems or `EOPNOTSUPP`
+        // / `EINVAL` on filesystems without reflink support; fall back to
+        // `std::io::copy` (`copy_file_range` with buffered fallback).
+        if rustix::fs::ioctl_ficlone(&dst, &src).is_ok() {
+            Ok(dst.metadata()?.len())
+        } else {
+            std::io::copy(&mut src, &mut dst)
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        std::fs::copy(from, to)
     }
 }
 
@@ -1382,6 +1461,99 @@ mod tests {
         // Copying to a distinct file still succeeds normally.
         op.copy("real.txt", "other.txt").await.unwrap();
         assert_eq!(std::fs::read(root.join("other.txt")).unwrap(), b"important");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_copy_preserves_permissions_and_rejects_non_regular_sources() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp_dir = tempfile::TempDir::new().unwrap();
+        let root = temp_dir.path();
+        let op = Operator::new(crate::Fs::default().root(root.to_str().unwrap())).unwrap();
+
+        // Private (0600), executable (0755), and read-only (0444) permissions must be preserved.
+        for (name, mode) in [
+            ("private.txt", 0o600),
+            ("script.sh", 0o755),
+            ("readonly.txt", 0o444),
+        ] {
+            let src = root.join(name);
+            std::fs::write(&src, b"payload").unwrap();
+            std::fs::set_permissions(&src, std::fs::Permissions::from_mode(mode)).unwrap();
+
+            let dst_name = format!("copied_{name}");
+            op.copy(name, &dst_name).await.unwrap();
+            let got = std::fs::metadata(root.join(&dst_name))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(got, mode, "{name}: expected mode {mode:o}, got {got:o}");
+        }
+
+        // Copying a symlink to a non-regular file (e.g. /dev/null) must fail
+        // without truncating an existing destination or creating new parents.
+        std::os::unix::fs::symlink("/dev/null", root.join("null_link")).unwrap();
+        std::fs::write(root.join("keep.txt"), b"must survive").unwrap();
+
+        let err = op.copy("null_link", "keep.txt").await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unexpected, "{err:?}");
+        assert!(!err.is_temporary(), "{err:?}");
+        assert_eq!(
+            std::fs::read(root.join("keep.txt")).unwrap(),
+            b"must survive"
+        );
+
+        let err = op.copy("null_link", "ghost_parent/dst").await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unexpected, "{err:?}");
+        assert!(!root.join("ghost_parent").exists());
+
+        // Guard inside `copy_regular_file` itself also rejects special files
+        // without truncating an existing destination.
+        let err = copy_regular_file(&root.join("null_link"), &root.join("keep.txt")).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+        assert_eq!(
+            std::fs::read(root.join("keep.txt")).unwrap(),
+            b"must survive"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn test_copy_regular_file_does_not_chmod_fifo_destination() {
+        use std::ffi::CString;
+        use std::io::Read;
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp_dir = tempfile::TempDir::new().unwrap();
+        let root = temp_dir.path();
+
+        let src = root.join("src.txt");
+        std::fs::write(&src, b"hello fifo").unwrap();
+        std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        let fifo = root.join("dest.fifo");
+        let fifo_c = CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        // SAFETY: `fifo_c` is a valid NUL-terminated path for `mkfifo`.
+        assert_eq!(unsafe { libc::mkfifo(fifo_c.as_ptr(), 0o600) }, 0);
+        std::fs::set_permissions(&fifo, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        let fifo_for_reader = fifo.clone();
+        let reader = std::thread::spawn(move || {
+            let mut f = std::fs::File::open(fifo_for_reader).unwrap();
+            let mut buf = Vec::new();
+            f.read_to_end(&mut buf).unwrap();
+            buf
+        });
+
+        let copied = copy_regular_file(&src, &fifo).unwrap();
+        assert_eq!(copied, 10);
+        assert_eq!(reader.join().unwrap(), b"hello fifo");
+
+        let got = std::fs::metadata(&fifo).unwrap().permissions().mode() & 0o777;
+        assert_eq!(got, 0o600, "FIFO permissions must not be changed");
     }
 
     #[cfg(windows)]

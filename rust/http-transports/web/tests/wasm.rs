@@ -22,12 +22,13 @@ use std::pin::pin;
 use std::task::{Context, Poll, Waker};
 
 use bytes::Bytes;
+use futures::future::join;
 use http::header::{AUTHORIZATION, CONTENT_LENGTH, COOKIE, PROXY_AUTHORIZATION, WWW_AUTHENTICATE};
 use http::{Method, Request, StatusCode};
-use js_sys::Promise;
+use js_sys::{Function, Promise};
 use opendal_core::raw::oio::ReadStream;
 use opendal_core::{Buffer, ErrorKind, HttpRedirect, HttpTransporter};
-use opendal_http_transport_fetch::FetchTransport;
+use opendal_http_transport_web::WebTransport;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::wasm_bindgen_test;
@@ -41,6 +42,20 @@ function loadBuiltin(name) {
     return globalThis.require(name);
   }
   throw new Error(`Node builtin module '${name}' is unavailable in this wasm test runtime`);
+}
+
+export function make_fetch_callback(redirectPolicy) {
+  return (url, init) => {
+    if ('redirect' in init) {
+      return Promise.reject(new Error('Rust WebTransport must not set init.redirect'));
+    }
+    const method = (init.method || 'GET').toUpperCase();
+    let redirect = redirectPolicy;
+    if (redirect === 'safe-only') {
+      redirect = method === 'GET' || method === 'HEAD' ? 'follow' : 'error';
+    }
+    return fetch(url, { ...init, redirect });
+  };
 }
 
 export async function start_test_server() {
@@ -200,6 +215,8 @@ export function sleep_ms(ms) {
 extern "C" {
     type TestServer;
 
+    fn make_fetch_callback(redirect_policy: &str) -> Function;
+
     #[wasm_bindgen(catch)]
     async fn start_test_server() -> Result<JsValue, JsValue>;
 
@@ -250,8 +267,8 @@ impl ServerGuard {
     }
 }
 
-fn transport() -> HttpTransporter {
-    HttpTransporter::new(FetchTransport::new())
+fn transport_with_policy(redirect_policy: &str) -> HttpTransporter {
+    HttpTransporter::new(WebTransport::new(make_fetch_callback(redirect_policy)))
 }
 
 #[wasm_bindgen_test]
@@ -261,7 +278,7 @@ async fn streams_response_body_chunks() {
         .body(Buffer::new())
         .unwrap();
 
-    let resp = transport().fetch(req).await.unwrap();
+    let resp = transport_with_policy("safe-only").fetch(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
 
     let mut body = resp.into_body();
@@ -289,7 +306,7 @@ async fn sends_method_headers_and_multichunk_body() {
         .body(body)
         .unwrap();
 
-    let resp = transport().send(req).await.unwrap();
+    let resp = transport_with_policy("safe-only").send(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
     assert_eq!(resp.headers().get("x-test-echo").unwrap(), "ok");
 
@@ -311,7 +328,7 @@ async fn sends_method_headers_and_multichunk_body() {
 #[wasm_bindgen_test]
 async fn handles_head_304_gzip_and_truncated_content_length() {
     let server = ServerGuard::start().await;
-    let client = transport();
+    let client = transport_with_policy("safe-only");
 
     let head_req = Request::head(format!("{}/head-len", server.url()))
         .body(Buffer::new())
@@ -349,10 +366,38 @@ async fn handles_head_304_gzip_and_truncated_content_length() {
 }
 
 #[wasm_bindgen_test]
-async fn follows_redirect_and_strips_cross_origin_sensitive_headers() {
+async fn respects_injected_callback_write_redirect_policy() {
     let server_a = ServerGuard::start().await;
     let server_b = ServerGuard::start().await;
-    let client = transport();
+    let client = transport_with_policy("safe-only");
+
+    let target_url = format!("{}/echo", server_b.url());
+    let req = Request::builder()
+        .method(Method::PUT)
+        .uri(format!(
+            "{}/redirect-307?target={}",
+            server_a.url(),
+            target_url
+        ))
+        .body(Buffer::from("write body"))
+        .unwrap();
+
+    let Err(err) = client.fetch(req).await else {
+        panic!("write redirect must be rejected by injected callback policy");
+    };
+    assert_eq!(err.kind(), ErrorKind::Unexpected);
+    assert!(err.is_temporary());
+    assert_eq!(server_b.last_request_json(), "null");
+
+    server_a.stop().await;
+    server_b.stop().await;
+}
+
+#[wasm_bindgen_test]
+async fn follows_redirect_when_callback_allows_and_strips_cross_origin_sensitive_headers() {
+    let server_a = ServerGuard::start().await;
+    let server_b = ServerGuard::start().await;
+    let client = transport_with_policy("follow");
 
     let target_url = format!("{}/echo", server_b.url());
     let body = Buffer::from(vec![
@@ -421,51 +466,75 @@ async fn follows_redirect_and_strips_cross_origin_sensitive_headers() {
 }
 
 #[wasm_bindgen_test]
-async fn aborts_request_when_fetch_future_is_dropped() {
-    let server = ServerGuard::start().await;
-    let client = transport();
+async fn aborts_request_when_fetch_future_is_dropped_and_keeps_sibling_running() {
+    let stall_server = ServerGuard::start().await;
+    let stream_server = ServerGuard::start().await;
+    let client = transport_with_policy("safe-only");
 
-    let req = Request::get(format!("{}/stall-headers", server.url()))
+    let req_abort = Request::get(format!("{}/stall-headers", stall_server.url()))
+        .body(Buffer::new())
+        .unwrap();
+    let req_sibling = Request::get(format!("{}/stream", stream_server.url()))
         .body(Buffer::new())
         .unwrap();
 
+    let mut sibling_fut = pin!(client.send(req_sibling));
+    let waker = Waker::noop();
+    let mut cx = Context::from_waker(waker);
+    assert!(matches!(sibling_fut.as_mut().poll(&mut cx), Poll::Pending));
     {
-        let fut = client.fetch(req);
-        let mut fut = pin!(fut);
-        let waker = Waker::noop();
-        let mut cx = Context::from_waker(waker);
-        assert!(matches!(fut.as_mut().poll(&mut cx), Poll::Pending));
+        let abort_fut = client.fetch(req_abort);
+        let mut abort_fut = pin!(abort_fut);
+        assert!(matches!(abort_fut.as_mut().poll(&mut cx), Poll::Pending));
         let _ = JsFuture::from(sleep_ms(20)).await;
     }
 
+    let (aborted, sibling_resp) = join(stall_server.wait_for_abort(2000), sibling_fut).await;
     assert!(
-        server.wait_for_abort(2000).await,
+        aborted,
         "dropping fetch future must abort the in-flight HTTP request"
     );
-    server.stop().await;
+    let sibling_resp = sibling_resp.unwrap();
+    assert_eq!(sibling_resp.status(), StatusCode::OK);
+    assert_eq!(sibling_resp.into_body().to_bytes().as_ref(), b"hello world");
+
+    stall_server.stop().await;
+    stream_server.stop().await;
 }
 
 #[wasm_bindgen_test]
-async fn aborts_request_when_body_is_dropped_mid_stream() {
-    let server = ServerGuard::start().await;
-    let client = transport();
+async fn aborts_request_when_body_is_dropped_mid_stream_and_keeps_sibling_running() {
+    let stall_server = ServerGuard::start().await;
+    let stream_server = ServerGuard::start().await;
+    let client = transport_with_policy("safe-only");
 
-    let req = Request::get(format!("{}/stall-body", server.url()))
+    let req_abort = Request::get(format!("{}/stall-body", stall_server.url()))
         .body(Buffer::new())
         .unwrap();
-    let resp = client.fetch(req).await.unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
+    let req_sibling = Request::get(format!("{}/stream", stream_server.url()))
+        .body(Buffer::new())
+        .unwrap();
 
-    let mut body = resp.into_body();
-    let first = body.read().await.unwrap();
-    assert_eq!(first.to_bytes().as_ref(), b"first");
-    drop(body);
+    let (resp_abort, resp_sibling) = join(client.fetch(req_abort), client.fetch(req_sibling)).await;
+    let mut body_abort = resp_abort.unwrap().into_body();
+    let mut body_sibling = resp_sibling.unwrap().into_body();
 
+    assert_eq!(
+        body_abort.read().await.unwrap().to_bytes().as_ref(),
+        b"first"
+    );
+    drop(body_abort);
+
+    let (aborted, sibling_rest) =
+        join(stall_server.wait_for_abort(2000), body_sibling.read_all()).await;
     assert!(
-        server.wait_for_abort(2000).await,
+        aborted,
         "dropping HttpBody must abort the streaming HTTP response"
     );
-    server.stop().await;
+    assert_eq!(sibling_rest.unwrap().to_bytes().as_ref(), b"hello world");
+
+    stall_server.stop().await;
+    stream_server.stop().await;
 }
 
 #[wasm_bindgen_test]
@@ -481,7 +550,7 @@ async fn marks_network_failure_temporary_and_redacts_signed_query() {
     .body(Buffer::new())
     .unwrap();
 
-    let Err(err) = transport().fetch(req).await else {
+    let Err(err) = transport_with_policy("safe-only").fetch(req).await else {
         panic!("expected network error");
     };
     assert_eq!(err.kind(), ErrorKind::Unexpected);

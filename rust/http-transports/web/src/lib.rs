@@ -22,47 +22,54 @@
 
 #[cfg(target_arch = "wasm32")]
 mod wasm {
-    use std::fmt::{Display, Formatter};
+    use std::fmt::{Debug, Display, Formatter};
 
     use http::header::{HeaderName, HeaderValue};
     use http::{HeaderMap, Request, Response, StatusCode};
-    use js_sys::{Array, Function, Promise, Reflect, Uint8Array};
+    use js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array};
     use opendal_core::{
-        Buffer, Error, ErrorKind, HttpBody, HttpRedirect, HttpTransport, HttpTransporter, HttpUri,
-        Result,
+        Buffer, Error, ErrorKind, HttpBody, HttpRedirect, HttpTransport, HttpUri, Result,
     };
     use wasm_bindgen::JsCast;
     use wasm_bindgen::JsValue;
     use wasm_bindgen_futures::JsFuture;
-    use web_sys::{
-        AbortController, Blob, DomException, Headers, ReadableStreamDefaultReader, RequestInit,
-        RequestRedirect, Window, WorkerGlobalScope,
-    };
+    use web_sys::{AbortController, Blob, DomException, Headers, ReadableStreamDefaultReader};
 
     use crate::shared::{
         parse_http_uri, redact_error_urls, resolve_content_length, strip_cross_origin_headers,
     };
 
-    /// An HTTP transport backed by the Web Fetch API on `wasm32-unknown-unknown`.
-    #[derive(Clone, Copy, Debug, Default)]
-    pub struct FetchTransport {
-        _private: (),
+    /// An HTTP transport backed by an injected JavaScript `FetchHttpTransport` callback.
+    ///
+    /// The callback is invoked as `(url, init) => Promise<Response>`, where `init`
+    /// provides `{ method, headers, signal }` and an optional `body` `Blob`.
+    /// Redirect, CORS, and response encoding policy belong to the JavaScript callback,
+    /// while each request owns an [`AbortController`] guard moved into [`HttpBody`].
+    #[derive(Clone)]
+    pub struct WebTransport {
+        callback: Function,
     }
 
-    impl FetchTransport {
-        /// Create a new Web Fetch transport.
-        pub fn new() -> Self {
-            Self::default()
+    impl Debug for WebTransport {
+        fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("WebTransport").finish()
         }
     }
 
-    /// Install the process-wide default Web Fetch transport.
-    #[doc(hidden)]
-    pub fn install_default() {
-        HttpTransporter::install_default(FetchTransport::default());
+    impl From<Function> for WebTransport {
+        fn from(callback: Function) -> Self {
+            Self::new(callback)
+        }
     }
 
-    impl HttpTransport for FetchTransport {
+    impl WebTransport {
+        /// Create a new Web transport from a JavaScript `FetchHttpTransport` callback.
+        pub fn new(callback: Function) -> Self {
+            Self { callback }
+        }
+    }
+
+    impl HttpTransport for WebTransport {
         async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
             let uri = req.uri().clone();
             let is_head = req.method() == http::Method::HEAD;
@@ -82,7 +89,7 @@ mod wasm {
             }
 
             let headers = Headers::new().map_err(|err| {
-                request_error("create request headers", "fetch::fetch", &uri, false, err)
+                request_error("create request headers", "web::fetch", &uri, false, err)
             })?;
             for (name, value) in &parts.headers {
                 let value_str = value.to_str().map_err(|err| {
@@ -90,62 +97,66 @@ mod wasm {
                         ErrorKind::Unexpected,
                         "request header value is not valid UTF-8",
                     )
-                    .with_operation("fetch::fetch")
+                    .with_operation("web::fetch")
                     .with_context("url", HttpUri::new(uri.to_string()).redacted_uri())
                     .set_source(err)
                 })?;
                 headers.append(name.as_str(), value_str).map_err(|err| {
-                    request_error("append request header", "fetch::fetch", &uri, false, err)
+                    request_error("append request header", "web::fetch", &uri, false, err)
                 })?;
             }
 
-            let init = RequestInit::new();
-            init.set_method(parts.method.as_str());
-            init.set_headers(&headers);
-            init.set_redirect(RequestRedirect::Follow);
+            let controller = AbortController::new().map_err(|err| {
+                request_error("create abort controller", "web::fetch", &uri, false, err)
+            })?;
+            let signal = controller.signal();
+            let mut abort_guard = AbortOnDrop::new(controller);
+
+            let init = Object::new();
+            set_js_prop(
+                &init,
+                "method",
+                &JsValue::from_str(parts.method.as_str()),
+                &uri,
+            )?;
+            set_js_prop(&init, "headers", headers.as_ref(), &uri)?;
+            set_js_prop(&init, "signal", signal.as_ref(), &uri)?;
 
             if !body.is_empty() {
-                // Wrap chunks in a `Blob` so Fetch can replay the body across
-                // 307/308 redirects without detaching a single `Uint8Array`
-                // buffer, and without copying multi-chunk `Buffer`s in Rust.
+                // Wrap chunks in a `Blob` so safe redirects handled by the JS
+                // transport can replay the body without detaching a single
+                // `Uint8Array` buffer, and without copying multi-chunk `Buffer`s in Rust.
                 let parts = Array::new();
                 for chunk in body {
                     parts.push(&Uint8Array::from(chunk.as_ref()));
                 }
                 let blob = Blob::new_with_u8_array_sequence(&parts).map_err(|err| {
-                    request_error("create request body blob", "fetch::fetch", &uri, false, err)
+                    request_error("create request body blob", "web::fetch", &uri, false, err)
                 })?;
-                init.set_body(&blob);
+                set_js_prop(&init, "body", blob.as_ref(), &uri)?;
             }
 
-            let controller = AbortController::new().map_err(|err| {
-                request_error("create abort controller", "fetch::fetch", &uri, false, err)
-            })?;
-            init.set_signal(Some(&controller.signal()));
-            let mut abort_guard = AbortOnDrop::new(controller);
-
-            let request =
-                web_sys::Request::new_with_str_and_init(target, &init).map_err(|err| {
+            let promise = self
+                .callback
+                .call2(&JsValue::NULL, &JsValue::from_str(target), init.as_ref())
+                .and_then(|value| value.dyn_into::<Promise>())
+                .map_err(|err| {
+                    let temporary = is_temporary_js_error(&err);
                     abort_guard.disarm();
-                    request_error("request url is invalid", "fetch::fetch", &uri, false, err)
+                    request_error("invoke fetch transport", "web::fetch", &uri, temporary, err)
                 })?;
-
-            let promise = call_global_fetch(&request).map_err(|err| {
-                abort_guard.disarm();
-                err.with_context("url", HttpUri::new(uri.to_string()).redacted_uri())
-            })?;
 
             let resp_value = JsFuture::from(promise).await.map_err(|err| {
                 let temporary = is_temporary_js_error(&err);
                 abort_guard.disarm();
-                request_error("send http request", "fetch::send", &uri, temporary, err)
+                request_error("send http request", "web::send", &uri, temporary, err)
             })?;
 
             let resp: web_sys::Response = resp_value.dyn_into().map_err(|err| {
                 abort_guard.disarm();
                 request_error(
-                    "unexpected fetch return value",
-                    "fetch::fetch",
+                    "unexpected fetch transport return value",
+                    "web::fetch",
                     &uri,
                     false,
                     err,
@@ -154,7 +165,7 @@ mod wasm {
 
             let status = StatusCode::from_u16(resp.status()).map_err(|err| {
                 Error::new(ErrorKind::Unexpected, "invalid http status code")
-                    .with_operation("fetch::fetch")
+                    .with_operation("web::fetch")
                     .with_context("url", HttpUri::new(uri.to_string()).redacted_uri())
                     .set_source(err)
             })?;
@@ -189,7 +200,7 @@ mod wasm {
                 stream.get_reader().dyn_into().map_err(|err| {
                     request_error(
                         "create response body reader",
-                        "fetch::fetch",
+                        "web::fetch",
                         &uri,
                         false,
                         err.into(),
@@ -211,7 +222,7 @@ mod wasm {
                             let temporary = is_temporary_js_error(&err);
                             let err = request_error(
                                 "read data from http response",
-                                "fetch::fetch",
+                                "web::fetch",
                                 &state.uri,
                                 temporary,
                                 err,
@@ -225,7 +236,7 @@ mod wasm {
                         Err(err) => {
                             let err = request_error(
                                 "read response stream state",
-                                "fetch::fetch",
+                                "web::fetch",
                                 &state.uri,
                                 false,
                                 err,
@@ -244,7 +255,7 @@ mod wasm {
                         Err(err) => {
                             let err = request_error(
                                 "read response stream chunk",
-                                "fetch::fetch",
+                                "web::fetch",
                                 &state.uri,
                                 false,
                                 err,
@@ -261,7 +272,7 @@ mod wasm {
                         Err(err) => {
                             let err = request_error(
                                 "response chunk is not Uint8Array",
-                                "fetch::fetch",
+                                "web::fetch",
                                 &state.uri,
                                 false,
                                 err,
@@ -325,46 +336,20 @@ mod wasm {
 
     impl std::error::Error for JsErrorMessage {}
 
-    fn call_global_fetch(request: &web_sys::Request) -> Result<Promise> {
-        let global = js_sys::global();
-        if let Some(window) = global.dyn_ref::<Window>() {
-            return Ok(window.fetch_with_request(request));
-        }
-        if let Some(worker) = global.dyn_ref::<WorkerGlobalScope>() {
-            return Ok(worker.fetch_with_request(request));
-        }
-
-        // Fall back to globalThis.fetch for non-browser JS runtimes such as Node.js,
-        // Deno, and Cloudflare Workers.
-        let fetch = Reflect::get(&global, &JsValue::from_str("fetch"))
-            .ok()
-            .and_then(|value| value.dyn_into::<Function>().ok())
-            .ok_or_else(|| {
-                Error::new(
-                    ErrorKind::Unsupported,
-                    "global fetch function is unavailable in this runtime",
-                )
-                .with_operation("fetch::fetch")
-            })?;
-
-        fetch
-            .call1(&global, request.as_ref())
-            .and_then(JsCast::dyn_into::<Promise>)
-            .map_err(|err| {
-                Error::new(ErrorKind::Unexpected, "invoke global fetch")
-                    .with_operation("fetch::fetch")
-                    .set_source(JsErrorMessage(format_js_error(&err)))
-            })
+    fn set_js_prop(obj: &Object, key: &str, value: &JsValue, uri: &http::Uri) -> Result<()> {
+        Reflect::set(obj.as_ref(), &JsValue::from_str(key), value)
+            .map(|_| ())
+            .map_err(|err| request_error("build fetch request init", "web::fetch", uri, false, err))
     }
 
     fn copy_response_headers(src: &Headers, dst: &mut HeaderMap, uri: &http::Uri) -> Result<()> {
         let iter = js_sys::try_iter(src)
             .map_err(|err| {
-                request_error("iterate response headers", "fetch::fetch", uri, false, err)
+                request_error("iterate response headers", "web::fetch", uri, false, err)
             })?
             .ok_or_else(|| {
                 Error::new(ErrorKind::Unexpected, "response headers are not iterable")
-                    .with_operation("fetch::fetch")
+                    .with_operation("web::fetch")
                     .with_context("url", HttpUri::new(uri.to_string()).redacted_uri())
             })?;
 
@@ -372,13 +357,7 @@ mod wasm {
             let pair = entry
                 .and_then(|value| value.dyn_into::<Array>())
                 .map_err(|err| {
-                    request_error(
-                        "read response header entry",
-                        "fetch::fetch",
-                        uri,
-                        false,
-                        err,
-                    )
+                    request_error("read response header entry", "web::fetch", uri, false, err)
                 })?;
             let Some(name) = pair.get(0).as_string() else {
                 continue;
@@ -389,13 +368,13 @@ mod wasm {
 
             let header_name = HeaderName::from_bytes(name.as_bytes()).map_err(|err| {
                 Error::new(ErrorKind::Unexpected, "response header name is invalid")
-                    .with_operation("fetch::fetch")
+                    .with_operation("web::fetch")
                     .with_context("url", HttpUri::new(uri.to_string()).redacted_uri())
                     .set_source(err)
             })?;
             let header_value = HeaderValue::from_bytes(value.as_bytes()).map_err(|err| {
                 Error::new(ErrorKind::Unexpected, "response header value is invalid")
-                    .with_operation("fetch::fetch")
+                    .with_operation("web::fetch")
                     .with_context("url", HttpUri::new(uri.to_string()).redacted_uri())
                     .set_source(err)
             })?;
@@ -470,7 +449,7 @@ mod wasm {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub use wasm::{FetchTransport, install_default};
+pub use wasm::WebTransport;
 
 #[cfg(any(target_arch = "wasm32", test))]
 mod shared {
@@ -489,13 +468,13 @@ mod shared {
     pub(crate) fn parse_http_uri(target: &str, context_uri: &Uri) -> Result<Uri> {
         let parsed = target.parse::<Uri>().map_err(|err| {
             Error::new(ErrorKind::Unexpected, "request url is invalid")
-                .with_operation("fetch::fetch")
+                .with_operation("web::fetch")
                 .with_context("url", HttpUri::new(context_uri.to_string()).redacted_uri())
                 .set_source(err)
         })?;
         if http_origin(&parsed).is_none() {
             return Err(Error::new(ErrorKind::Unexpected, "request url is invalid")
-                .with_operation("fetch::fetch")
+                .with_operation("web::fetch")
                 .with_context("url", HttpUri::new(context_uri.to_string()).redacted_uri()));
         }
         Ok(parsed)
@@ -552,7 +531,11 @@ mod shared {
     pub(crate) fn redact_error_urls(message: &str) -> String {
         let mut out = String::with_capacity(message.len());
         let mut rest = message;
-        while let Some(pos) = rest.find("http://").or_else(|| rest.find("https://")) {
+        while let Some(pos) = [rest.find("http://"), rest.find("https://")]
+            .into_iter()
+            .flatten()
+            .min()
+        {
             let (prefix, after) = rest.split_at(pos);
             out.push_str(prefix);
             let end = after
@@ -646,12 +629,13 @@ mod shared {
         }
 
         #[test]
-        fn redact_error_urls_masks_signed_queries() {
-            let msg = "fetch failed for https://example.com/obj?X-Amz-Signature=secret-sig&foo=bar";
+        fn redact_error_urls_masks_signed_queries_across_mixed_schemes() {
+            let msg = "fetch failed https://h/o?X-Amz-Signature=SECRET (http://other/path?access_token=TOKEN)";
             let redacted = redact_error_urls(msg);
-            assert!(!redacted.contains("secret-sig"));
-            assert!(redacted.contains("X-Amz-Signature=[REDACTED]"));
-            assert!(redacted.contains("foo=bar"));
+            assert!(!redacted.contains("SECRET"));
+            assert!(!redacted.contains("TOKEN"));
+            assert!(redacted.contains("https://h/o?X-Amz-Signature=[REDACTED]"));
+            assert!(redacted.contains("http://other/path?access_token=[REDACTED]"));
         }
     }
 }

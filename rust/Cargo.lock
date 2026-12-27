@@ -7088,21 +7088,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "opendal-http-transport-fetch"
-version = "0.60.0"
-dependencies = [
- "bytes",
- "futures",
- "http 1.6.0",
- "js-sys",
- "opendal-core",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "wasm-bindgen-test",
- "web-sys",
-]
-
-[[package]]
 name = "opendal-http-transport-reqwest"
 version = "0.60.0"
 dependencies = [
@@ -7114,6 +7099,21 @@ dependencies = [
  "rustls 0.23.46",
  "serde",
  "tokio",
+]
+
+[[package]]
+name = "opendal-http-transport-web"
+version = "0.60.0"
+dependencies = [
+ "bytes",
+ "futures",
+ "http 1.6.0",
+ "js-sys",
+ "opendal-core",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "wasm-bindgen-test",
+ "web-sys",
 ]
 
 [[package]]

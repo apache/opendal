@@ -16,8 +16,8 @@
 # under the License.
 
 [package]
-description = "Apache OpenDAL Web Fetch HTTP transport implementation"
-name = "opendal-http-transport-fetch"
+description = "Apache OpenDAL Web HTTP transport implementation"
+name = "opendal-http-transport-web"
 readme = "README.md"
 
 authors = { workspace = true }
@@ -48,12 +48,7 @@ web-sys = { version = "0.3.77", features = [
   "Headers",
   "ReadableStream",
   "ReadableStreamDefaultReader",
-  "Request",
-  "RequestInit",
-  "RequestRedirect",
   "Response",
-  "Window",
-  "WorkerGlobalScope",
 ] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

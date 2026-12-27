@@ -24,8 +24,7 @@ const std = @import("std");
 const opendal = @import("opendal");
 
 pub fn main() !void {
-    // Initialize an operator for the "memory" backend with no options.
-    var op = try opendal.Operator.init("memory", null);
+    var op = try opendal.Operator.fromUri("memory:///", null);
     defer op.deinit();
 
     // Write bytes to a path.

@@ -304,6 +304,15 @@ pub const Operator = struct {
         return .{ .inner = op };
     }
 
+    /// Builds an operator from a trusted URI and optional, caller-owned options.
+    /// Options override matching query keys. Other query settings still apply.
+    /// Invalid UTF-8 or embedded NUL bytes return `error.ConfigInvalid`.
+    /// Native configuration errors return `error.OperatorInitFailed`.
+    pub fn fromUri(uri: [:0]const u8, options: ?*c.opendal_operator_options) !Operator {
+        _ = try optionString(uri);
+        return init(uri, options);
+    }
+
     pub fn deinit(self: *Operator) void {
         c.opendal_operator_free(self.inner);
     }
@@ -1353,6 +1362,31 @@ test "operator capability and hints snapshots" {
     try testing.expect(!cap.has(c.OPENDAL_CAP_PRESIGN));
     try testing.expectEqual(@as(u64, 0), cap.snapshot.write_multi_max_size);
     try testing.expect(!hints.has(c.OPENDAL_HINT_SHARED));
+}
+
+test "operator URI options override matching query keys and preserve the rest" {
+    const uri = "memory:///?root=docs&layers=unknown";
+    try testing.expectError(error.OperatorInitFailed, Operator.fromUri(uri, null));
+
+    var op = blk: {
+        const options = c.opendal_operator_options_new() orelse return error.OutOfMemory;
+        defer c.opendal_operator_options_free(options);
+        c.opendal_operator_options_set(options, "LAYERS", "");
+        break :blk try Operator.fromUri(uri, options);
+    };
+    defer op.deinit();
+
+    var info = try op.info();
+    defer info.deinit();
+    var root = info.root();
+    defer root.deinit();
+    try testing.expectEqualStrings("/docs/", root.slice());
+}
+
+test "operator rejects invalid URI strings before C and malformed URIs during construction" {
+    try testing.expectError(error.ConfigInvalid, Operator.fromUri("memory:///\x00ignored", null));
+    try testing.expectError(error.ConfigInvalid, Operator.fromUri("memory:///\xff", null));
+    try testing.expectError(error.OperatorInitFailed, Operator.fromUri("memory://[", null));
 }
 
 test "operator basic operations" {

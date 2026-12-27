@@ -34,7 +34,7 @@ environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
 For S3-compatible storage such as MinIO, use your provider's keys, region,
 and S3 API URL. For example, add
 `c.opendal_operator_options_set(options, "endpoint", "https://minio.example.com");`
-before `Operator.init`.
+before `Operator.fromUri`.
 
 ```zig
 const std = @import("std");
@@ -44,13 +44,12 @@ const c = opendal.c;
 pub fn main() !void {
     const options = c.opendal_operator_options_new() orelse return error.OutOfMemory;
     defer c.opendal_operator_options_free(options);
-    c.opendal_operator_options_set(options, "bucket", "my-bucket");
     c.opendal_operator_options_set(options, "region", "us-east-1");
 
-    var op = try opendal.Operator.init("s3", options);
+    var op = try opendal.Operator.fromUri("s3://my-bucket/opendal-quickstart/", options);
     defer op.deinit();
 
-    const path = "opendal-quickstart/hello.txt";
+    const path = "hello.txt";
     try op.write(path, "Hello, OpenDAL!", .{});
     var data = try op.read(path, .{});
     defer data.deinit();
@@ -66,8 +65,12 @@ pub fn main() !void {
 
 </details>
 
-`Operator.init` takes a NUL-terminated service scheme and an optional pointer to
-an `opendal_operator_options` struct. Passing `null` uses defaults.
+`Operator.fromUri` accepts a NUL-terminated URI and borrows the C options
+until it returns. Pass `null` to use the URI alone. Use only trusted URIs
+and options. Explicit options override matching query keys regardless of ASCII
+case. Other query settings, including layers and endpoints, still apply.
+Keep credentials out of the URI. For S3, the URI bucket and path take
+precedence over `bucket` and `root` options.
 
 `read` returns a `Bytes` owner. Use `slice()` to borrow the data, then call
 `deinit()` when you are done. Keep a single owner for each allocation.
@@ -157,8 +160,8 @@ such as `read` or `stat`. The same ownership rules apply to strings from
 ## Passing service options
 
 The Zig binding exposes the C API through `opendal.c`. To use the local
-filesystem, replace the bucket, region, and operator construction with the
-following.
+filesystem, replace the region setting and operator construction with the
+following scheme-based call.
 
 ```zig
 c.opendal_operator_options_set(options, "root", "/tmp/opendal");
@@ -168,8 +171,10 @@ defer op.deinit();
 
 ## Error handling
 
-`Operator.init` returns `error.OperatorInitFailed` if it cannot construct the
-operator. Storage operations map C error codes to named Zig errors in the
+`Operator.fromUri` returns `error.ConfigInvalid` for invalid UTF-8 or embedded
+NUL bytes in the URI. Both constructors return `error.OperatorInitFailed`
+when native construction fails, including for a malformed URI.
+Storage operations map C error codes to named Zig errors in the
 `OpendalError` set. The table below shows common variants. The full set, including
 `error.IsDirectory`, `error.IsNotDirectory`, `error.RateLimited`,
 `error.IsSameFile`, `error.ConditionNotMatch`, and `error.RangeNotSatisfied`, is

@@ -29,6 +29,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "data_structure.hpp"
@@ -67,6 +68,18 @@ class Operator {
   Operator(std::string_view scheme,
            const std::unordered_map<std::string, std::string> &config = {},
            std::vector<std::unique_ptr<OperatorOption>> options = {});
+
+  /**
+   * @brief Create an operator from a trusted storage URI and trusted config.
+   * Config overrides matching query keys. Other query settings still apply.
+   * Pass options to apply explicit layers as in the constructor.
+   */
+  static Operator FromUri(
+      std::string_view uri,
+      const std::unordered_map<std::string, std::string> &config = {},
+      std::vector<std::unique_ptr<OperatorOption>> options = {}) {
+    return Operator(uri, config, std::move(options));
+  }
 
   // Disable copy and assign
   Operator(const Operator &) = delete;

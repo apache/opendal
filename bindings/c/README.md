@@ -50,7 +50,7 @@ environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
 For S3-compatible storage such as MinIO, use your provider's keys, region,
 and S3 API URL. For example, add
 `opendal_operator_options_set(opts, "endpoint", "https://minio.example.com");`
-before `opendal_operator_new`.
+before `opendal_operator_from_uri`.
 
 Save the example as `quickstart.c` in `bindings/c/`. On Linux, compile and run it with
 
@@ -66,11 +66,10 @@ LD_LIBRARY_PATH="$PWD/target/debug${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ./build
 int main(void)
 {
     opendal_operator_options *opts = opendal_operator_options_new();
-    opendal_operator_options_set(opts, "bucket", "my-bucket");
     opendal_operator_options_set(opts, "region", "us-east-1");
 
     opendal_operator *op = NULL;
-    opendal_error *err = opendal_operator_new("s3", opts, &op);
+    opendal_error *err = opendal_operator_from_uri("s3://my-bucket", opts, &op);
     opendal_operator_options_free(opts);
     if (err != NULL) goto fail;
 
@@ -96,7 +95,9 @@ fail:
 }
 ```
 
-For tests without credentials, use `opendal_operator_new("memory", NULL, &op)`.
+Pass only trusted URIs and options. Options override matching query keys,
+but other query settings still apply. For tests without credentials, use
+`opendal_operator_from_uri("memory:///", NULL, &op)`.
 
 See `examples/` for more, including error handling patterns.
 

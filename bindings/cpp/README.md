@@ -68,10 +68,7 @@ and S3 API URL. For example, add
 #include <iostream>
 
 int main() {
-    opendal::Operator op("s3", {
-        {"bucket", "my-bucket"},
-        {"region", "us-east-1"},
-    });
+    auto op = opendal::Operator::FromUri("s3://my-bucket", {{"region", "us-east-1"}});
 
     const char* path = "opendal-quickstart/hello.txt";
     op.Write(path, "Hello, OpenDAL!");
@@ -80,7 +77,11 @@ int main() {
 }
 ```
 
-For tests without credentials, use `opendal::Operator op("memory");`.
+Pass only trusted URIs and configuration. The configuration map overrides
+matching query keys, but other query settings still apply. For tests without
+credentials, use `auto op = opendal::Operator::FromUri("memory:///");`.
+With async support enabled, use `opendal::async::Operator::FromUri` with
+the same URI and configuration map.
 
 See the [user guide](https://opendal.apache.org/docs/bindings/cpp) for more
 examples including streaming reads, directory listing, real backends, and the

@@ -5538,6 +5538,23 @@ void opendal_deleter_free(struct opendal_deleter *ptr);
 
 #endif  /* _OPENDAL_H */
 
+#ifndef OPENDAL_OPERATOR_FROM_URI_H
+#define OPENDAL_OPERATOR_FROM_URI_H
+
+/**
+ * Create an operator from a trusted storage URI and optional trusted options.
+ * Options override matching query keys. Other query settings still apply.
+ * Pass a non-null, NUL-terminated UTF-8 URI and a writable output pointer.
+ * Default layers, ownership and errors follow opendal_operator_new().
+ */
+static inline opendal_error *opendal_operator_from_uri(const char *uri,
+                                                      const opendal_operator_options *opts,
+                                                      opendal_operator **out) {
+    return opendal_operator_new(uri, opts, out);
+}
+
+#endif  /* OPENDAL_OPERATOR_FROM_URI_H */
+
 #ifndef OPENDAL_CAPABILITY_HELPERS_H
 #define OPENDAL_CAPABILITY_HELPERS_H
 

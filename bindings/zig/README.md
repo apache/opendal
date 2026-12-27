@@ -56,7 +56,7 @@ environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
 For S3-compatible storage such as MinIO, use your provider's keys, region,
 and S3 API URL. For example, add
 `c.opendal_operator_options_set(options, "endpoint", "https://minio.example.com");`
-before `Operator.init`.
+before `Operator.fromUri`.
 
 ```zig
 const std = @import("std");
@@ -66,13 +66,12 @@ const c = opendal.c;
 pub fn main() !void {
     const options = c.opendal_operator_options_new() orelse return error.OutOfMemory;
     defer c.opendal_operator_options_free(options);
-    c.opendal_operator_options_set(options, "bucket", "my-bucket");
     c.opendal_operator_options_set(options, "region", "us-east-1");
 
-    var op = try opendal.Operator.init("s3", options);
+    var op = try opendal.Operator.fromUri("s3://my-bucket/opendal-quickstart/", options);
     defer op.deinit();
 
-    const path = "opendal-quickstart/hello.txt";
+    const path = "hello.txt";
     try op.write(path, "Hello, OpenDAL!", .{});
     var data = try op.read(path, .{});
     defer data.deinit();
@@ -80,7 +79,14 @@ pub fn main() !void {
 }
 ```
 
-For tests without credentials, use `try opendal.Operator.init("memory", null)`.
+For tests without credentials, use `try opendal.Operator.fromUri("memory:///", null)`.
+
+`Operator.fromUri` accepts a NUL-terminated URI and borrows the C options
+until it returns. Pass `null` to use the URI alone. Use only trusted URIs
+and options. Explicit options override matching query keys regardless of ASCII
+case. Other query settings, including layers and endpoints, still apply.
+Keep credentials out of the URI. For S3, the URI bucket and path take
+precedence over `bucket` and `root` options.
 
 Pass options by value as in Zig 0.14's
 [`std.fs.Dir.openFile`](https://github.com/ziglang/zig/blob/0.14.0/lib/std/fs/Dir.zig#L800).
@@ -89,8 +95,8 @@ Use `.{}` for defaults or set individual fields, for example
 values until the call returns and manages the C option handles internally.
 `Operator.init` still accepts C service options through `opendal.c`.
 
-Use `std.fmt.allocPrintZ` or `allocator.dupeZ` for paths and schemes you build
-at runtime. The operator accepts `[:0]const u8` for these inputs.
+Use `std.fmt.allocPrintZ` or `allocator.dupeZ` for paths, schemes, and URIs
+you build at runtime. The operator accepts `[:0]const u8` for these inputs.
 
 See the [User Guide](https://opendal.apache.org/docs/bindings/zig) for more. If you
 already use the binding, see the [Zig migration notes](../../rust/core/src/docs/upgrade.md#zig-operation-options)

@@ -79,6 +79,18 @@ val new_operator :
         ]
     ]} *)
 
+val from_uri :
+  ?options:(string * string) list ->
+  string ->
+  (Opendal_core.Operator.operator, string) result
+(** [from_uri ~options uri] creates a blocking operator from a trusted storage
+    URI. [options] defaults to the empty list. Keys are ASCII case-insensitive.
+    The last value for each key in [options] overrides matching query values,
+    even when empty. Other query options still apply.
+
+    Example:
+    [from_uri ~options:[ ("region", "us-east-1") ] "s3://my-bucket/data/"] *)
+
 val list :
   Opendal_core.Operator.operator ->
   string ->

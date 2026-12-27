@@ -13,10 +13,8 @@ this guide. See [Overview](./01-overview.md) for the build steps.
 
 ## Write and read an S3 object
 
-From `bindings/ocaml/`, create a
-`quickstart/` directory and save the example as `quickstart/main.ml`.
-Create `quickstart/dune` with `(executable (name main) (libraries opendal))`
-and run `dune exec ./quickstart/main.exe`.
+From `bindings/ocaml/`, edit [`examples/s3.ml`](https://github.com/apache/opendal/blob/main/bindings/ocaml/examples/s3.ml)
+and run `dune exec ./examples/s3.exe` after configuring access.
 
 Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
 where you can write and read objects. This example overwrites
@@ -27,23 +25,15 @@ environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
 
 For S3-compatible storage such as MinIO, use your provider's keys, region,
 and S3 API URL. For example, add
-`("endpoint", "https://minio.example.com")` to `config`.
+`("endpoint", "https://minio.example.com")` to `options`.
 
-```ocaml
-open Opendal
-
-let or_fail = function
-  | Ok value -> value
-  | Error message -> failwith message
-
-let () =
-  let config = [ ("bucket", "my-bucket"); ("region", "us-east-1") ] in
-  let op = or_fail (Operator.new_operator "s3" config) in
-  let path = "opendal-quickstart/hello.txt" in
-  or_fail (Operator.write op path (Bytes.of_string "Hello, OpenDAL!"));
-  let content = or_fail (Operator.read op path) in
-  content |> Array.to_seq |> Bytes.of_seq |> Bytes.to_string |> print_endline
+```ocaml file=bindings/ocaml/examples/s3.ml region=quickstart
 ```
+
+Pass only trusted URIs and options to `Operator.from_uri`. The last value for
+each ASCII case-insensitive key in `options` overrides the matching query
+value, even when empty. Other query options still apply. For external URLs,
+construct a new URI from validated, allowlisted components.
 
 `Operator.read` returns `(char array, string) result`. After checking the
 result, convert the array to bytes with `Array.to_seq |> Bytes.of_seq`.

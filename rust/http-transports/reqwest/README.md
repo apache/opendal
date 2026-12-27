@@ -305,8 +305,8 @@ presigned reads. [TLS example validation](https://github.com/apache/opendal/pull
 ### Protocol checksums and customer-provided keys
 
 OpenDAL handles protocol checksums independently of the TLS and Reqsign
-providers. `opendal-core` includes `md-5` for shared `Content-MD5` helpers even
-with default features disabled.
+providers. `opendal-core` includes a built-in RFC 1321 MD5 implementation for
+shared `Content-MD5` helpers even with default features disabled.
 
 - **S3 batch delete.** OpenDAL calculates `Content-MD5` over the XML
   `DeleteObjects` request body.

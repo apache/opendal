@@ -37,7 +37,8 @@ use http::header::LOCATION;
 use http::header::RETRY_AFTER;
 use jiff::ToSpan;
 use jiff::tz::Offset;
-use md5::Digest;
+
+use super::md5::Md5;
 
 use crate::EntryMode;
 use crate::Error;
@@ -341,7 +342,7 @@ pub fn parse_prefixed_headers(headers: &HeaderMap, prefix: &str) -> HashMap<Stri
 
 /// format content md5 header by given input.
 pub fn format_content_md5(bs: &[u8]) -> String {
-    let mut hasher = md5::Md5::new();
+    let mut hasher = Md5::new();
     hasher.update(bs);
 
     general_purpose::STANDARD.encode(hasher.finalize())
@@ -353,7 +354,7 @@ where
     I: IntoIterator,
     I::Item: AsRef<[u8]>,
 {
-    let mut hasher = md5::Md5::new();
+    let mut hasher = Md5::new();
 
     for b in bs {
         hasher.update(b.as_ref());
@@ -564,7 +565,11 @@ mod tests {
         for (input, expected) in cases {
             let actual = format_content_md5(input.as_bytes());
 
-            assert_eq!(actual, expected)
+            assert_eq!(actual, expected);
+            assert_eq!(
+                format_content_md5_iter(input.as_bytes().chunks(7)),
+                expected
+            );
         }
     }
 

@@ -1,0 +1,56 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+title: "Usage feedback: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Real-world usage feedback is the highest-signal input for OpenDAL's
+        roadmap, API ergonomics, and `1.0` stability. Your project does not need
+        to be large-scale production—a real tool, workflow, SDK migration trial,
+        or workload benchmark is just as helpful, including reports on where you
+        hit friction or decided not to adopt OpenDAL.
+  - type: input
+    id: setup
+    attributes:
+      label: Binding, service, and version
+      description: Which language binding(s), storage service(s), and OpenDAL version(s) did you use?
+      placeholder: "e.g., Python opendal 0.48.0 + AWS S3 / Cloudflare R2, or Rust 0.60.0 + GCS"
+    validations:
+      required: true
+  - type: textarea
+    id: workload
+    attributes:
+      label: What are you building and what does the workload look like?
+      description: Briefly describe your project and I/O pattern (e.g., lakehouse scans, small-object agent sandbox, checkpoint uploads, replacing boto3 / AWS SDK).
+    validations:
+      required: true
+  - type: textarea
+    id: friction
+    attributes:
+      label: What worked, broke, surprised you, or felt awkward?
+      description: Include API friction, error handling surprises, packaging/build issues, or missing capabilities—especially anything that made you consider a vendor SDK instead.
+    validations:
+      required: true
+  - type: textarea
+    id: numbers
+    attributes:
+      label: Observed numbers or comparison (optional)
+      description: Any throughput, tail latency (p95/p99), memory, or bundle-size numbers from your workload, or comparisons against an alternative SDK.
+    validations:
+      required: false

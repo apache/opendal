@@ -310,14 +310,16 @@ fn write_checksum_variant<'a>(
 }
 
 /// The TS type of the `checksum` member of `WriteOptions`: the
-/// [`checksum::WRITE_CHECKSUMS`] names, an algorithm name, or a `Checksum`.
+/// [`checksum::WRITE_CHECKSUMS`] names, an algorithm name, or a digest with raw input bytes.
 fn write_checksum_ts_type() -> String {
     let mut forms = Vec::new();
     for &(_, form) in checksum::WRITE_CHECKSUMS {
         match form {
             WriteChecksumForm::Name(name) => forms.push(format!("'{name}'")),
             WriteChecksumForm::Algorithm => forms.push("Checksum['algorithm']".to_string()),
-            WriteChecksumForm::Digest => forms.push("Checksum".to_string()),
+            WriteChecksumForm::Digest => {
+                forms.push("(Omit<Checksum, 'value'> & { value: Uint8Array })".to_string())
+            }
             WriteChecksumForm::Deferred => {}
         }
     }
@@ -2384,7 +2386,7 @@ mod tests {
         assert!(!rendered.contains("..Default::default()"));
         // napi-rs cannot derive the TS type of the string or `Checksum`.
         assert!(napi_struct(&rendered).contains(concat!(
-            "    #[napi(ts_type = \"'any' | Checksum['algorithm'] | Checksum\")]\n",
+            "    #[napi(ts_type = \"'any' | Checksum['algorithm'] | (Omit<Checksum, 'value'> & { value: Uint8Array })\")]\n",
             "    /// Request native checksum verification for this write.\n",
         )));
         assert!(napi_struct(&rendered).ends_with(
@@ -2436,7 +2438,7 @@ mod tests {
         assert!(!rendered.contains("use opendal_core"));
         assert_eq!(
             write_checksum_ts_type(),
-            "'any' | Checksum['algorithm'] | Checksum"
+            "'any' | Checksum['algorithm'] | (Omit<Checksum, 'value'> & { value: Uint8Array })"
         );
     }
 

@@ -80,6 +80,31 @@ For configuring backends, streaming, layers (retry, timeout, logging, throttle,
 concurrency limits), presigned URLs, and Next.js usage, see the full
 [user guide](https://opendal.apache.org/docs/bindings/nodejs).
 
+## Byte views
+
+`write`, `writeSync` and both writers accept strings and `Uint8Array` views,
+including Node.js `Buffer`s. They copy the selected bytes before returning.
+Both readers can fill a `Uint8Array` view. Keep the destination and its backing
+storage available exclusively to the read until it completes.
+
+Pass precomputed checksum bytes as a `Uint8Array` or `Buffer` in
+`checksum.value` for writes and `presignWrite`. Checksums returned in metadata
+still contain a `Buffer`.
+
+## Incremental listing
+
+```javascript
+const lister = await op.lister("reports/");
+for await (const entry of lister) {
+  console.log(entry.path());
+}
+```
+
+Use `for (const entry of op.listerSync("reports/"))` for blocking iteration.
+Both loops share the cursor with `next()`. After a `break`, resume with another
+loop or call `next()` to get the next entry. At the end, `next()` still returns
+`null` (a promise resolving to `null` for the asynchronous lister).
+
 ## Contributing
 
 - Start with the [Contributing Guide](CONTRIBUTING.md).

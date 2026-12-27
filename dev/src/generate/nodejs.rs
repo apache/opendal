@@ -383,7 +383,7 @@ fn generate_config(workspace_dir: &Path, services: Services) -> Result<()> {
         bail!("no `services-*` feature enabled for bindings/nodejs");
     }
 
-    let error_kinds = error_kind_variants(&workspace_dir.join("core/core/src/types/error.rs"))?;
+    let error_kinds = error_kind_variants(&workspace_dir.join("rust/core/src/types/error.rs"))?;
     let (service_configs, map_fields, duration_fields) =
         build_service_configs(services, &enabled_services, &error_kinds)?;
 

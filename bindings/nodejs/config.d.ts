@@ -655,7 +655,7 @@ export interface GoosefsConfig {
   blockSize?: number
   /** Chunk size in bytes for streaming RPCs (default: 1 MiB). */
   chunkSize?: number
-  /** Master address(es) in `host:port` format. For single master: `"10.0.0.1:9200"` For HA (comma-separated): `"10.0.0.1:9200,10.0.0.2:9200,10.0.0.3:9200"` When multiple addresses are provided, the client uses `PollingMasterInquireClient` to discover the Primary Master automatically. Resolution precedence at `build()` time (highest → lowest), following [goosefs-sdk `docs/CLIENT_CONFIGURATION.md`](https://github.com/Tencent/tencent-goosefs-rust-sdk/blob/main/docs/CLIENT_CONFIGURATION.md) §1: 1. `GOOSEFS_MASTER_ADDR` environment variable 2. `goosefs.master.rpc.addresses` / `goosefs.master.hostname` in `goosefs-site.properties` 3. This field (from the builder, the OpenDAL config map, or the URI authority of `goosefs://host:port/path`) A site file that declares masters therefore outranks this field: the file carries the deployment's whole HA master list, which a single URI authority cannot express. Set `GOOSEFS_MASTER_ADDR` to override a deployed site file for one process. `build()` fails with `ErrorKind.ConfigInvalid` when **none** of the above supplies a master address. */
+  /** Master address(es) in `host:port` format. For single master: `"10.0.0.1:9200"` For HA (comma-separated): `"10.0.0.1:9200,10.0.0.2:9200,10.0.0.3:9200"` Master addresses must not contain userinfo, queries, or fragments. When multiple addresses are provided, the client uses `PollingMasterInquireClient` to discover the Primary Master automatically. Resolution precedence at `build()` time (highest → lowest), following [goosefs-sdk `docs/CLIENT_CONFIGURATION.md`](https://github.com/Tencent/tencent-goosefs-rust-sdk/blob/main/docs/CLIENT_CONFIGURATION.md) §1: 1. `GOOSEFS_MASTER_ADDR` environment variable 2. `goosefs.master.rpc.addresses` / `goosefs.master.hostname` in `goosefs-site.properties` 3. This field (from the builder, the OpenDAL config map, or the URI authority of `goosefs://host:port/path`) A site file that declares masters therefore outranks this field: the file carries the deployment's whole HA master list, which a single URI authority cannot express. Set `GOOSEFS_MASTER_ADDR` to override a deployed site file for one process. `build()` fails with `ErrorKind.ConfigInvalid` when **none** of the above supplies a master address. */
   masterAddr?: string
   /** Root path of this backend. All operations will happen under this root. Default to `/` if not set. */
   root?: string
@@ -817,30 +817,6 @@ export interface IonosConfig {
   root?: string
   /** Secret access key. Set this field together with `accessKeyId`. */
   secretAccessKey?: string
-}
-
-/**
- * Configuration for the `ipfs` service.
- */
-export interface IpfsConfig {
-  /** The service scheme; fixed to `'ipfs'`. */
-  scheme: 'ipfs'
-  /** IPFS gateway endpoint. */
-  endpoint?: string
-  /** IPFS root. */
-  root?: string
-}
-
-/**
- * Configuration for the `ipmfs` service.
- */
-export interface IpmfsConfig {
-  /** The service scheme; fixed to `'ipmfs'`. */
-  scheme: 'ipmfs'
-  /** Endpoint for ipfs. */
-  endpoint?: string
-  /** Root for ipfs. */
-  root?: string
 }
 
 /**
@@ -1161,28 +1137,10 @@ export interface OssConfig {
    * @deprecated Since 0.57.0: Please use `skipSignature` instead of `allowAnonymous`
    */
   allowAnonymous?: boolean
-  /**
-   * Deprecated: OSS delete batch capability is enabled by default.
-   *
-   * @deprecated Since 0.57.0: OSS delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints.
-   */
-  batchMaxOperations?: number
   /** Bucket for oss. */
   bucket: string
-  /**
-   * Deprecated: OSS delete batch capability is enabled by default.
-   *
-   * @deprecated Since 0.57.0: OSS delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints.
-   */
-  deleteMaxSize?: number
   /** Disable loading credentials from ambient sources. This removes the environment provider and the OSS profile, Alibaba Cloud shared credentials, Alibaba Cloud CLI config, and `ALIBABA_CLOUD_CREDENTIALS_URI` sources. Explicit access keys, OIDC options that are all set on the builder, and the `roleArn` AssumeRole flow remain enabled, and ECS instance RAM role credentials keep loading from instance metadata. */
   disableConfigLoad?: boolean
-  /**
-   * Deprecated: OSS versioning capability is enabled by default.
-   *
-   * @deprecated Since 0.57.0: OSS versioning capability is enabled by default and this option is no longer needed.
-   */
-  enableVersioning?: boolean
   /** Endpoint for oss. */
   endpoint?: string
   /** external_id for this backend. */
@@ -1441,12 +1399,6 @@ export interface S3Config {
   assumeRoleDurationSeconds?: number
   /** assume_role_session_tags for this backend. */
   assumeRoleSessionTags?: Record<string, string>
-  /**
-   * Deprecated: S3 delete batch capability is enabled by default.
-   *
-   * @deprecated Since 0.57.0: S3 delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints.
-   */
-  batchMaxOperations?: number
   /** bucket name of this backend. required. */
   bucket: string
   /** Checksum Algorithm to use when sending checksums in HTTP headers. This is necessary when writing to AWS S3 Buckets with Object Lock enabled for example. Available options: - "crc32c" - "md5" */
@@ -1467,46 +1419,16 @@ export interface S3Config {
   defaultRegion?: string
   /** Default storage class for objects created by writes and copies. Available values: - `DEEP_ARCHIVE` - `GLACIER` - `GLACIER_IR` - `INTELLIGENT_TIERING` - `ONEZONE_IA` - `EXPRESS_ONEZONE` - `OUTPOSTS` - `REDUCED_REDUNDANCY` - `STANDARD` - `STANDARD_IA` S3 compatible services don't support all of them */
   defaultStorageClass?: string
-  /**
-   * Deprecated: S3 delete batch capability is enabled by default.
-   *
-   * @deprecated Since 0.57.0: S3 delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints.
-   */
-  deleteMaxSize?: number
   /** Disable automatic endpoint loading and ambient environment/profile credential providers. This skips endpoint environment variables and removes the static environment, shared-profile, SSO, web-identity, and external process credential slots. Region environment lookup and compute metadata credential providers, including AWS container credentials and EC2 instance metadata, remain enabled. */
   disableConfigLoad?: boolean
   /** Disable load credential from ec2 metadata. This option is used to disable the default behavior of opendal to load credential from ec2 metadata, a.k.a., IMDSv2 */
   disableEc2Metadata?: boolean
   /** OpenDAL uses List Objects V2 by default to list objects. However, some legacy services do not yet support V2. This option allows users to switch back to the older List Objects V1. */
   disableListObjectsV2?: boolean
-  /**
-   * Deprecated: S3 stat override capabilities are enabled by default.
-   *
-   * @deprecated Since 0.57.0: S3 stat override capabilities are enabled by default. Use CapabilityOverrideLayer to override them for specific endpoints.
-   */
-  disableStatWithOverride?: boolean
-  /**
-   * Deprecated: S3 write with If-Match capability is enabled by default.
-   *
-   * @deprecated Since 0.57.0: S3 write with If-Match capability is enabled by default and this option is no longer needed.
-   */
-  disableWriteWithIfMatch?: boolean
   /** Indicates whether the client agrees to pay for the requests made to the S3 bucket. */
   enableRequestPayer?: boolean
-  /**
-   * Deprecated: S3 versioning capability is enabled by default.
-   *
-   * @deprecated Since 0.57.0: S3 versioning capability is enabled by default and this option is no longer needed.
-   */
-  enableVersioning?: boolean
   /** Enable virtual host style so that opendal will send API requests in virtual host style instead of path style. - By default, opendal will send API to `https://s3.us-east-1.amazonaws.com/bucket_name` - Enabled, opendal will send API to `https://bucket_name.s3.us-east-1.amazonaws.com` */
   enableVirtualHostStyle?: boolean
-  /**
-   * Deprecated: S3 append capability is enabled by default.
-   *
-   * @deprecated Since 0.57.0: S3 append capability is enabled by default and this option is no longer needed.
-   */
-  enableWriteWithAppend?: boolean
   /** endpoint of this backend. Endpoint must be full uri, e.g. - AWS S3: `https://s3.amazonaws.com` or `https://s3.{region}.amazonaws.com` - Cloudflare R2: `https://<ACCOUNT_ID>.r2.cloudflarestorage.com` - Aliyun OSS: `https://{region}.aliyuncs.com` - Tencent COS: `https://cos.{region}.myqcloud.com` - Minio: `http://127.0.0.1:9000` If user inputs endpoint without scheme like "s3.amazonaws.com", we will prepend "https://" before it. - If endpoint is set, we will take user's input first. - If not, we will try to load it from environment. - If still not set, default to `https://s3.amazonaws.com`. */
   endpoint?: string
   /** external_id for this backend. */
@@ -2015,8 +1937,6 @@ export type ServiceConfig =
   | IbmCosConfig
   | IdriveE2Config
   | IonosConfig
-  | IpfsConfig
-  | IpmfsConfig
   | KoofrConfig
   | LakefsS3Config
   | MemcachedConfig

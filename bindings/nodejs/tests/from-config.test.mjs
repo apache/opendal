@@ -38,7 +38,7 @@ const runChild = promisify(execFile)
 const require = createRequire(import.meta.url)
 const cjs = require('opendal')
 const packageDirectory = fileURLToPath(new URL('../', import.meta.url))
-const tlsFixtures = path.join(packageDirectory, '../../core/http-transports/reqwest/tests/fixtures')
+const tlsFixtures = path.join(packageDirectory, '../../rust/http-transports/reqwest/tests/fixtures')
 
 function typeCheckModule(fileName, source, extraOptions = {}) {
   const virtualFile = path.join(packageDirectory, fileName)
@@ -125,8 +125,8 @@ describe('Operator.fromConfig TypeScript types', () => {
         scheme: 's3',
         bucket: 'my-bucket',
         region: 'us-east-1',
-        enableVersioning: true,
-        deleteMaxSize: 500,
+        enableVirtualHostStyle: true,
+        assumeRoleDurationSeconds: 900,
         assumeRoleSessionTags: { env: 'prod', team: 'storage' },
       }
       const gcsCfg: GcsConfig = { scheme: 'gcs', bucket: 'my-gcs-bucket' }
@@ -213,7 +213,7 @@ describe('Operator.fromConfig TypeScript types', () => {
     ['unknown service field', `Operator.fromConfig({ scheme: 'memory', unknownField: 'x' })`],
     ['snake_case service field', `Operator.fromConfig({ scheme: 's3', bucket: 'b', access_key_id: 'k' })`],
     ['wrong service field type', `Operator.fromConfig({ scheme: 's3', bucket: 123 })`],
-    ['wrong boolean field type', `Operator.fromConfig({ scheme: 's3', bucket: 'b', enableVersioning: 'true' })`],
+    ['wrong boolean field type', `Operator.fromConfig({ scheme: 's3', bucket: 'b', enableVirtualHostStyle: 'true' })`],
     ['wrong map value type', `Operator.fromConfig({ scheme: 's3', bucket: 'b', assumeRoleSessionTags: { env: 1 } })`],
     [
       'missing capability_override overrides',
@@ -323,7 +323,7 @@ describe('Operator.fromConfig runtime behavior', () => {
       disableConfigLoad: true,
       disableEc2Metadata: true,
       enableVirtualHostStyle: false,
-      deleteMaxSize: 500,
+      assumeRoleDurationSeconds: 900,
       assumeRoleSessionTags: {
         env: 'prod',
         special: 'quote"slash\\line\nctrl\u0001',
@@ -442,11 +442,11 @@ describe('Operator.fromConfig runtime behavior', () => {
       invalidArg(/map-valued/),
     )
     assert.throws(
-      () => Operator.fromConfig({ scheme: 's3', bucket: 'b', deleteMaxSize: Number.NaN }),
+      () => Operator.fromConfig({ scheme: 's3', bucket: 'b', assumeRoleDurationSeconds: Number.NaN }),
       invalidArg(/finite/),
     )
     assert.throws(
-      () => Operator.fromConfig({ scheme: 's3', bucket: 'b', deleteMaxSize: Number.POSITIVE_INFINITY }),
+      () => Operator.fromConfig({ scheme: 's3', bucket: 'b', assumeRoleDurationSeconds: Number.POSITIVE_INFINITY }),
       invalidArg(/finite/),
     )
     assert.throws(

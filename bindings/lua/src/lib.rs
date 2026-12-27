@@ -48,16 +48,19 @@ fn operator_new(lua: &Lua, (scheme, option): (String, LuaTable)) -> LuaResult<Lu
         return Err(LuaError::external("scheme is empty"));
     }
 
-    let mut map = HashMap::<String, String>::default();
-    for pair in option.pairs::<String, String>() {
-        let (key, value) = pair?;
-        map.insert(key, value);
+    operator_from_uri(lua, (scheme, Some(option)))
+}
+
+fn operator_from_uri(lua: &Lua, (uri, options): (String, Option<LuaTable>)) -> LuaResult<LuaTable> {
+    let mut map = HashMap::<String, String>::new();
+    if let Some(options) = options {
+        for pair in options.pairs::<String, String>() {
+            let (key, value) = pair?;
+            map.insert(key, value);
+        }
     }
 
-    let op = match od::Operator::via_iter(scheme, map) {
-        Ok(o) => o,
-        Err(e) => return Err(LuaError::external(e)),
-    };
+    let op = od::Operator::from_uri((uri.as_str(), map)).map_err(LuaError::external)?;
 
     let handle = RUNTIME.handle();
     let _guard = handle.enter();
@@ -220,6 +223,7 @@ fn opendal(lua: &Lua) -> LuaResult<LuaTable> {
     let exports = lua.create_table()?;
     let operator = lua.create_table()?;
     operator.set("new", lua.create_function(operator_new)?)?;
+    operator.set("from_uri", lua.create_function(operator_from_uri)?)?;
 
     exports.set("operator", operator)?;
 

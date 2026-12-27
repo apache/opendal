@@ -24,16 +24,21 @@ For S3-compatible storage such as MinIO, use your provider's keys, region,
 and S3 API URL. For example, add
 `endpoint = "https://minio.example.com"` to the options table.
 
+The URI path sets the operator's root, so `hello.txt` is relative to
+`opendal-quickstart/`. Pass only trusted URIs and options to
+`opendal.operator.from_uri(uri[, options])`. The optional table overrides
+matching query keys case-insensitively. Other query options, including
+layers, still apply. Keep credentials out of the URI.
+
 Save this as `quickstart.lua` in `bindings/lua/` and run `lua5.2 quickstart.lua`.
 
 ```lua
 local opendal = require("opendal")
-local op = opendal.operator.new("s3", {
-    bucket = "my-bucket",
+local op = opendal.operator.from_uri("s3://my-bucket/opendal-quickstart/", {
     region = "us-east-1",
 })
 
-local path = "opendal-quickstart/hello.txt"
+local path = "hello.txt"
 op:write(path, "Hello, OpenDAL!")
 print(op:read(path))
 print(op:stat(path):content_length())

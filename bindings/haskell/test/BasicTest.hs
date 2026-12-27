@@ -18,6 +18,7 @@
 module BasicTest (basicTests) where
 
 import Control.Monad.IO.Class (MonadIO, liftIO)
+import qualified Data.HashMap.Strict as HashMap
 import OpenDAL
 import Test.Tasty
 import Test.Tasty.HUnit
@@ -30,8 +31,26 @@ basicTests =
       testCase "testMonad" testMonad,
       testCase "testLister" testLister,
       testCase "testRemoveAll" testRemoveAll,
-      testCase "testOperatorInfo" testOperatorInfo
+      testCase "testOperatorInfo" testOperatorInfo,
+      testCase "URI options override query keys" testUriOptions,
+      testCase "malformed URI" testInvalidUri
     ]
+
+testUriOptions :: Assertion
+testUriOptions = do
+  let config = "memory:///?layers=retry%2Cretry"
+  newOperatorFromUri config >>= \case
+    Left err -> errorCode err @?= ConfigInvalid
+    Right _ -> assertFailure "Expected duplicate layers to be rejected"
+  Right op <- newOperatorFromUri config {ocConfig = HashMap.singleton "LAYERS" ""}
+  writeOpRaw op "key" "value" ?= Right ()
+  readOpRaw op "key" ?= Right "value"
+
+testInvalidUri :: Assertion
+testInvalidUri =
+  newOperatorFromUri "memory://[" >>= \case
+    Left err -> errorCode err @?= ConfigInvalid
+    Right _ -> assertFailure "Expected invalid URI host to be rejected"
 
 testRawOperation :: Assertion
 testRawOperation = do

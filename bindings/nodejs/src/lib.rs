@@ -122,10 +122,16 @@ impl Operator {
 
     /// Create a new operator from typed configuration.
     ///
-    /// Pass a `ServiceConfig` object keyed by `scheme` (for example,
-    /// `{ scheme: 's3', bucket: 'my-bucket' }`) and optional runtime `context`
-    /// settings and ordered declarative `layers` applied from innermost to
-    /// outermost.
+    /// Pass a `ServiceConfig` object keyed by a bare service `scheme` (for
+    /// example, `{ scheme: 's3', bucket: 'my-bucket' }`) and optional runtime
+    /// `context` settings and ordered declarative `layers` applied from
+    /// innermost to outermost. Use `Operator.fromUri()` when passing a URI.
+    ///
+    /// Duration options in service, context, and layer configs take a finite
+    /// number of milliseconds. Generated service interfaces require non-optional
+    /// core `String` fields at compile time; some services also require
+    /// additional fields at runtime (such as `fs.root` and `http.endpoint`) and
+    /// throw `ErrorKind.ConfigInvalid` if omitted.
     ///
     /// ### Example
     ///
@@ -135,7 +141,7 @@ impl Operator {
     /// const op = Operator.fromConfig(
     ///   { scheme: 's3', bucket: 'my-bucket', region: 'us-east-1' },
     ///   {
-    ///     context: { http: { timeout: '10s' } },
+    ///     context: { http: { timeout: 10000 } },
     ///     layers: [{ name: 'timeout', timeout: 5000 }, { name: 'retry', maxTimes: 3 }],
     ///   },
     /// )

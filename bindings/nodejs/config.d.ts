@@ -22,7 +22,7 @@
 /**
  * Per-operator settings for requests using the HTTP transport.
  *
- * Supply positive durations as milliseconds or duration strings (for example, `'500ms'` or `'PT5S'`).
+ * Supply positive durations in milliseconds.
  */
 export interface HttpContextConfig {
   /** Path to a PEM file of additional trusted CA certificates for this operator. */
@@ -31,12 +31,12 @@ export interface HttpContextConfig {
   proxy?: string
   /** A non-empty list of hosts, domains, or CIDRs that bypass the proxy. Requires `proxy`. */
   noProxy?: string[]
-  /** Positive time limit for establishing a connection, in milliseconds or as a duration string. */
-  connectTimeout?: string | number
-  /** Positive time limit for each read from the connection, in milliseconds or as a duration string. */
-  readTimeout?: string | number
-  /** Positive time limit for the entire request, including reading the response body, in milliseconds or as a duration string. */
-  timeout?: string | number
+  /** Positive time limit for establishing a connection, in milliseconds. */
+  connectTimeout?: number
+  /** Positive time limit for each read from the connection, in milliseconds. */
+  readTimeout?: number
+  /** Positive time limit for the entire request, including reading the response body, in milliseconds. */
+  timeout?: number
   /** User-Agent header value for outgoing requests. */
   userAgent?: string
 }
@@ -78,14 +78,6 @@ export interface ConcurrentLimitLayerConfig {
 }
 
 /**
- * Configuration for the `logging` layer.
- */
-export interface LoggingLayerConfig {
-  /** The layer name; fixed to `'logging'`. */
-  name: 'logging'
-}
-
-/**
  * Configuration for the `retry` layer.
  */
 export interface RetryLayerConfig {
@@ -95,10 +87,10 @@ export interface RetryLayerConfig {
   jitter?: boolean
   /** Backoff multiplier. Must be finite and at least 1. */
   factor?: number
-  /** Positive initial delay before a retry, in milliseconds or as a duration string. */
-  minDelay?: string | number
-  /** Positive upper bound for retry delays before jitter, in milliseconds or as a duration string. */
-  maxDelay?: string | number
+  /** Positive initial delay before a retry, in milliseconds. */
+  minDelay?: number
+  /** Positive upper bound for retry delays before jitter, in milliseconds. */
+  maxDelay?: number
   /** Maximum retries after the initial attempt. Zero disables retries. */
   maxTimes?: number
 }
@@ -121,10 +113,10 @@ export interface ThrottleLayerConfig {
 export interface TimeoutLayerConfig {
   /** The layer name; fixed to `'timeout'`. */
   name: 'timeout'
-  /** Positive deadline for a service operation, such as `stat()`, in milliseconds or as a duration string. */
-  timeout?: string | number
-  /** Positive deadline for an I/O step, such as reading a chunk, in milliseconds or as a duration string. */
-  ioTimeout?: string | number
+  /** Positive deadline for a service operation, such as `stat()`, in milliseconds. */
+  timeout?: number
+  /** Positive deadline for an I/O step, such as reading a chunk, in milliseconds. */
+  ioTimeout?: number
 }
 
 /**
@@ -133,7 +125,6 @@ export interface TimeoutLayerConfig {
 export type LayerConfig =
   | CapabilityOverrideLayerConfig
   | ConcurrentLimitLayerConfig
-  | LoggingLayerConfig
   | RetryLayerConfig
   | ThrottleLayerConfig
   | TimeoutLayerConfig
@@ -902,8 +893,8 @@ export interface MemcachedConfig {
   scheme: 'memcached'
   /** The maximum number of connections allowed. default is 10 */
   connectionPoolMaxSize?: number
-  /** The default ttl for put operations. Accepts a duration in milliseconds or a duration string such as `'500ms'` or `'PT5S'`. */
-  defaultTtl?: string | number
+  /** The default ttl for put operations. Duration in milliseconds. */
+  defaultTtl?: number
   /** Enable TLS for TCP connections. Defaults to false. The server certificate must match the endpoint host and a native trust root. */
   enableTls?: boolean
   /** network address of the memcached service. For example: "tcp://localhost:11211" */
@@ -936,10 +927,10 @@ export interface MiniMokaConfig {
   maxCapacity?: number
   /** root path of this backend */
   root?: string
-  /** Sets the time to idle of the cache. Refer to [`mini-moka::sync::CacheBuilder::time_to_idle`](https://docs.rs/mini-moka/latest/mini_moka/sync/struct.CacheBuilder.html#method.time_to_idle) Accepts a duration in milliseconds or a duration string such as `'500ms'` or `'PT5S'`. */
-  timeToIdle?: string | number
-  /** Sets the time to live of the cache. Refer to [`mini-moka::sync::CacheBuilder::time_to_live`](https://docs.rs/mini-moka/latest/mini_moka/sync/struct.CacheBuilder.html#method.time_to_live) Accepts a duration in milliseconds or a duration string such as `'500ms'` or `'PT5S'`. */
-  timeToLive?: string | number
+  /** Sets the time to idle of the cache. Refer to [`mini-moka::sync::CacheBuilder::time_to_idle`](https://docs.rs/mini-moka/latest/mini_moka/sync/struct.CacheBuilder.html#method.time_to_idle) Duration in milliseconds. */
+  timeToIdle?: number
+  /** Sets the time to live of the cache. Refer to [`mini-moka::sync::CacheBuilder::time_to_live`](https://docs.rs/mini-moka/latest/mini_moka/sync/struct.CacheBuilder.html#method.time_to_live) Duration in milliseconds. */
+  timeToLive?: number
 }
 
 /**
@@ -982,10 +973,10 @@ export interface MokaConfig {
   name?: string
   /** root path of this backend */
   root?: string
-  /** Sets the time to idle of the cache. Refer to [`moka::future::CacheBuilder::time_to_idle`](https://docs.rs/moka/latest/moka/future/struct.CacheBuilder.html#method.time_to_idle) Accepts a duration in milliseconds or a duration string such as `'500ms'` or `'PT5S'`. */
-  timeToIdle?: string | number
-  /** Sets the time to live of the cache. Refer to [`moka::future::CacheBuilder::time_to_live`](https://docs.rs/moka/latest/moka/future/struct.CacheBuilder.html#method.time_to_live) Accepts a duration in milliseconds or a duration string such as `'500ms'` or `'PT5S'`. */
-  timeToLive?: string | number
+  /** Sets the time to idle of the cache. Refer to [`moka::future::CacheBuilder::time_to_idle`](https://docs.rs/moka/latest/moka/future/struct.CacheBuilder.html#method.time_to_idle) Duration in milliseconds. */
+  timeToIdle?: number
+  /** Sets the time to live of the cache. Refer to [`moka::future::CacheBuilder::time_to_live`](https://docs.rs/moka/latest/moka/future/struct.CacheBuilder.html#method.time_to_live) Duration in milliseconds. */
+  timeToLive?: number
 }
 
 /**
@@ -1377,9 +1368,9 @@ export interface RedisConfig {
   /** The maximum number of connections allowed. default is 10 */
   connectionPoolMaxSize?: number
   /** the number of DBs redis can take is unlimited default is db 0 */
-  db: number
-  /** The default ttl for put operations. Accepts a duration in milliseconds or a duration string such as `'500ms'` or `'PT5S'`. */
-  defaultTtl?: string | number
+  db?: number
+  /** The default ttl for put operations. Duration in milliseconds. */
+  defaultTtl?: number
   /** network address of the Redis service. Can be "tcp://127.0.0.1:6379", e.g. default is "tcp://127.0.0.1:6379" */
   endpoint?: string
   /** the password for authentication default is None */
@@ -1988,6 +1979,11 @@ export interface YandexDiskConfig {
 
 /**
  * Discriminated union of every service configuration, keyed on `scheme`.
+ *
+ * Non-optional core `String` fields are required at compile time. Some services
+ * declare fields as optional in Rust (for example, `FsConfig.root` and
+ * `HttpConfig.endpoint`) and enforce them at runtime unless supplied by another
+ * configuration source, throwing `ErrorKind.ConfigInvalid` when missing.
  */
 export type ServiceConfig =
   | AkamaiConfig

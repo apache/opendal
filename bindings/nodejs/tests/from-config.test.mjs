@@ -109,9 +109,9 @@ describe('Operator.fromConfig TypeScript types', () => {
         type HttpConfig,
         type HttpContextConfig,
         type LayerConfig,
-        type LoggingLayerConfig,
         type MemoryConfig,
         type MiniMokaConfig,
+        type RedisConfig,
         type RetryLayerConfig,
         type S3Config,
         type ServiceConfig,
@@ -131,15 +131,16 @@ describe('Operator.fromConfig TypeScript types', () => {
       }
       const gcsCfg: GcsConfig = { scheme: 'gcs', bucket: 'my-gcs-bucket' }
       const httpCfg: HttpConfig = { scheme: 'http', endpoint: 'https://example.com' }
-      const mokaCfg: MiniMokaConfig = { scheme: 'mini-moka', timeToLive: 5000, timeToIdle: '30s' }
+      const mokaCfg: MiniMokaConfig = { scheme: 'mini-moka', timeToLive: 5000, timeToIdle: 30000 }
+      const redisCfg: RedisConfig = { scheme: 'redis', endpoint: 'tcp://127.0.0.1:6379' }
 
       const httpContext: HttpContextConfig = {
         caPath: '/etc/ssl/ca.pem',
         proxy: 'http://127.0.0.1:8080',
         noProxy: ['127.0.0.1', 'localhost'],
-        connectTimeout: '500ms',
+        connectTimeout: 500,
         readTimeout: 1000,
-        timeout: '5s',
+        timeout: 5000,
         userAgent: 'opendal-test/1.0',
       }
       const context: ContextConfig = { http: httpContext }
@@ -156,13 +157,12 @@ describe('Operator.fromConfig TypeScript types', () => {
         listPermits: 2,
         httpPermits: 16,
       }
-      const loggingLayer: LoggingLayerConfig = { name: 'logging' }
       const retryLayer: RetryLayerConfig = {
         name: 'retry',
         jitter: true,
         factor: 2,
         minDelay: 100,
-        maxDelay: '5s',
+        maxDelay: 5000,
         maxTimes: 3,
       }
       const throttleLayer: ThrottleLayerConfig = {
@@ -172,14 +172,13 @@ describe('Operator.fromConfig TypeScript types', () => {
       }
       const timeoutLayer: TimeoutLayerConfig = {
         name: 'timeout',
-        timeout: '10s',
+        timeout: 10000,
         ioTimeout: 3000,
       }
 
       const layers: readonly LayerConfig[] = [
         capLayer,
         limitLayer,
-        loggingLayer,
         timeoutLayer,
         retryLayer,
         throttleLayer,
@@ -193,9 +192,10 @@ describe('Operator.fromConfig TypeScript types', () => {
       const op3: Operator = Operator.fromConfig(unionConfig, options)
       const op4: Operator = Operator.fromConfig(gcsCfg, null)
       const op5: Operator = Operator.fromConfig(httpCfg, { context: { http: { timeout: 2500 } } })
-      const op6: Operator = Operator.fromConfig(mokaCfg, { layers: [{ name: 'logging' }] })
+      const op6: Operator = Operator.fromConfig(mokaCfg, { layers: [{ name: 'timeout', timeout: 1000 }] })
+      const op7: Operator = Operator.fromConfig(redisCfg)
 
-      void [op1, op2, op3, op4, op5, op6]
+      void [op1, op2, op3, op4, op5, op6, op7]
     `
 
     const diagnostics = typeCheckModule('__from_config_valid__.mts', validSource, {
@@ -233,15 +233,28 @@ describe('Operator.fromConfig TypeScript types', () => {
     ],
     ['unknown layer name', `Operator.fromConfig({ scheme: 'memory' }, { layers: [{ name: 'not_a_layer' }] })`],
     [
-      'extra field on logging layer',
-      `Operator.fromConfig({ scheme: 'memory' }, { layers: [{ name: 'logging', extra: true }] })`,
+      'logging layer excluded from LayerConfig',
+      `Operator.fromConfig({ scheme: 'memory' }, { layers: [{ name: 'logging' }] })`,
+    ],
+    ['string service duration', `Operator.fromConfig({ scheme: 'mini-moka', timeToIdle: '30s' })`],
+    [
+      'string http timeout duration',
+      `Operator.fromConfig({ scheme: 'memory' }, { context: { http: { timeout: '5s' } } })`,
+    ],
+    [
+      'string retry delay duration',
+      `Operator.fromConfig({ scheme: 'memory' }, { layers: [{ name: 'retry', minDelay: '100ms' }] })`,
+    ],
+    [
+      'string timeout layer duration',
+      `Operator.fromConfig({ scheme: 'memory' }, { layers: [{ name: 'timeout', ioTimeout: '2s' }] })`,
     ],
     [
       'wrong noProxy type',
       `Operator.fromConfig({ scheme: 'memory' }, { context: { http: { noProxy: 'localhost' } } })`,
     ],
     ['wrong http timeout type', `Operator.fromConfig({ scheme: 'memory' }, { context: { http: { timeout: true } } })`],
-    ['unknown fromConfig option key', `Operator.fromConfig({ scheme: 'memory' }, { layer: [{ name: 'logging' }] })`],
+    ['unknown fromConfig option key', `Operator.fromConfig({ scheme: 'memory' }, { layer: [{ name: 'retry' }] })`],
   ])('rejects invalid TypeScript usage: %s', ([name, snippet]) => {
     const source = `import { Operator } from 'opendal'\nvoid ${snippet}\n`
     const diagnostics = typeCheckModule(`__from_config_invalid_${name.replace(/\W+/g, '_')}__.mts`, source)
@@ -291,7 +304,7 @@ describe('Operator.fromConfig runtime behavior', () => {
     })
     let content
     try {
-      const op = Operator.fromConfig({ scheme: 'memory' }, { context: { http: {} }, layers: [{ name: 'logging' }] })
+      const op = Operator.fromConfig({ scheme: 'memory' }, { context: { http: {} }, layers: [{ name: 'retry' }] })
       op.writeSync('clean.txt', 'ok')
       content = op.readSync('clean.txt').toString()
     } finally {
@@ -361,9 +374,8 @@ describe('Operator.fromConfig runtime behavior', () => {
             listPermits: 2,
             httpPermits: 8,
           },
-          { name: 'logging' },
-          { name: 'timeout', timeout: 5000, ioTimeout: '2s' },
-          { name: 'retry', jitter: true, factor: 1.5, minDelay: 10, maxDelay: '1s', maxTimes: 2 },
+          { name: 'timeout', timeout: 5000, ioTimeout: 2000 },
+          { name: 'retry', jitter: true, factor: 1.5, minDelay: 10, maxDelay: 1000, maxTimes: 2 },
         ],
       },
     )
@@ -411,13 +423,22 @@ describe('Operator.fromConfig runtime behavior', () => {
     assert.throws(() => Operator.fromConfig({ scheme: 123 }), invalidArg(/'scheme' must be a string/))
     assert.throws(() => Operator.fromConfig({ scheme: '   ' }), invalidArg(/must not be empty/))
     assert.throws(() => Operator.fromConfig({ scheme: 'memory', SCHEME: 'fs' }), invalidArg(/scheme/))
+    for (const uriScheme of [
+      'http://127.0.0.1:8080/A_B/',
+      'memory://localhost/',
+      's3://bucket/path?region=us-east-1',
+      'http:example.com',
+      'fs/root',
+    ]) {
+      assert.throws(() => Operator.fromConfig({ scheme: uriScheme }), invalidArg(/Operator\.fromUri/))
+    }
 
     // Invalid field values.
     assert.throws(() => Operator.fromConfig({ scheme: 'memory', root: null }), invalidArg(/unsupported/))
     assert.throws(() => Operator.fromConfig({ scheme: 'memory', root: { a: 'b' } }), invalidArg(/map-valued/))
     assert.throws(() => Operator.fromConfig({ scheme: 'memory', context: { http: {} } }), invalidArg(/map-valued/))
     assert.throws(
-      () => Operator.fromConfig({ scheme: 'memory', layers: [{ name: 'logging' }] }),
+      () => Operator.fromConfig({ scheme: 'memory', layers: [{ name: 'retry' }] }),
       invalidArg(/map-valued/),
     )
     assert.throws(
@@ -460,7 +481,19 @@ describe('Operator.fromConfig runtime behavior', () => {
     )
     assert.throws(
       () => Operator.fromConfig({ scheme: 'memory' }, { context: { http: { timeout: true } } }),
-      invalidArg(/duration/),
+      invalidArg(/finite number of milliseconds/),
+    )
+    assert.throws(
+      () => Operator.fromConfig({ scheme: 'memory' }, { context: { http: { timeout: '5s' } } }),
+      invalidArg(/finite number of milliseconds/),
+    )
+    assert.throws(
+      () => Operator.fromConfig({ scheme: 'memory' }, { layers: [{ name: 'retry', minDelay: '100ms' }] }),
+      invalidArg(/finite number of milliseconds/),
+    )
+    assert.throws(
+      () => Operator.fromConfig({ scheme: 'memory' }, { layers: [{ name: 'timeout', ioTimeout: '2s' }] }),
+      invalidArg(/finite number of milliseconds/),
     )
     assert.throws(
       () => Operator.fromConfig({ scheme: 'memory' }, { context: { http: { timeout: 1e20 } } }),
@@ -503,6 +536,7 @@ describe('Operator.fromConfig runtime behavior', () => {
   test('propagates OpenDAL core Unsupported and ConfigInvalid errors', () => {
     assert.throws(() => Operator.fromConfig({ scheme: 'does-not-exist' }), storageError(ErrorKind.Unsupported))
     assert.throws(() => Operator.fromConfig({ scheme: 'fs' }), storageError(ErrorKind.ConfigInvalid))
+    assert.throws(() => Operator.fromConfig({ scheme: 'http' }), storageError(ErrorKind.ConfigInvalid))
     assert.throws(
       () => Operator.fromConfig({ scheme: 'memory' }, { layers: [{ name: 'no_such_layer' }] }),
       storageError(ErrorKind.Unsupported),
@@ -598,8 +632,8 @@ describe('Operator.fromConfig HTTP context and layer ordering', () => {
             proxy: proxyUrl,
             userAgent: 'opendal-from-config/1.0',
             connectTimeout: 5000,
-            readTimeout: '5s',
-            timeout: '10s',
+            readTimeout: 5000,
+            timeout: 10000,
           },
         },
       })
@@ -753,5 +787,43 @@ describe('Operator.fromConfig HTTP context and layer ordering', () => {
 
     expect(retryWrapsTimeout.requests).toEqual(['/ordered', '/ordered'])
     expect(timeoutWrapsRetry.requests).toEqual(['/ordered'])
+  })
+
+  test('rejects a full URI passed as scheme without mutating path case or underscores', async ({ onTestFinished }) => {
+    const requests = []
+    const server = createHttpServer((req, res) => {
+      requests.push(req.url)
+      res.writeHead(200, { 'Content-Length': 2, Connection: 'close' }).end()
+    })
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    onTestFinished(() => new Promise((resolve) => server.close(resolve)))
+    const endpoint = `http://127.0.0.1:${server.address().port}`
+    const uriWithMixedRoot = `${endpoint}/A_B/`
+
+    const script = `
+      const assert = require('node:assert/strict')
+      const { Operator } = require('opendal')
+      const [endpoint, uriWithMixedRoot] = process.argv.slice(1)
+      ;(async () => {
+        assert.throws(() => Operator.fromConfig({ scheme: uriWithMixedRoot }), {
+          code: 'InvalidArg',
+          message: /Operator\\.fromUri/,
+        })
+        assert.equal((await Operator.fromUri(uriWithMixedRoot).stat('x')).contentLength, 2n)
+        assert.equal((await Operator.fromConfig({ scheme: 'http', endpoint, root: '/A_B/' }).stat('x')).contentLength, 2n)
+      })().catch((err) => {
+        console.error(err)
+        process.exitCode = 1
+      })
+    `
+
+    await runChild(process.execPath, ['-e', script, endpoint, uriWithMixedRoot], {
+      cwd: packageDirectory,
+      env: cleanProxyEnv(),
+      timeout: 20_000,
+    })
+
+    expect(requests).toEqual(['/A_B/x', '/A_B/x'])
   })
 })

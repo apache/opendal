@@ -40,7 +40,7 @@ under the License.
 /**
  * Per-operator settings for requests using the HTTP transport.
  *
- * Supply positive durations as milliseconds or duration strings (for example, `'500ms'` or `'PT5S'`).
+ * Supply positive durations in milliseconds.
  */
 export interface HttpContextConfig {
   /** Path to a PEM file of additional trusted CA certificates for this operator. */
@@ -49,12 +49,12 @@ export interface HttpContextConfig {
   proxy?: string
   /** A non-empty list of hosts, domains, or CIDRs that bypass the proxy. Requires `proxy`. */
   noProxy?: string[]
-  /** Positive time limit for establishing a connection, in milliseconds or as a duration string. */
-  connectTimeout?: string | number
-  /** Positive time limit for each read from the connection, in milliseconds or as a duration string. */
-  readTimeout?: string | number
-  /** Positive time limit for the entire request, including reading the response body, in milliseconds or as a duration string. */
-  timeout?: string | number
+  /** Positive time limit for establishing a connection, in milliseconds. */
+  connectTimeout?: number
+  /** Positive time limit for each read from the connection, in milliseconds. */
+  readTimeout?: number
+  /** Positive time limit for the entire request, including reading the response body, in milliseconds. */
+  timeout?: number
   /** User-Agent header value for outgoing requests. */
   userAgent?: string
 }
@@ -92,10 +92,10 @@ export interface {{ layer.interface_name }} {
   jitter?: boolean
   /** Backoff multiplier. Must be finite and at least 1. */
   factor?: number
-  /** Positive initial delay before a retry, in milliseconds or as a duration string. */
-  minDelay?: string | number
-  /** Positive upper bound for retry delays before jitter, in milliseconds or as a duration string. */
-  maxDelay?: string | number
+  /** Positive initial delay before a retry, in milliseconds. */
+  minDelay?: number
+  /** Positive upper bound for retry delays before jitter, in milliseconds. */
+  maxDelay?: number
   /** Maximum retries after the initial attempt. Zero disables retries. */
   maxTimes?: number
 {%- elif layer.name == "throttle" %}
@@ -104,10 +104,10 @@ export interface {{ layer.interface_name }} {
   /** Maximum bytes for a single quota acquisition. Must be a positive 32-bit integer. */
   burst: number
 {%- elif layer.name == "timeout" %}
-  /** Positive deadline for a service operation, such as `stat()`, in milliseconds or as a duration string. */
-  timeout?: string | number
-  /** Positive deadline for an I/O step, such as reading a chunk, in milliseconds or as a duration string. */
-  ioTimeout?: string | number
+  /** Positive deadline for a service operation, such as `stat()`, in milliseconds. */
+  timeout?: number
+  /** Positive deadline for an I/O step, such as reading a chunk, in milliseconds. */
+  ioTimeout?: number
 {%- endif %}
 }
 {% endfor %}
@@ -153,6 +153,11 @@ export interface {{ service.interface_name }} {
 {% endfor %}
 /**
  * Discriminated union of every service configuration, keyed on `scheme`.
+ *
+ * Non-optional core `String` fields are required at compile time. Some services
+ * declare fields as optional in Rust (for example, `FsConfig.root` and
+ * `HttpConfig.endpoint`) and enforce them at runtime unless supplied by another
+ * configuration source, throwing `ErrorKind.ConfigInvalid` when missing.
  */
 export type ServiceConfig =
 {%- for service in services %}

@@ -46,13 +46,7 @@ pub fn generate(workspace_dir: &Path, services: Services) -> Result<()> {
 }
 
 /// Feature-gated declarative layers supported by the Node.js binding.
-const LAYER_CONFIGS: &[&str] = &[
-    "concurrent_limit",
-    "logging",
-    "retry",
-    "throttle",
-    "timeout",
-];
+const LAYER_CONFIGS: &[&str] = &["concurrent_limit", "retry", "throttle", "timeout"];
 
 /// Subset of `cargo metadata --format-version 1` output consumed by config codegen.
 #[derive(Deserialize)]
@@ -187,7 +181,7 @@ fn ts_config_field_type(ty: ConfigType) -> &'static str {
     match ty {
         ConfigType::Bool => "boolean",
         ConfigType::String => "string",
-        ConfigType::Duration => "string | number",
+        ConfigType::Duration => "number",
         ConfigType::Usize
         | ConfigType::U64
         | ConfigType::I64
@@ -230,10 +224,7 @@ fn make_ts_config_field_doc(
     }
 
     match field.value {
-        ConfigType::Duration => parts.push(
-            "Accepts a duration in milliseconds or a duration string such as `'500ms'` or `'PT5S'`."
-                .to_string(),
-        ),
+        ConfigType::Duration => parts.push("Duration in milliseconds.".to_string()),
         ConfigType::Vec => {
             parts.push("A list of strings; serialized as a comma-separated value.".to_string())
         }
@@ -314,7 +305,9 @@ fn build_service_configs(
             fields.push(TsConfigField {
                 js_name,
                 ts_type: ts_config_field_type(field.value),
-                required: !field.optional && field.value != ConfigType::Bool,
+                // Only require non-Option String fields so defaulted numeric fields
+                // such as `redis.db` remain optional.
+                required: !field.optional && field.value == ConfigType::String,
                 doc: make_ts_config_field_doc(field, error_kinds, &field_names),
                 deprecated: format_deprecated(field, error_kinds, &field_names),
             });
@@ -3630,17 +3623,30 @@ mod tests {
             "mini_moka".to_string(),
             super::super::parser::Service {
                 source_dir: std::path::PathBuf::new(),
-                config: vec![Config {
-                    name: "time_to_live".to_string(),
-                    value: ConfigType::Duration,
-                    optional: true,
-                    deprecated: None,
-                    comments: "Entry TTL.".to_string(),
-                    group: None,
-                    default_value: None,
-                    example: None,
-                    minimal: false,
-                }],
+                config: vec![
+                    Config {
+                        name: "time_to_live".to_string(),
+                        value: ConfigType::Duration,
+                        optional: true,
+                        deprecated: None,
+                        comments: "Entry TTL.".to_string(),
+                        group: None,
+                        default_value: None,
+                        example: None,
+                        minimal: false,
+                    },
+                    Config {
+                        name: "db".to_string(),
+                        value: ConfigType::I64,
+                        optional: false,
+                        deprecated: None,
+                        comments: "Database index, defaults to 0.".to_string(),
+                        group: None,
+                        default_value: None,
+                        example: None,
+                        minimal: false,
+                    },
+                ],
             },
         );
 
@@ -3651,7 +3657,6 @@ mod tests {
         let layer_configs: Vec<TsLayerConfig> = [
             "capability_override",
             "concurrent_limit",
-            "logging",
             "retry",
             "throttle",
             "timeout",
@@ -3671,9 +3676,11 @@ mod tests {
         .unwrap();
 
         assert!(dts.contains("export interface HttpContextConfig {"));
+        assert!(dts.contains("connectTimeout?: number"));
         assert!(dts.contains("export interface ThrottleLayerConfig {"));
         assert!(dts.contains("bandwidth: number"));
         assert!(dts.contains("burst: number"));
+        assert!(!dts.contains("LoggingLayerConfig"));
         assert!(dts.contains("export interface S3Config {"));
         assert!(dts.contains("scheme: 's3'"));
         assert!(dts.contains("bucket: string"));
@@ -3684,7 +3691,8 @@ mod tests {
         assert!(dts.contains("See `Operator` or `ErrorKind.ConfigInvalid`."));
         assert!(dts.contains("export interface MiniMokaConfig {"));
         assert!(dts.contains("scheme: 'mini-moka'"));
-        assert!(dts.contains("timeToLive?: string | number"));
+        assert!(dts.contains("timeToLive?: number"));
+        assert!(dts.contains("db?: number"));
         assert!(dts.contains("export type ServiceConfig =\n  | MiniMokaConfig\n  | S3Config\n"));
         assert!(!dts.contains("[`"));
         assert!(!dts.contains("crate::"));

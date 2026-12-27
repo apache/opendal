@@ -37,8 +37,17 @@ enum FieldKind {
     Map,
 }
 
-pub(crate) fn normalize_scheme(raw: &str) -> String {
-    raw.trim().to_ascii_lowercase().replace('_', "-")
+pub(crate) fn parse_scheme(raw: &str) -> std::result::Result<String, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("config.scheme must not be empty");
+    }
+    if trimmed.contains("://") || trimmed.contains([':', '/', '?', '#']) {
+        return Err(
+            "config.scheme must be a bare service scheme, not a URI; use Operator.fromUri() for URIs",
+        );
+    }
+    Ok(trimmed.to_ascii_lowercase().replace('_', "-"))
 }
 
 /// Convert a JS `camelCase` or `snake_case` config key to OpenDAL's canonical
@@ -363,13 +372,12 @@ fn config_field_to_string(env: &Env, value: Unknown<'_>, kind: FieldKind) -> Res
             )),
         },
         FieldKind::Duration => match value.get_type()? {
-            // SAFETY: `get_type()` verified `value` is a JS string or number.
-            ValueType::String => unsafe { value.cast::<String>() },
+            // SAFETY: `get_type()` verified `value` is a JS number.
             ValueType::Number => format_duration_ms(unsafe { value.cast::<f64>()? })
                 .map_err(|msg| Error::new(Status::InvalidArg, msg)),
             _ => Err(Error::new(
                 Status::InvalidArg,
-                "a duration config value must be a string or a finite number of milliseconds",
+                "a duration config value must be a finite number of milliseconds",
             )),
         },
         FieldKind::Scalar => {
@@ -409,13 +417,7 @@ pub(crate) fn extract_typed_config(
     let config_keys = own_enumerable_keys(env, &config_obj)?;
     let raw_scheme =
         extract_required_string_key(env, &config_obj, &config_keys, "scheme", "config")?;
-    let scheme = normalize_scheme(&raw_scheme);
-    if scheme.is_empty() {
-        return Err(Error::new(
-            Status::InvalidArg,
-            "config.scheme must not be empty",
-        ));
-    }
+    let scheme = parse_scheme(&raw_scheme).map_err(|msg| Error::new(Status::InvalidArg, msg))?;
 
     let map_fields = map_config_fields(&scheme);
     let duration_fields = duration_config_fields(&scheme);
@@ -610,10 +612,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_normalize_scheme() {
-        assert_eq!(normalize_scheme("S3"), "s3");
-        assert_eq!(normalize_scheme("  mini_moka "), "mini-moka");
-        assert_eq!(normalize_scheme("aliyun-drive"), "aliyun-drive");
+    fn test_parse_scheme() {
+        assert_eq!(parse_scheme("S3").unwrap(), "s3");
+        assert_eq!(parse_scheme("  mini_moka ").unwrap(), "mini-moka");
+        assert_eq!(parse_scheme("aliyun-drive").unwrap(), "aliyun-drive");
+        assert!(parse_scheme("   ").is_err());
+        assert!(parse_scheme("http://127.0.0.1:8080/A_B/").is_err());
+        assert!(parse_scheme("memory://localhost/").is_err());
+        assert!(parse_scheme("s3://bucket/path?region=us-east-1").is_err());
+        assert!(parse_scheme("http:example.com").is_err());
+        assert!(parse_scheme("fs/root").is_err());
     }
 
     #[test]

@@ -63,6 +63,7 @@ pub struct Layer {
 impl Layer {
     // Keep constructor arguments only. Rebuilding through the concrete class
     // repeats validation and creates fresh runtime resources in each worker.
+    #[pyo3(signature = () -> "tuple[type, tuple[object, ...]]")]
     fn __reduce__<'py>(slf: &Bound<'py, Self>) -> (Bound<'py, PyType>, Py<PyTuple>) {
         (
             slf.get_type(),

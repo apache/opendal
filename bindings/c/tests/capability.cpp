@@ -40,7 +40,7 @@ static_assert(offsetof(opendal_capability, delete_max_size) == 64, "delete max o
 
 TEST(CapabilityTest, LibraryHandshake)
 {
-    EXPECT_EQ(opendal_c_abi_version(), 2u);
+    EXPECT_EQ(opendal_c_abi_version(), 3u);
     EXPECT_EQ(opendal_c_capability_size(), sizeof(opendal_capability));
     const char* version = opendal_c_version();
     ASSERT_NE(version, nullptr);

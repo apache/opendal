@@ -319,21 +319,6 @@ export default function ServicePage({ data }) {
           </p>
         </header>
 
-        {service.scheme === "monoiofs" && (
-          <p>
-            <strong>
-              The <code>monoiofs</code> service is deprecated.
-            </strong>{" "}
-            For ordinary local file I/O, use the{" "}
-            <Link to="/services/fs">
-              <code>fs</code> service
-            </Link>.{" "}
-            <code>fs</code> does not reproduce the <code>monoio</code> runtime's
-            I/O behavior. The existing API remains available. No removal version
-            has been set.
-          </p>
-        )}
-
         {example && (
           <section className={styles.section}>
             <Tabs

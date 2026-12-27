@@ -40,19 +40,6 @@ public class ConstructorTest
     }
 
     [Fact]
-    public void Dictionary_NullKey_ThrowsArgumentNullException()
-    {
-        Assert.Throws<ArgumentNullException>(() =>
-        {
-            var options = new Dictionary<string, string>
-            {
-                [null!] = "value",
-            };
-            _ = options;
-        });
-    }
-
-    [Fact]
     public void Constructor_OptionValueIsNull_ThrowsConfigInvalid()
     {
         var options = new Dictionary<string, string>

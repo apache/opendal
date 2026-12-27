@@ -25,21 +25,22 @@
 #include <ctime>
 #include <random>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 #include <algorithm>
 #include <memory>
-#include <functional>
-#include <numeric>
 
 #include "gtest/gtest.h"
+#include "helpers/mock_operator.hpp"
 #include "layer.hpp"
 #include "opendal.hpp"
 
 #ifdef OPENDAL_ENABLE_ASYNC
+#include <optional>
 #include "opendal_async.hpp"
 #include "cppcoro/sync_wait.hpp"
-#include "cppcoro/task.hpp"
+#include "cppcoro/when_all.hpp"
 #endif
 
 #ifndef _WIN32
@@ -60,6 +61,9 @@ public:
     
     const std::string& service_name() const { return service_name_; }
     const std::unordered_map<std::string, std::string>& config() const { return config_; }
+    const std::string& capability_overrides() const {
+        return capability_overrides_;
+    }
     bool disable_random_root() const { return disable_random_root_; }
     
     void initialize() {
@@ -101,6 +105,14 @@ public:
         // Check if random root is disabled
         const char* disable_random = std::getenv("OPENDAL_DISABLE_RANDOM_ROOT");
         disable_random_root_ = (disable_random && std::string(disable_random) == "true");
+
+        const char* capability_overrides =
+            std::getenv("OPENDAL_TEST_CAPABILITY_OVERRIDES");
+        if (capability_overrides != nullptr) {
+            capability_overrides_ = capability_overrides;
+        } else {
+            capability_overrides_.clear();
+        }
         
         if (!disable_random_root_) {
             // Add random root path to avoid conflicts
@@ -114,6 +126,7 @@ public:
 private:
     std::string service_name_;
     std::unordered_map<std::string, std::string> config_;
+    std::string capability_overrides_;
     bool disable_random_root_ = false;
     
     std::string generate_uuid() {
@@ -187,36 +200,6 @@ public:
 };
 
 /**
- * @brief Performance measurement utilities
- */
-class PerformanceTimer {
-public:
-    void start() {
-        start_time_ = std::chrono::high_resolution_clock::now();
-    }
-    
-    void stop() {
-        end_time_ = std::chrono::high_resolution_clock::now();
-    }
-    
-    std::chrono::duration<double> elapsed() const {
-        return end_time_ - start_time_;
-    }
-    
-    double elapsed_ms() const {
-        return std::chrono::duration_cast<std::chrono::duration<double, std::milli>>(elapsed()).count();
-    }
-    
-    double elapsed_us() const {
-        return std::chrono::duration_cast<std::chrono::duration<double, std::micro>>(elapsed()).count();
-    }
-    
-private:
-    std::chrono::high_resolution_clock::time_point start_time_;
-    std::chrono::high_resolution_clock::time_point end_time_;
-};
-
-/**
  * @brief Base test fixture for OpenDAL tests
  */
 class OpenDALTest : public ::testing::Test {
@@ -230,8 +213,15 @@ protected:
         rng_.seed(std::time(nullptr));
         
         try {
-            op_ = opendal::Operator(config.service_name(), config.config(),
-                                    opendal::DefaultBehaviorLayerOptions());
+            if (!config.capability_overrides().empty()) {
+                op_ = NewOperatorWithCapabilityOverrides(
+                    config.service_name(), config.config(),
+                    opendal::DefaultBehaviorLayerOptions(),
+                    config.capability_overrides());
+            } else {
+                op_ = opendal::Operator(config.service_name(), config.config(),
+                                        opendal::DefaultBehaviorLayerOptions());
+            }
             ASSERT_TRUE(op_.Available()) << "Operator not available for service: " << config.service_name();
             capability_ = op_.Info();
         } catch (const std::exception& e) {
@@ -279,67 +269,21 @@ protected:
 /**
  * @brief Base test fixture for async OpenDAL tests
  */
-class AsyncOpenDALTest : public ::testing::Test {
+class AsyncOpenDALTest : public OpenDALTest {
 protected:
-    std::optional<opendal::async::Operator> op_;
-    std::mt19937 rng_;
-    
+    std::optional<opendal::async::Operator> async_op_;
+
     void SetUp() override {
-        auto& config = TestConfig::instance();
-        rng_.seed(std::time(nullptr));
-        
-        try {
-            op_ = opendal::async::Operator(config.service_name(), config.config());
-        } catch (const std::exception& e) {
-            FAIL() << "Failed to create async operator: " << e.what();
-        }
+        // The async operator has no Info(). Use the same service configuration
+        // and capability overrides as the blocking behavior tests.
+        ASSERT_NO_FATAL_FAILURE(OpenDALTest::SetUp());
+        // Release exclusive database locks before opening the async operator.
+        op_ = opendal::Operator{};
+        const auto& config = TestConfig::instance();
+        async_op_.emplace(config.service_name(), config.config());
     }
-    
-    void TearDown() override {
-        // Cleanup if needed
-    }
-    
-    // Helper methods
-    std::string random_path() { return TestData::random_path(); }
-    std::string random_dir_path() { return TestData::random_dir_path(); }
-    std::string random_string(size_t len = 100) { return TestData::random_string(len); }
-    std::vector<uint8_t> random_bytes(size_t len = 100) { return TestData::random_bytes(len); }
 };
 #endif
-
-/**
- * @brief Benchmark test fixture
- */
-class BenchmarkTest : public OpenDALTest {
-protected:
-    PerformanceTimer timer_;
-    
-    void benchmark_operation(const std::string& operation_name, std::function<void()> operation, int iterations = 1000) {
-        std::vector<double> times;
-        times.reserve(iterations);
-        
-        for (int i = 0; i < iterations; ++i) {
-            timer_.start();
-            operation();
-            timer_.stop();
-            times.push_back(timer_.elapsed_ms());
-        }
-        
-        // Calculate statistics
-        std::sort(times.begin(), times.end());
-        double min_time = times.front();
-        double max_time = times.back();
-        double median_time = times[times.size() / 2];
-        double avg_time = std::accumulate(times.begin(), times.end(), 0.0) / times.size();
-        
-        std::cout << "Benchmark: " << operation_name << std::endl;
-        std::cout << "  Iterations: " << iterations << std::endl;
-        std::cout << "  Min: " << min_time << " ms" << std::endl;
-        std::cout << "  Max: " << max_time << " ms" << std::endl;
-        std::cout << "  Avg: " << avg_time << " ms" << std::endl;
-        std::cout << "  Median: " << median_time << " ms" << std::endl;
-    }
-};
 
 // Initialization function to be called in main()
 inline void initialize_test_framework() {

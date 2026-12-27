@@ -157,30 +157,33 @@ export function run(op) {
       expect(memory.readSync('existing-direct.bin').toString()).toBe('old')
     })
 
-    test.runIf(op.capability().read && op.capability().write)('blocking write with behavior', () => {
-      let c = Buffer.from('hello world')
+    test.runIf(op.capability().read && op.capability().write)('blocking write with behavior', ({ onTestFinished }) => {
+      const initial = Buffer.from('hello world')
       const filename = `random_file_${randomUUID()}`
 
+      const capability = op.capability()
+      if (capability.delete) {
+        onTestFinished(() => op.deleteSync(filename))
+      }
+
       const options = {
+        append: capability.writeCanAppend,
         chunk: 1024n * 1024n,
         contentType: 'text/plain',
         contentDisposition: 'attachment;filename=test.txt',
         cacheControl: 'public, max-age=31536000, immutable',
       }
-      if (op.capability().writeCanAppend) {
-        options.append = true
-      }
 
-      op.writeSync(filename, c, options)
+      op.writeSync(filename, initial, options)
+      expect(op.readSync(filename)).toEqual(initial)
 
-      if (op.capability().writeCanMulti) {
-        const w = op.writerSync(filename, options)
-        w.write(c)
-        w.close()
-      }
-
-      if (op.capability().delete) {
-        op.deleteSync(filename)
+      if (capability.writeCanMulti) {
+        const next = Buffer.from('second write')
+        const writer = op.writerSync(filename, options)
+        writer.write(next)
+        writer.close()
+        const expected = options.append ? Buffer.concat([initial, next]) : next
+        expect(op.readSync(filename)).toEqual(expected)
       }
     })
 

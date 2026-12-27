@@ -159,7 +159,7 @@ fn enabled_facade_features(workspace_dir: &Path) -> Result<Vec<String>> {
 
 pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
     let features = enabled_facade_features(&workspace_dir)?;
-    // Service keys are directory names under core/services, which mix `-` and
+    // Service keys are directory names under rust/services, which mix `-` and
     // `_` (e.g. `aliyun-drive` vs `mini_moka`), so normalize both sides.
     let enabled_services: HashSet<String> = features
         .iter()
@@ -192,9 +192,6 @@ pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
     env.add_function("snake_to_kebab_case", snake_to_kebab_case);
     env.add_function("service_to_feature", service_feature);
     env.add_function("service_to_pascal", service_to_pascal);
-    env.add_function("make_python_type", make_python_type);
-    env.add_function("make_pydoc_param_header", make_pydoc_param_header);
-    env.add_function("make_pydoc_param", make_pydoc_param);
     env.add_function("make_config_field_type", make_config_field_type);
     env.add_function("make_config_field_doc", move |field: Serde<Config>| {
         make_config_field_doc(field, &exceptions, &error_kinds)
@@ -254,12 +251,12 @@ pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
 }
 
 /// Render `bindings/python/src/capability.rs` from
-/// `core/core/src/types/capability.rs`, so that every core capability field is
+/// `rust/core/src/types/capability.rs`, so that every core capability field is
 /// exposed with its core doc comment and nothing is maintained by hand.
 ///
 /// The `.pyi` stub is derived from this pyclass by `just stub-gen`.
 fn generate_capability(workspace_dir: &Path) -> Result<()> {
-    let source = workspace_dir.join("core/core/src/types/capability.rs");
+    let source = workspace_dir.join("rust/core/src/types/capability.rs");
     let manifest = capability::parse_manifest(&source)?;
     let fields: Vec<_> = manifest
         .fields
@@ -355,12 +352,12 @@ fn metadata_field(accessor: metadata::MetadataAccessor) -> Result<MetadataField>
 }
 
 /// Render `bindings/python/src/metadata.rs` from
-/// `core/core/src/types/metadata.rs`, including the Python checksum mapping.
+/// `rust/core/src/types/metadata.rs`, including the Python checksum mapping.
 ///
 /// The derived `is_file` and `is_dir` getters are part of the template, and
 /// the `.pyi` stub is derived from this pyclass by `just stub-gen`.
 fn generate_metadata(workspace_dir: &Path) -> Result<()> {
-    let source = workspace_dir.join("core/core/src/types/metadata.rs");
+    let source = workspace_dir.join("rust/core/src/types/metadata.rs");
     let fields: Vec<MetadataField> = metadata::parse_accessors(&source)?
         .into_iter()
         .map(metadata_field)
@@ -400,153 +397,6 @@ fn service_to_pascal(service: &str) -> String {
     }
 
     result
-}
-
-/// Format a block of text with trimming, wrapping, and indentation.
-///
-/// # Arguments
-/// * `text` - The input text to format.
-/// * `indent` - Number of spaces to prepend to each line.
-/// * `max_line_length` - Maximum total line width including indentation.
-///
-/// # Returns
-/// A formatted string where:
-/// - Paragraphs and sentences are split properly.
-/// - Each line is trimmed and wrapped within `max_line_length`.
-/// - All lines end with a single `\n` (except the very last one).
-/// - Whitespace is normalized and excess whitespace is removed.
-pub fn format_text(text: &str, indent: usize, max_line_length: usize) -> String {
-    // Precompute indentation string
-    let indent_str = " ".repeat(indent);
-    let effective_width = max_line_length.saturating_sub(indent);
-
-    // Preallocate output buffer with a rough estimate (input len + ~20%)
-    let mut output = String::with_capacity(text.len() + text.len() / 5);
-
-    // Small closure to normalize whitespace (single space, trim edges)
-    let normalize = |s: &str| {
-        let mut result = String::with_capacity(s.len());
-        let mut prev_space = true;
-        for ch in s.chars() {
-            if ch.is_whitespace() {
-                if !prev_space {
-                    result.push(' ');
-                    prev_space = true;
-                }
-            } else {
-                result.push(ch);
-                prev_space = false;
-            }
-        }
-        result.trim().to_owned()
-    };
-
-    // Split input into "segments" (roughly sentences or paragraphs)
-    let mut start = 0;
-    let chars: Vec<char> = text.chars().collect();
-    let mut segments = Vec::new();
-
-    for (i, &ch) in chars.iter().enumerate() {
-        match ch {
-            '.' | '!' | '?' if i + 1 < chars.len() && chars[i + 1].is_whitespace() => {
-                // Sentence end
-                segments.push(&text[start..=i]);
-                start = i + 1;
-            }
-            '\n' => {
-                if i > start {
-                    segments.push(&text[start..i]);
-                }
-                start = i + 1;
-            }
-            _ => {}
-        }
-    }
-    if start < text.len() {
-        segments.push(&text[start..]);
-    }
-
-    // Process each normalized segment
-    for segment in segments {
-        let normalized = normalize(segment);
-        if normalized.is_empty() {
-            continue;
-        }
-
-        let mut line = String::with_capacity(effective_width);
-        for word in normalized.split_whitespace() {
-            if line.is_empty() {
-                line.push_str(word);
-            } else if line.len() + 1 + word.len() <= effective_width {
-                line.push(' ');
-                line.push_str(word);
-            } else {
-                // Emit current line
-                output.push_str(&indent_str);
-                output.push_str(line.trim_end());
-                output.push('\n');
-
-                // Start new line with this word
-                line.clear();
-                line.push_str(word);
-            }
-        }
-
-        // Emit any remaining words in this paragraph
-        if !line.is_empty() {
-            output.push_str(&indent_str);
-            output.push_str(line.trim_end());
-            output.push('\n');
-        }
-    }
-
-    // Remove any trailing newline(s)
-    while output.ends_with('\n') {
-        output.pop();
-    }
-
-    output
-}
-
-// Compose first line: param_name : type[, optional]
-pub fn make_pydoc_param_header(
-    name: &str,
-    ty: Serde<ConfigType>,
-    optional: bool,
-) -> Result<String, minijinja::Error> {
-    let py_type = make_python_type(ty)?;
-    let optional_str = if optional { ", optional" } else { "" };
-    let first_line = format!("{} : {}{}", name, py_type, optional_str);
-
-    Ok(first_line)
-}
-
-/// Generate a properly indented NumPy-style docstring line for a parameter
-pub fn make_pydoc_param(comments: &str, ty: Serde<ConfigType>) -> Result<String, minijinja::Error> {
-    // Collect description parts
-    let mut desc_parts = Vec::new();
-    let comments = comments.trim();
-
-    if !comments.is_empty() {
-        let trimmed = comments.replace('\n', " ");
-        if !trimmed.is_empty() {
-            desc_parts.push(trimmed);
-        }
-    }
-
-    match ty.0 {
-        ConfigType::Duration => desc_parts.push(
-            "a human readable duration string see https://docs.rs/humantime/latest/humantime/fn.parse_duration.html for more details".to_string()
-        ),
-        ConfigType::Vec => desc_parts.push(
-            "A \",\" separated string, for example \"127.0.0.1:1,127.0.0.1:2\"".to_string()
-        ),
-        _ => {}
-    }
-
-    Ok(format_text(&desc_parts.join(". "), 20, 72)
-        .trim_end()
-        .to_string())
 }
 
 /// Field names that denote a local filesystem path, for which the generated
@@ -655,22 +505,6 @@ fn escape_docstring(text: &str) -> String {
     out
 }
 
-fn make_python_type(ty: Serde<ConfigType>) -> Result<String, minijinja::Error> {
-    Ok(match ty.0 {
-        ConfigType::Bool => "builtins.bool",
-        ConfigType::Duration => "typing.Any",
-        ConfigType::I64
-        | ConfigType::Usize
-        | ConfigType::U64
-        | ConfigType::U32
-        | ConfigType::U16 => "builtins.int",
-        ConfigType::Vec => "typing.Any",
-        ConfigType::HashMap => "builtins.dict",
-        ConfigType::String => "builtins.str",
-    }
-    .to_string())
-}
-
 /// License header shared by generated Python files.
 const PYTHON_LICENSE_HEADER: &str = "\
 # Licensed to the Apache Software Foundation (ASF) under one
@@ -737,7 +571,7 @@ struct PyUnmirrored {
     convert: &'static str,
 }
 
-/// The Python options classes, generated from `core/core/src/types/options.rs`.
+/// The Python options classes, generated from `rust/core/src/types/options.rs`.
 const GENERATED_OPTIONS: &[PyOptions] = &[
     PyOptions {
         name: "ListOptions",
@@ -922,7 +756,6 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
                 "Option<usize>",
             ),
             ("chunk", "chunk", OptionKind::OptionUsize, "Option<usize>"),
-            ("gap", "gap", OptionKind::OptionUsize, "Option<usize>"),
             ("offset", "range", OptionKind::BytesRange, "Option<u64>"),
             (
                 "prefetch",
@@ -994,8 +827,7 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
             ),
         ],
         unmirrored: &[],
-        // Python reads forward ranges and exposes `gap` and `prefetch` through
-        // `read()` and `open()`.
+        // Python reads forward ranges and exposes `prefetch` through `read()` and `open()`.
         docs: &[
             (
                 "chunk",
@@ -1008,13 +840,6 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
                     "stat capabilities, such as `op.capability().stat_with_if_modified_since`",
                     "for `if_modified_since`. Missing stat support raises",
                     "`opendal.exceptions.Unsupported`.",
-                ],
-            ),
-            (
-                "gap",
-                &[
-                    "Each call to `read()` reads a single byte range, and so does each read",
-                    "from a file that `open()` returns, so `gap` has no effect.",
                 ],
             ),
             (
@@ -1704,9 +1529,9 @@ struct PyNames {
 impl PyNames {
     fn parse(workspace_dir: &Path) -> Result<Self> {
         let capabilities =
-            capability::parse(&workspace_dir.join("core/core/src/types/capability.rs"))?;
+            capability::parse(&workspace_dir.join("rust/core/src/types/capability.rs"))?;
         let metadata =
-            metadata::parse_accessors(&workspace_dir.join("core/core/src/types/metadata.rs"))?
+            metadata::parse_accessors(&workspace_dir.join("rust/core/src/types/metadata.rs"))?
                 .into_iter()
                 .map(|accessor| accessor.name)
                 .collect();
@@ -1830,7 +1655,7 @@ fn py_doc(
 
 /// The link target of the Rust performance guide in core docs.
 const PERFORMANCE_GUIDE: &str =
-    "](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)";
+    "](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance)";
 
 /// Split prose into sentences at a `. ` that an uppercase letter or a code
 /// span follows, so `e.g. a` and `(see below).` stay inside their sentence.
@@ -2196,12 +2021,12 @@ fn render_options_rs(classes: &[PyClass]) -> Result<String> {
 }
 
 /// Render `bindings/python/src/options/generated.rs`, the option classes
-/// generated from `core/core/src/types/options.rs`.
+/// generated from `rust/core/src/types/options.rs`.
 fn generate_options_rs(workspace_dir: &Path) -> Result<Vec<PyClass>> {
-    let source = workspace_dir.join("core/core/src/types/options.rs");
+    let source = workspace_dir.join("rust/core/src/types/options.rs");
     let names = PyNames::parse(workspace_dir)?;
     let classes = generated_classes(&core_options::parse(&source)?, &names)?;
-    let checksum = workspace_dir.join("core/core/src/types/checksum.rs");
+    let checksum = workspace_dir.join("rust/core/src/types/checksum.rs");
     let text = fs::read_to_string(&checksum)
         .with_context(|| format!("failed to read {}", checksum.display()))?;
     check_checksum_variants(&text)?;
@@ -2532,7 +2357,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     fn core_options() -> Vec<OptionsStruct> {
-        let path = crate::workspace_dir().join("core/core/src/types/options.rs");
+        let path = crate::workspace_dir().join("rust/core/src/types/options.rs");
         core_options::parse(&path).expect("core options must parse")
     }
 
@@ -2575,12 +2400,7 @@ mod tests {
 
     /// The Python docs of the `ReadOptions` keyword arguments whose core
     /// docs do not hold for Python, as `(name, doc)`.
-    const READ_PYTHON_DOCS: [(&str, &str); 4] = [
-        (
-            "gap",
-            "Each call to `read()` reads a single byte range, and so does each read\n\
-             from a file that `open()` returns, so `gap` has no effect.",
-        ),
+    const READ_PYTHON_DOCS: [(&str, &str); 3] = [
         (
             "offset",
             "Read from this byte offset instead of from the start of the file.\n\
@@ -2645,86 +2465,54 @@ mod tests {
     const WRITE_CHECKSUM_DOC: &str = "Request checksum verification for this write. See `WriteChecksum` for\n\
          each form and its errors. `None` preserves the service default.";
 
-    /// The Python wording of the `ListOptions` docs for core text that does
-    /// not hold for Python, as `(core, Python)`. Python drops the core
-    /// sentence that names `SimulateLayer`, and the `list_with_recursive`
-    /// requirement, which Python callers cannot fail.
-    const LIST_REWRITES: [(&str, &str); 1] = [(
-        "Combining a multi-directory pattern with `start_after`, `versions`, or \
-         `deleted` during client-side simulation also requires \
-         `op.capability().list_with_recursive`.",
-        "Services with native glob support handle patterns directly; otherwise \
-         OpenDAL evaluates patterns client-side.",
-    )];
-
-    /// `py_doc` of a core `ListOptions` doc, with the Python wording.
-    fn list_doc(core_doc: &[String], item: &str) -> Vec<String> {
-        let renames = [("Self::recursive", "recursive")];
-        let text = py_doc(core_doc, item, &py_names(), &renames)
-            .unwrap()
-            .join("\n");
-        LIST_REWRITES
-            .iter()
-            .fold(text, |text, (from, to)| text.replace(from, to))
-            .split('\n')
-            .map(String::from)
-            .collect()
-    }
-
-    /// The Python wording of the `CopyOptions` docs for core text that does
-    /// not hold for Python, as `(core, Python)`.
-    const COPY_REWRITES: [(&str, &str); 3] = [
-        (
-            "which error the copy\nreturns is unspecified",
-            "which exception the copy\nraises is unspecified",
-        ),
-        (
-            "Sets concurrent copy operations for this copier.",
-            "Sets concurrent copy operations for `copy()`.",
-        ),
-        (
-            "the value to plan copied ranges and to construct the returned metadata.\n\
-             An incorrect value can therefore cause incomplete copy planning, failed\n\
-             requests, or incorrect result metadata.",
-            "the value to plan copied ranges. An incorrect value can therefore cause\n\
-             incomplete copy planning or failed requests.",
-        ),
-    ];
-
-    /// `py_doc` of a core `CopyOptions` doc, with the Python wording and
-    /// `Self::field` paths read as keyword arguments.
-    fn copy_doc(core_doc: &[String], item: &str) -> Vec<String> {
-        let renames = [
-            ("Self::replace_metadata", "replace_metadata"),
-            ("Self::source_version", "source_version"),
-        ];
-        let text = py_doc(core_doc, item, &py_names(), &renames)
-            .unwrap()
-            .join("\n");
-        COPY_REWRITES
-            .iter()
-            .fold(text, |text, (from, to)| text.replace(from, to))
-            .split('\n')
-            .map(String::from)
-            .collect()
-    }
-
-    /// The Python wording of the `RenameOptions` docs for core text that
-    /// does not hold for Python, as `(core, Python)`.
-    const RENAME_REWRITES: [(&str, &str); 1] = [(
-        "which error the rename returns\nis unspecified",
-        "which exception the rename raises\nis unspecified",
-    )];
-
-    /// `py_doc` of a core `RenameOptions` doc, with the Python wording.
-    fn rename_doc(core_doc: &[String], item: &str) -> Vec<String> {
-        let text = py_doc(core_doc, item, &py_names(), &[]).unwrap().join("\n");
-        RENAME_REWRITES
-            .iter()
-            .fold(text, |text, (from, to)| text.replace(from, to))
-            .split('\n')
-            .map(String::from)
-            .collect()
+    #[test]
+    fn test_python_docs_follow_their_core_fields() {
+        let mut parsed = core_options();
+        for core in &mut parsed {
+            core.doc
+                .extend([String::new(), format!("Class {}.", core.name)]);
+            for field in &mut core.fields {
+                field.doc.extend([
+                    String::new(),
+                    format!("Field {}.{}.", core.name, field.name),
+                ]);
+            }
+        }
+        let generated = generated_classes(&parsed, &py_names()).unwrap();
+        let docs = python_docstrings(&render_options_py(&generated).unwrap());
+        for (name, python) in [
+            ("ListOptions", "ListKwargs"),
+            ("StatOptions", "StatKwargs"),
+            ("DeleteOptions", "DeleteKwargs"),
+            ("DeleterOptions", "DeleterKwargs"),
+            ("RestoreOptions", "RestoreKwargs"),
+            ("CopyOptions", "CopyKwargs"),
+            ("RenameOptions", "RenameKwargs"),
+            ("ComposeOptions", "ComposeKwargs"),
+            ("ComposeSourceOptions", "ComposeSource"),
+        ] {
+            assert!(
+                docs[python].ends_with(&format!("Class {name}.")),
+                "{python}"
+            );
+            let class = generated.iter().find(|c| c.name == name).unwrap();
+            for field in &class.fields {
+                let source = if name == "StatOptions" {
+                    STAT_RENAMES
+                        .iter()
+                        .find(|&&(_, alias)| alias == field.name)
+                        .map_or(field.name, |&(core, _)| core)
+                } else {
+                    field.name
+                };
+                let key = format!("{python}.{}", field.name);
+                let doc = &docs[&key];
+                assert!(
+                    doc.ends_with(&format!("Field {name}.{source}.")),
+                    "{key}: {doc}"
+                );
+            }
+        }
     }
 
     /// The docstrings of every class and class field in `source`, keyed by
@@ -2780,334 +2568,245 @@ print(json.dumps(docs))
             .collect()
     }
 
-    /// The `ListOptions` surface on main (4ae8e6122), copied from
-    /// `bindings/python/src/options.rs`, plus `glob`, and the Python checks
-    /// and exceptions its docs name, copied from the capabilities and error
-    /// kinds of each field in `core/core/src/types/options.rs`. The doc
-    /// wording itself is core's, so a core reword passes.
-    fn assert_list_surface(class: &PyClass) {
-        let fields: Vec<String> = class
-            .fields
-            .iter()
-            .map(|f| format!("{}: {}", f.name, f.rust_type))
-            .collect();
-        assert_eq!(
-            fields,
-            [
-                "limit: Option<usize>",
-                "start_after: Option<String>",
-                "recursive: Option<bool>",
-                "versions: Option<bool>",
-                "deleted: Option<bool>",
-                "glob: Option<String>",
-            ]
-        );
-
+    // Pin field order, types and references while allowing core to reword the prose.
+    fn assert_surface(
+        class: &PyClass,
+        class_errors: &[&str],
+        fields: &[(&str, &str, &str, &str)],
+        forbidden: &[&str],
+    ) {
+        let name = class.name;
         assert_eq!(
             spans(&class.doc, "opendal.exceptions."),
-            ["Unsupported"],
-            "{:?}",
+            class_errors,
+            "{name}: {:?}",
             class.doc
         );
-        let references: Vec<String> = class
-            .fields
-            .iter()
-            .map(|f| {
-                format!(
-                    "{}: {} / {}",
-                    f.name,
-                    spans(&f.doc, "op.capability().").join(" "),
-                    spans(&f.doc, "opendal.exceptions.").join(" ")
-                )
-            })
-            .collect();
-        assert_eq!(
-            references,
-            [
-                "limit:  / ",
-                "start_after: list_with_start_after / ",
-                "recursive: list_with_recursive / ",
-                "versions: list_with_versions / ",
-                "deleted: list_with_deleted / ",
-                "glob: list_with_glob / ConfigInvalid",
-            ]
-        );
-
-        // No Rust-only names reach Python callers.
-        for line in class
-            .doc
-            .iter()
-            .chain(class.fields.iter().flat_map(|f| &f.doc))
-        {
-            for rust in [
-                "crate::",
-                "Capability::",
-                "ErrorKind::",
-                "Self::",
-                "SimulateLayer",
-                "auto-simulate",
-            ] {
-                assert!(!line.contains(rust), "{line}");
-            }
+        assert_eq!(class.fields.len(), fields.len(), "{name}");
+        for (field, &(key, ty, capabilities, errors)) in class.fields.iter().zip(fields) {
+            assert_eq!(field.name, key, "{name}");
+            assert_eq!(field.rust_type, ty, "{name}.{key}");
+            assert_eq!(
+                spans(&field.doc, "op.capability().").join(" "),
+                capabilities,
+                "{name}.{key} capabilities"
+            );
+            assert_eq!(
+                spans(&field.doc, "opendal.exceptions.").join(" "),
+                errors,
+                "{name}.{key} exceptions"
+            );
         }
-    }
-
-    /// The `StatOptions` surface on main (809b76472), copied from
-    /// `bindings/python/src/options.rs`, plus `if_version_match` and
-    /// `if_version_not_match`, and the Python checks and exceptions
-    /// its docs name, copied from the capability and error kinds of each
-    /// field in `core/core/src/types/options.rs`. The doc wording itself is
-    /// core's, so a core reword passes.
-    fn assert_stat_surface(class: &PyClass) {
-        let fields: Vec<String> = class
-            .fields
-            .iter()
-            .map(|f| format!("{}: {}", f.name, f.rust_type))
-            .collect();
-        assert_eq!(
-            fields,
-            [
-                "version: Option<String>",
-                "if_match: Option<String>",
-                "if_none_match: Option<String>",
-                "if_version_match: Option<String>",
-                "if_version_not_match: Option<String>",
-                "if_modified_since: Option<jiff::Timestamp>",
-                "if_unmodified_since: Option<jiff::Timestamp>",
-                "content_type: Option<String>",
-                "cache_control: Option<String>",
-                "content_disposition: Option<String>",
-                "checksum: bool",
-            ]
-        );
-
-        assert_eq!(
-            spans(&class.doc, "opendal.exceptions."),
-            ["NotFound", "ConditionNotMatch", "Unsupported"],
-            "{:?}",
-            class.doc
-        );
-        let references: Vec<String> = class
-            .fields
-            .iter()
-            .map(|f| {
-                format!(
-                    "{}: {} / {}",
-                    f.name,
-                    spans(&f.doc, "op.capability().").join(" "),
-                    spans(&f.doc, "opendal.exceptions.").join(" ")
-                )
-            })
-            .collect();
-        let condition = "ConditionNotMatch NotFound Unsupported";
-        assert_eq!(
-            references,
-            [
-                "version: stat_with_version / NotFound".to_string(),
-                format!("if_match: stat_with_if_match / {condition}"),
-                format!("if_none_match: stat_with_if_none_match / {condition}"),
-                format!("if_version_match: stat_with_if_version_match / {condition}"),
-                format!("if_version_not_match: stat_with_if_version_not_match / {condition}"),
-                format!("if_modified_since: stat_with_if_modified_since / {condition}"),
-                format!("if_unmodified_since: stat_with_if_unmodified_since / {condition}"),
-                "content_type:  / ".to_string(),
-                "cache_control:  / ".to_string(),
-                "content_disposition:  / ".to_string(),
-                "checksum:  / ".to_string(),
-            ]
-        );
-
-        // No Rust-only names reach Python callers, and Python raises the
-        // exceptions that core returns.
-        for doc in std::iter::once(&class.doc).chain(class.fields.iter().map(|f| &f.doc)) {
+        let exceptions = py_names().exceptions;
+        let docs = std::iter::once((name, &class.doc))
+            .chain(class.fields.iter().map(|f| (f.name, &f.doc)));
+        for (item, doc) in docs {
             let text = doc.join(" ");
             for rust in [
                 "crate::",
                 "Capability::",
                 "ErrorKind::",
                 "returns `opendal.exceptions.",
-                "`override_",
-            ] {
-                assert!(!text.contains(rust), "{rust} in {text}");
+            ]
+            .into_iter()
+            .chain(forbidden.iter().copied())
+            {
+                assert!(!text.contains(rust), "{name} {item}: {rust} in {text}");
+            }
+            for kind in exceptions.keys() {
+                assert!(
+                    !text.contains(&format!("`{kind}`")),
+                    "{name} {item}: {kind} in {text}"
+                );
             }
         }
     }
 
-    /// The `DeleteOptions` surface on main (501c5d96f), copied from
-    /// `bindings/python/src/options.rs`, plus the remaining conditions, and
-    /// the Python checks and exceptions
-    /// its docs name: each field's capability is the one `OpDelete::check`
-    /// in `core/core/src/raw/ops.rs` enforces for it, and the exceptions are
-    /// the error kinds of each field in `core/core/src/types/options.rs`.
-    /// The doc wording itself is core's, so a core reword passes.
-    fn assert_delete_surface(class: &PyClass) {
-        let fields: Vec<String> = class
-            .fields
-            .iter()
-            .map(|f| format!("{}: {}", f.name, f.rust_type))
-            .collect();
-        assert_eq!(
-            fields,
-            [
-                "version: Option<String>",
-                "recursive: Option<bool>",
-                "if_match: Option<String>",
-                "if_none_match: Option<String>",
-                "if_version_match: Option<String>",
-                "if_version_not_match: Option<String>",
-                "if_not_changed: Option<ocore::Metadata>",
-            ]
+    fn assert_list_surface(class: &PyClass) {
+        assert_surface(
+            class,
+            &["Unsupported"],
+            &[
+                ("limit", "Option<usize>", "", ""),
+                ("start_after", "Option<String>", "list_with_start_after", ""),
+                ("recursive", "Option<bool>", "list_with_recursive", ""),
+                ("versions", "Option<bool>", "list_with_versions", ""),
+                ("deleted", "Option<bool>", "list_with_deleted", ""),
+                ("glob", "Option<String>", "list_with_glob", "ConfigInvalid"),
+            ],
+            &["Self::", "SimulateLayer", "auto-simulate"],
         );
+    }
 
-        // Core names `Unsupported` twice, the second time without
-        // `ErrorKind::`.
-        assert_eq!(
-            spans(&class.doc, "opendal.exceptions."),
-            [
+    fn assert_stat_surface(class: &PyClass) {
+        let condition = "ConditionNotMatch NotFound Unsupported";
+        assert_surface(
+            class,
+            &["NotFound", "ConditionNotMatch", "Unsupported"],
+            &[
+                ("version", "Option<String>", "stat_with_version", "NotFound"),
+                (
+                    "if_match",
+                    "Option<String>",
+                    "stat_with_if_match",
+                    condition,
+                ),
+                (
+                    "if_none_match",
+                    "Option<String>",
+                    "stat_with_if_none_match",
+                    condition,
+                ),
+                (
+                    "if_version_match",
+                    "Option<String>",
+                    "stat_with_if_version_match",
+                    condition,
+                ),
+                (
+                    "if_version_not_match",
+                    "Option<String>",
+                    "stat_with_if_version_not_match",
+                    condition,
+                ),
+                (
+                    "if_modified_since",
+                    "Option<jiff::Timestamp>",
+                    "stat_with_if_modified_since",
+                    condition,
+                ),
+                (
+                    "if_unmodified_since",
+                    "Option<jiff::Timestamp>",
+                    "stat_with_if_unmodified_since",
+                    condition,
+                ),
+                ("content_type", "Option<String>", "", ""),
+                ("cache_control", "Option<String>", "", ""),
+                ("content_disposition", "Option<String>", "", ""),
+                ("checksum", "bool", "", ""),
+            ],
+            &["`override_"],
+        );
+    }
+
+    fn assert_delete_surface(class: &PyClass) {
+        assert_surface(
+            class,
+            &[
                 "ConditionNotMatch",
                 "Unsupported",
                 "Unsupported",
-                "Conflict"
+                "Conflict",
             ],
-            "{:?}",
-            class.doc
+            &[
+                ("version", "Option<String>", "delete_with_version", ""),
+                (
+                    "recursive",
+                    "Option<bool>",
+                    "delete_with_recursive",
+                    "Unsupported",
+                ),
+                (
+                    "if_match",
+                    "Option<String>",
+                    "delete_with_if_match",
+                    "ConditionNotMatch Unsupported",
+                ),
+                (
+                    "if_none_match",
+                    "Option<String>",
+                    "delete_with_if_none_match",
+                    "ConditionNotMatch Unsupported",
+                ),
+                (
+                    "if_version_match",
+                    "Option<String>",
+                    "delete_with_if_version_match",
+                    "ConditionNotMatch Unsupported",
+                ),
+                (
+                    "if_version_not_match",
+                    "Option<String>",
+                    "delete_with_if_version_not_match",
+                    "ConditionNotMatch Unsupported",
+                ),
+                (
+                    "if_not_changed",
+                    "Option<ocore::Metadata>",
+                    "",
+                    "ConditionNotMatch Unsupported ConfigInvalid",
+                ),
+            ],
+            &[],
         );
-        let references: Vec<String> = class
-            .fields
-            .iter()
-            .map(|f| {
-                format!(
-                    "{}: {} / {}",
-                    f.name,
-                    spans(&f.doc, "op.capability().").join(" "),
-                    spans(&f.doc, "opendal.exceptions.").join(" ")
-                )
-            })
-            .collect();
-        assert_eq!(
-            references,
-            [
-                "version: delete_with_version / ",
-                "recursive: delete_with_recursive / Unsupported",
-                "if_match: delete_with_if_match / ConditionNotMatch Unsupported",
-                "if_none_match: delete_with_if_none_match / ConditionNotMatch Unsupported",
-                "if_version_match: delete_with_if_version_match / ConditionNotMatch Unsupported",
-                "if_version_not_match: delete_with_if_version_not_match / \
-                 ConditionNotMatch Unsupported",
-                "if_not_changed:  / ConditionNotMatch Unsupported ConfigInvalid",
-            ]
-        );
-
-        // No Rust-only names reach Python callers, no error kind keeps its
-        // core name, and Python raises the exceptions that core returns.
-        let exceptions = py_names().exceptions;
-        for doc in std::iter::once(&class.doc).chain(class.fields.iter().map(|f| &f.doc)) {
-            let text = doc.join(" ");
-            for rust in [
-                "crate::",
-                "Capability::",
-                "ErrorKind::",
-                "returns `opendal.exceptions.",
-            ] {
-                assert!(!text.contains(rust), "{rust} in {text}");
-            }
-            for kind in exceptions.keys() {
-                assert!(!text.contains(&format!("`{kind}`")), "{kind} in {text}");
-            }
-        }
     }
 
-    /// The `ReadOptions` surface on main (f47ec7c1f), copied from
-    /// `bindings/python/src/options.rs`, and the Python checks and exceptions
-    /// its docs name: each field's capability is the one `OpRead::check` in
-    /// `core/core/src/raw/ops.rs` enforces for it, and the exceptions are the
-    /// error kinds of each field in `core/core/src/types/options.rs`, plus
-    /// the one the Python `offset` doc names. The doc wording itself is
-    /// core's, so a core reword passes.
     fn assert_read_surface(class: &PyClass) {
-        let fields: Vec<String> = class
-            .fields
-            .iter()
-            .map(|f| format!("{}: {}", f.name, f.rust_type))
-            .collect();
-        assert_eq!(
-            fields,
-            [
-                "version: Option<String>",
-                "concurrent: Option<usize>",
-                "chunk: Option<usize>",
-                "gap: Option<usize>",
-                "offset: Option<u64>",
-                "prefetch: Option<usize>",
-                "size: Option<u64>",
-                "limit: Option<u64>",
-                "if_match: Option<String>",
-                "if_none_match: Option<String>",
-                "if_version_match: Option<String>",
-                "if_version_not_match: Option<String>",
-                "if_modified_since: Option<jiff::Timestamp>",
-                "if_unmodified_since: Option<jiff::Timestamp>",
-                "content_length_hint: Option<u64>",
-                "content_type: Option<String>",
-                "cache_control: Option<String>",
-                "content_disposition: Option<String>",
-            ]
-        );
-
-        assert_eq!(
-            spans(&class.doc, "opendal.exceptions."),
-            ["NotFound", "ConditionNotMatch", "Unsupported"],
-            "{:?}",
-            class.doc
-        );
-        let references: Vec<String> = class
-            .fields
-            .iter()
-            .map(|f| {
-                format!(
-                    "{}: {} / {}",
-                    f.name,
-                    spans(&f.doc, "op.capability().").join(" "),
-                    spans(&f.doc, "opendal.exceptions.").join(" ")
-                )
-            })
-            .collect();
         let condition = "ConditionNotMatch NotFound Unsupported";
-        assert_eq!(
-            references,
-            [
-                "version: read_with_version / NotFound".to_string(),
-                "concurrent:  / ".to_string(),
-                "chunk: stat_with_if_modified_since / Unsupported".to_string(),
-                "gap:  / ".to_string(),
-                "offset:  / RangeNotSatisfied".to_string(),
-                "prefetch:  / ".to_string(),
-                "size:  / ".to_string(),
-                "limit:  / RangeNotSatisfied ConfigInvalid".to_string(),
-                format!("if_match: read_with_if_match / {condition}"),
-                format!("if_none_match: read_with_if_none_match / {condition}"),
-                format!("if_version_match: read_with_if_version_match / {condition}"),
-                format!("if_version_not_match: read_with_if_version_not_match / {condition}"),
-                format!("if_modified_since: read_with_if_modified_since / {condition}"),
-                format!("if_unmodified_since: read_with_if_unmodified_since / {condition}"),
-                "content_length_hint:  / ".to_string(),
-                "content_type:  / ".to_string(),
-                "cache_control:  / ".to_string(),
-                "content_disposition:  / ".to_string(),
-            ]
-        );
-
-        // No Rust-only names or Rust-only guides reach Python callers, no
-        // error kind keeps its core name, and Python raises the exceptions
-        // that core returns.
-        let exceptions = py_names().exceptions;
-        for doc in std::iter::once(&class.doc).chain(class.fields.iter().map(|f| &f.doc)) {
-            let text = doc.join(" ");
-            for rust in [
-                "crate::",
-                "Capability::",
-                "ErrorKind::",
-                "returns `opendal.exceptions.",
+        assert_surface(
+            class,
+            &["NotFound", "ConditionNotMatch", "Unsupported"],
+            &[
+                ("version", "Option<String>", "read_with_version", "NotFound"),
+                ("concurrent", "Option<usize>", "", ""),
+                (
+                    "chunk",
+                    "Option<usize>",
+                    "stat_with_if_modified_since",
+                    "Unsupported",
+                ),
+                ("offset", "Option<u64>", "", "RangeNotSatisfied"),
+                ("prefetch", "Option<usize>", "", ""),
+                ("size", "Option<u64>", "", ""),
+                (
+                    "limit",
+                    "Option<u64>",
+                    "",
+                    "RangeNotSatisfied ConfigInvalid",
+                ),
+                (
+                    "if_match",
+                    "Option<String>",
+                    "read_with_if_match",
+                    condition,
+                ),
+                (
+                    "if_none_match",
+                    "Option<String>",
+                    "read_with_if_none_match",
+                    condition,
+                ),
+                (
+                    "if_version_match",
+                    "Option<String>",
+                    "read_with_if_version_match",
+                    condition,
+                ),
+                (
+                    "if_version_not_match",
+                    "Option<String>",
+                    "read_with_if_version_not_match",
+                    condition,
+                ),
+                (
+                    "if_modified_since",
+                    "Option<jiff::Timestamp>",
+                    "read_with_if_modified_since",
+                    condition,
+                ),
+                (
+                    "if_unmodified_since",
+                    "Option<jiff::Timestamp>",
+                    "read_with_if_unmodified_since",
+                    condition,
+                ),
+                ("content_length_hint", "Option<u64>", "", ""),
+                ("content_type", "Option<String>", "", ""),
+                ("cache_control", "Option<String>", "", ""),
+                ("content_disposition", "Option<String>", "", ""),
+            ],
+            &[
                 "`override_",
                 "`range`",
                 "Some(",
@@ -3118,278 +2817,186 @@ print(json.dumps(docs))
                 "Writer",
                 "presigning a read",
                 "empty buffer",
-            ] {
-                assert!(!text.contains(rust), "{rust} in {text}");
-            }
-            for kind in exceptions.keys() {
-                assert!(!text.contains(&format!("`{kind}`")), "{kind} in {text}");
-            }
-        }
+            ],
+        );
     }
 
-    /// The `WriteOptions` surface on main (a2ef00d6e), plus
-    /// `content_language`, `expires`, the version conditions, and
-    /// `if_not_changed`, and the checks and exceptions its docs name. It
-    /// pins no core wording.
     fn assert_write_surface(class: &PyClass) {
-        let fields: Vec<String> = class
-            .fields
-            .iter()
-            .map(|f| format!("{}: {}", f.name, f.rust_type))
-            .collect();
-        assert_eq!(
-            fields,
-            [
-                "append: Option<bool>",
-                "chunk: Option<usize>",
-                "concurrent: Option<usize>",
-                "cache_control: Option<String>",
-                "content_type: Option<String>",
-                "content_disposition: Option<String>",
-                "content_encoding: Option<String>",
-                "content_language: Option<String>",
-                "if_match: Option<String>",
-                "if_none_match: Option<String>",
-                "if_version_match: Option<String>",
-                "if_version_not_match: Option<String>",
-                "if_not_exists: Option<bool>",
-                "if_not_changed: Option<ocore::Metadata>",
-                "user_metadata: Option<std::collections::HashMap<String, String>>",
-                "expires: Option<std::time::Duration>",
-                "checksum: Option<ocore::WriteChecksum>",
-            ]
-        );
-
-        // Core names `Unsupported` twice, the second time without
-        // `ErrorKind::`.
-        assert_eq!(
-            spans(&class.doc, "opendal.exceptions."),
-            [
+        let condition = "ConditionNotMatch Unsupported";
+        assert_surface(
+            class,
+            &[
                 "ConditionNotMatch",
                 "Unsupported",
                 "Unsupported",
-                "Conflict"
+                "Conflict",
             ],
-            "{:?}",
-            class.doc
-        );
-        let references: Vec<String> = class
-            .fields
-            .iter()
-            .map(|f| {
-                format!(
-                    "{}: {} / {}",
-                    f.name,
-                    spans(&f.doc, "op.capability().").join(" "),
-                    spans(&f.doc, "opendal.exceptions.").join(" ")
-                )
-            })
-            .collect();
-        let condition = "ConditionNotMatch Unsupported";
-        assert_eq!(
-            references,
-            [
-                "append: write_can_append / Unsupported".to_string(),
-                "chunk: write_multi_min_size write_multi_max_size write_multi_min_size \
-                 write_multi_min_size write_multi_max_size / "
-                    .to_string(),
-                "concurrent:  / ".to_string(),
-                "cache_control:  / ".to_string(),
-                "content_type:  / ".to_string(),
-                "content_disposition:  / ".to_string(),
-                "content_encoding:  / ".to_string(),
-                "content_language:  / ".to_string(),
-                format!("if_match: write_with_if_match / {condition}"),
-                format!("if_none_match: write_with_if_none_match / {condition}"),
-                format!("if_version_match: write_with_if_version_match / {condition}"),
-                format!("if_version_not_match: write_with_if_version_not_match / {condition}"),
-                format!("if_not_exists: write_with_if_not_exists / {condition}"),
-                format!("if_not_changed:  / {condition} ConfigInvalid"),
-                "user_metadata: write_with_user_metadata / Unsupported".to_string(),
-                "expires: write_with_expires / Unsupported ConfigInvalid".to_string(),
-                "checksum:  / ".to_string(),
-            ]
-        );
-
-        // No Rust-only names reach Python callers, no error kind keeps its
-        // core name, and Python raises the exceptions that core returns.
-        let exceptions = py_names().exceptions;
-        for doc in std::iter::once(&class.doc).chain(class.fields.iter().map(|f| &f.doc)) {
-            let text = doc.join(" ");
-            for rust in [
-                "crate::",
-                "Capability::",
-                "ErrorKind::",
+            &[
+                ("append", "Option<bool>", "write_can_append", "Unsupported"),
+                (
+                    "chunk",
+                    "Option<usize>",
+                    "write_multi_min_size write_multi_max_size write_multi_min_size write_multi_min_size write_multi_max_size",
+                    "",
+                ),
+                ("concurrent", "Option<usize>", "", ""),
+                ("cache_control", "Option<String>", "", ""),
+                ("content_type", "Option<String>", "", ""),
+                ("content_disposition", "Option<String>", "", ""),
+                ("content_encoding", "Option<String>", "", ""),
+                ("content_language", "Option<String>", "", ""),
+                (
+                    "if_match",
+                    "Option<String>",
+                    "write_with_if_match",
+                    condition,
+                ),
+                (
+                    "if_none_match",
+                    "Option<String>",
+                    "write_with_if_none_match",
+                    condition,
+                ),
+                (
+                    "if_version_match",
+                    "Option<String>",
+                    "write_with_if_version_match",
+                    condition,
+                ),
+                (
+                    "if_version_not_match",
+                    "Option<String>",
+                    "write_with_if_version_not_match",
+                    condition,
+                ),
+                (
+                    "if_not_exists",
+                    "Option<bool>",
+                    "write_with_if_not_exists",
+                    condition,
+                ),
+                (
+                    "if_not_changed",
+                    "Option<ocore::Metadata>",
+                    "",
+                    "ConditionNotMatch Unsupported ConfigInvalid",
+                ),
+                (
+                    "user_metadata",
+                    "Option<std::collections::HashMap<String, String>>",
+                    "write_with_user_metadata",
+                    "Unsupported",
+                ),
+                (
+                    "expires",
+                    "Option<std::time::Duration>",
+                    "write_with_expires",
+                    "Unsupported ConfigInvalid",
+                ),
+                ("checksum", "Option<ocore::WriteChecksum>", "", ""),
+            ],
+            &[
                 "WriteOptions::",
                 "Operator::",
                 "Reader::",
                 "Metadata::",
-                "returns `opendal.exceptions.",
                 "return an error",
                 "Some(",
                 "WriteChecksum::",
                 "the writer",
                 "this writer",
                 "as it arrives",
-            ] {
-                assert!(!text.contains(rust), "{rust} in {text}");
-            }
-            for kind in exceptions.keys() {
-                assert!(!text.contains(&format!("`{kind}`")), "{kind} in {text}");
-            }
-        }
+            ],
+        );
     }
 
-    /// The `CopyOptions` surface on main (c3dd68eb4), copied from
-    /// `bindings/python/src/options.rs`, plus the remaining fields, and the
-    /// Python checks and exceptions its docs name: the capabilities are the
-    /// ones `OpCopy::check` in `core/core/src/raw/ops.rs` enforces, and the
-    /// exceptions are the error kinds in `core/core/src/types/options.rs`.
-    /// It pins no core wording.
     fn assert_copy_surface(class: &PyClass) {
-        let fields: Vec<String> = class
-            .fields
-            .iter()
-            .map(|f| format!("{}: {}", f.name, f.rust_type))
-            .collect();
-        assert_eq!(
-            fields,
-            [
-                "if_not_exists: Option<bool>",
-                "if_match: Option<String>",
-                "if_none_match: Option<String>",
-                "if_version_match: Option<String>",
-                "if_version_not_match: Option<String>",
-                "if_not_changed: Option<ocore::Metadata>",
-                "source_version: Option<String>",
-                "replace_metadata: Option<bool>",
-                "user_metadata: Option<std::collections::HashMap<String, String>>",
-                "content_type: Option<String>",
-                "content_language: Option<String>",
-                "source_content_length_hint: Option<u64>",
-                "concurrent: Option<usize>",
-                "chunk: Option<usize>",
-            ]
-        );
-
-        assert_eq!(
-            spans(&class.doc, "opendal.exceptions."),
-            ["ConditionNotMatch", "Unsupported", "NotFound", "Conflict"],
-            "{:?}",
-            class.doc
-        );
-        let references: Vec<String> = class
-            .fields
-            .iter()
-            .map(|f| {
-                format!(
-                    "{}: {} / {}",
-                    f.name,
-                    spans(&f.doc, "op.capability().").join(" "),
-                    spans(&f.doc, "opendal.exceptions.").join(" ")
-                )
-            })
-            .collect();
         let condition = "ConditionNotMatch Unsupported";
-        assert_eq!(
-            references,
-            [
-                format!("if_not_exists: copy_with_if_not_exists / {condition}"),
-                format!("if_match: copy_with_if_match / {condition}"),
-                format!("if_none_match: copy_with_if_none_match / {condition}"),
-                format!("if_version_match: copy_with_if_version_match / {condition}"),
-                format!("if_version_not_match: copy_with_if_version_not_match / {condition}"),
-                format!("if_not_changed:  / {condition} ConfigInvalid"),
-                "source_version: copy_with_source_version / ".to_string(),
-                "replace_metadata: copy_with_replace_metadata / Unsupported ConfigInvalid"
-                    .to_string(),
-                "user_metadata: copy_with_user_metadata / Unsupported".to_string(),
-                "content_type:  / ".to_string(),
-                "content_language:  / ".to_string(),
-                "source_content_length_hint:  / ".to_string(),
-                "concurrent:  / ".to_string(),
-                "chunk: copy_can_multi copy_multi_min_size copy_multi_max_size / ".to_string(),
-            ]
+        assert_surface(
+            class,
+            &["ConditionNotMatch", "Unsupported", "NotFound", "Conflict"],
+            &[
+                (
+                    "if_not_exists",
+                    "Option<bool>",
+                    "copy_with_if_not_exists",
+                    condition,
+                ),
+                (
+                    "if_match",
+                    "Option<String>",
+                    "copy_with_if_match",
+                    condition,
+                ),
+                (
+                    "if_none_match",
+                    "Option<String>",
+                    "copy_with_if_none_match",
+                    condition,
+                ),
+                (
+                    "if_version_match",
+                    "Option<String>",
+                    "copy_with_if_version_match",
+                    condition,
+                ),
+                (
+                    "if_version_not_match",
+                    "Option<String>",
+                    "copy_with_if_version_not_match",
+                    condition,
+                ),
+                (
+                    "if_not_changed",
+                    "Option<ocore::Metadata>",
+                    "",
+                    "ConditionNotMatch Unsupported ConfigInvalid",
+                ),
+                (
+                    "source_version",
+                    "Option<String>",
+                    "copy_with_source_version",
+                    "",
+                ),
+                (
+                    "replace_metadata",
+                    "Option<bool>",
+                    "copy_with_replace_metadata",
+                    "Unsupported ConfigInvalid",
+                ),
+                (
+                    "user_metadata",
+                    "Option<std::collections::HashMap<String, String>>",
+                    "copy_with_user_metadata",
+                    "Unsupported",
+                ),
+                ("content_type", "Option<String>", "", ""),
+                ("content_language", "Option<String>", "", ""),
+                ("source_content_length_hint", "Option<u64>", "", ""),
+                ("concurrent", "Option<usize>", "", ""),
+                (
+                    "chunk",
+                    "Option<usize>",
+                    "copy_can_multi copy_multi_min_size copy_multi_max_size",
+                    "",
+                ),
+            ],
+            &["copy returns", "`from`", "copier", "returned metadata"],
         );
-
-        // No Rust-only names reach Python callers, no error kind keeps its
-        // core name, and Python raises the exceptions that core returns.
-        let exceptions = py_names().exceptions;
-        for doc in std::iter::once(&class.doc).chain(class.fields.iter().map(|f| &f.doc)) {
-            let text = doc.join(" ");
-            for rust in [
-                "crate::",
-                "Capability::",
-                "ErrorKind::",
-                "returns `opendal.exceptions.",
-                "copy returns",
-                "`from`",
-                "copier",
-                "returned metadata",
-            ] {
-                assert!(!text.contains(rust), "{rust} in {text}");
-            }
-            for kind in exceptions.keys() {
-                assert!(!text.contains(&format!("`{kind}`")), "{kind} in {text}");
-            }
-        }
     }
 
-    /// The `RenameOptions` surface on main (4f064d75f), copied from
-    /// `bindings/python/src/options.rs`, and the Python checks and exceptions
-    /// its docs name: the capability is the one `OpRename::from_options` in
-    /// `core/core/src/raw/ops.rs` enforces for `if_not_exists`, and the
-    /// exceptions are the error kinds in `core/core/src/types/options.rs`.
-    /// It pins no core wording.
     fn assert_rename_surface(class: &PyClass) {
-        let fields: Vec<String> = class
-            .fields
-            .iter()
-            .map(|f| format!("{}: {}", f.name, f.rust_type))
-            .collect();
-        assert_eq!(fields, ["if_not_exists: Option<bool>"]);
-
-        assert_eq!(
-            spans(&class.doc, "opendal.exceptions."),
-            ["NotFound"],
-            "{:?}",
-            class.doc
+        assert_surface(
+            class,
+            &["NotFound"],
+            &[(
+                "if_not_exists",
+                "Option<bool>",
+                "rename_with_if_not_exists",
+                "ConditionNotMatch Unsupported",
+            )],
+            &["rename returns"],
         );
-        let references: Vec<String> = class
-            .fields
-            .iter()
-            .map(|f| {
-                format!(
-                    "{}: {} / {}",
-                    f.name,
-                    spans(&f.doc, "op.capability().").join(" "),
-                    spans(&f.doc, "opendal.exceptions.").join(" ")
-                )
-            })
-            .collect();
-        assert_eq!(
-            references,
-            ["if_not_exists: rename_with_if_not_exists / ConditionNotMatch Unsupported"]
-        );
-
-        // No Rust-only names reach Python callers, no error kind keeps its
-        // core name, and Python raises the exceptions that core returns.
-        let exceptions = py_names().exceptions;
-        for doc in std::iter::once(&class.doc).chain(class.fields.iter().map(|f| &f.doc)) {
-            let text = doc.join(" ");
-            for rust in [
-                "crate::",
-                "Capability::",
-                "ErrorKind::",
-                "returns `opendal.exceptions.",
-                "rename returns",
-            ] {
-                assert!(!text.contains(rust), "{rust} in {text}");
-            }
-            for kind in exceptions.keys() {
-                assert!(!text.contains(&format!("`{kind}`")), "{kind} in {text}");
-            }
-        }
     }
 
     /// The keyword-only parameters of every `#[pyo3(signature)]` method in
@@ -3479,14 +3086,6 @@ print(json.dumps(docs))
         let class = generated_class(&parsed, "ListOptions");
         assert_list_surface(&class);
 
-        // Each docstring is its own core doc comment, with the Python
-        // wording.
-        let core = parsed.iter().find(|o| o.name == "ListOptions").unwrap();
-        assert_eq!(class.doc, list_doc(&core.doc, "ListOptions"));
-        for field in &class.fields {
-            let core = core.fields.iter().find(|f| f.name == field.name).unwrap();
-            assert_eq!(field.doc, list_doc(&core.doc, field.name), "{}", field.name);
-        }
         let glob = class.fields.iter().find(|f| f.name == "glob").unwrap();
         let glob = glob.doc.join(" ");
         for text in [
@@ -3496,21 +3095,12 @@ print(json.dumps(docs))
         ] {
             assert!(glob.contains(text), "{glob}");
         }
-        // The error sentence is core's, with the Python exception.
-        let core_glob = core.fields.iter().find(|f| f.name == "glob").unwrap();
-        let error = core_glob
-            .doc
-            .iter()
-            .find(|line| line.contains("ConfigInvalid"))
-            .unwrap();
-        let error = py_doc(std::slice::from_ref(error), "glob", &py_names(), &[])
-            .unwrap()
-            .join(" ");
         assert!(
-            error.contains("`opendal.exceptions.ConfigInvalid`"),
-            "{error}"
+            glob.contains(
+                "Empty or malformed patterns fail with `opendal.exceptions.ConfigInvalid`."
+            ),
+            "{glob}"
         );
-        assert!(glob.contains(&error), "{glob}");
 
         // An explicit `limit`, including `0`, passes through, an omitted
         // flag is `false`, and an omitted `glob` is `None`.
@@ -3540,25 +3130,6 @@ print(json.dumps(docs))
         let parsed = core_options();
         let class = generated_class(&parsed, "StatOptions");
         assert_stat_surface(&class);
-
-        // Each docstring is the core doc comment of the field it sets.
-        let core = parsed.iter().find(|o| o.name == "StatOptions").unwrap();
-        let names = py_names();
-        assert_eq!(
-            class.doc,
-            py_doc(&core.doc, "StatOptions", &names, &STAT_RENAMES).unwrap()
-        );
-        for field in &class.fields {
-            let name = STAT_RENAMES
-                .iter()
-                .find(|&&(_, python)| python == field.name)
-                .map_or(field.name, |&(core, _)| core);
-            let core = core.fields.iter().find(|f| f.name == name).unwrap();
-            assert_eq!(
-                field.doc,
-                py_doc(&core.doc, name, &names, &STAT_RENAMES).unwrap()
-            );
-        }
 
         // Each keyword sets the core field main's `From` impl set it to, and
         // `if_version_match` and `if_version_not_match` set theirs, so no
@@ -3595,21 +3166,6 @@ print(json.dumps(docs))
         let class = generated_class(&parsed, "DeleteOptions");
         assert_delete_surface(&class);
 
-        // Each docstring is the core doc comment of the field it sets.
-        let core = parsed.iter().find(|o| o.name == "DeleteOptions").unwrap();
-        let names = py_names();
-        assert_eq!(
-            class.doc,
-            py_doc(&core.doc, "DeleteOptions", &names, &[]).unwrap()
-        );
-        for field in &class.fields {
-            let core = core.fields.iter().find(|f| f.name == field.name).unwrap();
-            assert_eq!(
-                field.doc,
-                py_doc(&core.doc, field.name, &names, &[]).unwrap()
-            );
-        }
-
         // Each keyword sets the core field main's `From` impl set it to, an
         // omitted `recursive` is `false`, and the remaining conditions set
         // theirs, so no core field keeps its default.
@@ -3633,7 +3189,7 @@ print(json.dumps(docs))
 
         // `FromPyObject` reads each key as main did, reads `if_not_changed`
         // from a Python `Metadata`, and ignores any other key.
-        let rs = render_options_rs(&generated_classes(&parsed, &names).unwrap()).unwrap();
+        let rs = render_options_rs(&generated_classes(&parsed, &py_names()).unwrap()).unwrap();
         let extract = rs
             .split_once("impl<'a, 'py> FromPyObject<'a, 'py> for DeleteOptions {")
             .unwrap()
@@ -3685,21 +3241,11 @@ print(json.dumps(docs))
             ["concurrent: opts.concurrent.unwrap_or_default()"]
         );
 
-        let core = parsed.iter().find(|o| o.name == "DeleterOptions").unwrap();
-        let names = py_names();
-        let doc = py_doc(&core.doc, "DeleterOptions", &names, &[])
-            .unwrap()
-            .join("\n")
-            .replace(
-                "Options for creating a `crate::Deleter`.",
-                "Options for `delete_many()`.",
-            );
-        assert_eq!(class.doc.join("\n"), doc);
         assert!(class.doc[0].starts_with("Options for `delete_many()`."));
-        let concurrent = &core.fields[0];
-        assert_eq!(
-            class.fields[0].doc,
-            py_doc(&concurrent.doc, "concurrent", &names, &[]).unwrap()
+        let concurrent = class.fields[0].doc.join(" ");
+        assert!(
+            concurrent.contains("Both `0` and `1` run one backend task at a time."),
+            "{concurrent}"
         );
         for text in std::iter::once(&class.doc).chain(class.fields.iter().map(|f| &f.doc)) {
             assert!(!text.join(" ").contains("crate::"), "{text:?}");
@@ -3735,19 +3281,18 @@ print(json.dumps(docs))
             ]
         );
 
-        let core = parsed.iter().find(|o| o.name == "RestoreOptions").unwrap();
-        let names = py_names();
-        let renames = [("RestoreOptions::version", "version")];
         assert_eq!(
-            class.doc,
-            py_doc(&core.doc, "RestoreOptions", &names, &renames).unwrap()
+            spans(&class.fields[0].doc, "op.capability()."),
+            ["restore_with_version"]
         );
-        for (field, core) in class.fields.iter().zip(&core.fields) {
-            assert_eq!(
-                field.doc,
-                py_doc(&core.doc, field.name, &names, &renames).unwrap()
-            );
-        }
+        assert_eq!(
+            spans(&class.fields[1].doc, "op.capability()."),
+            ["restore_with_if_not_exists"]
+        );
+        assert_eq!(
+            spans(&class.fields[1].doc, "opendal.exceptions."),
+            ["ConditionNotMatch", "ConfigInvalid", "Unsupported"]
+        );
         let if_not_exists = class.fields[1].doc.join(" ");
         assert!(
             if_not_exists.contains("This option requires `version`;"),
@@ -3826,7 +3371,6 @@ print(json.dumps(docs))
                 "if_unmodified_since",
                 "opts.if_unmodified_since.map(crate::utils::timestamp_from_jiff)",
             ),
-            ("gap", "opts.gap"),
             ("override_content_type", "opts.content_type"),
             ("override_cache_control", "opts.cache_control"),
             ("override_content_disposition", "opts.content_disposition"),
@@ -3852,7 +3396,6 @@ print(json.dumps(docs))
         for name in [
             "version",
             "concurrent",
-            "gap",
             "prefetch",
             "limit",
             "if_match",
@@ -4034,14 +3577,23 @@ print(json.dumps(docs))
         let class = generated_class(&parsed, "CopyOptions");
         assert_copy_surface(&class);
 
-        // Each docstring is the core doc comment of the field it sets, with
-        // the Python wording.
-        let core = parsed.iter().find(|o| o.name == "CopyOptions").unwrap();
-        assert_eq!(class.doc, copy_doc(&core.doc, "CopyOptions"));
-        for field in &class.fields {
-            let core = core.fields.iter().find(|f| f.name == field.name).unwrap();
-            assert_eq!(field.doc, copy_doc(&core.doc, field.name), "{}", field.name);
+        let doc = |key: &str| {
+            class
+                .fields
+                .iter()
+                .find(|f| f.name == key)
+                .unwrap()
+                .doc
+                .join(" ")
+        };
+        for key in ["user_metadata", "content_type", "content_language"] {
+            assert!(doc(key).contains("Requires `replace_metadata`."), "{key}");
         }
+        assert!(doc("concurrent").contains("Sets concurrent copy operations for `copy()`."));
+        assert!(doc("source_content_length_hint").contains("immutable `source_version`"));
+        assert!(doc("source_content_length_hint").contains(
+            "An incorrect value can therefore cause incomplete copy planning or failed requests."
+        ));
         assert!(
             class.doc.join(" ").contains(
                 "A missing source fails the copy with `opendal.exceptions.NotFound`; when a \
@@ -4089,19 +3641,6 @@ print(json.dumps(docs))
         let class = generated_class(&parsed, "RenameOptions");
         assert_rename_surface(&class);
 
-        // Each docstring is the core doc comment of the field it sets, with
-        // the Python wording.
-        let core = parsed.iter().find(|o| o.name == "RenameOptions").unwrap();
-        assert_eq!(class.doc, rename_doc(&core.doc, "RenameOptions"));
-        for field in &class.fields {
-            let core = core.fields.iter().find(|f| f.name == field.name).unwrap();
-            assert_eq!(
-                field.doc,
-                rename_doc(&core.doc, field.name),
-                "{}",
-                field.name
-            );
-        }
         assert!(
             class.doc.join(" ").contains(
                 "A missing source fails the rename with `opendal.exceptions.NotFound`; when \
@@ -4307,7 +3846,6 @@ print(json.dumps(docs))
                 "version",
                 "concurrent",
                 "chunk",
-                "gap",
                 "prefetch",
                 "if_match",
                 "if_none_match",
@@ -4378,7 +3916,6 @@ print(json.dumps(docs))
                 "version: str",
                 "concurrent: int",
                 "chunk: int",
-                "gap: int",
                 "offset: int",
                 "prefetch: int",
                 "size: int",
@@ -4823,7 +4360,7 @@ print(json.dumps(docs))
     #[test]
     fn test_read_signatures_match_main() {
         let methods = operator_kwargs();
-        let read = "version=None concurrent=None chunk=None gap=None offset=None \
+        let read = "version=None concurrent=None chunk=None offset=None \
                     prefetch=None size=None limit=None if_match=None if_none_match=None \
                     if_version_match=None if_version_not_match=None \
                     if_modified_since=None if_unmodified_since=None \
@@ -4920,7 +4457,6 @@ print(json.dumps(docs))
     #[test]
     fn test_compose_options_match_core() {
         let parsed = core_options();
-        let names = py_names();
         for (class, fields, conversion, rewrite) in [
             (
                 "ComposeOptions",
@@ -4952,10 +4488,7 @@ print(json.dumps(docs))
                     "if_not_changed: opts.if_not_changed",
                     "concurrent: opts.concurrent.unwrap_or_default()",
                 ][..],
-                Some((
-                    "follow the matching `WriteOptions` contracts.",
-                    "follow the contracts of the matching `write()` keyword arguments.",
-                )),
+                Some("follow the contracts of the matching `write()` keyword arguments."),
             ),
             (
                 "ComposeSourceOptions",
@@ -4986,26 +4519,8 @@ print(json.dumps(docs))
                 .collect();
             assert_eq!(actual, conversion, "{class}");
 
-            let core = parsed.iter().find(|o| o.name == class).unwrap();
-            let doc = |core_doc: &[String], item: &str| -> Vec<String> {
-                let text = py_doc(core_doc, item, &names, &[]).unwrap().join("\n");
-                rewrite
-                    .map_or(text.clone(), |(from, to)| text.replace(from, to))
-                    .split('\n')
-                    .map(String::from)
-                    .collect()
-            };
-            assert_eq!(generated.doc, doc(&core.doc, class));
-            if let Some((_, to)) = rewrite {
-                assert!(generated.doc.join(" ").contains(to), "{class}");
-            }
-            for (field, core) in generated.fields.iter().zip(&core.fields) {
-                assert_eq!(
-                    field.doc,
-                    doc(&core.doc, field.name),
-                    "{class}.{}",
-                    field.name
-                );
+            if let Some(wording) = rewrite {
+                assert!(generated.doc.join(" ").contains(wording), "{class}");
             }
             for text in
                 std::iter::once(&generated.doc).chain(generated.fields.iter().map(|f| &f.doc))
@@ -5076,7 +4591,6 @@ print(json.dumps(docs))
                 &[
                     "concurrent",
                     "chunk",
-                    "gap",
                     "prefetch",
                     "limit",
                     "if_version_not_match",
@@ -5331,7 +4845,7 @@ print(json.dumps(docs))
             options.fields.iter().position(|f| f.name == name).unwrap()
         }
         type Mutation = fn(&mut OptionsStruct);
-        let cases: [(&str, Mutation, &str); 53] = [
+        let cases: [(&str, Mutation, &str); 52] = [
             (
                 "ListOptions",
                 |list| {
@@ -5512,14 +5026,6 @@ print(json.dumps(docs))
             (
                 "ReadOptions",
                 |read| {
-                    let i = position(read, "gap");
-                    read.fields[i].kind = OptionKind::Usize;
-                },
-                "core ReadOptions::gap has kind Usize; Python ReadOptions.gap requires OptionUsize",
-            ),
-            (
-                "ReadOptions",
-                |read| {
                     read.fields
                         .remove(position(read, "override_content_disposition"));
                 },
@@ -5539,7 +5045,7 @@ print(json.dumps(docs))
                 |read| {
                     let i = position(read, "concurrent");
                     read.fields[i].doc = vec![
-                        "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)".to_string(),
+                        "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance)".to_string(),
                         "for more details.".to_string(),
                     ];
                 },
@@ -6271,10 +5777,10 @@ print(json.dumps(docs))
             "Set `chunk`. `Some(0)` has the same behavior as `None`,",
             "and `Some(\"a\")` reads as `\"a\"`; `Some`, `Some(0`, and `IsSome(1)` stay.",
             "",
-            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
+            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance)",
             "for more details.",
             "",
-            "The [specs](https://github.com/apache/opendal/tree/main/core/core/src/docs/specs) and",
+            "The [specs](https://github.com/apache/opendal/tree/main/rust/core/src/docs/specs) and",
             "[performance tips](https://example.com/performance) stay.",
         ]
         .map(String::from);
@@ -6284,7 +5790,7 @@ print(json.dumps(docs))
                 "Set `chunk`. `0` has the same behavior as `None`,",
                 "and `\"a\"` reads as `\"a\"`; `Some`, `Some(0`, and `IsSome(1)` stay.",
                 "",
-                "The [specs](https://github.com/apache/opendal/tree/main/core/core/src/docs/specs) and",
+                "The [specs](https://github.com/apache/opendal/tree/main/rust/core/src/docs/specs) and",
                 "[performance tips](https://example.com/performance) stay.",
             ]
         );
@@ -6588,7 +6094,7 @@ print(json.dumps(docs))
             r#"A read with a zero limit or an empty range validates "its" options,"#,
             "then returns an empty buffer without accessing storage.",
             "",
-            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance).",
+            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance).",
         ]
         .map(String::from)
         .to_vec();
@@ -6639,7 +6145,7 @@ print(json.dumps(docs))
                         .into(),
                 );
                 doc.push(String::new());
-                doc.push("Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance).".into());
+                doc.push("Refer to the [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance).".into());
             }
             if field.name == "override_content_type" {
                 doc.push(
@@ -7068,8 +6574,7 @@ print(json.dumps(docs))
     /// The hand-written `read` docstrings in `bindings/python/src/operator.rs`
     /// agree with the generated `ReadOptions` docs: both name the overrides
     /// that a positive `prefetch` rejects with `ValueError`, which
-    /// `use_prefetch_reader` in `bindings/python/src/options.rs` checks, and
-    /// both say that `gap` has no effect.
+    /// `use_prefetch_reader` in `bindings/python/src/options.rs` checks.
     #[test]
     fn test_read_docstrings_agree_with_read_options() {
         let root = crate::workspace_dir().join("bindings/python/src");
@@ -7127,7 +6632,6 @@ print(json.dumps(docs))
         }
         assert!(prefetch.contains("raises `ValueError`"), "{prefetch}");
 
-        assert!(doc("gap").ends_with("so `gap` has no effect."));
         // Both `read` docstrings describe `prefetch` with the first sentence
         // of its option doc.
         let comments: String = operator
@@ -7149,13 +6653,6 @@ print(json.dumps(docs))
             operator.matches(seek).count(),
             2,
             "Operator.open and AsyncOperator.open"
-        );
-        let gap = "    /// gap : int, optional\n    \
-                   ///     Has no effect, because `read()` reads a single byte range.\n";
-        assert_eq!(
-            operator.matches(gap).count(),
-            2,
-            "Operator.read and AsyncOperator.read"
         );
     }
 

@@ -80,7 +80,7 @@ void printHelp()
 BuildConfig parseArgs(string[] args)
 {
     BuildConfig config;
-    config.services = []; // No default services - user must specify
+    config.services = []; // Cargo keeps the default features when OPENDAL_TEST is unset.
 
     // Check environment variables first
     auto envTest = environment.get("OPENDAL_TEST", "");
@@ -122,17 +122,6 @@ BuildConfig parseArgs(string[] args)
 
 void buildCargoLibrary(BuildConfig config)
 {
-    // Check if services are specified
-    if (config.services.length == 0)
-    {
-        stderr.writeln("Warning: No OpenDAL service specified for testing!");
-        stderr.writeln("Use OPENDAL_TEST environment variable to specify the service to test.");
-        stderr.writeln("Example: OPENDAL_TEST=memory dub build");
-        stderr.writeln("Available services: memory, fs, s3, etc. (see OpenDAL documentation)");
-        stderr.writeln();
-        stderr.writeln("Building with only core functionality (no storage backends)...");
-    }
-
     // Build features list
     string[] features = ["opendal/blocking"];
     foreach (service; config.services)

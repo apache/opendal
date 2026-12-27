@@ -68,7 +68,7 @@ jobs:
           done < <(git ls-files '*Cargo.lock')
           python3 dev/scripts/dependencies.py generate
           inventory=$(cargo run --quiet --manifest-path dev/Cargo.toml -- release-packages)
-          version=$(jq -er '.[] | select(.path == "core") | .version' <<< "$inventory")
+          version=$(jq -er '.[] | select(.path == "rust") | .version' <<< "$inventory")
           go_package=$(jq -r 'any(.[]; .path == "bindings/go")' <<< "$inventory")
           echo "GO_SOURCE_PACKAGE=$go_package" >> "$GITHUB_ENV"
           # Choose the first unused RC number, including manually prepared tags.

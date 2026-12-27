@@ -230,7 +230,7 @@ mod tests {
 
     #[test]
     fn test_parse_core_capability() {
-        let path = crate::workspace_dir().join("core/core/src/types/capability.rs");
+        let path = crate::workspace_dir().join("rust/core/src/types/capability.rs");
         let manifest = parse_manifest(&path).expect("core capability manifest must parse");
         let find = |name| {
             manifest

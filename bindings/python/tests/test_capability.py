@@ -22,19 +22,13 @@ from opendal.capability import Hints
 from opendal.layers import CapabilityOverrideLayer
 
 
-def test_capability(service_name, operator):
+def test_capability(operator):
     cap = operator.capability()
-    assert cap is not None
-    assert cap.read is not None
-
-
-def test_capability_list_flags(service_name, operator):
-    cap = operator.capability()
-    assert cap is not None
-    assert cap.list_with_start_after is not None
-    assert cap.list_with_recursive is not None
-    assert cap.list_with_versions is not None
-    assert cap.list_with_deleted is not None
+    assert isinstance(cap.read, bool)
+    assert isinstance(cap.list_with_start_after, bool)
+    assert isinstance(cap.list_with_recursive, bool)
+    assert isinstance(cap.list_with_versions, bool)
+    assert isinstance(cap.list_with_deleted, bool)
 
 
 def test_capability_exception(service_name, operator):

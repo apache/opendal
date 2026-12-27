@@ -8,7 +8,7 @@ description: The OpenDAL OCaml binding — experimental WIP, build it from sourc
 # Apache OpenDAL™ OCaml Binding
 
 An OCaml binding for OpenDAL: access S3, GCS, Azure Blob, the local
-filesystem, and [50+ more services](/services) through one API, backed by the
+filesystem, and [other services](/services) through one API, backed by the
 Rust core.
 
 New to the model behind the API? Read [Concepts](../../03-concepts.mdx) first —
@@ -36,8 +36,8 @@ due to an upstream constraint in `ocaml-rs`.
   (`Operator.lister` + `Operator.Lister.next`) variants.
 - **Capability introspection** — check what a backend supports at runtime via
   `Operator.info` and the `Operator.Capability` module.
-- **Services**: every backend the Rust core supports is available; the binding
-  is built against the full Rust crate.
+- **Services** include S3, GCS, and the local filesystem. See the service features
+  in [Cargo.toml](https://github.com/apache/opendal/blob/main/bindings/ocaml/Cargo.toml).
 
 ## Building from source
 

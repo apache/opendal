@@ -95,10 +95,6 @@ pub enum Scheme {
     IdriveE2,
     #[cfg(feature = "services-ionos")]
     Ionos,
-    #[cfg(feature = "services-ipfs")]
-    Ipfs,
-    #[cfg(feature = "services-ipmfs")]
-    Ipmfs,
     #[cfg(feature = "services-koofr")]
     Koofr,
     #[cfg(feature = "services-lakefs-s3")]
@@ -299,10 +295,6 @@ impl_enum_to_str!(
         IdriveE2 => "idrive-e2",
         #[cfg(feature = "services-ionos")]
         Ionos => "ionos",
-        #[cfg(feature = "services-ipfs")]
-        Ipfs => "ipfs",
-        #[cfg(feature = "services-ipmfs")]
-        Ipmfs => "ipmfs",
         #[cfg(feature = "services-koofr")]
         Koofr => "koofr",
         #[cfg(feature = "services-lakefs-s3")]

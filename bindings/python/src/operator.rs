@@ -328,7 +328,7 @@ fn extract_typed_config(
         .extract::<String>()?;
 
     // Core matches the scheme and option keys case-insensitively.
-    let map_fields = crate::services::map_config_fields(&scheme.to_ascii_lowercase());
+    let map_fields = crate::services::map_config_fields(&normalize_scheme(&scheme));
     let mut map = HashMap::with_capacity(dict.len());
     for (k, v) in dict.iter() {
         let key = k.extract::<String>()?;
@@ -745,8 +745,6 @@ impl Operator {
     ///     `chunk`.
     /// chunk : int, optional
     ///     The size of each chunk.
-    /// gap : int, optional
-    ///     Has no effect, because `read()` reads a single byte range.
     /// offset : int, optional
     ///     The byte offset to start reading from. Defaults to the start of
     ///     the file.
@@ -793,7 +791,6 @@ impl Operator {
         version=None,
         concurrent=None,
         chunk=None,
-        gap=None,
         offset=None,
         prefetch=None,
         size=None,
@@ -815,7 +812,6 @@ impl Operator {
         version: Option<String>,
         concurrent: Option<usize>,
         chunk: Option<usize>,
-        gap: Option<usize>,
         offset: Option<u64>,
         prefetch: Option<usize>,
         size: Option<u64>,
@@ -836,7 +832,6 @@ impl Operator {
             version,
             concurrent,
             chunk,
-            gap,
             offset,
             prefetch,
             size,
@@ -2471,8 +2466,6 @@ impl AsyncOperator {
     ///     `chunk`.
     /// chunk : int, optional
     ///     The size of each chunk.
-    /// gap : int, optional
-    ///     Has no effect, because `read()` reads a single byte range.
     /// offset : int, optional
     ///     The byte offset to start reading from. Defaults to the start of
     ///     the file.
@@ -2519,7 +2512,6 @@ impl AsyncOperator {
         version=None,
         concurrent=None,
         chunk=None,
-        gap=None,
         offset=None,
         prefetch=None,
         size=None,
@@ -2541,7 +2533,6 @@ impl AsyncOperator {
         version: Option<String>,
         concurrent: Option<usize>,
         chunk: Option<usize>,
-        gap: Option<usize>,
         offset: Option<u64>,
         prefetch: Option<usize>,
         size: Option<u64>,
@@ -2563,7 +2554,6 @@ impl AsyncOperator {
             version,
             concurrent,
             chunk,
-            gap,
             offset,
             prefetch,
             size,

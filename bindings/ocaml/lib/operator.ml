@@ -20,6 +20,7 @@
 (** Core operator functions *)
 let new_operator = Opendal_core.Operator.operator
 
+let from_uri ?(options = []) uri = new_operator uri options
 let list = Opendal_core.Operator.blocking_list
 let lister = Opendal_core.Operator.blocking_lister
 let stat = Opendal_core.Operator.blocking_stat

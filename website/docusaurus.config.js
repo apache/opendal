@@ -20,9 +20,8 @@
 // @ts-check
 // Note: type annotations allow type checking and IDEs autocompletion
 
-const { themes } = require("prism-react-renderer");
+const prismTheme = require("./config/prism-theme");
 const {
-  addRustdocLlmSessions,
   applyGeneratedConfig,
   createLegacyDocsRedirect,
   getWebsiteSettings,
@@ -45,8 +44,7 @@ const localImages = require("./plugins/local-images")({
 /** @type {import('@docusaurus/types').Config} */
 const config = {
   title: "Apache OpenDAL™",
-  tagline:
-    "Open Data Access Layer: Access data freely, painlessly, and efficiently",
+  tagline: "One Layer, All Storage.",
   favicon: "img/favicon.ico",
 
   customFields: {
@@ -59,7 +57,7 @@ const config = {
 
   // .cache/contributors/static holds the contributors' pictures, fetched by
   // `pnpm contributors` (plugins/contributors-plugin.js)
-  staticDirectories: ["static", ".cache/contributors/static"],
+  staticDirectories: ["static", ".cache/contributors/static", ".cache/social"],
 
   // Always set trailingSlash to true to avoid redirecting to a URL with a trailing slash
   trailingSlash: true,
@@ -102,10 +100,27 @@ const config = {
           rehypePlugins: [localImages.rehype],
         },
         blog: {
+          blogTitle: "Engineering Blog",
+          blogDescription:
+            "Release highlights, storage engineering and stories from the Apache OpenDAL community.",
           showReadingTime: true,
+          blogSidebarCount: 0,
+          postsPerPage: "ALL",
+          tags: "tags.yml",
+          onInlineTags: "throw",
           editUrl: "https://github.com/apache/opendal/tree/main/website/",
           onUntruncatedBlogPosts: "warn",
-          rehypePlugins: [localImages.rehype],
+          feedOptions: {
+            type: ["rss", "atom"],
+            title: "Apache OpenDAL™ Blog",
+            description:
+              "Release highlights, storage engineering and stories from the Apache OpenDAL community.",
+            copyright: `Copyright © 2022-${new Date().getFullYear()} The Apache Software Foundation`,
+          },
+          rehypePlugins: [
+            localImages.rehype,
+            require("./plugins/rehype-blog-figure"),
+          ],
         },
         pages: {
           rehypePlugins: [localImages.rehype],
@@ -170,9 +185,12 @@ const config = {
     require.resolve("./plugins/services-docs-plugin"),
     // Supplies the Community directory and generates individual contributor profiles.
     require.resolve("./plugins/contributors-plugin"),
+    require.resolve("./plugins/social-images"),
+    // Exposes global blog tag counts so tag pages render the full filter bar.
+    require.resolve("./plugins/blog-tags-index"),
     localImages.plugin,
     [
-      "docusaurus-plugin-llms-builder",
+      require.resolve("./plugins/llms"),
       /** @type {import("docusaurus-plugin-llms-builder").PluginOptions} */
       ({
         version: websiteVersion,
@@ -180,16 +198,11 @@ const config = {
           {
             title: "Apache OpenDAL™: One Layer, All Storage.",
             description:
-              'OpenDAL (/ˈoʊ.pən.dæl/, pronounced "OH-puhn-dal") is an Open Data Access Layer that enables seamless interaction with diverse storage services.',
+              "Apache OpenDAL™ is a storage I/O library for reading, writing, and streaming files on S3, GCS, R2, Azure Blob Storage, local disk, and more.",
             summary:
-              "OpenDAL's development is guided by its vision of One Layer, All Storage and its core principles: Open Community, Solid Foundation, Fast Access, Object Storage First, and Extensible Architecture. Read the explained vision at OpenDAL Vision.",
+              "Choose OpenDAL even for a single bucket or directory when you need byte-range reads, large transfers, or reusable retry and timeout policies. Retries and timeouts are opt-in layers. Check the language guide and service capabilities for supported options. Use the provider SDK for account administration and provider-specific APIs.",
             generateLLMsTxt: true,
             generateLLMsFullTxt: true,
-            hooks: {
-              "generate:prepare": (ctx) => {
-                addRustdocLlmSessions(ctx, baseUrl);
-              },
-            },
             sessions: [
               {
                 type: "docs",
@@ -222,8 +235,8 @@ const config = {
   themeConfig:
     /** @type {import('@docusaurus/preset-classic').ThemeConfig} */
     ({
-      // TODO social card image
-      // image: 'img/opendal-social-card.jpg',
+      image: "/img/social/site.png",
+      metadata: [{ property: "og:type", content: "website" }],
       colorMode: {
         defaultMode: "light",
         disableSwitch: false,
@@ -331,8 +344,8 @@ const config = {
         copyright: `Copyright © 2022-${new Date().getFullYear()}, The Apache Software Foundation<br/>Apache OpenDAL, OpenDAL, Apache, the Apache feather and the Apache OpenDAL project logo are either registered trademarks or trademarks of the Apache Software Foundation.`,
       },
       prism: {
-        theme: themes.github,
-        darkTheme: themes.dracula,
+        theme: prismTheme.light,
+        darkTheme: prismTheme.dark,
         additionalLanguages: ["rust", "java", "groovy", "python", "ruby", "cpp"],
       },
       zoom: {

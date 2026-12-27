@@ -268,8 +268,8 @@ async def test_async_writer_options(service_name, operator, async_operator):
 
     with pytest.raises(Exception) as excinfo:  # noqa PT011 PT012
         async with await async_operator.open(filename, "wb", if_not_exists=True) as w:
-            w.write(content)
-        assert "ConditionNotMatch" in str(excinfo.value)
+            await w.write(content)
+    assert "ConditionNotMatch" in str(excinfo.value)
 
 
 @pytest.mark.need_capability("write", "delete")
@@ -348,7 +348,7 @@ def test_sync_writer_options(service_name, operator, async_operator):
     with pytest.raises(Exception) as excinfo:  # noqa PT011 PT012
         with operator.open(filename, "wb", if_not_exists=True) as w:
             w.write(content)
-        assert "ConditionNotMatch" in str(excinfo.value)
+    assert "ConditionNotMatch" in str(excinfo.value)
 
 
 @pytest.mark.need_capability("write", "write_can_multi", "read", "delete")

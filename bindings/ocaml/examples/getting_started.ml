@@ -30,7 +30,7 @@ let or_fail = function
 
 let () =
   (* Create an operator for the in-memory service — no credentials needed. *)
-  let op = or_fail (Operator.new_operator "memory" []) in
+  let op = or_fail (Operator.from_uri "memory:///") in
 
   (* Write a file, then read it back (read returns a char array). *)
   or_fail (Operator.write op "hello.txt" (Bytes.of_string "Hello, World!"));

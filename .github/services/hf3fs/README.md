@@ -41,7 +41,7 @@ absolute path and `OPENDAL_HF3FS_LIBRARY_PATH` to `libhf3fs_api_shared.so`.
 Set `OPENDAL_TEST=hf3fs` and `OPENDAL_DISABLE_RANDOM_ROOT=true`, since the service
 requires its root to exist before construction.
 
-From `core/`, run:
+From `rust/`, run:
 
 ```shell
 cargo test --test behavior --features tests,services-hf3fs

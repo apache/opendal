@@ -1,5 +1,11 @@
 # Unreleased
 
+## Remove the unused read gap
+
+Remove `ReadOptions.Gap` from object initializers. It had no effect on reads.
+Deploy the managed assembly and native library together because the native
+read options layout changed.
+
 ## Full-file checksum metadata
 
 `Metadata.Checksum` returns an optional `(string Algorithm, byte[] Value)`
@@ -10,6 +16,25 @@ The tuple is `null` when the service does not report a full-file checksum.
 
 Rebuild and deploy the managed assembly and native library together: the
 native metadata payload now includes checksum fields.
+
+## Native TiKV service removal
+
+The default .NET build drops the `tikv` scheme and removes
+`OpenDAL.ServiceConfig.TikvServiceConfig`.
+See the [TiKV migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-tikv-service-removal).
+
+## Native monoiofs service removal
+
+The .NET binding removes `OpenDAL.ServiceConfig.MonoiofsServiceConfig`.
+Unix builds also lose the `monoiofs` scheme. Use `FsServiceConfig` for
+ordinary local file I/O.
+See the [monoiofs migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-monoiofs-service-removal).
+
+## Native IPFS and IPMFS service removal
+
+The .NET binding removes `IpfsServiceConfig` and `IpmfsServiceConfig` from
+`OpenDAL.ServiceConfig` and drops the `ipfs` and `ipmfs` schemes.
+See the [IPFS and IPMFS migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-ipfs-and-ipmfs-service-removal).
 
 ## Capabilities and storage hints
 
@@ -60,10 +85,10 @@ bytes or increase `Burst`.
 
 For sequential reads, leave `ReadOptions.Chunk` unset. The layer acquires
 quota as it delivers bytes and can stream ranges larger than `Burst`.
-See the [core throttle migration](https://github.com/apache/opendal/blob/main/core/core/src/docs/upgrade.md#throttlelayer-read-admission).
+See the [core throttle migration](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#throttlelayer-read-admission).
 
 ## Native Alluxio service removal
 
 The .NET binding removes `OpenDAL.ServiceConfig.AlluxioServiceConfig` and
 the `alluxio` scheme. If you use this service, see the
-[Alluxio service migration guidance](https://github.com/apache/opendal/blob/main/core/core/src/docs/upgrade.md#native-alluxio-service-removal).
+[Alluxio service migration guidance](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-alluxio-service-removal).

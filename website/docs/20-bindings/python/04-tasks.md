@@ -71,10 +71,15 @@ file raises an exception. Closing can commit the bytes already written.
 
 ## Upload concurrently
 
-For large objects on services with multipart support, upload parts in parallel:
+Use an S3 operator with your bucket, region, and AWS credentials.
+Set `chunk` to split a single 32 MiB buffer into four 8 MiB parts.
+`concurrent` limits how many parts can upload in parallel. On S3,
+setting only the concurrency limit sends this buffer in a single PUT.
 
 ```python
-op.write("big.bin", data, concurrent=8)
+chunk = 8 * 1024 * 1024
+data = bytes(4 * chunk)
+op.write("big.bin", data, chunk=chunk, concurrent=4)
 ```
 
 ## Check existence and metadata
@@ -127,10 +132,33 @@ op.rename("old.txt", "new.txt")
 Both require a service that supports them; see
 [capability checks](./05-production.md#capability-checks).
 
+## Read data with fsspec
+
+On Python 3.12 or newer, install the separate
+[opendalfs](https://github.com/fsspec/opendalfs) adapter with
+`pip install opendalfs`. It registers protocols such as `opendal+s3://`
+with fsspec. You can also select a service by passing `scheme` to the
+generic `opendal` protocol. This example uses pandas and in-memory storage.
+
+```python
+import fsspec
+import pandas as pd
+
+fs = fsspec.filesystem("opendal", scheme="memory")
+fs.pipe("summary.csv", b"year,total\n2025,42\n")
+with fs.open("summary.csv", "rb") as f:
+    df = pd.read_csv(f)
+```
+
+You can pass the same kind of file to `polars.read_csv` or
+`pyarrow.csv.read_csv`. For DuckDB, call `con.register_filesystem(fs)` on
+your connection before querying `opendal:///summary.csv`. See the
+[opendalfs integration examples](https://opendalfs.readthedocs.io/en/latest/integrations/index.html).
+
 ## Generate a presigned URL
 
 Hand a time-limited URL to a third party so they can access an object without
-your credentials. Use a service that supports presigning.
+your credentials. For S3, configure AWS credentials and use your bucket and region.
 
 Call `presign_read` on `opendal.Operator` to get the request directly.
 

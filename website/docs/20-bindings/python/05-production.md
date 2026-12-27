@@ -12,7 +12,8 @@ failures, handle errors precisely, and adapt to what a backend supports.
 ## Layers
 
 A layer wraps an operator to add cross-cutting behavior. `op.layer(...)` returns
-a new operator with the layer applied:
+a new operator with the layer applied. For S3, use your bucket and region and
+[configure credentials](./03-connecting.md#credentials).
 
 ```python
 import opendal
@@ -27,7 +28,9 @@ The Python binding exposes these layers:
 | Layer | What it does |
 |-------|--------------|
 | `RetryLayer` | Retries operations that fail with temporary errors, using exponential backoff. |
-| `ConcurrentLimitLayer` | Caps the number of concurrent requests. |
+| `TimeoutLayer` | Sets separate deadlines for control operations and I/O calls. |
+| `ConcurrentLimitLayer` | Caps the number of concurrent operations. |
+| `CapabilityOverrideLayer` | Overrides the capabilities and storage hints the operator reports. |
 | `MimeGuessLayer` | Sets `Content-Type` from the file extension. |
 
 ```python
@@ -39,6 +42,28 @@ op = (
     .layer(ConcurrentLimitLayer(16))
 )
 ```
+
+## Multiprocessing
+
+Use `multiprocessing.get_context("spawn")` to start workers after OpenDAL
+has initialized its Tokio runtime. Each worker starts a fresh interpreter
+and can build its own operator.
+
+On Unix, a child that tries to use a runtime inherited through `fork()`
+gets a `RuntimeError`, even if it creates a new operator. If you need
+`fork`, start the workers before creating a blocking `Operator` or running
+an async OpenDAL operation. Initialize OpenDAL in each worker.
+
+### Passing operators with pickle
+
+Python's `pickle` reconstructs an `Operator` or `AsyncOperator` from its
+scheme or URI and configuration. It does not copy live connections or
+objects stored in the memory service. The configuration can contain
+credentials, so protect the serialized bytes and only unpickle trusted data.
+
+Layers declared with `from_config(..., layers=...)` survive the round trip.
+Layers added with `.layer(...)` are silently dropped. Reapply them in the
+worker before performing any storage operations.
 
 ## Error handling
 

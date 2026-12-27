@@ -25,13 +25,14 @@ on:
     branches:
       - main
     paths:
-      - "core/Cargo.toml"
-      - "core/Cargo.lock"
-      - "core/src/**"
-      - "core/core/Cargo.toml"
-      - "core/core/src/**"
-      - "!core/core/src/docs/**"
-      - "core/http-transports/**"
+      - "rust/Cargo.toml"
+      - "rust/opendal/Cargo.toml"
+      - "rust/Cargo.lock"
+      - "rust/opendal/src/**"
+      - "rust/core/Cargo.toml"
+      - "rust/core/src/**"
+      - "!rust/core/src/docs/**"
+      - "rust/http-transports/**"
       - "dev/src/generate/**"
       - "bindings/c/**"
       - "bindings/go/**"
@@ -61,7 +62,7 @@ jobs:
         with:
           go-version-file: bindings/go/go.mod
           cache-dependency-path: bindings/go/go.sum
-      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: "v2.12.2"
           working-directory: bindings/go

@@ -22,9 +22,9 @@ on:
     branches:
       - main
     paths:
-      - "core/**"
-      - "!core/**/*.md"
-      - "!core/core/src/docs/**"
+      - "rust/**"
+      - "!rust/**/*.md"
+      - "!rust/core/src/docs/**"
       - "rust-toolchain.toml"
       - ".config/nextest.toml"
       - ".github/actions/setup/**"
@@ -65,9 +65,9 @@ jobs:
           java-version: 25
 
       - name: Check workspace libraries with all features
-        working-directory: core
+        working-directory: rust
         run: cargo check --workspace --lib --all-features --locked
 
       - name: Run core and facade unit tests
-        working-directory: core
+        working-directory: rust
         run: cargo nextest run -p opendal-core -p opendal --locked

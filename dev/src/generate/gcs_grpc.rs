@@ -50,7 +50,7 @@ const ASF_HEADER: &str = r#"// Licensed to the Apache Software Foundation (ASF) 
 "#;
 
 pub fn generate(workspace_dir: PathBuf) -> Result<()> {
-    let service_dir = workspace_dir.join("core/services/gcs-grpc");
+    let service_dir = workspace_dir.join("rust/services/gcs-grpc");
     let proto_dir = service_dir.join("proto");
     let output_dir = service_dir.join("src/generated");
     let descriptor_path = output_dir.join("descriptor.bin");

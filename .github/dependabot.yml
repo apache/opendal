@@ -60,7 +60,7 @@ updates:
 
   # Core dependencies - semiannual updates with groups
   - package-ecosystem: "cargo"
-    directory: "/core"
+    directory: "/rust"
     open-pull-requests-limit: 4
     # Update core dependencies semiannually because core dependencies are somewhat stable.
     #
@@ -118,7 +118,7 @@ updates:
     directories:
       - "/integrations/**"
       - "/dev/**"
-      - "/core/examples/fips-tls"
+      - "/rust/examples/fips-tls"
     open-pull-requests-limit: 5
     schedule:
       interval: "quarterly"

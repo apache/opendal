@@ -30,7 +30,7 @@
 # the `tcp connect error: Connection refused (os error 111)` failures
 # we see on `127.0.0.1:9203` at data-plane write time.
 #
-# OpenDAL's goosefs service (see `core/services/goosefs/src/core.rs`)
+# OpenDAL's goosefs service (see `rust/services/goosefs/src/core.rs`)
 # only talks to:
 #   * master RPC on 9200  -- metadata (mkdir / ls / stat / rm)
 #   * worker RPC on 9203  -- block I/O

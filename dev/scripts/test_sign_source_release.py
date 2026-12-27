@@ -149,6 +149,14 @@ class SourceSigningTests(unittest.TestCase):
             signing.validate(self.bundle, self.candidate, self.rc), self.files
         )
 
+    def test_mixed_rust_archive_names(self):
+        for run in self.report["runs"]:
+            for package in ("core", "rust"):
+                run.setdefault(f"apache-opendal-{package}-0.59.2-src.tar.gz", "unexpected")
+        self.write_report()
+        with self.assertRaisesRegex(ValueError, "unexpected or duplicate"):
+            signing.validate(self.bundle, self.candidate, self.rc)
+
     def test_tampered_archive(self):
         (self.bundle / next(iter(self.files))).write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError, "checksum mismatch"):

@@ -26,7 +26,7 @@ const { parse } = require("smol-toml");
 module.exports = function localImages({ siteDir, baseUrl }) {
   const root = path.resolve(siteDir, "..");
   const manifests = [
-    path.join(root, "core/Cargo.toml"),
+    path.join(root, "rust/Cargo.toml"),
     path.join(root, "bindings/nodejs/package.json"),
     path.join(root, "bindings/ruby/Cargo.toml"),
   ];

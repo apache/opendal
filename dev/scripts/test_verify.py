@@ -49,6 +49,14 @@ def signed_archive(downloads, package, identity):
 
 
 class VerifySourceTests(unittest.TestCase):
+    def test_mixed_rust_archives_are_rejected_before_building(self):
+        with tempfile.TemporaryDirectory() as directory:
+            downloads = Path(directory)
+            for name in ("core", "rust"):
+                (downloads / f"apache-opendal-{name}-0.60.1-src.tar.gz").touch()
+            with self.assertRaisesRegex(ValueError, "multiple Rust source archives"):
+                verify.main(downloads)
+
     def test_verified_go_archive_is_built_from_fresh_extraction(self):
         with tempfile.TemporaryDirectory(
             prefix="od-verify-test-", dir="/tmp" if Path("/tmp").is_dir() else None

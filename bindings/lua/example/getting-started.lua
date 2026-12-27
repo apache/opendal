@@ -27,7 +27,7 @@ local opendal = require("opendal")
 
 -- Create an operator against the in-memory service — no credentials needed.
 -- Wrap in pcall because mlua raises errors as Lua errors, not (val, err) tuples.
-local ok, op = pcall(opendal.operator.new, "memory", {})
+local ok, op = pcall(opendal.operator.from_uri, "memory:///")
 if not ok then
     print("failed to create operator:", op)
     os.exit(1)

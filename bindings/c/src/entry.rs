@@ -22,12 +22,11 @@ use ::opendal as core;
 
 use super::opendal_metadata;
 
-/// \brief opendal_list_entry is the entry under a path, which is listed from the opendal_lister
+/// \brief An opendal_entry returned by opendal_lister_next().
 ///
-/// For examples, please see the comment section of opendal_operator_list()
 /// @see opendal_operator_list()
-/// @see opendal_list_entry_path()
-/// @see opendal_list_entry_name()
+/// @see opendal_entry_path()
+/// @see opendal_entry_name()
 #[repr(C)]
 pub struct opendal_entry {
     /// The pointer to the opendal::Entry in the Rust code.
@@ -87,7 +86,7 @@ impl opendal_entry {
         Box::into_raw(Box::new(opendal_metadata::new(metadata)))
     }
 
-    /// \brief Frees the heap memory used by the opendal_list_entry
+    /// \brief Frees an opendal_entry.
     #[no_mangle]
     pub unsafe extern "C" fn opendal_entry_free(ptr: *mut opendal_entry) {
         unsafe {

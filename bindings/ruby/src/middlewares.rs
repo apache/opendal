@@ -15,8 +15,6 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use std::sync::Arc;
-use std::sync::Mutex;
 use std::time::Duration;
 
 use magnus::Error;
@@ -25,54 +23,23 @@ use magnus::Ruby;
 use magnus::method;
 use magnus::prelude::*;
 
-use opendal::raw::Layer as OCoreLayer;
-
 use crate::operator::Operator;
 use crate::*;
-
-// Applies an OpenDAL layer (treated as middleware in Ruby).
-//
-// Magnus provides `TypedData` and the `magnus::wrap` macro for strong typing between Ruby and Rust,
-// but we avoid exposing Rust types directly in Ruby to allow packaging layers in separate gems.
-//
-// Instead, we rely on duck typing: each Ruby-defined layer must implement `#apply_to(operator)`.
-// This internal function helps apply a Rust layer by locking the inner Layer and wrapping the result
-// back into an `Operator`.
-fn apply_layer<T>(
-    ruby: &Ruby,
-    inner: &Arc<Mutex<T>>,
-    operator: &Operator,
-    name: &'static str,
-) -> Result<Operator, Error>
-where
-    T: OCoreLayer + Clone + Send + Sync + 'static,
-{
-    let guard = inner.lock().map_err(|_| {
-        Error::new(
-            ruby.exception_runtime_error(),
-            format!("poisoned {name} mutex"),
-        )
-    })?;
-
-    let layered = operator.async_op.clone().layer(guard.clone());
-
-    Ok(Operator::from_operator(layered))
-}
 
 /// @yard
 /// Adds retry for temporary failed operations.
 ///
 /// See [`opendal::layers::RetryLayer`] for more information.
 #[magnus::wrap(class = "OpenDal::Middleware::Retry")]
-struct RetryMiddleware(Arc<Mutex<ocore::layers::RetryLayer>>);
+struct RetryMiddleware(ocore::layers::RetryLayer);
 
 impl RetryMiddleware {
     fn new() -> Self {
-        Self(Arc::new(Mutex::new(ocore::layers::RetryLayer::default())))
+        Self(ocore::layers::RetryLayer::default())
     }
 
-    fn apply_to(ruby: &Ruby, rb_self: &Self, operator: &Operator) -> Result<Operator, Error> {
-        apply_layer(ruby, &rb_self.0, operator, "OpenDal::Middleware::Retry")
+    fn apply_to(&self, operator: &Operator) -> Operator {
+        Operator::from_operator(operator.async_op.clone().layer(self.0.clone()))
     }
 }
 
@@ -81,7 +48,7 @@ impl RetryMiddleware {
 ///
 /// See [`opendal::layers::ConcurrentLimitLayer`] for more information.
 #[magnus::wrap(class = "OpenDal::Middleware::ConcurrentLimit")]
-struct ConcurrentLimitMiddleware(Arc<Mutex<ocore::layers::ConcurrentLimitLayer>>);
+struct ConcurrentLimitMiddleware(ocore::layers::ConcurrentLimitLayer);
 
 impl ConcurrentLimitMiddleware {
     fn new(ruby: &Ruby, permits: usize) -> Result<Self, Error> {
@@ -91,18 +58,11 @@ impl ConcurrentLimitMiddleware {
                 "permits must be greater than 0",
             ));
         }
-        Ok(Self(Arc::new(Mutex::new(
-            ocore::layers::ConcurrentLimitLayer::new(permits),
-        ))))
+        Ok(Self(ocore::layers::ConcurrentLimitLayer::new(permits)))
     }
 
-    fn apply_to(ruby: &Ruby, rb_self: &Self, operator: &Operator) -> Result<Operator, Error> {
-        apply_layer(
-            ruby,
-            &rb_self.0,
-            operator,
-            "OpenDal::Middleware::ConcurrentLimit",
-        )
+    fn apply_to(&self, operator: &Operator) -> Operator {
+        Operator::from_operator(operator.async_op.clone().layer(self.0.clone()))
     }
 }
 
@@ -111,7 +71,7 @@ impl ConcurrentLimitMiddleware {
 ///
 /// See [`opendal::layers::ThrottleLayer`] for more information.
 #[magnus::wrap(class = "OpenDal::Middleware::Throttle")]
-struct ThrottleMiddleware(Arc<Mutex<ocore::layers::ThrottleLayer>>);
+struct ThrottleMiddleware(ocore::layers::ThrottleLayer);
 
 impl ThrottleMiddleware {
     fn new(ruby: &Ruby, bandwidth: u32, burst: u32) -> Result<Self, Error> {
@@ -127,13 +87,11 @@ impl ThrottleMiddleware {
                 "burst must be greater than 0",
             ));
         }
-        Ok(Self(Arc::new(Mutex::new(
-            ocore::layers::ThrottleLayer::new(bandwidth, burst),
-        ))))
+        Ok(Self(ocore::layers::ThrottleLayer::new(bandwidth, burst)))
     }
 
-    fn apply_to(ruby: &Ruby, rb_self: &Self, operator: &Operator) -> Result<Operator, Error> {
-        apply_layer(ruby, &rb_self.0, operator, "OpenDal::Middleware::Throttle")
+    fn apply_to(&self, operator: &Operator) -> Operator {
+        Operator::from_operator(operator.async_op.clone().layer(self.0.clone()))
     }
 }
 
@@ -151,24 +109,22 @@ fn parse_duration(ruby: &Ruby, val: f64) -> Result<Duration, Error> {
 ///
 /// See [`opendal::layers::TimeoutLayer`] for more information.
 #[magnus::wrap(class = "OpenDal::Middleware::Timeout")]
-struct TimeoutMiddleware(Arc<Mutex<ocore::layers::TimeoutLayer>>);
+struct TimeoutMiddleware(ocore::layers::TimeoutLayer);
 
 impl TimeoutMiddleware {
     fn new(ruby: &Ruby, timeout: f64, io_timeout: f64) -> Result<Self, Error> {
         let layer = ocore::layers::TimeoutLayer::new()
             .with_timeout(parse_duration(ruby, timeout)?)
             .with_io_timeout(parse_duration(ruby, io_timeout)?);
-        Ok(Self(Arc::new(Mutex::new(layer))))
+        Ok(Self(layer))
     }
 
-    fn apply_to(ruby: &Ruby, rb_self: &Self, operator: &Operator) -> Result<Operator, Error> {
-        apply_layer(ruby, &rb_self.0, operator, "OpenDal::Middleware::Timeout")
+    fn apply_to(&self, operator: &Operator) -> Operator {
+        Operator::from_operator(operator.async_op.clone().layer(self.0.clone()))
     }
 }
 
 pub fn include(ruby: &Ruby, middleware_module: &RModule) -> Result<(), Error> {
-    middleware_module.define_class("Retry", ruby.class_object())?;
-
     let retry = middleware_module.define_class("Retry", ruby.class_object())?;
     retry.define_singleton_method("new", function!(RetryMiddleware::new, 0))?;
     retry.define_method("apply_to", method!(RetryMiddleware::apply_to, 1))?;

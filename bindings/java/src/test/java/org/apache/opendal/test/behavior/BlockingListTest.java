@@ -32,6 +32,7 @@ import org.apache.opendal.Entry;
 import org.apache.opendal.ListOptions;
 import org.apache.opendal.Metadata;
 import org.apache.opendal.OpenDALException;
+import org.apache.opendal.OperatorLister;
 import org.apache.opendal.test.condition.OpenDALExceptionCondition;
 import org.assertj.core.util.Lists;
 import org.junit.jupiter.api.BeforeAll;
@@ -111,7 +112,8 @@ public class BlockingListTest extends BehaviorTestBase {
 
     @Test
     public void testListRecursive() {
-        final String dir = String.format("%s/%s/", UUID.randomUUID(), UUID.randomUUID());
+        final String parent = UUID.randomUUID() + "/";
+        final String dir = parent + UUID.randomUUID() + "/";
         final String fileName = UUID.randomUUID().toString();
         final String filePath = String.format("%s%s", dir, fileName);
         final String dirName = String.format("%s/", UUID.randomUUID());
@@ -126,7 +128,18 @@ public class BlockingListTest extends BehaviorTestBase {
 
         final List<Entry> entries =
                 op().list(dir, ListOptions.builder().recursive(true).build());
-        assertThat(entries).hasSize(4);
+        assertThat(entries).extracting(Entry::getPath).containsExactlyInAnyOrder(dir, filePath, dirPath, nestedFile);
+
+        // With max-keys=1, MinIO returns only the object matching the prefix and reports IsTruncated=false.
+        // The parent prefix has no marker object, so the cursor can reach all four entries.
+        final String prefix = "minio".equals(scheme()) ? parent : dir;
+        try (OperatorLister lister = op().createLister(
+                        prefix, ListOptions.builder().recursive(true).limit(1).build())) {
+            assertThat(lister)
+                    .toIterable()
+                    .extracting(Entry::getPath)
+                    .containsExactlyInAnyOrder(dir, filePath, dirPath, nestedFile);
+        }
 
         final List<Entry> noRecursiveEntries =
                 op().list(dir, ListOptions.builder().recursive(false).build());

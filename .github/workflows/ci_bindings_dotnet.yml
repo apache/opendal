@@ -25,12 +25,12 @@ on:
     branches:
       - main
     paths:
-      - "core/layers/concurrent-limit/**"
-      - "core/layers/logging/**"
-      - "core/layers/mime-guess/**"
-      - "core/layers/retry/**"
-      - "core/layers/throttle/**"
-      - "core/layers/timeout/**"
+      - "rust/layers/concurrent-limit/**"
+      - "rust/layers/logging/**"
+      - "rust/layers/mime-guess/**"
+      - "rust/layers/retry/**"
+      - "rust/layers/throttle/**"
+      - "rust/layers/timeout/**"
       - "bindings/dotnet/**"
       - ".github/actions/setup/**"
       - ".github/workflows/ci_bindings_dotnet.yml"

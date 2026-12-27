@@ -22,10 +22,8 @@ package org.apache.opendal.test;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.util.concurrent.TimeUnit;
+import java.util.Collections;
 import lombok.Cleanup;
 import org.apache.opendal.AsyncExecutor;
 import org.apache.opendal.AsyncOperator;
@@ -39,36 +37,14 @@ public class AsyncExecutorTest {
 
     @Test
     void testInvalidCoresDoNotTerminateJvm() throws Exception {
-        final String executable = System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java";
-        final Path java = Paths.get(System.getProperty("java.home"), "bin", executable);
-        final Path log = tempDir.resolve("invalid-cores.log");
-        final Process process = new ProcessBuilder(
-                        java.toString(),
-                        "-Xcheck:jni",
-                        "-Djava.library.path=" + System.getProperty("java.library.path"),
-                        "-cp",
-                        System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")),
-                        InvalidCoresApplication.class.getName())
-                .directory(tempDir.toFile())
-                .redirectErrorStream(true)
-                .redirectOutput(log.toFile())
-                .start();
-        final boolean exited;
-        try {
-            // Windows JVM initialization can enumerate network interfaces while loading the JNI library.
-            exited = process.waitFor(60, TimeUnit.SECONDS);
-        } finally {
-            if (process.isAlive()) {
-                process.destroyForcibly();
-                process.waitFor(5, TimeUnit.SECONDS);
-            }
-        }
-        final String output = new String(Files.readAllBytes(log), StandardCharsets.UTF_8);
-        assertThat(exited)
-                .as("Child JVM must complete the executor probe: %s", output)
-                .isTrue();
-        assertThat(process.exitValue()).as(output).isZero();
-        assertThat(output).contains("INVALID_CORES_REJECTED");
+        // Windows JVM initialization can enumerate network interfaces while loading the JNI library.
+        ChildJvm.assertExits(
+                ChildJvm.testClasspath(),
+                tempDir.toFile(),
+                60,
+                InvalidCoresApplication.class,
+                Collections.emptyList(),
+                "INVALID_CORES_REJECTED");
     }
 
     public static class InvalidCoresApplication {

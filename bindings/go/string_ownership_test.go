@@ -232,6 +232,7 @@ func TestNewEntryCopiesAndFreesOwnedStrings(t *testing.T) {
 		assertMetadataPointer(t, metaInner, m)
 		return nil
 	}
+	ffi.cMetaChecksum = func(*opendalMetadata, *opendalBytes) *byte { return nil }
 	ffi.cMetaUserMetadata = func(m *opendalMetadata) *opendalMetadataUserMetadata {
 		assertMetadataPointer(t, metaInner, m)
 		return nil
@@ -358,6 +359,7 @@ func TestNewMetadataCopiesAllFieldsAndFreesOwnedValues(t *testing.T) {
 		assertUserMetadataPointer(t, userMetadataInner, m)
 		userMetadataFreed++
 	}
+	ffi.cMetaChecksum = func(*opendalMetadata, *opendalBytes) *byte { return nil }
 	ffi.cMetaUserMetadata = func(m *opendalMetadata) *opendalMetadataUserMetadata {
 		assertMetadataPointer(t, metadataInner, m)
 		return userMetadataInner
@@ -481,6 +483,7 @@ func TestNewMetadataOptionalValuesCanBeAbsent(t *testing.T) {
 		assertMetadataPointer(t, metadataInner, m)
 		return nil
 	}
+	ffi.cMetaChecksum = func(*opendalMetadata, *opendalBytes) *byte { return nil }
 	ffi.cMetaUserMetadata = func(m *opendalMetadata) *opendalMetadataUserMetadata {
 		assertMetadataPointer(t, metadataInner, m)
 		return nil
@@ -516,6 +519,9 @@ func TestNewMetadataOptionalValuesCanBeAbsent(t *testing.T) {
 	}
 	if !meta.LastModified().IsZero() {
 		t.Fatalf("LastModified() = %v, want zero", meta.LastModified())
+	}
+	if algorithm, digest, ok := meta.Checksum(); ok || algorithm != "" || digest != nil {
+		t.Fatalf("Checksum() = %q, %x, %t, want empty, nil, false", algorithm, digest, ok)
 	}
 	if meta.UserMetadata() != nil {
 		t.Fatalf("UserMetadata() = %v, want nil", meta.UserMetadata())
@@ -824,6 +830,12 @@ func TestPresignStatWithOptions(t *testing.T) {
 	}
 	ffi.cStatOptionsSetOverrideCacheControl = noopStatOptionsSetString
 	ffi.cStatOptionsSetOverrideContentDisposition = noopStatOptionsSetString
+	ffi.cStatOptionsSetChecksum = func(opts *opendalStatOptions, checksum bool) {
+		assertStatOptionsPointer(t, cOpts, opts)
+		if checksum {
+			t.Fatal("PresignStat requested a checksum by default")
+		}
+	}
 	ffi.cOperatorPresignStat = func(op *opendalOperator, path *byte, expire uint64, opts *opendalStatOptions, _ *opendalCancelToken, req **opendalPresignedRequest) *opendalError {
 		assertPresignCall(t, opInner, op, "file.txt", BytePtrToString(path), uint64(60), expire)
 		assertStatOptionsPointer(t, cOpts, opts)
@@ -892,13 +904,13 @@ func TestPresignDeleteWithOptions(t *testing.T) {
 func presignTestBindings(t *testing.T, method, uri string) (*bindings, *opendalPresignedRequest, *int) {
 	t.Helper()
 
-	methodData, err := byteSliceFromString(method)
+	methodPtr, err := BytePtrFromString(method)
 	if err != nil {
-		t.Fatalf("byteSliceFromString(%q) failed: %v", method, err)
+		t.Fatalf("BytePtrFromString(%q) failed: %v", method, err)
 	}
-	uriData, err := byteSliceFromString(uri)
+	uriPtr, err := BytePtrFromString(uri)
 	if err != nil {
-		t.Fatalf("byteSliceFromString(%q) failed: %v", uri, err)
+		t.Fatalf("BytePtrFromString(%q) failed: %v", uri, err)
 	}
 	reqInner := &opendalPresignedRequest{}
 	freeCount := 0
@@ -906,11 +918,11 @@ func presignTestBindings(t *testing.T, method, uri string) (*bindings, *opendalP
 	ffi := &bindings{}
 	ffi.cPresignedRequestMethod = func(req *opendalPresignedRequest) *byte {
 		assertPresignedRequestPointer(t, reqInner, req)
-		return &methodData[0]
+		return methodPtr
 	}
 	ffi.cPresignedRequestUri = func(req *opendalPresignedRequest) *byte {
 		assertPresignedRequestPointer(t, reqInner, req)
-		return &uriData[0]
+		return uriPtr
 	}
 	ffi.cPresignedRequestHeaders = func(req *opendalPresignedRequest) *opendalHttpHeaderPair {
 		assertPresignedRequestPointer(t, reqInner, req)

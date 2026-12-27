@@ -1,11 +1,41 @@
 import 'dart:io' as io;
 import 'dart:typed_data';
 
+import 'package:flutter_rust_bridge/flutter_rust_bridge.dart'
+    show AnyhowException;
 import 'package:opendal/opendal.dart';
 import 'package:test/test.dart';
 
 void main() {
   group('opendal unit test', () {
+    test('Storage.fromUri lets map override query options', () async {
+      final temp = await io.Directory.systemTemp.createTemp('opendal-uri-');
+      addTearDown(() => temp.delete(recursive: true));
+      final query = await temp.createTemp('query-');
+      await io.File('${query.path}/file').writeAsBytes([1]);
+      await io.File('${temp.path}/file').writeAsBytes([2]);
+      final uri = 'fs:///?root=${Uri.encodeComponent(query.path)}';
+
+      final fromQuery = await Storage.fromUri(uri);
+      expect(await fromQuery.initFile()('file').read(), [1]);
+
+      final overridden = await Storage.fromUri(uri, map: {'ROOT': temp.path});
+      expect(await overridden.initFile()('file').read(), [2]);
+    });
+
+    test('Storage.fromUri reports malformed URIs as ConfigInvalid', () async {
+      await expectLater(
+        Storage.fromUri('memory://['),
+        throwsA(
+          isA<AnyhowException>().having(
+            (e) => e.message,
+            'message',
+            contains('ConfigInvalid'),
+          ),
+        ),
+      );
+    });
+
     group('opendal fs schema', () {
       test('File and Directory functions in fs schema', () async {
         final tempDir = io.Directory.systemTemp.createTempSync('opendal-fs-');
@@ -30,7 +60,42 @@ void main() {
       });
     });
 
+    test('Unknown scheme reports an unsupported service', () async {
+      await expectLater(
+        Storage.init(schemeStr: 'unknown', map: {}),
+        throwsA(
+          isA<AnyhowException>().having(
+            (e) => e.message,
+            'message',
+            contains('Unsupported'),
+          ),
+        ),
+      );
+    });
+
     group('opendal memory schema', () {
+      test(
+        'Missing stat reports NotFound and leaves the file usable',
+        () async {
+          final storage = await Storage.init(schemeStr: 'memory', map: {});
+          final File file = storage.initFile()('missing.txt');
+          final notFound = throwsA(
+            isA<AnyhowException>().having(
+              (e) => e.message,
+              'message',
+              contains('NotFound'),
+            ),
+          );
+
+          await expectLater(file.stat(), notFound);
+          expect(file.statSync, notFound);
+
+          final data = Uint8List.fromList([1, 2, 3]);
+          file.writeSync(data);
+          expect(await file.read(), data);
+        },
+      );
+
       test('File and Directory functions in memory schema', () async {
         final storage = await Storage.init(
           schemeStr: "memory",

@@ -76,9 +76,14 @@ void main() @safe
             .thenDataShouldBeReadable();
         });
 
-        it("should print the read data", {
-            auto read_bytes = context.op.read("/testpath");
-            writeln(cast(string)read_bytes.idup);
+        it("should allow a parallel operator to outlive its stack copy", {
+            Operator[] copies;
+            {
+                auto op = Operator("memory", new OperatorOptions(), true);
+                op.write("/copied", [42]);
+                copies ~= op;
+            }
+            assert(copies[0].readParallel("/copied") == [42]);
         });
     });
 }

@@ -1,5 +1,52 @@
 # Unreleased
 
+## Default services
+
+Cargo now enables S3 and Cloudflare R2 by default. To keep the previous
+memory-only build, run `cargo build --no-default-features`.
+
+CMake now defaults to `-DFEATURES=default,opendal/services-fs`. An explicit
+or cached `FEATURES` list still replaces the defaults. Include `default` to
+enable S3 and R2 in an existing build, or use `-DFEATURES=opendal/services-fs`
+to keep only memory and the local filesystem.
+
+## C ABI 3
+
+Remove calls to `opendal_read_options_set_gap` and
+`opendal_reader_options_set_gap`. Neither affected single-range reads.
+Rebuild with matching ABI 3 headers and libraries. Dynamic loaders must
+check that `opendal_c_abi_version()` returns 3 before resolving operation
+symbols and remove both setters from their symbol tables. The 72-byte
+capability snapshot introduced in ABI 2 is unchanged.
+
+## Full-file checksum metadata
+
+Use a matching header and library for the checksum functions. To request a
+stored checksum, allocate `opts` with `opendal_stat_options_new()`, call
+`opendal_stat_options_set_checksum(opts, true)` and pass `opts` to
+`opendal_operator_stat_with()`. Release it with `opendal_stat_options_free(opts)`.
+The hint defaults to `false`. Services can ignore it or return a checksum by default.
+
+`opendal_metadata_checksum(meta, &digest)` returns a library-owned algorithm
+name and writes raw bytes to `digest`. Free the bytes with
+`opendal_bytes_free(&digest)` after use, including before reusing the output.
+If the checksum is absent, the function returns `NULL` and clears the output.
+
+## Native IPFS, IPMFS, TiKV, and monoiofs service removal
+
+Libraries built with `services-go-common` or its platform features no longer
+include `ipfs` or `ipmfs`. The default CMake build is unchanged.
+
+Remove `opendal/services-ipfs`, `opendal/services-ipmfs`, `opendal/services-tikv`,
+and `opendal/services-monoiofs` from CMake `FEATURES` or Cargo `--features`
+and rebuild the library. Swift users building the C library with `make build-c`
+should remove the same entries from `OPENDAL_FEATURES`. For ordinary local
+file I/O, replace `opendal/services-monoiofs` with `opendal/services-fs`.
+
+See the migration guides for [IPFS and IPMFS](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-ipfs-and-ipmfs-service-removal),
+[TiKV](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-tikv-service-removal),
+and [monoiofs](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-monoiofs-service-removal).
+
 ## Conditional rename
 
 Use `opendal_operator_rename_with` or `opendal_operator_rename_with_options_and_cancel`
@@ -18,8 +65,7 @@ version with `opendal_restore_options_set_version()` and pass the handle to
 Set `opendal_restore_options_set_if_not_exists(opts, true)` to protect a
 recreated file. Release the handle with `opendal_restore_options_free()`.
 
-These functions extend ABI 2 without changing existing layouts. Use a matching
-header and library when calling them.
+Use a matching header and library when calling these functions.
 
 ## Output parameters replace result structs
 
@@ -76,13 +122,11 @@ Use `opendal_operator_info_get_hints()` for `shared`, `dir_stat`, and
 response overrides are best-effort options. Pass them through their existing
 setters when needed.
 
-Recompile C and Zig callers against the ABI 2 header and library. Dynamic
-loaders can check `opendal_c_abi_version()` and `opendal_c_capability_size()`
-before binding operation symbols.
+When moving on from ABI 2, follow the [ABI 3 migration](#c-abi-3) above.
 
 ## Deleter concurrency
 
-C ABI 2 adds an opaque `opendal_deleter_options` handle. Existing callers of
+Use the opaque `opendal_deleter_options` handle to set concurrency. Callers of
 `opendal_operator_deleter` and `opendal_operator_deleter_with_cancel` keep
 one backend task at a time. To set a higher limit, use a matching header and
 library, call `opendal_deleter_options_set_concurrent` on a handle from

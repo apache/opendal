@@ -342,23 +342,10 @@ impl File {
     ///     The new absolute position.
     #[pyo3(signature = (pos, whence = 0))]
     pub fn seek(&mut self, py: Python<'_>, pos: i64, whence: u8) -> PyResult<u64> {
-        if !self.seekable()? {
+        let FileState::Reader(reader) = &mut self.0 else {
             return Err(PyIOError::new_err(
                 "Seek operation is not supported by the backing service.",
             ));
-        }
-        let reader = match &mut self.0 {
-            FileState::Reader(r) => r,
-            FileState::Writer(_) => {
-                return Err(PyIOError::new_err(
-                    "I/O operation failed for reading on write only file.",
-                ));
-            }
-            FileState::Closed => {
-                return Err(PyIOError::new_err(
-                    "I/O operation failed for reading on closed file.",
-                ));
-            }
         };
 
         let whence = match whence {
@@ -501,10 +488,7 @@ impl File {
     /// bool
     ///     True if this file can be repositioned.
     pub fn seekable(&self) -> PyResult<bool> {
-        match &self.0 {
-            FileState::Reader(_) => Ok(true),
-            _ => Ok(false),
-        }
+        self.readable()
     }
 
     /// Whether this file is closed.
@@ -1032,11 +1016,7 @@ impl AsyncFile {
     ///     An awaitable that returns True if this file can be repositioned.
     #[pyo3(signature = () -> "collections.abc.Awaitable[bool]")]
     pub fn seekable<'p>(&'p self, py: Python<'p>) -> PyResult<Bound<'p, PyAny>> {
-        if true {
-            self.readable(py)
-        } else {
-            future_into_py(py, async move { Ok(false) })
-        }
+        self.readable(py)
     }
 
     /// Whether this file is closed.

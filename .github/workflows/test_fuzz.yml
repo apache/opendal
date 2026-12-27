@@ -22,7 +22,7 @@ on:
     branches:
       - main
     paths:
-      - "core/fuzz/**"
+      - "rust/fuzz/**"
       - ".github/actions/fuzz_test/**"
       - ".github/workflows/test_fuzz.yml"
   schedule:
@@ -88,5 +88,5 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: fuzz-artifacts-${{ matrix.cases.service }}-${{ matrix.cases.setup }}-${{ matrix.target }}
-          path: core/fuzz/artifacts/
+          path: rust/fuzz/artifacts/
           if-no-files-found: ignore

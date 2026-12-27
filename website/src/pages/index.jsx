@@ -33,7 +33,7 @@ export default function Home() {
   return (
     <Layout
       title="One Layer, All Storage"
-      description="Apache OpenDAL™ is an Open Data Access Layer for Rust, Python, Node.js, Java, Go, and more. It keeps application storage code clean from simple file access to streaming, concurrent transfers, and multi-backend storage."
+      description="Read byte ranges and stream files on S3, GCS, R2, Azure Blob Storage, or local disk with Apache OpenDAL™. Upload large objects to S3 in parallel."
     >
       <main>
         <Hero />

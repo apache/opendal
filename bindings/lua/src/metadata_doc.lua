@@ -31,8 +31,8 @@ local _M = {}
 -- @return bool if it is directory, otherwise false
 -- @function is_dir
 
---- Return the content_length of the metadata
--- @return bool if it is directory, otherwise false
+--- Return the content length in bytes.
+-- @treturn number Content length in bytes.
 -- @function content_length
 
 return _M

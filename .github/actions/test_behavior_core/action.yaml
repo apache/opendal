@@ -101,7 +101,7 @@ runs:
           - name: Run Test Core - $setup
             if: always() && steps.setup_$index.outcome == 'success'
             shell: bash
-            working-directory: core
+            working-directory: rust
             run: |
               # libtest-mimic requires an argument for the configured thread limit.
               cargo test behavior --features tests,$TEST_FEATURE -- \${RUST_TEST_THREADS:+--test-threads="\$RUST_TEST_THREADS"}

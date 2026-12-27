@@ -90,8 +90,6 @@ use.
 
 A reader does not snapshot the file, so subsequent reads may observe changes.
 
-`ReaderOptions` omits `gap` because Java does not expose multi-range reads.
-
 `ReaderOptions` also supports `version`, `ifMatch`, `ifNoneMatch`,
 `ifVersionMatch`, `ifVersionNotMatch`, `ifModifiedSince`, and
 `ifUnmodifiedSince`. The time conditions accept `java.time.Instant`.
@@ -201,6 +199,31 @@ for (Entry entry : op.list("dir/")) {
 }
 ```
 
+## List entries incrementally
+
+`Operator.list` and `AsyncOperator.list` collect the full result. With a source build,
+use `Operator.createLister("dir/")` for a blocking iterator, or pass the same
+`ListOptions` as for `list`. For example, print up to ten paths from a tree.
+
+```java
+import org.apache.opendal.ListOptions;
+import org.apache.opendal.OperatorLister;
+
+ListOptions options = ListOptions.builder().recursive(true).limit(100).build();
+try (OperatorLister lister = op.createLister("dir/", options)) {
+    for (int i = 0; i < 10 && lister.hasNext(); i++) {
+        System.out.println(lister.next().getPath());
+    }
+}
+```
+
+The loop sets the total cap. `limit` hints at the page size and services may
+ignore it. The iterator buffers one Java entry, so repeated `hasNext()` calls
+leave the same entry ready for `next()`. The service may buffer more entries.
+Closing the lister stops further pulls. Close it even after reaching the end,
+independently of the operator that created it. Closing the operator leaves the
+lister usable.
+
 ## Walk a tree recursively
 
 Pass a `ListOptions` with `recursive(true)`:
@@ -234,6 +257,28 @@ Pass a trailing slash to limit recursive deletion to the directory. On
 prefix-based services, `"a"` can also match entries under `"ab/"`. You can also
 use `op.removeAll("a/")` for recursive deletion.
 
+## Restore a file
+
+On services with `op.info.capability.restore`, `op.restore("report.csv")`
+recovers the latest deletion. It succeeds if the file is already live.
+
+To recover a specific version and protect a file recreated at the same path,
+check `restoreWithVersion` and `restoreWithIfNotExists` first.
+
+```java
+import org.apache.opendal.RestoreOptions;
+
+RestoreOptions options = RestoreOptions.builder()
+        .version(versionId)
+        .ifNotExists(true)
+        .build();
+op.restore("report.csv", options);
+```
+
+`ifNotExists(true)` requires a version. A live file at the restore path
+causes `ConditionNotMatch`. `AsyncOperator.restore` accepts the same options
+and returns a `CompletableFuture<Void>`.
+
 ## Create a directory
 
 ```java
@@ -250,16 +295,36 @@ op.rename("old.txt", "new.txt");
 Both require a service that supports them; see
 [capability checks](./05-production.md#capability-checks).
 
+To publish a staged file only if the destination is free, pass `RenameOptions`
+to `Operator.rename` or `AsyncOperator.rename`.
+
+```java
+import org.apache.opendal.RenameOptions;
+
+RenameOptions options = RenameOptions.builder().ifNotExists(true).build();
+op.rename("report.tmp", "report.csv", options);
+```
+
+An existing `report.csv` causes `ConditionNotMatch`. If
+`op.info.capability.renameWithIfNotExists` is false, the request fails with
+`Unsupported`. The two-argument call and the default options allow replacement.
+
 ## Generate a presigned URL
 
 Hand a time-limited URL to a third party so they can access an object without
-your credentials. Presigning is part of the **async** API:
+your credentials. Presigning is part of the **async** API. Configure AWS
+credentials and use your bucket and region in `conf`.
 
 ```java
 import java.time.Duration;
+import java.util.HashMap;
+import java.util.Map;
 import org.apache.opendal.AsyncOperator;
 import org.apache.opendal.PresignedRequest;
 
+Map<String, String> conf = new HashMap<>();
+conf.put("bucket", "my-bucket");
+conf.put("region", "us-west-2");
 try (AsyncOperator op = AsyncOperator.of("s3", conf)) {
     PresignedRequest req =
         op.presignRead("path/to/file", Duration.ofHours(1)).join();

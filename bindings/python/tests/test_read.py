@@ -117,6 +117,7 @@ def test_sync_reader_read_sizes(operator):
     operator.write(filename, content)
 
     with operator.open(filename, "rb") as reader:
+        assert reader.seekable()
         assert reader.read(0) == b""
         assert reader.tell() == 0
         assert reader.read(5) == b"hello"
@@ -135,6 +136,9 @@ def test_sync_reader_read_sizes(operator):
 
     with pytest.raises(ValueError, match="closed file"):
         reader.tell()
+    assert not reader.seekable()
+    with pytest.raises(OSError, match="not supported"):
+        reader.seek(-1)
     operator.delete(filename)
 
 
@@ -289,6 +293,7 @@ async def test_async_reader_read_sizes(async_operator):
     await async_operator.write(filename, content)
 
     async with await async_operator.open(filename, "rb") as reader:
+        assert await reader.seekable()
         assert await reader.read(0) == b""
         assert await reader.tell() == 0
         assert await reader.read(5) == b"hello"
@@ -305,6 +310,7 @@ async def test_async_reader_read_sizes(async_operator):
 
     with pytest.raises(ValueError, match="closed file"):
         await reader.tell()
+    assert not await reader.seekable()
     await async_operator.delete(filename)
 
 
@@ -405,7 +411,7 @@ def test_sync_read_stat(service_name, operator, async_operator):
 
 @pytest.mark.asyncio
 @pytest.mark.need_capability("read", "write", "delete", "stat")
-async def test_async_read_stat(service_name, operator, async_operator):
+async def test_async_read_stat(async_operator):
     size = randint(1, 1024)
     filename = f"random_file_{str(uuid4())}"
     content = os.urandom(size)
@@ -417,8 +423,6 @@ async def test_async_read_stat(service_name, operator, async_operator):
     assert metadata.mode.is_file()
 
     await async_operator.delete(filename)
-
-    operator.delete(filename)
 
 
 @pytest.mark.need_capability("read")

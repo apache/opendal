@@ -36,7 +36,7 @@ test-native-panics = []
 [dependencies]
 jni = { version = "0.22.4" }
 # opendal-java won't be published to crates.io, we always use the local version
-opendal = { version = ">=0", path = "../../core", default-features = false, features = [
+opendal = { version = ">=0", path = "../../rust/opendal", default-features = false, features = [
   "auto-simulate",
   "blocking",
   "http-transport-reqwest",
@@ -68,7 +68,6 @@ opendal = { version = ">=0", path = "../../core", default-features = false, feat
   "services-gcs-grpc",
   "services-ghac",
   "services-http",
-  "services-ipmfs",
   "services-memory",
   "services-minio",
   "services-obs",
@@ -120,7 +119,6 @@ opendal = { version = ">=0", path = "../../core", default-features = false, feat
   # "services-hdfs",
   # "services-hdfs-native",
   "services-hf",
-  "services-ipfs",
   "services-memcached",
   "services-mini-moka",
   "services-moka",
@@ -135,7 +133,6 @@ opendal = { version = ">=0", path = "../../core", default-features = false, feat
   # "services-rocksdb",
   "services-sftp",
   "services-sled",
-  "services-tikv",
   "services-vercel-artifacts",
   "services-mongodb",
   "services-gridfs",

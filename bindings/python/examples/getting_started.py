@@ -23,10 +23,8 @@
 # ANCHOR: quickstart
 import opendal
 
-# Configure a service, then build an operator from it.
-op = opendal.Operator("memory")
+op = opendal.Operator.from_uri("memory://")
 
-# The same verbs work on every service.
 op.write("hello.txt", b"Hello, World!")
 
 data = op.read("hello.txt")  # returns bytes

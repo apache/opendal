@@ -25,12 +25,12 @@ Released and stable, published to [npm](https://www.npmjs.com/package/opendal).
 
 ## Capabilities
 
-- **Promise-based async API** — every operation returns a `Promise`; `await` it.
-- **Synchronous variants** — each verb has a `*Sync` form (`readSync`,
-  `writeSync`, …) for blocking code.
+- **Promise-based async API** — use `await` for asynchronous operations.
+- **Synchronous variants** — most operations have a blocking form such as
+  `readSync` or `writeSync`. Presigning is async only.
 - **Streaming** reads and writes via Node `Readable`/`Writable` streams for data
   that does not fit in memory.
-- **Services** — the [included services](./02-getting-started.md#build-with-additional-services)
+- **Services** — the [included services](./03-connecting.md#build-with-additional-services)
   depend on the platform of the npm native package.
 - **Composable layers** for retry, timeout, logging, throttle, and concurrency
   limits — see [Going to production](./05-production.md).
@@ -51,7 +51,7 @@ npm install opendal
 
 ## Next steps
 
-1. [Getting started](./02-getting-started.md) — a runnable program, then a real backend.
+1. [Getting started](./02-getting-started.md) — write and read your first S3 object.
 2. [Connecting to your storage](./03-connecting.md) — build an operator for any service.
 3. [Common tasks](./04-tasks.md) — read, write, stream, list, copy, and presign.
 4. [Going to production](./05-production.md) — retry, timeouts, errors, observability.

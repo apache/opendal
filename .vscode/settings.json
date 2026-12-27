@@ -7,7 +7,7 @@
     ]
   },
   "rust-analyzer.linkedProjects": [
-    "${workspaceFolder}/core/Cargo.toml",
+    "${workspaceFolder}/rust/Cargo.toml",
     "${workspaceFolder}/bindings/python/Cargo.toml",
     "${workspaceFolder}/bindings/java/Cargo.toml",
     "${workspaceFolder}/bindings/nodejs/Cargo.toml"

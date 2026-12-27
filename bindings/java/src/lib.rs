@@ -35,6 +35,7 @@ mod layer;
 mod metadata;
 mod operator;
 mod operator_input_stream;
+mod operator_lister;
 mod operator_output_stream;
 mod operator_reader;
 mod options;
@@ -45,7 +46,7 @@ mod utility;
 pub(crate) use metadata::make_metadata;
 pub(crate) use options::{
     make_delete_options, make_list_options, make_read_options, make_reader_options,
-    make_stat_options, make_write_options,
+    make_restore_options, make_stat_options, make_write_options,
 };
 
 pub(crate) type Result<T> = std::result::Result<T, error::Error>;

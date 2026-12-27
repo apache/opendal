@@ -2,6 +2,11 @@
 
 ## Breaking change
 
+### Remove the unused read gap
+
+Remove `gap` from `ReadOptions` and `ReaderOptions` objects. The option had
+no effect on single-range reads in either the sync or async API.
+
 ### Capabilities and storage hints
 
 Read `op.hints().shared` in place of `op.capability().shared`. The `Hints`
@@ -14,6 +19,24 @@ Capability size limits are `bigint | null` and preserve the full unsigned
 page limits directly through their options. Services can ignore these options,
 and their capability getters have been removed. A write with `userMetadata`,
 including an empty map, requires `writeWithUserMetadata`.
+
+### Native TiKV service removal
+
+Custom builds can no longer enable `services-tikv`. If you enabled it,
+replace operators that use the `tikv` scheme.
+See the [TiKV migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-tikv-service-removal).
+
+### Native monoiofs service removal
+
+Custom builds can no longer enable `services-monoiofs`. Use `fs` for
+ordinary local file I/O.
+See the [monoiofs migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-monoiofs-service-removal).
+
+### Native IPFS and IPMFS service removal
+
+The Node.js binding drops the `ipfs` and `ipmfs` schemes. Remove
+`services-ipfs` and `services-ipmfs` from custom Cargo builds.
+See the [IPFS and IPMFS migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-ipfs-and-ipmfs-service-removal).
 
 ### Structural `Metadata` and `Capability` implementations
 
@@ -121,7 +144,7 @@ With `ThrottleLayer`, exact range requests from chunked `read()` or
 
 For sequential reads, omit `chunk`. The layer acquires quota as it delivers
 bytes and can stream ranges larger than `burst`.
-See the [core throttle migration](https://github.com/apache/opendal/blob/main/core/core/src/docs/upgrade.md#throttlelayer-read-admission).
+See the [core throttle migration](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#throttlelayer-read-admission).
 
 # Upgrade to v0.48
 

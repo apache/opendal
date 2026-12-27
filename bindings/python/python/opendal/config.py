@@ -720,15 +720,15 @@ class HdfsNativeConfig(TypedDict):
     kerberos_keytab: NotRequired[str]
     """Path to the keytab that the client obtains Kerberos tickets from.  Requires `kerberos_principal`. The client keeps the tickets in an in-memory credential cache that belongs to this service, unless `kerberos_cache` is set."""
     kerberos_principal: NotRequired[str]
-    """Kerberos principal that the client authenticates as.  Set `hadoop.security.authentication` to `kerberos` in `options` or in the Hadoop configuration files. With any `kerberos_*` option, building the service, for example through `Operator`, fails with `opendal.exceptions.ConfigInvalid` when the effective value is unset or exactly `simple`, because the client would ignore the Kerberos settings and connect with simple authentication. Other values pass this check, and building does not connect to the cluster, so other authentication problems surface on the first operation.  Without `kerberos_keytab` or `kerberos_cache`, the client looks up this principal's tickets in the default credential cache. When no `kerberos_*` option is set, a client with Kerberos authentication uses the default principal of the default credential cache."""
+    """Kerberos principal that the client authenticates as.  Set `hadoop.security.authentication` to `kerberos` in `options` or in the Hadoop configuration files. With any `kerberos_*` option, building the service, for example through `Operator`, fails with `opendal.exceptions.ConfigInvalid` when the effective value is unset or exactly `simple`, because the client would ignore the Kerberos settings and connect with simple authentication. Other values pass this check, and building does not connect to the cluster, so other authentication problems surface on the first operation.  Without `kerberos_keytab` or `kerberos_cache`, the client looks up this principal's tickets in the default credential cache. When no `kerberos_*` option is set, a client with Kerberos authentication uses the default principal of the default credential cache, unless a token for the NameNode in `HADOOP_TOKEN_FILE_LOCATION` takes precedence."""
     name_node: NotRequired[str]
-    """NameNode or cluster that the client connects to.  - `default`: use `fs.defaultFS` from the Hadoop configuration or `options`. - `hdfs://mycluster`: use a logical nameservice configured in Hadoop. - `hdfs://127.0.0.1:9000`: connect to a single NameNode. - `hdfs://namenode1:9000,namenode2:9000`: connect to an HDFS HA cluster by its addresses. - `viewfs://mycluster`: use the ViewFS mount table `fs.viewfs.mounttable.mycluster.*` from the Hadoop configuration."""
+    """NameNode or cluster that the client connects to.  - `default`: use `fs.defaultFS` from the Hadoop configuration or `options`. - `hdfs://mycluster`: use a logical nameservice configured in Hadoop. For a delegation token issued to `ha-hdfs:mycluster`, use this URI or `default` if `fs.defaultFS` points to `hdfs://mycluster`. - `hdfs://127.0.0.1:9000`: connect to a single NameNode. - `hdfs://namenode1:9000,namenode2:9000`: connect to an HDFS HA cluster by its addresses. - `viewfs://mycluster`: use the ViewFS mount table `fs.viewfs.mounttable.mycluster.*` from the Hadoop configuration."""
     options: NotRequired[dict[str, str]]
     """Hadoop configuration properties for the client, such as `dfs.client.socket-timeout`.  These properties override the values from the Hadoop configuration files. See `config_dir` for the files the client reads."""
     root: NotRequired[str | os.PathLike[str]]
     """work dir of this backend"""
     user: NotRequired[str]
-    """HDFS user that the client acts as.  Without Kerberos, the NameNode accepts this name as the caller. When `user` is unset, the client uses `HADOOP_USER_NAME`, then the operating system user.  With Kerberos, the authenticated principal impersonates this user. The cluster must allow the impersonation through its `hadoop.proxyuser.*` settings. When `user` is unset, the client uses `HADOOP_PROXY_USER`; when that is also unset, it acts as the principal."""
+    """HDFS user that the client acts as.  Without Kerberos, the NameNode accepts this name as the caller. When `user` is unset, the client uses `HADOOP_USER_NAME`, then the operating system user.  With Kerberos, the authenticated principal impersonates this user. The cluster must allow the impersonation through its `hadoop.proxyuser.*` settings. When `user` is unset, the client uses `HADOOP_PROXY_USER`; when that is also unset, it acts as the principal.  Without `kerberos_*` options, a token for the NameNode in `HADOOP_TOKEN_FILE_LOCATION` takes precedence when the NameNode accepts tokens. The NameNode then treats the token's owner as the caller, and `user` does not change it."""
 
 
 class HetznerConfig(TypedDict):
@@ -861,28 +861,6 @@ class IonosConfig(TypedDict):
     """Root within the bucket. The default is `/`."""
     secret_access_key: NotRequired[str]
     """Secret access key. Set this field together with `access_key_id`."""
-
-
-class IpfsConfig(TypedDict):
-    """Configuration for the `ipfs` service."""
-
-    scheme: Required[Literal["ipfs"]]
-    """The service scheme; fixed to `"ipfs"`."""
-    endpoint: NotRequired[str]
-    """IPFS gateway endpoint."""
-    root: NotRequired[str | os.PathLike[str]]
-    """IPFS root."""
-
-
-class IpmfsConfig(TypedDict):
-    """Configuration for the `ipmfs` service."""
-
-    scheme: Required[Literal["ipmfs"]]
-    """The service scheme; fixed to `"ipmfs"`."""
-    endpoint: NotRequired[str]
-    """Endpoint for ipfs."""
-    root: NotRequired[str | os.PathLike[str]]
-    """Root for ipfs."""
 
 
 class KoofrConfig(TypedDict):
@@ -1176,16 +1154,10 @@ class OssConfig(TypedDict):
     """Addressing style for oss."""
     allow_anonymous: NotRequired[bool]
     """Allow anonymous for oss. [Deprecated since 0.57.0] Please use `skip_signature` instead of `allow_anonymous`"""
-    batch_max_operations: NotRequired[int]
-    """Deprecated: OSS delete batch capability is enabled by default. [Deprecated since 0.57.0] OSS delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints."""
     bucket: Required[str]
     """Bucket for oss."""
-    delete_max_size: NotRequired[int]
-    """Deprecated: OSS delete batch capability is enabled by default. [Deprecated since 0.57.0] OSS delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints."""
     disable_config_load: NotRequired[bool]
     """Disable loading credentials from ambient sources.  This removes the environment provider and the OSS profile, Alibaba Cloud shared credentials, Alibaba Cloud CLI config, and `ALIBABA_CLOUD_CREDENTIALS_URI` sources. Explicit access keys, OIDC options that are all set on the builder, and the `role_arn` AssumeRole flow remain enabled, and ECS instance RAM role credentials keep loading from instance metadata."""
-    enable_versioning: NotRequired[bool]
-    """Deprecated: OSS versioning capability is enabled by default. [Deprecated since 0.57.0] OSS versioning capability is enabled by default and this option is no longer needed."""
     endpoint: NotRequired[str]
     """Endpoint for oss."""
     external_id: NotRequired[str]
@@ -1429,8 +1401,6 @@ class S3Config(TypedDict):
     """assume_role_duration_seconds for this backend."""
     assume_role_session_tags: NotRequired[dict[str, str]]
     """assume_role_session_tags for this backend."""
-    batch_max_operations: NotRequired[int]
-    """Deprecated: S3 delete batch capability is enabled by default. [Deprecated since 0.57.0] S3 delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints."""
     bucket: Required[str]
     """bucket name of this backend.  required."""
     checksum_algorithm: NotRequired[str]
@@ -1451,26 +1421,16 @@ class S3Config(TypedDict):
     """Fallback signing region when neither `region`, `AWS_REGION`, nor `AWS_DEFAULT_REGION` supplies one."""
     default_storage_class: NotRequired[str]
     """Default storage class for objects created by writes and copies.  Available values: - `DEEP_ARCHIVE` - `GLACIER` - `GLACIER_IR` - `INTELLIGENT_TIERING` - `ONEZONE_IA` - `EXPRESS_ONEZONE` - `OUTPOSTS` - `REDUCED_REDUNDANCY` - `STANDARD` - `STANDARD_IA`  S3 compatible services don't support all of them"""
-    delete_max_size: NotRequired[int]
-    """Deprecated: S3 delete batch capability is enabled by default. [Deprecated since 0.57.0] S3 delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints."""
     disable_config_load: NotRequired[bool]
     """Disable automatic endpoint loading and ambient environment/profile credential providers.  This skips endpoint environment variables and removes the static environment, shared-profile, SSO, web-identity, and external process credential slots. Region environment lookup and compute metadata credential providers, including AWS container credentials and EC2 instance metadata, remain enabled."""
     disable_ec2_metadata: NotRequired[bool]
     """Disable load credential from ec2 metadata.  This option is used to disable the default behavior of opendal to load credential from ec2 metadata, a.k.a., IMDSv2"""
     disable_list_objects_v2: NotRequired[bool]
     """OpenDAL uses List Objects V2 by default to list objects. However, some legacy services do not yet support V2. This option allows users to switch back to the older List Objects V1."""
-    disable_stat_with_override: NotRequired[bool]
-    """Deprecated: S3 stat override capabilities are enabled by default. [Deprecated since 0.57.0] S3 stat override capabilities are enabled by default. Use CapabilityOverrideLayer to override them for specific endpoints."""
-    disable_write_with_if_match: NotRequired[bool]
-    """Deprecated: S3 write with If-Match capability is enabled by default. [Deprecated since 0.57.0] S3 write with If-Match capability is enabled by default and this option is no longer needed."""
     enable_request_payer: NotRequired[bool]
     """Indicates whether the client agrees to pay for the requests made to the S3 bucket."""
-    enable_versioning: NotRequired[bool]
-    """Deprecated: S3 versioning capability is enabled by default. [Deprecated since 0.57.0] S3 versioning capability is enabled by default and this option is no longer needed."""
     enable_virtual_host_style: NotRequired[bool]
     """Enable virtual host style so that opendal will send API requests in virtual host style instead of path style.  - By default, opendal will send API to `https://s3.us-east-1.amazonaws.com/bucket_name` - Enabled, opendal will send API to `https://bucket_name.s3.us-east-1.amazonaws.com`"""
-    enable_write_with_append: NotRequired[bool]
-    """Deprecated: S3 append capability is enabled by default. [Deprecated since 0.57.0] S3 append capability is enabled by default and this option is no longer needed."""
     endpoint: NotRequired[str]
     """endpoint of this backend.  Endpoint must be full uri, e.g.  - AWS S3: `https://s3.amazonaws.com` or `https://s3.{region}.amazonaws.com` - Cloudflare R2: `https://<ACCOUNT_ID>.r2.cloudflarestorage.com` - Aliyun OSS: `https://{region}.aliyuncs.com` - Tencent COS: `https://cos.{region}.myqcloud.com` - Minio: `http://127.0.0.1:9000`  If user inputs endpoint without scheme like "s3.amazonaws.com", we will prepend "https://" before it.  - If endpoint is set, we will take user's input first. - If not, we will try to load it from environment. - If still not set, default to `https://s3.amazonaws.com`."""
     external_id: NotRequired[str]
@@ -1971,8 +1931,6 @@ ServiceConfig = (
     | IbmCosConfig
     | IdriveE2Config
     | IonosConfig
-    | IpfsConfig
-    | IpmfsConfig
     | KoofrConfig
     | LakefsS3Config
     | MemcachedConfig
@@ -2066,8 +2024,6 @@ __all__ = [
     "IbmCosConfig",
     "IdriveE2Config",
     "IonosConfig",
-    "IpfsConfig",
-    "IpmfsConfig",
     "KoofrConfig",
     "LakefsS3Config",
     "MemcachedConfig",

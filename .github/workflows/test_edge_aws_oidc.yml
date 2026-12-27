@@ -22,15 +22,16 @@ on:
     branches:
       - main
     paths:
-      - "core/Cargo.toml"
-      - "core/Cargo.lock"
-      - "core/core/Cargo.toml"
-      - "core/core/src/**"
-      - "core/layers/**"
-      - "core/testkit/**"
-      - "!core/core/src/docs/**"
-      - "core/edge/s3_aws_assume_role_with_web_identity/**"
-      - "core/services/s3/**"
+      - "rust/Cargo.toml"
+      - "rust/opendal/Cargo.toml"
+      - "rust/Cargo.lock"
+      - "rust/core/Cargo.toml"
+      - "rust/core/src/**"
+      - "rust/layers/**"
+      - "rust/testkit/**"
+      - "!rust/core/src/docs/**"
+      - "rust/edge/s3_aws_assume_role_with_web_identity/**"
+      - "rust/services/s3/**"
       - ".github/workflows/test_edge_aws_oidc.yml"
   workflow_call:
     inputs:
@@ -66,13 +67,13 @@ jobs:
           script: return await core.getIDToken("sts.amazonaws.com")
           result-encoding: string
       - name: Write ID token to file
-        working-directory: core/edge/s3_aws_assume_role_with_web_identity
+        working-directory: rust/edge/s3_aws_assume_role_with_web_identity
         run: echo "${{ steps.id-token.outputs.result }}" > web_identity_token
 
       - name: Test
         id: test
         continue-on-error: ${{ inputs.retry_attempts > 1 }}
-        working-directory: core/edge/s3_aws_assume_role_with_web_identity
+        working-directory: rust/edge/s3_aws_assume_role_with_web_identity
         run: cargo run
         env:
           AWS_WEB_IDENTITY_TOKEN_FILE: web_identity_token
@@ -86,7 +87,7 @@ jobs:
 
       - name: Retry Test
         if: steps.test.outcome == 'failure' && inputs.retry_attempts > 1
-        working-directory: core/edge/s3_aws_assume_role_with_web_identity
+        working-directory: rust/edge/s3_aws_assume_role_with_web_identity
         run: cargo run
         env:
           AWS_WEB_IDENTITY_TOKEN_FILE: web_identity_token

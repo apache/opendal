@@ -17,6 +17,9 @@
 
 blank_issues_enabled: true
 contact_links:
+  - name: Show and tell
+    url: https://github.com/apache/opendal/discussions/new?category=show-and-tell
+    about: Share how you use OpenDAL and what worked or got in the way in your workload.
   - name: Question
     url: https://github.com/apache/opendal/discussions/new?category=q-a
     about: Ask questions about opendal usage and development.

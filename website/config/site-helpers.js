@@ -17,7 +17,7 @@
  * under the License.
  */
 
-const exec = require("child_process").execSync;
+const { execSync: exec, execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const semver = require("semver");
 
@@ -32,7 +32,13 @@ function getLatestRelease() {
       .trim()
       .split("\n");
     const latest = semver.maxSatisfying(tags, "*");
-    return latest && semver.clean(latest);
+    if (!latest) return null;
+    // A release branch can still contain the former Rust workspace layout.
+    const manifest = execFileSync(
+      "git", ["ls-tree", "--full-tree", "--name-only", latest, "--", "rust/Cargo.toml"],
+      { encoding: "utf8" }
+    );
+    return { version: semver.clean(latest), packageName: manifest.trim() ? "rust" : "core" };
   } catch {
     return null;
   }

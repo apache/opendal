@@ -21,6 +21,37 @@ import XCTest
 @testable import OpenDAL
 
 final class OpenDALTests: XCTestCase {
+    func testURIOptionsOverrideMatchingQueryKeys() throws {
+        let uri = "memory:///?layers=capability_override"
+            + "&layer.capability_override.overrides=write_with_if_not_exists%3Dfalse"
+        let op = try Operator(uri: uri)
+        XCTAssertFalse(op.capability().writeWithIfNotExists)
+
+        let overridden = try Operator(
+            uri: uri, options: ["layer.capability_override.OVERRIDES": "file_and_dir_coexist=false"]
+        )
+        XCTAssertTrue(overridden.capability().writeWithIfNotExists)
+        XCTAssertFalse(overridden.hints().fileAndDirCoexist)
+    }
+
+    func testInvalidURI() {
+        XCTAssertThrowsError(try Operator(uri: "memory://[")) { error in
+            XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_CONFIG_INVALID.rawValue)
+        }
+    }
+
+    func testURIRejectsEmbeddedNUL() {
+        for (uri, options) in [
+            ("memory:///\0ignored", [:]),
+            ("memory:///", ["root\0ignored": "data"]),
+            ("memory:///", ["root": "data\0ignored"]),
+        ] {
+            XCTAssertThrowsError(try Operator(uri: uri, options: options)) { error in
+                XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_UNEXPECTED.rawValue)
+            }
+        }
+    }
+
     func testCapabilityAndHints() throws {
         let op = try Operator(scheme: "memory")
         let capability = op.capability()
@@ -97,6 +128,45 @@ final class OpenDALTests: XCTestCase {
             XCTAssertEqual(buffer[0], 2)
             XCTAssertEqual(try reader.read(into: buffer), 0)
             XCTAssertEqual(try reader.read(into: buffer), 0)
+        }
+    }
+
+    func testBlockingReaderSeeksAndResumesReading() throws {
+        let op = try Operator(scheme: "memory")
+        var data = Data([10, 20, 30, 40])
+        try op.blockingWrite(&data, to: "file")
+        let reader = try op.blockingReader("file")
+
+        var byte: UInt8 = 0
+        try withUnsafeMutableBytes(of: &byte) { buffer in
+            XCTAssertEqual(try reader.seek(1, from: .start), 1)
+            XCTAssertEqual(try reader.read(into: buffer), 1)
+            XCTAssertEqual(buffer[0], 20)
+
+            XCTAssertEqual(try reader.seek(-2, from: .current), 0)
+            XCTAssertEqual(try reader.read(into: buffer), 1)
+            XCTAssertEqual(buffer[0], 10)
+
+            XCTAssertEqual(try reader.seek(-1, from: .end), 3)
+            XCTAssertEqual(try reader.read(into: buffer), 1)
+            XCTAssertEqual(buffer[0], 40)
+            XCTAssertEqual(try reader.read(into: buffer), 0)
+
+            XCTAssertEqual(try reader.seek(0, from: .start), 0)
+            XCTAssertEqual(try reader.read(into: buffer), 1)
+            XCTAssertEqual(buffer[0], 10)
+        }
+    }
+
+    func testBlockingReaderSeekErrors() throws {
+        let op = try Operator(scheme: "memory")
+        let reader = try op.blockingReader("missing")
+
+        XCTAssertThrowsError(try reader.seek(-1, from: .start)) { error in
+            XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_UNEXPECTED.rawValue)
+        }
+        XCTAssertThrowsError(try reader.seek(0, from: .end)) { error in
+            XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_NOT_FOUND.rawValue)
         }
     }
 
@@ -201,6 +271,39 @@ final class OpenDALTests: XCTestCase {
         }
     }
 
+    func testBlockingListerAcceptsListOptions() throws {
+        let op = try Operator(scheme: "memory")
+        var data = Data([1])
+        try op.blockingWrite(&data, to: "文档/top")
+        try op.blockingWrite(&data, to: "文档/sub/deep")
+
+        func paths(_ lister: BlockingLister) throws -> [String] {
+            var result: [String] = []
+            while let entry = try lister.next() {
+                result.append(entry.path)
+            }
+            return result.sorted()
+        }
+
+        let shallow = try paths(op.blockingLister("文档/"))
+        XCTAssertTrue(shallow.contains("文档/top"))
+        XCTAssertFalse(shallow.contains("文档/sub/deep"))
+
+        let recursive = try op.blockingLister("文档/", options: ListOptions(recursive: true))
+        XCTAssertEqual(try paths(recursive), ["文档/sub/deep", "文档/top"])
+        let filtered = try op.blockingLister("文档/", options: ListOptions(limit: 1, glob: "t*"))
+        XCTAssertEqual(try paths(filtered), ["文档/top"])
+    }
+
+    func testBlockingListerRejectsNulInListOptions() throws {
+        let op = try Operator(scheme: "memory")
+        for options in [ListOptions(startAfter: "a\0b"), ListOptions(glob: "*.txt\0suffix")] {
+            XCTAssertThrowsError(try op.blockingLister("文档/", options: options)) { error in
+                XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_UNEXPECTED.rawValue)
+            }
+        }
+    }
+
     func testBlockingExistsAndDelete() throws {
         let op = try Operator(scheme: "memory")
         let path = "文档/café-🦀"
@@ -218,7 +321,7 @@ final class OpenDALTests: XCTestCase {
         XCTAssertFalse(try op.blockingExists(path))
     }
 
-    func testBlockingExistsAndDeleteRejectNulPath() throws {
+    func testBlockingOperationsRejectNulPath() throws {
         let op = try Operator(scheme: "memory")
         let path = "文档/café-🦀"
         let invalidPath = path + "\0suffix"
@@ -236,6 +339,9 @@ final class OpenDALTests: XCTestCase {
             XCTAssertTrue(message.contains("U+0000"), "unexpected error message: \(message)")
         }
 
+        var replacement = Data([9, 8, 7])
+        XCTAssertThrowsError(try op.blockingRead(invalidPath), "read", assertInvalidPath)
+        XCTAssertThrowsError(try op.blockingWrite(&replacement, to: invalidPath), "write", assertInvalidPath)
         XCTAssertThrowsError(try op.blockingExists(invalidPath), "exists", assertInvalidPath)
         XCTAssertThrowsError(try op.blockingDelete(invalidPath), "delete", assertInvalidPath)
         XCTAssertEqual(try op.blockingRead(path), contents)

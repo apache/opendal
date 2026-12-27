@@ -17,176 +17,68 @@
  * under the License.
  */
 
-#ifdef OPENDAL_ENABLE_ASYNC
-
 #include "../framework/test_framework.hpp"
+#include "gmock/gmock.h"
 
 namespace opendal::test {
 
-class AsyncWriteBehaviorTest : public AsyncOpenDALTest {
-protected:
-    void SetUp() override {
-        AsyncOpenDALTest::SetUp();
+using cppcoro::sync_wait;
+using AsyncWriteBehaviorTest = AsyncOpenDALTest;
+
+OPENDAL_TEST_F(AsyncWriteBehaviorTest, EmptyFile) {
+  OPENDAL_SKIP_IF_UNSUPPORTED_WRITE();
+  if (!capability_.write_can_empty || !capability_.read) GTEST_SKIP();
+
+  auto path = random_path();
+  sync_wait(async_op_->Write(path, {}));
+  if (capability_.stat) {
+    EXPECT_TRUE(sync_wait(async_op_->Exists(path)));
+  }
+  EXPECT_TRUE(sync_wait(async_op_->Read(path)).empty());
+}
+
+OPENDAL_TEST_F(AsyncWriteBehaviorTest, ConcurrentWrites) {
+  OPENDAL_SKIP_IF_UNSUPPORTED_WRITE();
+  if (!capability_.read) GTEST_SKIP();
+
+  std::vector<std::string> paths;
+  std::vector<std::vector<uint8_t>> contents;
+  std::vector<async::Operator::WriteFuture> writes;
+  for (size_t size : {100, 101, 102, 103, 104, 105, 106, 1024, 10240, 102400}) {
+    if (capability_.write_total_max_size &&
+        size > capability_.write_total_max_size)
+      continue;
+    paths.push_back(random_path());
+    contents.push_back(random_bytes(size));
+    writes.push_back(async_op_->Write(paths.back(), contents.back()));
+  }
+  if (writes.size() < 2)
+    GTEST_SKIP() << "Write size limit too small for concurrent writes";
+  sync_wait(cppcoro::when_all(std::move(writes)));
+
+  for (size_t i = 0; i < paths.size(); ++i) {
+    if (capability_.stat) {
+      EXPECT_TRUE(sync_wait(async_op_->Exists(paths[i])));
     }
-};
-
-// Test async writing empty content
-OPENDAL_TEST_F(AsyncWriteBehaviorTest, AsyncWriteEmptyContent) {
-    auto path = random_path();
-    std::vector<uint8_t> empty_content;
-    
-    cppcoro::sync_wait([&]() -> cppcoro::task<void> {
-        co_await op_->write(path, empty_content);
-        
-        // Verify the file exists and is empty
-        auto exists = co_await op_->exists(path);
-        EXPECT_TRUE(exists);
-        auto result = co_await op_->read(path);
-        EXPECT_EQ(result, empty_content);
-        
-        co_return;
-    }());
+    EXPECT_THAT(sync_wait(async_op_->Read(paths[i])),
+                testing::ElementsAreArray(contents[i]));
+  }
 }
 
-// Test async writing small content
-OPENDAL_TEST_F(AsyncWriteBehaviorTest, AsyncWriteSmallContent) {
-    auto path = random_path();
-    auto content = random_bytes(100);
-    
-    cppcoro::sync_wait([&]() -> cppcoro::task<void> {
-        co_await op_->write(path, content);
-        
-        // Verify content
-        auto exists = co_await op_->exists(path);
-        EXPECT_TRUE(exists);
-        auto result = co_await op_->read(path);
-        EXPECT_EQ(result, content);
-        
-        co_return;
-    }());
+OPENDAL_TEST_F(AsyncWriteBehaviorTest, OverwriteNestedFile) {
+  OPENDAL_SKIP_IF_UNSUPPORTED_WRITE();
+  if (!capability_.read) GTEST_SKIP();
+
+  auto path = random_dir_path() + "deep/directory/file.txt";
+  for (auto size : {100, 200}) {
+    auto content = random_bytes(size);
+    sync_wait(async_op_->Write(path, content));
+    if (capability_.stat) {
+      EXPECT_TRUE(sync_wait(async_op_->Exists(path)));
+    }
+    EXPECT_THAT(sync_wait(async_op_->Read(path)),
+                testing::ElementsAreArray(content));
+  }
 }
 
-// Test async writing large content
-OPENDAL_TEST_F(AsyncWriteBehaviorTest, AsyncWriteLargeContent) {
-    auto path = random_path();
-    auto content = random_bytes(1024 * 1024); // 1MB
-    
-    cppcoro::sync_wait([&]() -> cppcoro::task<void> {
-        co_await op_->write(path, content);
-        
-        // Verify content
-        auto exists = co_await op_->exists(path);
-        EXPECT_TRUE(exists);
-        auto result = co_await op_->read(path);
-        EXPECT_EQ(result, content);
-        
-        co_return;
-    }());
-}
-
-// Test async concurrent writes to different files
-OPENDAL_TEST_F(AsyncWriteBehaviorTest, AsyncConcurrentWritesDifferentFiles) {
-    cppcoro::sync_wait([&]() -> cppcoro::task<void> {
-        std::vector<std::string> paths;
-        std::vector<std::vector<uint8_t>> contents;
-        
-        // Prepare test data
-        for (int i = 0; i < 10; ++i) {
-            paths.push_back(random_path());
-            contents.push_back(random_bytes(100 + i));
-        }
-        
-        // Write all files concurrently
-        std::vector<cppcoro::task<void>> write_tasks;
-        for (size_t i = 0; i < paths.size(); ++i) {
-            write_tasks.push_back(op_->write(paths[i], contents[i]));
-        }
-        
-        // Wait for all writes to complete
-        for (auto& task : write_tasks) {
-            co_await task;
-        }
-        
-        // Verify all files were written correctly
-        for (size_t i = 0; i < paths.size(); ++i) {
-            auto exists = co_await op_->exists(paths[i]);
-            EXPECT_TRUE(exists);
-            auto result = co_await op_->read(paths[i]);
-            EXPECT_EQ(result, contents[i]);
-        }
-        
-        co_return;
-    }());
-}
-
-// Test async overwriting existing file
-OPENDAL_TEST_F(AsyncWriteBehaviorTest, AsyncOverwriteExistingFile) {
-    auto path = random_path();
-    auto original_content = random_bytes(100);
-    auto new_content = random_bytes(200);
-    
-    cppcoro::sync_wait([&]() -> cppcoro::task<void> {
-        // Write original content
-        co_await op_->write(path, original_content);
-        auto result1 = co_await op_->read(path);
-        EXPECT_EQ(result1, original_content);
-        
-        // Overwrite with new content
-        co_await op_->write(path, new_content);
-        auto result2 = co_await op_->read(path);
-        EXPECT_EQ(result2, new_content);
-        EXPECT_NE(result2, original_content);
-        
-        co_return;
-    }());
-}
-
-// Test async writing to nested path
-OPENDAL_TEST_F(AsyncWriteBehaviorTest, AsyncWriteToNestedPath) {
-    auto path = "nested/deep/directory/file.txt";
-    auto content = random_bytes(100);
-    
-    cppcoro::sync_wait([&]() -> cppcoro::task<void> {
-        co_await op_->write(path, content);
-        
-        // Verify content
-        auto exists = co_await op_->exists(path);
-        EXPECT_TRUE(exists);
-        auto result = co_await op_->read(path);
-        EXPECT_EQ(result, content);
-        
-        co_return;
-    }());
-}
-
-// Test async writing performance
-OPENDAL_TEST_F(AsyncWriteBehaviorTest, AsyncWritePerformance) {
-    std::vector<size_t> sizes = {1024, 10240, 102400}; // 1KB, 10KB, 100KB
-    
-    cppcoro::sync_wait([&]() -> cppcoro::task<void> {
-        for (auto size : sizes) {
-            auto content = random_bytes(size);
-            auto path = random_path();
-            
-            // Measure write performance
-            auto start_time = std::chrono::high_resolution_clock::now();
-            co_await op_->write(path, content);
-            auto end_time = std::chrono::high_resolution_clock::now();
-            
-            auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end_time - start_time);
-            
-            // Verify the write was successful
-            auto result = co_await op_->read(path);
-            EXPECT_EQ(result.size(), size);
-            
-            std::cout << "Async write performance - Size: " << (size / 1024) << " KB, "
-                      << "Time: " << duration.count() << " ms" << std::endl;
-        }
-        
-        co_return;
-    }());
-}
-
-} // namespace opendal::test
-
-#endif // OPENDAL_ENABLE_ASYNC 
+}  // namespace opendal::test

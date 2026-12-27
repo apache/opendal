@@ -28,6 +28,17 @@ export declare class ExternalObject<T> {
     [K: symbol]: T
   }
 }
+/** Blocking counterpart of Deleter. */
+export declare class BlockingDeleter {
+  /**
+   * Submit one path with its own delete options.
+   * Success means the path was accepted. Errors can still surface at `close()`.
+   */
+  delete(path: string, options?: DeleteOptions | undefined | null): void
+  /** Flush accepted deletions and wait for completion. Failures can leave some paths deleted. */
+  close(): void
+}
+
 /**
  * BlockingLister is designed to list entries at a given path in a blocking
  * manner.
@@ -41,7 +52,7 @@ export declare class BlockingLister {
  * manner.
  */
 export declare class BlockingReader {
-  read(buf: Buffer): bigint
+  read(buf: Uint8Array): bigint
 }
 
 /**
@@ -50,25 +61,17 @@ export declare class BlockingReader {
  */
 export declare class BlockingWriter {
   /**
-   * # Safety
-   *
-   * > &mut self in async napi methods should be marked as unsafe
-   *
    * Write bytes into this writer.
    *
    * ### Example
    * ```javascript
-   * const writer = await op.writer("path/to/file");
-   * await writer.write(Buffer.from("hello world"));
-   * await writer.close();
+   * const writer = op.writerSync("path/to/file");
+   * writer.write(Buffer.from("hello world"));
+   * writer.close();
    * ```
    */
-  write(content: Buffer | string): void
+  write(content: Uint8Array | string): void
   /**
-   * # Safety
-   *
-   * > &mut self in async napi methods should be marked as unsafe
-   *
    * Close this writer.
    *
    * A failed close can leave an unfinished upload, such as an S3 multipart
@@ -324,6 +327,17 @@ export declare class ConcurrentLimitLayer {
   build(): ExternalObject<Layer>
 }
 
+/** Deletes paths incrementally, batching requests when the service supports it. */
+export declare class Deleter {
+  /**
+   * Submit one path with its own delete options. Await this call before the next operation.
+   * Success means the path was accepted. Errors can still surface at `close()`.
+   */
+  delete(path: string, options?: DeleteOptions | undefined | null): Promise<void>
+  /** Flush accepted deletions and wait for completion. Failures can leave some paths deleted. */
+  close(): Promise<void>
+}
+
 /** Entry returned by Lister or BlockingLister to represent a path, and it's a relative metadata. */
 export declare class Entry {
   /** Return the path of this entry. */
@@ -363,18 +377,21 @@ export declare class Lister {
 }
 
 /**
- * Records storage operations and outbound HTTP requests through Rust's `log` facade.
+ * Records storage operation events as structured, redacted JavaScript objects.
  *
- * The Node.js binding does not install a backend for Rust's `log` facade, so
- * setting `RUST_LOG` alone does not enable `LoggingLayer` output.
+ * Without options, `new LoggingLayer()` is silent. Pass `onLog` to receive
+ * operation events, `output` to write formatted events to stderr or a file,
+ * and `level` to filter out lower-severity events before they are enqueued.
  *
- * # Logging
+ * Events include `level`, `service`, `name`, `operation`, `message`, and
+ * `errorKind` when the operation failed. Object paths, raw errors, and raw
+ * context are never forwarded.
  *
- * - OpenDAL emits structured logs through `opendal::services` and `opendal::services::http`.
- * - Operations log `started` on entry and record lifecycle and outcome events
- *   (such as `finished`, `succeeded`, or `failed`).
- * - Normal operation events log at `Debug`, expected errors log at `Warn`,
- *   and unexpected errors log at `Error`.
+ * Callback delivery is non-blocking and drops events when its bounded queue
+ * is full. The callback does not keep the Node.js event loop alive.
+ *
+ * Only storage operation events are forwarded. Outbound HTTP events remain on
+ * the core Rust logging path until HTTP logging hooks are available.
  *
  * # Examples
  *
@@ -382,15 +399,20 @@ export declare class Lister {
  * import { Operator, LoggingLayer } from 'opendal'
  *
  * const op = new Operator('memory')
- * const logging = new LoggingLayer()
+ * const logging = new LoggingLayer({
+ *   level: 'debug',
+ *   onLog(event) {
+ *     console.log(event.level, event.operation, event.message, event.errorKind)
+ *   },
+ * })
  *
  * const loggedOp = op.layer(logging.build())
  * await loggedOp.write('hello.txt', 'Hello, World!')
- * console.log((await loggedOp.read('hello.txt')).toString())
  * ```
  */
 export declare class LoggingLayer {
-  constructor()
+  /** Create a new LoggingLayer from optional `{ onLog, level, output }` options. */
+  constructor(options?: LoggingLayerOptions | undefined | null)
   build(): ExternalObject<Layer>
 }
 
@@ -641,7 +663,7 @@ export declare class Operator {
    * });
    * ```
    */
-  write(path: string, content: Buffer | string, options?: WriteOptions | undefined | null): Promise<Metadata>
+  write(path: string, content: Uint8Array | string, options?: WriteOptions | undefined | null): Promise<Metadata>
   /**
    * Write multiple bytes into a path.
    *
@@ -671,7 +693,7 @@ export declare class Operator {
    * });
    * ```
    */
-  writeSync(path: string, content: Buffer | string, options?: WriteOptions | undefined | null): Metadata
+  writeSync(path: string, content: Uint8Array | string, options?: WriteOptions | undefined | null): Metadata
   /**
    * Copy file according to given `from` and `to` path.
    *
@@ -879,6 +901,13 @@ export declare class Operator {
    */
   deleteSync(path: string, options?: DeleteOptions | undefined | null): void
   /**
+   * Create a deleter that accepts paths incrementally.
+   * Await each `delete()` in order, then await `close()` to finish all accepted deletions.
+   */
+  deleter(options?: DeleterOptions | undefined | null): Promise<Deleter>
+  /** Create a blocking deleter. Call `close()` to finish all accepted deletions. */
+  deleterSync(options?: DeleterOptions | undefined | null): BlockingDeleter
+  /**
    * Remove given paths.
    *
    * ### Notes
@@ -941,8 +970,8 @@ export declare class Operator {
    * ```javascript
    * const list = await op.list("path/to/dir/");
    * for (let entry of list) {
-   *   let meta = await op.stat(entry.path);
-   *   if (meta.isFile) {
+   *   let meta = await op.stat(entry.path());
+   *   if (meta.isFile()) {
    *     // do something
    *   }
    * }
@@ -955,8 +984,8 @@ export declare class Operator {
    * ```javascript
    * const list = await op.list("path/to/dir/", { recursive: true });
    * for (let entry of list) {
-   *   let meta = await op.stat(entry.path);
-   *   if (meta.isFile) {
+   *   let meta = await op.stat(entry.path());
+   *   if (meta.isFile()) {
    *     // do something
    *   }
    * }
@@ -976,8 +1005,8 @@ export declare class Operator {
    * ```javascript
    * const list = op.listSync("path/to/dir/");
    * for (let entry of list) {
-   *   let meta = op.statSync(entry.path);
-   *   if (meta.isFile) {
+   *   let meta = op.statSync(entry.path());
+   *   if (meta.isFile()) {
    *     // do something
    *   }
    * }
@@ -992,7 +1021,7 @@ export declare class Operator {
    * for (let entry of list) {
    *   let path = entry.path();
    *   let meta = entry.metadata();
-   *   if (meta.isFile) {
+   *   if (meta.isFile()) {
    *     // do something
    *   }
    * }
@@ -1080,7 +1109,7 @@ export declare class Operator {
    * });
    * ```
    */
-  presignRead(path: string, expires: number, options?: Omit<ReadOptions, 'chunk' | 'concurrent' | 'gap' | 'contentLengthHint' | 'limit'> | undefined | null): Promise<PresignedRequest>
+  presignRead(path: string, expires: number, options?: Omit<ReadOptions, 'chunk' | 'concurrent' | 'contentLengthHint' | 'limit'> | undefined | null): Promise<PresignedRequest>
   /**
    * Get a presigned write request. Send the returned headers with the upload.
    * If you supply a checksum, pass the precomputed digest of the full file.
@@ -1095,7 +1124,7 @@ export declare class Operator {
    * await fetch(req.url, { method: req.method, headers: req.headers, body: data });
    * ```
    */
-  presignWrite(path: string, expires: number, options?: (Omit<WriteOptions, 'chunk' | 'concurrent' | 'append' | 'expires' | 'checksum'> & { checksum?: Checksum }) | undefined | null): Promise<PresignedRequest>
+  presignWrite(path: string, expires: number, options?: (Omit<WriteOptions, 'chunk' | 'concurrent' | 'append' | 'expires' | 'checksum'> & { checksum?: Exclude<WriteOptions['checksum'], string> }) | undefined | null): Promise<PresignedRequest>
   /**
    * Get a presigned stat request.
    *
@@ -1136,7 +1165,7 @@ export declare class Reader {
    *
    * Wait for the promise to settle before accessing the buffer again.
    */
-  read(buf: Buffer): Promise<bigint>
+  read(buf: Uint8Array): Promise<bigint>
   /**
    * Read up to `maxBytes` bytes from the same cursor as `read`.
    *
@@ -1275,7 +1304,7 @@ export declare class Writer {
    * await writer.close();
    * ```
    */
-  write(content: Buffer | string): Promise<void>
+  write(content: Uint8Array | string): Promise<void>
   /**
    * Close this writer.
    *
@@ -1742,7 +1771,7 @@ export interface DeleteOptions {
 }
 
 /**
- * Options for `remove()` and `removeSync()`.
+ * Options for `deleter()`, `deleterSync()`, `remove()` and `removeSync()`.
  *
  * # Groups
  * - Execution: `concurrent`.
@@ -1861,6 +1890,52 @@ export interface ListOptions {
   glob?: string
 }
 
+/** A structured, redacted operation logging event. */
+export interface LogEvent {
+  /** Event severity: `debug`, `warn`, or `error`. */
+  level: 'debug' | 'warn' | 'error'
+  /** Scheme of the service that handled the operation. */
+  service: string
+  /** Name of the service that handled the operation. */
+  name: string
+  /** Operation name, such as `read` or `write`. */
+  operation: string
+  /** Event message, such as `started`, `finished`, or `failed`. */
+  message: string
+  /** Error kind when the event reports a failed operation. */
+  errorKind?: ErrorKind
+}
+
+/** Options for [`LoggingLayer`]. */
+export interface LoggingLayerOptions {
+  /**
+   * Called on the Node.js event loop for each operation event at or above `level`.
+   *
+   * Events carry only structured, redacted fields: object paths and raw
+   * errors or context are never forwarded.
+   */
+  onLog?: (event: LogEvent) => void
+  /** Minimum severity to emit: `debug`, `warn`, or `error`. Defaults to `debug`. */
+  level?: LogLevel | 'debug' | 'warn' | 'error'
+  /**
+   * Write formatted events to a standalone sink.
+   *
+   * `true` or `'stderr'` writes to stderr, which is the default target.
+   * A `file:///path` URL appends to that file.
+   */
+  output?: boolean | 'stderr' | `file://${string}`
+}
+
+/** Severity of a logging event. */
+export declare enum LogLevel {
+  /** Normal operation lifecycle events. */
+  Debug = 'debug',
+  /** Expected errors. */
+  Warn = 'warn',
+  /** Unexpected errors. */
+  Error = 'error'
+}
+
 /** PresignedRequest is a presigned request return by `presign`. */
 export interface PresignedRequest {
   /** HTTP method of this request. */
@@ -1940,13 +2015,6 @@ export interface ReaderOptions {
    * values can increase memory use.
    */
   prefetch?: number
-  /**
-   * Readers returned by `reader()` and `readerSync()` read the whole file as one range, so
-   * `gap`, which merges nearby ranges, has no effect.
-   *
-   * A negative value, or one above `2^64 - 1`, fails the operation.
-   */
-  gap?: bigint
   /**
    * Read only when the file has this exact ETag.
    *
@@ -2099,12 +2167,6 @@ export interface ReadOptions {
    * fails the read with an error of kind `Unsupported`.
    */
   chunk?: number
-  /**
-   * Each call to `read()` or `readSync()` reads a single byte range, so `gap` has no effect.
-   *
-   * A negative value, or one above `2^64 - 1`, fails the operation.
-   */
-  gap?: bigint
   /**
    * Read from this byte offset instead of from the start of the file.
    *
@@ -2802,5 +2864,5 @@ export interface WriteOptions {
    *
    * See the [checksum specification](https://opendal.apache.org/docs/specifications/checksum/).
    */
-  checksum?: 'any' | Checksum['algorithm'] | Checksum
+  checksum?: 'any' | Checksum['algorithm'] | (Omit<Checksum, 'value'> & { value: Uint8Array })
 }

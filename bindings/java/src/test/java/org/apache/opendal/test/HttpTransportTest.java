@@ -121,8 +121,9 @@ public class HttpTransportTest {
         }
     }
 
-    @Test
-    void testConfiguredHttpTransportWithExplicitExecutor() throws Exception {
+    @ParameterizedTest(name = "fromUri={0}")
+    @ValueSource(booleans = {false, true})
+    void testConfiguredHttpTransportWithExplicitExecutor(boolean fromUri) throws Exception {
         final byte[] content = "Hello from the proxy!".getBytes(StandardCharsets.UTF_8);
         final AtomicReference<URI> requestTarget = new AtomicReference<>();
         server.createContext("/", exchange -> {
@@ -136,7 +137,9 @@ public class HttpTransportTest {
         });
         final String endpoint = "http://127.0.0.1:1";
         final Map<String, String> config = new HashMap<>();
-        config.put("endpoint", endpoint);
+        if (!fromUri) {
+            config.put("endpoint", endpoint);
+        }
         config.put(
                 "context.http.proxy", "http://127.0.0.1:" + server.getAddress().getPort());
         config.put("layers", "tracing,concurrent_limit,timeout");
@@ -146,7 +149,9 @@ public class HttpTransportTest {
         // Bound the native task as well as the test's wait for completion.
         config.put("layer.timeout.io_timeout", "5s");
         try (final AsyncExecutor executor = AsyncExecutor.createTokioExecutor(1);
-                final AsyncOperator async = AsyncOperator.of("http", config, executor)) {
+                final AsyncOperator async = fromUri
+                        ? AsyncOperator.fromUri(endpoint, config, executor)
+                        : AsyncOperator.of("http", config, executor)) {
             assertThat(async.read("context-replay.txt").get(10, TimeUnit.SECONDS))
                     .isEqualTo(content);
             assertThat(requestTarget.get()).isEqualTo(URI.create(endpoint + "/context-replay.txt"));

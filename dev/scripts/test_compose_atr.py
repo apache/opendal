@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import base64
 import hashlib
 import os
 import subprocess
@@ -32,6 +33,7 @@ class ComposeTests(unittest.TestCase):
         first = lifecycle.Candidate("0.60.0-rc.1", "a" * 40)
         second = lifecycle.Candidate("0.60.0-rc.2", "b" * 40)
         core = "apache-opendal-core-0.60.0-src.tar.gz"
+        rust = "apache-opendal-rust-0.60.0-src.tar.gz"
         old = "apache-opendal-bindings-c-1.0.0-src.tar.gz"
         new = "apache-opendal-bindings-c-1.0.1-src.tar.gz"
         removed = "apache-opendal-bindings-test-0.1.0-src.tar.gz"
@@ -99,7 +101,7 @@ class ComposeTests(unittest.TestCase):
             ):
                 for candidate, names, number in [
                     (first, (core, old, removed), "00004"),
-                    (second, (core, new), "00009"),
+                    (second, (rust, new), "00009"),
                 ]:
                     bundle = root / candidate.rc
                     bundle.mkdir()
@@ -113,7 +115,17 @@ class ComposeTests(unittest.TestCase):
                                 if candidate == first
                                 else (1700002000, 1700002000),
                             )
+                    inventory = (
+                        'make_package("core", "0.60.0")\nmake_package("bindings/c", "1.0.0")\n'
+                        'make_package("bindings/test", "0.1.0")'
+                        if candidate == first else
+                        'make_package("rust", "0.60.0")\nmake_package("bindings/c", "1.0.1")'
+                    )
+                    status.return_value = {"content": base64.b64encode(inventory.encode())}
                     compose.compose(candidate, bundle)
+                    status.assert_any_call(
+                        f"repos/{lifecycle.REPO}/contents/dev/src/release/package.rs?ref={candidate.sha}"
+                    )
                     self.assertEqual(registered[-1], candidate.sha)
                     self.assertEqual(
                         set(revisions[number]), {p.name for p in bundle.iterdir()}

@@ -23,7 +23,7 @@ version = "0.1.0"
 [dependencies]
 anyhow = "1.0"
 flutter_rust_bridge = "=2.13.0"
-opendal = { path = "../../../core", features = [
+opendal = { path = "../../../rust/opendal", features = [
   "blocking",
 
   # These are default features before v0.46. TODO: change to optional features
@@ -34,7 +34,6 @@ opendal = { path = "../../../core", features = [
   "services-gcs",
   "services-ghac",
   "services-http",
-  "services-ipmfs",
   "services-memory",
   "services-minio",
   "services-obs",

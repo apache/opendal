@@ -18,12 +18,14 @@
 """Stage one complete signed candidate and bind its ATR revision to the Git RC."""
 
 import argparse
+import base64
 import hashlib
 import subprocess
 import tempfile
 import time
 from pathlib import Path
 
+from release_inventory import parse_package_versions, rust_package
 from release_lifecycle import (
     ATR,
     REPO,
@@ -39,7 +41,12 @@ from release_lifecycle import (
 )
 
 
-def signed_manifest(directory, version):
+def signed_manifest(directory, candidate):
+    # Compose runs from the workflow revision, which can postdate the candidate.
+    source = api(f"repos/{REPO}/contents/dev/src/release/package.rs?ref={candidate.sha}")
+    packages = parse_package_versions(base64.b64decode(source["content"]).decode())
+    if packages[rust_package(packages)] != candidate.version:
+        raise ValueError("candidate version differs from Rust source package")
     files = {}
     for path in directory.iterdir():
         if path.is_symlink() or not path.is_file():
@@ -48,8 +55,11 @@ def signed_manifest(directory, version):
             files[path.name] = (
                 "sha3-256:" + hashlib.file_digest(stream, "sha3_256").hexdigest()
             )
-    archives = {name for name in files if name.endswith("-src.tar.gz")}
-    if f"apache-opendal-core-{version}-src.tar.gz" not in archives or set(files) != {
+    archives = {
+        f"apache-opendal-{path.replace('/', '-')}-{version}-src.tar.gz"
+        for path, version in packages.items()
+    }
+    if set(files) != {
         name + suffix for name in archives for suffix in ("", ".asc", ".sha512")
     }:
         raise ValueError(
@@ -125,7 +135,7 @@ def accepted_revision(candidate, files, previous):
 def compose(candidate, directory):
     if ref_sha("tags", f"v{candidate.rc}") != candidate.sha:
         raise ValueError(f"Git tag v{candidate.rc} does not identify {candidate.sha}")
-    files = signed_manifest(directory, candidate.version)
+    files = signed_manifest(directory, candidate)
     if atr_release(candidate.rc, optional=True) is not None:
         raise ValueError(
             f"Finish or withdraw the existing ATR candidate {candidate.rc} before preparing a new Git RC"

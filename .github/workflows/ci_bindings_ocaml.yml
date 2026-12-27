@@ -25,8 +25,8 @@ on:
     branches:
       - main
     paths:
-      - "core/core/src/types/capability.rs"
-      - "core/core/src/types/metadata.rs"
+      - "rust/core/src/types/capability.rs"
+      - "rust/core/src/types/metadata.rs"
       - "dev/src/generate/**"
       - "bindings/ocaml/**"
       - ".github/actions/setup-ocaml/**"

@@ -43,8 +43,8 @@ end.freeze
 
 desc "Copy core files for compilation"
 task :copy_core do
-  core_dir = "../../core"
-  distributed_core_dir = "core"
+  core_dir = "../../rust"
+  distributed_core_dir = "rust"
   core_entries = (Dir.children(core_dir) - ["target"]).map { |entry| File.join(core_dir, entry) }
 
   FileUtils.rm_rf(distributed_core_dir, secure: true)
@@ -53,7 +53,7 @@ task :copy_core do
   sh "cp", "-RL", *core_entries, distributed_core_dir
 
   cargo_toml = File.read("Cargo.toml")
-  if cargo_toml.gsub!('path = "../../core"', 'path = "core"')
+  if cargo_toml.gsub!('path = "../../rust/opendal"', 'path = "rust/opendal"')
     File.write("Cargo.toml", cargo_toml)
   end
 end

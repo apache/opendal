@@ -84,6 +84,18 @@ impl {{ o.c_name }} {
             opts.inner.range = BytesRange::new(offset, None);
         }
     }
+{% for line in f.range_suffix_setter_doc %}
+    ///{{ " " ~ line if line else "" }}
+{%- endfor %}
+    #[no_mangle]
+    pub unsafe extern "C" fn {{ o.c_name }}_set_range_suffix(
+        opts: *mut {{ o.c_name }},
+        length: u64,
+    ) {
+        if let Some(opts) = opts.as_mut() {
+            opts.inner.range = BytesRange::suffix(length);
+        }
+    }
 {%- elif f.repr == "metadata_pairs" %}
     pub unsafe extern "C" fn {{ o.c_name }}_set_{{ f.name }}(
         opts: *mut {{ o.c_name }},

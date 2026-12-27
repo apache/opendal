@@ -27,7 +27,7 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-from release_inventory import parse_package_versions
+from release_inventory import parse_package_versions, rust_package
 
 ROOT = Path(__file__).resolve().parents[2]
 KEYS = "https://downloads.apache.org/opendal/KEYS"
@@ -70,7 +70,7 @@ def validate(bundle, candidate, rc):
     if len(report["runs"]) != 2 or report["runs"][0] != report["runs"][1]:
         raise ValueError("source reproduction failed")
     files = report["runs"][0]
-    # Use the package allowlist from the workflow checkout.
+    # The signing job checks out the pinned candidate.
     inventory = (ROOT / "dev/src/release/package.rs").read_text()
     packages = parse_package_versions(inventory)
     remaining = {path.replace("/", "-") for path in packages}
@@ -81,8 +81,8 @@ def validate(bundle, candidate, rc):
         if not match or match[1] not in remaining:
             raise ValueError("unexpected or duplicate source package")
         remaining.remove(match[1])
-        if match[1] == "core" and match[2] != rc.split("-rc.")[0]:
-            raise ValueError("RC version differs from the core source package")
+        if match[1] == rust_package(packages) and match[2] != rc.split("-rc.")[0]:
+            raise ValueError("RC version differs from the Rust source package")
         path = bundle / name
         if (
             path.is_symlink()

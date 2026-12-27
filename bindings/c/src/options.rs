@@ -261,6 +261,7 @@ impl opendal_list_options {
 /// @see opendal_stat_options_set_override_content_type
 /// @see opendal_stat_options_set_override_cache_control
 /// @see opendal_stat_options_set_override_content_disposition
+/// @see opendal_stat_options_set_checksum
 #[derive(Default)]
 pub struct opendal_stat_options {
     inner: options::StatOptions,
@@ -567,6 +568,27 @@ impl opendal_stat_options {
             } else {
                 Some(copy_option_string(override_content_disposition, field_name))
             };
+        }
+    }
+
+    /// \brief Set `checksum`.
+    ///
+    /// Request full-file checksum metadata when the service can provide it.
+    ///
+    /// This hint defaults to `false`. Services can ignore it or return checksum
+    /// metadata by default. OpenDAL does not read object data to obtain it.
+    ///
+    /// See the checksum specification.
+    ///
+    /// @param opts The opendal_stat_options to modify, or NULL for a no-op.
+    /// @param checksum The value to set.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_stat_options_set_checksum(
+        opts: *mut opendal_stat_options,
+        checksum: bool,
+    ) {
+        if let Some(opts) = opts.as_mut() {
+            opts.inner.checksum = checksum;
         }
     }
 
@@ -969,6 +991,7 @@ impl opendal_deleter_options {
 /// @see opendal_read_options_free
 /// @see opendal_read_options_set_range
 /// @see opendal_read_options_set_range_from
+/// @see opendal_read_options_set_range_suffix
 /// @see opendal_read_options_set_limit
 /// @see opendal_read_options_set_version
 /// @see opendal_read_options_set_if_match
@@ -979,7 +1002,6 @@ impl opendal_deleter_options {
 /// @see opendal_read_options_set_if_unmodified_since
 /// @see opendal_read_options_set_concurrent
 /// @see opendal_read_options_set_chunk
-/// @see opendal_read_options_set_gap
 /// @see opendal_read_options_set_content_length_hint
 /// @see opendal_read_options_set_override_content_type
 /// @see opendal_read_options_set_override_cache_control
@@ -1045,6 +1067,25 @@ impl opendal_read_options {
     ) {
         if let Some(opts) = opts.as_mut() {
             opts.inner.range = BytesRange::new(offset, None);
+        }
+    }
+
+    /// \brief Read the last `length` bytes of the file.
+    ///
+    /// If the file is shorter, the read returns the whole file. A length of zero
+    /// returns an empty buffer after option and capability validation without
+    /// accessing storage. The last range setting wins. A read limit applies from
+    /// the start of the selected suffix.
+    ///
+    /// @param opts The opendal_read_options to modify, or NULL for a no-op.
+    /// @param length The number of bytes to read.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_read_options_set_range_suffix(
+        opts: *mut opendal_read_options,
+        length: u64,
+    ) {
+        if let Some(opts) = opts.as_mut() {
+            opts.inner.range = BytesRange::suffix(length);
         }
     }
 
@@ -1325,9 +1366,12 @@ impl opendal_read_options {
     /// based on their own needs.
     /// `0` has the same behavior as leaving it unset.
     ///
-    /// A chunked open-ended read stats the file to learn its length unless
-    /// `content_length_hint` is set. The stat carries the requested version and
-    /// conditions and requires their corresponding stat capabilities.
+    /// A chunked open-ended or nonempty suffix read can stat the file to learn
+    /// its length. The stat carries the requested version and conditions and
+    /// requires their corresponding capabilities. A configured
+    /// `content_length_hint` supplies the length directly. If a native suffix
+    /// read cannot obtain a length, OpenDAL streams the requested suffix in a
+    /// single request.
     ///
     /// @param opts The opendal_read_options to modify, or NULL for a no-op.
     /// @param chunk The value to set.
@@ -1338,23 +1382,6 @@ impl opendal_read_options {
     ) {
         if let Some(opts) = opts.as_mut() {
             opts.inner.chunk = Some(chunk);
-        }
-    }
-
-    /// \brief Set `gap`.
-    ///
-    /// A read selects one byte range, so `gap`, which merges nearby ranges, has
-    /// no effect.
-    ///
-    /// @param opts The opendal_read_options to modify, or NULL for a no-op.
-    /// @param gap The value to set.
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_read_options_set_gap(
-        opts: *mut opendal_read_options,
-        gap: usize,
-    ) {
-        if let Some(opts) = opts.as_mut() {
-            opts.inner.gap = Some(gap);
         }
     }
 
@@ -1516,7 +1543,6 @@ impl opendal_read_options {
 /// @see opendal_reader_options_set_content_length_hint
 /// @see opendal_reader_options_set_concurrent
 /// @see opendal_reader_options_set_chunk
-/// @see opendal_reader_options_set_gap
 /// @see opendal_reader_options_set_prefetch
 #[derive(Default)]
 pub struct opendal_reader_options {
@@ -1818,23 +1844,6 @@ impl opendal_reader_options {
     ) {
         if let Some(opts) = opts.as_mut() {
             opts.inner.chunk = Some(chunk);
-        }
-    }
-
-    /// \brief Set `gap`.
-    ///
-    /// The reader reads the whole file as one range, so `gap`, which merges nearby
-    /// ranges, has no effect.
-    ///
-    /// @param opts The opendal_reader_options to modify, or NULL for a no-op.
-    /// @param gap The value to set.
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_reader_options_set_gap(
-        opts: *mut opendal_reader_options,
-        gap: usize,
-    ) {
-        if let Some(opts) = opts.as_mut() {
-            opts.inner.gap = Some(gap);
         }
     }
 

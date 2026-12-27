@@ -20,7 +20,7 @@
 import fs from 'fs'
 
 const files = ['generated.js', 'generated.d.ts']
-const runtimeEnums = ['EntryMode', 'ErrorKind']
+const runtimeEnums = ['EntryMode', 'ErrorKind', 'LogLevel']
 const licenseHeader = `/*
  * Licensed to the Apache Software Foundation (ASF) under one
  * or more contributor license agreements.  See the NOTICE file

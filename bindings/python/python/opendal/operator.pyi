@@ -793,7 +793,6 @@ class AsyncOperator:
         version: str | None = None,
         concurrent: SupportsIndex | None = None,
         chunk: SupportsIndex | None = None,
-        gap: SupportsIndex | None = None,
         offset: SupportsIndex | None = None,
         prefetch: SupportsIndex | None = None,
         size: SupportsIndex | None = None,
@@ -827,8 +826,6 @@ class AsyncOperator:
             `chunk`.
         chunk : int, optional
             The size of each chunk.
-        gap : int, optional
-            Has no effect, because `read()` reads a single byte range.
         offset : int, optional
             The byte offset to start reading from. Defaults to the start of
             the file.
@@ -1976,7 +1973,6 @@ class Operator:
         version: str | None = None,
         concurrent: SupportsIndex | None = None,
         chunk: SupportsIndex | None = None,
-        gap: SupportsIndex | None = None,
         offset: SupportsIndex | None = None,
         prefetch: SupportsIndex | None = None,
         size: SupportsIndex | None = None,
@@ -2010,8 +2006,6 @@ class Operator:
             `chunk`.
         chunk : int, optional
             The size of each chunk.
-        gap : int, optional
-            Has no effect, because `read()` reads a single byte range.
         offset : int, optional
             The byte offset to start reading from. Defaults to the start of
             the file.

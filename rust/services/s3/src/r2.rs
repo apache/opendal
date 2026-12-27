@@ -1,0 +1,299 @@
+// Licensed to the Apache Software Foundation (ASF) under one
+// or more contributor license agreements.  See the NOTICE file
+// distributed with this work for additional information
+// regarding copyright ownership.  The ASF licenses this file
+// to you under the Apache License, Version 2.0 (the
+// "License"); you may not use this file except in compliance
+// with the License.  You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+use std::fmt::Debug;
+
+use opendal_core::Builder;
+use opendal_core::Result;
+use opendal_core::raw::Service;
+
+use crate::R2_SCHEME;
+use crate::config::S3Config;
+use crate::preset;
+use crate::r2_config::R2Config;
+
+/// Builds a Cloudflare R2 service with provider-specific configuration.
+#[doc = include_str!("r2.md")]
+#[derive(Default)]
+pub struct R2Builder {
+    config: R2Config,
+}
+
+impl Debug for R2Builder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("R2Builder")
+            .field("config", &self.config)
+            .finish_non_exhaustive()
+    }
+}
+
+impl R2Builder {
+    pub(crate) fn from_config(config: R2Config) -> Self {
+        Self { config }
+    }
+
+    /// Set the root within the bucket.
+    pub fn root(mut self, root: &str) -> Self {
+        self.config.root = if root.is_empty() {
+            None
+        } else {
+            Some(root.to_string())
+        };
+        self
+    }
+
+    /// Set the bucket name.
+    pub fn bucket(mut self, bucket: &str) -> Self {
+        self.config.bucket = bucket.to_string();
+        self
+    }
+
+    /// Set the Cloudflare account ID used to derive the endpoint.
+    ///
+    /// The account ID must be a single lowercase DNS label.
+    pub fn account_id(mut self, account_id: &str) -> Self {
+        self.config.account_id = Some(account_id.to_string());
+        self
+    }
+
+    /// Set the R2 jurisdiction to `eu`, `fedramp`, or `us`.
+    ///
+    /// Use with [`Self::account_id`] to derive the endpoint.
+    pub fn jurisdiction(mut self, jurisdiction: &str) -> Self {
+        self.config.jurisdiction = Some(jurisdiction.to_string());
+        self
+    }
+
+    /// Set an explicit HTTP(S) base endpoint.
+    pub fn endpoint(mut self, endpoint: &str) -> Self {
+        self.config.endpoint = Some(endpoint.to_string());
+        self
+    }
+
+    /// Set the access key ID.
+    pub fn access_key_id(mut self, access_key_id: &str) -> Self {
+        self.config.access_key_id = Some(access_key_id.to_string());
+        self
+    }
+
+    /// Set the secret access key.
+    pub fn secret_access_key(mut self, secret_access_key: &str) -> Self {
+        self.config.secret_access_key = Some(secret_access_key.to_string());
+        self
+    }
+
+    /// Set the session token for temporary credentials.
+    pub fn session_token(mut self, session_token: &str) -> Self {
+        self.config.session_token = Some(session_token.to_string());
+        self
+    }
+
+    /// Disable loading credentials from AWS environment variables and shared profile files.
+    ///
+    /// Set both [`Self::access_key_id`] and [`Self::secret_access_key`] to sign requests.
+    pub fn disable_config_load(mut self) -> Self {
+        self.config.disable_config_load = true;
+        self
+    }
+}
+
+impl Builder for R2Builder {
+    type Config = R2Config;
+
+    fn build(self) -> Result<impl Service> {
+        let R2Config {
+            root,
+            bucket,
+            account_id,
+            jurisdiction,
+            endpoint,
+            access_key_id,
+            secret_access_key,
+            session_token,
+            disable_config_load,
+        } = self.config;
+
+        preset::validate_required(&bucket, R2_SCHEME, "bucket must not be empty")?;
+        preset::validate_optional(
+            account_id.as_deref(),
+            R2_SCHEME,
+            "account_id must not be empty when set",
+        )?;
+        preset::validate_optional(
+            jurisdiction.as_deref(),
+            R2_SCHEME,
+            "jurisdiction must not be empty when set",
+        )?;
+        preset::validate_optional(
+            endpoint.as_deref(),
+            R2_SCHEME,
+            "endpoint must not be empty when set",
+        )?;
+
+        let endpoint = match (account_id.as_deref(), endpoint) {
+            (Some(account_id), None) => {
+                let account_id = preset::dns_label(account_id, R2_SCHEME, "account_id")?;
+                match jurisdiction.as_deref() {
+                    None => format!("https://{account_id}.r2.cloudflarestorage.com"),
+                    Some(jurisdiction @ ("eu" | "fedramp" | "us")) => {
+                        format!("https://{account_id}.{jurisdiction}.r2.cloudflarestorage.com")
+                    }
+                    Some(_) => {
+                        return Err(preset::config_error(
+                            R2_SCHEME,
+                            "jurisdiction must be one of eu, fedramp, or us",
+                        ));
+                    }
+                }
+            }
+            (None, Some(endpoint)) if jurisdiction.is_none() => endpoint,
+            (None, Some(_)) => {
+                return Err(preset::config_error(
+                    R2_SCHEME,
+                    "jurisdiction requires account_id and cannot be used with endpoint",
+                ));
+            }
+            (Some(_), Some(_)) => {
+                return Err(preset::config_error(
+                    R2_SCHEME,
+                    "account_id and endpoint are mutually exclusive",
+                ));
+            }
+            (None, None) => {
+                return Err(preset::config_error(
+                    R2_SCHEME,
+                    "exactly one of account_id and endpoint is required",
+                ));
+            }
+        };
+
+        let config = S3Config {
+            root,
+            bucket,
+            access_key_id,
+            secret_access_key,
+            session_token,
+            disable_config_load,
+            ..Default::default()
+        };
+        let connection = preset::Connection {
+            endpoint,
+            region: "auto".to_owned(),
+            virtual_host_style: false,
+        };
+        connection.build(config, R2_SCHEME)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use opendal_core::ErrorKind;
+    use opendal_core::Operator;
+
+    use super::*;
+
+    #[test]
+    fn rejects_invalid_endpoint_and_jurisdiction_combinations() {
+        let cases = [
+            R2Builder::default().bucket("bucket"),
+            R2Builder::default()
+                .bucket("bucket")
+                .account_id("account")
+                .endpoint("https://example.com"),
+            R2Builder::default()
+                .bucket("bucket")
+                .endpoint("https://example.com")
+                .jurisdiction("eu"),
+            R2Builder::default()
+                .bucket("bucket")
+                .account_id("account")
+                .jurisdiction("invalid"),
+        ];
+
+        for builder in cases {
+            assert_eq!(
+                Operator::new(builder).unwrap_err().kind(),
+                ErrorKind::ConfigInvalid
+            );
+        }
+    }
+
+    #[test]
+    fn accepts_valid_account_labels() {
+        for account_id in ["example-account", "0", &"a".repeat(63)] {
+            Operator::new(
+                R2Builder::default()
+                    .bucket("bucket")
+                    .account_id(account_id)
+                    .jurisdiction("eu"),
+            )
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_account_labels() {
+        for account_id in [
+            "example.test/path",
+            "account/path",
+            "account@host",
+            "account?query",
+            "account#fragment",
+            "account name",
+            "account.name",
+            "account_name",
+            "Account",
+            "-account",
+            "account-",
+            &"a".repeat(64),
+        ] {
+            let builder = || R2Builder::default().bucket("bucket").account_id(account_id);
+            for builder in [builder(), builder().jurisdiction("eu")] {
+                let err = Operator::new(builder).unwrap_err();
+                assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+                assert!(err.to_string().contains("account_id"));
+                assert!(!err.to_string().contains(account_id));
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_incomplete_credentials() {
+        let err = Operator::new(
+            R2Builder::default()
+                .bucket("bucket")
+                .account_id("account")
+                .session_token("token"),
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        assert!(err.to_string().contains("session_token requires both"));
+    }
+
+    #[test]
+    fn reports_r2_scheme() {
+        let operator = Operator::new(
+            R2Builder::default()
+                .bucket("bucket")
+                .account_id("account")
+                .access_key_id("access")
+                .secret_access_key("secret"),
+        )
+        .unwrap();
+        assert_eq!(operator.info().scheme(), R2_SCHEME);
+    }
+}

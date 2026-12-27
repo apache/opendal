@@ -68,12 +68,6 @@ enum FileState {
 struct IoHandle {
     state: FileState,
     fmode: FMode,
-    #[allow(dead_code)]
-    external_encoding_name: Option<String>,
-    #[allow(dead_code)]
-    internal_encoding_name: Option<String>,
-    #[allow(dead_code)]
-    encoding_flags: i32,
 }
 
 pub fn format_io_error(ruby: &Ruby, err: std::io::Error) -> Error {
@@ -92,8 +86,7 @@ impl Io {
         mut permission: Value,
         kwargs: RHash,
     ) -> Result<Self, Error> {
-        let (_open_flags, fmode, encoding) =
-            ruby.io_extract_modeenc(&mut mode, &mut permission, &kwargs)?;
+        let (_, fmode, _) = ruby.io_extract_modeenc(&mut mode, &mut permission, &kwargs)?;
 
         // `OpenDal::IO` is unidirectional, so read-write modes (`r+`, `w+`,
         // `a+`) have no valid mapping: silently dropping either half could
@@ -140,13 +133,7 @@ impl Io {
                 ));
             };
 
-        Ok(Self(RefCell::new(IoHandle {
-            state,
-            fmode,
-            external_encoding_name: encoding.external.map(|e| e.to_string()),
-            internal_encoding_name: encoding.internal.map(|e| e.to_string()),
-            encoding_flags: encoding.flags,
-        })))
+        Ok(Self(RefCell::new(IoHandle { state, fmode })))
     }
 
     /// @yard

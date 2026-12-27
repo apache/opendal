@@ -54,8 +54,6 @@ class Scheme:
     IbmCos: Final[Scheme]
     IdriveE2: Final[Scheme]
     Ionos: Final[Scheme]
-    Ipfs: Final[Scheme]
-    Ipmfs: Final[Scheme]
     Koofr: Final[Scheme]
     LakefsS3: Final[Scheme]
     Memcached: Final[Scheme]

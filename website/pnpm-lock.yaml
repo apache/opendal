@@ -81,8 +81,8 @@ importers:
         specifier: ^1.9.0
         version: 1.9.0
       three:
-        specifier: ^0.187.0
-        version: 0.187.0
+        specifier: ^0.188.0
+        version: 0.188.0
       unified:
         specifier: ^11.0.5
         version: 11.0.5
@@ -5805,8 +5805,8 @@ packages:
     peerDependencies:
       tslib: ^2
 
-  three@0.187.0:
-    resolution: {integrity: sha512-Qiu7R+Cmh8CstZsY1uJOSWnVlfo7ZtNLV7mF8Jltk3LB3AtDu9cRZlcnRKkAk8Y4z6KKw35z7Y7Urd7jWY8etA==}
+  three@0.188.0:
+    resolution: {integrity: sha512-GaivmqgAanchd5Jcw3qV2BY6HwWjkJsYDIuG7MHFNAiVFqrJJjgUtZR+wfCNNIfoWb7pFGcI5nywzfeyvCamYg==}
 
   thunky@1.1.0:
     resolution: {integrity: sha512-eHY7nBftgThBqOyHGVN+l8gF0BucP09fMo0oO/Lb0w1OF80dJv+lDVpXG60WMQvkcxAkNybKsrEIE3ZtKGmPrA==}
@@ -14675,7 +14675,7 @@ snapshots:
     dependencies:
       tslib: 2.9.1
 
-  three@0.187.0: {}
+  three@0.188.0: {}
 
   thunky@1.1.0: {}
 

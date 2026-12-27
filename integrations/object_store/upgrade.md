@@ -18,7 +18,7 @@ gaps, or batch ranges so each merged span fits.
 For sequential reads, call `ObjectStoreExt::get_range` for each range. That
 path acquires quota as it delivers bytes and can stream ranges larger than
 `burst`.
-See the [core throttle migration](https://github.com/apache/opendal/blob/main/core/core/src/docs/upgrade.md#throttlelayer-read-admission).
+See the [core throttle migration](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#throttlelayer-read-admission).
 
 ## Crypto provider for request signing
 
@@ -26,7 +26,7 @@ See the [core throttle migration](https://github.com/apache/opendal/blob/main/co
 build with `default-features = false` and your service needs cryptography for
 signing or credential loading, enable `reqsign-rustcrypto` explicitly or
 install a process-wide crypto provider before building the operator. See the
-[OpenDAL crypto provider migration](https://github.com/apache/opendal/blob/main/core/core/src/docs/upgrade.md#reqsign-021-and-crypto-providers)
+[OpenDAL crypto provider migration](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#reqsign-021-and-crypto-providers)
 for setup instructions.
 
 # Upgrade to v0.60

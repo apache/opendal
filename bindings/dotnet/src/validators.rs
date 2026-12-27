@@ -16,7 +16,6 @@
 // under the License.
 
 pub mod layer;
-pub mod options;
 
 use crate::error::OpenDALError;
 use crate::utils::config_invalid_error;
@@ -44,13 +43,18 @@ pub(crate) fn validate_positive_finite_f32(value: f32, field: &str) -> Result<()
     Ok(())
 }
 
-pub(crate) fn validate_checked_add_u64(
-    left: u64,
-    right: u64,
-    context: &str,
-) -> Result<u64, OpenDALError> {
-    left.checked_add(right)
-        .ok_or_else(|| config_invalid_error(format!("{context} overflow")))
+pub(crate) fn validate_read_range_end(
+    offset: u64,
+    length: Option<u64>,
+) -> Result<Option<u64>, OpenDALError> {
+    let Some(length) = length else {
+        return Ok(None);
+    };
+
+    offset
+        .checked_add(length)
+        .map(Some)
+        .ok_or_else(|| config_invalid_error("offset + length in read options overflow"))
 }
 
 pub(crate) mod prelude {
@@ -58,5 +62,5 @@ pub(crate) mod prelude {
         validate_concurrent_limit_options, validate_retry_options, validate_throttle_options,
         validate_timeout_options,
     };
-    pub(crate) use super::options::validate_read_range_end;
+    pub(crate) use super::validate_read_range_end;
 }

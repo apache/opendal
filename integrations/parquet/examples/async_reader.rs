@@ -53,17 +53,16 @@ async fn main() {
     writer.write(&to_write).await.unwrap();
     writer.close().await.unwrap();
 
-    // gap: Allow the underlying reader to merge small IOs
-    // when the gap between multiple IO ranges is less than the threshold.
     let reader = operator
         .reader_with(path)
-        .gap(512 * 1024)
         .chunk(16 * 1024 * 1024)
         .concurrent(16)
         .await
         .unwrap();
     let content_len = operator.stat(path).await.unwrap().content_length();
-    let reader = AsyncReader::new(reader, content_len).with_prefetch_footer_size(512 * 1024);
+    let reader = AsyncReader::new(reader, content_len)
+        .with_gap(512 * 1024)
+        .with_prefetch_footer_size(512 * 1024);
     let mut stream = ParquetRecordBatchStreamBuilder::new(reader)
         .await
         .unwrap()

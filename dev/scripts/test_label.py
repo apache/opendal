@@ -343,8 +343,8 @@ class LabelTests(unittest.TestCase):
             (1000, "XXL"),
         ]:
             files = [
-                {"filename": "core/src/lib.rs", "additions": lines, "deletions": 0},
-                {"filename": "core/Cargo.lock", "additions": 10000, "deletions": 0},
+                {"filename": "rust/opendal/src/lib.rs", "additions": lines, "deletions": 0},
+                {"filename": "rust/Cargo.lock", "additions": 10000, "deletions": 0},
             ]
             labels = label.selected_labels(
                 {"category": "fix", "components": [], "breaking_change": False},

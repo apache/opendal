@@ -420,9 +420,7 @@
 #define OPENDAL_SEEK_END 2
 
 /**
- * \brief The error code for all opendal APIs in C binding.
- * \todo The error handling is not complete, the error with error message will be
- * added in the future.
+ * \brief Error codes reported in opendal_error.
  */
 typedef enum opendal_code {
   /**
@@ -652,6 +650,7 @@ typedef struct opendal_presigned_request_inner opendal_presigned_request_inner;
  * @see opendal_read_options_free
  * @see opendal_read_options_set_range
  * @see opendal_read_options_set_range_from
+ * @see opendal_read_options_set_range_suffix
  * @see opendal_read_options_set_limit
  * @see opendal_read_options_set_version
  * @see opendal_read_options_set_if_match
@@ -662,7 +661,6 @@ typedef struct opendal_presigned_request_inner opendal_presigned_request_inner;
  * @see opendal_read_options_set_if_unmodified_since
  * @see opendal_read_options_set_concurrent
  * @see opendal_read_options_set_chunk
- * @see opendal_read_options_set_gap
  * @see opendal_read_options_set_content_length_hint
  * @see opendal_read_options_set_override_content_type
  * @see opendal_read_options_set_override_cache_control
@@ -714,7 +712,6 @@ typedef struct opendal_read_options opendal_read_options;
  * @see opendal_reader_options_set_content_length_hint
  * @see opendal_reader_options_set_concurrent
  * @see opendal_reader_options_set_chunk
- * @see opendal_reader_options_set_gap
  * @see opendal_reader_options_set_prefetch
  */
 typedef struct opendal_reader_options opendal_reader_options;
@@ -798,6 +795,7 @@ typedef struct opendal_restore_options opendal_restore_options;
  * @see opendal_stat_options_set_override_content_type
  * @see opendal_stat_options_set_override_cache_control
  * @see opendal_stat_options_set_override_content_disposition
+ * @see opendal_stat_options_set_checksum
  */
 typedef struct opendal_stat_options opendal_stat_options;
 
@@ -892,7 +890,7 @@ typedef struct opendal_cancel_token {
  */
 typedef struct opendal_bytes {
   /**
-   * Pointing to the byte array on heap
+   * Pointer to the byte array, or NULL for an empty buffer.
    */
   uint8_t *data;
   /**
@@ -948,12 +946,11 @@ typedef struct opendal_lister {
 } opendal_lister;
 
 /**
- * \brief opendal_list_entry is the entry under a path, which is listed from the opendal_lister
+ * \brief An opendal_entry returned by opendal_lister_next().
  *
- * For examples, please see the comment section of opendal_operator_list()
  * @see opendal_operator_list()
- * @see opendal_list_entry_path()
- * @see opendal_list_entry_name()
+ * @see opendal_entry_path()
+ * @see opendal_entry_name()
  */
 typedef struct opendal_entry {
   /**
@@ -1047,14 +1044,10 @@ typedef struct opendal_metadata_user_metadata_pair {
  *
  * \note The opendal_operator owns an async `opendal::Operator` together with
  * the Tokio runtime handle used to drive its operations.
- *
- * \remark You may use the field `ptr` to check whether this is a NULL
- * operator.
  */
 typedef struct opendal_operator {
   /**
-   * The pointer to the internal Rust operator state.
-   * Only touch this on judging whether it is NULL.
+   * Opaque operator state managed by OpenDAL.
    */
   void *inner;
 } opendal_operator;
@@ -1262,9 +1255,10 @@ extern "C" {
 #endif // __cplusplus
 
 /**
- * Returns the C ABI version. Released ABI versions change on incompatible
- * changes, including changes to exported struct layouts. Pre-release builds
- * can report the same version across incompatible changes.
+ * Returns the C ABI version (3). Check it before resolving operation symbols.
+ * Released ABI versions change on incompatible changes, including removed
+ * symbols and changes to exported struct layouts. Pre-release builds can
+ * report the same version across incompatible changes.
  */
 uint32_t opendal_c_abi_version(void);
 
@@ -1522,6 +1516,24 @@ char *opendal_metadata_version(const struct opendal_metadata *self);
 struct opendal_metadata_user_metadata *opendal_metadata_get_user_metadata(const struct opendal_metadata *self);
 
 /**
+ * \brief Return this entry's full-file checksum, if available.
+ *
+ * @param digest Writable output for the raw digest bytes (big-endian for CRCs).
+ * The bytes outlive the metadata. Call opendal_bytes_free() before reusing
+ * the output or when done with it.
+ * @return A library-owned NUL-terminated algorithm name
+ * (crc32c, crc64nvme, crc64ecma, md5, sha1, sha256), valid while the library
+ * is loaded. If absent, returns NULL and sets *digest to empty.
+ * A NULL digest pointer returns NULL.
+ *
+ * # Safety
+ * A non-NULL digest must point to writable, properly aligned storage for
+ * one opendal_bytes that does not overlap the metadata.
+ */
+const char *opendal_metadata_checksum(const struct opendal_metadata *self,
+                                      struct opendal_bytes *digest);
+
+/**
  * \brief Return whether the path represents a file
  */
 bool opendal_metadata_is_file(const struct opendal_metadata *self);
@@ -1542,7 +1554,7 @@ const struct opendal_metadata_user_metadata_pair *opendal_metadata_user_metadata
 uintptr_t opendal_metadata_user_metadata_len(const struct opendal_metadata_user_metadata *metadata);
 
 /**
- * \brief Free the user metadata returned by opendal_metadata_user_metadata.
+ * \brief Free the user metadata returned by opendal_metadata_get_user_metadata().
  */
 void opendal_metadata_user_metadata_free(struct opendal_metadata_user_metadata *metadata);
 
@@ -1567,11 +1579,12 @@ void opendal_metadata_user_metadata_free(struct opendal_metadata_user_metadata *
 void opendal_operator_free(const struct opendal_operator *ptr);
 
 /**
- * \brief Construct an operator based on `scheme` and `options`
+ * \brief Construct an operator from a service scheme or storage URI.
  *
- * Pass service configuration and any `context.<name>.*`, `layers`, and
- * `layer.<name>.*` options as key-value pairs from trusted sources. The linked
- * library must include the selected service and configured providers.
+ * Use only trusted URIs and options. Entries in `options` override matching URI
+ * query keys. All other query settings still apply, including service,
+ * `context.<name>.*`, `layers`, and `layer.<name>.*` settings. The linked library
+ * must include the selected service and configured providers.
  *
  * The `layers` option lists layer names from inner to outer, separated by
  * commas. This constructor appends the C binding's default retry and logging
@@ -1580,12 +1593,12 @@ void opendal_operator_free(const struct opendal_operator *ptr);
  * opendal_operator_new_with_layers() with `layers` set to NULL to use only
  * the configured layers in addition to OpenDAL's core layers.
  *
- * @param scheme the service scheme you want to specify, e.g. "fs", "s3"
- * @param options the pointer to the options for this operator, it could be NULL, which means no
- * option is set
- * @param op output pointer receiving the newly allocated `opendal_operator *` on success, or NULL on failure
+ * @param scheme A service scheme such as "s3" or a storage URI such as "s3://my-bucket".
+ * @param options Additional configuration, or NULL to pass no extra options.
+ * @param op Output pointer receiving the newly allocated `opendal_operator *` on success.
  * @see opendal_operator_options
- * @return NULL if construction succeeds, or an `opendal_error *` on failure.
+ * @return NULL on success. On failure, the function sets `*op` to NULL and
+ * returns an `opendal_error *`. Free the error with opendal_error_free().
  *
  * # Example
  *
@@ -1608,7 +1621,7 @@ void opendal_operator_free(const struct opendal_operator *ptr);
  *
  * # Safety
  *
- * `scheme` must be a valid nul-terminated C string and `op` must be a valid, aligned,
+ * `scheme` must be a non-null, NUL-terminated UTF-8 string and `op` must be a valid, aligned,
  * writable pointer.
  */
 struct opendal_error *opendal_operator_new(const char *scheme,
@@ -1616,24 +1629,26 @@ struct opendal_error *opendal_operator_new(const char *scheme,
                                            struct opendal_operator **op);
 
 /**
- * \brief Construct an operator based on scheme, options, and explicit layers.
+ * \brief Construct an operator from a service scheme or storage URI with explicit layers.
  *
- * This constructor uses the same configuration options as
- * opendal_operator_new(). It appends the layers in the C handle in insertion
- * order, after any layers configured in `options`. Pass NULL for the C handle
- * to keep only the configured layers and OpenDAL's core layers.
+ * As with opendal_operator_new(), use only trusted URIs and options. Entries
+ * in `options` override matching URI query keys. All other query settings still apply.
  *
- * This constructor omits the C binding's default retry and logging layers.
+ * This constructor appends layers from the C handle in insertion order after
+ * layers configured through the URI or options. It omits the C binding's
+ * default retry and logging layers. Pass NULL for the handle to keep only
+ * the configured layers and OpenDAL's core layers.
  *
- * @param scheme The service scheme.
- * @param options The configuration options, or NULL to use defaults.
+ * @param scheme A service scheme such as "s3" or a storage URI such as "s3://my-bucket".
+ * @param options Additional configuration, or NULL to pass no extra options.
  * @param layers The C layer handle, or NULL to append no explicit layers.
- * @param op Output pointer receiving the newly allocated `opendal_operator *` on success, or NULL on failure.
- * @return NULL if construction succeeds, or an `opendal_error *` on failure.
+ * @param op Output pointer receiving the newly allocated `opendal_operator *` on success.
+ * @return NULL on success. On failure, the function sets `*op` to NULL and
+ * returns an `opendal_error *`. Free the error with opendal_error_free().
  *
  * # Safety
  *
- * `scheme` must be a valid nul-terminated C string and `op` must be a valid, aligned,
+ * `scheme` must be a non-null, NUL-terminated UTF-8 string and `op` must be a valid, aligned,
  * writable pointer.
  */
 struct opendal_error *opendal_operator_new_with_layers(const char *scheme,
@@ -1642,17 +1657,14 @@ struct opendal_error *opendal_operator_new_with_layers(const char *scheme,
                                                        struct opendal_operator **op);
 
 /**
- * \brief Blocking write raw bytes to `path`.
+ * \brief Write bytes to `path` and block until the operation completes.
  *
- * Write the `bytes` into the `path` blocking by `op_ptr`.
- * Error is NULL if successful, otherwise it contains the error code and error message.
+ * \note OpenDAL borrows `bytes` and its data only for the duration of the call.
+ * The caller retains ownership and may reuse or release both after it returns.
  *
- * \note It is important to notice that the `bytes` that is passes in will be consumed by this
- *       function. Therefore, you should not use the `bytes` after this function returns.
- *
- * @param op The opendal_operator created previously
- * @param path The designated path you want to write your bytes in
- * @param bytes The opendal_byte typed bytes to be written
+ * @param op The operator to use.
+ * @param path The destination path.
+ * @param bytes A pointer to the opendal_bytes to write.
  * @see opendal_operator
  * @see opendal_bytes
  * @see opendal_error
@@ -1660,19 +1672,12 @@ struct opendal_error *opendal_operator_new_with_layers(const char *scheme,
  *
  * # Example
  *
- * Following is an example
+ * Use an operator `op` that supports writes.
  * ```C
- * //...prepare your opendal_operator, named op for example
- *
- * // prepare your data
- * char* data = "Hello, World!";
- * opendal_bytes bytes = opendal_bytes { .data = (uint8_t*)data, .len = 13 };
- *
- * // now you can write!
- * opendal_error *err = opendal_operator_write(op, "/testpath", bytes);
- *
- * // Assert that this succeeds
- * assert(err == NULL);
+ * uint8_t data[] = "Hello, World!";
+ * opendal_bytes bytes = { .data = data, .len = sizeof(data) - 1 };
+ * opendal_error *error = opendal_operator_write(op, "/testpath", &bytes);
+ * assert(error == NULL);
  * ```
  *
  * # Safety
@@ -2047,21 +2052,14 @@ struct opendal_error *opendal_operator_writer_with_cancel(const struct opendal_o
  *
  * # Example
  *
- * Following is an example
+ * Use an operator `op` that supports writes and deletes.
  * ```C
- * //...prepare your opendal_operator, named op for example
- *
- * // prepare your data
- * char* data = "Hello, World!";
- * opendal_bytes bytes = opendal_bytes { .data = (uint8_t*)data, .len = 13 };
- * opendal_error *error = opendal_operator_write(op, "/testpath", bytes);
- *
+ * uint8_t data[] = "Hello, World!";
+ * opendal_bytes bytes = { .data = data, .len = sizeof(data) - 1 };
+ * opendal_error *error = opendal_operator_write(op, "/testpath", &bytes);
  * assert(error == NULL);
  *
- * // now you can delete!
- * opendal_error *error = opendal_operator_delete(op, "/testpath");
- *
- * // Assert that this succeeds
+ * error = opendal_operator_delete(op, "/testpath");
  * assert(error == NULL);
  * ```
  *
@@ -2523,29 +2521,20 @@ struct opendal_error *opendal_operator_create_dir_with_cancel(const struct opend
  *
  * # Example
  *
- * Following is an example
+ * Use an operator `op` that supports writes and renames.
  * ```C
- * //...prepare your opendal_operator, named op for example
- *
- * // prepare your data
- * char* data = "Hello, World!";
- * opendal_bytes bytes = opendal_bytes { .data = (uint8_t*)data, .len = 13 };
- * opendal_error *error = opendal_operator_write(op, "/testpath", bytes);
- *
+ * uint8_t data[] = "Hello, World!";
+ * opendal_bytes bytes = { .data = data, .len = sizeof(data) - 1 };
+ * opendal_error *error = opendal_operator_write(op, "/testpath", &bytes);
  * assert(error == NULL);
  *
- * // now you can rename!
- * opendal_error *error = opendal_operator_rename(op, "/testpath", "/testpath2");
- *
- * // Assert that this succeeds
+ * error = opendal_operator_rename(op, "/testpath", "/testpath2");
  * assert(error == NULL);
  * ```
  *
  * # Safety
  *
- * It is **safe** under the cases below
- * * The memory pointed to by `path` must contain a valid nul terminator at the end of
- *   the string.
+ * * Both `src` and `dest` must point to valid nul-terminated strings.
  *
  * # Panic
  *
@@ -2614,29 +2603,20 @@ struct opendal_error *opendal_operator_rename_with_options_and_cancel(const stru
  *
  * # Example
  *
- * Following is an example
+ * Use an operator `op` that supports writes and copies.
  * ```C
- * //...prepare your opendal_operator, named op for example
- *
- * // prepare your data
- * char* data = "Hello, World!";
- * opendal_bytes bytes = opendal_bytes { .data = (uint8_t*)data, .len = 13 };
- * opendal_error *error = opendal_operator_write(op, "/testpath", bytes);
- *
+ * uint8_t data[] = "Hello, World!";
+ * opendal_bytes bytes = { .data = data, .len = sizeof(data) - 1 };
+ * opendal_error *error = opendal_operator_write(op, "/testpath", &bytes);
  * assert(error == NULL);
  *
- * // now you can rename!
- * opendal_error *error = opendal_operator_copy(op, "/testpath", "/testpath2");
- *
- * // Assert that this succeeds
+ * error = opendal_operator_copy(op, "/testpath", "/testpath2");
  * assert(error == NULL);
  * ```
  *
  * # Safety
  *
- * It is **safe** under the cases below
- * * The memory pointed to by `path` must contain a valid nul terminator at the end of
- *   the string.
+ * * Both `src` and `dest` must point to valid nul-terminated strings.
  *
  * # Panic
  *
@@ -2664,29 +2644,23 @@ struct opendal_error *opendal_operator_copy(const struct opendal_operator *op,
  *
  * # Example
  *
- * Following is an example
+ * Use an operator `op` that supports writes and copies. This example assumes
+ * `/testpath2` does not exist. If the service cannot enforce `if_not_exists`,
+ * the copy returns `OPENDAL_UNSUPPORTED`.
  * ```C
- * //...prepare your opendal_operator, named op for example
- *
- * // prepare your data
- * char* data = "Hello, World!";
- * opendal_bytes bytes = opendal_bytes { .data = (uint8_t*)data, .len = 13 };
- * opendal_error *error = opendal_operator_write(op, "/testpath", bytes);
- *
+ * uint8_t data[] = "Hello, World!";
+ * opendal_bytes bytes = { .data = data, .len = sizeof(data) - 1 };
+ * opendal_error *error = opendal_operator_write(op, "/testpath", &bytes);
  * assert(error == NULL);
  *
- * // prepare options
  * opendal_copy_options *opts = opendal_copy_options_new();
  * opendal_copy_options_set_if_not_exists(opts, true);
- *
- * // now you can copy with options!
- * opendal_error *error = opendal_operator_copy_with(op, "/testpath", "/testpath2", opts);
- *
- * // Assert that this succeeds
- * assert(error == NULL);
- *
- * // remember to free the options
+ * error = opendal_operator_copy_with(op, "/testpath", "/testpath2", opts);
  * opendal_copy_options_free(opts);
+ * if (error != NULL) {
+ *     assert(error->code == OPENDAL_UNSUPPORTED);
+ *     opendal_error_free(error);
+ * }
  * ```
  *
  * # Safety
@@ -3505,6 +3479,21 @@ void opendal_stat_options_set_override_content_disposition(struct opendal_stat_o
                                                            const char *override_content_disposition);
 
 /**
+ * \brief Set `checksum`.
+ *
+ * Request full-file checksum metadata when the service can provide it.
+ *
+ * This hint defaults to `false`. Services can ignore it or return checksum
+ * metadata by default. OpenDAL does not read object data to obtain it.
+ *
+ * See the checksum specification.
+ *
+ * @param opts The opendal_stat_options to modify, or NULL for a no-op.
+ * @param checksum The value to set.
+ */
+void opendal_stat_options_set_checksum(struct opendal_stat_options *opts, bool checksum);
+
+/**
  * \brief Release a opendal_stat_options handle.
  *
  * @param opts A handle returned by opendal_stat_options_new(), or NULL.
@@ -3758,6 +3747,19 @@ void opendal_read_options_set_range(struct opendal_read_options *opts,
 void opendal_read_options_set_range_from(struct opendal_read_options *opts, uint64_t offset);
 
 /**
+ * \brief Read the last `length` bytes of the file.
+ *
+ * If the file is shorter, the read returns the whole file. A length of zero
+ * returns an empty buffer after option and capability validation without
+ * accessing storage. The last range setting wins. A read limit applies from
+ * the start of the selected suffix.
+ *
+ * @param opts The opendal_read_options to modify, or NULL for a no-op.
+ * @param length The number of bytes to read.
+ */
+void opendal_read_options_set_range_suffix(struct opendal_read_options *opts, uint64_t length);
+
+/**
  * \brief Set `limit`.
  *
  * Return at most this many bytes from the start of the selected range,
@@ -3961,25 +3963,17 @@ void opendal_read_options_set_concurrent(struct opendal_read_options *opts, uint
  * based on their own needs.
  * `0` has the same behavior as leaving it unset.
  *
- * A chunked open-ended read stats the file to learn its length unless
- * `content_length_hint` is set. The stat carries the requested version and
- * conditions and requires their corresponding stat capabilities.
+ * A chunked open-ended or nonempty suffix read can stat the file to learn
+ * its length. The stat carries the requested version and conditions and
+ * requires their corresponding capabilities. A configured
+ * `content_length_hint` supplies the length directly. If a native suffix
+ * read cannot obtain a length, OpenDAL streams the requested suffix in a
+ * single request.
  *
  * @param opts The opendal_read_options to modify, or NULL for a no-op.
  * @param chunk The value to set.
  */
 void opendal_read_options_set_chunk(struct opendal_read_options *opts, uintptr_t chunk);
-
-/**
- * \brief Set `gap`.
- *
- * A read selects one byte range, so `gap`, which merges nearby ranges, has
- * no effect.
- *
- * @param opts The opendal_read_options to modify, or NULL for a no-op.
- * @param gap The value to set.
- */
-void opendal_read_options_set_gap(struct opendal_read_options *opts, uintptr_t gap);
 
 /**
  * \brief Set `content_length_hint`.
@@ -4263,17 +4257,6 @@ void opendal_reader_options_set_concurrent(struct opendal_reader_options *opts,
  * @param chunk The value to set.
  */
 void opendal_reader_options_set_chunk(struct opendal_reader_options *opts, uintptr_t chunk);
-
-/**
- * \brief Set `gap`.
- *
- * The reader reads the whole file as one range, so `gap`, which merges nearby
- * ranges, has no effect.
- *
- * @param opts The opendal_reader_options to modify, or NULL for a no-op.
- * @param gap The value to set.
- */
-void opendal_reader_options_set_gap(struct opendal_reader_options *opts, uintptr_t gap);
 
 /**
  * \brief Set `prefetch`.
@@ -5208,7 +5191,7 @@ char *opendal_entry_name(const struct opendal_entry *self);
 struct opendal_metadata *opendal_entry_metadata(const struct opendal_entry *self);
 
 /**
- * \brief Frees the heap memory used by the opendal_list_entry
+ * \brief Frees an opendal_entry.
  */
 void opendal_entry_free(struct opendal_entry *ptr);
 
@@ -5557,6 +5540,23 @@ void opendal_deleter_free(struct opendal_deleter *ptr);
 #endif  // __cplusplus
 
 #endif  /* _OPENDAL_H */
+
+#ifndef OPENDAL_OPERATOR_FROM_URI_H
+#define OPENDAL_OPERATOR_FROM_URI_H
+
+/**
+ * Create an operator from a trusted storage URI and optional trusted options.
+ * Options override matching query keys. Other query settings still apply.
+ * Pass a non-null, NUL-terminated UTF-8 URI and a writable output pointer.
+ * Default layers, ownership and errors follow opendal_operator_new().
+ */
+static inline opendal_error *opendal_operator_from_uri(const char *uri,
+                                                      const opendal_operator_options *opts,
+                                                      opendal_operator **out) {
+    return opendal_operator_new(uri, opts, out);
+}
+
+#endif  /* OPENDAL_OPERATOR_FROM_URI_H */
 
 #ifndef OPENDAL_CAPABILITY_HELPERS_H
 #define OPENDAL_CAPABILITY_HELPERS_H

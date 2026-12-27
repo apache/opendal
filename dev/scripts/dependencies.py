@@ -40,6 +40,9 @@ def is_tracked(path: Path) -> bool:
 
 def cargo_deny_command(root: Path, *args: str, locked: bool = False) -> list[str]:
     command = ["cargo", "deny"]
+    if root == Path("rust"):
+        # The virtual manifest selects every member. Keep the facade's dependency graph.
+        command.extend(["--manifest-path", str(ROOT_DIR / root / "opendal/Cargo.toml")])
     if locked:
         command.append("--locked")
     features = PACKAGE_FEATURES.get(root)

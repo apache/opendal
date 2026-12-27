@@ -1407,7 +1407,6 @@ fn operator_input_stream_create_inner(
         checksum: options.checksum,
         concurrent: options.concurrent,
         chunk: options.chunk,
-        gap: options.gap,
         ..Default::default()
     };
 

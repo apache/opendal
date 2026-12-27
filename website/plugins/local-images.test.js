@@ -29,7 +29,7 @@ async function fixture(t, baseUrl = "/") {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "opendal-images-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const files = {
-    "core/Cargo.toml": '[workspace.package]\nversion = "9.1.0"\n',
+    "rust/Cargo.toml": '[workspace.package]\nversion = "9.1.0"\n',
     "bindings/nodejs/package.json": '{"version":"2.3.4"}',
     "bindings/ruby/Cargo.toml": '[package]\nversion = "4.5.6"\n',
     "website/static/img/logo.svg": '<svg xmlns="http://www.w3.org/2000/svg"/>',

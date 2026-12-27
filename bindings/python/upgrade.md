@@ -1,5 +1,19 @@
 # Unreleased
 
+## Pickling and copying layered operators in 0.49.0
+
+Starting in 0.49.0, `pickle`, `copy.copy` and `copy.deepcopy` preserve layers
+added with `.layer()` on `Operator` and `AsyncOperator`. Remove code that
+reapplies these layers to new payloads. Otherwise you stack the same policies
+twice, which can change retries, timeouts and concurrency limits.
+
+Upgrade consumers before producers. Readers can still load 0.48.x pickles,
+which contain only the base configuration, including any declared layers.
+Reapply dynamic layers only for known old jobs. If you cannot distinguish
+formats, drain or separate the old queue before switching producers. Retire
+the workaround once those jobs finish. Keep new layered payloads away from
+old readers, including during rollback.
+
 ## Remove the unused read gap
 
 Remove the `gap` keyword from `read()` and `open()` and from any option

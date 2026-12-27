@@ -1,5 +1,11 @@
 # Unreleased
 
+## Python operator pickling and copying
+
+Python 0.49.0 preserves layers added with `.layer()` when copying or
+pickling operators. Upgrade workers first and stop reapplying layers to
+new payloads. See the [Python migration guide](https://github.com/apache/opendal/blob/main/bindings/python/upgrade.md#pickling-and-copying-layered-operators-in-0490).
+
 ## Remove no-op S3 and OSS config options
 
 The S3 and OSS builders no longer accept `enable_versioning`,

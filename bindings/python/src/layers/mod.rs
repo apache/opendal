@@ -36,6 +36,7 @@ pub use timeout::TimeoutLayer;
 
 use opendal::Operator;
 use pyo3::prelude::*;
+use pyo3::types::{PyTuple, PyType};
 
 /// Shared behavior for every Python layer: wrap an [`Operator`] with the
 /// underlying core layer.
@@ -53,4 +54,19 @@ pub trait PythonLayer: Send + Sync {
 /// subclass such as `RetryLayer` or `TimeoutLayer` and apply it with
 /// `Operator.layer` or `AsyncOperator.layer`.
 #[pyclass(module = "opendal.layers", subclass)]
-pub struct Layer(pub Box<dyn PythonLayer>);
+pub struct Layer {
+    pub(crate) inner: Box<dyn PythonLayer>,
+    constructor_args: Py<PyTuple>,
+}
+
+#[pymethods]
+impl Layer {
+    // Keep constructor arguments only. Rebuilding through the concrete class
+    // repeats validation and creates fresh runtime resources in each worker.
+    fn __reduce__<'py>(slf: &Bound<'py, Self>) -> (Bound<'py, PyType>, Py<PyTuple>) {
+        (
+            slf.get_type(),
+            slf.borrow().constructor_args.clone_ref(slf.py()),
+        )
+    }
+}

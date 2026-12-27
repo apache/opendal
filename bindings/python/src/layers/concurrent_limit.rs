@@ -57,14 +57,17 @@ impl ConcurrentLimitLayer {
     ///     If ``limit`` is ``0``.
     #[new]
     #[pyo3(signature = (limit))]
-    fn new(limit: usize) -> PyResult<PyClassInitializer<Self>> {
+    fn new(py: Python, limit: usize) -> PyResult<PyClassInitializer<Self>> {
         if limit == 0 {
             return Err(ConfigInvalid::new_err("limit must be greater than 0"));
         }
 
         let concurrent_limit = Self(ocore::layers::ConcurrentLimitLayer::new(limit));
-        let class = PyClassInitializer::from(Layer(Box::new(concurrent_limit.clone())))
-            .add_subclass(concurrent_limit);
+        let class = PyClassInitializer::from(Layer {
+            inner: Box::new(concurrent_limit.clone()),
+            constructor_args: (limit,).into_pyobject(py)?.unbind(),
+        })
+        .add_subclass(concurrent_limit);
 
         Ok(class)
     }

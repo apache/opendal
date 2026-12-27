@@ -61,9 +61,20 @@ scheme or URI and configuration. It does not copy live connections or
 objects stored in the memory service. The configuration can contain
 credentials, so protect the serialized bytes and only unpickle trusted data.
 
-Layers declared with `from_config(..., layers=...)` survive the round trip.
-Layers added with `.layer(...)` are silently dropped. Reapply them in the
-worker before performing any storage operations.
+Starting in Python binding 0.49.0, `pickle`, `copy.copy` and `copy.deepcopy`
+restore layers declared in the URI or `from_config(..., layers=...)` first.
+They then replay each `.layer(...)` call in order, including repeats. This
+works for `RetryLayer`, `TimeoutLayer`, `ConcurrentLimitLayer`, `MimeGuessLayer`
+and `CapabilityOverrideLayer`, including after converting between sync and
+async operators. Unpickling fails if a layer cannot be reconstructed.
+
+A shallow copy shares the original dynamic `ConcurrentLimitLayer`. Pickle or
+deep-copy operators together to preserve a shared limit within the batch.
+Each batch gets a fresh pool without outstanding permits. Spawned workers
+count operations independently.
+
+Pickles from 0.48.x omit dynamic layers. Upgrade workers first and reapply
+layers only for old jobs. See the [migration guide](https://github.com/apache/opendal/blob/main/bindings/python/upgrade.md#pickling-and-copying-layered-operators-in-0490).
 
 ## Error handling
 

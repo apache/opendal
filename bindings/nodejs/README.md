@@ -87,6 +87,10 @@ including Node.js `Buffer`s. They copy the selected bytes before returning.
 Both readers can fill a `Uint8Array` view. Keep the destination and its backing
 storage available exclusively to the read until it completes.
 
+Pass precomputed checksum bytes as a `Uint8Array` or `Buffer` in
+`checksum.value` for writes and `presignWrite`. Checksums returned in metadata
+still contain a `Buffer`.
+
 ## Incremental listing
 
 ```javascript

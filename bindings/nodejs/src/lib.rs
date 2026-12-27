@@ -1140,7 +1140,7 @@ impl Operator {
         path: String,
         expires: f64,
         #[napi(
-            ts_arg_type = "(Omit<WriteOptions, 'chunk' | 'concurrent' | 'append' | 'expires' | 'checksum'> & { checksum?: Checksum }) | undefined | null"
+            ts_arg_type = "(Omit<WriteOptions, 'chunk' | 'concurrent' | 'append' | 'expires' | 'checksum'> & { checksum?: Exclude<WriteOptions['checksum'], string> }) | undefined | null"
         )]
         options: Option<options::WriteOptions>,
     ) -> Result<PromiseRaw<'env, PresignedRequest>> {

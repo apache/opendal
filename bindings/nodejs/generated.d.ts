@@ -1064,7 +1064,7 @@ export declare class Operator {
    * await fetch(req.url, { method: req.method, headers: req.headers, body: data });
    * ```
    */
-  presignWrite(path: string, expires: number, options?: (Omit<WriteOptions, 'chunk' | 'concurrent' | 'append' | 'expires' | 'checksum'> & { checksum?: Checksum }) | undefined | null): Promise<PresignedRequest>
+  presignWrite(path: string, expires: number, options?: (Omit<WriteOptions, 'chunk' | 'concurrent' | 'append' | 'expires' | 'checksum'> & { checksum?: Exclude<WriteOptions['checksum'], string> }) | undefined | null): Promise<PresignedRequest>
   /**
    * Get a presigned stat request.
    *
@@ -2804,5 +2804,5 @@ export interface WriteOptions {
    *
    * See the [checksum specification](https://opendal.apache.org/docs/specifications/checksum/).
    */
-  checksum?: 'any' | Checksum['algorithm'] | Checksum
+  checksum?: 'any' | Checksum['algorithm'] | (Omit<Checksum, 'value'> & { value: Uint8Array })
 }

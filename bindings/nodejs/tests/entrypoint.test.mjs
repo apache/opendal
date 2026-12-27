@@ -184,8 +184,13 @@ describe('entrypoint exports parity', () => {
         for (const entry of blocking) entry.path()
 
         const bytes = new Uint8Array(8)
-        await op.write('file', bytes)
-        op.writeSync('file', bytes)
+        const checksum = { algorithm: 'crc64nvme' as const, value: bytes }
+        const metadata = await op.write('file', bytes, { checksum })
+        const digest: Buffer | undefined = metadata.checksum?.value
+        op.writeSync('file', bytes, { checksum })
+        await op.presignWrite('file', 60, { checksum })
+        // @ts-expect-error presigning requires a precomputed digest
+        await op.presignWrite('file', 60, { checksum: 'crc32c' })
         await (await op.writer('file')).write(bytes)
         op.writerSync('file').write(bytes)
         await (await op.reader('file')).read(bytes)
@@ -194,7 +199,7 @@ describe('entrypoint exports parity', () => {
         await op.write('file', new Uint16Array(1))
       }
     `
-    const diagnostics = typeCheckModule(`__handles__.${extension}`, source)
+    const diagnostics = typeCheckModule(`__handles__.${extension}`, source, { lib: ['lib.es2022.d.ts'] })
     expect(diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'))).toEqual([])
   })
 

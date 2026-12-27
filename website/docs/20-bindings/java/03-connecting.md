@@ -7,8 +7,8 @@ description: Build an OpenDAL operator in Java for any backend — URIs, schemes
 # Connecting to your storage
 
 Use `Operator.of` or `AsyncOperator.of` with the service's configuration
-keys from [Services](/services). Both factories accept a map or a typed
-configuration on Maven Central 0.51.0.
+keys from [Services](/services). On Maven Central 0.51.0, both factories
+accept a scheme or URI with an options map, or a typed configuration.
 
 ## Build an operator
 
@@ -78,8 +78,9 @@ try (Operator op = Operator.of("gcs", conf)) {
 
 ## Build with additional services
 
-The native JARs on Maven Central use the `opendal` dependency features in the
-binding's [Cargo.toml](https://github.com/apache/opendal/blob/main/bindings/java/Cargo.toml).
+The native JARs for Java 0.51.0 use the `opendal` dependency features in
+[bindings/java/Cargo.toml](https://github.com/apache/opendal/blob/v0.60.0/bindings/java/Cargo.toml)
+from the OpenDAL v0.60.0 release.
 
 The [Java layers](./05-production.md#layers) are built in. Exposing a new Rust
 layer requires Java and JNI binding code.
@@ -95,6 +96,25 @@ Use the resulting JARs in `target/`, including the JAR with your platform's
 classifier.
 
 ## From an operator URI
+
+On Java 0.51.0, pass a trusted URI directly to `Operator.of`. The URI
+supplies the bucket, root, and region. Keep credentials out of the URI.
+
+```java
+import java.util.Collections;
+import org.apache.opendal.Operator;
+
+String uri = "s3://my-bucket/reports?region=us-west-2";
+try (Operator op = Operator.of(uri, Collections.emptyMap())) {
+    byte[] data = op.read("2025.csv");
+}
+```
+
+For futures, use `AsyncOperator.of(uri, options)` with an empty map or
+`AsyncOperator.of(uri, options, executor)` with a dedicated executor.
+Keep the executor open until the operator closes.
+
+### URI factories in newer builds
 
 [Source builds](https://github.com/apache/opendal/blob/main/bindings/java/CONTRIBUTING.md)
 also support `Operator.fromUri` and `AsyncOperator.fromUri`. Maven Central
@@ -116,9 +136,7 @@ try (AsyncExecutor executor = AsyncExecutor.createTokioExecutor(2);
 
 Use `AsyncOperator.fromUri(uri, executor)` to omit the options map or omit
 the executor for the default runtime. A bare `null` second argument is
-ambiguous between the map and executor overloads. On 0.51.0, use
-`AsyncOperator.of("s3", conf, executor)` for a dedicated executor without
-the URI layer settings. Keep the executor open until the operator closes.
+ambiguous between the map and executor overloads.
 
 OpenDAL decodes query keys and values and compares keys ignoring ASCII case.
 The last query value wins. Map values override matching keys, even with an

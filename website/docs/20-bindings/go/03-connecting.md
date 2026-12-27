@@ -76,8 +76,10 @@ op, err := opendal.NewOperator("gcs", opendal.OperatorOptions{
 
 ## Verify the connection
 
-With a caller-provided `context.Context`, use `Check` to test connectivity.
-Verify the permissions your application needs with the corresponding operations.
+`Check` takes a `context.Context` and lists the operator root. On Amazon S3,
+this requires `s3:ListBucket` on the bucket. If you only need to write,
+read, stat, and delete an object, run the [getting started example](./02-getting-started.md)
+to verify those operations without granting `s3:ListBucket`.
 
 ```go
 if err := op.Check(ctx); err != nil {

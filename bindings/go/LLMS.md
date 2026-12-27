@@ -2,8 +2,8 @@
 
 ## Connect to Amazon S3
 
-Install `github.com/apache/opendal/bindings/go@v0.2.0` with `go get`. Save the
-example as `main.go` and run `CGO_ENABLED=0 go run main.go`.
+Use the `github.com/apache/opendal/bindings/go` version selected by your
+module. Save the example as `main.go` and run `CGO_ENABLED=0 go run main.go`.
 
 Replace `my-bucket` and `us-west-2` with your bucket and its AWS Region.
 Use an IAM role on EC2 or set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`
@@ -67,7 +67,8 @@ in `opendal.OperatorOptions` and use the provider's credentials.
 
 For tests, use `opendal.NewOperatorFromURI("memory://", nil)` and reuse the
 operator for the whole test. Go resolves the native companion for your
-platform. If you override it, check ABI compatibility before debugging I/O.
+platform. If you set `OPENDAL_C_LIB_PATH`, use a native library built for
+the C ABI required by this binding.
 
 ## Transfer data
 

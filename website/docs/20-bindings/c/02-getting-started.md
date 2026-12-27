@@ -49,7 +49,7 @@ before `opendal_operator_new`.
 Save the example as `quickstart.c` in `bindings/c/`. On Linux, compile and run it with
 
 ```shell
-cc -std=c11 -Iinclude quickstart.c -Ltarget/debug -lopendal_c -o build/quickstart
+cc -std=c11 -I include quickstart.c -Ltarget/debug -lopendal_c -o build/quickstart
 LD_LIBRARY_PATH="$PWD/target/debug${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ./build/quickstart
 ```
 

@@ -53,7 +53,6 @@ mod error;
 #[cfg(feature = "reqsign")]
 pub use error::new_crypto_provider_missing_error;
 pub use error::new_request_build_error;
-pub use error::new_request_credential_error;
 pub use error::new_request_sign_error;
 pub use error::with_error_response_context;
 

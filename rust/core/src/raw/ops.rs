@@ -478,13 +478,6 @@ impl OpList {
         self.flags() & OP_LIST_RECURSIVE != 0
     }
 
-    /// Get the concurrent of list operation.
-    #[deprecated(since = "0.53.2", note = "concurrent in list is no-op")]
-    #[inline]
-    pub fn concurrent(&self) -> usize {
-        0
-    }
-
     /// Return whether the operation includes object versions.
     #[inline]
     pub fn versions(&self) -> bool {

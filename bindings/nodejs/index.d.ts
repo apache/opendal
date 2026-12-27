@@ -92,4 +92,5 @@ declare module './generated' {
   }
 }
 
+export * from './config'
 export * from './generated'

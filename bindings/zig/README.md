@@ -34,20 +34,45 @@ zig build test --summary all
 The build pulls the C binding header from `../c/include/opendal.h` and links against
 `libopendal_c` produced by the C binding's CMake build.
 
-## Quick example
+## Quickstart with S3
+
+`zig build libopendal_c` enables both S3 and the local filesystem (`fs`).
+
+Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
+where you can write and read objects. This example overwrites
+`opendal-quickstart/hello.txt` if it already exists.
+
+OpenDAL reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the
+environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
+
+For S3-compatible storage such as MinIO, use your provider's keys, region,
+and S3 API URL. For example, add
+`c.opendal_operator_options_set(options, "endpoint", "https://minio.example.com");`
+before `Operator.init`.
 
 ```zig
 const std = @import("std");
 const opendal = @import("opendal");
+const c = opendal.c;
 
-var op = try opendal.Operator.init("memory", null);
-defer op.deinit();
+pub fn main() !void {
+    const options = c.opendal_operator_options_new() orelse return error.OutOfMemory;
+    defer c.opendal_operator_options_free(options);
+    c.opendal_operator_options_set(options, "bucket", "my-bucket");
+    c.opendal_operator_options_set(options, "region", "us-east-1");
 
-try op.write("/hello.txt", "Hello, World!", .{});
-var data = try op.read("/hello.txt", .{});
-defer data.deinit();
-std.debug.print("{s}\n", .{data.slice()});
+    var op = try opendal.Operator.init("s3", options);
+    defer op.deinit();
+
+    const path = "opendal-quickstart/hello.txt";
+    try op.write(path, "Hello, OpenDAL!", .{});
+    var data = try op.read(path, .{});
+    defer data.deinit();
+    std.debug.print("{s}\n", .{data.slice()});
+}
 ```
+
+For tests without credentials, use `try opendal.Operator.init("memory", null)`.
 
 Pass options by value as in Zig 0.14's
 [`std.fs.Dir.openFile`](https://github.com/ziglang/zig/blob/0.14.0/lib/std/fs/Dir.zig#L800).

@@ -13,14 +13,51 @@ Before running anything, make sure you have built the binding:
 zig build libopendal_c
 ```
 
-## Your first program
+## Write and read an S3 object
 
-The example below initializes an operator backed by the in-memory service, writes a
-file, reads it back, checks its metadata, and deletes it. It needs no credentials and
-no external service.
+`zig build libopendal_c` enables both S3 and the local filesystem (`fs`).
+
+Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
+where you can write and read objects. This example overwrites
+`opendal-quickstart/hello.txt` if it already exists.
+
+OpenDAL reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the
+environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
+
+For S3-compatible storage such as MinIO, use your provider's keys, region,
+and S3 API URL. For example, add
+`c.opendal_operator_options_set(options, "endpoint", "https://minio.example.com");`
+before `Operator.init`.
+
+```zig
+const std = @import("std");
+const opendal = @import("opendal");
+const c = opendal.c;
+
+pub fn main() !void {
+    const options = c.opendal_operator_options_new() orelse return error.OutOfMemory;
+    defer c.opendal_operator_options_free(options);
+    c.opendal_operator_options_set(options, "bucket", "my-bucket");
+    c.opendal_operator_options_set(options, "region", "us-east-1");
+
+    var op = try opendal.Operator.init("s3", options);
+    defer op.deinit();
+
+    const path = "opendal-quickstart/hello.txt";
+    try op.write(path, "Hello, OpenDAL!", .{});
+    var data = try op.read(path, .{});
+    defer data.deinit();
+    std.debug.print("{s}\n", .{data.slice()});
+}
+```
+
+<details>
+<summary>Test without credentials using the built-in <code>memory</code> service</summary>
 
 ```zig file=bindings/zig/examples/getting_started.zig region=quickstart
 ```
+
+</details>
 
 `Operator.init` takes a NUL-terminated service scheme and an optional pointer to
 an `opendal_operator_options` struct. Passing `null` uses defaults.
@@ -112,19 +149,13 @@ such as `read` or `stat`. The same ownership rules apply to strings from
 
 ## Passing service options
 
-Service-specific configuration is set through the C API's `opendal_operator_options`.
-The Zig binding re-exports the raw C namespace as `opendal.c`:
+The Zig binding exposes the C API through `opendal.c`. To use the local
+filesystem, replace the bucket, region, and operator construction with the
+following.
 
 ```zig
-const c = opendal.c;
-
-const options = c.opendal_operator_options_new();
-defer c.opendal_operator_options_free(options);
-c.opendal_operator_options_set(options, "root", "/myroot");
-
-// opendal_operator_options_new() returns [*c]..., but Operator.init expects ?*.
-// @ptrCast converts the many-item C pointer to a single-item optional pointer.
-var op = try opendal.Operator.init("memory", @ptrCast(options));
+c.opendal_operator_options_set(options, "root", "/tmp/opendal");
+var op = try opendal.Operator.init("fs", options);
 defer op.deinit();
 ```
 
@@ -165,4 +196,4 @@ defer data.deinit();
 zig build test --summary all
 ```
 
-All tests run against the in-memory backend; no credentials are required.
+To run the bundled example without credentials, use `zig build run-example`.

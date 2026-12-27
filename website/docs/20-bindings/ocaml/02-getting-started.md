@@ -11,40 +11,52 @@ This binding is unreleased and experimental. Build from source before following
 this guide. See [Overview](./01-overview.md) for the build steps.
 :::
 
-## Your first program
+## Write and read an S3 object
 
-The example below uses the `memory` service, which requires no credentials and
-runs entirely in-process. Open the project in utop or add it to a dune
-executable that depends on the `opendal` library.
+Open the project in utop or add the example to a dune executable that depends
+on the `opendal` library.
 
-```ocaml file=bindings/ocaml/examples/getting_started.ml region=quickstart
-```
+Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
+where you can write and read objects. This example overwrites
+`opendal-quickstart/hello.txt` if it already exists.
 
-`Operator.read` returns `(char array, string) result`. Convert to `Bytes` with
-`Array.to_seq |> Bytes.of_seq` and then to `string` with `Bytes.to_string`.
+OpenDAL reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the
+environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
 
-## Point it at a real backend
-
-Only the scheme and config map change; every operation stays the same:
+For S3-compatible storage such as MinIO, use your provider's keys, region,
+and S3 API URL. For example, add
+`("endpoint", "https://minio.example.com")` to `config`.
 
 ```ocaml
 open Opendal
 
+let or_fail = function
+  | Ok value -> value
+  | Error message -> failwith message
+
 let () =
-  let config =
-    [ ("bucket", "my-bucket")
-    ; ("region", "us-east-1")
-    ; ("access_key_id", "...")
-    ; ("secret_access_key", "...")
-    ]
-  in
-  match Operator.new_operator "s3" config with
-  | Error err -> Printf.eprintf "Failed: %s\n" err
-  | Ok op ->
-      ignore (Operator.write op "hello.txt" (Bytes.of_string "Hello from S3!"))
+  let config = [ ("bucket", "my-bucket"); ("region", "us-east-1") ] in
+  let op = or_fail (Operator.new_operator "s3" config) in
+  let path = "opendal-quickstart/hello.txt" in
+  or_fail (Operator.write op path (Bytes.of_string "Hello, OpenDAL!"));
+  let content = or_fail (Operator.read op path) in
+  content |> Array.to_seq |> Bytes.of_seq |> Bytes.to_string |> print_endline
 ```
 
-See [Services](/services) for every backend and its configuration keys.
+`Operator.read` returns `(char array, string) result`. After checking the
+result, convert the array to bytes with `Array.to_seq |> Bytes.of_seq`.
+
+To use a local directory, pass `"fs"` and `[ ("root", "/tmp/opendal") ]`
+to `Operator.new_operator`. See [Services](/services) for other schemes and
+configuration keys.
+
+<details>
+<summary>Test without credentials using the built-in <code>memory</code> service</summary>
+
+```ocaml file=bindings/ocaml/examples/getting_started.ml region=quickstart
+```
+
+</details>
 
 ## Error handling
 

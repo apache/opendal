@@ -21,7 +21,48 @@ one API, backed by the Rust core.
 - Rust stable toolchain (for the `build.rs` native compilation step)
 - dune >= 2.1
 
-## Build & Install
+## Quickstart with S3
+
+[Build the binding](#build-and-install) and add `opendal` to the libraries
+in your dune executable.
+
+Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
+where you can write and read objects. This example overwrites
+`opendal-quickstart/hello.txt` if it already exists.
+
+OpenDAL reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the
+environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
+
+For S3-compatible storage such as MinIO, use your provider's keys, region,
+and S3 API URL. For example, add
+`("endpoint", "https://minio.example.com")` to `config`.
+
+```ocaml
+open Opendal
+
+let or_fail = function
+  | Ok value -> value
+  | Error message -> failwith message
+
+let () =
+  let config = [ ("bucket", "my-bucket"); ("region", "us-east-1") ] in
+  let op = or_fail (Operator.new_operator "s3" config) in
+  let path = "opendal-quickstart/hello.txt" in
+  or_fail (Operator.write op path (Bytes.of_string "Hello, OpenDAL!"));
+  let content = or_fail (Operator.read op path) in
+  content |> Array.to_seq |> Bytes.of_seq |> Bytes.to_string |> print_endline
+```
+
+Each fallible call returns `('a, string) result`. Here `or_fail` raises an
+exception on error. To use the local filesystem, construct the operator with
+`Operator.new_operator "fs" [ ("root", "/tmp/opendal") ]`.
+For tests without credentials, use `Operator.new_operator "memory" []`.
+
+See the [user guide](https://opendal.apache.org/docs/bindings/ocaml) for
+examples covering streaming reads/writes, directory listing, and capability
+checks.
+
+## Build and install
 
 Install opam and create a 4.x switch:
 
@@ -60,44 +101,6 @@ cd bindings/ocaml
 dune build
 dune test
 ```
-
-## Quickstart
-
-```ocaml
-open Opendal
-
-(* Create an operator for the local filesystem *)
-let () =
-  match Operator.new_operator "fs" [ ("root", "/tmp") ] with
-  | Error err -> Printf.eprintf "Error: %s\n" err
-  | Ok op ->
-
-  (* Write a file *)
-  ignore (Operator.write op "hello.txt" (Bytes.of_string "Hello, World!"));
-
-  (* Read it back *)
-  (match Operator.read op "hello.txt" with
-  | Ok content ->
-      let text = content |> Array.to_seq |> Bytes.of_seq |> Bytes.to_string in
-      print_endline text    (* Hello, World! *)
-  | Error err -> Printf.eprintf "Error: %s\n" err)
-```
-
-Every fallible function returns `('a, string) result`. For S3 or other
-backends, change the scheme and pass the appropriate config keys:
-
-```ocaml
-match Operator.new_operator "s3"
-  [ ("bucket", "my-bucket"); ("region", "us-east-1")
-  ; ("access_key_id", "..."); ("secret_access_key", "...") ]
-with
-| Error err -> Printf.eprintf "Error: %s\n" err
-| Ok _op -> ()   (* use _op here *)
-```
-
-See the [user guide](https://opendal.apache.org/docs/bindings/ocaml) for
-examples covering streaming reads/writes, directory listing, and capability
-checks.
 
 ## Contributing
 

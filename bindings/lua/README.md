@@ -36,27 +36,35 @@ cd bindings/lua
 luarocks make
 ```
 
-## Quickstart
+## Quickstart with S3
+
+Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
+where you can write and read objects. This example overwrites
+`opendal-quickstart/hello.txt` if it already exists.
+
+OpenDAL reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the
+environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
+
+For S3-compatible storage such as MinIO, use your provider's keys, region,
+and S3 API URL. For example, add
+`endpoint = "https://minio.example.com"` to the options table.
 
 ```lua
 local opendal = require("opendal")
+local op = opendal.operator.new("s3", {
+    bucket = "my-bucket",
+    region = "us-east-1",
+})
 
--- Errors are raised as Lua errors; use pcall to catch them.
-local ok, op = pcall(opendal.operator.new, "fs", { root = "/tmp" })
-if not ok then
-    print(op)
-    return
-end
-
-op:write("test.txt", "hello world")
-print("read:", op:read("test.txt"))   -- "hello world"
+local path = "opendal-quickstart/hello.txt"
+op:write(path, "Hello, OpenDAL!")
+print(op:read(path))
+print(op:stat(path):content_length())
 ```
 
-Run the bundled example:
-
-```bash
-lua5.2 example/fs.lua
-```
+Use `pcall` to catch errors from the constructor or storage operations.
+For tests without credentials, use `opendal.operator.new("memory", {})`.
+To try the local filesystem, run `lua5.2 example/fs.lua` from `bindings/lua/`.
 
 For more examples and full API documentation, see the
 [User guide](https://opendal.apache.org/docs/bindings/lua).

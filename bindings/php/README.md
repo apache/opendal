@@ -20,6 +20,38 @@ registry. Expect breaking changes.
 - PHP 8.1+
 - Rust and Cargo — [rust-lang.org/tools/install](https://www.rust-lang.org/tools/install)
 
+## Quickstart with S3
+
+[Build and install the extension](#build-and-install-the-extension) first.
+
+Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
+where you can write and read objects. This example overwrites
+`opendal-quickstart/hello.txt` if it already exists.
+
+OpenDAL reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the
+environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
+
+For S3-compatible storage such as MinIO, use your provider's keys, region,
+and S3 API URL. For example, add
+`"endpoint" => "https://minio.example.com"` to the options array.
+
+```php
+<?php
+use OpenDAL\Operator;
+
+$op = new Operator("s3", [
+    "bucket" => "my-bucket",
+    "region" => "us-east-1",
+]);
+
+$path = "opendal-quickstart/hello.txt";
+$op->write($path, "Hello, OpenDAL!");
+echo $op->read($path) . "\n";
+echo $op->stat($path)->content_length . " bytes\n";
+```
+
+For tests without credentials, use `new Operator("memory", [])`.
+
 ## Build and install the extension
 
 The extension cannot be installed via `pecl` or Composer. Build from source:
@@ -58,29 +90,6 @@ Verify with:
 ```bash
 php -m | grep opendal-php
 ```
-
-## Quickstart
-
-```php
-use OpenDAL\Operator;
-
-$op = new Operator("memory", []);
-
-$op->write("hello.txt", "Hello, World!");
-
-echo $op->read("hello.txt"); // Hello, World!
-
-$meta = $op->stat("hello.txt");
-echo $meta->content_length;  // 13
-
-$op->delete("hello.txt");
-```
-
-Replace `"memory"` with any supported scheme and pass its configuration as the
-second argument — for example, `new Operator("fs", ["root" => "/tmp"])`.
-
-For the full guide including error handling and binary writes, see the
-[user guide](https://opendal.apache.org/docs/bindings/php).
 
 ## Running the tests
 

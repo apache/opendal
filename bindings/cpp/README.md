@@ -7,9 +7,8 @@ local filesystem, and 50+ more services through one API.
 
 > **Note** This binding is experimental. The API may change without notice.
 
-The C++ binding is available as source. Its [Cargo.toml](./Cargo.toml)
-enables the OpenDAL blocking API, and the default build includes the memory
-service.
+Build the C++ binding from source. Its [Cargo.toml](./Cargo.toml) enables
+the blocking API. Use `OPENDAL_FEATURES` to select storage services.
 
 ## Useful Links
 
@@ -19,17 +18,75 @@ service.
 - **Examples**: [`bindings/cpp/examples/`](https://github.com/apache/opendal/tree/main/bindings/cpp/examples)
 - **Upgrade guide**: [`upgrade.md`](./upgrade.md)
 
-## Integration via CMake
+## Build with CMake
+
+- CMake ≥ 3.22 and a Rust toolchain
+- Clang, AppleClang, or MSVC with C++17 support for the sync API
+- Clang or AppleClang with C++20 support for the async API
+
+On Windows, compile targets that link `opendal_cpp` with the release DLL runtime
+(`/MD`) in every configuration to match the Rust static library. In CMake, set
+`CMAKE_MSVC_RUNTIME_LIBRARY` to `MultiThreadedDLL` before creating those targets.
+When using a system GoogleTest package, use one built with the same runtime.
+
+From `bindings/cpp/`, enable S3 when configuring CMake.
+
+```shell
+cmake -S . -B build -DCMAKE_CXX_COMPILER=clang++ -DOPENDAL_FEATURES="opendal/services-s3"
+cmake --build build
+```
+
+## Quickstart with S3
+
+Link your executable to the `opendal_cpp` CMake target. See
+[Integrate with your project](#integrate-with-your-project) for examples.
+
+Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
+where you can write and read objects. This example overwrites
+`opendal-quickstart/hello.txt` if it already exists.
+
+OpenDAL reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the
+environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
+
+For S3-compatible storage such as MinIO, use your provider's keys, region,
+and S3 API URL. For example, add
+`{"endpoint", "https://minio.example.com"}` to the configuration map.
+
+```cpp
+#include "opendal.hpp"
+#include <iostream>
+
+int main() {
+    opendal::Operator op("s3", {
+        {"bucket", "my-bucket"},
+        {"region", "us-east-1"},
+    });
+
+    const char* path = "opendal-quickstart/hello.txt";
+    op.Write(path, "Hello, OpenDAL!");
+    std::cout << op.Read(path) << "\n";
+    std::cout << "size=" << op.Stat(path).ContentLength() << "\n";
+}
+```
+
+For tests without credentials, use `opendal::Operator op("memory");`.
+
+See the [user guide](https://opendal.apache.org/docs/bindings/cpp) for more
+examples including streaming reads, directory listing, real backends, and the
+async API.
+
+## Integrate with your project
 
 ### FetchContent
 
 ```cmake
 include(FetchContent)
+set(OPENDAL_FEATURES "opendal/services-s3" CACHE STRING "OpenDAL features")
 
 FetchContent_Declare(
   opendal-cpp
   GIT_REPOSITORY https://github.com/apache/opendal.git
-  GIT_TAG        v0.40.0
+  GIT_TAG        v0.60.0
   SOURCE_SUBDIR  bindings/cpp
 )
 FetchContent_MakeAvailable(opendal-cpp)
@@ -42,43 +99,19 @@ target_link_libraries(your_target opendal_cpp)
 ```shell
 mkdir third_party && cd third_party
 git clone https://github.com/apache/opendal.git
-cd opendal && git checkout v0.40.0
+cd opendal && git checkout v0.60.0
 ```
 
 ```cmake
+set(OPENDAL_FEATURES "opendal/services-s3" CACHE STRING "OpenDAL features")
 add_subdirectory(third_party/opendal/bindings/cpp)
 target_link_libraries(your_target opendal_cpp)
-```
-
-### Prerequisites
-
-- CMake ≥ 3.22
-- Clang, AppleClang, or MSVC with C++17 support for the sync API
-- Clang or AppleClang with C++20 support for the async API
-
-On Windows, compile targets that link `opendal_cpp` with the release DLL runtime
-(`/MD`) in every configuration to match the Rust static library. In CMake, set
-`CMAKE_MSVC_RUNTIME_LIBRARY` to `MultiThreadedDLL` before creating those targets.
-When using a system GoogleTest package, use one built with the same runtime.
-
-### Build
-
-```shell
-mkdir build && cd build
-cmake -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ ..
-make
 ```
 
 ### CMake options
 
 `OPENDAL_FEATURES` takes a comma-separated list of Cargo features. Use the
 `opendal/` prefix for service features listed in the [facade Cargo.toml](https://github.com/apache/opendal/blob/main/rust/opendal/Cargo.toml).
-To add S3, rerun CMake from `bindings/cpp/build`:
-
-```shell
-cmake -DCMAKE_CXX_COMPILER=clang++ -DOPENDAL_FEATURES="opendal/services-s3" ..
-cmake --build .
-```
 
 Exposing additional Rust layers requires C++ binding code.
 
@@ -90,30 +123,6 @@ Exposing additional Rust layers requires C++ binding code.
 | `OPENDAL_ENABLE_TESTING`           | `OFF`   | Build and enable tests                 |
 | `OPENDAL_ENABLE_DOCUMENTATION`     | `OFF`   | Build Doxygen docs                     |
 | `OPENDAL_ENABLE_ADDRESS_SANITIZER` | `OFF`   | Enable address sanitizer               |
-
-## Example
-
-```cpp
-#include "opendal.hpp"
-#include <iostream>
-
-int main() {
-    // Construct an operator. The second argument is a config map.
-    opendal::Operator op("memory");
-
-    // Write, read, stat.
-    op.Write("hello.txt", "Hello, OpenDAL!");
-    std::string data = op.Read("hello.txt");
-    std::cout << data << "\n";
-
-    opendal::Metadata meta = op.Stat("hello.txt");
-    std::cout << "size=" << meta.ContentLength() << "\n";
-}
-```
-
-See the [user guide](https://opendal.apache.org/docs/bindings/cpp) for more
-examples including streaming reads, directory listing, real backends, and the
-async API.
 
 ## Contributing
 

@@ -17,24 +17,60 @@ version.
 
 ## Build
 
-Build and stage the C header and static library from the same checkout as the
-Swift package. Run these commands from the repository root.
+Build the C library and stage it alongside its matching header from the same
+checkout as the Swift package. The default build only includes `memory`.
+To enable S3 for the quickstart, run this from the repository root.
 
 ```shell
-make -C bindings/swift build-c
+make -C bindings/swift build-c OPENDAL_FEATURES=opendal/services-s3
 ```
 
-The C library builds in debug mode by default. To build an optimized C library,
-set `OPENDAL_C_PROFILE=release`.
+## Quickstart with S3
 
-```shell
-make -C bindings/swift build-c OPENDAL_C_PROFILE=release
+After staging the C library with S3 support, [add the Swift package](#installation)
+to your app. If you already built the app, run `swift package clean` in its
+directory before rebuilding.
+
+Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
+where you can write and read objects. This example overwrites
+`opendal-quickstart/hello.txt` if it already exists.
+
+OpenDAL reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the
+environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
+
+For S3-compatible storage such as MinIO, use your provider's keys, region,
+and S3 API URL. For example, add
+`"endpoint": "https://minio.example.com"` to `options`.
+
+```swift
+import Foundation
+import OpenDAL
+
+let op = try Operator(
+    scheme: "s3",
+    options: ["bucket": "my-bucket", "region": "us-east-1"]
+)
+
+let path = "opendal-quickstart/hello.txt"
+var data = Data([1, 2, 3, 4])
+let metadata = try op.blockingWriteWithMetadata(&data, to: path)
+print(metadata.contentLength)
+
+let result = try op.blockingRead(path)
+print(Array(result)) // [1, 2, 3, 4]
 ```
 
-You can combine this option with `OPENDAL_FEATURES` to enable additional
-services. SwiftPM's `-c release` selects the Swift build configuration
-separately. If you already built your app, run `swift package clean` in the app
-directory before rebuilding to link against the newly staged library.
+`blockingWrite`, `blockingWriteWithMetadata`, and `blockingRead` throw
+`OperatorError` on failure. `blockingWriteWithMetadata` returns metadata from
+the write operation without issuing a separate stat request.
+
+For tests without credentials, use `try Operator(scheme: "memory")`.
+
+## Build profiles and tests
+
+The C library builds in debug mode by default. Add `OPENDAL_C_PROFILE=release`
+to the command above for an optimized C library. SwiftPM's `-c release`
+selects the Swift configuration separately.
 
 The `test` target stages the C library before running the Swift tests.
 Replace `build-c` with `test` in your build command and keep the same
@@ -70,47 +106,7 @@ let package = Package(
 )
 ```
 
-## Quickstart
-
-```swift
-import Foundation
-import OpenDAL
-
-// Create an operator backed by the in-memory service.
-let op = try Operator(scheme: "memory")
-
-// Write bytes to a path.
-var data = Data([1, 2, 3, 4])
-let metadata = try op.blockingWriteWithMetadata(&data, to: "/demo")
-print(metadata.contentLength)
-
-// Read them back.
-let result = try op.blockingRead("/demo")
-print(result)
-```
-
-`blockingWrite`, `blockingWriteWithMetadata`, and `blockingRead` throw
-`OperatorError` on failure. `blockingWriteWithMetadata` returns metadata from
-the write operation without issuing a separate stat request.
-
-The default build includes only the Memory service. To enable S3, run the
-following command from the repository root.
-
-```shell
-make -C bindings/swift build-c OPENDAL_FEATURES=opendal/services-s3
-```
-
-Then create an operator with the S3 scheme and options.
-
-```swift
-let op = try Operator(
-    scheme: "s3",
-    options: [
-        "bucket": "my-bucket",
-        "region": "us-east-1",
-    ]
-)
-```
+## Presign a read
 
 With signing credentials configured, use `blockingPresignRead` to let an HTTP
 client read a file. The expiration interval is in seconds. Use
@@ -189,7 +185,7 @@ bytes returned by each read and stop when a read into a nonempty buffer returns
 zero.
 
 ```swift
-let reader = try op.blockingReader("/demo")
+let reader = try op.blockingReader(path)
 var buffer = [UInt8](repeating: 0, count: 8192)
 while true {
     let count = try buffer.withUnsafeMutableBytes { try reader.read(into: $0) }
@@ -203,7 +199,7 @@ It returns the new byte position from the start of the file. Seeking from
 `.end` may require a stat request to determine the file size.
 
 ```swift
-// Read the last two bytes of the four-byte demo file.
+// Read the last two bytes of the four-byte object from the quickstart.
 let position = try reader.seek(-2, from: .end)
 let count = try buffer.withUnsafeMutableBytes { try reader.read(into: $0) }
 print(position, buffer.prefix(count))  // 2 [3, 4]

@@ -20,22 +20,61 @@ cabal build
 A working Rust toolchain (`cargo`) is required alongside GHC and `cabal`; the
 custom build step compiles the Rust FFI library automatically.
 
-## Your first program
+## Write and read an S3 object
 
-The snippet below creates an in-memory operator (no credentials needed), writes
-two keys, reads them back, checks existence, inspects metadata, and deletes a
-key.
+Add `opendal` and `unordered-containers` to your executable's `build-depends`
+for `OpenDAL` and `Data.HashMap.Strict`.
 
-```haskell file=bindings/haskell/examples/GettingStarted.hs region=quickstart
+Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
+where you can write and read objects. This example overwrites
+`opendal-quickstart/hello.txt` if it already exists.
+
+OpenDAL reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the
+environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
+
+For S3-compatible storage such as MinIO, use your provider's keys, region,
+and S3 API URL. For example, add
+`("endpoint", "https://minio.example.com")` to the list passed to `HashMap.fromList`.
+
+```haskell
+{-# LANGUAGE OverloadedStrings #-}
+
+import qualified Data.HashMap.Strict as HashMap
+import OpenDAL
+
+main :: IO ()
+main = do
+  let config = "s3" { ocConfig = HashMap.fromList
+        [ ("bucket", "my-bucket"), ("region", "us-east-1") ] }
+      path = "opendal-quickstart/hello.txt"
+  op <- newOperator config >>= either (fail . show) pure
+  result <- runOp op $ do
+    writeOp path "Hello, OpenDAL!"
+    readOp path
+  either (fail . show) print result
 ```
+
+`OverloadedStrings` lets you specify the service as a string literal.
+`ocConfig` holds the [service options](/services).
 
 `runOp` executes the `OperatorT` block against the operator and returns
 `IO (Either OpenDALError a)`. Inside the block, operations use `MonadOperation`
 methods and errors abort the block early.
 
+<details>
+<summary>Test without credentials using the built-in <code>memory</code> service</summary>
+
+```haskell file=bindings/haskell/examples/GettingStarted.hs region=quickstart
+```
+
+</details>
+
 ## Using the raw IO API
 
-Every operation is also available as a standalone `IO` function returning
+The following examples use `memory` so you can try the operations offline.
+To use S3, pass the configuration above to `newOperator`.
+
+Each operation is also available as a standalone `IO` function returning
 `Either OpenDALError a`. Use these when you do not want the monad transformer:
 
 ```haskell
@@ -80,34 +119,6 @@ See the `ErrorCode` type for the complete set of error codes. Common ones includ
 `NotFound`, `PermissionDenied`, `AlreadyExists`, `Unsupported`, `ConfigInvalid`,
 `RateLimited`, `IsADirectory`, `NotADirectory`, `IsSameFile`, `FFIError`, and
 `Unexpected`.
-
-## Point it at a real backend
-
-Pass a `HashMap` of service-specific config keys to `OperatorConfig`. The
-`OverloadedStrings` extension (enabled by default in the cabal file) lets you
-write the scheme as a string literal:
-
-```haskell
-import qualified Data.HashMap.Strict as HashMap
-import OpenDAL
-
-main :: IO ()
-main = do
-  let cfg = "s3"
-        { ocConfig = HashMap.fromList
-            [ ("bucket", "my-bucket")
-            , ("region", "us-east-1")
-            ]
-        }
-  result <- newOperator cfg
-  case result of
-    Left err -> putStrLn $ "operator creation failed: " ++ show err
-    Right op -> do
-      writeOpRaw op "hello.txt" "Hello from S3!" >>= print
-```
-
-Config keys match the Rust core; see [Services](/services) for the full list of
-keys for each backend.
 
 ## Streaming writes
 

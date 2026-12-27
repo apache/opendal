@@ -1,66 +1,38 @@
 ---
 title: Getting started
 sidebar_label: Getting started
-description: Build and run your first OpenDAL C++ program, then connect it to a real storage backend.
+description: Build the OpenDAL C++ binding with S3 support and read and write an object.
 ---
 
 # Getting started
 
 ## Build the binding
 
-The C++ binding is available as source. Its [Cargo.toml](https://github.com/apache/opendal/blob/main/bindings/cpp/Cargo.toml)
-enables the OpenDAL blocking API, and the default build includes the memory
-service.
-
-Install CMake 3.22 or later and Rust. The binding builds the Rust core as part
-of the build. The examples below use Clang. On Windows, the sync binding also
-builds with MSVC.
+Install CMake 3.22 or later, Rust, and a C++17 compiler. The binding builds
+the Rust core as part of the build. The default build includes `memory`.
+From `bindings/cpp/`, enable S3 when configuring CMake.
 
 ```shell
-cd bindings/cpp
-mkdir build && cd build
-cmake -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ ..
-make
+cmake -S . -B build -DCMAKE_CXX_COMPILER=clang++ -DOPENDAL_FEATURES="opendal/services-s3"
+cmake --build build
 ```
 
-To build and run a sync example with MSVC, install Ninja and run these commands
-from the repository root in an x64 Visual Studio Developer Command Prompt.
+`OPENDAL_FEATURES` takes a comma-separated list of Cargo features. Use the
+`opendal/` prefix for service features listed in the [facade Cargo.toml](https://github.com/apache/opendal/blob/main/rust/opendal/Cargo.toml).
+For example, add `opendal/services-fs` to use the local filesystem.
 
-```bat
-cmake -S bindings/cpp/examples -B build/cpp -G Ninja -DCMAKE_CXX_COMPILER=cl
-cmake --build build/cpp
-build\cpp\getting-started.exe
-```
+## Write and read an S3 object {#point-it-at-a-real-backend}
 
-For development (enables tests and docs):
+Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
+where you can write and read objects. This example overwrites
+`opendal-quickstart/hello.txt` if it already exists.
 
-```shell
-cmake -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
-      -DOPENDAL_DEV=ON ..
-make
-```
+OpenDAL reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the
+environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
 
-## Your first program
-
-This program constructs an operator against the in-memory service (no
-credentials needed), writes data, reads it back, and inspects its metadata.
-
-```cpp file=bindings/cpp/examples/getting_started.cpp region=quickstart
-```
-
-Compile and run (assuming the binding has been installed into your build tree):
-
-```shell
-clang++ -std=c++17 -I/path/to/opendal/bindings/cpp/include \
-        -L/path/to/build -lopendal_cpp \
-        hello.cpp -o hello
-./hello
-```
-
-## Point it at a real backend
-
-Only the scheme and config map change; every operation is identical. Pass
-backend options as a `std::unordered_map<std::string, std::string>`:
+For S3-compatible storage such as MinIO, use your provider's keys, region,
+and S3 API URL. For example, add
+`{"endpoint", "https://minio.example.com"}` to the configuration map.
 
 ```cpp
 #include "opendal.hpp"
@@ -72,23 +44,38 @@ int main() {
         {"region", "us-east-1"},
     });
 
-    op.Write("hello.txt", "Hello from S3!");
-    std::string data = op.Read("hello.txt");
-    std::cout << data << "\n";
+    const char* path = "opendal-quickstart/hello.txt";
+    op.Write(path, "Hello, OpenDAL!");
+    std::cout << op.Read(path) << "\n";
+    std::cout << "size=" << op.Stat(path).ContentLength() << "\n";
 }
 ```
 
-The configuration keys match the per-service docs at [Services](/services).
-`OPENDAL_FEATURES` takes a comma-separated list of Cargo features. Use the
-`opendal/` prefix for service features listed in the [facade Cargo.toml](https://github.com/apache/opendal/blob/main/rust/opendal/Cargo.toml).
-To add S3, rerun CMake from `bindings/cpp/build`:
+Link your executable to the `opendal_cpp` CMake target so it also links
+the Rust library. See the [example CMake project](https://github.com/apache/opendal/blob/main/bindings/cpp/examples/CMakeLists.txt)
+for linking instructions. [Services](/services) lists configuration keys.
 
-```shell
-cmake -DCMAKE_CXX_COMPILER=clang++ -DOPENDAL_FEATURES="opendal/services-s3" ..
-cmake --build .
+<details>
+<summary>Test without credentials using the built-in <code>memory</code> service</summary>
+
+```cpp file=bindings/cpp/examples/getting_started.cpp region=quickstart
 ```
 
-Exposing additional Rust layers requires C++ binding code.
+</details>
+
+## Other build options
+
+To run the bundled in-memory example with MSVC, install Ninja and run these commands
+from the repository root in an x64 Visual Studio Developer Command Prompt.
+
+```bat
+cmake -S bindings/cpp/examples -B build/cpp -G Ninja -DCMAKE_CXX_COMPILER=cl
+cmake --build build/cpp
+build\cpp\getting-started.exe
+```
+
+To enable tests and documentation, add `-DOPENDAL_DEV=ON` to the CMake
+configuration command. Exposing additional Rust layers requires C++ binding code.
 
 ## Streaming reads
 
@@ -154,7 +141,7 @@ int main() {
 ## Async API
 
 The async API is a separate opt-in header that requires C++20 and Clang/AppleClang.
-Enable it at configure time:
+Enable it from `bindings/cpp/build` when configuring CMake:
 
 ```shell
 cmake -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \

@@ -20,39 +20,47 @@ version.
 
 This binding is not yet published to NuGet. Build it from source — you need the
 [.NET SDK](https://dotnet.microsoft.com/en-us/download/dotnet) for `net8.0` or
-`net10.0` and a Rust toolchain for the native library:
+`net10.0` and a Rust toolchain for the native library. From `bindings/dotnet/`,
+run the following commands.
 
 ```bash
 cargo build
 dotnet build
 ```
 
-## Quickstart
+## Quickstart with S3
+
+Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
+where you can write and read objects. This example overwrites
+`opendal-quickstart/hello.txt` if it already exists.
+
+OpenDAL reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the
+environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
+
+For S3-compatible storage such as MinIO, use your provider's keys, region,
+and S3 API URL. For example, add
+`["endpoint"] = "https://minio.example.com"` to `options`.
 
 ```csharp
-using OpenDAL;
+using System;
+using System.Collections.Generic;
 using System.Text;
+using OpenDAL;
 
-// Configure a service, then build an operator from it.
-using var op = new Operator("memory");
-
-// The same verbs work on every service.
-op.Write("hello.txt", Encoding.UTF8.GetBytes("Hello, World!"));
-var bytes = op.Read("hello.txt");
-Console.WriteLine(Encoding.UTF8.GetString(bytes));
-Console.WriteLine(op.Stat("hello.txt").ContentLength);
-```
-
-To use a real backend, change the scheme and pass its configuration — the
-operations stay identical:
-
-```csharp
-using var op = new Operator("s3", new Dictionary<string, string>
+var options = new Dictionary<string, string>
 {
-    ["bucket"] = "your_bucket",
-    ["region"] = "your_region",
-});
+    ["bucket"] = "my-bucket",
+    ["region"] = "us-east-1",
+};
+using var op = new Operator("s3", options);
+
+const string path = "opendal-quickstart/hello.txt";
+op.Write(path, Encoding.UTF8.GetBytes("Hello, OpenDAL!"));
+Console.WriteLine(Encoding.UTF8.GetString(op.Read(path)));
+Console.WriteLine(op.Stat(path).ContentLength);
 ```
+
+For tests without credentials, use `new Operator("memory")`.
 
 Leave optional string properties such as `WriteOptions.IfMatch` unset or set them
 to `null` to omit the option. An empty string is passed as an explicit value.

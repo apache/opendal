@@ -29,12 +29,83 @@ without an OS detector plugin or a separate platform JAR.
 <dependency>
   <groupId>org.apache.opendal</groupId>
   <artifactId>opendal</artifactId>
-  <version>${opendal.version}</version>
+  <version>0.51.0</version>
   <classifier>all</classifier>
 </dependency>
 ```
 
-For Gradle, use `implementation "org.apache.opendal:opendal:$opendalVersion:all"`.
+For Gradle, use `implementation "org.apache.opendal:opendal:0.51.0:all"`.
+
+## Quickstart
+
+Replace `my-bucket` and `us-west-2` with your Amazon S3 bucket and its Region.
+Use an IAM role on EC2 or set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`
+in your environment. For temporary credentials, also set `AWS_SESSION_TOKEN`.
+
+The program writes a uniquely named object under `reports/`, reads it back,
+prints its size, and deletes it. Grant `s3:PutObject`, `s3:GetObject`, and
+`s3:DeleteObject` on that prefix.
+
+Save this example as `Main.java`. It uses the API published on Maven Central
+in OpenDAL 0.51.0. The try-with-resources block closes the native operator.
+
+```java
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+import org.apache.opendal.Operator;
+
+public class Main {
+    public static void main(String[] args) {
+        Map<String, String> conf = new HashMap<>();
+        conf.put("bucket", "my-bucket");
+        conf.put("region", "us-west-2");
+        conf.put("root", "/reports/");
+
+        String path = UUID.randomUUID() + ".txt";
+        try (Operator op = Operator.of("s3", conf)) {
+            op.write(path, "Hello, OpenDAL!");
+            System.out.println(new String(op.read(path), StandardCharsets.UTF_8));
+            System.out.println("size = " + op.stat(path).getContentLength() + " bytes");
+            op.delete(path);
+        }
+    }
+}
+```
+
+With JDK 11 or newer, run the example directly from the command line.
+
+```shell
+curl -fLO https://repo.maven.apache.org/maven2/org/apache/opendal/opendal/0.51.0/opendal-0.51.0-all.jar
+java -cp opendal-0.51.0-all.jar Main.java
+```
+
+For `CompletableFuture`-based calls, use `AsyncOperator.of("s3", conf)`.
+See the [async example](https://opendal.apache.org/docs/bindings/java/getting-started/#sync-vs-async).
+
+### Cloudflare R2 and S3-compatible storage
+
+For Cloudflare R2, use the `s3` service with your account's S3 endpoint and
+the signing region `auto`. Replace `ACCOUNT_ID` and `my-bucket`, then set
+`R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` to your R2 S3 credentials.
+Replace the `conf.put("region", "us-west-2")` line with these settings.
+
+```java
+conf.put("endpoint", "https://ACCOUNT_ID.r2.cloudflarestorage.com");
+conf.put("region", "auto");
+conf.put("access_key_id", System.getenv("R2_ACCESS_KEY_ID"));
+conf.put("secret_access_key", System.getenv("R2_SECRET_ACCESS_KEY"));
+```
+
+For MinIO or another S3-compatible service, use its endpoint, signing region,
+and access keys. Keep the bucket name separate from the endpoint.
+
+For offline tests, use `Operator.of("memory", java.util.Collections.emptyMap())`
+and reuse the operator within a test.
+
+## Install for one platform
+
 The `all` JAR is about 200 MB. To download only the native library for your
 target platform, use the default JAR and a platform classifier as shown below.
 
@@ -55,12 +126,12 @@ target platform, use the default JAR and a platform classifier as shown below.
   <dependency>
     <groupId>org.apache.opendal</groupId>
     <artifactId>opendal</artifactId>
-    <version>${opendal.version}</version>
+    <version>0.51.0</version>
   </dependency>
   <dependency>
     <groupId>org.apache.opendal</groupId>
     <artifactId>opendal</artifactId>
-    <version>${opendal.version}</version>
+    <version>0.51.0</version>
     <classifier>${os.detected.classifier}</classifier>
   </dependency>
 </dependencies>
@@ -74,8 +145,8 @@ plugins {
 }
 
 dependencies {
-    implementation "org.apache.opendal:opendal:$opendalVersion"
-    implementation "org.apache.opendal:opendal:$opendalVersion:$osdetector.classifier"
+    implementation "org.apache.opendal:opendal:0.51.0"
+    implementation "org.apache.opendal:opendal:0.51.0:$osdetector.classifier"
 }
 ```
 
@@ -99,48 +170,6 @@ To add a service, add its feature name, such as `"services-d1"`, to the
 
 Use the resulting JARs in `target/`, including the JAR with your platform's
 classifier.
-
-## Quickstart
-
-Build the Java and native JARs [from source](CONTRIBUTING.md) to use
-`Operator.fromUri` and `AsyncOperator.fromUri`. Maven Central 0.51.0 has neither
-factory. For the memory example on 0.51.0, replace `Operator.fromUri("memory://")`
-with `Operator.of("memory", java.util.Collections.emptyMap())`.
-
-Each `memory://` operator starts with an empty, private store. Reuse the operator
-within a test to share data without credentials or mocks.
-
-```java
-package org.apache.opendal.examples;
-
-import org.apache.opendal.Metadata;
-import org.apache.opendal.Operator;
-
-public class Main {
-    public static void main(String[] args) {
-        try (Operator op = Operator.fromUri("memory://")) {
-            op.write("hello.txt", "Hello, World!");
-
-            byte[] data = op.read("hello.txt");
-            System.out.println(new String(data));
-
-            Metadata meta = op.stat("hello.txt");
-            System.out.println("size = " + meta.getContentLength() + " bytes");
-
-            op.delete("hello.txt");
-        }
-    }
-}
-```
-
-With a source build, replace `memory://` with a trusted URI such as
-`s3://my-bucket/reports?region=us-west-2` and configure credentials separately.
-
-For `CompletableFuture`-based calls, use `AsyncOperator.fromUri` in a source
-build or `AsyncOperator.of("memory", java.util.Collections.emptyMap())` on 0.51.0.
-Both URI factories accept a map of extra options that override matching query keys.
-See [Connecting to your storage](../../website/docs/20-bindings/java/03-connecting.md#from-an-operator-uri)
-for executor, layer and context options.
 
 ## Reuse a reader
 

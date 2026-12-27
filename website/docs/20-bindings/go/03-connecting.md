@@ -12,85 +12,89 @@ Use the same Go binding import for every storage service.
 import opendal "github.com/apache/opendal/bindings/go"
 ```
 
-The Go examples in [Services](/services) cover the schemes in the common
-companion library. To use another service, or to run from this checkout, build
-a matching library with the required service feature. Set
-`OPENDAL_C_LIB_PATH` before creating the first operator.
-[Build the library from source](https://github.com/apache/opendal/blob/main/bindings/go/CONTRIBUTING.md#run-the-guide)
-
 ## Build an operator from a URI
 
-Pass the URI to `NewOperatorFromURI` with an options map or `nil`.
-The constructor preserves underscores in paths and query strings.
+This operator reads `2025.csv` from `s3://my-bucket/reports/2025.csv`.
+As in [Getting started](./02-getting-started.md), return errors from `run`
+so that deferred cleanup runs before the program exits.
 
 ```go
-op, err := opendal.NewOperatorFromURI("memory://", nil)
+op, err := opendal.NewOperatorFromURI("s3://my-bucket/reports?region=us-west-2", nil)
 if err != nil {
-	log.Fatal(err)
+	return err
 }
 defer op.Close()
+
+data, err := op.Read(context.Background(), "2025.csv")
+if err != nil {
+	return err
+}
+fmt.Println(string(data))
 ```
 
-Use `s3://my-bucket/reports?region=us-west-2` for S3 and `memory://` for tests.
-Each call with `memory://` creates a fresh store. Reuse the operator to share
-files within a test.
-
-Only pass trusted URIs and options. Extra options override matching query keys
-but leave other keys active. Keep secrets out of URIs that may appear in logs.
+Pass an `OperatorOptions` map instead of `nil` to override matching query keys.
+Other keys stay active. Use trusted URIs and options and keep secrets out of
+URIs that may appear in logs.
 
 ## Build an operator from a service name {#build-an-operator}
 
-`NewOperator` takes a service name and an `OperatorOptions` map. Use that
-service's configuration keys and string values.
+`NewOperator` takes a service name and a map of string options. Here is the
+same bucket and prefix using the AWS credential chain.
 
 ```go
 op, err := opendal.NewOperator("s3", opendal.OperatorOptions{
-	"bucket":   "my-bucket",
-	"region":   "us-west-2",
-	"endpoint": "https://s3.amazonaws.com",
+	"bucket": "my-bucket",
+	"region": "us-west-2",
+	"root":   "/reports/",
 })
 if err != nil {
-	log.Fatal(err)
+	return err
 }
 defer op.Close()
 ```
 
-A local filesystem operator roots every path under one directory.
-
-```go
-op, err := opendal.NewOperator("fs", opendal.OperatorOptions{
-	"root": "/tmp/opendal",
-})
-```
-
-Call `defer op.Close()` after successful construction to release native resources.
+Use a separate operator for each bucket or root. Reuse it across requests
+and close it once all operations have finished.
 
 ## Credentials
 
-Some services load credentials from their platform's default sources. You can
-also pass credentials in `OperatorOptions`. Read them from the environment or a
-secret manager. See the service's page for its credential behavior and keys.
+S3 can use an EC2 instance role or `AWS_ACCESS_KEY_ID` and
+`AWS_SECRET_ACCESS_KEY` from the environment. Include `AWS_SESSION_TOKEN`
+for temporary credentials. For an S3-compatible service, set `endpoint` and
+`region` and supply that service's `access_key_id` and `secret_access_key`.
+See the [R2 example](./02-getting-started.md#cloudflare-r2-and-s3-compatible-storage).
+
+For Google Cloud Storage, use Application Default Credentials or pass the
+path to a credentials file explicitly.
 
 ```go
-op, err := opendal.NewOperator("s3", opendal.OperatorOptions{
-	"bucket":            "my-bucket",
-	"region":            "us-west-2",
-	"access_key_id":     os.Getenv("AWS_ACCESS_KEY_ID"),
-	"secret_access_key": os.Getenv("AWS_SECRET_ACCESS_KEY"),
+op, err := opendal.NewOperator("gcs", opendal.OperatorOptions{
+	"bucket":          "my-bucket",
+	"credential_path": "/path/to/credentials.json",
 })
 ```
 
 ## Verify the connection
 
-Use `Check` to verify that the operator can reach the configured backend.
+With a caller-provided `context.Context`, use `Check` to test connectivity.
+Verify the permissions your application needs with the corresponding operations.
 
 ```go
 if err := op.Check(ctx); err != nil {
-	log.Fatalf("operator is not reachable: %v", err)
+	return fmt.Errorf("check storage: %w", err)
 }
 ```
 
-## One operator per service and root
+## Service availability
 
-An operator maps to one service and one root path. To work with two buckets or
-two roots, build two operators and close each when you are done with it.
+The Go examples in [Services](/services) cover the common companion library.
+For other services or a source checkout, [build a matching library](https://github.com/apache/opendal/blob/main/bindings/go/CONTRIBUTING.md#run-the-guide)
+with the required feature and set `OPENDAL_C_LIB_PATH` before creating the
+first operator.
+
+## Local development and tests
+
+Use `opendal.NewOperator("fs", opendal.OperatorOptions{"root": "/tmp/opendal"})`
+to store files on disk. For isolated tests, use
+`opendal.NewOperatorFromURI("memory://", nil)` and share the operator within
+each test.

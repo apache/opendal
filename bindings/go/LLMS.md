@@ -1,74 +1,80 @@
 # Apache OpenDAL for Go · v0.2.0
 
-Import `github.com/apache/opendal/bindings/go`. The module and its native
-artifact dependencies have different version numbers. Let Go resolve the
-companion for your platform. If using an external library build, check the
-library and binding compatibility before investigating storage errors.
+## Connect to Amazon S3
 
-## Test a complete operation
+Install `github.com/apache/opendal/bindings/go@v0.2.0` with `go get`. Save the
+example as `main.go` and run `CGO_ENABLED=0 go run main.go`.
+
+Replace `my-bucket` and `us-west-2` with your bucket and its AWS Region.
+Use an IAM role on EC2 or set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`
+in your environment. For temporary credentials, also set `AWS_SESSION_TOKEN`.
+
+The program writes a uniquely named object under `reports/`, reads it back,
+prints its size, and deletes it. Grant `s3:PutObject`, `s3:GetObject`, and
+`s3:DeleteObject` on that prefix.
 
 ```go
 package main
 
 import (
 	"context"
-	"errors"
+	"crypto/rand"
 	"fmt"
 	"log"
 
-	"github.com/apache/opendal/bindings/go"
+	opendal "github.com/apache/opendal/bindings/go"
 )
 
 func main() {
-	if err := run(context.Background()); err != nil {
+	if err := run(); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run(ctx context.Context) error {
-	op, err := opendal.NewOperatorFromURI("memory://", nil)
+func run() error {
+	op, err := opendal.NewOperatorFromURI("s3://my-bucket/reports?region=us-west-2", nil)
 	if err != nil {
 		return err
 	}
 	defer op.Close()
-	if _, err := op.Write(ctx, "hello.txt", []byte("Hello")); err != nil {
+
+	ctx := context.Background()
+	path := rand.Text() + ".txt"
+
+	if _, err := op.Write(ctx, path, []byte("Hello, OpenDAL!")); err != nil {
 		return err
 	}
-	data, err := op.Read(ctx, "hello.txt")
+
+	data, err := op.Read(ctx, path)
 	if err != nil {
 		return err
 	}
-	meta, err := op.Stat(ctx, "hello.txt")
+	fmt.Printf("read %d bytes: %s\n", len(data), data)
+
+	meta, err := op.Stat(ctx, path)
 	if err != nil {
 		return err
 	}
-	if string(data) != "Hello" || meta.ContentLength() != uint64(len(data)) {
-		return fmt.Errorf("unexpected object")
-	}
-	if err := op.Delete(ctx, "hello.txt"); err != nil {
-		return err
-	}
-	_, err = op.Read(ctx, "hello.txt")
-	var storageErr *opendal.Error
-	if errors.As(err, &storageErr) && storageErr.Code() == opendal.CodeNotFound {
-		return nil
-	}
-	if err == nil {
-		return fmt.Errorf("expected a missing object")
-	}
-	return err
+	fmt.Printf("size = %d bytes\n", meta.ContentLength())
+
+	return op.Delete(ctx, path)
 }
 ```
 
-Each memory operator starts empty. Pass the same operator into the code
-under test. Return errors to the caller so deferred cleanup runs before exit.
+Pass only trusted URIs to `NewOperatorFromURI`. Keep credentials out of the URI.
+For S3-compatible storage, pass `endpoint` and the provider's signing region
+in `opendal.OperatorOptions` and use the provider's credentials.
 
-## Connect and transfer
+For tests, use `opendal.NewOperatorFromURI("memory://", nil)` and reuse the
+operator for the whole test. Go resolves the native companion for your
+platform. If you override it, check ABI compatibility before debugging I/O.
 
-- Pass a trusted URI and string options to
-  `opendal.NewOperatorFromURI("s3://my-bucket/reports", opendal.OperatorOptions{"region": "us-west-2"})`.
-  Supply credentials separately. Use paths relative to `reports/` and check
-  `op.Info().GetCapability()` for optional operations.
+## Transfer data
+
+- Use `errors.As` to inspect an `*opendal.Error`. Only treat
+  `opendal.CodeNotFound` as a missing object. Propagate other errors.
+- Use paths relative to the operator root. Check `op.Info().GetCapability()`
+  for optional operations.
 - Pass the caller's context to I/O. For a range, add
   `opendal.ReadWithRange(0, 1024)` to `op.Read(ctx, path, ...)`. For large
   files open `op.Reader(ctx, path)` and close it after use. Process the bytes

@@ -1,5 +1,12 @@
 # Unreleased
 
+## Default services
+
+The default build now includes S3 and Cloudflare R2. To keep a memory-only
+build, use `-DOPENDAL_DEFAULT_FEATURES=OFF` with CMake or pass
+`--no-default-features` to Cargo. `OPENDAL_FEATURES` still adds services
+to either build, for example `-DOPENDAL_FEATURES=opendal/services-fs`.
+
 ## Remove the unused read gap
 
 Remove `gap` from `ReadOptions` and `ReaderOptions`, including positional

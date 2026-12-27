@@ -531,7 +531,7 @@ fn render_examples(
         "c" => Syntax {
             open: "#include \"opendal.h\"\n\nopendal_operator_options *options = opendal_operator_options_new();\n".to_string(),
             close: format!(
-                "opendal_operator *operator = NULL;\nopendal_error *error = opendal_operator_new(\"{scheme}\", options, &operator);\n\n/* ... use operator ... */\n\nopendal_operator_free(operator);\nopendal_operator_options_free(options);"
+                "opendal_operator *op = NULL;\nopendal_error *error = opendal_operator_new(\"{scheme}\", options, &op);\nopendal_operator_options_free(options);\nif (error != NULL) {{\n    /* ... handle the error ... */\n    opendal_error_free(error);\n}} else {{\n    /* ... use op ... */\n    opendal_operator_free(op);\n}}"
             ),
             indent: "",
             comment: "// ",
@@ -545,7 +545,7 @@ fn render_examples(
         },
         "cpp" => Syntax {
             open: "#include \"opendal.hpp\"\n\nstd::unordered_map<std::string, std::string> config{\n".to_string(),
-            close: format!("}};\nopendal::Operator operator(\"{scheme}\", config);"),
+            close: format!("}};\nopendal::Operator op(\"{scheme}\", config);"),
             indent: "    ",
             comment: "// ",
             assign: |f| format!("{{\"{}\", {}}},", f.name, string_literal(value_of(f))),

@@ -1,53 +1,51 @@
 # Apache OpenDAL for Java · 0.51.0
 
-Check the origin of the JAR before choosing a constructor. This source tree
-has `Operator.fromUri` and `AsyncOperator.fromUri`. Maven Central 0.51.0
-predates both factories. With that release replace the factory call below
-with `Operator.of("memory", java.util.Collections.emptyMap())`. For S3 use
-`Operator.of("s3", options)` with `bucket`, `root` and `region` in the map.
-Use the Java classes and the native library for your platform from the same
-build. A missing JNI library or symbol is a packaging problem to resolve
-before debugging storage permissions.
+## Connect to Amazon S3
 
-## Test a complete operation
+Use the Java classes and native library from the same build. Save the
+example as `Main.java`. With the `all` JAR for your installed version, run
+`java -cp /path/to/opendal-all.jar Main.java` on JDK 11 or newer.
 
-Run this as `Main.java`. Each new memory operator has its own store. Keep it
-open for the whole test, including any streams created from it.
+Replace `my-bucket` and `us-west-2` with your bucket and its AWS Region.
+Use an IAM role on EC2 or set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`
+in your environment. For temporary credentials, also set `AWS_SESSION_TOKEN`.
+
+The program writes a uniquely named object under `reports/`, reads it back,
+prints its size, and deletes it. Grant `s3:PutObject`, `s3:GetObject`, and
+`s3:DeleteObject` on that prefix.
 
 ```java
 import java.nio.charset.StandardCharsets;
-import org.apache.opendal.Metadata;
-import org.apache.opendal.OpenDALException;
+import java.util.UUID;
 import org.apache.opendal.Operator;
 
 public class Main {
     public static void main(String[] args) {
-        try (Operator op = Operator.fromUri("memory://")) {
-            op.write("hello.txt", "Hello");
-            byte[] data = op.read("hello.txt");
-            Metadata meta = op.stat("hello.txt");
-            if (!"Hello".equals(new String(data, StandardCharsets.UTF_8))
-                    || meta.getContentLength() != data.length) {
-                throw new AssertionError("Unexpected object");
-            }
-            op.delete("hello.txt");
-            try {
-                op.read("hello.txt");
-                throw new AssertionError("Expected a missing object");
-            } catch (OpenDALException e) {
-                if (e.getCode() != OpenDALException.Code.NotFound) throw e;
-            }
+        String uri = "s3://my-bucket/reports?region=us-west-2";
+        String path = UUID.randomUUID() + ".txt";
+        try (Operator op = Operator.fromUri(uri)) {
+            op.write(path, "Hello, OpenDAL!");
+            System.out.println(new String(op.read(path), StandardCharsets.UTF_8));
+            System.out.println("size = " + op.stat(path).getContentLength() + " bytes");
+            op.delete(path);
         }
     }
 }
 ```
 
-## Connect and transfer
+Pass only trusted URIs and keep credentials out of them. For S3-compatible
+storage, use the provider's region and credentials and pass `endpoint` in a
+`Map<String, String>` to `Operator.fromUri(uri, options)`. For futures, use
+`AsyncOperator.fromUri(uri, options)`.
 
-- With the source factories, pass a trusted URI such as
-  `s3://my-bucket/reports?region=us-west-2` and a `Map<String, String>` of
-  extra options to `Operator.fromUri(uri, options)`. Supply credentials
-  separately. Read `2025.csv` to access `reports/2025.csv` in that bucket.
+For tests, reuse one `Operator.fromUri("memory://")` within each test.
+
+## Transfer data
+
+- Only treat `OpenDALException.Code.NotFound` from `e.getCode()` as a
+  missing object. Propagate other failures.
+- Use paths relative to the operator root. In the example, reading `2025.csv`
+  accesses `reports/2025.csv` in the bucket.
 - `op.list("daily/")` returns entries under the directory. Keep the slash
   for directories. Check `op.info.capability.copy` before assuming the
   service supports `op.copy(source, destination)`.

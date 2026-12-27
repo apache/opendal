@@ -391,7 +391,8 @@ class AsyncOperator:
         mappings, and nested sequences, raise ``Unsupported``.
 
         Construction options are stored when pickling the operator and may
-        include credentials. Reapply layers added via ``.layer()`` after unpickling.
+        include credentials. Pickle and copy restore these options before
+        replaying layers added via ``.layer()`` in order.
 
         Parameters
         ----------
@@ -459,6 +460,11 @@ class AsyncOperator:
     def layer(self, /, layer: Layer) -> AsyncOperator:
         """
         Add a new layer to the operator.
+
+        Pickle and copy preserve the order of all layers, including repeats.
+        A shallow copy shares dynamic concurrency limits with the original.
+        Operators pickled or deep-copied together share fresh limits if they
+        shared them before. Spawned workers have separate counters.
 
         Parameters
         ----------
@@ -1572,7 +1578,8 @@ class Operator:
         mappings, and nested sequences, raise ``Unsupported``.
 
         Construction options are stored when pickling the operator and may
-        include credentials. Reapply layers added via ``.layer()`` after unpickling.
+        include credentials. Pickle and copy restore these options before
+        replaying layers added via ``.layer()`` in order.
 
         Parameters
         ----------
@@ -1638,6 +1645,11 @@ class Operator:
     def layer(self, /, layer: Layer) -> Operator:
         """
         Add a new layer to this operator.
+
+        Pickle and copy preserve the order of all layers, including repeats.
+        A shallow copy shares dynamic concurrency limits with the original.
+        Operators pickled or deep-copied together share fresh limits if they
+        shared them before. Spawned workers have separate counters.
 
         Parameters
         ----------

@@ -51,10 +51,13 @@ impl MimeGuessLayer {
     /// -------
     /// MimeGuessLayer
     #[new]
-    fn new() -> PyResult<PyClassInitializer<Self>> {
+    fn new(py: Python) -> PyResult<PyClassInitializer<Self>> {
         let mime_guess = Self(ocore::layers::MimeGuessLayer::default());
-        let class =
-            PyClassInitializer::from(Layer(Box::new(mime_guess.clone()))).add_subclass(mime_guess);
+        let class = PyClassInitializer::from(Layer {
+            inner: Box::new(mime_guess.clone()),
+            constructor_args: pyo3::types::PyTuple::empty(py).unbind(),
+        })
+        .add_subclass(mime_guess);
         Ok(class)
     }
 }

@@ -82,7 +82,11 @@ impl TimeoutLayer {
     ///     If ``timeout`` or ``io_timeout`` is out of range.
     #[new]
     #[pyo3(signature = (timeout = None, io_timeout = None))]
-    fn new(timeout: Option<f64>, io_timeout: Option<f64>) -> PyResult<PyClassInitializer<Self>> {
+    fn new(
+        py: Python,
+        timeout: Option<f64>,
+        io_timeout: Option<f64>,
+    ) -> PyResult<PyClassInitializer<Self>> {
         let mut timeout_layer = ocore::layers::TimeoutLayer::default();
         if let Some(timeout) = timeout {
             let timeout = parse_timeout_secs("timeout", timeout)?;
@@ -94,8 +98,11 @@ impl TimeoutLayer {
         }
 
         let timeout_layer = Self(timeout_layer);
-        let class = PyClassInitializer::from(Layer(Box::new(timeout_layer.clone())))
-            .add_subclass(timeout_layer);
+        let class = PyClassInitializer::from(Layer {
+            inner: Box::new(timeout_layer.clone()),
+            constructor_args: (timeout, io_timeout).into_pyobject(py)?.unbind(),
+        })
+        .add_subclass(timeout_layer);
 
         Ok(class)
     }

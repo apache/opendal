@@ -158,7 +158,8 @@ Layers wrap an operator to add cross-cutting behavior: [RetryLayer], [TimeoutLay
 OpenDAL is an active open-source project. We are always open to people who want to use it or contribute to it. Here are some ways to go.
 
 - Start with [Contributing Guide](CONTRIBUTING.md).
-- Submit [Issues](https://github.com/apache/opendal/issues/new) for bug report or feature requests.
+- Share how you use OpenDAL and what you learned from your workload in [Show and tell](https://github.com/apache/opendal/discussions/new?category=show-and-tell) on GitHub Discussions.
+- File [Issues](https://github.com/apache/opendal/issues/new/choose) for reproducible bugs or concrete feature requests.
 - Start [Discussions](https://github.com/apache/opendal/discussions/new?category=q-a) for questions or ideas.
 - Talk to community directly at [Discord](https://opendal.apache.org/discord).
 - Report security vulnerabilities to [private mailing list](mailto:private@opendal.apache.org)

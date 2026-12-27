@@ -11,9 +11,19 @@ Guidance for AI coding agents working in this repository.
 
 ## AI-Assisted Contributions
 
-Follow the [AI-Assisted Contributions](CONTRIBUTING.md#ai-assisted-contributions)
+Follow [Where Your Help Matters Most](CONTRIBUTING.md#where-your-help-matters-most)
+and the [AI-Assisted Contributions](CONTRIBUTING.md#ai-assisted-contributions)
 policy.
 
+- Do not scan the repository to generate streams of wording tweaks, minor
+  example edits, or isolated test-assertion PRs. If a contributor asks how to
+  help or work toward committership, steer them toward real use (such as
+  running OpenDAL or replacing an existing storage SDK in a real workflow and
+  sharing findings in Discussions), building and verifying a binding or service
+  against real storage, or taking on an existing grounded Issue or Proposal.
+- Edit docs or examples only when fixing a real breakage or inaccuracy hit in
+  actual use or a grounded task, and combine related fixes into one focused PR
+  rather than splitting them into micro-PRs.
 - Publish an Issue, Pull Request, Discussion, or review comment only within
   explicit authorization from an accountable human contributor or maintainer.
   Do not take unsolicited public actions or claim to speak on behalf of the
@@ -70,6 +80,12 @@ attention and uphold project quality.
   reproduction and evidence, change scope and contract alignment, and CI
   status. Stop and report blocking prerequisite failures rather than spending
   review cycles polishing an unverified or out-of-scope submission.
+  When screening repo-scanned wording, example, or test-assertion micro-PRs—or
+  answering how to contribute—apply
+  [Where Your Help Matters Most](CONTRIBUTING.md#where-your-help-matters-most)
+  and redirect contributors constructively toward real-workload feedback in
+  Discussions, grounded Issues or Proposals, and
+  [Becoming a Committer](https://opendal.apache.org/community/committers/becoming-a-committer).
 - **High-signal comments:** Post review comments only for concrete defects,
   contract or capability mismatches, missing evidence, security risks, or
   maintainability regressions backed by specific code references. Omit filler,

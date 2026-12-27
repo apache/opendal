@@ -12,7 +12,7 @@ on top of the C binding. Access S3, the local filesystem, and
 
 Requirements:
 
-- A D compiler: [dmd, ldc, or gdc](https://dlang.org/download)
+- A [D compiler](https://dlang.org/download) and DUB
 - Rust and Cargo (to build the underlying C library)
 
 From `bindings/d/`, select S3 when building the underlying C library.
@@ -25,6 +25,17 @@ Despite its name, `OPENDAL_TEST` selects the service to compile at build time.
 At runtime, pass the scheme to `Operator` and its settings to `OperatorOptions`.
 
 ## Quickstart with S3
+
+From `bindings/d/`, copy the example project to a sibling directory so its
+relative dependency still points to the binding.
+
+```shell
+cp -R examples/getting-started examples/quickstart
+cd examples/quickstart
+```
+
+Replace the copy of `source/app.d` with the example below and run
+`OPENDAL_TEST=s3 dub run -b release`.
 
 Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
 where you can write and read objects. This example overwrites

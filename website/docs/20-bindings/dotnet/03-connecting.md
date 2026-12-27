@@ -62,6 +62,9 @@ using var fs = new Operator(new FsServiceConfig
 
 ### From a URI
 
+`Operator.FromUri` requires a [build from source](./01-overview.md#build-from-source)
+on `main`. NuGet 0.4.0 users can use the scheme and dictionary constructor above.
+
 `Operator.FromUri` reads the service from the URI scheme, and the root and
 options from the rest of the URI. A dictionary adds to or overrides what the
 URI carries:

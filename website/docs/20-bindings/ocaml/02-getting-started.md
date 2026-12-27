@@ -13,8 +13,10 @@ this guide. See [Overview](./01-overview.md) for the build steps.
 
 ## Write and read an S3 object
 
-Open the project in utop or add the example to a dune executable that depends
-on the `opendal` library.
+From `bindings/ocaml/`, create a
+`quickstart/` directory and save the example as `quickstart/main.ml`.
+Create `quickstart/dune` with `(executable (name main) (libraries opendal))`
+and run `dune exec ./quickstart/main.exe`.
 
 Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
 where you can write and read objects. This example overwrites

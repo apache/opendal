@@ -7,7 +7,7 @@ We release the OpenDAL Haskell binding independently of the
 and compatibility, use the Haskell binding version instead of the `opendal`
 crate version.
 
-Access S3, GCS, Azure Blob, the local filesystem, and 50+ more services from
+Access S3, GCS, Azure Blob, the local filesystem, and other services from
 Haskell through a single, consistent API backed by the OpenDAL Rust core.
 
 ## Useful Links
@@ -29,8 +29,12 @@ cabal build
 
 ## Quickstart with S3
 
-Add `opendal` and `unordered-containers` to your executable's `build-depends`
-for `OpenDAL` and `Data.HashMap.Strict`.
+In a fresh checkout, put the S3 example below in `bindings/haskell/examples/GettingStarted.hs`
+in place of the bundled example. From `bindings/haskell/`, run
+
+```shell
+cabal run getting-started
+```
 
 Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
 where you can write and read objects. This example overwrites

@@ -7,8 +7,8 @@ description: Create an OpenDAL Swift operator, write data, and read it back.
 # Getting started
 
 :::warning Experimental
-The Swift binding is unreleased and experimental. Build from source before
-following this guide — see [Overview](./01-overview.md) for build steps.
+The Swift binding is unreleased and experimental. Install Swift 5.7 or later,
+Make, and Rust. See [Overview](./01-overview.md) to use the package in your own app.
 :::
 
 ## Build with S3 support {#pointing-at-a-real-backend}
@@ -20,8 +20,16 @@ enable S3 when staging the C library for Swift.
 make -C bindings/swift build-c OPENDAL_FEATURES=opendal/services-s3
 ```
 
-If you already built your app, run `swift package clean` in the app
-directory before rebuilding to link against the new library.
+In a fresh checkout, put the S3 example below in `bindings/swift/OpenDAL/Sources/GettingStarted/main.swift`
+in place of the bundled example. From `bindings/swift/`, run
+
+```shell
+cd OpenDAL
+swift run GettingStarted
+```
+
+If you change the staged C library, run `swift package clean` in `OpenDAL/`
+before rebuilding.
 
 ## Write and read an S3 object
 

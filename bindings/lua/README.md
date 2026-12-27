@@ -3,7 +3,7 @@
 [![status: unreleased](https://img.shields.io/badge/status-unreleased-red)](https://opendal.apache.org/docs/bindings/lua)
 
 A Lua binding for [Apache OpenDAL](https://opendal.apache.org/): access the
-local filesystem, in-memory storage, S3, and 50+ services through one API.
+local filesystem, in-memory storage, S3, and other services through one API.
 
 We release the OpenDAL Lua binding independently of the
 [`opendal` crate](https://crates.io/crates/opendal) (Rust core). For updates
@@ -18,22 +18,18 @@ version.
 
 ## Build and install
 
-### Build from source
+[LuaRocks lists opendal 0.1.0-1](https://luarocks.org/modules/opendal/opendal),
+but its rockspec points to `apache/incubator-opendal` and expects `../../target`.
+It does not describe the current checkout or an official Apache release.
 
-```bash
-# Currently only Lua 5.2 is supported (the lua52 Cargo feature).
+Use Rust and Lua 5.2. On Linux, build from the repository root and load
+the module locally without changing the system installation.
+
+```shell
 cd bindings/lua
-cargo build --package opendal-lua --release
-
-# Copy the native library to your Lua shared-library directory.
-cp target/release/libopendal_lua.so /usr/lib/lua/5.2/opendal.so
-```
-
-### Install with LuaRocks
-
-```bash
-cd bindings/lua
-luarocks make
+cargo build --package opendal-lua
+cp target/debug/libopendal_lua.so opendal.so
+lua5.2 -e 'require("opendal")'
 ```
 
 ## Quickstart with S3
@@ -48,6 +44,8 @@ environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
 For S3-compatible storage such as MinIO, use your provider's keys, region,
 and S3 API URL. For example, add
 `endpoint = "https://minio.example.com"` to the options table.
+
+Save this as `quickstart.lua` in `bindings/lua/` and run `lua5.2 quickstart.lua`.
 
 ```lua
 local opendal = require("opendal")

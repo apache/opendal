@@ -22,6 +22,8 @@ For S3-compatible storage such as MinIO, use your provider's keys, region,
 and S3 API URL. For example, add
 `"endpoint" => "https://minio.example.com"` to the options array.
 
+Save this as `quickstart.php` and run `php quickstart.php`.
+
 ```php
 <?php
 use OpenDAL\Operator;

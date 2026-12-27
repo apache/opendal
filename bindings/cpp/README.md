@@ -29,17 +29,28 @@ On Windows, compile targets that link `opendal_cpp` with the release DLL runtime
 `CMAKE_MSVC_RUNTIME_LIBRARY` to `MultiThreadedDLL` before creating those targets.
 When using a system GoogleTest package, use one built with the same runtime.
 
-From `bindings/cpp/`, enable S3 when configuring CMake.
+Create `bindings/cpp/quickstart/CMakeLists.txt` with the following contents.
+This project builds the binding and the example together with S3 enabled.
 
-```shell
-cmake -S . -B build -DCMAKE_CXX_COMPILER=clang++ -DOPENDAL_FEATURES="opendal/services-s3"
-cmake --build build
+```cmake
+cmake_minimum_required(VERSION 3.22)
+project(quickstart LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(OPENDAL_FEATURES "opendal/services-s3" CACHE STRING "OpenDAL features")
+add_subdirectory(.. opendal_cpp_build)
+add_executable(quickstart main.cpp)
+target_link_libraries(quickstart PRIVATE opendal_cpp)
 ```
 
 ## Quickstart with S3
 
-Link your executable to the `opendal_cpp` CMake target. See
-[Integrate with your project](#integrate-with-your-project) for examples.
+Save the example as `quickstart/main.cpp`. From `bindings/cpp/`, run
+
+```shell
+cmake -S quickstart -B build/quickstart -DCMAKE_CXX_COMPILER=clang++
+cmake --build build/quickstart
+./build/quickstart/quickstart
+```
 
 Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
 where you can write and read objects. This example overwrites

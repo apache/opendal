@@ -8,8 +8,17 @@ description: Write, read, and inspect an S3 object with the OpenDAL .NET binding
 
 ## Write and read an S3 object
 
-[Build the binding from source](./01-overview.md) first. The native library
-includes S3 and the local filesystem (`fs`).
+[Apache.OpenDAL 0.4.0](https://www.nuget.org/packages/Apache.OpenDAL/0.4.0)
+targets .NET 8 and 10. It includes native libraries for Linux x64 and Arm64,
+macOS Arm64, and Windows x64. With the .NET 8 or 10 SDK, run
+
+```shell
+dotnet new console -o S3Quickstart
+cd S3Quickstart
+dotnet add package Apache.OpenDAL --version 0.4.0
+```
+
+Replace the generated `Program.cs` with the example below and run `dotnet run`.
 
 Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
 where you can write and read objects. This example overwrites

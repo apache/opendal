@@ -1,6 +1,6 @@
 # Apache OpenDAL™ .NET Binding
 
-[![](https://img.shields.io/badge/status-unreleased-red)](https://opendal.apache.org/bindings/dotnet)
+[![NuGet](https://img.shields.io/nuget/v/Apache.OpenDAL)](https://www.nuget.org/packages/Apache.OpenDAL)
 
 This package provides a native .NET binding for **Apache OpenDAL™**, a data access
 layer that allows you to access various storage services in a unified way.
@@ -18,17 +18,19 @@ version.
 
 ## Installation
 
-This binding is not yet published to NuGet. Build it from source — you need the
-[.NET SDK](https://dotnet.microsoft.com/en-us/download/dotnet) for `net8.0` or
-`net10.0` and a Rust toolchain for the native library. From `bindings/dotnet/`,
-run the following commands.
+[Apache.OpenDAL 0.4.0](https://www.nuget.org/packages/Apache.OpenDAL/0.4.0)
+targets .NET 8 and 10. It includes native libraries for Linux x64 and Arm64,
+macOS Arm64, and Windows x64. With the .NET 8 or 10 SDK, run
 
-```bash
-cargo build
-dotnet build
+```shell
+dotnet new console -o S3Quickstart
+cd S3Quickstart
+dotnet add package Apache.OpenDAL --version 0.4.0
 ```
 
 ## Quickstart with S3
+
+Replace the generated `Program.cs` with the example below and run `dotnet run`.
 
 Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
 where you can write and read objects. This example overwrites
@@ -76,7 +78,8 @@ for the full guide.
 
 ## Contributing
 
-To build and test the binding from source:
+Install the .NET 10 SDK, Rust, and the Protocol Buffers compiler (`protoc`).
+From `bindings/dotnet/`, run
 
 ```bash
 cargo build

@@ -17,6 +17,8 @@ version.
 
 ## Build
 
+Install Swift 5.7 or later, Make, and Rust.
+
 Build the C library and stage it alongside its matching header from the same
 checkout as the Swift package. The default build only includes `memory`.
 To enable S3 for the quickstart, run this from the repository root.
@@ -27,9 +29,16 @@ make -C bindings/swift build-c OPENDAL_FEATURES=opendal/services-s3
 
 ## Quickstart with S3
 
-After staging the C library with S3 support, [add the Swift package](#installation)
-to your app. If you already built the app, run `swift package clean` in its
-directory before rebuilding.
+In a fresh checkout, put the S3 example below in `bindings/swift/OpenDAL/Sources/GettingStarted/main.swift`
+in place of the bundled example. From `bindings/swift/`, run
+
+```shell
+cd OpenDAL
+swift run GettingStarted
+```
+
+If you change the staged C library, run `swift package clean` in `OpenDAL/`
+before rebuilding.
 
 Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
 where you can write and read objects. This example overwrites

@@ -8,8 +8,8 @@ description: Build the OpenDAL Lua binding, then write, read, and inspect files 
 
 ## Prerequisites
 
-Build the native library and install it for your Lua version before running any
-of the examples below. See [Overview](./01-overview.md) for the build steps.
+Follow the [build steps](./01-overview.md#build-and-install) for Lua 5.2.
+Run the examples from `bindings/lua/` so Lua can find `opendal.so`.
 
 ## Write and read an S3 object
 
@@ -23,6 +23,8 @@ environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
 For S3-compatible storage such as MinIO, use your provider's keys, region,
 and S3 API URL. For example, add
 `endpoint = "https://minio.example.com"` to the options table.
+
+Save this as `quickstart.lua` in `bindings/lua/` and run `lua5.2 quickstart.lua`.
 
 ```lua
 local opendal = require("opendal")

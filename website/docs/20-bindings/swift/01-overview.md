@@ -48,6 +48,8 @@ and their configuration keys.
 
 ## Installation
 
+Install Swift 5.7 or later, Make, and Rust.
+
 The package is **not published to any registry**. You must build the C
 dependency and reference the package by local path.
 

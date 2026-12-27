@@ -3,7 +3,7 @@
 [![status: unreleased](https://img.shields.io/badge/status-unreleased-red)](https://opendal.apache.org/docs/bindings/php)
 
 A PHP extension for OpenDAL: access S3, GCS, Azure Blob, the local filesystem,
-and 50+ more services through one synchronous API, built on the Rust core.
+and other services through one synchronous API, built on the Rust core.
 
 **Status**: experimental / work in progress. Not published to any package
 registry. Expect breaking changes.
@@ -17,7 +17,11 @@ registry. Expect breaking changes.
 
 ## Requirements
 
-- PHP 8.1+
+- PHP 8.1+ and Clang with libclang
+- On Unix, matching PHP development headers and `php-config` on `PATH`
+  (`php-dev` on Debian and Ubuntu)
+- On Windows, [PHP for Windows](https://windows.php.net/) and nightly Rust
+  as required by [ext-php-rs](https://docs.rs/crate/ext-php-rs/0.16.5)
 - Rust and Cargo — [rust-lang.org/tools/install](https://www.rust-lang.org/tools/install)
 
 ## Quickstart with S3
@@ -34,6 +38,8 @@ environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
 For S3-compatible storage such as MinIO, use your provider's keys, region,
 and S3 API URL. For example, add
 `"endpoint" => "https://minio.example.com"` to the options array.
+
+Save the example as `quickstart.php` and run `php quickstart.php`.
 
 ```php
 <?php
@@ -59,24 +65,19 @@ The extension cannot be installed via `pecl` or Composer. Build from source:
 ```bash
 git clone https://github.com/apache/opendal.git
 cd opendal/bindings/php
-cargo build          # add --release for production
 ```
 
-Copy the library to PHP's extension directory, then register it in `php.ini`:
+On Linux and macOS, run `cargo build`. On Windows with a release PHP
+installation, run `cargo +nightly build --release`.
 
-```bash
-# Linux
-cp target/debug/libopendal_php.so $(php -r "echo ini_get('extension_dir');")/libopendal_php.so
-echo "extension=libopendal_php.so" >> $(php -r "echo php_ini_loaded_file();")
+Copy the library for your platform to PHP's `extension_dir`. Add the matching
+line to the configuration file shown by `php --ini`.
 
-# macOS
-cp target/debug/libopendal_php.dylib $(php -r "echo ini_get('extension_dir');")/libopendal_php.dylib
-echo "extension=libopendal_php.dylib" >> $(php -r "echo php_ini_loaded_file();")
-
-# Windows
-cp target/debug/libopendal_php.dll $(php -r "echo ini_get('extension_dir');")/libopendal_php.dll
-echo "extension=libopendal_php.dll" >> $(php -r "echo php_ini_loaded_file();")
-```
+| Platform | Library | `php.ini` entry |
+| --- | --- | --- |
+| Linux | `target/debug/libopendal_php.so` | `extension=libopendal_php.so` |
+| macOS | `target/debug/libopendal_php.dylib` | `extension=libopendal_php.dylib` |
+| Windows | `target/release/opendal_php.dll` | `extension=opendal_php.dll` |
 
 Or use `cargo-php` to build and install in one step:
 
@@ -88,7 +89,7 @@ cargo php install
 Verify with:
 
 ```bash
-php -m | grep opendal-php
+php --ri opendal-php
 ```
 
 ## Running the tests

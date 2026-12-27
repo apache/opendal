@@ -3,7 +3,7 @@
 [![status: unreleased](https://img.shields.io/badge/status-unreleased-red)](https://opendal.apache.org/docs/bindings/ocaml)
 
 An OCaml binding for [Apache OpenDAL](https://opendal.apache.org/) — access
-S3, GCS, Azure Blob, local filesystem, and 50+ more storage services through
+S3, GCS, Azure Blob, local filesystem, and other services through
 one API, backed by the Rust core.
 
 > **Experimental / Work in Progress.** APIs may change without notice. Not
@@ -23,8 +23,10 @@ one API, backed by the Rust core.
 
 ## Quickstart with S3
 
-[Build the binding](#build-and-install) and add `opendal` to the libraries
-in your dune executable.
+[Build the binding](#build-and-install) first. From `bindings/ocaml/`, create a
+`quickstart/` directory and save the example as `quickstart/main.ml`.
+Create `quickstart/dune` with `(executable (name main) (libraries opendal))`
+and run `dune exec ./quickstart/main.exe`.
 
 Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
 where you can write and read objects. This example overwrites

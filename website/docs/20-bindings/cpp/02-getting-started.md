@@ -8,13 +8,19 @@ description: Build the OpenDAL C++ binding with S3 support and read and write an
 
 ## Build the binding
 
-Install CMake 3.22 or later, Rust, and a C++17 compiler. The binding builds
+Install CMake 3.22 or later, Rust, and Clang with C++17 support. The binding builds
 the Rust core as part of the build. The default build includes `memory`.
-From `bindings/cpp/`, enable S3 when configuring CMake.
+Create `bindings/cpp/quickstart/CMakeLists.txt` with the following contents.
+This project builds the binding and the example together with S3 enabled.
 
-```shell
-cmake -S . -B build -DCMAKE_CXX_COMPILER=clang++ -DOPENDAL_FEATURES="opendal/services-s3"
-cmake --build build
+```cmake
+cmake_minimum_required(VERSION 3.22)
+project(quickstart LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(OPENDAL_FEATURES "opendal/services-s3" CACHE STRING "OpenDAL features")
+add_subdirectory(.. opendal_cpp_build)
+add_executable(quickstart main.cpp)
+target_link_libraries(quickstart PRIVATE opendal_cpp)
 ```
 
 `OPENDAL_FEATURES` takes a comma-separated list of Cargo features. Use the
@@ -51,9 +57,13 @@ int main() {
 }
 ```
 
-Link your executable to the `opendal_cpp` CMake target so it also links
-the Rust library. See the [example CMake project](https://github.com/apache/opendal/blob/main/bindings/cpp/examples/CMakeLists.txt)
-for linking instructions. [Services](/services) lists configuration keys.
+Save the example as `quickstart/main.cpp`. From `bindings/cpp/`, run
+
+```shell
+cmake -S quickstart -B build/quickstart -DCMAKE_CXX_COMPILER=clang++
+cmake --build build/quickstart
+./build/quickstart/quickstart
+```
 
 <details>
 <summary>Test without credentials using the built-in <code>memory</code> service</summary>

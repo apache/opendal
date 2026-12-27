@@ -6,7 +6,7 @@ description: Build an operator, write and read data, inspect metadata, and list 
 
 # Getting started
 
-Before running anything, make sure you have built the binding:
+Check the [build requirements](./01-overview.md#building), then build the binding.
 
 ```shell
 # From bindings/zig/
@@ -16,6 +16,13 @@ zig build libopendal_c
 ## Write and read an S3 object
 
 `zig build libopendal_c` enables both S3 and the local filesystem (`fs`).
+
+In a fresh checkout, put the S3 example below in `bindings/zig/examples/getting_started.zig`
+in place of the bundled example. From `bindings/zig/`, run
+
+```shell
+zig build run-example
+```
 
 Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
 where you can write and read objects. This example overwrites
@@ -196,4 +203,4 @@ defer data.deinit();
 zig build test --summary all
 ```
 
-To run the bundled example without credentials, use `zig build run-example`.
+With the original `examples/getting_started.zig`, `zig build run-example` uses memory.

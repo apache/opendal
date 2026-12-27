@@ -1,7 +1,7 @@
 # Apache OpenDAL™ Dart Binding (WIP)
 
 A Dart binding for [Apache OpenDAL](https://opendal.apache.org/): access S3,
-GCS, Azure Blob, the local filesystem, and 50+ more services through one API.
+GCS, Azure Blob, the local filesystem, and other services through one API.
 Built on the Rust core via [flutter_rust_bridge](https://github.com/fzyzcjy/flutter_rust_bridge).
 
 We release the OpenDAL Dart binding independently of the

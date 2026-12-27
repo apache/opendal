@@ -15,12 +15,15 @@ See the [upgrade guide](upgrade.md) for migration instructions.
 
 Requirements: C11/C++14 compiler, CMake 3.24 or later, Rust toolchain.
 
+On Linux, the full build also needs the UUID development library (`uuid-dev`
+on Debian and Ubuntu) for the tests.
+
 From `bindings/c/`, enable S3 and keep the local filesystem (`fs`) for the
 quickstart and filesystem tests.
 
 ```shell
 cmake -S . -B build -DFEATURES="opendal/services-fs,opendal/services-s3"
-cmake --build build
+cmake --build build --target cargo_build
 ```
 
 CMake enables only `fs` alongside the built-in `memory` service by default.
@@ -48,6 +51,13 @@ For S3-compatible storage such as MinIO, use your provider's keys, region,
 and S3 API URL. For example, add
 `opendal_operator_options_set(opts, "endpoint", "https://minio.example.com");`
 before `opendal_operator_new`.
+
+Save the example as `quickstart.c` in `bindings/c/`. On Linux, compile and run it with
+
+```shell
+cc -std=c11 -Iinclude quickstart.c -Ltarget/debug -lopendal_c -o build/quickstart
+LD_LIBRARY_PATH="$PWD/target/debug${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ./build/quickstart
+```
 
 ```c
 #include <stdio.h>

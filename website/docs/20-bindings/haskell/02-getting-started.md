@@ -22,8 +22,12 @@ custom build step compiles the Rust FFI library automatically.
 
 ## Write and read an S3 object
 
-Add `opendal` and `unordered-containers` to your executable's `build-depends`
-for `OpenDAL` and `Data.HashMap.Strict`.
+In a fresh checkout, put the S3 example below in `bindings/haskell/examples/GettingStarted.hs`
+in place of the bundled example. From `bindings/haskell/`, run
+
+```shell
+cabal run getting-started
+```
 
 Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
 where you can write and read objects. This example overwrites

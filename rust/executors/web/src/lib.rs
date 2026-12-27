@@ -15,11 +15,11 @@
 // specific language governing permissions and limitations
 // under the License.
 
+#![cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 #![doc = include_str!("../README.md")]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(docsrs, doc(auto_cfg))]
 #![deny(missing_docs)]
-#![cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 
 use std::time::Duration;
 

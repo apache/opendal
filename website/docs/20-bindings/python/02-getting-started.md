@@ -1,99 +1,111 @@
 ---
 title: Getting started
 sidebar_label: Getting started
-description: Run your first OpenDAL program in Python, then point it at a real storage backend.
+description: Write and read an S3 object in Python, then connect to Cloudflare R2, Google Cloud Storage, or local disk.
 ---
 
 # Getting started
 
-## Your first program
-
-This program writes a file, reads it back, checks its size, and deletes it.
-Each call that opens `memory://` creates a fresh store. Reuse the operator
-within a test to exercise your storage code without credentials or mocks.
-
-Use Python 3.11 or later and install from PyPI:
+Install the Python binding from PyPI with Python 3.11 or later.
 
 ```shell
 pip install opendal
 ```
 
-For free-threaded CPython 3.14, run `python3.14t -m pip install opendal`.
-Pip selects a wheel with the `cp314t` ABI tag when one is available for your
-platform. Check the [files on PyPI](https://pypi.org/project/opendal/#files)
-for supported targets.
+For Conda packages, see [Installation](./01-overview.md#installation).
 
-Or install from Anaconda main:
+## Amazon S3
 
-```shell
-conda install opendal
-```
+Use an existing S3 bucket and replace `my-bucket` and `us-west-2` with its
+name and region. OpenDAL automatically loads credentials from
+`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (also set `AWS_SESSION_TOKEN`
+for temporary credentials) or from an IAM role attached to your EC2 instance.
 
-Or install from conda-forge:
+Choose a prefix where you can write and read objects. The example creates or
+overwrites `reports/hello.txt` and prints `Hello from OpenDAL!`.
 
-```shell
-conda install conda-forge::opendal
-```
-
-```python file=bindings/python/examples/getting_started.py region=quickstart
-```
-
-Note that `write` takes `bytes` and `read` returns `bytes`.
-
-## Point it at a real backend
-
-Replace `memory://` with a trusted S3 URI and configure credentials separately.
-The path in the URI puts `hello.txt` under `reports/` in the bucket.
+Save this as `example.py` and run `python example.py`.
 
 ```python
 import opendal
 
 op = opendal.Operator.from_uri("s3://my-bucket/reports?region=us-west-2")
-
-op.write("hello.txt", b"Hello from S3!")
-print(op.read("hello.txt"))
+op.write("hello.txt", b"Hello from OpenDAL!")
+print(op.read("hello.txt").decode("utf-8"))
 ```
 
-[Connecting to your storage](./03-connecting.md) covers configuration and
-credentials. [Services](/services) lists the backends and their configuration keys.
+`write` takes bytes and `read` returns bytes. Decode the result only for text.
 
-## Build with additional services
+## Cloudflare R2 and other S3-compatible stores
 
-PyPI wheels ship the largest verified service set for each target. Every wheel
-includes the common `services-all` group. The 64-bit Linux, macOS, and Windows
-wheels also include Foyer. See the
-[wheel service matrix](https://github.com/apache/opendal/blob/main/bindings/python/README.md#services-in-pypi-wheels)
-for target architectures.
+For Cloudflare R2, replace `ACCOUNT_ID` and `my-bucket` with your account ID
+and bucket name. Set `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` to your
+[R2 S3 credentials](https://developers.cloudflare.com/r2/api/tokens/).
+Replace the operator definition above and keep the same write and read calls.
 
-To add D1 to the common service set, run this from `bindings/python` in
-an active virtual environment with Maturin installed:
+```python
+import os
 
-```shell
-maturin develop --release --features services-all,services-d1
+op = opendal.Operator.from_uri(
+    "s3://my-bucket/reports",
+    region="auto",
+    endpoint="https://ACCOUNT_ID.r2.cloudflarestorage.com",
+    access_key_id=os.environ["R2_ACCESS_KEY_ID"],
+    secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"],
+)
 ```
 
-The [Python layers](./05-production.md#layers) are built in. Exposing a new Rust
-layer requires Python binding code.
+For MinIO, use your server's S3 API endpoint (for example,
+`http://127.0.0.1:9000`), signing region, and access keys. Keep the bucket
+name in the URI and omit it from `endpoint`.
+
+## Google Cloud Storage
+
+Use [Application Default Credentials](https://cloud.google.com/docs/authentication/application-default-credentials).
+For example, set `GOOGLE_APPLICATION_CREDENTIALS` to the path of your
+service account JSON file. Replace the operator definition with the following
+line and use your GCS bucket name.
+
+```python
+op = opendal.Operator.from_uri("gcs://my-bucket/reports")
+```
 
 ## Async usage {#blocking-vs-async}
 
-OpenDAL has a first-class async API. Use [`AsyncOperator`] with the same verbs,
-awaiting each call:
+Use `AsyncOperator` in an event loop. Its constructor is synchronous.
+Await each I/O operation.
 
 ```python
 import asyncio
 import opendal
 
+
 async def main():
     op = opendal.AsyncOperator.from_uri("s3://my-bucket/reports?region=us-west-2")
-    await op.write("hello.txt", b"Hello, World!")
-    data = await op.read("hello.txt")
-    print(data.decode())
+    await op.write("hello.txt", b"Hello from OpenDAL!")
+    print((await op.read("hello.txt")).decode("utf-8"))
+
 
 asyncio.run(main())
 ```
 
-Both operators expose the same operations. Convert between them with
-`op.to_async_operator()` and `op.to_operator()` when you need the other form.
+Use `op.to_async_operator()` to convert a synchronous operator and
+`op.to_operator()` to convert an asynchronous one.
 
-[`AsyncOperator`]: https://opendal.apache.org/docs/python/api/async_operator/#opendal.AsyncOperator
+## Local disk and tests
+
+To keep files on disk, replace the S3 operator with one rooted at a
+writable directory. Use an absolute path.
+
+```python
+op = opendal.Operator.from_uri("fs:///tmp/opendal")
+```
+
+For a test without credentials, reuse one `memory://` operator.
+Each instance has its own store.
+
+```python file=bindings/python/examples/getting_started.py region=quickstart
+```
+
+See [Connecting to your storage](./03-connecting.md) for configuration
+options and [Common tasks](./04-tasks.md) for larger transfers.

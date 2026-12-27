@@ -42,7 +42,9 @@ export const codeSamples = [
     code: `use opendal::services::S3;
 use opendal::Operator;
 
-// Use your bucket and region. Configure AWS credentials first.
+// Use your bucket and region.
+// OpenDAL automatically reads AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+// or uses the EC2 instance's IAM role.
 let builder = S3::default().bucket("my-bucket").region("us-west-2");
 let op = Operator::new(builder)?;
 
@@ -59,7 +61,9 @@ import java.util.HashMap;
 import java.util.Map;
 
 // Include the native JAR for your platform.
-// Use your bucket and region. Configure AWS credentials first.
+// Use your bucket and region.
+// OpenDAL automatically reads AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+// or uses the EC2 instance's IAM role.
 Map<String, String> conf = new HashMap<>();
 conf.put("bucket", "my-bucket");
 conf.put("region", "us-west-2");
@@ -75,7 +79,9 @@ try (AsyncOperator op = AsyncOperator.of("s3", conf)) {
     install: "$ pip install [opendal](/docs/bindings/python)",
     code: `import opendal
 
-# Use your bucket and region. Configure AWS credentials first.
+# Use your bucket and region.
+# OpenDAL automatically reads AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+# or uses the EC2 instance's IAM role.
 op = opendal.Operator("s3", bucket="my-bucket", region="us-west-2")
 
 op.write("hello.txt", b"Hello, World!")
@@ -88,7 +94,9 @@ data = op.read("hello.txt")`,
     install: "$ npm install [opendal](/docs/bindings/nodejs)",
     code: `import { Operator } from "opendal";
 
-// Use your bucket and region. Configure AWS credentials first.
+// Use your bucket and region. Run as an .mjs file.
+// OpenDAL automatically reads AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+// or uses the EC2 instance's IAM role.
 const op = new Operator("s3", { bucket: "my-bucket", region: "us-west-2" });
 
 await op.write("hello.txt", "Hello, World!");
@@ -101,7 +109,9 @@ const data = await op.read("hello.txt");`,
     install: "$ gem install [opendal](/docs/bindings/ruby)",
     code: `require "opendal"
 
-# Use your bucket and region. Configure AWS credentials first.
+# Use your bucket and region.
+# OpenDAL automatically reads AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+# or uses the EC2 instance's IAM role.
 op = OpenDal::Operator.new("s3", {
   "bucket" => "my-bucket", "region" => "us-west-2"
 })
@@ -122,7 +132,9 @@ data = op.read("hello.txt")`,
 )
 
 // Build with CGO_ENABLED=0 on a bundled platform.
-// Use your bucket and region. Configure AWS credentials first.
+// Use your bucket and region.
+// OpenDAL automatically reads AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+// or uses the EC2 instance's IAM role.
 opts := opendal.OperatorOptions{"bucket": "my-bucket", "region": "us-west-2"}
 op, err := opendal.NewOperator("s3", opts)
 if err != nil { log.Fatal(err) }
@@ -143,7 +155,9 @@ log.Print(string(data))`,
     code: `#include <opendal.h>
 
 // Build with opendal/services-s3. The caller frees any returned error.
-// Use your bucket and region. Configure AWS credentials first.
+// Use your bucket and region.
+// OpenDAL automatically reads AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+// or uses the EC2 instance's IAM role.
 opendal_error *example(void) {
     opendal_operator_options *opts = opendal_operator_options_new();
     opendal_operator_options_set(opts, "bucket", "my-bucket");
@@ -172,7 +186,9 @@ opendal_error *example(void) {
     code: `#include <opendal.hpp>
 
 // Build with opendal/services-s3.
-// Use your bucket and region. Configure AWS credentials first.
+// Use your bucket and region.
+// OpenDAL automatically reads AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+// or uses the EC2 instance's IAM role.
 opendal::Operator op("s3", {
     {"bucket", "my-bucket"}, {"region", "us-west-2"}
 });

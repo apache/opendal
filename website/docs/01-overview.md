@@ -6,15 +6,26 @@ description: Read byte ranges, stream large files, and upload large objects to S
 
 # Welcome to Apache OpenDAL™
 
-Use Apache OpenDAL to read and write files in a single S3 bucket or local
-directory. Start by creating an operator from a storage URI. Pass file paths
-relative to its root to read, write, or list files.
+Use one API to write and read objects in cloud storage or files on local
+disk. An operator connects to a bucket or directory. Paths are relative to
+its root, so `hello.txt` under `s3://my-bucket/reports` maps to
+`reports/hello.txt` in `my-bucket`.
 
-Follow the quickstart for [Rust](./10-core/02-getting-started.md),
+Write your first object with [Rust](./10-core/02-getting-started.md),
 [Python](./20-bindings/python/02-getting-started.md),
 [Node.js](./20-bindings/nodejs/02-getting-started.md),
 [Java](./20-bindings/java/02-getting-started.md), or
 [Go](./20-bindings/go/02-getting-started.md).
+
+## Connect to your storage
+
+| Storage | How to connect |
+| --- | --- |
+| [Amazon S3](/services/s3/) | Use `s3://my-bucket/reports?region=us-west-2` with AWS environment credentials or an EC2 IAM role. |
+| [Cloudflare R2 and S3-compatible stores](/services/s3/) | Keep `s3://` and pass the provider's credentials, `endpoint`, and `region`. R2 uses `https://ACCOUNT_ID.r2.cloudflarestorage.com` and `auto`. |
+| [Google Cloud Storage](/services/gcs/) | Use `gcs://my-bucket/reports` with Application Default Credentials. |
+| [Alibaba Cloud OSS](/services/oss/) | Use `oss://my-bucket/reports` with the bucket's regional `endpoint`, `access_key_id`, and `access_key_secret`. |
+| [Local disk](/services/fs/) | Use an absolute directory URI such as `fs:///tmp/opendal`. |
 
 ## Common storage tasks
 

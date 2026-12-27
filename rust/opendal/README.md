@@ -60,7 +60,9 @@ async fn main() -> Result<()> {
 }
 ```
 
-For Cloudflare R2, set the AWS environment variables to your R2 access keys.
+For Cloudflare R2, set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` to
+your R2 access keys. Unset `AWS_SESSION_TOKEN` if you previously used
+temporary AWS credentials in the same shell.
 Use your account ID and bucket name in this example, then call
 `let op = r2_operator()?;` in `main`. For MinIO, use your server's `endpoint`,
 signing region, and access keys.

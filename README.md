@@ -87,6 +87,8 @@ console.log((await op.read("hello.txt")).toString("utf8"));
 For Cloudflare R2 or MinIO, keep the `s3://` URI and use the provider's S3
 credentials. Set `endpoint` to the service URL without the bucket name.
 For R2, use `https://ACCOUNT_ID.r2.cloudflarestorage.com` with region `auto`.
+When switching from temporary AWS credentials to R2 access keys, unset
+`AWS_SESSION_TOKEN` in your shell.
 For MinIO, use your server's API endpoint and region.
 See the [Rust](https://opendal.apache.org/docs/core/getting-started/),
 [Python](https://opendal.apache.org/docs/bindings/python/getting-started/), and

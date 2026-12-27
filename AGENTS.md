@@ -21,6 +21,9 @@ policy.
   running OpenDAL or replacing an existing storage SDK in a real workflow and
   sharing findings in Discussions), building and verifying a binding or service
   against real storage, or taking on an existing grounded Issue or Proposal.
+- Another high-value contribution is a technical `use-case` post under
+  `website/blog/` based on real deployments and real measurements. Do not
+  draft promotional copy, generic tutorials, or fabricated case studies.
 - Edit docs or examples only when fixing a real breakage or inaccuracy hit in
   actual use or a grounded task, and combine related fixes into one focused PR
   rather than splitting them into micro-PRs.

@@ -13,8 +13,9 @@ Committers share responsibility for OpenDAL's correctness, API stability, and
 long-term maintainability. The strongest signals are:
 
 - **Work grounded in real workloads:** reporting concrete issues, API friction,
-  and performance findings from real projects, and seeing fixes through to
-  verification.
+  and performance findings from real projects, seeing fixes through to
+  verification, and publishing technical case studies from real deployments
+  on the [OpenDAL blog](/blog/tags/use-case/).
 - **Sustained ownership:** taking ongoing care of a storage service, language
   binding, core layer, or specification—including diagnosing failures and
   maintaining real-service tests.

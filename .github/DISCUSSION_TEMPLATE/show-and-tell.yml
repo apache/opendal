@@ -25,6 +25,11 @@ body:
         to be large-scale production—a real tool, workflow, SDK migration trial,
         or workload benchmark is just as helpful, including reports on where you
         hit friction or decided not to adopt OpenDAL.
+
+        If you have a full write-up of your production architecture and its
+        benchmarks or trade-offs, you can also open a pull request for a
+        `use-case` post under `website/blog/` with `tags: [use-case]` in the
+        front matter.
   - type: input
     id: setup
     attributes:

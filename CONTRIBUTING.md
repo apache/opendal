@@ -40,6 +40,14 @@ use:
    Tell us the binding and service you used, what broke or surprised you, where
    the API felt awkward, and any numbers you observed. Reports explaining why
    you hit friction or walked away are just as valuable as success stories.
+
+   For deeper production stories—covering architecture, I/O patterns, trade-offs,
+   and lessons learned—open a pull request to publish a `use-case` post under
+   `website/blog/` (see [ScopeDB on OpenDAL](https://opendal.apache.org/blog/2026/11/11/scopedb-on-opendal/)
+   as an example; keep posts technical and grounded in real deployment rather than
+   promotional copy). Set `tags: [use-case]` in the front matter and avoid
+   generic tutorials.
+
 2. **Build, verify, and fix real gaps.** File an actionable
    [Issue](https://github.com/apache/opendal/issues/new/choose) for reproducible
    bugs or concrete feature gaps you hit against a real backend, or pick up an

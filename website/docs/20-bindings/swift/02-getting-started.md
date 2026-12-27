@@ -13,12 +13,15 @@ Make, and Rust. See [Overview](./01-overview.md) to use the package in your own 
 
 ## Build with S3 support {#pointing-at-a-real-backend}
 
-The default C library only includes `memory`. From the repository root,
-enable S3 when staging the C library for Swift.
+From the repository root, run
 
 ```shell
-make -C bindings/swift build-c OPENDAL_FEATURES=opendal/services-s3
+make -C bindings/swift build-c
 ```
+
+The C library in this checkout includes `memory`, S3, and Cloudflare R2 by
+default. To add the local filesystem, append `OPENDAL_FEATURES=opendal/services-fs`
+to the command above.
 
 In a fresh checkout, put the S3 example below in `bindings/swift/OpenDAL/Sources/GettingStarted/main.swift`
 in place of the bundled example. From `bindings/swift/`, run

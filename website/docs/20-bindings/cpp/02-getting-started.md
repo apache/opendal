@@ -8,8 +8,8 @@ description: Build the OpenDAL C++ binding with S3 support and read and write an
 
 ## Build the binding
 
-Install CMake 3.22 or later, Rust, and Clang with C++17 support. The binding builds
-the Rust core as part of the build. The default build includes `memory`.
+Install CMake 3.22 or later, Rust, and Clang with C++17 support. In this
+checkout, the default build includes `memory`, S3, and Cloudflare R2.
 Create `bindings/cpp/quickstart/CMakeLists.txt` with the following contents.
 This project builds the binding and the example together with S3 enabled.
 
@@ -17,15 +17,15 @@ This project builds the binding and the example together with S3 enabled.
 cmake_minimum_required(VERSION 3.22)
 project(quickstart LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
-set(OPENDAL_FEATURES "opendal/services-s3" CACHE STRING "OpenDAL features")
 add_subdirectory(.. opendal_cpp_build)
 add_executable(quickstart main.cpp)
 target_link_libraries(quickstart PRIVATE opendal_cpp)
 ```
 
-`OPENDAL_FEATURES` takes a comma-separated list of Cargo features. Use the
-`opendal/` prefix for service features listed in the [facade Cargo.toml](https://github.com/apache/opendal/blob/main/rust/opendal/Cargo.toml).
-For example, add `opendal/services-fs` to use the local filesystem.
+`OPENDAL_FEATURES` adds comma-separated [Cargo features](https://github.com/apache/opendal/blob/main/rust/opendal/Cargo.toml),
+for example `-DOPENDAL_FEATURES=opendal/services-fs` for the local filesystem.
+Use `-DOPENDAL_DEFAULT_FEATURES=OFF` to omit S3 and R2. Built-in `memory` and
+any explicitly requested features remain available.
 
 ## Write and read an S3 object {#point-it-at-a-real-backend}
 

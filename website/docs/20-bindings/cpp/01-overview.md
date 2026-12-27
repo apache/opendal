@@ -37,10 +37,12 @@ The async API requires Clang or AppleClang.
   intermediate copy; `Lister` / `Lister::Iterator` for directory traversal.
 - **Capability introspection** — `Operator::Info()` returns a `Capability`
   struct so you can check at runtime which features a backend supports.
-- **Services** — the default build includes memory. Enable additional services
-  with [`OPENDAL_FEATURES`](./02-getting-started.md#point-it-at-a-real-backend).
+- **Services** — the default build in this checkout includes `memory`, S3,
+  and Cloudflare R2. Add services with [`OPENDAL_FEATURES`](./02-getting-started.md#build-the-binding).
 
 ## Integration via CMake
+
+The following examples pin `v0.60.0`, which requires enabling S3 explicitly.
 
 ### FetchContent (recommended)
 

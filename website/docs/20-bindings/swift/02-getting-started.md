@@ -40,6 +40,10 @@ where you can write and read objects. This example overwrites
 OpenDAL reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the
 environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
 
+Use only trusted URIs and options. Options override matching query keys,
+but other query settings, including endpoints and layers, still apply.
+Keep credentials out of the URI.
+
 For S3-compatible storage such as MinIO, use your provider's keys, region,
 and S3 API URL. For example, add
 `"endpoint": "https://minio.example.com"` to `options`.
@@ -49,11 +53,11 @@ import Foundation
 import OpenDAL
 
 let op = try Operator(
-    scheme: "s3",
-    options: ["bucket": "my-bucket", "region": "us-east-1"]
+    uri: "s3://my-bucket/opendal-quickstart/",
+    options: ["region": "us-east-1"]
 )
 
-let path = "opendal-quickstart/hello.txt"
+let path = "hello.txt"
 var data = Data([1, 2, 3, 4])
 let metadata = try op.blockingWriteWithMetadata(&data, to: path)
 print(metadata.contentLength)

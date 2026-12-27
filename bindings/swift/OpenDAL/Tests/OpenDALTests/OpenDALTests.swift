@@ -21,6 +21,37 @@ import XCTest
 @testable import OpenDAL
 
 final class OpenDALTests: XCTestCase {
+    func testURIOptionsOverrideMatchingQueryKeys() throws {
+        let uri = "memory:///?layers=capability_override"
+            + "&layer.capability_override.overrides=write_with_if_not_exists%3Dfalse"
+        let op = try Operator(uri: uri)
+        XCTAssertFalse(op.capability().writeWithIfNotExists)
+
+        let overridden = try Operator(
+            uri: uri, options: ["layer.capability_override.OVERRIDES": "file_and_dir_coexist=false"]
+        )
+        XCTAssertTrue(overridden.capability().writeWithIfNotExists)
+        XCTAssertFalse(overridden.hints().fileAndDirCoexist)
+    }
+
+    func testInvalidURI() {
+        XCTAssertThrowsError(try Operator(uri: "memory://[")) { error in
+            XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_CONFIG_INVALID.rawValue)
+        }
+    }
+
+    func testURIRejectsEmbeddedNUL() {
+        for (uri, options) in [
+            ("memory:///\0ignored", [:]),
+            ("memory:///", ["root\0ignored": "data"]),
+            ("memory:///", ["root": "data\0ignored"]),
+        ] {
+            XCTAssertThrowsError(try Operator(uri: uri, options: options)) { error in
+                XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_UNEXPECTED.rawValue)
+            }
+        }
+    }
+
     func testCapabilityAndHints() throws {
         let op = try Operator(scheme: "memory")
         let capability = op.capability()

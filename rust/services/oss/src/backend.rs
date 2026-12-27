@@ -117,15 +117,6 @@ impl OssBuilder {
         self
     }
 
-    /// Deprecated: OSS versioning capability is enabled by default.
-    #[deprecated(
-        since = "0.57.0",
-        note = "OSS versioning capability is enabled by default and this option is no longer needed."
-    )]
-    pub fn enable_versioning(self, _enabled: bool) -> Self {
-        self
-    }
-
     /// Set an endpoint for generating presigned urls.
     ///
     /// You can offer a public endpoint like <https://oss-cn-beijing.aliyuncs.com> to return a presinged url for
@@ -285,24 +276,6 @@ impl OssBuilder {
         if !v.is_empty() {
             self.config.server_side_encryption_key_id = Some(v.to_string())
         }
-        self
-    }
-
-    /// Deprecated: OSS delete batch capability is enabled by default.
-    #[deprecated(
-        since = "0.57.0",
-        note = "OSS delete batch capability is enabled by default and this option is no longer needed."
-    )]
-    pub fn batch_max_operations(self, _delete_max_size: usize) -> Self {
-        self
-    }
-
-    /// Deprecated: OSS delete batch capability is enabled by default.
-    #[deprecated(
-        since = "0.57.0",
-        note = "OSS delete batch capability is enabled by default and this option is no longer needed."
-    )]
-    pub fn delete_max_size(self, _delete_max_size: usize) -> Self {
         self
     }
 

@@ -55,7 +55,7 @@ http = "1.4"
 
 [features]
 b2-behavior-diagnostics = ["dep:http", "dep:serde", "dep:serde_json"]
-default = []
+default = ["opendal/services-r2", "opendal/services-s3"]
 
 # Match the services shipped in Python's Linux, macOS, and Windows wheels.
 # The memory service is built into OpenDAL.

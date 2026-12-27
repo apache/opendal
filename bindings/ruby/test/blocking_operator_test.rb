@@ -31,6 +31,26 @@ class BlockingOperatorTest < ActiveSupport::TestCase
     FileUtils.remove_entry(@root) if File.exist?(@root)
   end
 
+  test "from_uri uses the bucket and root from an S3 URI" do
+    op = OpenDal::Operator.from_uri("s3://example-bucket/data?region=us-east-1&disable_config_load=true")
+
+    assert_equal "example-bucket", op.info.name
+    assert_equal "/data/", op.info.root
+  end
+
+  test "from_uri lets explicit options override query keys" do
+    op = OpenDal::Operator.from_uri("memory:///?root=query", "ROOT" => "extra")
+
+    assert_equal "/extra/", op.info.root
+    op.write("file", "hello")
+    assert_equal "hello", op.read("file")
+  end
+
+  test "from_uri reports invalid URIs" do
+    error = assert_raises(RuntimeError) { OpenDal::Operator.from_uri("memory://[") }
+    assert_match(/ConfigInvalid/, error.message)
+  end
+
   test "write writes to a file" do
     @op.write("/file", "OpenDAL Ruby is ready.")
 

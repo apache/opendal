@@ -7,9 +7,8 @@ description: The OpenDAL Zig binding — early-stage, built from source, wraps t
 
 # Apache OpenDAL™ Zig Binding
 
-A Zig binding for OpenDAL, giving Zig programs blocking access to S3, GCS, Azure Blob,
-the local filesystem, and [50+ more services](/services) through one API backed by the
-Rust core.
+The Zig binding provides blocking access to S3, the local filesystem, and
+in-memory storage through the C binding.
 
 New to the model behind the API? Read [Concepts](../../03-concepts.mdx) first —
 the shared storage semantics and path and operation concepts every binding
@@ -52,7 +51,9 @@ the thin layer does not yet cover what you need.
 
 ## Building
 
-Requirements: Zig 0.14.0 or higher, a C/C++ compiler, CMake, and a Rust toolchain.
+Use Zig 0.14.0, a C/C++ compiler, CMake 3.24 or later, Make, and Rust.
+On Linux, install the UUID development library (`uuid-dev` on Debian and
+Ubuntu). `zig build libopendal_c` builds the C tests as well.
 
 ```shell
 # From bindings/zig/
@@ -64,12 +65,13 @@ zig build libopendal_c
 zig build test --summary all
 ```
 
-The C library lands in `bindings/c/target/debug/` (or `release/` with
-`-Doptimize=ReleaseSafe`). The header is at `bindings/c/include/opendal.h`.
-
-To build in release mode:
+The header is at `bindings/c/include/opendal.h`. By default, CMake writes
+the C library to `bindings/c/target/debug/`. Zig looks in `target/release/`
+for optimized builds. Configure the C build type separately before switching
+to `ReleaseSafe`, and set it back to `Debug` before returning to debug builds.
 
 ```shell
+cmake -S ../c -B ../c/build -DCMAKE_BUILD_TYPE=Release
 zig build libopendal_c -Doptimize=ReleaseSafe
 zig build test -Doptimize=ReleaseSafe --summary all
 ```

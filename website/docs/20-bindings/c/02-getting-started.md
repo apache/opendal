@@ -8,70 +8,118 @@ description: Build an OpenDAL operator in C, write and read data, check errors, 
 
 ## Build the library
 
-The C binding is available as source. The default CMake build includes the
-built-in `memory` service and enables the `fs` service.
+Install a C11/C++14 compiler, CMake 3.24 or later, and Rust.
+On Linux, the full build also needs the UUID development library (`uuid-dev`
+on Debian and Ubuntu) for the tests.
 
-From `bindings/c/`:
-
-```shell
-mkdir -p build && cd build
-cmake ..
-cmake --build .
-```
-
-This produces `libopendal_c` under `bindings/c/target/debug/`. Link against it
-and include `bindings/c/include/opendal.h`.
-
-`FEATURES` is a comma-separated list of Cargo features. Use the
-`opendal/` prefix for service features listed in the [facade Cargo.toml](https://github.com/apache/opendal/blob/main/rust/opendal/Cargo.toml).
-Setting `FEATURES` replaces the default list, so include `opendal/services-fs`
-to retain the `fs` service.
-
-To add S3 and GCS, reconfigure and rebuild from the same build directory:
+From `bindings/c/`, build the library in a fresh build directory.
 
 ```shell
-cmake .. -DFEATURES="opendal/services-fs,opendal/services-s3,opendal/services-gcs"
-cmake --build .
+cmake -S . -B build
+cmake --build build --target cargo_build
 ```
+
+In this checkout, Cargo enables S3 and Cloudflare R2 alongside built-in
+`memory`. CMake also enables the local filesystem (`fs`).
+
+An explicit or cached `FEATURES` list replaces the CMake defaults. Use
+comma-separated [Cargo features](https://github.com/apache/opendal/blob/main/rust/opendal/Cargo.toml).
+To add GCS while keeping the defaults,
+pass `-DFEATURES=default,opendal/services-fs,opendal/services-gcs`. To keep
+only `memory` and `fs`, pass `-DFEATURES=opendal/services-fs`. For a memory-only
+Cargo build, run `cargo build --no-default-features`.
+
+Link against `libopendal_c` in `bindings/c/target/debug/` and include
+`bindings/c/include/opendal.h`.
 
 Configuration-driven layers require a registered factory and the corresponding
 `opendal/layers-*` Cargo feature. The default build supports `concurrent_limit`,
 `logging`, `retry`, and `timeout` as names in the `layers` option.
 
-## Your first program
+## Write and read an S3 object
 
-This program builds a memory-backed operator, writes data, reads it back,
-inspects the metadata, and frees every heap-allocated value. It requires no
-credentials and no filesystem access.
+Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
+where you can write and read objects. This example overwrites
+`opendal-quickstart/hello.txt` if it already exists.
+
+OpenDAL reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the
+environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
+
+For S3-compatible storage such as MinIO, use your provider's keys, region,
+and S3 API URL. For example, add
+`opendal_operator_options_set(opts, "endpoint", "https://minio.example.com");`
+before `opendal_operator_from_uri`.
+
+Save the example as `quickstart.c` in `bindings/c/`. On Linux, compile and run it with
+
+```shell
+cc -std=c11 -I include quickstart.c -Ltarget/debug -lopendal_c -o build/quickstart
+LD_LIBRARY_PATH="$PWD/target/debug${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ./build/quickstart
+```
+
+```c
+#include <stdio.h>
+#include "opendal.h"
+
+int main(void)
+{
+    opendal_operator_options *opts = opendal_operator_options_new();
+    opendal_operator_options_set(opts, "region", "us-east-1");
+
+    opendal_operator *op = NULL;
+    opendal_error *err = opendal_operator_from_uri("s3://my-bucket", opts, &op);
+    opendal_operator_options_free(opts);
+    if (err != NULL) goto fail;
+
+    const char *path = "opendal-quickstart/hello.txt";
+    uint8_t msg[] = "Hello, OpenDAL!";
+    opendal_bytes data = { .data = msg, .len = sizeof(msg) - 1 };
+    err = opendal_operator_write(op, path, &data);
+    if (err != NULL) goto fail;
+
+    opendal_bytes result;
+    err = opendal_operator_read(op, path, &result);
+    if (err != NULL) goto fail;
+    printf("%.*s\n", (int)result.len, result.data);
+    opendal_bytes_free(&result);
+    opendal_operator_free(op);
+    return 0;
+
+fail:
+    fprintf(stderr, "%.*s\n", (int)err->message.len, err->message.data);
+    opendal_error_free(err);
+    if (op != NULL) opendal_operator_free(op);
+    return 1;
+}
+```
+
+Pass only trusted URIs and options. Options override matching query keys,
+but other query settings still apply.
+
+The constructor copies the options, so you can free them immediately.
+Fallible operations return an `opendal_error *` (`NULL` on success).
+See [Error handling](#error-handling) below.
+
+<details>
+<summary>Test without credentials using the built-in <code>memory</code> service</summary>
 
 ```c file=bindings/c/examples/getting-started.c region=quickstart
 ```
 
-Every fallible operation returns an `opendal_error *` (`NULL` on success) and
-writes any output value through a caller-provided output pointer. See
-[Error handling](#error-handling) below.
+</details>
 
-## Point it at a real backend
+## Use the local filesystem
 
-The only change is the scheme and the options you pass to `opendal_operator_new`.
-Operations stay identical across all services.
+For a local directory, replace the S3 options and constructor with the
+following. See [Services](/services) for other configuration keys.
 
 ```c
-/* Filesystem operator rooted at /tmp/mydata */
 opendal_operator_options *opts = opendal_operator_options_new();
-opendal_operator_options_set(opts, "root", "/tmp/mydata");
-
+opendal_operator_options_set(opts, "root", "/tmp/opendal");
 opendal_operator *op = NULL;
 opendal_error *err = opendal_operator_new("fs", opts, &op);
-opendal_operator_options_free(opts);   /* options are copied; free immediately */
-
-assert(err == NULL && op != NULL);
-/* ... same write/read/stat/delete calls ... */
-opendal_operator_free(op);
+opendal_operator_options_free(opts);
 ```
-
-For S3 or any other service, set the configuration keys documented on
-[/services](/services) as key-value pairs via `opendal_operator_options_set`.
 
 ## Configure an operator
 
@@ -86,6 +134,8 @@ default one. To use a single configured retry layer, call
 `opendal_operator_new_with_layers` with a `NULL` C layer handle:
 
 ```c
+#include <assert.h>
+
 opendal_operator_options *opts = opendal_operator_options_new();
 opendal_operator_options_set(opts, "layers", "retry");
 opendal_operator_options_set(opts, "layer.retry.max_times", "1");

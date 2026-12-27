@@ -20,7 +20,7 @@ import Foundation
 import OpenDAL
 
 // Create an operator backed by the in-memory service.
-let op = try Operator(scheme: "memory")
+let op = try Operator(uri: "memory:///")
 
 // Write bytes to a path.
 var data = Data("Hello, World!".utf8)

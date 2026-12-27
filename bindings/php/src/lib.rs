@@ -41,7 +41,14 @@ pub struct Operator(od::blocking::Operator);
 #[php(change_method_case = "none")]
 impl Operator {
     pub fn __construct(scheme: String, config: HashMap<String, String>) -> PhpResult<Self> {
-        let op = od::Operator::via_iter(scheme, config).map_err(format_php_err)?;
+        Self::from_uri(scheme, config)
+    }
+
+    /// Create an operator from a trusted URI and optional string options.
+    /// Explicit options override matching query keys.
+    #[php(defaults(config = HashMap::new()))]
+    pub fn from_uri(uri: String, config: HashMap<String, String>) -> PhpResult<Self> {
+        let op = od::Operator::from_uri((uri, config)).map_err(format_php_err)?;
 
         let handle = RUNTIME.handle();
         let _enter = handle.enter();

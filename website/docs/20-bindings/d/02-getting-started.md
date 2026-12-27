@@ -1,28 +1,68 @@
 ---
 title: Getting started
 sidebar_label: Getting started
-description: Write, read, and list with the OpenDAL D binding against the in-memory backend.
+description: Build the OpenDAL D binding with S3 support, read and write objects, and list a directory.
 ---
 
 # Getting started
 
-## Prerequisites
+## Build the binding
 
-Build the D binding from source before running any code. From `bindings/d/`:
+Install a D compiler, DUB, and Rust. See [Overview](./01-overview.md)
+for the full build requirements. From `bindings/d/`, build the binding.
 
 ```shell
-OPENDAL_TEST=memory dub build -b release
+dub build -b release
 ```
 
-See [Overview](./01-overview.md) for the full build requirements.
+This checkout includes memory, S3, and Cloudflare R2 by default.
+`OPENDAL_TEST` enables an additional service when building the C library.
 
-## Your first program
+## Write and read an S3 object
 
-The example below creates an `Operator` against the in-memory backend (no
-credentials needed), writes a file, reads it back, checks that it exists,
-inspects its metadata, and deletes it.
+Use a test bucket and an unused prefix. The example writes, reads, inspects,
+and deletes `hello.txt` under that prefix, overwriting any existing object.
+Replace `my-bucket`, `opendal-quickstart`, and `us-east-1` with your values.
+
+OpenDAL reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the
+environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
+Only use trusted URIs because they can select a storage endpoint. Keep
+credentials out of URIs and command-line arguments.
+
+From `bindings/d/`, run the example with a storage URI.
+
+```shell
+cd examples/getting-started
+dub run -b release -- 's3://{{BUCKET_esw21l6r}}/opendal-quickstart/?region=us-east-1'
+```
+
+Run `dub run -b release` without arguments to try the same code in memory
+without credentials.
 
 ```d file=bindings/d/examples/getting-started/source/app.d region=quickstart
+```
+
+`Operator.fromUri` accepts optional `OperatorOptions`. Explicit options
+override matching URI query keys. For S3-compatible storage, set your
+provider's endpoint and region when creating the operator.
+
+```d
+auto options = new OperatorOptions();
+options.set("endpoint", "https://minio.example.com");
+options.set("region", "us-east-1");
+auto op = Operator.fromUri("s3://{{BUCKET_esw21l6r}}/opendal-quickstart/", options);
+```
+
+## Use the local filesystem
+
+Build with `OPENDAL_TEST=fs dub build -b release` from `bindings/d/`.
+Replace the `Operator.fromUri` call in the example with the following code. Set `root` to a writable
+directory. See [Services](/services) for other service options.
+
+```d
+auto options = new OperatorOptions();
+options.set("root", "/tmp/opendal");
+auto op = Operator("fs", options);
 ```
 
 ## Listing a directory
@@ -47,36 +87,6 @@ void main() @safe
         writeln(e.path(), "  name=", e.name());
 }
 ```
-
-## Pointing at a real backend
-
-Only the `OperatorOptions` change; all method calls stay identical.
-
-```d
-import opendal;
-
-void main() @safe
-{
-    auto options = new OperatorOptions();
-    options.set("root", "/tmp/mydata");
-
-    auto op = Operator("fs", options);
-    op.write("hello.txt", cast(ubyte[]) "Hello from the filesystem!".dup);
-}
-```
-
-`OPENDAL_TEST` is read by the build script at **build time** to compile the
-named service into the C library. To use the `fs` backend you must build with
-it enabled:
-
-```shell
-OPENDAL_TEST=fs OPENDAL_FS_ROOT=/tmp/mydata dub build -b release
-```
-
-At runtime the backend is selected by the scheme string passed to `Operator`
-(e.g. `"fs"`), and backend-specific settings are passed through
-`OperatorOptions` (e.g. `options.set("root", "/tmp/mydata")`). See
-[Services](/services) for every available backend and its configuration keys.
 
 ## Parallel operations
 

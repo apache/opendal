@@ -46,11 +46,6 @@ namespace OpenDAL.ServiceConfig
         /// </summary>
         public IReadOnlyDictionary<string, string>? AssumeRoleSessionTags { get; init; }
         /// <summary>
-        /// Deprecated: S3 delete batch capability is enabled by default.
-        /// </summary>
-        [System.Obsolete("S3 delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints.")]
-        public long? BatchMaxOperations { get; init; }
-        /// <summary>
         /// bucket name of this backend. required.
         /// </summary>
         public string? Bucket { get; init; }
@@ -91,11 +86,6 @@ namespace OpenDAL.ServiceConfig
         /// </summary>
         public string? DefaultStorageClass { get; init; }
         /// <summary>
-        /// Deprecated: S3 delete batch capability is enabled by default.
-        /// </summary>
-        [System.Obsolete("S3 delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints.")]
-        public long? DeleteMaxSize { get; init; }
-        /// <summary>
         /// Disable automatic endpoint loading and ambient environment/profile credential providers. This skips endpoint environment variables and removes the static environment, shared-profile, SSO, web-identity, and external process credential slots. Region environment lookup and compute metadata credential providers, including AWS container credentials and EC2 instance metadata, remain enabled.
         /// </summary>
         public bool? DisableConfigLoad { get; init; }
@@ -108,33 +98,13 @@ namespace OpenDAL.ServiceConfig
         /// </summary>
         public bool? DisableListObjectsV2 { get; init; }
         /// <summary>
-        /// Deprecated: S3 stat override capabilities are enabled by default.
-        /// </summary>
-        [System.Obsolete("S3 stat override capabilities are enabled by default. Use CapabilityOverrideLayer to override them for specific endpoints.")]
-        public bool? DisableStatWithOverride { get; init; }
-        /// <summary>
-        /// Deprecated: S3 write with If-Match capability is enabled by default.
-        /// </summary>
-        [System.Obsolete("S3 write with If-Match capability is enabled by default and this option is no longer needed.")]
-        public bool? DisableWriteWithIfMatch { get; init; }
-        /// <summary>
         /// Indicates whether the client agrees to pay for the requests made to the S3 bucket.
         /// </summary>
         public bool? EnableRequestPayer { get; init; }
         /// <summary>
-        /// Deprecated: S3 versioning capability is enabled by default.
-        /// </summary>
-        [System.Obsolete("S3 versioning capability is enabled by default and this option is no longer needed.")]
-        public bool? EnableVersioning { get; init; }
-        /// <summary>
         /// Enable virtual host style so that opendal will send API requests in virtual host style instead of path style. - By default, opendal will send API to `https://s3.us-east-1.amazonaws.com/bucket_name` - Enabled, opendal will send API to `https://bucket_name.s3.us-east-1.amazonaws.com`
         /// </summary>
         public bool? EnableVirtualHostStyle { get; init; }
-        /// <summary>
-        /// Deprecated: S3 append capability is enabled by default.
-        /// </summary>
-        [System.Obsolete("S3 append capability is enabled by default and this option is no longer needed.")]
-        public bool? EnableWriteWithAppend { get; init; }
         /// <summary>
         /// endpoint of this backend. Endpoint must be full uri, e.g. - AWS S3: `https://s3.amazonaws.com` or `https://s3.{region}.amazonaws.com` - Cloudflare R2: `https://&lt;ACCOUNT_ID&gt;.r2.cloudflarestorage.com` - Aliyun OSS: `https://{region}.aliyuncs.com` - Tencent COS: `https://cos.{region}.myqcloud.com` - Minio: `http://127.0.0.1:9000` If user inputs endpoint without scheme like "s3.amazonaws.com", we will prepend "https://" before it. - If endpoint is set, we will take user's input first. - If not, we will try to load it from environment. - If still not set, default to `https://s3.amazonaws.com`.
         /// </summary>
@@ -223,12 +193,6 @@ namespace OpenDAL.ServiceConfig
             {
                 map["assume_role_session_tags"] = Utilities.ToOptionJson(AssumeRoleSessionTags);
             }
-#pragma warning disable CS0618
-            if (BatchMaxOperations is not null)
-            {
-                map["batch_max_operations"] = Utilities.ToOptionString(BatchMaxOperations);
-            }
-#pragma warning restore CS0618
             if (Bucket is not null)
             {
                 map["bucket"] = Utilities.ToOptionString(Bucket);
@@ -269,12 +233,6 @@ namespace OpenDAL.ServiceConfig
             {
                 map["default_storage_class"] = Utilities.ToOptionString(DefaultStorageClass);
             }
-#pragma warning disable CS0618
-            if (DeleteMaxSize is not null)
-            {
-                map["delete_max_size"] = Utilities.ToOptionString(DeleteMaxSize);
-            }
-#pragma warning restore CS0618
             if (DisableConfigLoad is not null)
             {
                 map["disable_config_load"] = Utilities.ToOptionString(DisableConfigLoad);
@@ -287,38 +245,14 @@ namespace OpenDAL.ServiceConfig
             {
                 map["disable_list_objects_v2"] = Utilities.ToOptionString(DisableListObjectsV2);
             }
-#pragma warning disable CS0618
-            if (DisableStatWithOverride is not null)
-            {
-                map["disable_stat_with_override"] = Utilities.ToOptionString(DisableStatWithOverride);
-            }
-#pragma warning restore CS0618
-#pragma warning disable CS0618
-            if (DisableWriteWithIfMatch is not null)
-            {
-                map["disable_write_with_if_match"] = Utilities.ToOptionString(DisableWriteWithIfMatch);
-            }
-#pragma warning restore CS0618
             if (EnableRequestPayer is not null)
             {
                 map["enable_request_payer"] = Utilities.ToOptionString(EnableRequestPayer);
             }
-#pragma warning disable CS0618
-            if (EnableVersioning is not null)
-            {
-                map["enable_versioning"] = Utilities.ToOptionString(EnableVersioning);
-            }
-#pragma warning restore CS0618
             if (EnableVirtualHostStyle is not null)
             {
                 map["enable_virtual_host_style"] = Utilities.ToOptionString(EnableVirtualHostStyle);
             }
-#pragma warning disable CS0618
-            if (EnableWriteWithAppend is not null)
-            {
-                map["enable_write_with_append"] = Utilities.ToOptionString(EnableWriteWithAppend);
-            }
-#pragma warning restore CS0618
             if (Endpoint is not null)
             {
                 map["endpoint"] = Utilities.ToOptionString(Endpoint);

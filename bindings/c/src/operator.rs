@@ -200,11 +200,12 @@ unsafe fn new_operator_result(
     }
 }
 
-/// \brief Construct an operator based on `scheme` and `options`
+/// \brief Construct an operator from a service scheme or storage URI.
 ///
-/// Pass service configuration and any `context.<name>.*`, `layers`, and
-/// `layer.<name>.*` options as key-value pairs from trusted sources. The linked
-/// library must include the selected service and configured providers.
+/// Use only trusted URIs and options. Entries in `options` override matching URI
+/// query keys. All other query settings still apply, including service,
+/// `context.<name>.*`, `layers`, and `layer.<name>.*` settings. The linked library
+/// must include the selected service and configured providers.
 ///
 /// The `layers` option lists layer names from inner to outer, separated by
 /// commas. This constructor appends the C binding's default retry and logging
@@ -213,12 +214,12 @@ unsafe fn new_operator_result(
 /// opendal_operator_new_with_layers() with `layers` set to NULL to use only
 /// the configured layers in addition to OpenDAL's core layers.
 ///
-/// @param scheme the service scheme you want to specify, e.g. "fs", "s3"
-/// @param options the pointer to the options for this operator, it could be NULL, which means no
-/// option is set
-/// @param op output pointer receiving the newly allocated `opendal_operator *` on success, or NULL on failure
+/// @param scheme A service scheme such as "s3" or a storage URI such as "s3://my-bucket".
+/// @param options Additional configuration, or NULL to pass no extra options.
+/// @param op Output pointer receiving the newly allocated `opendal_operator *` on success.
 /// @see opendal_operator_options
-/// @return NULL if construction succeeds, or an `opendal_error *` on failure.
+/// @return NULL on success. On failure, the function sets `*op` to NULL and
+/// returns an `opendal_error *`. Free the error with opendal_error_free().
 ///
 /// # Example
 ///
@@ -241,7 +242,7 @@ unsafe fn new_operator_result(
 ///
 /// # Safety
 ///
-/// `scheme` must be a valid nul-terminated C string and `op` must be a valid, aligned,
+/// `scheme` must be a non-null, NUL-terminated UTF-8 string and `op` must be a valid, aligned,
 /// writable pointer.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_new(
@@ -260,24 +261,26 @@ pub unsafe extern "C" fn opendal_operator_new(
     new_operator_result(build_operator(scheme, map), op)
 }
 
-/// \brief Construct an operator based on scheme, options, and explicit layers.
+/// \brief Construct an operator from a service scheme or storage URI with explicit layers.
 ///
-/// This constructor uses the same configuration options as
-/// opendal_operator_new(). It appends the layers in the C handle in insertion
-/// order, after any layers configured in `options`. Pass NULL for the C handle
-/// to keep only the configured layers and OpenDAL's core layers.
+/// As with opendal_operator_new(), use only trusted URIs and options. Entries
+/// in `options` override matching URI query keys. All other query settings still apply.
 ///
-/// This constructor omits the C binding's default retry and logging layers.
+/// This constructor appends layers from the C handle in insertion order after
+/// layers configured through the URI or options. It omits the C binding's
+/// default retry and logging layers. Pass NULL for the handle to keep only
+/// the configured layers and OpenDAL's core layers.
 ///
-/// @param scheme The service scheme.
-/// @param options The configuration options, or NULL to use defaults.
+/// @param scheme A service scheme such as "s3" or a storage URI such as "s3://my-bucket".
+/// @param options Additional configuration, or NULL to pass no extra options.
 /// @param layers The C layer handle, or NULL to append no explicit layers.
-/// @param op Output pointer receiving the newly allocated `opendal_operator *` on success, or NULL on failure.
-/// @return NULL if construction succeeds, or an `opendal_error *` on failure.
+/// @param op Output pointer receiving the newly allocated `opendal_operator *` on success.
+/// @return NULL on success. On failure, the function sets `*op` to NULL and
+/// returns an `opendal_error *`. Free the error with opendal_error_free().
 ///
 /// # Safety
 ///
-/// `scheme` must be a valid nul-terminated C string and `op` must be a valid, aligned,
+/// `scheme` must be a non-null, NUL-terminated UTF-8 string and `op` must be a valid, aligned,
 /// writable pointer.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_new_with_layers(

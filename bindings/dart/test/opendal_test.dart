@@ -8,6 +8,34 @@ import 'package:test/test.dart';
 
 void main() {
   group('opendal unit test', () {
+    test('Storage.fromUri lets map override query options', () async {
+      final temp = await io.Directory.systemTemp.createTemp('opendal-uri-');
+      addTearDown(() => temp.delete(recursive: true));
+      final query = await temp.createTemp('query-');
+      await io.File('${query.path}/file').writeAsBytes([1]);
+      await io.File('${temp.path}/file').writeAsBytes([2]);
+      final uri = 'fs:///?root=${Uri.encodeComponent(query.path)}';
+
+      final fromQuery = await Storage.fromUri(uri);
+      expect(await fromQuery.initFile()('file').read(), [1]);
+
+      final overridden = await Storage.fromUri(uri, map: {'ROOT': temp.path});
+      expect(await overridden.initFile()('file').read(), [2]);
+    });
+
+    test('Storage.fromUri reports malformed URIs as ConfigInvalid', () async {
+      await expectLater(
+        Storage.fromUri('memory://['),
+        throwsA(
+          isA<AnyhowException>().having(
+            (e) => e.message,
+            'message',
+            contains('ConfigInvalid'),
+          ),
+        ),
+      );
+    });
+
     group('opendal fs schema', () {
       test('File and Directory functions in fs schema', () async {
         final tempDir = io.Directory.systemTemp.createTempSync('opendal-fs-');

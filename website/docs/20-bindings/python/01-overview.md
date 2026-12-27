@@ -31,7 +31,7 @@ Released and stable, published to [PyPI](https://pypi.org/project/opendal/),
 - **File-like objects** — `op.open(path, "rb")` returns a familiar
   read/write/seek file you can stream through.
 - **Services** — PyPI wheels include S3, GCS, and the other services in the
-  [release feature group](./02-getting-started.md#build-with-additional-services).
+  [release feature group](./03-connecting.md#build-with-additional-services).
 - **Presigned URLs** — use [`Operator`] or [`AsyncOperator`] with a service that
   supports presigning.
 
@@ -46,6 +46,11 @@ Install from PyPI:
 ```shell
 pip install opendal
 ```
+
+For free-threaded CPython 3.14, run `python3.14t -m pip install opendal`.
+Pip selects a wheel with the `cp314t` ABI tag when one is available for your
+platform. Check the [files on PyPI](https://pypi.org/project/opendal/#files)
+for supported targets.
 
 Or install from Anaconda main:
 
@@ -68,7 +73,7 @@ conda install conda-forge::opendal
 
 ## Next steps
 
-1. [Getting started](./02-getting-started.md) — a runnable program, then a real backend.
+1. [Getting started](./02-getting-started.md) — write and read your first S3 object.
 2. [Connecting to your storage](./03-connecting.md) — build an operator for any service.
 3. [Common tasks](./04-tasks.md) — read, write, stream, list, presign, and more.
 4. [Going to production](./05-production.md) — retries, errors, and capability checks.

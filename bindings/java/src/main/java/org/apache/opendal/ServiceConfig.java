@@ -4354,21 +4354,9 @@ public interface ServiceConfig {
          */
         public final Boolean allowAnonymous;
         /**
-         * <p>Deprecated: OSS delete batch capability is enabled by default.</p>
-         *
-         * @deprecated OSS delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints.
-         */
-        public final Long batchMaxOperations;
-        /**
          * <p>Bucket for oss.</p>
          */
         public final @NonNull String bucket;
-        /**
-         * <p>Deprecated: OSS delete batch capability is enabled by default.</p>
-         *
-         * @deprecated OSS delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints.
-         */
-        public final Long deleteMaxSize;
         /**
          * <p>Disable loading credentials from ambient sources.</p>
          * <p>This removes the environment provider and the OSS profile, Alibaba
@@ -4379,12 +4367,6 @@ public interface ServiceConfig {
          * from instance metadata.</p>
          */
         public final Boolean disableConfigLoad;
-        /**
-         * <p>Deprecated: OSS versioning capability is enabled by default.</p>
-         *
-         * @deprecated OSS versioning capability is enabled by default and this option is no longer needed.
-         */
-        public final Boolean enableVersioning;
         /**
          * <p>Endpoint for oss.</p>
          */
@@ -4490,18 +4472,9 @@ public interface ServiceConfig {
             if (allowAnonymous != null) {
                 map.put("allow_anonymous", String.valueOf(allowAnonymous));
             }
-            if (batchMaxOperations != null) {
-                map.put("batch_max_operations", String.valueOf(batchMaxOperations));
-            }
             map.put("bucket", bucket);
-            if (deleteMaxSize != null) {
-                map.put("delete_max_size", String.valueOf(deleteMaxSize));
-            }
             if (disableConfigLoad != null) {
                 map.put("disable_config_load", String.valueOf(disableConfigLoad));
-            }
-            if (enableVersioning != null) {
-                map.put("enable_versioning", String.valueOf(enableVersioning));
             }
             if (endpoint != null) {
                 map.put("endpoint", endpoint);
@@ -5391,12 +5364,6 @@ public interface ServiceConfig {
          */
         public final Map<String, String> assumeRoleSessionTags;
         /**
-         * <p>Deprecated: S3 delete batch capability is enabled by default.</p>
-         *
-         * @deprecated S3 delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints.
-         */
-        public final Long batchMaxOperations;
-        /**
          * <p>bucket name of this backend.</p>
          * <p>required.</p>
          */
@@ -5477,12 +5444,6 @@ public interface ServiceConfig {
          */
         public final String defaultStorageClass;
         /**
-         * <p>Deprecated: S3 delete batch capability is enabled by default.</p>
-         *
-         * @deprecated S3 delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints.
-         */
-        public final Long deleteMaxSize;
-        /**
          * <p>Disable automatic endpoint loading and ambient environment/profile
          * credential providers.</p>
          * <p>This skips endpoint environment variables and removes the static
@@ -5505,27 +5466,9 @@ public interface ServiceConfig {
          */
         public final Boolean disableListObjectsV2;
         /**
-         * <p>Deprecated: S3 stat override capabilities are enabled by default.</p>
-         *
-         * @deprecated S3 stat override capabilities are enabled by default. Use CapabilityOverrideLayer to override them for specific endpoints.
-         */
-        public final Boolean disableStatWithOverride;
-        /**
-         * <p>Deprecated: S3 write with If-Match capability is enabled by default.</p>
-         *
-         * @deprecated S3 write with If-Match capability is enabled by default and this option is no longer needed.
-         */
-        public final Boolean disableWriteWithIfMatch;
-        /**
          * <p>Indicates whether the client agrees to pay for the requests made to the S3 bucket.</p>
          */
         public final Boolean enableRequestPayer;
-        /**
-         * <p>Deprecated: S3 versioning capability is enabled by default.</p>
-         *
-         * @deprecated S3 versioning capability is enabled by default and this option is no longer needed.
-         */
-        public final Boolean enableVersioning;
         /**
          * <p>Enable virtual host style so that opendal will send API requests
          * in virtual host style instead of path style.</p>
@@ -5535,12 +5478,6 @@ public interface ServiceConfig {
          * </ul>
          */
         public final Boolean enableVirtualHostStyle;
-        /**
-         * <p>Deprecated: S3 append capability is enabled by default.</p>
-         *
-         * @deprecated S3 append capability is enabled by default and this option is no longer needed.
-         */
-        public final Boolean enableWriteWithAppend;
         /**
          * <p>endpoint of this backend.</p>
          * <p>Endpoint must be full uri, e.g.</p>
@@ -5690,9 +5627,6 @@ public interface ServiceConfig {
                         "assume_role_session_tags",
                         ConfigJson.encodeObject("assume_role_session_tags", assumeRoleSessionTags));
             }
-            if (batchMaxOperations != null) {
-                map.put("batch_max_operations", String.valueOf(batchMaxOperations));
-            }
             map.put("bucket", bucket);
             if (checksumAlgorithm != null) {
                 map.put("checksum_algorithm", checksumAlgorithm);
@@ -5721,9 +5655,6 @@ public interface ServiceConfig {
             if (defaultStorageClass != null) {
                 map.put("default_storage_class", defaultStorageClass);
             }
-            if (deleteMaxSize != null) {
-                map.put("delete_max_size", String.valueOf(deleteMaxSize));
-            }
             if (disableConfigLoad != null) {
                 map.put("disable_config_load", String.valueOf(disableConfigLoad));
             }
@@ -5733,23 +5664,11 @@ public interface ServiceConfig {
             if (disableListObjectsV2 != null) {
                 map.put("disable_list_objects_v2", String.valueOf(disableListObjectsV2));
             }
-            if (disableStatWithOverride != null) {
-                map.put("disable_stat_with_override", String.valueOf(disableStatWithOverride));
-            }
-            if (disableWriteWithIfMatch != null) {
-                map.put("disable_write_with_if_match", String.valueOf(disableWriteWithIfMatch));
-            }
             if (enableRequestPayer != null) {
                 map.put("enable_request_payer", String.valueOf(enableRequestPayer));
             }
-            if (enableVersioning != null) {
-                map.put("enable_versioning", String.valueOf(enableVersioning));
-            }
             if (enableVirtualHostStyle != null) {
                 map.put("enable_virtual_host_style", String.valueOf(enableVirtualHostStyle));
-            }
-            if (enableWriteWithAppend != null) {
-                map.put("enable_write_with_append", String.valueOf(enableWriteWithAppend));
             }
             if (endpoint != null) {
                 map.put("endpoint", endpoint);

@@ -26,6 +26,53 @@ crate version.
 npm install opendal
 ```
 
+## Quickstart
+
+Use an existing S3 bucket and replace `my-bucket` and `us-west-2` with its
+name and region. OpenDAL automatically loads credentials from
+`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (also set `AWS_SESSION_TOKEN`
+for temporary credentials) or from an IAM role attached to your EC2 instance.
+
+Choose a prefix where you can write and read objects. The example creates or
+overwrites `reports/hello.txt` and prints `Hello from OpenDAL!`.
+
+Save this as `example.mjs` and run `node example.mjs`.
+
+```javascript
+import { Operator } from "opendal";
+
+const op = Operator.fromUri("s3://my-bucket/reports?region=us-west-2");
+await op.write("hello.txt", "Hello from OpenDAL!");
+console.log((await op.read("hello.txt")).toString("utf8"));
+```
+
+For Cloudflare R2, replace `ACCOUNT_ID` and `my-bucket` with your account ID
+and bucket name. Set `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` to your
+[R2 S3 credentials](https://developers.cloudflare.com/r2/api/tokens/).
+Replace the operator definition above and keep the same write and read calls.
+
+```javascript
+const op = Operator.fromUri("s3://my-bucket/reports", {
+  region: "auto",
+  endpoint: "https://ACCOUNT_ID.r2.cloudflarestorage.com",
+  access_key_id: process.env.R2_ACCESS_KEY_ID,
+  secret_access_key: process.env.R2_SECRET_ACCESS_KEY,
+});
+```
+
+For MinIO, use your server's S3 API endpoint (for example,
+`http://127.0.0.1:9000`), signing region, and access keys. Keep the bucket
+name in the URI and omit it from `endpoint`.
+
+For tests, use `Operator.fromUri("memory://")` and reuse the
+same operator to share data without credentials.
+
+Most operations also have blocking variants such as `readSync` and `writeSync`.
+`presignRead`, `presignWrite`, `presignStat`, and `presignDelete` return promises only.
+For configuring backends, streaming, layers (retry, timeout, logging, throttle,
+concurrency limits), presigned URLs, and Next.js usage, see the full
+[user guide](https://opendal.apache.org/docs/bindings/nodejs).
+
 ## Build with additional services
 
 The npm native packages enable `services-all` on Linux and macOS and
@@ -46,39 +93,48 @@ running `pnpm build` to add FTP to the default services.
 Layers such as `RetryLayer` and `ThrottleLayer` are built in. Exposing a
 new Rust layer requires Node.js binding code.
 
-## Quickstart
+## Byte views
 
-Each `memory://` operator starts with an empty, private store. Reuse the operator
-within a test to share data without credentials or mocks.
+`write`, `writeSync` and both writers accept strings and `Uint8Array` views,
+including Node.js `Buffer`s. They copy the selected bytes before returning.
+Both readers can fill a `Uint8Array` view. Keep the destination and its backing
+storage available exclusively to the read until it completes.
+
+Pass precomputed checksum bytes as a `Uint8Array` or `Buffer` in
+`checksum.value` for writes and `presignWrite`. Checksums returned in metadata
+still contain a `Buffer`.
+
+## Incremental listing
 
 ```javascript
-import { Operator } from "opendal";
-
-async function main() {
-  const op = Operator.fromUri("memory://");
-
-  await op.write("hello.txt", "Hello, World!");
-
-  const bs = await op.read("hello.txt"); // returns a Buffer
-  console.log(new TextDecoder().decode(bs));
-
-  const meta = await op.stat("hello.txt");
-  console.log(`size = ${meta.contentLength} bytes`);
-
-  await op.delete("hello.txt");
+const lister = await op.lister("reports/");
+for await (const entry of lister) {
+  console.log(entry.path());
 }
-
-main();
 ```
 
-To use S3, replace `memory://` with a trusted URI such as
-`s3://my-bucket/reports?region=us-west-2` and configure credentials separately.
+Use `for (const entry of op.listerSync("reports/"))` for blocking iteration.
+Both loops share the cursor with `next()`. After a `break`, resume with another
+loop or call `next()` to get the next entry. At the end, `next()` still returns
+`null` (a promise resolving to `null` for the asynchronous lister).
 
-Most operations also have blocking variants such as `readSync` and `writeSync`.
-`presignRead`, `presignWrite`, `presignStat`, and `presignDelete` return promises only.
-For configuring backends, streaming, layers (retry, timeout, logging, throttle,
-concurrency limits), presigned URLs, and Next.js usage, see the full
-[user guide](https://opendal.apache.org/docs/bindings/nodejs).
+## Incremental deletion
+
+Use `op.deleter()` when paths arrive over time or need different
+`DeleteOptions`. Use `op.deleterSync()` for blocking calls.
+
+```javascript
+const deleter = await op.deleter({ concurrent: 4 });
+for await (const path of paths) {
+  await deleter.delete(path);
+}
+await deleter.close();
+```
+
+Await each call in order. `concurrent` limits backend tasks. A successful
+`delete()` accepts a path, and `close()` waits for all accepted deletions.
+Either call can report an error. With `concurrent` greater than one, calling
+`close()` again can retry failed deletions. Completed deletions are not rolled back.
 
 ## Contributing
 

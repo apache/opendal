@@ -20,7 +20,7 @@
 import fs from 'fs'
 
 const files = ['generated.js', 'generated.d.ts']
-const runtimeEnums = ['EntryMode', 'ErrorKind']
+const runtimeEnums = ['EntryMode', 'ErrorKind', 'LogLevel']
 const licenseHeader = `/*
  * Licensed to the Apache Software Foundation (ASF) under one
  * or more contributor license agreements.  See the NOTICE file
@@ -42,13 +42,19 @@ const licenseHeader = `/*
 
 `
 
+const configTypeImport = "import type { FromConfigOptions, ServiceConfig } from './config'"
+
 for (const path of files) {
   const original = fs.readFileSync(path, 'utf8')
   let data = original
   if (path === 'generated.d.ts') {
+    const eol = data.includes('\r\n') ? '\r\n' : '\n'
     // Runtime enums exist at runtime. TypeScript with isolatedModules cannot use ambient const enums.
     for (const name of runtimeEnums) {
       data = data.replace(`export declare const enum ${name} {`, `export declare enum ${name} {`)
+    }
+    if (!data.includes(configTypeImport)) {
+      data = data.replace(`/* eslint-disable */${eol}`, `/* eslint-disable */${eol}${eol}${configTypeImport}${eol}`)
     }
   }
   if (!data.replace(/\r\n/g, '\n').startsWith(licenseHeader)) {

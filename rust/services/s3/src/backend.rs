@@ -560,24 +560,6 @@ impl S3Builder {
         self
     }
 
-    /// Deprecated: S3 stat override capabilities are enabled by default.
-    #[deprecated(
-        since = "0.57.0",
-        note = "S3 stat override capabilities are enabled by default and this option is no longer needed."
-    )]
-    pub fn disable_stat_with_override(self) -> Self {
-        self
-    }
-
-    /// Deprecated: S3 versioning capability is enabled by default.
-    #[deprecated(
-        since = "0.57.0",
-        note = "S3 versioning capability is enabled by default and this option is no longer needed."
-    )]
-    pub fn enable_versioning(self, _enabled: bool) -> Self {
-        self
-    }
-
     /// Use a custom credential provider or chain in place of the configured sources.
     ///
     /// The last call wins. The custom provider replaces explicit access keys,
@@ -805,24 +787,6 @@ impl S3Builder {
         Ok(Some(express_config))
     }
 
-    /// Deprecated: S3 delete batch capability is enabled by default.
-    #[deprecated(
-        since = "0.57.0",
-        note = "S3 delete batch capability is enabled by default and this option is no longer needed."
-    )]
-    pub fn batch_max_operations(self, _batch_max_operations: usize) -> Self {
-        self
-    }
-
-    /// Deprecated: S3 delete batch capability is enabled by default.
-    #[deprecated(
-        since = "0.57.0",
-        note = "S3 delete batch capability is enabled by default and this option is no longer needed."
-    )]
-    pub fn delete_max_size(self, _delete_max_size: usize) -> Self {
-        self
-    }
-
     /// Set checksum algorithm of this backend.
     /// This is necessary when writing to AWS S3 Buckets with Object Lock enabled for example.
     ///
@@ -832,24 +796,6 @@ impl S3Builder {
     pub fn checksum_algorithm(mut self, checksum_algorithm: &str) -> Self {
         self.config.checksum_algorithm = Some(checksum_algorithm.to_string());
 
-        self
-    }
-
-    /// Deprecated: S3 write with If-Match capability is enabled by default.
-    #[deprecated(
-        since = "0.57.0",
-        note = "S3 write with If-Match capability is enabled by default and this option is no longer needed."
-    )]
-    pub fn disable_write_with_if_match(self) -> Self {
-        self
-    }
-
-    /// Deprecated: S3 append capability is enabled by default.
-    #[deprecated(
-        since = "0.57.0",
-        note = "S3 append capability is enabled by default and this option is no longer needed."
-    )]
-    pub fn enable_write_with_append(self) -> Self {
         self
     }
 

@@ -8,7 +8,7 @@ description: The OpenDAL Haskell binding — experimental status, capabilities, 
 # Apache OpenDAL™ Haskell Binding
 
 A Haskell binding for OpenDAL: access S3, GCS, Azure Blob, the local filesystem,
-and [50+ more services](/services) through one API, with the Rust core underneath.
+and [other services](/services) through one API, with the Rust core underneath.
 
 New to the model behind the API? Read [Concepts](../../03-concepts.mdx) first —
 the shared storage semantics and path and operation concepts every binding

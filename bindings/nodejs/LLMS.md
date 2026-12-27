@@ -1,37 +1,51 @@
 # Apache OpenDAL for Node.js · 0.50.0
 
-Install `opendal` with its optional platform dependency. Use the package
-entry point so the Node stream adapters are installed. If loading fails,
-check the native package for the target OS, CPU and libc. Copying a local
-`node_modules` tree into a different container can select the wrong binary.
+Run `npm install opendal` with optional dependencies enabled. Import from
+`opendal` to install the Node stream adapters.
 
-## Test a complete operation
+## Connect to Amazon S3
 
-Run this as an ES module (`node example.mjs`). Each memory operator owns a
-private store. Pass the same operator to all parts of the test.
+Use an existing S3 bucket and replace `my-bucket` and `us-west-2` with its
+name and region. OpenDAL automatically loads credentials from
+`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (also set `AWS_SESSION_TOKEN`
+for temporary credentials) or from an IAM role attached to your EC2 instance.
+
+Choose a prefix where you can write and read objects. The example creates or
+overwrites `reports/hello.txt` and prints `Hello from OpenDAL!`.
+
+Save this as `example.mjs` and run `node example.mjs`.
 
 ```javascript
-import assert from "node:assert/strict";
 import { Operator } from "opendal";
 
-const op = Operator.fromUri("memory://");
-await op.write("hello.txt", "Hello");
-const data = await op.read("hello.txt");
-assert.equal(data.toString("utf8"), "Hello");
-assert.equal((await op.stat("hello.txt")).contentLength, BigInt(data.length));
-const reader = await op.reader("hello.txt");
-const chunks = [];
-for await (const chunk of reader.createReadStream()) chunks.push(chunk);
-assert.deepEqual(Buffer.concat(chunks), data);
-await op.delete("hello.txt");
-assert.equal(await op.exists("hello.txt"), false);
+const op = Operator.fromUri("s3://my-bucket/reports?region=us-west-2");
+await op.write("hello.txt", "Hello from OpenDAL!");
+console.log((await op.read("hello.txt")).toString("utf8"));
 ```
 
-## Connect and transfer
+If loading fails, check the native package for the target OS, CPU and libc.
+Copying a local `node_modules` tree into a different container can select
+the wrong binary.
 
-- Construct the operator synchronously with a trusted URI and a string map,
-  for example `Operator.fromUri('s3://my-bucket/reports', { region: 'us-west-2' })`.
-  Keep credentials separate. Read `2025.csv` to access `reports/2025.csv`.
+## Connect to Cloudflare R2
+
+Set `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` to your R2 access keys.
+Replace the operator definition in the S3 example with the following,
+using your account ID and bucket name. Only use trusted endpoints.
+Keep credentials out of the URI.
+
+```javascript
+const op = Operator.fromUri("s3://my-bucket/reports", {
+  region: "auto",
+  endpoint: "https://ACCOUNT_ID.r2.cloudflarestorage.com",
+  access_key_id: process.env.R2_ACCESS_KEY_ID,
+  secret_access_key: process.env.R2_SECRET_ACCESS_KEY,
+});
+```
+
+## Transfer data
+
+- Construct the operator synchronously with a URI and a string map.
   Check `op.capability()` before using optional operations.
 - Await I/O. Whole reads return a `Buffer`. A range looks like
   `await op.read(path, { offset: 0n, size: 1024n })`. Metadata length can be
@@ -50,3 +64,6 @@ assert.equal(await op.exists("hello.txt"), false);
   missing key and rethrow unrelated failures. The published 0.50.0 entry
   point lacks these helpers. Use `exists` for an explicit existence query
   there and propagate read failures. An object can change between calls.
+
+For isolated tests, use `memory://` without credentials. Reuse the same
+operator within a test because each new connection has its own store.

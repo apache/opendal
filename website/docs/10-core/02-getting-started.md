@@ -1,80 +1,114 @@
 ---
 title: Getting started
 sidebar_label: Getting started
-description: Run your first OpenDAL program in Rust, then point it at a real storage backend.
+description: Write and read an S3 object in Rust, then connect to Cloudflare R2, Google Cloud Storage, or local disk.
 ---
 
 # Getting started
 
-## Your first program
+In a Cargo binary project, enable the S3 service and add Tokio.
 
-This program writes a file, reads it back, checks its size, and deletes it.
-Each call that opens `memory://` creates a fresh store. Reuse the operator
-within a test to exercise your storage code without credentials or mocks.
-
-```toml
-# Cargo.toml
-[dependencies]
-opendal = "0.59"
-tokio = { version = "1", features = ["full"] }
+```shell
+cargo add opendal --features services-s3
+cargo add tokio --features full
 ```
+
+## Amazon S3
+
+Use an existing S3 bucket and replace `my-bucket` and `us-west-2` with its
+name and region. OpenDAL automatically loads credentials from
+`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (also set `AWS_SESSION_TOKEN`
+for temporary credentials) or from an IAM role attached to your EC2 instance.
+
+Choose a prefix where you can write and read objects. The example creates or
+overwrites `reports/hello.txt` and prints `Hello from OpenDAL!`.
+
+Save this as `src/main.rs` and run `cargo run`.
+
+```rust
+use opendal::{Operator, Result};
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let op = Operator::from_uri("s3://my-bucket/reports?region=us-west-2")?;
+    op.write("hello.txt", "Hello from OpenDAL!").await?;
+    let data = op.read("hello.txt").await?;
+    println!("{}", String::from_utf8_lossy(&data.to_vec()));
+    Ok(())
+}
+```
+
+The URI sets the operator root to `reports/`. Pass paths relative to this root.
+
+## Cloudflare R2 and other S3-compatible stores
+
+Use your [R2 S3 credentials](https://developers.cloudflare.com/r2/api/tokens/)
+as `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in a separate shell
+without an AWS session token. Replace the `let op` statement in `main`
+with the following, substituting your account ID and bucket name.
+
+```rust
+let op = Operator::from_uri((
+    "s3://my-bucket/reports",
+    [
+        ("region", "auto"),
+        ("endpoint", "https://ACCOUNT_ID.r2.cloudflarestorage.com"),
+    ],
+))?;
+```
+
+For MinIO, use your server's S3 API endpoint (for example,
+`http://127.0.0.1:9000`), signing region, and access keys. Keep the bucket
+name in the URI and omit it from `endpoint`.
+
+## Google Cloud Storage
+
+Enable GCS with `cargo add opendal --features services-gcs` and use
+[Application Default Credentials](https://cloud.google.com/docs/authentication/application-default-credentials).
+For example, set `GOOGLE_APPLICATION_CREDENTIALS` to the path of your
+service account JSON file. Replace the operator definition with the following
+line and use your GCS bucket name.
+
+```rust
+let op = Operator::from_uri("gcs://my-bucket/reports")?;
+```
+
+## Blocking vs async {#blocking-vs-async}
+
+Use `Operator` and `.await` in async code. For synchronous code, enable
+`blocking` with `cargo add opendal --features blocking`. Create a
+[`blocking::Operator`](https://docs.rs/opendal/latest/opendal/blocking/struct.Operator.html)
+while a Tokio runtime is current. Keep that runtime alive and call the
+blocking methods outside async tasks.
+
+```rust
+use opendal::{blocking, Operator};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let runtime = tokio::runtime::Runtime::new()?;
+    let _guard = runtime.enter();
+    let op = Operator::from_uri("s3://my-bucket/reports?region=us-west-2")?;
+    let op = blocking::Operator::new(op)?;
+    println!("Read {} bytes", op.read("hello.txt")?.len());
+    Ok(())
+}
+```
+
+## Local disk and tests
+
+Enable `services-fs` with `cargo add opendal --features services-fs`.
+To keep files on disk, replace the S3 operator with one rooted at a
+writable directory. Use an absolute path.
+
+```rust
+let op = Operator::from_uri("fs:///tmp/opendal")?;
+```
+
+For a test without credentials or a service feature, reuse one `memory://` operator.
+Each instance has its own store.
 
 ```rust file=rust/examples/getting-started/src/main.rs region=quickstart
 ```
 
-## Point it at a real backend
-
-Replace `memory://` with a trusted S3 URI and configure credentials separately.
-The path in the URI puts `hello.txt` under `reports/` in the bucket.
-Enable the `services-s3` feature first.
-
-```toml
-opendal = { version = "0.59", features = ["services-s3"] }
-```
-
-```rust
-use opendal::Operator;
-
-let op = Operator::from_uri("s3://my-bucket/reports?region=us-west-2")?;
-
-op.write("hello.txt", "Hello from S3!").await?;
-```
-
-The next page, [Connecting to your storage](./03-connecting.md), covers
-the construction options and credentials in depth; [Services](/services) lists
-every backend and its configuration keys.
-
-## Blocking vs async {#blocking-vs-async}
-
-OpenDAL is async-first. [`Operator`] exposes `async` methods and needs an async
-runtime (Tokio by default).
-
-For synchronous code, enable the `blocking` feature and use
-[`blocking::Operator`]. Build it from an async operator, then call the same verbs
-without `.await`:
-
-```toml
-opendal = { version = "0.59", features = ["blocking"] }
-```
-
-```rust
-use opendal::blocking;
-use opendal::Operator;
-
-// Enter a Tokio runtime; the blocking operator runs every call on it.
-let runtime = tokio::runtime::Runtime::new()?;
-let _guard = runtime.enter();
-
-let op = Operator::from_uri("memory://")?;
-let bop = blocking::Operator::new(op)?;
-
-bop.write("hello.txt", "Hello, World!")?;
-let bytes = bop.read("hello.txt")?;
-```
-
-`blocking::Operator::new` captures the Tokio runtime that is current when it is
-called and returns an error if there is none. Call the blocking operator from
-synchronous code, not from inside an async task.
-
-[`Operator`]: https://docs.rs/opendal/latest/opendal/struct.Operator.html
-[`blocking::Operator`]: https://docs.rs/opendal/latest/opendal/blocking/struct.Operator.html
+See [Connecting to your storage](./03-connecting.md) for configuration
+options and [Common tasks](./04-tasks.md) for larger transfers.

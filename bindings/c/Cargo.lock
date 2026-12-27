@@ -4126,7 +4126,6 @@ dependencies = [
  "http",
  "log",
  "opendal-core",
- "quick-xml 0.43.0",
  "reqsign-core",
  "reqsign-yandex-disk",
  "serde",

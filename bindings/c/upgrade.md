@@ -1,5 +1,15 @@
 # Unreleased
 
+## Default services
+
+Cargo now enables S3 and Cloudflare R2 by default. To keep the previous
+memory-only build, run `cargo build --no-default-features`.
+
+CMake now defaults to `-DFEATURES=default,opendal/services-fs`. An explicit
+or cached `FEATURES` list still replaces the defaults. Include `default` to
+enable S3 and R2 in an existing build, or use `-DFEATURES=opendal/services-fs`
+to keep only memory and the local filesystem.
+
 ## C ABI 3
 
 Remove calls to `opendal_read_options_set_gap` and

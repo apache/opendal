@@ -31,7 +31,7 @@ the `org.apache.opendal` group.
   for `CompletableFuture`-based calls, with the same verbs.
 - **Typed or map-based config** — build from a typed `ServiceConfig` builder or
   a plain `Map<String, String>`.
-- **Services** — the native JAR includes the [services selected at build time](./02-getting-started.md#build-with-additional-services).
+- **Services** — the native JAR includes the [services selected at build time](./03-connecting.md#build-with-additional-services).
 - **Presigned URLs** for services that support them (async API).
 
 ## Installation
@@ -44,12 +44,12 @@ without an OS detector plugin or a separate platform JAR.
 <dependency>
   <groupId>org.apache.opendal</groupId>
   <artifactId>opendal</artifactId>
-  <version>${opendal.version}</version>
+  <version>0.51.0</version>
   <classifier>all</classifier>
 </dependency>
 ```
 
-For Gradle, use `implementation "org.apache.opendal:opendal:$opendalVersion:all"`.
+For Gradle, use `implementation "org.apache.opendal:opendal:0.51.0:all"`.
 The `all` JAR is about 200 MB. To download only the native library for your
 target platform, use the default JAR and a platform classifier as shown below.
 
@@ -70,12 +70,12 @@ target platform, use the default JAR and a platform classifier as shown below.
   <dependency>
     <groupId>org.apache.opendal</groupId>
     <artifactId>opendal</artifactId>
-    <version>${opendal.version}</version>
+    <version>0.51.0</version>
   </dependency>
   <dependency>
     <groupId>org.apache.opendal</groupId>
     <artifactId>opendal</artifactId>
-    <version>${opendal.version}</version>
+    <version>0.51.0</version>
     <classifier>${os.detected.classifier}</classifier>
   </dependency>
 </dependencies>
@@ -89,8 +89,8 @@ plugins {
 }
 
 dependencies {
-    implementation "org.apache.opendal:opendal:$opendalVersion"
-    implementation "org.apache.opendal:opendal:$opendalVersion:$osdetector.classifier"
+    implementation "org.apache.opendal:opendal:0.51.0"
+    implementation "org.apache.opendal:opendal:0.51.0:$osdetector.classifier"
 }
 ```
 
@@ -106,7 +106,7 @@ On musl-based Linux distributions such as Alpine, use the `linux-x86_64-musl` or
 
 ## Next steps
 
-1. [Getting started](./02-getting-started.md) — a runnable program, then a real backend.
+1. [Getting started](./02-getting-started.md) — write and read an object in Amazon S3.
 2. [Connecting to your storage](./03-connecting.md) — build an operator for any service.
 3. [Common tasks](./04-tasks.md) — read, write, stream, list, presign, and more.
 4. [Going to production](./05-production.md) — retries, errors, and capability checks.

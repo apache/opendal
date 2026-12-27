@@ -3,6 +3,7 @@
 First, thank you for contributing to OpenDAL! The goal of this document is to provide everything you need to start contributing to OpenDAL. The following TOC is sorted progressively, starting with the basics and expanding into more specifics.
 
 - [Contributing](#contributing)
+  - [Where Your Help Matters Most](#where-your-help-matters-most)
   - [Your First Contribution](#your-first-contribution)
   - [AI-Assisted Contributions](#ai-assisted-contributions)
     - [Accountability and Agent Participation](#accountability-and-agent-participation)
@@ -24,9 +25,47 @@ First, thank you for contributing to OpenDAL! The goal of this document is to pr
     - [Bring your own toolbox](#bring-your-own-toolbox)
   - [Code of Conduct](#code-of-conduct)
 
+## Where Your Help Matters Most
+
+Coding agents make wording tweaks, example edits, and isolated test additions
+cheap to produce, while every pull request still requires maintainer attention
+to review. What remains scarce—and helps OpenDAL most—is work grounded in real
+use:
+
+1. **Put OpenDAL to work in something you actually run, then report back.** You
+   do not need a large production cluster: try replacing an existing storage SDK
+   (such as `boto3`, AWS SDK, or local file I/O) in a tool, pipeline, or agent
+   workflow you use against a real storage backend, then
+   [share what happened in Discussions](https://github.com/apache/opendal/discussions/new?category=show-and-tell).
+   Tell us the binding and service you used, what broke or surprised you, where
+   the API felt awkward, and any numbers you observed. Reports explaining why
+   you hit friction or walked away are just as valuable as success stories.
+
+   For deeper production stories—covering architecture, I/O patterns, trade-offs,
+   and lessons learned—open a pull request to publish a `use-case` post under
+   `website/blog/` (see [ScopeDB on OpenDAL](https://opendal.apache.org/blog/2026/11/11/scopedb-on-opendal/)
+   as an example; keep posts technical and grounded in real deployment rather than
+   promotional copy). Set `tags: [use-case]` in the front matter and avoid
+   generic tutorials.
+
+2. **Build, verify, and fix real gaps.** File an actionable
+   [Issue](https://github.com/apache/opendal/issues/new/choose) for reproducible
+   bugs or concrete feature gaps you hit against a real backend, or pick up an
+   existing issue or open
+   [Proposal](https://github.com/apache/opendal/discussions/categories/proposals).
+   Every binding and service benefits from contributors who actually build and
+   exercise it end-to-end against real storage—not just in-memory unit tests.
+3. **Fix docs and examples you actually hit.** If a guide is broken or misled
+   you while building something, please fix it—and group related fixes into one
+   focused PR rather than scanning the repository for a stream of tiny wording,
+   example, or test-assertion PRs.
+
+To see how contributors build long-term trust in the community, read
+[Becoming a Committer](https://opendal.apache.org/community/committers/becoming-a-committer).
+
 ## Your First Contribution
 
-1. Ensure your change has an issue! Find an [existing issue](https://github.com/apache/opendal/issues) or [open a new issue](https://github.com/apache/opendal/issues/new).
+1. Start with a problem you encountered using OpenDAL or an [existing issue](https://github.com/apache/opendal/issues) that describes a real use case. [Open an issue](https://github.com/apache/opendal/issues/new/choose) for a reproducible bug or concrete feature gap if none exists.
 1. Read [DESIGN.md](DESIGN.md) to align with OpenDAL's architectural boundaries and API design principles.
 1. [Fork the OpenDAL repository](https://github.com/apache/opendal/fork) in your own GitHub account.
 1. [Create a new Git branch](https://help.github.com/en/github/collaborating-with-issues-and-pull-requests/creating-and-deleting-branches-within-your-repository).
@@ -264,7 +303,7 @@ Some components may require specific setup steps. Please refer to their respecti
 - [Core](rust/CONTRIBUTING.md)
 - [Node.js Binding](bindings/nodejs/CONTRIBUTING.md)
 - [Python Binding](bindings/python/CONTRIBUTING.md)
-- [Java Binding](bindings/java#build)
+- [Java Binding](bindings/java/CONTRIBUTING.md#build)
 
 ## Code of Conduct
 

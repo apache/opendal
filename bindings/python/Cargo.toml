@@ -275,6 +275,9 @@ pyo3-async-runtimes = { version = "0.30.0", features = ["tokio-runtime"] }
 serde_json = "1"
 tokio = "1"
 
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }
+
 [profile.release]
 codegen-units = 1
 debug = false

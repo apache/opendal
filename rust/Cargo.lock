@@ -7060,6 +7060,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "opendal-executor-web"
+version = "0.60.0"
+dependencies = [
+ "futures",
+ "gloo-timers",
+ "http 1.6.0",
+ "js-sys",
+ "opendal-core",
+ "opendal-layer-retry",
+ "opendal-layer-timeout",
+ "opendal-service-http",
+ "wasm-bindgen-futures",
+ "wasm-bindgen-test",
+]
+
+[[package]]
 name = "opendal-fuzz"
 version = "0.60.0"
 dependencies = [
@@ -7099,6 +7115,21 @@ dependencies = [
  "rustls 0.23.46",
  "serde",
  "tokio",
+]
+
+[[package]]
+name = "opendal-http-transport-web"
+version = "0.60.0"
+dependencies = [
+ "bytes",
+ "futures",
+ "http 1.6.0",
+ "js-sys",
+ "opendal-core",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "wasm-bindgen-test",
+ "web-sys",
 ]
 
 [[package]]
@@ -8136,6 +8167,7 @@ dependencies = [
  "reqsign-core",
  "reqsign-file-read-tokio",
  "serde",
+ "serde_json",
  "tokio",
 ]
 
@@ -8399,7 +8431,6 @@ dependencies = [
  "http 1.6.0",
  "log",
  "opendal-core",
- "quick-xml 0.43.0",
  "reqsign-core",
  "reqsign-vercel",
  "serde",
@@ -8447,7 +8478,6 @@ dependencies = [
  "http 1.6.0",
  "log",
  "opendal-core",
- "quick-xml 0.43.0",
  "reqsign-core",
  "reqsign-yandex-disk",
  "serde",

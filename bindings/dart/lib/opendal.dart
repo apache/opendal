@@ -30,6 +30,15 @@ class Storage {
 
   Storage._(this._operator);
 
+  /// Opens storage from a trusted OpenDAL [uri] and optional [map].
+  ///
+  /// Options in [map] override matching query keys, ignoring ASCII case.
+  /// Other query options still apply, so only use trusted configuration.
+  static Future<Storage> fromUri(
+    String uri, {
+    Map<String, String> map = const {},
+  }) => init(schemeStr: uri, map: map);
+
   static Future<Storage> init({
     required String schemeStr,
     required Map<String, String> map,

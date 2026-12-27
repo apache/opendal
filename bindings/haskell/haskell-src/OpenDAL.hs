@@ -44,6 +44,7 @@ module OpenDAL
     -- ** Functions
     runOp,
     newOperator,
+    newOperatorFromUri,
 
     -- * Writer Option Functions
     defaultWriterOption,
@@ -118,9 +119,9 @@ import OpenDAL.FFI
 -- newOperator "memory" {ocLogAction = Just simpleMessageAction}
 -- @
 data OperatorConfig = OperatorConfig
-  { -- | The scheme of the operator. For example, "s3" or "gcs".
+  { -- | The service scheme or storage URI, such as "s3" or "s3://my-bucket/data/".
     ocScheme :: String,
-    -- | The config for the operator services. For example, "endpoint" and "access_key_id" for s3. The config is same as rust core.
+    -- | Service, context, and layer options. These override matching URI query keys.
     ocConfig :: HashMap String String,
     -- | The log action for the operator. If it's `Nothing`, the operator won't enable logging.
     ocLogAction :: Maybe (LogAction IO Message)
@@ -130,7 +131,7 @@ instance IsString OperatorConfig where
   fromString s = OperatorConfig s HashMap.empty Nothing
 
 -- | `Operator` is the entry for all public blocking APIs.
--- Create an `Operator` with `newOperator`.
+-- Create an `Operator` with `newOperator` or `newOperatorFromUri`.
 newtype Operator = Operator (ForeignPtr RawOperator)
 
 -- | `Lister` is designed to list entries at given path in a blocking manner.
@@ -424,7 +425,21 @@ runOp :: Operator -> OperatorT m a -> m (Either OpenDALError a)
 runOp op = runExceptT . flip runReaderT op . runOperatorT
 {-# INLINE runOp #-}
 
--- | Creates a new OpenDAL operator via `OperatorConfig`.
+-- | Create an operator from a trusted storage URI in 'ocScheme'.
+-- With @OverloadedStrings@, pass the URI directly and optionally set
+-- 'ocConfig' and 'ocLogAction' as for 'newOperator'.
+--
+-- @
+-- newOperatorFromUri "s3://my-bucket/data/" {ocConfig = HashMap.singleton "region" "us-east-1"}
+-- @
+--
+-- Explicit options override matching query keys case-insensitively (ASCII),
+-- even with empty values. Other query options still apply. Malformed URIs
+-- return 'ConfigInvalid' and unregistered schemes return 'Unsupported'.
+newOperatorFromUri :: OperatorConfig -> IO (Either OpenDALError Operator)
+newOperatorFromUri = newOperator
+
+-- | Creates a new OpenDAL operator via 'OperatorConfig'.
 newOperator :: OperatorConfig -> IO (Either OpenDALError Operator)
 newOperator (OperatorConfig scheme hashMap maybeLogger) = do
   let keysAndValues = HashMap.toList hashMap

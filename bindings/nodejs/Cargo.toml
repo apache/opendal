@@ -222,6 +222,7 @@ opendal = { version = ">=0", path = "../../rust/opendal", features = [
   "layers-throttle",
 ] }
 tokio = { version = "1", features = ["sync"] }
+url = "2"
 
 [build-dependencies]
 napi-build = "2"

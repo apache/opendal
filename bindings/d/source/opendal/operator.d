@@ -88,6 +88,18 @@ struct Operator
     private TaskPool taskPool;
     private Owners owners;
 
+    /// Opens a trusted storage URI. Explicit options override matching query keys.
+    /// Throws an Exception if the URI contains a NUL byte or construction fails.
+    static Operator fromUri(string uri, OperatorOptions options = null, bool useParallel = false) @safe
+    {
+        import std.algorithm: canFind;
+
+        enforce(!uri.canFind('\0'), "Storage URI must not contain a NUL byte");
+        if (options is null)
+            options = new OperatorOptions();
+        return Operator(uri, options, useParallel);
+    }
+
     this(string scheme, OperatorOptions options, bool useParallel = false) @trusted
     {
         opendal_operator* handle;

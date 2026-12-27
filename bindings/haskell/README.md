@@ -7,7 +7,7 @@ We release the OpenDAL Haskell binding independently of the
 and compatibility, use the Haskell binding version instead of the `opendal`
 crate version.
 
-Access S3, GCS, Azure Blob, the local filesystem, and 50+ more services from
+Access S3, GCS, Azure Blob, the local filesystem, and other services from
 Haskell through a single, consistent API backed by the OpenDAL Rust core.
 
 ## Useful Links
@@ -27,6 +27,52 @@ Building from that tarball requires the pinned Rust core version to be available
 cabal build
 ```
 
+## Quickstart with S3
+
+In a fresh checkout, put the S3 example below in `bindings/haskell/examples/GettingStarted.hs`
+in place of the bundled example. From `bindings/haskell/`, run
+
+```shell
+cabal run getting-started
+```
+
+Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
+where you can write and read objects. This example overwrites
+`opendal-quickstart/hello.txt` if it already exists.
+
+OpenDAL reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the
+environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
+
+For S3-compatible storage such as MinIO, use your provider's keys, region,
+and S3 API URL. For example, add
+`("endpoint", "https://minio.example.com")` to the list passed to `HashMap.fromList`.
+
+```haskell
+{-# LANGUAGE OverloadedStrings #-}
+
+import qualified Data.HashMap.Strict as HashMap
+import OpenDAL
+
+main :: IO ()
+main = do
+  let config = "s3" { ocConfig = HashMap.fromList
+        [ ("bucket", "my-bucket"), ("region", "us-east-1") ] }
+      path = "opendal-quickstart/hello.txt"
+  op <- newOperator config >>= either (fail . show) pure
+  result <- runOp op $ do
+    writeOp path "Hello, OpenDAL!"
+    readOp path
+  either (fail . show) print result
+```
+
+For tests without credentials, use `newOperator "memory"`.
+
+See the [user guide](https://opendal.apache.org/docs/bindings/haskell) for a
+full walkthrough, including real backends, error handling, streaming writes, and
+directory listing.
+
+## Contributing
+
 Run the test suite:
 
 ```bash
@@ -39,30 +85,6 @@ Generate Haddock documentation:
 cabal haddock
 # cabal haddock --open   (cabal >= 3.8)
 ```
-
-## Quickstart
-
-```haskell
-import OpenDAL
-
-main :: IO ()
-main = do
-  Right op <- newOperator "memory"
-  result <- runOp op $ do
-    writeOp "hello.txt" "Hello, World!"
-    content <- readOp "hello.txt"
-    deleteOp "hello.txt"
-    return content
-  case result of
-    Left err    -> putStrLn $ "error: " ++ show (errorCode err)
-    Right bytes -> print bytes
-```
-
-See the [user guide](https://opendal.apache.org/docs/bindings/haskell) for a
-full walkthrough, including real backends, error handling, streaming writes, and
-directory listing.
-
-## Contributing
 
 See [`CONTRIBUTING.md`](CONTRIBUTING.md) for how to build, test, and submit
 changes.

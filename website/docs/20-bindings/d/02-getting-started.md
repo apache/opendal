@@ -1,28 +1,86 @@
 ---
 title: Getting started
 sidebar_label: Getting started
-description: Write, read, and list with the OpenDAL D binding against the in-memory backend.
+description: Build the OpenDAL D binding with S3 support, read and write objects, and list a directory.
 ---
 
 # Getting started
 
-## Prerequisites
+## Build the binding
 
-Build the D binding from source before running any code. From `bindings/d/`:
+Install a D compiler, DUB, and Rust. See [Overview](./01-overview.md)
+for the full build requirements. From `bindings/d/`, select S3 when
+building the underlying C library.
 
 ```shell
-OPENDAL_TEST=memory dub build -b release
+OPENDAL_TEST=s3 dub build -b release
 ```
 
-See [Overview](./01-overview.md) for the full build requirements.
+Despite its name, `OPENDAL_TEST` selects the service to compile at build time.
+At runtime, pass the scheme to `Operator` and its settings to `OperatorOptions`.
 
-## Your first program
+## Write and read an S3 object
 
-The example below creates an `Operator` against the in-memory backend (no
-credentials needed), writes a file, reads it back, checks that it exists,
-inspects its metadata, and deletes it.
+From `bindings/d/`, copy the example project to a sibling directory so its
+relative dependency still points to the binding.
+
+```shell
+cp -R examples/getting-started examples/quickstart
+cd examples/quickstart
+```
+
+Replace the copy of `source/app.d` with the example below and run
+`OPENDAL_TEST=s3 dub run -b release`.
+
+Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
+where you can write and read objects. This example overwrites
+`opendal-quickstart/hello.txt` if it already exists.
+
+OpenDAL reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the
+environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
+
+For S3-compatible storage such as MinIO, use your provider's keys, region,
+and S3 API URL. For example, add
+`options.set("endpoint", "https://minio.example.com");` before creating the operator.
+
+```d
+import opendal;
+import std.stdio : writeln;
+
+void main() @safe
+{
+    auto options = new OperatorOptions();
+    options.set("bucket", "my-bucket");
+    options.set("region", "us-east-1");
+    auto op = Operator("s3", options);
+
+    string path = "opendal-quickstart/hello.txt";
+    op.write(path, cast(ubyte[]) "Hello, OpenDAL!".dup);
+    ubyte[] result = op.read(path);
+    writeln("read ", result.length, " bytes");
+    auto meta = op.stat(path);
+    writeln("size = ", meta.contentLength(), " bytes");
+}
+```
+
+<details>
+<summary>Test without credentials using the built-in <code>memory</code> service</summary>
 
 ```d file=bindings/d/examples/getting-started/source/app.d region=quickstart
+```
+
+</details>
+
+## Use the local filesystem
+
+Build with `OPENDAL_TEST=fs dub build -b release` and replace the S3
+configuration and constructor with the following. Set `root` to a writable
+directory. See [Services](/services) for other service options.
+
+```d
+auto options = new OperatorOptions();
+options.set("root", "/tmp/opendal");
+auto op = Operator("fs", options);
 ```
 
 ## Listing a directory
@@ -47,36 +105,6 @@ void main() @safe
         writeln(e.path(), "  name=", e.name());
 }
 ```
-
-## Pointing at a real backend
-
-Only the `OperatorOptions` change; all method calls stay identical.
-
-```d
-import opendal;
-
-void main() @safe
-{
-    auto options = new OperatorOptions();
-    options.set("root", "/tmp/mydata");
-
-    auto op = Operator("fs", options);
-    op.write("hello.txt", cast(ubyte[]) "Hello from the filesystem!".dup);
-}
-```
-
-`OPENDAL_TEST` is read by the build script at **build time** to compile the
-named service into the C library. To use the `fs` backend you must build with
-it enabled:
-
-```shell
-OPENDAL_TEST=fs OPENDAL_FS_ROOT=/tmp/mydata dub build -b release
-```
-
-At runtime the backend is selected by the scheme string passed to `Operator`
-(e.g. `"fs"`), and backend-specific settings are passed through
-`OperatorOptions` (e.g. `options.set("root", "/tmp/mydata")`). See
-[Services](/services) for every available backend and its configuration keys.
 
 ## Parallel operations
 

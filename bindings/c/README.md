@@ -5,9 +5,7 @@
 A C binding for OpenDAL, providing blocking access to S3, GCS, Azure Blob, the
 local filesystem, and 50+ more storage backends through a single C API.
 
-The C binding is available as source. Its [Cargo.toml](./Cargo.toml) enables
-the OpenDAL blocking API, and CMake builds the memory and `fs` services
-by default.
+Build the binding from source with CMake and select the services you need.
 
 **User guide**: https://opendal.apache.org/docs/bindings/c
 
@@ -17,25 +15,21 @@ See the [upgrade guide](upgrade.md) for migration instructions.
 
 Requirements: C11/C++14 compiler, CMake 3.24 or later, Rust toolchain.
 
-```shell
-mkdir -p build && cd build
+On Linux, the full build also needs the UUID development library (`uuid-dev`
+on Debian and Ubuntu) for the tests.
 
-# Default build (memory + fs services)
-cmake ..
-cmake --build .
-```
-
-`FEATURES` is a comma-separated list of Cargo features. Use the
-`opendal/` prefix for service features listed in the [facade Cargo.toml](https://github.com/apache/opendal/blob/main/rust/opendal/Cargo.toml).
-Setting `FEATURES` replaces the default list, so include `opendal/services-fs`
-to retain the `fs` service.
-
-To add S3 and GCS, reconfigure and rebuild from the same build directory:
+From `bindings/c/`, enable S3 and keep the local filesystem (`fs`) for the
+quickstart and filesystem tests.
 
 ```shell
-cmake .. -DFEATURES="opendal/services-fs,opendal/services-s3,opendal/services-gcs"
-cmake --build .
+cmake -S . -B build -DFEATURES="opendal/services-fs,opendal/services-s3"
+cmake --build build --target cargo_build
 ```
+
+CMake enables only `fs` alongside the built-in `memory` service by default.
+`FEATURES` replaces the default list. Use comma-separated Cargo features
+with the `opendal/` prefix from the [facade Cargo.toml](https://github.com/apache/opendal/blob/main/rust/opendal/Cargo.toml).
+For example, append `,opendal/services-gcs` to include GCS.
 
 Configuration-driven layers require a registered factory and the corresponding
 `opendal/layers-*` Cargo feature. The default build supports `concurrent_limit`,
@@ -44,8 +38,73 @@ Configuration-driven layers require a registered factory and the corresponding
 The header is at `include/opendal.h`. The default build writes the shared
 library to `target/debug/` relative to `bindings/c`.
 
-For Go companion builds, select `services-go-linux`, `services-go-macos`,
-or `services-go-windows` to build the service set for the target. For example,
+## Quickstart with S3
+
+Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
+where you can write and read objects. This example overwrites
+`opendal-quickstart/hello.txt` if it already exists.
+
+OpenDAL reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the
+environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
+
+For S3-compatible storage such as MinIO, use your provider's keys, region,
+and S3 API URL. For example, add
+`opendal_operator_options_set(opts, "endpoint", "https://minio.example.com");`
+before `opendal_operator_new`.
+
+Save the example as `quickstart.c` in `bindings/c/`. On Linux, compile and run it with
+
+```shell
+cc -std=c11 -I include quickstart.c -Ltarget/debug -lopendal_c -o build/quickstart
+LD_LIBRARY_PATH="$PWD/target/debug${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ./build/quickstart
+```
+
+```c
+#include <stdio.h>
+#include "opendal.h"
+
+int main(void)
+{
+    opendal_operator_options *opts = opendal_operator_options_new();
+    opendal_operator_options_set(opts, "bucket", "my-bucket");
+    opendal_operator_options_set(opts, "region", "us-east-1");
+
+    opendal_operator *op = NULL;
+    opendal_error *err = opendal_operator_new("s3", opts, &op);
+    opendal_operator_options_free(opts);
+    if (err != NULL) goto fail;
+
+    const char *path = "opendal-quickstart/hello.txt";
+    uint8_t msg[] = "Hello, OpenDAL!";
+    opendal_bytes data = { .data = msg, .len = sizeof(msg) - 1 };
+    err = opendal_operator_write(op, path, &data);
+    if (err != NULL) goto fail;
+
+    opendal_bytes result;
+    err = opendal_operator_read(op, path, &result);
+    if (err != NULL) goto fail;
+    printf("%.*s\n", (int)result.len, result.data);
+    opendal_bytes_free(&result);
+    opendal_operator_free(op);
+    return 0;
+
+fail:
+    fprintf(stderr, "%.*s\n", (int)err->message.len, err->message.data);
+    opendal_error_free(err);
+    if (op != NULL) opendal_operator_free(op);
+    return 1;
+}
+```
+
+For tests without credentials, use `opendal_operator_new("memory", NULL, &op)`.
+
+See `examples/` for more, including error handling patterns.
+
+Full documentation is at https://opendal.apache.org/docs/bindings/c.
+
+## Build options for Go
+
+Select `services-go-linux`, `services-go-macos`, or `services-go-windows` to build the service set for the target. For example,
 run `cargo build --locked --release --features services-go-linux` from this
 directory to build the Linux library. See the [dependency inventory](DEPENDENCIES.rust.tsv)
 for dependency versions and licenses.
@@ -60,42 +119,6 @@ with the matching header and library after [migrating](upgrade.md#c-abi-3).
 
 `opendal_c_version()` returns a borrowed NUL-terminated string with the
 compiled OpenDAL core version.
-
-## Example
-
-```c
-#include <assert.h>
-#include <stdio.h>
-#include "opendal.h"
-
-int main(void)
-{
-    /* Build an operator for the "memory" service. */
-    opendal_operator *op = NULL;
-    opendal_error *err = opendal_operator_new("memory", NULL, &op);
-    assert(err == NULL && op != NULL);
-
-    /* Write bytes. */
-    const char *msg = "Hello, OpenDAL!";
-    opendal_bytes data = { .data = (uint8_t *)msg, .len = 15, .capacity = 15 };
-    err = opendal_operator_write(op, "/hello.txt", &data);
-    assert(err == NULL);
-
-    /* Read them back. */
-    opendal_bytes read_bytes;
-    err = opendal_operator_read(op, "/hello.txt", &read_bytes);
-    assert(err == NULL);
-    printf("%.*s\n", (int)read_bytes.len, read_bytes.data);
-    opendal_bytes_free(&read_bytes);
-
-    opendal_operator_free(op);
-    return 0;
-}
-```
-
-See `examples/` for more, including error handling patterns.
-
-Full documentation is at https://opendal.apache.org/docs/bindings/c.
 
 ## Operator configuration
 
@@ -149,11 +172,10 @@ with their corresponding OpenDAL release routines.
 
 See [`CONTRIBUTING.md`](../../CONTRIBUTING.md) at the repository root. To run
 tests you need Valgrind and GTest. The C test suite requires the `fs` service,
-which the default CMake configuration enables alongside the built-in memory
-service:
+which both the default build and the S3 build above enable.
 
 ```shell
-cd build && make tests && ./tests
+cmake --build build --target tests && ./build/tests
 ```
 
 Format C sources with `make format` (requires `clang-format`). Do not manually

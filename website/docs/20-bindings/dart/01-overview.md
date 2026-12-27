@@ -8,7 +8,7 @@ description: The OpenDAL Dart binding — experimental, stdlib-style API for acc
 # Apache OpenDAL™ Dart Binding
 
 A Dart binding for OpenDAL: access S3, GCS, Azure Blob, the local filesystem,
-and [50+ more services](/services) through one API, backed by the Rust core via
+and [other services](/services) through one API, backed by the Rust core via
 [flutter_rust_bridge](https://github.com/fzyzcjy/flutter_rust_bridge).
 
 The API follows the `dart:io` stdlib style — `Storage`, `File`, and `Directory`

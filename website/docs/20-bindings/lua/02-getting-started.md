@@ -8,17 +8,44 @@ description: Build the OpenDAL Lua binding, then write, read, and inspect files 
 
 ## Prerequisites
 
-Build the native library and install it for your Lua version before running any
-of the examples below. See [Overview](./01-overview.md) for the build steps.
+Follow the [build steps](./01-overview.md#build-and-install) for Lua 5.2.
+Run the examples from `bindings/lua/` so Lua can find `opendal.so`.
 
-## Your first program
+## Write and read an S3 object
 
-This program creates an operator against the in-memory service, writes a file,
-reads it back, and checks its metadata. No credentials needed — paste it into a
-fresh project and run it as-is.
+Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
+where you can write and read objects. This example overwrites
+`opendal-quickstart/hello.txt` if it already exists.
+
+OpenDAL reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the
+environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
+
+For S3-compatible storage such as MinIO, use your provider's keys, region,
+and S3 API URL. For example, add
+`endpoint = "https://minio.example.com"` to the options table.
+
+Save this as `quickstart.lua` in `bindings/lua/` and run `lua5.2 quickstart.lua`.
+
+```lua
+local opendal = require("opendal")
+local op = opendal.operator.new("s3", {
+    bucket = "my-bucket",
+    region = "us-east-1",
+})
+
+local path = "opendal-quickstart/hello.txt"
+op:write(path, "Hello, OpenDAL!")
+print(op:read(path))
+print(op:stat(path):content_length())
+```
+
+<details>
+<summary>Test without credentials using the built-in <code>memory</code> service</summary>
 
 ```lua file=bindings/lua/example/getting-started.lua region=quickstart
 ```
+
+</details>
 
 ## Error handling
 
@@ -42,24 +69,9 @@ On success, each method returns its value directly:
 
 ## Use a different service
 
-Only the constructor changes; every method is identical across services.
-
-```lua
-local opendal = require("opendal")
-
--- In-memory storage — useful for tests; no credentials or paths needed.
-local ok, op = pcall(opendal.operator.new, "memory", {})
-if not ok then
-    print(op)
-    return
-end
-op:write("key", "value")
-print(op:read("key"))   -- "value"
-```
-
-For S3, GCS, Azblob, and every other backend, pass the service scheme and its
-configuration keys. See [/services](/services) for the full list and the
-exact key names each service accepts.
+To store files on disk, change the constructor to
+`opendal.operator.new("fs", { root = "/tmp/opendal" })`.
+See [Services](/services) for other schemes and configuration keys.
 
 ## Available operations
 

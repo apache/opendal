@@ -46,11 +46,12 @@ The async API requires Clang or AppleClang.
 
 ```cmake
 include(FetchContent)
+set(OPENDAL_FEATURES "opendal/services-s3" CACHE STRING "OpenDAL features")
 
 FetchContent_Declare(
   opendal-cpp
   GIT_REPOSITORY https://github.com/apache/opendal.git
-  GIT_TAG        v0.40.0
+  GIT_TAG        v0.60.0
   SOURCE_SUBDIR  bindings/cpp
 )
 FetchContent_MakeAvailable(opendal-cpp)
@@ -63,10 +64,11 @@ target_link_libraries(your_target opendal_cpp)
 ```shell
 mkdir third_party && cd third_party
 git clone https://github.com/apache/opendal.git
-cd opendal && git checkout v0.40.0
+cd opendal && git checkout v0.60.0
 ```
 
 ```cmake
+set(OPENDAL_FEATURES "opendal/services-s3" CACHE STRING "OpenDAL features")
 add_subdirectory(third_party/opendal/bindings/cpp)
 target_link_libraries(your_target opendal_cpp)
 ```
@@ -86,4 +88,4 @@ target_link_libraries(your_target opendal_cpp)
 
 ## Next steps
 
-1. [Getting started](./02-getting-started.md) — a runnable program, then a real backend.
+1. [Getting started](./02-getting-started.md) — write and read an S3 object.

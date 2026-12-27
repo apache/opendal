@@ -1,7 +1,7 @@
 # Apache OpenDAL™ Dart Binding (WIP)
 
 A Dart binding for [Apache OpenDAL](https://opendal.apache.org/): access S3,
-GCS, Azure Blob, the local filesystem, and 50+ more services through one API.
+GCS, Azure Blob, the local filesystem, and other services through one API.
 Built on the Rust core via [flutter_rust_bridge](https://github.com/fzyzcjy/flutter_rust_bridge).
 
 We release the OpenDAL Dart binding independently of the
@@ -28,6 +28,55 @@ cd ..
 dart pub get
 ```
 
+## Quickstart with S3
+
+Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
+where you can write and read objects. This example overwrites
+`opendal-quickstart/hello.txt` if it already exists.
+
+OpenDAL reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the
+environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
+
+For S3-compatible storage such as MinIO, use your provider's keys, region,
+and S3 API URL. For example, add
+`"endpoint": "https://minio.example.com"` to `map`.
+
+Save this as `quickstart.dart` in `bindings/dart/` and run
+`dart run quickstart.dart` from that directory.
+
+```dart
+import 'dart:typed_data';
+
+import 'package:opendal/opendal.dart';
+
+Future<void> main() async {
+  final storage = await Storage.init(
+    schemeStr: "s3",
+    map: {"bucket": "my-bucket", "region": "us-east-1"},
+  );
+  final File = storage.initFile();
+  final file = File("opendal-quickstart/hello.txt");
+
+  await file.write(Uint8List.fromList("Hello, OpenDAL!".codeUnits));
+  print(String.fromCharCodes(await file.read()));
+  final meta = await file.stat();
+  print(meta.contentLength);
+}
+```
+
+For a test without credentials, run `dart run examples/getting_started.dart`.
+That example uses the built-in `memory` service.
+
+The API mirrors `dart:io` — `Storage.initFile()` and `Storage.initDir()` return
+factory functions that behave like `dart:io`'s `File` and `Directory`.
+
+Every method has a blocking `*Sync` variant alongside the async `Future<T>` form.
+
+See the [user guide](https://opendal.apache.org/docs/bindings/dart/getting-started/)
+for more file and directory examples.
+
+## Use OpenDAL in another project
+
 The loader resolves library paths from the working directory. It first checks
 the platform-specific target directory (for example,
 `rust/target/aarch64-apple-darwin/release/`), then falls back to
@@ -48,42 +97,6 @@ the same relative path under the app's working directory. For a default build,
 use `rust/target/release/` relative to `bindings/dart/` and the app respectively.
 For a build with `--target <triple>`, use `rust/target/<triple>/release/`
 for a target triple recognized by the loader.
-
-## Quickstart
-
-Run the checked-in example from `bindings/dart/`.
-
-```shell
-dart run examples/getting_started.dart
-```
-
-`Storage.init()` loads the native library and creates a storage handle.
-
-```dart
-import 'dart:typed_data';
-import 'package:opendal/opendal.dart';
-
-void main() async {
-  final storage = await Storage.init(schemeStr: "memory", map: {"root": "/"});
-  final File = storage.initFile();
-
-  final file = File("hello.txt");
-  await file.write(Uint8List.fromList("Hello, OpenDAL!".codeUnits));
-
-  final data = await file.read();
-  print(String.fromCharCodes(data)); // Hello, OpenDAL!
-
-  await file.delete();
-}
-```
-
-The API mirrors `dart:io` — `Storage.initFile()` and `Storage.initDir()` return
-factory functions that behave like `dart:io`'s `File` and `Directory`.
-
-Every method has a blocking `*Sync` variant alongside the async `Future<T>` form.
-
-See the [user guide](https://opendal.apache.org/docs/bindings/dart/getting-started/)
-for more file and directory examples.
 
 ## Contributing
 

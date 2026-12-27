@@ -22,23 +22,25 @@ custom build step compiles the Rust FFI library automatically.
 
 ## Write and read an S3 object
 
-In a fresh checkout, put the S3 example below in `bindings/haskell/examples/GettingStarted.hs`
-in place of the bundled example. From `bindings/haskell/`, run
-
-```shell
-cabal run getting-started
-```
-
-Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
-where you can write and read objects. This example overwrites
-`opendal-quickstart/hello.txt` if it already exists.
+From `bindings/haskell/`, run the bundled example with a trusted S3 URI.
+Replace `my-bucket` and `us-east-1` with your test bucket and region. Choose
+an unused prefix. **The example overwrites and then deletes
+`opendal-quickstart/hello.txt`.**
 
 OpenDAL reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the
 environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
 
-For S3-compatible storage such as MinIO, use your provider's keys, region,
-and S3 API URL. For example, add
-`("endpoint", "https://minio.example.com")` to the list passed to `HashMap.fromList`.
+```shell
+cabal run exe:getting-started -- 's3://my-bucket/opendal-quickstart/?region=us-east-1'
+```
+
+For S3-compatible storage, use your provider's keys and region and append
+`&endpoint=https://minio.example.com` with your S3 API endpoint inside the
+quotes. Run `cabal run exe:getting-started` without arguments to try it offline
+with the memory service.
+
+With `OverloadedStrings`, pass a URI literal to `newOperatorFromUri`. It uses
+the same `OperatorConfig` record as `newOperator`, including `ocLogAction`.
 
 ```haskell
 {-# LANGUAGE OverloadedStrings #-}
@@ -48,25 +50,26 @@ import OpenDAL
 
 main :: IO ()
 main = do
-  let config = "s3" { ocConfig = HashMap.fromList
-        [ ("bucket", "my-bucket"), ("region", "us-east-1") ] }
-      path = "opendal-quickstart/hello.txt"
-  op <- newOperator config >>= either (fail . show) pure
+  let config = "s3://my-bucket/opendal-quickstart/" {ocConfig = HashMap.singleton "region" "us-east-1"}
+  op <- newOperatorFromUri config >>= either (fail . show) pure
   result <- runOp op $ do
-    writeOp path "Hello, OpenDAL!"
-    readOp path
+    writeOp "hello.txt" "Hello, OpenDAL!"
+    bytes <- readOp "hello.txt"
+    deleteOp "hello.txt"
+    pure bytes
   either (fail . show) print result
 ```
 
-`OverloadedStrings` lets you specify the service as a string literal.
-`ocConfig` holds the [service options](/services).
+Use only trusted URIs and options. `ocConfig` overrides matching query keys
+ignoring ASCII case, even for empty values. Other query options still apply,
+including context and layer settings. Keep credentials out of the URI.
 
 `runOp` executes the `OperatorT` block against the operator and returns
 `IO (Either OpenDALError a)`. Inside the block, operations use `MonadOperation`
 methods and errors abort the block early.
 
 <details>
-<summary>Test without credentials using the built-in <code>memory</code> service</summary>
+<summary>View the complete getting-started executable</summary>
 
 ```haskell file=bindings/haskell/examples/GettingStarted.hs region=quickstart
 ```
@@ -76,7 +79,7 @@ methods and errors abort the block early.
 ## Using the raw IO API
 
 The following examples use `memory` so you can try the operations offline.
-To use S3, pass the configuration above to `newOperator`.
+To use S3, pass the configuration above to `newOperatorFromUri`.
 
 Each operation is also available as a standalone `IO` function returning
 `Either OpenDALError a`. Use these when you do not want the monad transformer:

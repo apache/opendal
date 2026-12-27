@@ -527,12 +527,14 @@ if (!nativeBinding) {
 }
 
 module.exports = nativeBinding
+module.exports.BlockingDeleter = nativeBinding.BlockingDeleter
 module.exports.BlockingLister = nativeBinding.BlockingLister
 module.exports.BlockingReader = nativeBinding.BlockingReader
 module.exports.BlockingWriter = nativeBinding.BlockingWriter
 module.exports.Capability = nativeBinding.Capability
 module.exports.CapabilityOverrideLayer = nativeBinding.CapabilityOverrideLayer
 module.exports.ConcurrentLimitLayer = nativeBinding.ConcurrentLimitLayer
+module.exports.Deleter = nativeBinding.Deleter
 module.exports.Entry = nativeBinding.Entry
 module.exports.Hints = nativeBinding.Hints
 module.exports.Layer = nativeBinding.Layer

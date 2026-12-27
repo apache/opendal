@@ -105,6 +105,24 @@ Both loops share the cursor with `next()`. After a `break`, resume with another
 loop or call `next()` to get the next entry. At the end, `next()` still returns
 `null` (a promise resolving to `null` for the asynchronous lister).
 
+## Incremental deletion
+
+Use `op.deleter()` when paths arrive over time or need different
+`DeleteOptions`. Use `op.deleterSync()` for blocking calls.
+
+```javascript
+const deleter = await op.deleter({ concurrent: 4 });
+for await (const path of paths) {
+  await deleter.delete(path);
+}
+await deleter.close();
+```
+
+Await each call in order. `concurrent` limits backend tasks. A successful
+`delete()` accepts a path, and `close()` waits for all accepted deletions.
+Either call can report an error. With `concurrent` greater than one, calling
+`close()` again can retry failed deletions. Completed deletions are not rolled back.
+
 ## Contributing
 
 - Start with the [Contributing Guide](CONTRIBUTING.md).

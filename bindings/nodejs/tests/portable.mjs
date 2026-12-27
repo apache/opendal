@@ -48,4 +48,19 @@ for (const { Operator } of [esm, require('../index.cjs')]) {
     }
   }
   assert.throws(() => op.writeSync('bad', new Uint16Array(1)))
+
+  // Concurrent deletion accepts the directory before Memory reports that it is not empty.
+  op.createDirSync('dir/')
+  const deleter = await op.deleter({ concurrent: 2 })
+  await assert.rejects(deleter.delete(paths[0], { version: 'v1' }), { kind: 'Unsupported' })
+  await deleter.delete('dir/')
+  await assert.rejects(deleter.close(), { kind: 'Unexpected' })
+
+  const files = op.deleterSync()
+  assert.throws(() => files.delete(paths[0], { version: 'v1' }), { kind: 'Unsupported' })
+  for (const path of paths) files.delete(path)
+  files.close()
+  assert.equal(op.existsSync('dir/'), true)
+  await deleter.close()
+  assert.equal(op.existsSync('dir/'), false)
 }

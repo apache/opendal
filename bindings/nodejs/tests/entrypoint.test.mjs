@@ -183,6 +183,14 @@ describe('entrypoint exports parity', () => {
         const next: Entry | null = blocking.next()
         for (const entry of blocking) entry.path()
 
+        const deleter = await op.deleter({ concurrent: 2 })
+        await deleter.delete('old', { version: 'v1' })
+        const closed: Promise<void> = deleter.close()
+        await closed
+        const syncDeleter = op.deleterSync()
+        syncDeleter.delete('old')
+        const done: void = syncDeleter.close()
+
         const bytes = new Uint8Array(8)
         const checksum = { algorithm: 'crc64nvme' as const, value: bytes }
         const metadata = await op.write('file', bytes, { checksum })

@@ -23,7 +23,7 @@ use std::task::{Context, Poll, Waker};
 
 use bytes::Bytes;
 use futures::future::join;
-use http::header::{AUTHORIZATION, CONTENT_LENGTH, COOKIE, PROXY_AUTHORIZATION, WWW_AUTHENTICATE};
+use http::header::AUTHORIZATION;
 use http::{Method, Request, StatusCode};
 use js_sys::{Function, Promise};
 use opendal_core::raw::oio::ReadStream;
@@ -394,72 +394,46 @@ async fn respects_injected_callback_write_redirect_policy() {
 }
 
 #[wasm_bindgen_test]
-async fn follows_redirect_when_callback_allows_and_strips_cross_origin_sensitive_headers() {
+async fn omits_http_redirect_when_callback_follows_redirect() {
     let server_a = ServerGuard::start().await;
     let server_b = ServerGuard::start().await;
-    let client = transport_with_policy("follow");
+    let client = transport_with_policy("safe-only");
 
     let target_url = format!("{}/echo", server_b.url());
-    let body = Buffer::from(vec![
-        Bytes::from_static(b"redirect "),
-        Bytes::from_static(b"body"),
-    ]);
     let req = Request::builder()
-        .method(Method::PUT)
+        .method(Method::GET)
         .uri(format!(
             "{}/redirect-307?target={}",
             server_a.url(),
             target_url
         ))
-        .header(CONTENT_LENGTH, body.len())
-        .body(body)
+        .header(AUTHORIZATION, "Bearer safe-read")
+        .header("x-keep", "yes")
+        .body(Buffer::new())
         .unwrap();
 
     let resp = client.fetch(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    let redirect = resp
-        .extensions()
-        .get::<HttpRedirect>()
-        .expect("redirect response must attach HttpRedirect")
-        .clone();
-    assert_eq!(redirect.uri().original_uri(), target_url);
-    let echoed = String::from_utf8(resp.into_body().read_all().await.unwrap().to_vec()).unwrap();
-    assert!(echoed.contains(r#""body":"redirect body""#), "{echoed}");
-
-    let cross_req = Request::builder()
-        .method(Method::GET)
-        .uri(format!("{}/start", server_a.url()))
-        .header(AUTHORIZATION, "Bearer cross-secret")
-        .header(PROXY_AUTHORIZATION, "Basic cross-proxy")
-        .header(COOKIE, "session=cross-cookie")
-        .header(WWW_AUTHENTICATE, "Bearer realm=cross")
-        .header("x-keep", "yes")
-        .extension(redirect)
-        .body(Buffer::new())
-        .unwrap();
-
-    let cross_resp = client.send(cross_req).await.unwrap();
-    assert_eq!(cross_resp.status(), StatusCode::OK);
-    let cross_recorded = server_b.last_request_json();
     assert!(
-        cross_recorded.contains(r#""x-keep":"yes""#),
-        "{cross_recorded}"
+        resp.extensions().get::<HttpRedirect>().is_none(),
+        "WebTransport must not emit reusable HttpRedirect from Response.url"
     );
-    for forbidden in ["cross-secret", "cross-proxy", "cross-cookie", "realm=cross"] {
-        assert!(!cross_recorded.contains(forbidden), "{cross_recorded}");
-    }
+    let echoed = String::from_utf8(resp.into_body().read_all().await.unwrap().to_vec()).unwrap();
+    assert!(echoed.contains(r#""x-keep":"yes""#), "{echoed}");
+    assert!(!echoed.contains("safe-read"), "{echoed}");
 
-    let same_target: http::Uri = format!("{}/echo", server_a.url()).parse().unwrap();
-    let same_req = Request::builder()
+    // Even if a caller passes HttpRedirect, Rust forwards the original URI so
+    // the injected JS callback remains in charge of redirect reuse decisions.
+    let stale_target: http::Uri = format!("{}/echo", server_b.url()).parse().unwrap();
+    let probe_req = Request::builder()
         .method(Method::GET)
-        .uri(format!("{}/start", server_a.url()))
-        .header(AUTHORIZATION, "Bearer same-secret")
-        .extension(HttpRedirect::new(same_target))
+        .uri(format!("{}/echo", server_a.url()))
+        .extension(HttpRedirect::new(stale_target))
         .body(Buffer::new())
         .unwrap();
-    let same_resp = client.send(same_req).await.unwrap();
-    assert_eq!(same_resp.status(), StatusCode::OK);
-    assert!(server_a.last_request_json().contains("Bearer same-secret"));
+    let probe_resp = client.send(probe_req).await.unwrap();
+    assert_eq!(probe_resp.status(), StatusCode::OK);
+    assert!(server_a.last_request_json().contains(r#""path":"/echo""#));
 
     server_a.stop().await;
     server_b.stop().await;

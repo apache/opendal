@@ -27,17 +27,13 @@ mod wasm {
     use http::header::{HeaderName, HeaderValue};
     use http::{HeaderMap, Request, Response, StatusCode};
     use js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array};
-    use opendal_core::{
-        Buffer, Error, ErrorKind, HttpBody, HttpRedirect, HttpTransport, HttpUri, Result,
-    };
+    use opendal_core::{Buffer, Error, ErrorKind, HttpBody, HttpTransport, HttpUri, Result};
     use wasm_bindgen::JsCast;
     use wasm_bindgen::JsValue;
     use wasm_bindgen_futures::JsFuture;
     use web_sys::{AbortController, Blob, DomException, Headers, ReadableStreamDefaultReader};
 
-    use crate::shared::{
-        parse_http_uri, redact_error_urls, resolve_content_length, strip_cross_origin_headers,
-    };
+    use crate::shared::{parse_http_uri, redact_error_urls, resolve_content_length};
 
     /// An HTTP transport backed by an injected JavaScript `FetchHttpTransport` callback.
     ///
@@ -73,20 +69,10 @@ mod wasm {
         async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
             let uri = req.uri().clone();
             let is_head = req.method() == http::Method::HEAD;
-            let (mut parts, body) = req.into_parts();
+            let (parts, body) = req.into_parts();
 
-            let original = uri.to_string();
-            let target = parts
-                .extensions
-                .get::<HttpRedirect>()
-                .map(|redirect| redirect.uri().original_uri())
-                .unwrap_or(&original);
-
-            let target_uri = parse_http_uri(target, &uri)?;
-            if parts.extensions.get::<HttpRedirect>().is_some() {
-                let original_uri = parse_http_uri(&original, &uri)?;
-                strip_cross_origin_headers(&original_uri, &target_uri, &mut parts.headers);
-            }
+            let target = uri.to_string();
+            parse_http_uri(&target, &uri)?;
 
             let headers = Headers::new().map_err(|err| {
                 request_error("create request headers", "web::fetch", &uri, false, err)
@@ -138,7 +124,7 @@ mod wasm {
 
             let promise = self
                 .callback
-                .call2(&JsValue::NULL, &JsValue::from_str(target), init.as_ref())
+                .call2(&JsValue::NULL, &JsValue::from_str(&target), init.as_ref())
                 .and_then(|value| value.dyn_into::<Promise>())
                 .map_err(|err| {
                     let temporary = is_temporary_js_error(&err);
@@ -175,20 +161,6 @@ mod wasm {
 
             let content_length =
                 resolve_content_length(is_head, status, hr.headers_ref().unwrap())?;
-
-            let resp_url = resp.url();
-            if !resp_url.is_empty()
-                && let Ok(target) = resp_url.parse::<http::Uri>()
-                && target != uri
-            {
-                let redirect = parts
-                    .extensions
-                    .get::<HttpRedirect>()
-                    .filter(|redirect| redirect.uri().original_uri() == resp_url)
-                    .cloned()
-                    .unwrap_or_else(|| HttpRedirect::new(target));
-                hr = hr.extension(redirect);
-            }
 
             let Some(stream) = resp.body() else {
                 abort_guard.disarm();
@@ -457,14 +429,6 @@ mod shared {
     use opendal_core::raw::{parse_content_encoding, parse_content_length};
     use opendal_core::{Error, ErrorKind, HttpUri, Result};
 
-    const SENSITIVE_REDIRECT_HEADERS: [&str; 5] = [
-        "authorization",
-        "proxy-authorization",
-        "cookie",
-        "cookie2",
-        "www-authenticate",
-    ];
-
     pub(crate) fn parse_http_uri(target: &str, context_uri: &Uri) -> Result<Uri> {
         let parsed = target.parse::<Uri>().map_err(|err| {
             Error::new(ErrorKind::Unexpected, "request url is invalid")
@@ -472,44 +436,21 @@ mod shared {
                 .with_context("url", HttpUri::new(context_uri.to_string()).redacted_uri())
                 .set_source(err)
         })?;
-        if http_origin(&parsed).is_none() {
+        let Some(scheme) = parsed.scheme_str() else {
+            return Err(Error::new(ErrorKind::Unexpected, "request url is invalid")
+                .with_operation("web::fetch")
+                .with_context("url", HttpUri::new(context_uri.to_string()).redacted_uri()));
+        };
+        let is_http = scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https");
+        let has_host = parsed
+            .authority()
+            .is_some_and(|authority| !authority.host().is_empty());
+        if !is_http || !has_host {
             return Err(Error::new(ErrorKind::Unexpected, "request url is invalid")
                 .with_operation("web::fetch")
                 .with_context("url", HttpUri::new(context_uri.to_string()).redacted_uri()));
         }
         Ok(parsed)
-    }
-
-    pub(crate) fn http_origin(uri: &Uri) -> Option<(bool, String, u16)> {
-        let scheme = uri.scheme_str()?;
-        let is_https = if scheme.eq_ignore_ascii_case("https") {
-            true
-        } else if scheme.eq_ignore_ascii_case("http") {
-            false
-        } else {
-            return None;
-        };
-        let authority = uri.authority()?;
-        let host = authority.host();
-        if host.is_empty() {
-            return None;
-        }
-        let port = authority
-            .port_u16()
-            .unwrap_or(if is_https { 443 } else { 80 });
-        Some((is_https, host.to_ascii_lowercase(), port))
-    }
-
-    pub(crate) fn strip_cross_origin_headers(
-        original: &Uri,
-        target: &Uri,
-        headers: &mut HeaderMap,
-    ) {
-        if http_origin(original) != http_origin(target) {
-            for name in SENSITIVE_REDIRECT_HEADERS {
-                headers.remove(name);
-            }
-        }
     }
 
     pub(crate) fn resolve_content_length(
@@ -552,7 +493,7 @@ mod shared {
     #[cfg(test)]
     mod tests {
         use http::HeaderValue;
-        use http::header::{AUTHORIZATION, CONTENT_ENCODING, CONTENT_LENGTH, COOKIE, LOCATION};
+        use http::header::{CONTENT_ENCODING, CONTENT_LENGTH};
 
         use super::*;
 
@@ -568,39 +509,6 @@ mod shared {
             let rendered = err.to_string();
             assert!(rendered.contains("/object?access_token=[REDACTED]&version=3"));
             assert!(!rendered.contains("fixture-value"));
-        }
-
-        #[test]
-        fn origin_comparison_normalizes_scheme_host_and_default_ports() {
-            let a: Uri = "HTTP://Example.COM:80/one".parse().unwrap();
-            let b: Uri = "http://example.com/two".parse().unwrap();
-            let c: Uri = "https://example.com/two".parse().unwrap();
-            let d: Uri = "http://example.com:8080/two".parse().unwrap();
-            assert_eq!(http_origin(&a), http_origin(&b));
-            assert_ne!(http_origin(&b), http_origin(&c));
-            assert_ne!(http_origin(&b), http_origin(&d));
-        }
-
-        #[test]
-        fn strip_cross_origin_headers_preserves_same_origin_and_strips_cross_origin() {
-            let orig: Uri = "https://storage.example/a".parse().unwrap();
-            let same: Uri = "https://STORAGE.example:443/b".parse().unwrap();
-            let cross: Uri = "https://cdn.example/b".parse().unwrap();
-
-            let mut headers = HeaderMap::new();
-            headers.insert(AUTHORIZATION, HeaderValue::from_static("Bearer token"));
-            headers.insert(COOKIE, HeaderValue::from_static("sid=1"));
-            headers.insert("x-custom", HeaderValue::from_static("keep"));
-
-            strip_cross_origin_headers(&orig, &same, &mut headers);
-            assert!(headers.contains_key(AUTHORIZATION));
-            assert!(headers.contains_key(COOKIE));
-            assert!(headers.contains_key("x-custom"));
-
-            strip_cross_origin_headers(&orig, &cross, &mut headers);
-            assert!(!headers.contains_key(AUTHORIZATION));
-            assert!(!headers.contains_key(COOKIE));
-            assert_eq!(headers.get("x-custom").unwrap(), "keep");
         }
 
         #[test]
@@ -625,7 +533,6 @@ mod shared {
                 resolve_content_length(false, StatusCode::OK, &headers).unwrap(),
                 None
             );
-            let _ = LOCATION;
         }
 
         #[test]

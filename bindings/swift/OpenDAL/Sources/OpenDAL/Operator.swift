@@ -51,6 +51,20 @@ public class Operator {
         opendal_operator_free(nativeOp)
     }
 
+    /// Creates an operator from a trusted storage URI and trusted options.
+    /// Options override matching query keys. Other query settings still apply.
+    /// Throws `OperatorError` if construction fails or the URI, an option key,
+    /// or an option value contains a NUL character (U+0000).
+    public convenience init(uri: String, options: [String: String] = [:]) throws {
+        if uri.utf8.contains(0) || options.contains(where: { $0.key.utf8.contains(0) || $0.value.utf8.contains(0) }) {
+            throw OperatorError(
+                code: OPENDAL_UNEXPECTED,
+                message: "URI or option contains a NUL character (U+0000)."
+            )
+        }
+        try self.init(scheme: uri, options: options)
+    }
+
     public init(scheme: String, options: [String: String] = [:]) throws {
         let nativeOptions = opendal_operator_options_new()
         defer {

@@ -8151,6 +8151,7 @@ dependencies = [
  "reqsign-core",
  "reqsign-file-read-tokio",
  "serde",
+ "serde_json",
  "tokio",
 ]
 

@@ -1154,16 +1154,10 @@ class OssConfig(TypedDict):
     """Addressing style for oss."""
     allow_anonymous: NotRequired[bool]
     """Allow anonymous for oss. [Deprecated since 0.57.0] Please use `skip_signature` instead of `allow_anonymous`"""
-    batch_max_operations: NotRequired[int]
-    """Deprecated: OSS delete batch capability is enabled by default. [Deprecated since 0.57.0] OSS delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints."""
     bucket: Required[str]
     """Bucket for oss."""
-    delete_max_size: NotRequired[int]
-    """Deprecated: OSS delete batch capability is enabled by default. [Deprecated since 0.57.0] OSS delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints."""
     disable_config_load: NotRequired[bool]
     """Disable loading credentials from ambient sources.  This removes the environment provider and the OSS profile, Alibaba Cloud shared credentials, Alibaba Cloud CLI config, and `ALIBABA_CLOUD_CREDENTIALS_URI` sources. Explicit access keys, OIDC options that are all set on the builder, and the `role_arn` AssumeRole flow remain enabled, and ECS instance RAM role credentials keep loading from instance metadata."""
-    enable_versioning: NotRequired[bool]
-    """Deprecated: OSS versioning capability is enabled by default. [Deprecated since 0.57.0] OSS versioning capability is enabled by default and this option is no longer needed."""
     endpoint: NotRequired[str]
     """Endpoint for oss."""
     external_id: NotRequired[str]
@@ -1407,8 +1401,6 @@ class S3Config(TypedDict):
     """assume_role_duration_seconds for this backend."""
     assume_role_session_tags: NotRequired[dict[str, str]]
     """assume_role_session_tags for this backend."""
-    batch_max_operations: NotRequired[int]
-    """Deprecated: S3 delete batch capability is enabled by default. [Deprecated since 0.57.0] S3 delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints."""
     bucket: Required[str]
     """bucket name of this backend.  required."""
     checksum_algorithm: NotRequired[str]
@@ -1429,26 +1421,16 @@ class S3Config(TypedDict):
     """Fallback signing region when neither `region`, `AWS_REGION`, nor `AWS_DEFAULT_REGION` supplies one."""
     default_storage_class: NotRequired[str]
     """Default storage class for objects created by writes and copies.  Available values: - `DEEP_ARCHIVE` - `GLACIER` - `GLACIER_IR` - `INTELLIGENT_TIERING` - `ONEZONE_IA` - `EXPRESS_ONEZONE` - `OUTPOSTS` - `REDUCED_REDUNDANCY` - `STANDARD` - `STANDARD_IA`  S3 compatible services don't support all of them"""
-    delete_max_size: NotRequired[int]
-    """Deprecated: S3 delete batch capability is enabled by default. [Deprecated since 0.57.0] S3 delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints."""
     disable_config_load: NotRequired[bool]
     """Disable automatic endpoint loading and ambient environment/profile credential providers.  This skips endpoint environment variables and removes the static environment, shared-profile, SSO, web-identity, and external process credential slots. Region environment lookup and compute metadata credential providers, including AWS container credentials and EC2 instance metadata, remain enabled."""
     disable_ec2_metadata: NotRequired[bool]
     """Disable load credential from ec2 metadata.  This option is used to disable the default behavior of opendal to load credential from ec2 metadata, a.k.a., IMDSv2"""
     disable_list_objects_v2: NotRequired[bool]
     """OpenDAL uses List Objects V2 by default to list objects. However, some legacy services do not yet support V2. This option allows users to switch back to the older List Objects V1."""
-    disable_stat_with_override: NotRequired[bool]
-    """Deprecated: S3 stat override capabilities are enabled by default. [Deprecated since 0.57.0] S3 stat override capabilities are enabled by default. Use CapabilityOverrideLayer to override them for specific endpoints."""
-    disable_write_with_if_match: NotRequired[bool]
-    """Deprecated: S3 write with If-Match capability is enabled by default. [Deprecated since 0.57.0] S3 write with If-Match capability is enabled by default and this option is no longer needed."""
     enable_request_payer: NotRequired[bool]
     """Indicates whether the client agrees to pay for the requests made to the S3 bucket."""
-    enable_versioning: NotRequired[bool]
-    """Deprecated: S3 versioning capability is enabled by default. [Deprecated since 0.57.0] S3 versioning capability is enabled by default and this option is no longer needed."""
     enable_virtual_host_style: NotRequired[bool]
     """Enable virtual host style so that opendal will send API requests in virtual host style instead of path style.  - By default, opendal will send API to `https://s3.us-east-1.amazonaws.com/bucket_name` - Enabled, opendal will send API to `https://bucket_name.s3.us-east-1.amazonaws.com`"""
-    enable_write_with_append: NotRequired[bool]
-    """Deprecated: S3 append capability is enabled by default. [Deprecated since 0.57.0] S3 append capability is enabled by default and this option is no longer needed."""
     endpoint: NotRequired[str]
     """endpoint of this backend.  Endpoint must be full uri, e.g.  - AWS S3: `https://s3.amazonaws.com` or `https://s3.{region}.amazonaws.com` - Cloudflare R2: `https://<ACCOUNT_ID>.r2.cloudflarestorage.com` - Aliyun OSS: `https://{region}.aliyuncs.com` - Tencent COS: `https://cos.{region}.myqcloud.com` - Minio: `http://127.0.0.1:9000`  If user inputs endpoint without scheme like "s3.amazonaws.com", we will prepend "https://" before it.  - If endpoint is set, we will take user's input first. - If not, we will try to load it from environment. - If still not set, default to `https://s3.amazonaws.com`."""
     external_id: NotRequired[str]

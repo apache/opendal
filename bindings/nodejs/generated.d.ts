@@ -26,6 +26,17 @@ export declare class ExternalObject<T> {
     [K: symbol]: T
   }
 }
+/** Blocking counterpart of Deleter. */
+export declare class BlockingDeleter {
+  /**
+   * Submit one path with its own delete options.
+   * Success means the path was accepted. Errors can still surface at `close()`.
+   */
+  delete(path: string, options?: DeleteOptions | undefined | null): void
+  /** Flush accepted deletions and wait for completion. Failures can leave some paths deleted. */
+  close(): void
+}
+
 /**
  * BlockingLister is designed to list entries at a given path in a blocking
  * manner.
@@ -312,6 +323,17 @@ export declare class ConcurrentLimitLayer {
   set httpPermits(v: number)
   /** Build a layer for `Operator.layer()`. */
   build(): ExternalObject<Layer>
+}
+
+/** Deletes paths incrementally, batching requests when the service supports it. */
+export declare class Deleter {
+  /**
+   * Submit one path with its own delete options. Await this call before the next operation.
+   * Success means the path was accepted. Errors can still surface at `close()`.
+   */
+  delete(path: string, options?: DeleteOptions | undefined | null): Promise<void>
+  /** Flush accepted deletions and wait for completion. Failures can leave some paths deleted. */
+  close(): Promise<void>
 }
 
 /** Entry returned by Lister or BlockingLister to represent a path, and it's a relative metadata. */
@@ -847,6 +869,13 @@ export declare class Operator {
    * ```
    */
   deleteSync(path: string, options?: DeleteOptions | undefined | null): void
+  /**
+   * Create a deleter that accepts paths incrementally.
+   * Await each `delete()` in order, then await `close()` to finish all accepted deletions.
+   */
+  deleter(options?: DeleterOptions | undefined | null): Promise<Deleter>
+  /** Create a blocking deleter. Call `close()` to finish all accepted deletions. */
+  deleterSync(options?: DeleterOptions | undefined | null): BlockingDeleter
   /**
    * Remove given paths.
    *
@@ -1711,7 +1740,7 @@ export interface DeleteOptions {
 }
 
 /**
- * Options for `remove()` and `removeSync()`.
+ * Options for `deleter()`, `deleterSync()`, `remove()` and `removeSync()`.
  *
  * # Groups
  * - Execution: `concurrent`.

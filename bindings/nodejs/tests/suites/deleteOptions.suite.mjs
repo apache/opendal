@@ -25,6 +25,7 @@ import { generateBytes } from '../utils.mjs'
 export function run(capability, { mode, bind, expectError }) {
   const createDir = bind('createDir')
   const del = bind('delete')
+  const openDeleter = bind('deleter')
   const exists = bind('exists')
   const stat = bind('stat')
   const write = bind('write')
@@ -38,6 +39,19 @@ export function run(capability, { mode, bind, expectError }) {
       await del(filename)
 
       assert.isFalse(await exists(filename))
+    })
+
+    test.runIf(capability.stat)('close completes all incremental deletions', async () => {
+      const paths = [randomUUID(), randomUUID(), randomUUID()]
+      const deleter = await openDeleter({ concurrent: 2 })
+      for (const path of paths) {
+        await write(path, 'content')
+        await deleter.delete(path)
+      }
+      await deleter.close()
+      for (const path of paths) {
+        assert.isFalse(await exists(path))
+      }
     })
 
     test.runIf(capability.createDir)('test delete empty dir', async () => {

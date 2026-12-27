@@ -20,12 +20,15 @@ version.
 Install Swift 5.7 or later, Make, and Rust.
 
 Build the C library and stage it alongside its matching header from the same
-checkout as the Swift package. The default build only includes `memory`.
-To enable S3 for the quickstart, run this from the repository root.
+checkout as the Swift package. From the repository root, run
 
 ```shell
-make -C bindings/swift build-c OPENDAL_FEATURES=opendal/services-s3
+make -C bindings/swift build-c
 ```
+
+The C library in this checkout includes `memory`, S3, and Cloudflare R2 by
+default. To add the local filesystem, append `OPENDAL_FEATURES=opendal/services-fs`
+to the command above.
 
 ## Quickstart with S3
 

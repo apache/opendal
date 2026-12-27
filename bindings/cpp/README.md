@@ -7,8 +7,8 @@ local filesystem, and 50+ more services through one API.
 
 > **Note** This binding is experimental. The API may change without notice.
 
-Build the C++ binding from source. Its [Cargo.toml](./Cargo.toml) enables
-the blocking API. Use `OPENDAL_FEATURES` to select storage services.
+Build the C++ binding from source. In this checkout, the default build
+includes the blocking API, `memory`, S3, and Cloudflare R2.
 
 ## Useful Links
 
@@ -36,7 +36,6 @@ This project builds the binding and the example together with S3 enabled.
 cmake_minimum_required(VERSION 3.22)
 project(quickstart LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
-set(OPENDAL_FEATURES "opendal/services-s3" CACHE STRING "OpenDAL features")
 add_subdirectory(.. opendal_cpp_build)
 add_executable(quickstart main.cpp)
 target_link_libraries(quickstart PRIVATE opendal_cpp)
@@ -88,6 +87,8 @@ async API.
 
 ## Integrate with your project
 
+The following examples pin `v0.60.0`, which requires enabling S3 explicitly.
+
 ### FetchContent
 
 ```cmake
@@ -121,14 +122,19 @@ target_link_libraries(your_target opendal_cpp)
 
 ### CMake options
 
-`OPENDAL_FEATURES` takes a comma-separated list of Cargo features. Use the
-`opendal/` prefix for service features listed in the [facade Cargo.toml](https://github.com/apache/opendal/blob/main/rust/opendal/Cargo.toml).
+These options apply to the current checkout.
+
+`OPENDAL_FEATURES` adds comma-separated [Cargo features](https://github.com/apache/opendal/blob/main/rust/opendal/Cargo.toml),
+for example `-DOPENDAL_FEATURES=opendal/services-fs` for the local filesystem.
+Use `-DOPENDAL_DEFAULT_FEATURES=OFF` to omit S3 and R2. Built-in `memory` and
+any explicitly requested features remain available.
 
 Exposing additional Rust layers requires C++ binding code.
 
 | Option                             | Default | Description                            |
 | ---------------------------------- | ------- | -------------------------------------- |
 | `OPENDAL_DEV`                      | `OFF`   | Enable all development options at once |
+| `OPENDAL_DEFAULT_FEATURES`         | `ON`    | Enable S3 and Cloudflare R2 by default |
 | `OPENDAL_FEATURES`                 | `""`    | Additional Cargo features              |
 | `OPENDAL_ENABLE_ASYNC`             | `OFF`   | Enable async API (requires C++20)      |
 | `OPENDAL_ENABLE_TESTING`           | `OFF`   | Build and enable tests                 |

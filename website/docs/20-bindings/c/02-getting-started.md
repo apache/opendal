@@ -12,18 +12,22 @@ Install a C11/C++14 compiler, CMake 3.24 or later, and Rust.
 On Linux, the full build also needs the UUID development library (`uuid-dev`
 on Debian and Ubuntu) for the tests.
 
-From `bindings/c/`, enable S3 and keep the local filesystem (`fs`) for the
-examples below.
+From `bindings/c/`, build the library in a fresh build directory.
 
 ```shell
-cmake -S . -B build -DFEATURES="opendal/services-fs,opendal/services-s3"
+cmake -S . -B build
 cmake --build build --target cargo_build
 ```
 
-CMake enables only `fs` alongside the built-in `memory` service by default.
-`FEATURES` replaces the default list. Use comma-separated Cargo features
-with the `opendal/` prefix from the [facade Cargo.toml](https://github.com/apache/opendal/blob/main/rust/opendal/Cargo.toml).
-For example, append `,opendal/services-gcs` to include GCS.
+In this checkout, Cargo enables S3 and Cloudflare R2 alongside built-in
+`memory`. CMake also enables the local filesystem (`fs`).
+
+An explicit or cached `FEATURES` list replaces the CMake defaults. Use
+comma-separated [Cargo features](https://github.com/apache/opendal/blob/main/rust/opendal/Cargo.toml).
+To add GCS while keeping the defaults,
+pass `-DFEATURES=default,opendal/services-fs,opendal/services-gcs`. To keep
+only `memory` and `fs`, pass `-DFEATURES=opendal/services-fs`. For a memory-only
+Cargo build, run `cargo build --no-default-features`.
 
 Link against `libopendal_c` in `bindings/c/target/debug/` and include
 `bindings/c/include/opendal.h`.

@@ -15,13 +15,15 @@ Requirements:
 - A [D compiler](https://dlang.org/download) and DUB
 - Rust and Cargo (to build the underlying C library)
 
-From `bindings/d/`, select S3 when building the underlying C library.
+From `bindings/d/`, build the binding.
 
 ```shell
 OPENDAL_TEST=s3 dub build -b release
 ```
 
-Despite its name, `OPENDAL_TEST` selects the service to compile at build time.
+`OPENDAL_TEST` adds a service to the C library’s defaults. The explicit S3
+setting is optional in this checkout, which includes `memory`, S3, and
+Cloudflare R2 by default.
 At runtime, pass the scheme to `Operator` and its settings to `OperatorOptions`.
 
 ## Quickstart with S3

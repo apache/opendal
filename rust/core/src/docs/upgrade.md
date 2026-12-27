@@ -1,5 +1,25 @@
 # Unreleased
 
+## Remove no-op S3 and OSS config options
+
+The S3 and OSS builders no longer accept `enable_versioning`,
+`batch_max_operations`, `delete_max_size`, `disable_stat_with_override`,
+`disable_write_with_if_match` and `enable_write_with_append` (S3), or
+`enable_versioning`, `batch_max_operations` and `delete_max_size` (OSS).
+None of these fields changed behavior. Remove typed field references and
+builder calls in Rust, the removed builder calls in Java, the removed
+`TypedDict` keys in Python, and the removed init properties in .NET:
+
+```diff
+-opendal::services::S3::default().enable_versioning(true)
++opendal::services::S3::default()
+```
+
+Config maps and URIs that still carry the old keys remain accepted and
+ignored, with unchanged runtime capabilities. Java callers drop builder
+calls on `ServiceConfig.S3` and `ServiceConfig.Oss` (their constructors
+are private, so there are no positional constructor arguments to update).
+
 ## Handle errors from `raw::BytesContentRange::to_header`
 
 `to_header()` now returns `opendal::Result<String>`. Invalid outgoing ranges

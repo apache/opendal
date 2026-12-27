@@ -50,9 +50,9 @@ import 'dart:typed_data';
 import 'package:opendal/opendal.dart';
 
 Future<void> main() async {
-  final storage = await Storage.init(
-    schemeStr: "s3",
-    map: {"bucket": "my-bucket", "region": "us-east-1"},
+  final storage = await Storage.fromUri(
+    's3://my-bucket',
+    map: {'region': 'us-east-1'},
   );
   final File = storage.initFile();
   final file = File("opendal-quickstart/hello.txt");
@@ -63,6 +63,10 @@ Future<void> main() async {
   print(meta.contentLength);
 }
 ```
+
+Use only trusted URIs and options. The optional `map` overrides matching query
+keys, ignoring ASCII case. All other query options still apply. For example,
+`Storage.fromUri('s3://my-bucket?region=us-east-1')` also sets the region.
 
 For a test without credentials, run `dart run examples/getting_started.dart`.
 That example uses the built-in `memory` service.

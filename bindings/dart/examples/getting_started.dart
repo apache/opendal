@@ -27,7 +27,7 @@ import 'package:opendal/opendal.dart';
 
 void main() async {
   // Initialize storage with the memory service — no credentials needed.
-  final storage = await Storage.init(schemeStr: "memory", map: {"root": "/"});
+  final storage = await Storage.fromUri('memory:///');
 
   // initFile() returns a factory function that mirrors dart:io File.
   final File = storage.initFile();

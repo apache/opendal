@@ -79,17 +79,10 @@ export function run(capability, { mode, bind }) {
         // Get results using lister()
         const lister = await openLister(dirname)
         const listerPaths = []
-        // A break must leave the same cursor available to next() and a new iterator.
-        if (mode === 'sync') {
-          for (const entry of lister) {
-            listerPaths.push(entry.path())
-            break
-          }
-        } else {
-          for await (const entry of lister) {
-            listerPaths.push(entry.path())
-            break
-          }
+        // Both iterators must leave the next unread entry for next() after a break.
+        for await (const entry of lister) {
+          listerPaths.push(entry.path())
+          break
         }
         expect(listerPaths).toHaveLength(1)
         listerPaths.push((await next(lister)).path())
@@ -97,9 +90,7 @@ export function run(capability, { mode, bind }) {
           listerPaths.push(entry.path())
         }
         expect(await next(lister)).toBeNull()
-        listerPaths.sort()
-
-        expect(listerPaths.filter((item) => item !== dirname)).toEqual(listPaths)
+        expect(listerPaths.filter((item) => item !== dirname).sort()).toEqual(listPaths)
 
         await removeAll(dirname)
       })

@@ -46,6 +46,55 @@ Or install from [conda-forge](https://anaconda.org/conda-forge/opendal):
 conda install conda-forge::opendal
 ```
 
+## Quickstart
+
+Use an existing S3 bucket and replace `my-bucket` and `us-west-2` with its
+name and region. OpenDAL automatically loads credentials from
+`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (also set `AWS_SESSION_TOKEN`
+for temporary credentials) or from an IAM role attached to your EC2 instance.
+
+Choose a prefix where you can write and read objects. The example creates or
+overwrites `reports/hello.txt` and prints `Hello from OpenDAL!`.
+
+Save this as `example.py` and run `python example.py`.
+
+```python
+import opendal
+
+op = opendal.Operator.from_uri("s3://my-bucket/reports?region=us-west-2")
+op.write("hello.txt", b"Hello from OpenDAL!")
+print(op.read("hello.txt").decode("utf-8"))
+```
+
+For Cloudflare R2, replace `ACCOUNT_ID` and `my-bucket` with your account ID
+and bucket name. Set `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` to your
+[R2 S3 credentials](https://developers.cloudflare.com/r2/api/tokens/).
+Replace the operator definition above and keep the same write and read calls.
+
+```python
+import os
+
+op = opendal.Operator.from_uri(
+    "s3://my-bucket/reports",
+    region="auto",
+    endpoint="https://ACCOUNT_ID.r2.cloudflarestorage.com",
+    access_key_id=os.environ["R2_ACCESS_KEY_ID"],
+    secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"],
+)
+```
+
+For MinIO, use your server's S3 API endpoint (for example,
+`http://127.0.0.1:9000`), signing region, and access keys. Keep the bucket
+name in the URI and omit it from `endpoint`.
+
+For tests, use `opendal.Operator.from_uri("memory://")` and reuse the
+same operator to share data without credentials.
+
+OpenDAL also has a first-class async API via `opendal.AsyncOperator`. See
+[Getting started](https://opendal.apache.org/docs/bindings/python/getting-started)
+and [Connecting to your storage](https://opendal.apache.org/docs/bindings/python/connecting)
+for the full guide.
+
 ## Services in PyPI wheels
 
 Official PyPI wheels ship the largest verified service set for each target.
@@ -76,35 +125,6 @@ maturin develop --release --features services-all,services-d1
 
 Python layers such as `RetryLayer` and `MimeGuessLayer` are built in.
 Exposing a new Rust layer requires Python binding code.
-
-## Quickstart
-
-Each `memory://` operator starts with an empty, private store. Reuse the operator
-within a test to share data without credentials or mocks.
-
-```python
-import opendal
-
-op = opendal.Operator.from_uri("memory://")
-
-op.write("hello.txt", b"Hello, World!")
-
-data = op.read("hello.txt")  # returns bytes
-print(data.decode())
-
-meta = op.stat("hello.txt")
-print(f"size = {meta.content_length} bytes")
-
-op.delete("hello.txt")
-```
-
-To use S3, replace `memory://` with a trusted URI such as
-`s3://my-bucket/reports?region=us-west-2` and configure credentials separately.
-
-OpenDAL also has a first-class async API via `opendal.AsyncOperator`. See
-[Getting started](https://opendal.apache.org/docs/bindings/python/getting-started)
-and [Connecting to your storage](https://opendal.apache.org/docs/bindings/python/connecting)
-for the full guide.
 
 ## Multiprocessing
 

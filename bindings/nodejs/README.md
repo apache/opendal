@@ -26,6 +26,53 @@ crate version.
 npm install opendal
 ```
 
+## Quickstart
+
+Use an existing S3 bucket and replace `my-bucket` and `us-west-2` with its
+name and region. OpenDAL automatically loads credentials from
+`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (also set `AWS_SESSION_TOKEN`
+for temporary credentials) or from an IAM role attached to your EC2 instance.
+
+Choose a prefix where you can write and read objects. The example creates or
+overwrites `reports/hello.txt` and prints `Hello from OpenDAL!`.
+
+Save this as `example.mjs` and run `node example.mjs`.
+
+```javascript
+import { Operator } from "opendal";
+
+const op = Operator.fromUri("s3://my-bucket/reports?region=us-west-2");
+await op.write("hello.txt", "Hello from OpenDAL!");
+console.log((await op.read("hello.txt")).toString("utf8"));
+```
+
+For Cloudflare R2, replace `ACCOUNT_ID` and `my-bucket` with your account ID
+and bucket name. Set `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` to your
+[R2 S3 credentials](https://developers.cloudflare.com/r2/api/tokens/).
+Replace the operator definition above and keep the same write and read calls.
+
+```javascript
+const op = Operator.fromUri("s3://my-bucket/reports", {
+  region: "auto",
+  endpoint: "https://ACCOUNT_ID.r2.cloudflarestorage.com",
+  access_key_id: process.env.R2_ACCESS_KEY_ID,
+  secret_access_key: process.env.R2_SECRET_ACCESS_KEY,
+});
+```
+
+For MinIO, use your server's S3 API endpoint (for example,
+`http://127.0.0.1:9000`), signing region, and access keys. Keep the bucket
+name in the URI and omit it from `endpoint`.
+
+For tests, use `Operator.fromUri("memory://")` and reuse the
+same operator to share data without credentials.
+
+Most operations also have blocking variants such as `readSync` and `writeSync`.
+`presignRead`, `presignWrite`, `presignStat`, and `presignDelete` return promises only.
+For configuring backends, streaming, layers (retry, timeout, logging, throttle,
+concurrency limits), presigned URLs, and Next.js usage, see the full
+[user guide](https://opendal.apache.org/docs/bindings/nodejs).
+
 ## Build with additional services
 
 The npm native packages enable `services-all` on Linux and macOS and
@@ -45,40 +92,6 @@ running `pnpm build` to add FTP to the default services.
 
 Layers such as `RetryLayer` and `ThrottleLayer` are built in. Exposing a
 new Rust layer requires Node.js binding code.
-
-## Quickstart
-
-Each `memory://` operator starts with an empty, private store. Reuse the operator
-within a test to share data without credentials or mocks.
-
-```javascript
-import { Operator } from "opendal";
-
-async function main() {
-  const op = Operator.fromUri("memory://");
-
-  await op.write("hello.txt", "Hello, World!");
-
-  const bs = await op.read("hello.txt"); // returns a Buffer
-  console.log(new TextDecoder().decode(bs));
-
-  const meta = await op.stat("hello.txt");
-  console.log(`size = ${meta.contentLength} bytes`);
-
-  await op.delete("hello.txt");
-}
-
-main();
-```
-
-To use S3, replace `memory://` with a trusted URI such as
-`s3://my-bucket/reports?region=us-west-2` and configure credentials separately.
-
-Most operations also have blocking variants such as `readSync` and `writeSync`.
-`presignRead`, `presignWrite`, `presignStat`, and `presignDelete` return promises only.
-For configuring backends, streaming, layers (retry, timeout, logging, throttle,
-concurrency limits), presigned URLs, and Next.js usage, see the full
-[user guide](https://opendal.apache.org/docs/bindings/nodejs).
 
 ## Byte views
 

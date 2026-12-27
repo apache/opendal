@@ -18,7 +18,37 @@ Bindings share the service model and follow their own language conventions, so a
 
 ## Quickstart
 
-Use `memory://` in tests to run the same storage code without mocks or credentials. Each new `memory://` connection starts empty, so reuse the operator within a test. For S3, supply a trusted storage URI and configure AWS credentials separately. The examples assume `reports/data/events.parquet` exists in your bucket. Replace the bucket name and region with your own.
+Use an existing S3 bucket and replace `my-bucket` and `us-west-2` with its
+name and region. OpenDAL automatically loads credentials from
+`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (also set `AWS_SESSION_TOKEN`
+for temporary credentials) or from an IAM role attached to your EC2 instance.
+
+Choose a prefix where you can write and read objects. The example creates or
+overwrites `reports/hello.txt` and prints `Hello from OpenDAL!`.
+
+### Rust
+
+In a Cargo binary project, add OpenDAL and Tokio.
+
+```shell
+cargo add opendal --features services-s3
+cargo add tokio --features full
+```
+
+Save this as `src/main.rs` and run `cargo run`.
+
+```rust
+use opendal::{Operator, Result};
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let op = Operator::from_uri("s3://my-bucket/reports?region=us-west-2")?;
+    op.write("hello.txt", "Hello from OpenDAL!").await?;
+    let data = op.read("hello.txt").await?;
+    println!("{}", String::from_utf8_lossy(&data.to_vec()));
+    Ok(())
+}
+```
 
 ### Python
 
@@ -26,91 +56,52 @@ Use `memory://` in tests to run the same storage code without mocks or credentia
 pip install opendal
 ```
 
-```python
-import opendal
-
-op = opendal.Operator.from_uri("memory://")
-
-op.write("hello.txt", b"Hello, World!")
-print(op.read("hello.txt").decode())
-print(f"size = {op.stat('hello.txt').content_length} bytes")
-op.delete("hello.txt")
-```
-
-Point the operator at S3, add retries, and read only what you need:
+Save this as `example.py` and run `python example.py`.
 
 ```python
 import opendal
-from opendal.layers import RetryLayer
 
-op = opendal.Operator.from_uri("s3://my-bucket/reports?region=us-west-2").layer(
-    RetryLayer(max_times=3)
-)
-
-# Read only the first 64 KiB of an object.
-header = op.read("data/events.parquet", offset=0, size=64 * 1024)
-
-# Stream a large object instead of loading it into memory.
-total = 0
-with op.open("data/events.parquet", "rb") as f:
-    while chunk := f.read(1024 * 1024):
-        total += len(chunk)
+op = opendal.Operator.from_uri("s3://my-bucket/reports?region=us-west-2")
+op.write("hello.txt", b"Hello from OpenDAL!")
+print(op.read("hello.txt").decode("utf-8"))
 ```
 
-See the [Python guide][Python Guide] for async APIs, error handling, and production setup.
-
-### Rust
+### Node.js
 
 ```shell
-cargo add opendal
-cargo add tokio --features full
+npm install opendal
 ```
 
-```rust
-use opendal::Operator;
-use opendal::Result;
+Save this as `example.mjs` and run `node example.mjs`.
 
-#[tokio::main]
-async fn main() -> Result<()> {
-    let op = Operator::from_uri("memory://")?;
+```javascript
+import { Operator } from "opendal";
 
-    op.write("hello.txt", "Hello, World!").await?;
-    let bytes = op.read("hello.txt").await?;
-    let meta = op.stat("hello.txt").await?;
-    op.delete("hello.txt").await?;
-
-    println!("read {} bytes, stat reports {} bytes", bytes.len(), meta.content_length());
-    Ok(())
-}
+const op = Operator.fromUri("s3://my-bucket/reports?region=us-west-2");
+await op.write("hello.txt", "Hello from OpenDAL!");
+console.log((await op.read("hello.txt")).toString("utf8"));
 ```
 
-Enable a service with its feature, for example `cargo add opendal --features services-s3`. This fragment reads a byte range and uploads a large object in concurrent parts:
+### Other storage
 
-```rust
-use opendal::layers::RetryLayer;
-use opendal::Operator;
+For Cloudflare R2 or MinIO, keep the `s3://` URI and use the provider's S3
+credentials. Set `endpoint` to the service URL without the bucket name.
+For R2, use `https://ACCOUNT_ID.r2.cloudflarestorage.com` with region `auto`.
+When switching from temporary AWS credentials to R2 access keys, unset
+`AWS_SESSION_TOKEN` in your shell.
+For MinIO, use your server's API endpoint and region.
+See the [Rust](https://opendal.apache.org/docs/core/getting-started/),
+[Python](https://opendal.apache.org/docs/bindings/python/getting-started/), and
+[Node.js](https://opendal.apache.org/docs/bindings/nodejs/getting-started/) examples
+for the exact options and [S3 configuration][S3 Service Docs] for details.
 
-let op = Operator::from_uri("s3://my-bucket/reports?region=us-west-2")?
-    .layer(RetryLayer::new().with_jitter());
+For tests without credentials, use `memory://` and reuse the same operator
+to share data within a test.
 
-// Read only the first 64 KiB of an object.
-let header = op.read_with("data/events.parquet").range(0..64 * 1024).await?;
-
-// Keep up to 4 part uploads in flight. `close` waits for them and commits the object.
-let mut writer = op
-    .writer_with("archive/big.bin")
-    .chunk(8 * 1024 * 1024)
-    .concurrent(4)
-    .await?;
-for _ in 0..4 {
-    writer.write(vec![0; 8 * 1024 * 1024]).await?;
-}
-writer.close().await?;
-```
-
-See the [Rust core guide][Rust Core Guide] and the [API reference][Rust Core Release Docs] for streaming readers, conditional operations, and layers.
-
-Configure credentials and other options as described in each service's documentation, for example [S3][S3 Service Docs].
+For larger transfers, see how to stream a file in
+[Rust](https://opendal.apache.org/docs/core/tasks/#stream-a-large-file),
+[Python](https://opendal.apache.org/docs/bindings/python/tasks/#stream-a-large-file), or
+[Node.js](https://opendal.apache.org/docs/bindings/nodejs/tasks/#stream-a-large-file).
 
 ## Choose Your Language
 

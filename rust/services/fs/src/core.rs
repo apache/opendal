@@ -187,9 +187,6 @@ impl FsCore {
         }
     }
 
-    /// Copy a single regular file from `from` to `to`, preserving permissions
-    /// and supported user metadata on Unix while rejecting directories,
-    /// non-regular files, and same-file aliases before touching `to`.
     pub async fn fs_copy(&self, from: &str, to: &str) -> Result<u64> {
         let from = self.root_join(from)?;
         // Fetch source metadata first so missing, directory, or non-regular
@@ -295,8 +292,8 @@ impl FsCore {
                 .map_err(new_task_join_error)?;
         }
 
-        // Cross-filesystem renames (`EXDEV`) intentionally surface as a
-        // permanent error rather than falling back to non-atomic copy-and-delete.
+        // Reject cross-filesystem renames (`EXDEV`) rather than falling back to
+        // non-atomic copy-and-delete.
         if let Err(err) = tokio::fs::rename(from, &to).await {
             return Err(new_std_io_error(refine_path_error(err, &to).await));
         }
@@ -403,23 +400,11 @@ impl FsCore {
     }
 }
 
-/// Copy bytes and permissions of a single regular file from `from` to `to`,
-/// returning the copied file length.
+/// Copy a single regular file from `from` to `to`, returning the copied size.
 ///
-/// On Linux, goes beyond `std::fs::copy` by:
-/// - Verifying `is_file()` on the opened source descriptor before creating or
-///   truncating the destination.
-/// - Creating new destinations with mode `0o600` and applying source
-///   permissions to regular-file destinations before transferring bytes,
-///   avoiding exposing private data on a partial copy failure while leaving
-///   special-file (e.g. FIFO) destination permissions untouched.
-/// - Attempting an explicit O(1) copy-on-write reflink (`ioctl_ficlone`) first
-///   and falling back to `std::io::copy` (`copy_file_range` / buffered copy) on
-///   unsupported filesystems or cross-filesystem (`EXDEV`) copies.
-///
-/// On non-Linux platforms, delegates to `std::fs::copy` to preserve native
-/// platform optimizations (APFS `fclonefileat` on macOS, `CopyFileExW` on
-/// Windows).
+/// Linux uses a custom path to attempt an O(1) CoW reflink (`FICLONE`) first;
+/// other platforms delegate to `std::fs::copy` to retain native fast paths
+/// (APFS `fclonefileat`, Windows `CopyFileExW`).
 fn copy_regular_file(from: &Path, to: &Path) -> std::io::Result<u64> {
     #[cfg(target_os = "linux")]
     {
@@ -434,8 +419,7 @@ fn copy_regular_file(from: &Path, to: &Path) -> std::io::Result<u64> {
             ));
         }
 
-        // Create new files with `0o600` so private sources are never exposed
-        // before permissions are synchronized below.
+        // Avoid exposing private content before `set_permissions` runs.
         let mut dst = std::fs::OpenOptions::new()
             .write(true)
             .create(true)
@@ -443,22 +427,23 @@ fn copy_regular_file(from: &Path, to: &Path) -> std::io::Result<u64> {
             .mode(0o600)
             .open(to)?;
 
-        // Match `std::fs::copy`: apply source permissions before transferring
-        // bytes so a partial copy over an existing permissive file cannot leak
-        // private content, and avoid modifying permissions of special files
-        // such as FIFOs or device nodes.
+        // Tighten permissions before transferring bytes so partial failures on
+        // existing files cannot leak private data; skip special files (e.g. FIFOs).
         if dst.metadata()?.is_file() {
             dst.set_permissions(src_meta.permissions())?;
         }
 
-        // `ioctl_ficlone` fails with `EXDEV` across filesystems or `EOPNOTSUPP`
-        // / `EINVAL` on filesystems without reflink support; fall back to
-        // `std::io::copy` (`copy_file_range` with buffered fallback).
+        // Protect against `EXDEV` (cross-filesystem) and unsupported-reflink
+        // filesystems by falling back to `std::io::copy`.
+        // TODO: Remove the SPARC cfg gate once `linux-raw-sys`/`rustix` expose
+        // `ioctl_ficlone` on `sparc`/`sparc64` (the Linux kernel supports it,
+        // but `linux-raw-sys` currently has empty SPARC `ioctl.rs` bindings).
+        #[cfg(not(any(target_arch = "sparc", target_arch = "sparc64")))]
         if rustix::fs::ioctl_ficlone(&dst, &src).is_ok() {
-            Ok(dst.metadata()?.len())
-        } else {
-            std::io::copy(&mut src, &mut dst)
+            return Ok(dst.metadata()?.len());
         }
+
+        std::io::copy(&mut src, &mut dst)
     }
 
     #[cfg(not(target_os = "linux"))]

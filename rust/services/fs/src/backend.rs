@@ -260,13 +260,8 @@ impl Service for FsBackend {
         FsLister::new(self.core.clone(), path, args)
     }
 
-    /// Copy a single regular file (preserving permissions and supported user
-    /// metadata on Unix) from `from` to `to`.
-    ///
-    /// Rejects directory sources, non-regular files, directory targets, and
-    /// same-file aliases before touching the destination. On Linux, attempts a
-    /// copy-on-write reflink before falling back to kernel-assisted or buffered
-    /// copying.
+    /// Single-file copy only (rejects directories, non-regular files, and
+    /// same-file aliases); preserves permissions and supported Unix user metadata.
     fn copy(
         &self,
         _ctx: &OperationContext,

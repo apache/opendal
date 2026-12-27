@@ -42,7 +42,8 @@ pub fn operator(
     for (key, value) in map {
         let key = parse_utf8(key, "config key")?;
         let value = parse_utf8(value, "config value")?;
-        configs.insert(key.to_owned(), value.to_owned());
+        // Fold keys while the OCaml list still defines which value wins.
+        configs.insert(key.to_ascii_lowercase(), value.to_owned());
     }
 
     let op = map_res_error(new_operator(scheme, configs))?;

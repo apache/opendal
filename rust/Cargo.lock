@@ -7060,6 +7060,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "opendal-executor-web"
+version = "0.60.0"
+dependencies = [
+ "futures",
+ "gloo-timers",
+ "http 1.6.0",
+ "js-sys",
+ "opendal-core",
+ "opendal-layer-retry",
+ "opendal-layer-timeout",
+ "opendal-service-http",
+ "wasm-bindgen-futures",
+ "wasm-bindgen-test",
+]
+
+[[package]]
 name = "opendal-fuzz"
 version = "0.60.0"
 dependencies = [

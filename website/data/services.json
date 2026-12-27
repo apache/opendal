@@ -5277,17 +5277,6 @@
           "comments": "Pre sign addressing style for oss."
         },
         {
-          "name": "enable_versioning",
-          "type": "bool",
-          "required": false,
-          "group": "General",
-          "deprecated": {
-            "since": "0.57.0",
-            "note": "OSS versioning capability is enabled by default and this option is no longer needed."
-          },
-          "comments": "Deprecated: OSS versioning capability is enabled by default."
-        },
-        {
           "name": "server_side_encryption",
           "type": "string",
           "required": false,
@@ -5346,28 +5335,6 @@
           "required": false,
           "group": "General",
           "comments": "`security_token` will be loaded from\n\n- this field if it's `is_some`\n- env value: `ALIBABA_CLOUD_SECURITY_TOKEN`"
-        },
-        {
-          "name": "batch_max_operations",
-          "type": "integer",
-          "required": false,
-          "group": "General",
-          "deprecated": {
-            "since": "0.57.0",
-            "note": "OSS delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints."
-          },
-          "comments": "Deprecated: OSS delete batch capability is enabled by default."
-        },
-        {
-          "name": "delete_max_size",
-          "type": "integer",
-          "required": false,
-          "group": "General",
-          "deprecated": {
-            "since": "0.57.0",
-            "note": "OSS delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints."
-          },
-          "comments": "Deprecated: OSS delete batch capability is enabled by default."
         },
         {
           "name": "role_arn",
@@ -6502,17 +6469,6 @@
           "comments": "bucket name of this backend.\n\nrequired."
         },
         {
-          "name": "enable_versioning",
-          "type": "bool",
-          "required": false,
-          "group": "Deprecated",
-          "deprecated": {
-            "since": "0.57.0",
-            "note": "S3 versioning capability is enabled by default and this option is no longer needed."
-          },
-          "comments": "Deprecated: S3 versioning capability is enabled by default."
-        },
-        {
           "name": "endpoint",
           "type": "string",
           "required": false,
@@ -6723,66 +6679,11 @@
           "comments": "Enable virtual host style so that opendal will send API requests\nin virtual host style instead of path style.\n\n- By default, opendal will send API to `https://s3.us-east-1.amazonaws.com/bucket_name`\n- Enabled, opendal will send API to `https://bucket_name.s3.us-east-1.amazonaws.com`"
         },
         {
-          "name": "batch_max_operations",
-          "type": "integer",
-          "required": false,
-          "group": "Deprecated",
-          "deprecated": {
-            "since": "0.57.0",
-            "note": "S3 delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints."
-          },
-          "comments": "Deprecated: S3 delete batch capability is enabled by default."
-        },
-        {
-          "name": "delete_max_size",
-          "type": "integer",
-          "required": false,
-          "group": "Deprecated",
-          "deprecated": {
-            "since": "0.57.0",
-            "note": "S3 delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints."
-          },
-          "comments": "Deprecated: S3 delete batch capability is enabled by default."
-        },
-        {
-          "name": "disable_stat_with_override",
-          "type": "bool",
-          "required": false,
-          "group": "Deprecated",
-          "deprecated": {
-            "since": "0.57.0",
-            "note": "S3 stat override capabilities are enabled by default. Use CapabilityOverrideLayer to override them for specific endpoints."
-          },
-          "comments": "Deprecated: S3 stat override capabilities are enabled by default."
-        },
-        {
           "name": "checksum_algorithm",
           "type": "string",
           "required": false,
           "group": "Behavior",
           "comments": "Checksum Algorithm to use when sending checksums in HTTP headers.\nThis is necessary when writing to AWS S3 Buckets with Object Lock enabled for example.\n\nAvailable options:\n- \"crc32c\"\n- \"md5\""
-        },
-        {
-          "name": "disable_write_with_if_match",
-          "type": "bool",
-          "required": false,
-          "group": "Deprecated",
-          "deprecated": {
-            "since": "0.57.0",
-            "note": "S3 write with If-Match capability is enabled by default and this option is no longer needed."
-          },
-          "comments": "Deprecated: S3 write with If-Match capability is enabled by default."
-        },
-        {
-          "name": "enable_write_with_append",
-          "type": "bool",
-          "required": false,
-          "group": "Deprecated",
-          "deprecated": {
-            "since": "0.57.0",
-            "note": "S3 append capability is enabled by default and this option is no longer needed."
-          },
-          "comments": "Deprecated: S3 append capability is enabled by default."
         },
         {
           "name": "disable_list_objects_v2",

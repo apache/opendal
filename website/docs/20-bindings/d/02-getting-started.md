@@ -12,70 +12,51 @@ Install a D compiler, DUB, and Rust. See [Overview](./01-overview.md)
 for the full build requirements. From `bindings/d/`, build the binding.
 
 ```shell
-OPENDAL_TEST=s3 dub build -b release
+dub build -b release
 ```
 
-`OPENDAL_TEST` adds a service to the C library’s defaults. The explicit S3
-setting is optional in this checkout, which includes `memory`, S3, and
-Cloudflare R2 by default.
-At runtime, pass the scheme to `Operator` and its settings to `OperatorOptions`.
+This checkout includes memory, S3, and Cloudflare R2 by default.
+`OPENDAL_TEST` enables an additional service when building the C library.
 
 ## Write and read an S3 object
 
-From `bindings/d/`, copy the example project to a sibling directory so its
-relative dependency still points to the binding.
-
-```shell
-cp -R examples/getting-started examples/quickstart
-cd examples/quickstart
-```
-
-Replace the copy of `source/app.d` with the example below and run
-`OPENDAL_TEST=s3 dub run -b release`.
-
-Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
-where you can write and read objects. This example overwrites
-`opendal-quickstart/hello.txt` if it already exists.
+Use a test bucket and an unused prefix. The example writes, reads, inspects,
+and deletes `hello.txt` under that prefix, overwriting any existing object.
+Replace `my-bucket`, `opendal-quickstart`, and `us-east-1` with your values.
 
 OpenDAL reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the
 environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
+Only use trusted URIs because they can select a storage endpoint. Keep
+credentials out of URIs and command-line arguments.
 
-For S3-compatible storage such as MinIO, use your provider's keys, region,
-and S3 API URL. For example, add
-`options.set("endpoint", "https://minio.example.com");` before creating the operator.
+From `bindings/d/`, run the example with a storage URI.
 
-```d
-import opendal;
-import std.stdio : writeln;
-
-void main() @safe
-{
-    auto options = new OperatorOptions();
-    options.set("bucket", "my-bucket");
-    options.set("region", "us-east-1");
-    auto op = Operator("s3", options);
-
-    string path = "opendal-quickstart/hello.txt";
-    op.write(path, cast(ubyte[]) "Hello, OpenDAL!".dup);
-    ubyte[] result = op.read(path);
-    writeln("read ", result.length, " bytes");
-    auto meta = op.stat(path);
-    writeln("size = ", meta.contentLength(), " bytes");
-}
+```shell
+cd examples/getting-started
+dub run -b release -- 's3://{{BUCKET_esw21l6r}}/opendal-quickstart/?region=us-east-1'
 ```
 
-<details>
-<summary>Test without credentials using the built-in <code>memory</code> service</summary>
+Run `dub run -b release` without arguments to try the same code in memory
+without credentials.
 
 ```d file=bindings/d/examples/getting-started/source/app.d region=quickstart
 ```
 
-</details>
+`Operator.fromUri` accepts optional `OperatorOptions`. Explicit options
+override matching URI query keys. For S3-compatible storage, set your
+provider's endpoint and region when creating the operator.
+
+```d
+auto options = new OperatorOptions();
+options.set("endpoint", "https://minio.example.com");
+options.set("region", "us-east-1");
+auto op = Operator.fromUri("s3://{{BUCKET_esw21l6r}}/opendal-quickstart/", options);
+```
 
 ## Use the local filesystem
 
-Build with `OPENDAL_TEST=fs dub build -b release` and replace the S3
-configuration and constructor with the following. Set `root` to a writable
+Build with `OPENDAL_TEST=fs dub build -b release` from `bindings/d/`.
+Replace the `Operator.fromUri` call in the example with the following code. Set `root` to a writable
 directory. See [Services](/services) for other service options.
 
 ```d

@@ -38,7 +38,6 @@ log = { workspace = true }
 opendal-core = { path = "../../core", version = "0.60.0", default-features = false, features = [
   "reqsign",
 ] }
-quick-xml = { workspace = true, features = ["serialize", "overlapped-lists"] }
 reqsign-core = { version = "4.0.0", default-features = false }
 reqsign-vercel = "1.0.0"
 serde = { workspace = true, features = ["derive"] }

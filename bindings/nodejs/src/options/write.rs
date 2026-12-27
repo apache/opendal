@@ -319,7 +319,9 @@ pub struct WriteOptions {
     /// `stat()` or `statSync()`. Another value fails the operation.
     pub if_not_changed: Option<super::MetadataArg>,
 
-    #[napi(ts_type = "'any' | Checksum['algorithm'] | Checksum")]
+    #[napi(
+        ts_type = "'any' | Checksum['algorithm'] | (Omit<Checksum, 'value'> & { value: Uint8Array })"
+    )]
     /// Request native checksum verification for this write.
     ///
     /// `'any'` allows verification at the part or block level. An algorithm

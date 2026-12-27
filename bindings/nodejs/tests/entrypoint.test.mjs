@@ -170,6 +170,39 @@ describe('entrypoint exports parity', () => {
     expect(invalidDiagnostics.some((d) => d.code === 2339)).toBe(true)
   })
 
+  test.each(['mts', 'cts'])('public handle types work in .%s consumers', (extension) => {
+    const source = `
+      import { Entry, Operator } from 'opendal'
+
+      async function consume(op: Operator) {
+        const lister = await op.lister('dir/')
+        const first: Promise<Entry | null> = lister.next()
+        await first
+        for await (const entry of lister) entry.path()
+        const blocking = op.listerSync('dir/')
+        const next: Entry | null = blocking.next()
+        for (const entry of blocking) entry.path()
+
+        const bytes = new Uint8Array(8)
+        const checksum = { algorithm: 'crc64nvme' as const, value: bytes }
+        const metadata = await op.write('file', bytes, { checksum })
+        const digest: Buffer | undefined = metadata.checksum?.value
+        op.writeSync('file', bytes, { checksum })
+        await op.presignWrite('file', 60, { checksum })
+        // @ts-expect-error presigning requires a precomputed digest
+        await op.presignWrite('file', 60, { checksum: 'crc32c' })
+        await (await op.writer('file')).write(bytes)
+        op.writerSync('file').write(bytes)
+        await (await op.reader('file')).read(bytes)
+        op.readerSync('file').read(bytes)
+        // @ts-expect-error only byte views are accepted
+        await op.write('file', new Uint16Array(1))
+      }
+    `
+    const diagnostics = typeCheckModule(`__handles__.${extension}`, source, { lib: ['lib.es2022.d.ts'] })
+    expect(diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'))).toEqual([])
+  })
+
   test('runtime enums type-check under isolatedModules and expose runtime values', () => {
     const source = `
       import { EntryMode, ErrorKind, isOpenDALError, Operator } from 'opendal'
@@ -210,18 +243,41 @@ describe('entrypoint exports parity', () => {
     expect(cjs.ErrorKind).toBe(esm.ErrorKind)
   })
 
-  test.each(['import', 'require'])('loading %s first preserves stream methods across entrypoints', (first) => {
+  test('LoggingLayer options type-check with string levels and LogLevel under isolatedModules', () => {
+    const source = `
+      import { LoggingLayer, LogLevel } from 'opendal'
+
+      new LoggingLayer({
+        level: 'warn',
+        onLog(event) {
+          const level: 'debug' | 'warn' | 'error' = event.level
+          void level
+        },
+      })
+      new LoggingLayer({ level: LogLevel.Warn, onLog(event) { void event.level } })
+    `
+    const diagnostics = typeCheckModule('__logging_layer_options_typecheck__.mts', source, {
+      isolatedModules: true,
+    })
+    expect(diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'))).toEqual([])
+    expect(esm.LogLevel.Warn).toBe('warn')
+    expect(cjs.LogLevel).toBe(esm.LogLevel)
+  })
+
+  test.each(['import', 'require'])('loading %s first preserves prototype methods across entrypoints', (first) => {
     const script = `
       import assert from 'node:assert/strict'
       import { createRequire } from 'node:module'
       const require = createRequire(import.meta.url)
-      const methods = ({ Reader, BlockingReader, Writer, BlockingWriter }) => [
+      const methods = ({ Reader, BlockingReader, Writer, BlockingWriter, Lister, BlockingLister }) => [
+        Lister.prototype[Symbol.asyncIterator], BlockingLister.prototype[Symbol.iterator],
         Reader.prototype.createReadStream, BlockingReader.prototype.createReadStream,
         Writer.prototype.createWriteStream, BlockingWriter.prototype.createWriteStream,
       ]
       const importFirst = ${first === 'import'}
       const before = methods(importFirst ? await import('opendal') : require('opendal'))
       const after = methods(importFirst ? require('opendal') : await import('opendal'))
+      assert.ok(before.every((method) => typeof method === 'function'))
       assert.deepEqual(after, before)
     `
     execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: packageDirectory, stdio: 'inherit' })

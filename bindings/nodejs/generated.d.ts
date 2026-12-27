@@ -39,7 +39,7 @@ export declare class BlockingLister {
  * manner.
  */
 export declare class BlockingReader {
-  read(buf: Buffer): bigint
+  read(buf: Uint8Array): bigint
 }
 
 /**
@@ -57,7 +57,7 @@ export declare class BlockingWriter {
    * writer.close();
    * ```
    */
-  write(content: Buffer | string): void
+  write(content: Uint8Array | string): void
   /**
    * Close this writer.
    *
@@ -353,18 +353,21 @@ export declare class Lister {
 }
 
 /**
- * Records storage operations and outbound HTTP requests through Rust's `log` facade.
+ * Records storage operation events as structured, redacted JavaScript objects.
  *
- * The Node.js binding does not install a backend for Rust's `log` facade, so
- * setting `RUST_LOG` alone does not enable `LoggingLayer` output.
+ * Without options, `new LoggingLayer()` is silent. Pass `onLog` to receive
+ * operation events, `output` to write formatted events to stderr or a file,
+ * and `level` to filter out lower-severity events before they are enqueued.
  *
- * # Logging
+ * Events include `level`, `service`, `name`, `operation`, `message`, and
+ * `errorKind` when the operation failed. Object paths, raw errors, and raw
+ * context are never forwarded.
  *
- * - OpenDAL emits structured logs through `opendal::services` and `opendal::services::http`.
- * - Operations log `started` on entry and record lifecycle and outcome events
- *   (such as `finished`, `succeeded`, or `failed`).
- * - Normal operation events log at `Debug`, expected errors log at `Warn`,
- *   and unexpected errors log at `Error`.
+ * Callback delivery is non-blocking and drops events when its bounded queue
+ * is full. The callback does not keep the Node.js event loop alive.
+ *
+ * Only storage operation events are forwarded. Outbound HTTP events remain on
+ * the core Rust logging path until HTTP logging hooks are available.
  *
  * # Examples
  *
@@ -372,15 +375,20 @@ export declare class Lister {
  * import { Operator, LoggingLayer } from 'opendal'
  *
  * const op = new Operator('memory')
- * const logging = new LoggingLayer()
+ * const logging = new LoggingLayer({
+ *   level: 'debug',
+ *   onLog(event) {
+ *     console.log(event.level, event.operation, event.message, event.errorKind)
+ *   },
+ * })
  *
  * const loggedOp = op.layer(logging.build())
  * await loggedOp.write('hello.txt', 'Hello, World!')
- * console.log((await loggedOp.read('hello.txt')).toString())
  * ```
  */
 export declare class LoggingLayer {
-  constructor()
+  /** Create a new LoggingLayer from optional `{ onLog, level, output }` options. */
+  constructor(options?: LoggingLayerOptions | undefined | null)
   build(): ExternalObject<Layer>
 }
 
@@ -602,7 +610,7 @@ export declare class Operator {
    * });
    * ```
    */
-  write(path: string, content: Buffer | string, options?: WriteOptions | undefined | null): Promise<Metadata>
+  write(path: string, content: Uint8Array | string, options?: WriteOptions | undefined | null): Promise<Metadata>
   /**
    * Write multiple bytes into a path.
    *
@@ -632,7 +640,7 @@ export declare class Operator {
    * });
    * ```
    */
-  writeSync(path: string, content: Buffer | string, options?: WriteOptions | undefined | null): Metadata
+  writeSync(path: string, content: Uint8Array | string, options?: WriteOptions | undefined | null): Metadata
   /**
    * Copy file according to given `from` and `to` path.
    *
@@ -1056,7 +1064,7 @@ export declare class Operator {
    * await fetch(req.url, { method: req.method, headers: req.headers, body: data });
    * ```
    */
-  presignWrite(path: string, expires: number, options?: (Omit<WriteOptions, 'chunk' | 'concurrent' | 'append' | 'expires' | 'checksum'> & { checksum?: Checksum }) | undefined | null): Promise<PresignedRequest>
+  presignWrite(path: string, expires: number, options?: (Omit<WriteOptions, 'chunk' | 'concurrent' | 'append' | 'expires' | 'checksum'> & { checksum?: Exclude<WriteOptions['checksum'], string> }) | undefined | null): Promise<PresignedRequest>
   /**
    * Get a presigned stat request.
    *
@@ -1097,7 +1105,7 @@ export declare class Reader {
    *
    * Wait for the promise to settle before accessing the buffer again.
    */
-  read(buf: Buffer): Promise<bigint>
+  read(buf: Uint8Array): Promise<bigint>
   /**
    * Read up to `maxBytes` bytes from the same cursor as `read`.
    *
@@ -1236,7 +1244,7 @@ export declare class Writer {
    * await writer.close();
    * ```
    */
-  write(content: Buffer | string): Promise<void>
+  write(content: Uint8Array | string): Promise<void>
   /**
    * Close this writer.
    *
@@ -1820,6 +1828,52 @@ export interface ListOptions {
    * the end.
    */
   glob?: string
+}
+
+/** A structured, redacted operation logging event. */
+export interface LogEvent {
+  /** Event severity: `debug`, `warn`, or `error`. */
+  level: 'debug' | 'warn' | 'error'
+  /** Scheme of the service that handled the operation. */
+  service: string
+  /** Name of the service that handled the operation. */
+  name: string
+  /** Operation name, such as `read` or `write`. */
+  operation: string
+  /** Event message, such as `started`, `finished`, or `failed`. */
+  message: string
+  /** Error kind when the event reports a failed operation. */
+  errorKind?: ErrorKind
+}
+
+/** Options for [`LoggingLayer`]. */
+export interface LoggingLayerOptions {
+  /**
+   * Called on the Node.js event loop for each operation event at or above `level`.
+   *
+   * Events carry only structured, redacted fields: object paths and raw
+   * errors or context are never forwarded.
+   */
+  onLog?: (event: LogEvent) => void
+  /** Minimum severity to emit: `debug`, `warn`, or `error`. Defaults to `debug`. */
+  level?: LogLevel | 'debug' | 'warn' | 'error'
+  /**
+   * Write formatted events to a standalone sink.
+   *
+   * `true` or `'stderr'` writes to stderr, which is the default target.
+   * A `file:///path` URL appends to that file.
+   */
+  output?: boolean | 'stderr' | `file://${string}`
+}
+
+/** Severity of a logging event. */
+export declare enum LogLevel {
+  /** Normal operation lifecycle events. */
+  Debug = 'debug',
+  /** Expected errors. */
+  Warn = 'warn',
+  /** Unexpected errors. */
+  Error = 'error'
 }
 
 /** PresignedRequest is a presigned request return by `presign`. */
@@ -2750,5 +2804,5 @@ export interface WriteOptions {
    *
    * See the [checksum specification](https://opendal.apache.org/docs/specifications/checksum/).
    */
-  checksum?: 'any' | Checksum['algorithm'] | Checksum
+  checksum?: 'any' | Checksum['algorithm'] | (Omit<Checksum, 'value'> & { value: Uint8Array })
 }

@@ -1277,8 +1277,8 @@ impl BlockingReader {
         env: &Env,
         #[napi(ts_arg_type = "Uint8Array")] mut buf: Uint8ArraySlice<'_>,
     ) -> Result<usize> {
-        // SAFETY: The synchronous call holds the destination exclusively until
-        // read returns. No JavaScript runs on this thread during the read.
+        // SAFETY: The caller must keep the destination exclusive. This synchronous
+        // read does not re-enter JS or retain the slice after returning.
         self.inner
             .read(unsafe { buf.as_mut() })
             .map_err(format_napi_error(env))

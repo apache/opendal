@@ -62,7 +62,10 @@ fn normalize_read_size(size: Option<&Bound<'_, PyAny>>) -> PyResult<Option<usize
 /// Storage I/O releases the Python GIL while waiting. Concurrent operations on
 /// the same file are rejected; use separate files for I/O from multiple threads.
 #[pyclass(module = "opendal.file")]
-pub struct File(FileState);
+pub struct File {
+    state: FileState,
+    abort_on_error: bool,
+}
 
 enum FileState {
     Reader(Box<ocore::blocking::StdReader>),
@@ -72,20 +75,26 @@ enum FileState {
 
 impl File {
     pub fn new_reader(reader: ocore::blocking::StdReader) -> Self {
-        Self(FileState::Reader(Box::new(reader)))
+        Self {
+            state: FileState::Reader(Box::new(reader)),
+            abort_on_error: false,
+        }
     }
 
-    pub fn new_writer(writer: ocore::Writer) -> Self {
-        Self(FileState::Writer(writer.into_sink()))
+    pub fn new_writer(writer: ocore::Writer, abort_on_error: bool) -> Self {
+        Self {
+            state: FileState::Writer(writer.into_sink()),
+            abort_on_error,
+        }
     }
 }
 
 impl Drop for File {
     fn drop(&mut self) {
-        if matches!(self.0, FileState::Closed) {
+        if matches!(self.state, FileState::Closed) {
             return;
         }
-        let state = std::mem::replace(&mut self.0, FileState::Closed);
+        let state = std::mem::replace(&mut self.state, FileState::Closed);
         if runtime_is_inherited() {
             // Dropping a blocking reader or pending write can touch Tokio.
             std::mem::forget(state);
@@ -124,7 +133,7 @@ impl File {
         size: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Bound<'p, PyAny>> {
         let size = normalize_read_size(size)?;
-        let reader = match &mut self.0 {
+        let reader = match &mut self.state {
             FileState::Reader(r) => r,
             FileState::Writer(_) => {
                 return Err(PyIOError::new_err(
@@ -174,7 +183,7 @@ impl File {
         size: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Bound<'p, PyAny>> {
         let size = normalize_read_size(size)?;
-        let reader = match &mut self.0 {
+        let reader = match &mut self.state {
             FileState::Reader(r) => r,
             FileState::Writer(_) => {
                 return Err(PyIOError::new_err(
@@ -216,7 +225,7 @@ impl File {
     ///     The number of bytes read.
     #[pyo3(signature = (buffer: "bytearray | memoryview"))]
     pub fn readinto(&mut self, py: Python<'_>, buffer: PyBuffer<u8>) -> PyResult<usize> {
-        let reader = match &mut self.0 {
+        let reader = match &mut self.state {
             FileState::Reader(r) => r,
             FileState::Writer(_) => {
                 return Err(PyIOError::new_err(
@@ -294,7 +303,7 @@ impl File {
     ///     inherits from `OSError`.
     #[pyo3(signature = (bs: "bytes"))]
     pub fn write(&mut self, py: Python<'_>, bs: &Bound<PyBytes>) -> PyResult<usize> {
-        let writer = match &mut self.0 {
+        let writer = match &mut self.state {
             FileState::Reader(_) => {
                 return Err(PyIOError::new_err(
                     "I/O operation failed for reading on read only file.",
@@ -342,7 +351,7 @@ impl File {
     ///     The new absolute position.
     #[pyo3(signature = (pos, whence = 0))]
     pub fn seek(&mut self, py: Python<'_>, pos: i64, whence: u8) -> PyResult<u64> {
-        let FileState::Reader(reader) = &mut self.0 else {
+        let FileState::Reader(reader) = &mut self.state else {
             return Err(PyIOError::new_err(
                 "Seek operation is not supported by the backing service.",
             ));
@@ -378,7 +387,7 @@ impl File {
     /// ValueError
     ///     If the file is closed.
     pub fn tell(&mut self, py: Python<'_>) -> PyResult<u64> {
-        let reader = match &mut self.0 {
+        let reader = match &mut self.state {
             FileState::Reader(r) => r,
             FileState::Writer(w) => return Ok(w.position()),
             FileState::Closed => {
@@ -402,10 +411,10 @@ impl File {
         let runtime = get_runtime()?;
         py.detach(|| {
             let _guard = runtime.enter();
-            if let FileState::Writer(w) = &mut self.0 {
+            if let FileState::Writer(w) = &mut self.state {
                 runtime.handle().block_on(w.close())?;
             }
-            self.0 = FileState::Closed;
+            self.state = FileState::Closed;
             Ok(())
         })
         .map_err(format_pyerr)
@@ -427,7 +436,19 @@ impl File {
         exc_value: Py<PyAny>,
         traceback: Py<PyAny>,
     ) -> PyResult<()> {
-        self.close(py)
+        if !self.abort_on_error || exc_type.is_none(py) {
+            return self.close(py);
+        }
+        let runtime = get_runtime()?;
+        let result = py.detach(|| {
+            let _guard = runtime.enter();
+            match std::mem::replace(&mut self.state, FileState::Closed) {
+                FileState::Writer(writer) => runtime.handle().block_on(writer.abort()),
+                _ => Ok(()),
+            }
+        });
+        note_abort_error(exc_value.bind(py), result);
+        Ok(())
     }
 
     /// Flush the underlying writer.
@@ -444,9 +465,9 @@ impl File {
     ///     If checksum verification fails while flushing. This error also
     ///     inherits from `OSError`.
     pub fn flush(&mut self, py: Python<'_>) -> PyResult<()> {
-        if matches!(self.0, FileState::Reader(_)) {
+        if matches!(self.state, FileState::Reader(_)) {
             Ok(())
-        } else if let FileState::Writer(w) = &mut self.0 {
+        } else if let FileState::Writer(w) = &mut self.state {
             let runtime = get_runtime()?;
             match py.detach(|| runtime.handle().block_on(w.flush())) {
                 Ok(_) => Ok(()),
@@ -464,7 +485,7 @@ impl File {
     /// bool
     ///     True if this file can be read from.
     pub fn readable(&self) -> PyResult<bool> {
-        Ok(matches!(self.0, FileState::Reader(_)))
+        Ok(matches!(self.state, FileState::Reader(_)))
     }
 
     /// Whether this file can be written to.
@@ -474,7 +495,7 @@ impl File {
     /// bool
     ///     True if this file can be written to.
     pub fn writable(&self) -> PyResult<bool> {
-        Ok(matches!(self.0, FileState::Writer(_)))
+        Ok(matches!(self.state, FileState::Writer(_)))
     }
 
     /// Whether this file can be repositioned.
@@ -499,7 +520,7 @@ impl File {
     ///     True if this file is closed.
     #[getter]
     pub fn closed(&self) -> PyResult<bool> {
-        Ok(matches!(self.0, FileState::Closed))
+        Ok(matches!(self.state, FileState::Closed))
     }
 }
 
@@ -507,7 +528,10 @@ impl File {
 ///
 /// Created by the `open` method of the `AsyncOperator` class.
 #[pyclass(module = "opendal.file")]
-pub struct AsyncFile(Arc<Mutex<AsyncFileState>>);
+pub struct AsyncFile {
+    state: Arc<Mutex<AsyncFileState>>,
+    abort_on_error: bool,
+}
 
 enum AsyncFileState {
     Reader(Box<AsyncFileReader>),
@@ -684,21 +708,48 @@ impl<'py> IntoPyObject<'py> for AsyncFileWriteResult {
     }
 }
 
+fn note_abort_error(exception: &Bound<'_, PyAny>, result: ocore::Result<()>) {
+    if let Err(error) = result {
+        // A user-defined add_note can itself raise. Keep the original exception.
+        let _ = exception.call_method1(
+            "add_note",
+            (format!("OpenDAL failed to abort the write: {error}"),),
+        );
+    }
+}
+
+// Attach the note on the blocking pool after releasing the file lock.
+struct AsyncAbortResult(Py<PyAny>, ocore::Result<()>);
+
+impl<'py> IntoPyObject<'py> for AsyncAbortResult {
+    type Target = PyAny;
+    type Output = Bound<'py, PyAny>;
+    type Error = PyErr;
+
+    fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
+        note_abort_error(self.0.bind(py), self.1);
+        Ok(py.None().into_bound(py))
+    }
+}
+
 impl AsyncFile {
     pub fn new_reader(reader: ocore::FuturesAsyncReader) -> Self {
-        Self(Arc::new(Mutex::new(AsyncFileState::Reader(Box::new(
-            AsyncFileReader {
-                inner: reader,
-                unread: ocore::Buffer::new(),
-                deferred_error: None,
-            },
-        )))))
+        let reader = AsyncFileReader {
+            inner: reader,
+            unread: ocore::Buffer::new(),
+            deferred_error: None,
+        };
+        Self {
+            state: Arc::new(Mutex::new(AsyncFileState::Reader(Box::new(reader)))),
+            abort_on_error: false,
+        }
     }
 
-    pub fn new_writer(writer: ocore::Writer) -> Self {
-        Self(Arc::new(Mutex::new(AsyncFileState::Writer(
-            writer.into_sink(),
-        ))))
+    pub fn new_writer(writer: ocore::Writer, abort_on_error: bool) -> Self {
+        Self {
+            state: Arc::new(Mutex::new(AsyncFileState::Writer(writer.into_sink()))),
+            abort_on_error,
+        }
     }
 }
 #[pymethods]
@@ -728,7 +779,7 @@ impl AsyncFile {
         size: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Bound<'p, PyAny>> {
         let size = normalize_read_size(size)?;
-        let state = self.0.clone();
+        let state = self.state.clone();
 
         future_into_py(py, async move {
             let mut guard = state.lock().await;
@@ -768,7 +819,7 @@ impl AsyncFile {
         if size == 0 {
             return self.read(py, Some(&size.into_bound_py_any(py)?));
         }
-        let state = self.0.clone();
+        let state = self.state.clone();
         let delivery = Arc::new(StdMutex::new(BufferedReadDelivery::Waiting));
         let callback = BufferedReadDone(delivery.clone());
         let future = future_into_py(py, async move {
@@ -822,7 +873,7 @@ impl AsyncFile {
     ///     inherits from `OSError`.
     #[pyo3(signature = (bs: "bytes") -> "collections.abc.Awaitable[int]")]
     pub fn write<'p>(&'p self, py: Python<'p>, bs: &Bound<PyBytes>) -> PyResult<Bound<'p, PyAny>> {
-        let state = self.0.clone();
+        let state = self.state.clone();
         let bs = py_bytes_like_into_buffer(bs.as_any())?;
 
         future_into_py(py, async move {
@@ -874,7 +925,7 @@ impl AsyncFile {
     ///     An awaitable that returns the current absolute position.
     #[pyo3(signature = (pos, whence = 0) -> "collections.abc.Awaitable[int]")]
     pub fn seek<'p>(&'p self, py: Python<'p>, pos: i64, whence: u8) -> PyResult<Bound<'p, PyAny>> {
-        let state = self.0.clone();
+        let state = self.state.clone();
 
         let whence = match whence {
             0 => SeekFrom::Start(
@@ -913,7 +964,7 @@ impl AsyncFile {
     ///     If the file is closed.
     #[pyo3(signature = () -> "collections.abc.Awaitable[int]")]
     pub fn tell<'p>(&'p self, py: Python<'p>) -> PyResult<Bound<'p, PyAny>> {
-        let state = self.0.clone();
+        let state = self.state.clone();
 
         future_into_py(py, async move {
             let mut guard = state.lock().await;
@@ -942,7 +993,7 @@ impl AsyncFile {
     /// A closed file cannot be used for further I/O operations.
     #[pyo3(signature = () -> "collections.abc.Awaitable[None]")]
     fn close<'p>(&'p self, py: Python<'p>) -> PyResult<Bound<'p, PyAny>> {
-        let state = self.0.clone();
+        let state = self.state.clone();
         future_into_py(py, async move {
             let mut state = state.lock().await;
             if let AsyncFileState::Writer(w) = &mut *state {
@@ -971,7 +1022,20 @@ impl AsyncFile {
         exc_value: &Bound<'a, PyAny>,
         traceback: &Bound<'a, PyAny>,
     ) -> PyResult<Bound<'a, PyAny>> {
-        self.close(py)
+        if !self.abort_on_error || exc_type.is_none() {
+            return self.close(py);
+        }
+        let state = self.state.clone();
+        let exception = exc_value.clone().unbind();
+        future_into_py(py, async move {
+            // Take the writer before awaiting cleanup so even cancellation leaves it closed.
+            let previous = std::mem::replace(&mut *state.lock().await, AsyncFileState::Closed);
+            let result = match previous {
+                AsyncFileState::Writer(writer) => writer.abort().await,
+                _ => Ok(()),
+            };
+            Ok(AsyncAbortResult(exception, result))
+        })
     }
 
     /// Whether this file can be read from.
@@ -982,7 +1046,7 @@ impl AsyncFile {
     ///     An awaitable that returns True if this file can be read from.
     #[pyo3(signature = () -> "collections.abc.Awaitable[bool]")]
     pub fn readable<'p>(&'p self, py: Python<'p>) -> PyResult<Bound<'p, PyAny>> {
-        let state = self.0.clone();
+        let state = self.state.clone();
         future_into_py(py, async move {
             let state = state.lock().await;
             Ok(matches!(*state, AsyncFileState::Reader(_)))
@@ -997,7 +1061,7 @@ impl AsyncFile {
     ///     An awaitable that returns True if this file can be written to.
     #[pyo3(signature = () -> "collections.abc.Awaitable[bool]")]
     pub fn writable<'p>(&'p self, py: Python<'p>) -> PyResult<Bound<'p, PyAny>> {
-        let state = self.0.clone();
+        let state = self.state.clone();
         future_into_py(py, async move {
             let state = state.lock().await;
             Ok(matches!(*state, AsyncFileState::Writer(_)))
@@ -1027,7 +1091,7 @@ impl AsyncFile {
     ///     An awaitable that returns True if this file is closed.
     #[getter]
     pub fn closed<'p>(&'p self, py: Python<'p>) -> PyResult<Bound<'p, PyAny>> {
-        let state = self.0.clone();
+        let state = self.state.clone();
         future_into_py(py, async move {
             let state = state.lock().await;
             Ok(matches!(*state, AsyncFileState::Closed))
@@ -1058,8 +1122,9 @@ mod tests {
         let op = ocore::Operator::via_iter("memory", [])
             .unwrap()
             .layer(ConcurrentLimitLayer::with_semaphore(semaphore.clone()));
-        let file = AsyncFile::new_writer(op.writer_with("cancelled").chunk(4).await.unwrap());
-        let mut state = file.0.lock().await;
+        let file =
+            AsyncFile::new_writer(op.writer_with("cancelled").chunk(4).await.unwrap(), false);
+        let mut state = file.state.lock().await;
         let AsyncFileState::Writer(sink) = &mut *state else {
             unreachable!();
         };
@@ -1107,8 +1172,8 @@ mod tests {
             .unwrap();
         let dropped_in_runtime = Arc::new(AtomicBool::new(false));
         let data = bytes::Bytes::from_owner(RuntimeOwnedBytes(dropped_in_runtime.clone()));
-        let mut file = File::new_writer(writer);
-        let FileState::Writer(sink) = &mut file.0 else {
+        let mut file = File::new_writer(writer, false);
+        let FileState::Writer(sink) = &mut file.state else {
             unreachable!();
         };
         runtime.block_on(sink.send(data.into())).unwrap();

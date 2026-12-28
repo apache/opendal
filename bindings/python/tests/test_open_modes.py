@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import asyncio
 import contextlib
 from datetime import UTC, datetime, timedelta
 
@@ -31,6 +32,92 @@ def local_operator(service_name, tmp_path):
     if service_name == "fs":
         return opendal.Operator("fs", root=str(tmp_path))
     pytest.skip("requires the memory or fs service")
+
+
+@pytest.fixture
+def abortable_operator(local_operator, service_name, tmp_path):
+    if service_name == "fs":
+        staging = tmp_path / "staging"
+        yield opendal.Operator("fs", root=str(tmp_path), atomic_write_dir=str(staging))
+        assert not list(staging.iterdir())
+    else:
+        yield local_operator
+
+
+def _failed_export(file, *, close=False) -> OSError:
+    error = OSError("source failed")
+    with pytest.raises(OSError, match="source failed") as caught, file:
+        _write_then_fail(file, error, close=close)
+    assert caught.value is error
+    assert file.closed
+    file.close()
+    return error
+
+
+def _write_then_fail(file, error, *, close: bool) -> None:
+    file.write(b"partial")
+    if close:
+        file.close()
+    raise error
+
+
+def test_sync_abort_on_error(abortable_operator):
+    op = abortable_operator
+    with op.open("data", "wb", abort_on_error=True) as file:
+        file.write(b"original")
+    _failed_export(op.open("data", "wb", chunk=4, abort_on_error=True))
+    assert op.read("data") == b"original"
+
+
+@pytest.mark.asyncio
+async def test_async_abort_on_cancellation(abortable_operator):
+    op = abortable_operator.to_async_operator()
+    async with await op.open("data", "wb", abort_on_error=True) as file:
+        await file.write(b"original")
+    file = await op.open("data", "wb", chunk=4, abort_on_error=True)
+
+    async def export() -> None:
+        async with file:
+            await file.write(b"partial")
+            asyncio.current_task().cancel()
+            await asyncio.sleep(0)
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.create_task(export())
+    assert await file.closed
+    await file.close()
+    assert await op.read("data") == b"original"
+
+
+def test_default_exit_and_explicit_close_commit_on_error(local_operator):
+    op = local_operator
+    _failed_export(op.open("default", "wb"))
+    assert op.read("default") == b"partial"
+    _failed_export(op.open("explicit", "wb", abort_on_error=True), close=True)
+    assert op.read("explicit") == b"partial"
+
+
+@pytest.mark.asyncio
+async def test_abort_failure_preserves_source_error(local_operator, service_name):
+    if service_name != "fs":
+        pytest.skip("requires a filesystem writer without a staging directory")
+    op = local_operator
+    error = _failed_export(op.open("data", "wb", chunk=4, abort_on_error=True))
+    assert "abort" in error.__notes__[0]
+
+    error = OSError("async source failed")
+    file = await op.to_async_operator().open("data", "wb", chunk=4, abort_on_error=True)
+
+    async def export() -> None:
+        async with file:
+            await file.write(b"partial")
+            raise error
+
+    with pytest.raises(OSError, match="async source failed") as caught:
+        await export()
+    assert caught.value is error
+    assert "abort" in error.__notes__[0]
+    assert await file.closed
 
 
 BINARY_MODES = [
@@ -354,6 +441,7 @@ async def test_async_open_none_options(local_operator):
 
 
 INVALID_OPEN_KWARGS = [
+    ("rb", {"abort_on_error": True}, "abort_on_error"),
     ("rb", {"if_matches": "etag"}, "if_matches"),
     ("rb", {"if_matches": None}, "if_matches"),
     ("wb", {"if_not_exist": True}, "if_not_exist"),

@@ -57,7 +57,9 @@ import shutil
 chunk_size = 8 * 1024 * 1024  # 8 MiB
 
 with open("big.bin", "rb") as src:
-    with op.open("uploads/big.bin", "wb", chunk=chunk_size, concurrent=8) as dst:
+    with op.open(
+        "uploads/big.bin", "wb", chunk=chunk_size, concurrent=8, abort_on_error=True
+    ) as dst:
         shutil.copyfileobj(src, dst, length=chunk_size)
 ```
 
@@ -66,8 +68,12 @@ OpenDAL write chunk size, subject to service limits. On services that support
 parallel uploads, lowering `concurrent` reduces the number of chunks in flight
 and can lower peak memory use at the cost of throughput.
 
-The destination closes when the `with` block exits, even when reading the local
-file raises an exception. Closing can commit the bytes already written.
+By default, leaving the `with` block closes the destination and can commit a
+partial upload if the source fails. With `abort_on_error=True`, an exception
+escaping the block closes the handle and asks the service to abort the upload.
+The same option works with `async with`, including on cancellation. If cleanup
+fails, OpenDAL adds a note to the original exception. Services may retain data
+that was already visible. Normal exit and an explicit `close()` commit the write.
 
 ## Upload concurrently
 

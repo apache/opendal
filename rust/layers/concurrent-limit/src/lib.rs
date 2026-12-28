@@ -389,6 +389,10 @@ where
     type Copier = ConcurrentLimitWrapper<oio::Copier, S>;
     type Composer = ConcurrentLimitWrapper<oio::Composer, S>;
 
+    fn preserves_root_on_delete(&self) -> bool {
+        self.inner.preserves_root_on_delete()
+    }
+
     fn info(&self) -> ServiceInfo {
         self.inner.info()
     }
@@ -620,6 +624,10 @@ impl<R: oio::List, S: ConcurrentLimitSemaphore> oio::List for ConcurrentLimitWra
 where
     S::Permit: Send + Sync + 'static + Unpin,
 {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         self.acquire().await;
         self.inner.next().await
@@ -694,6 +702,31 @@ mod tests {
     use futures::FutureExt;
     use futures::stream;
     use http::Response;
+
+    #[tokio::test]
+    async fn recursive_root_delete_with_one_permit() -> Result<()> {
+        for reuse in [false, true] {
+            let op =
+                Operator::new(services::Memory::default())?.layer(ConcurrentLimitLayer::new(1));
+            op.write("x", "value").await?;
+            timeout(Duration::from_secs(2), async {
+                if reuse {
+                    let mut deleter = op.deleter().await?;
+                    deleter.delete("first").await?;
+                    let mut options = opendal_core::options::DeleteOptions::default();
+                    options.recursive = true;
+                    deleter.delete(("/".to_owned(), options)).await?;
+                    deleter.close().await
+                } else {
+                    op.delete_with("/").recursive(true).await
+                }
+            })
+            .await
+            .expect("root delete must not acquire a second permit")?;
+            assert!(!op.exists("x").await?);
+        }
+        Ok(())
+    }
 
     #[test]
     fn registered_concurrent_limit_requires_positive_permits() {

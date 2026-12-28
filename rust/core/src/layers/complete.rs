@@ -57,6 +57,10 @@ impl Service for CompleteService {
     type Copier = CompleteCopier;
     type Composer = oio::Composer;
 
+    fn preserves_root_on_delete(&self) -> bool {
+        self.inner.preserves_root_on_delete()
+    }
+
     fn info(&self) -> ServiceInfo {
         self.inner.info()
     }
@@ -266,6 +270,10 @@ impl CompleteLister {
 }
 
 impl oio::List for CompleteLister {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         let entry = match self.pending.as_ref() {
             Some(entry) => entry,

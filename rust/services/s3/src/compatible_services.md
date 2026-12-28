@@ -1,5 +1,9 @@
 ## Compatible services
 
+The `provider` option requires Rust 0.61 (upcoming) or a binding built with it.
+On earlier versions, set `endpoint` and `region` explicitly. An unrecognized
+`provider` option can be ignored, sending requests to AWS instead.
+
 Use the `s3` scheme and the `services-s3` feature. For example,
 `s3://bucket/prefix?provider=oss&region=cn-hangzhou` selects the Alibaba Cloud
 OSS S3 endpoint. The native `oss` service still uses its own API and credentials.
@@ -75,7 +79,8 @@ write checksum verification. For example, use
 `s3://bucket?provider=custom&endpoint=https%3A%2F%2Fstorage.googleapis.com&region=auto`
 for the Google Cloud Storage XML API. Cloudflare R2, Oracle Cloud Infrastructure
 and Supabase retain their [`crate::R2`], [`crate::Oci`] and [`crate::Supabase`]
-builders for account, namespace and project settings.
+builders and `r2`, `oci` and `supabase` schemes for account, namespace and
+project settings; all three are enabled automatically with `services-s3`.
 
 ### Destination conditions on copy
 

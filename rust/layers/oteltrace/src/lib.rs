@@ -384,6 +384,10 @@ impl<R: oio::Write> oio::Write for OtelTraceWrapper<R> {
 }
 
 impl<R: oio::List> oio::List for OtelTraceWrapper<R> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         self.inner.next().with_context(self.cx.clone()).await
     }

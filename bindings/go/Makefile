@@ -20,7 +20,11 @@
 BINDINGS_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..)
 
 SERVICE := $(OPENDAL_TEST)
-NATIVE_FEATURES := opendal/services-$(subst _,-,$(SERVICE))
+ifneq ($(filter r2 oci supabase,$(SERVICE)),)
+    NATIVE_FEATURES := opendal/services-s3
+else
+    NATIVE_FEATURES := opendal/services-$(subst _,-,$(SERVICE))
+endif
 ifeq ($(SERVICE),b2)
     NATIVE_FEATURES += b2-behavior-diagnostics
 endif

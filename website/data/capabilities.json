@@ -578,6 +578,13 @@
       "doc": "Indicates if listing with a glob pattern is supported by this service stack."
     },
     {
+      "name": "list_with_resume_token",
+      "short": "with_resume_token",
+      "group": "list",
+      "kind": "bool",
+      "doc": "Supports opaque list checkpoints for native listing modes."
+    },
+    {
       "name": "presign_read",
       "short": "read",
       "group": "presign",
@@ -1967,6 +1974,7 @@
         "list": true,
         "list_with_deleted": "Standard S3 buckets (not S3 Express One Zone)",
         "list_with_recursive": "Standard S3 buckets (not S3 Express One Zone)",
+        "list_with_resume_token": "General-purpose S3 buckets without a provider",
         "list_with_start_after": "Standard S3 buckets (not S3 Express One Zone)",
         "list_with_versions": "Standard S3 buckets (not S3 Express One Zone)",
         "presign": true,

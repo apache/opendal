@@ -71,6 +71,10 @@ impl Service for ErrorContextService {
     type Copier = ErrorContextWrapper<oio::Copier>;
     type Composer = ErrorContextWrapper<oio::Composer>;
 
+    fn preserves_root_on_delete(&self) -> bool {
+        self.inner.preserves_root_on_delete()
+    }
+
     fn info(&self) -> ServiceInfo {
         self.inner.info()
     }
@@ -360,6 +364,10 @@ impl<T: oio::Write> oio::Write for ErrorContextWrapper<T> {
 }
 
 impl<T: oio::List> oio::List for ErrorContextWrapper<T> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         self.inner
             .next()

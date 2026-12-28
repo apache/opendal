@@ -1,5 +1,15 @@
 # Unreleased
 
+## Consolidate S3 providers
+
+Use the `s3` scheme and `S3ServiceConfig` with `Provider` in place of the
+removed preset schemes and config classes (for example, `Provider = "minio"`
+with `Endpoint`). `r2`, `oci`, and `supabase` retain their own schemes and
+config classes (`R2ServiceConfig`, `OciServiceConfig`, `SupabaseServiceConfig`)
+and are enabled automatically with `services-s3`. See the
+[provider migration table](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#consolidate-s3-providers-in-061)
+for the complete mapping.
+
 ## Remove the unused read gap
 
 Remove `ReadOptions.Gap` from object initializers. It had no effect on reads.

@@ -862,6 +862,10 @@ impl<I: LoggingInterceptor> LoggingLister<I> {
 }
 
 impl<I: LoggingInterceptor> oio::List for LoggingLister<I> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         let res = self.inner.next().await;
 

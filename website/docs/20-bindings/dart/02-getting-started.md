@@ -28,9 +28,11 @@ where you can write and read objects. This example overwrites
 OpenDAL reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the
 environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
 
-For S3-compatible storage such as MinIO, use your provider's keys, region,
-and S3 API URL. For example, add
-`"endpoint": "https://minio.example.com"` to `map`.
+For MinIO, use your server's keys and signing region and add its S3 API
+endpoint. For example, add `"endpoint": "https://minio.example.com"` to `map`.
+
+Bindings built with the upcoming Rust 0.61 also support the `provider` option.
+See [Compatible providers](/services/s3/#compatible-providers).
 
 Save this as `quickstart.dart` in `bindings/dart/` and run
 `dart run quickstart.dart` from that directory.

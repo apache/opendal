@@ -265,7 +265,7 @@ pub struct DeleteOptions {
     /// the exact entry and the entire `"a/"` tree. Use `"a/"` to preserve a
     /// coexisting file `"a"`. Neither form removes siblings such as `"ab/"`.
     /// Deleting `"/"` recursively clears the root but preserves the root itself.
-    /// Clearing the root requires list access to its immediate children.
+    /// Clearing the root requires list access.
     /// Root cleanup rejects conditions and version selectors as unsupported.
     ///
     /// With `true`, the operation raises `opendal.exceptions.Unsupported`

@@ -41,9 +41,6 @@ default = [
   "services-memory",
   "services-obs",
   "services-oss",
-  "services-r2",
-  "services-oci",
-  "services-supabase",
   "services-s3",
   "services-webdav",
   "services-webhdfs",
@@ -156,7 +153,6 @@ services-moka = ["opendal/services-moka"]
 services-mongodb = ["opendal/services-mongodb"]
 services-mysql = ["opendal/services-mysql"]
 services-obs = ["opendal/services-obs"]
-services-oci = ["opendal/services-oci"]
 services-onedrive = ["opendal/services-onedrive"]
 services-opfs = [
   "opendal/services-opfs",
@@ -167,7 +163,6 @@ services-pcloud = [
 ] # FIXME EXCLUDED: Needs tests/ maintenance
 services-persy = ["opendal/services-persy"]
 services-postgresql = ["opendal/services-postgresql"]
-services-r2 = ["opendal/services-r2"]
 services-redb = ["opendal/services-redb"]
 services-redis = ["opendal/services-redis"]
 services-remotestorage = ["opendal/services-remotestorage"]
@@ -179,7 +174,6 @@ services-seafile = ["opendal/services-seafile"]
 services-sftp = ["opendal/services-sftp"]
 services-sled = ["opendal/services-sled"]
 services-sqlite = ["opendal/services-sqlite"]
-services-supabase = ["opendal/services-supabase"]
 services-surrealdb = [
   "opendal/services-surrealdb",
 ] # FIXME EXCLUDED: Needs tests/ maintenance

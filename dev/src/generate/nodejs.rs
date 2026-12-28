@@ -252,7 +252,7 @@ fn format_deprecated(
 
 fn build_service_configs(
     services: Services,
-    enabled_services: &HashSet<String>,
+    enabled_features: &HashSet<String>,
     error_kinds: &[String],
 ) -> Result<(
     Vec<TsServiceConfig>,
@@ -260,7 +260,7 @@ fn build_service_configs(
     Vec<ServiceFieldList>,
 )> {
     let filtered = sorted_services(services, |srv| {
-        enabled_services.contains(&srv.replace('-', "_"))
+        enabled_features.contains(&service_feature(srv))
     });
     let ordered: BTreeMap<_, _> = filtered
         .into_iter()
@@ -374,18 +374,18 @@ fn render_config_files(
 
 fn generate_config(workspace_dir: &Path, services: Services) -> Result<()> {
     let features = enabled_facade_features(workspace_dir)?;
-    let enabled_services: HashSet<String> = features
+    let enabled_features: HashSet<String> = features
         .iter()
-        .filter_map(|name| name.strip_prefix("services-"))
-        .map(|service| service.replace('-', "_"))
+        .filter(|name| name.starts_with("services-"))
+        .cloned()
         .collect();
-    if enabled_services.is_empty() {
+    if enabled_features.is_empty() {
         bail!("no `services-*` feature enabled for bindings/nodejs");
     }
 
     let error_kinds = error_kind_variants(&workspace_dir.join("rust/core/src/types/error.rs"))?;
     let (service_configs, map_fields, duration_fields) =
-        build_service_configs(services, &enabled_services, &error_kinds)?;
+        build_service_configs(services, &enabled_features, &error_kinds)?;
 
     let mut layer_names = vec!["capability_override"];
     layer_names.extend(
@@ -3577,7 +3577,10 @@ mod tests {
             },
         );
 
-        let enabled: HashSet<String> = ["s3", "mini_moka"].into_iter().map(String::from).collect();
+        let enabled: HashSet<String> = ["services-s3", "services-mini-moka"]
+            .into_iter()
+            .map(String::from)
+            .collect();
         let error_kinds = vec!["ConfigInvalid".to_string()];
         let (service_configs, map_fields, duration_fields) =
             build_service_configs(services, &enabled, &error_kinds).unwrap();

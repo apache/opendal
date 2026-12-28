@@ -25,6 +25,10 @@ pub mod checksum {}
 #[doc = include_str!("conditional-operations.md")]
 pub mod conditional_operations {}
 
+/// The portable contract for resuming a listing.
+#[doc = include_str!("list-resumption.md")]
+pub mod list_resumption {}
+
 /// The portable contract for owned metadata and result completion.
 #[doc = include_str!("metadata.md")]
 pub mod metadata {}

@@ -13,13 +13,19 @@ deleting specific versions.
 
 ## Default services
 
-Cargo now enables S3 and Cloudflare R2 by default. To keep the previous
+Cargo now enables `opendal/services-s3` by default (covering S3, Cloudflare R2,
+OCI, and Supabase; the separate `services-r2`, `services-oci`, and
+`services-supabase` features have been removed). To keep the previous
 memory-only build, run `cargo build --no-default-features`.
 
 CMake now defaults to `-DFEATURES=default,opendal/services-fs`. An explicit
 or cached `FEATURES` list still replaces the defaults. Include `default` to
-enable S3 and R2 in an existing build, or use `-DFEATURES=opendal/services-fs`
-to keep only memory and the local filesystem.
+enable S3 (including R2, OCI, and Supabase) in an existing build, or use
+`-DFEATURES=opendal/services-fs` to keep only memory and the local filesystem.
+
+For S3-compatible services that previously used standalone schemes (such as
+`minio` or `wasabi`), use the `s3` scheme with the `provider` option. See the
+[provider migration table](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#consolidate-s3-providers-in-061).
 
 ## C ABI 3
 

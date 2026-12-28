@@ -1,5 +1,18 @@
 # Unreleased
 
+## Forward list checkpoints in custom services and layers
+
+In Rust 0.61, direct implementations of `raw::oio::ListDyn` must implement
+`resume_token_dyn(&self) -> Result<Option<String>>`. Implementations of
+`raw::oio::List` inherit an `Unsupported` default. Transparent wrappers should
+forward `resume_token()` to the inner lister. Clear `list_with_resume_token`
+if a layer replaces listing and cannot restore the position.
+
+Existing `ListOptions::default()` calls need no changes. To resume, pass a
+saved `Lister::resume_token()` value in `ListOptions::resume_token` and omit
+`start_after`. Check the effective capability first. S3 supports this for
+general-purpose buckets with no `provider` set, including version listings.
+
 ## Remove remaining no-op service config options
 
 The following deprecated no-op config fields and matching builder methods have
@@ -58,8 +71,13 @@ keys and disable config loading to exclude ambient credentials.
 
 The native `b2`, `cos`, `gcs`, `lakefs`, `obs`, `oss`, `swift` and `tos`
 schemes are unchanged. For S3 access to Swift and lakeFS the URI authority
-names the bucket. The native URIs identify the endpoint there. R2, OCI and
-Supabase retain their own schemes and features.
+names the bucket. The native URIs identify the endpoint there.
+
+R2, OCI and Supabase retain their own `r2`, `oci` and `supabase` schemes,
+builders, configs and registration functions, but their separate `services-r2`,
+`services-oci` and `services-supabase` Cargo features are removed. Enable
+`services-s3` instead; it always enables and registers `s3`, `r2`, `oci` and
+`supabase` together.
 
 ## Keep TLS for TOS requests and presigned URLs
 
@@ -122,8 +140,9 @@ simulated recursive deletion. `"a"` deletes the exact entry and the entire
 `"a/"` tree, including its directory marker. Use `"a/"` to preserve a coexisting
 file `"a"`. Neither spelling deletes `"ab/"`. A recursive delete of `"/"` clears
 the contents of the configured root and keeps the root itself. This requires
-list access to enumerate its immediate children. Without list support, recursive
-deletion of the root returns `Unsupported`. Root cleanup also rejects conditions
+list support. Simulated recursive deletion buffers matching paths before
+deleting them, so memory usage grows with their total length. Without list
+support, clearing the root returns `Unsupported`. It also rejects conditions
 and version selectors with `Unsupported`. To target a particular file version
 or check a condition, delete the named file directly.
 

@@ -38,10 +38,7 @@ default = [
   "services-memory",
   "services-obs",
   "services-oss",
-  "services-r2",
   "services-remotestorage",
-  "services-oci",
-  "services-supabase",
   "services-s3",
   "services-webdav",
   "services-webhdfs",
@@ -103,11 +100,8 @@ services-ghac = ["opendal/services-ghac"]
 services-http = ["opendal/services-http"]
 services-memory = ["opendal/services-memory"]
 services-obs = ["opendal/services-obs"]
-services-oci = ["opendal/services-oci"]
 services-oss = ["opendal/services-oss"]
-services-r2 = ["opendal/services-r2"]
 services-s3 = ["opendal/services-s3"]
-services-supabase = ["opendal/services-supabase"]
 services-webdav = ["opendal/services-webdav"]
 services-webhdfs = ["opendal/services-webhdfs"]
 

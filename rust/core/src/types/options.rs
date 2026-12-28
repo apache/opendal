@@ -63,7 +63,7 @@ pub struct DeleteOptions {
     /// the exact entry and the entire `"a/"` tree. Use `"a/"` to preserve a
     /// coexisting file `"a"`. Neither form removes siblings such as `"ab/"`.
     /// Deleting `"/"` recursively clears the root but preserves the root itself.
-    /// Clearing the root requires list access to its immediate children.
+    /// Clearing the root requires list access.
     /// Root cleanup rejects conditions and version selectors as unsupported.
     ///
     /// With `true`, the operation returns [`crate::ErrorKind::Unsupported`]
@@ -158,7 +158,7 @@ pub struct DeleterOptions {
 ///
 /// The operation fails with [`crate::ErrorKind::Unsupported`] when an option
 /// requires a capability that the operator lacks.
-#[derive(Debug, Clone, Default, Eq, PartialEq)]
+#[derive(Clone, Default, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct ListOptions {
     /// Maximum results per request (backend hint) to control memory and throttling.
@@ -169,6 +169,13 @@ pub struct ListOptions {
     ///
     /// Setting this requires [`Capability::list_with_start_after`](crate::Capability::list_with_start_after).
     pub start_after: Option<String>,
+    /// Opaque checkpoint returned by [`crate::Lister::resume_token`].
+    ///
+    /// Reuse the same service, path and listing options, omitting `start_after`.
+    /// Combining both returns [`crate::ErrorKind::ConfigInvalid`]. Requires
+    /// [`crate::Capability::list_with_resume_token`]. Unsupported modes such
+    /// as simulated glob or recursive traversal return [`crate::ErrorKind::Unsupported`].
+    pub resume_token: Option<String>,
     /// Whether to list recursively under the prefix; default `false`.
     ///
     /// Setting this option to `true` requires the operator's effective
@@ -211,6 +218,23 @@ pub struct ListOptions {
     /// implied directory once, omit the marker and consume the same listing to
     /// the end.
     pub glob: Option<String>,
+}
+
+impl std::fmt::Debug for ListOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ListOptions")
+            .field("limit", &self.limit)
+            .field("start_after", &self.start_after)
+            .field(
+                "resume_token",
+                &self.resume_token.as_ref().map(|_| "<redacted>"),
+            )
+            .field("recursive", &self.recursive)
+            .field("versions", &self.versions)
+            .field("deleted", &self.deleted)
+            .field("glob", &self.glob)
+            .finish()
+    }
 }
 
 /// Options for read operations.

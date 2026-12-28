@@ -21,7 +21,7 @@ use futures::Stream;
 use futures::StreamExt;
 
 use super::concurrent::ConcurrentDeleter;
-use crate::raw::oio::{Delete, List};
+use crate::raw::oio::Delete;
 use crate::raw::*;
 use crate::*;
 
@@ -100,7 +100,7 @@ impl Deleter {
     ) -> Result<Self> {
         let scheme = srv.info().scheme();
         let capability = srv.capability();
-        let mut deleter = open_deleter(&ctx, &srv)?;
+        let mut deleter = srv.delete(&ctx)?;
         if concurrent > 1 {
             deleter = Box::new(ConcurrentDeleter::new(
                 ctx,
@@ -138,26 +138,9 @@ impl Deleter {
         let path = normalize_path(&path);
         let op = OpDelete::from_options(&self.capability, options)
             .map_err(|err| err.with_context("service", self.scheme))?;
-        if path == "/" && op.recursive() {
-            // A root condition or version cannot be applied atomically to
-            // individual children. Reject it before accepting a concurrent task.
-            let unsupported = |reason| {
-                Error::new(ErrorKind::Unsupported, reason)
-                    .with_operation(Operation::Delete)
-                    .with_context("service", self.scheme)
-                    .with_context("path", &path)
-            };
-            if op.is_conditional() || op.version().is_some() {
-                return Err(unsupported(
-                    "clearing the root does not support conditions or version selectors",
-                ));
-            }
-            if !self.capability.list() {
-                return Err(unsupported(
-                    "clearing the root requires listing its children",
-                ));
-            }
-        }
+        // Validate before a concurrent task can accept the entry.
+        op.check_root(&path, &self.capability)
+            .map_err(|err| err.with_context("service", self.scheme))?;
         self.deleter.delete(&path, op).await
     }
 
@@ -257,58 +240,6 @@ impl Deleter {
     /// Convert the deleter into a sink.
     pub fn into_sink<T: IntoDeleteInput>(self) -> FuturesDeleteSink<T> {
         FuturesDeleteSink::new(self)
-    }
-}
-
-// Both serial deletes and individual concurrent tasks must expand a root
-// request inside the same task, before a native deleter can remove the root.
-pub(super) fn open_deleter(ctx: &OperationContext, service: &Servicer) -> Result<oio::Deleter> {
-    let inner = service.delete(ctx)?;
-    if !service.capability().delete_with_recursive() {
-        return Ok(inner);
-    }
-    Ok(Box::new(RootPreservingDeleter {
-        ctx: ctx.clone(),
-        service: service.clone(),
-        inner,
-    }))
-}
-
-struct RootPreservingDeleter {
-    ctx: OperationContext,
-    service: Servicer,
-    inner: oio::Deleter,
-}
-
-impl Delete for RootPreservingDeleter {
-    async fn delete(&mut self, path: &str, args: OpDelete) -> Result<()> {
-        if path != "/" || !args.recursive() {
-            return self.inner.delete(path, args).await;
-        }
-
-        // Finish listing before mutating the directory. Offset-based pagination
-        // can otherwise skip children when earlier pages disappear.
-        let mut lister = self.service.list(&self.ctx, "/", OpList::default())?;
-        let mut children = Vec::new();
-        while let Some(entry) = lister.next().await? {
-            if entry.path() != "/" {
-                children.push(entry.path().to_owned());
-            }
-        }
-        for child in children {
-            // A file and a directory with the same name may both be listed.
-            let options = if child.ends_with('/') {
-                OpDelete::listed_dir()
-            } else {
-                OpDelete::new()
-            };
-            self.inner.delete(&child, options).await?;
-        }
-        Ok(())
-    }
-
-    async fn close(&mut self) -> Result<()> {
-        self.inner.close().await
     }
 }
 
@@ -602,6 +533,13 @@ mod tests {
                 },
             ] {
                 opts.recursive = true;
+                let args = OpDelete::from_options(&op.info().capability(), opts.clone())?;
+                let mut raw = op.base_service().delete(op.context())?;
+                assert_eq!(
+                    raw.delete("/", args).await.unwrap_err().kind(),
+                    ErrorKind::Unsupported
+                );
+                raw.close().await?;
                 let err = deleter.delete(("./".to_owned(), opts)).await.unwrap_err();
                 assert_eq!(err.kind(), ErrorKind::Unsupported);
             }

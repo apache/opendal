@@ -153,6 +153,10 @@ impl Service for MemoryBackend {
         Ok(MemoryWriter::new(self.core.clone(), p, args))
     }
 
+    fn preserves_root_on_delete(&self) -> bool {
+        true
+    }
+
     fn delete(&self, _ctx: &OperationContext) -> Result<Self::Deleter> {
         Ok(oio::OneShotDeleter::new(MemoryDeleter::new(
             self.core.clone(),

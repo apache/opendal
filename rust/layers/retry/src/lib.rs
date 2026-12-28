@@ -647,6 +647,10 @@ impl<I: RetryInterceptor> Service for RetryService<I> {
     type Copier = RetryWrapper<oio::Copier, I>;
     type Composer = oio::Composer;
 
+    fn preserves_root_on_delete(&self) -> bool {
+        self.inner.preserves_root_on_delete()
+    }
+
     fn info(&self) -> ServiceInfo {
         self.inner.info()
     }
@@ -1254,6 +1258,10 @@ impl<R: oio::Write, I: RetryInterceptor> oio::Write for RetryWrapper<R, I> {
 }
 
 impl<P: oio::List, I: RetryInterceptor> oio::List for RetryWrapper<P, I> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         let mut retry = self.policy.retry_loop(RetryOperation::List);
         loop {

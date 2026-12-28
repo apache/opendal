@@ -660,6 +660,10 @@ impl<R: oio::Write> oio::Write for TailCutWrapper<R> {
 }
 
 impl<R: oio::List> oio::List for TailCutWrapper<R> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         self.state
             .with_deadline(

@@ -45,8 +45,11 @@ enum OpenMode {
 }
 
 impl OpenMode {
-    fn parse(mode: &str) -> PyResult<Self> {
+    fn parse(mode: &str, abort_on_error: bool) -> PyResult<Self> {
         match mode {
+            "r" | "rb" | "br" if abort_on_error => Err(PyTypeError::new_err(
+                "abort_on_error=True requires a write, append, or create mode",
+            )),
             "r" | "rb" | "br" => Ok(Self::Read),
             "w" | "wb" | "bw" => Ok(Self::Write),
             "a" | "ab" | "ba" => Ok(Self::Append),
@@ -652,6 +655,14 @@ impl Operator {
     ///     after the letter. All supported modes are binary; text modes such as
     ///     `"rt"` raise `ValueError`. Wrap the returned file with
     ///     `io.TextIOWrapper` to read or write text.
+    /// abort_on_error : bool, optional
+    ///     In write, append, or create mode, an exception escaping the `with`
+    ///     block closes the handle and discards pending buffers. Set `True`
+    ///     to also ask the service to abort the write.
+    ///     Unsupported cleanup is ignored. Other cleanup errors add a note to
+    ///     the original exception. Already visible data may remain. Normal exit
+    ///     commits an unfinished write. Call `close()` to commit or `abort()`
+    ///     to request cleanup explicitly.
     /// **kwargs
     ///     Additional options for the underlying reader or writer. In write and
     ///     create modes, `checksum` takes a `WriteChecksum`: `"any"`, a
@@ -700,15 +711,16 @@ impl Operator {
     /// -------
     /// File
     ///     A file-like object.
-    #[pyo3(signature = (path, mode, *, **kwargs: "Unpack[OpenKwargs]"))]
+    #[pyo3(signature = (path, mode, *, abort_on_error=false, **kwargs: "Unpack[OpenKwargs]"))]
     pub fn open(
         &self,
         py: Python<'_>,
         path: PathBuf,
         mode: String,
+        abort_on_error: bool,
         kwargs: Option<&Bound<PyDict>>,
     ) -> PyResult<File> {
-        let mode = OpenMode::parse(&mode)?;
+        let mode = OpenMode::parse(&mode, abort_on_error)?;
         let this = self.core.clone();
         let path = path.to_string_lossy().to_string();
 
@@ -748,7 +760,7 @@ impl Operator {
                         .block_on(op.writer_options(&path, writer_opts.into()))
                 })
                 .map_err(format_pyerr)?;
-            Ok(File::new_writer(writer))
+            Ok(File::new_writer(writer, abort_on_error))
         }
     }
 
@@ -2388,6 +2400,15 @@ impl AsyncOperator {
     ///     after the letter. All supported modes are binary; text modes such as
     ///     `"rt"` raise `ValueError`. `AsyncFile` writes bytes, so encode text
     ///     with `str.encode()` and decode reads with `bytes.decode()`.
+    /// abort_on_error : bool, optional
+    ///     In write, append, or create mode, an exception escaping the
+    ///     `async with` block, including `asyncio.CancelledError`, closes the
+    ///     handle and discards pending buffers. Set `True` to also ask the
+    ///     service to abort the write. Unsupported cleanup is ignored.
+    ///     Other cleanup errors add a note to the original exception. Already
+    ///     visible data may remain. Normal exit commits an unfinished write.
+    ///     Use `await file.close()` to commit or `await file.abort()` to request
+    ///     cleanup explicitly.
     /// **kwargs : dict
     ///     Additional options for the underlying reader or writer. In write and
     ///     create modes, `checksum` takes a `WriteChecksum`: `"any"`, a
@@ -2434,15 +2455,16 @@ impl AsyncOperator {
     /// -------
     /// coroutine
     ///     An awaitable that returns a file-like object.
-    #[pyo3(signature = (path, mode, *, **kwargs: "Unpack[OpenKwargs]") -> "collections.abc.Awaitable[AsyncFile]")]
+    #[pyo3(signature = (path, mode, *, abort_on_error=false, **kwargs: "Unpack[OpenKwargs]") -> "collections.abc.Awaitable[AsyncFile]")]
     pub fn open<'p>(
         &'p self,
         py: Python<'p>,
         path: PathBuf,
         mode: String,
+        abort_on_error: bool,
         kwargs: Option<&Bound<PyDict>>,
     ) -> PyResult<Bound<'p, PyAny>> {
-        let mode = OpenMode::parse(&mode)?;
+        let mode = OpenMode::parse(&mode, abort_on_error)?;
         let this = self.core.clone();
         let path = path.to_string_lossy().to_string();
 
@@ -2484,7 +2506,7 @@ impl AsyncOperator {
                     .writer_options(&path, writer_opts.into())
                     .await
                     .map_err(format_pyerr)?;
-                Ok(AsyncFile::new_writer(writer))
+                Ok(AsyncFile::new_writer(writer, abort_on_error))
             })
         }
     }

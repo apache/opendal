@@ -7,6 +7,24 @@ build, use `-DOPENDAL_DEFAULT_FEATURES=OFF` with CMake or pass
 `--no-default-features` to Cargo. `OPENDAL_FEATURES` still adds services
 to either build, for example `-DOPENDAL_FEATURES=opendal/services-fs`.
 
+## Delete multiple paths
+
+`Operator::RemoveAll(paths)` deleted the listed paths without recursion. Replace
+it with a single deleter and call `Close()` to flush pending deletions.
+
+```cpp
+auto deleter = op.GetDeleter();
+for (const auto &path : paths) {
+  deleter.Remove(path);
+}
+deleter.Close();
+```
+
+Keep using `op.Remove(path)` for one object. To delete a directory and its
+contents, pass `opendal::DeleteOptions` with `recursive = true` to
+`op.Remove("logs/", options)`. Keep the trailing slash to limit deletion to
+that directory. On prefix-based services, `"logs"` can also match `"logs-old/"`.
+
 ## Remove the unused read gap
 
 Remove `gap` from `ReadOptions` and `ReaderOptions`, including positional

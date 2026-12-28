@@ -356,21 +356,27 @@ TEST(OpenDALOptionsTest, DeleteOptions) {
   EXPECT_FALSE(op.Exists("delete_options/file"));
 }
 
-TEST(OpenDALOptionsTest, RemoveAll) {
+TEST(OpenDALDeleterTest, RemovesOnlyExplicitPaths) {
   opendal::Operator op("memory");
   std::vector<std::string> paths;
   for (int index = 0; index < 8; ++index) {
-    auto path = "remove_all/file_" + std::to_string(index);
+    auto path = "batch/file_" + std::to_string(index);
     op.Write(path, "hello");
     EXPECT_TRUE(op.Exists(path));
     paths.push_back(path);
   }
 
-  op.RemoveAll(paths);
+  op.Write("batch/file_10", "keep");
+  auto deleter = op.GetDeleter();
+  for (const auto &path : paths) {
+    deleter.Remove(path);
+  }
+  deleter.Close();
 
   for (const auto &path : paths) {
     EXPECT_FALSE(op.Exists(path));
   }
+  EXPECT_EQ(op.Read("batch/file_10"), "keep");
 }
 
 TEST(OpenDALOptionsTest, StatOptions) {
@@ -694,7 +700,6 @@ TEST(OpenDALHandleTest, DefaultConstructedOperatorThrows) {
   EXPECT_THROW(op.Restore("a", opendal::RestoreOptions{}), std::logic_error);
   EXPECT_THROW(op.Remove("a"), std::logic_error);
   EXPECT_THROW(op.Remove("a", opendal::DeleteOptions{}), std::logic_error);
-  EXPECT_THROW(op.RemoveAll({"a"}), std::logic_error);
   EXPECT_THROW(op.GetDeleter(), std::logic_error);
   EXPECT_THROW(op.GetDeleter(opendal::DeleterOptions{}), std::logic_error);
   EXPECT_THROW(op.Stat("a"), std::logic_error);
@@ -719,6 +724,7 @@ TEST(OpenDALHandleTest, MovedFromHandlesThrowAndMovedToHandlesWork) {
   EXPECT_FALSE(src.Available());
   EXPECT_TRUE(moved.Available());
   EXPECT_THROW(src.Exists("a"), std::logic_error);
+  EXPECT_THROW(src.GetDeleter(), std::logic_error);
   EXPECT_THROW(src.Restore("a"), std::logic_error);
   EXPECT_THROW(src.Restore("a", opendal::RestoreOptions{}), std::logic_error);
   EXPECT_THROW(src.Info(), std::logic_error);
@@ -729,6 +735,7 @@ TEST(OpenDALHandleTest, MovedFromHandlesThrowAndMovedToHandlesWork) {
   EXPECT_FALSE(moved.Available());
   EXPECT_TRUE(op.Available());
   EXPECT_THROW(moved.Stat("a"), std::logic_error);
+  EXPECT_THROW(moved.GetDeleter(), std::logic_error);
   EXPECT_THROW(moved.Restore("a"), std::logic_error);
   EXPECT_THROW(moved.Restore("a", opendal::RestoreOptions{}), std::logic_error);
 

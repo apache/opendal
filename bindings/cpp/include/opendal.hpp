@@ -240,7 +240,6 @@ class Operator {
    */
   void Remove(std::string_view path);
   void Remove(std::string_view path, const DeleteOptions &options);
-  void RemoveAll(const std::vector<std::string> &paths);
   Deleter GetDeleter();
   Deleter GetDeleter(const DeleterOptions &options);
 

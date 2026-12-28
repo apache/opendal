@@ -165,16 +165,6 @@ void Operator::Remove(std::string_view path, const DeleteOptions &options) {
                                             utils::ToFfiOptions(options));
 }
 
-void Operator::RemoveAll(const std::vector<std::string> &paths) {
-  const auto &op = CheckedOperator(operator_);
-  rust::Vec<rust::String> rust_paths;
-  rust_paths.reserve(paths.size());
-  for (const auto &path : paths) {
-    rust_paths.push_back(utils::rust_string(path));
-  }
-  op.remove_all(std::move(rust_paths));
-}
-
 Deleter Operator::GetDeleter() { return CheckedOperator(operator_).deleter(); }
 
 Deleter Operator::GetDeleter(const DeleterOptions &options) {

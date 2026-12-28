@@ -9,6 +9,7 @@
 - [kvcache-ai/AgentENV](https://github.com/kvcache-ai/AgentENV): A distributed platform for running agent environments at scale.
 - [MonOrm](https://github.com/UniForgeStack/monorm): An async ORM for Python and TypeScript with one Rust core; its file-storage extension keeps file bytes in any OpenDAL service.
 - [mozilla/sccache](https://github.com/mozilla/sccache/): `sccache` is [`ccache`](https://github.com/ccache/ccache) with cloud storage
+- [Native Shell (nsh-opendal)](https://github.com/native-shell/nsh-opendal): Official Apache OpenDAL module (`nshm`) bringing unified cloud and object storage to Native Shell TSX and Rust apps.
 - [Noorle](https://noorle.com/): A managed runtime for AI agents; OpenDAL backs agents' files and memories on different storage providers.
 - [OctoBase](https://github.com/toeverything/OctoBase): the open-source database behind [AFFiNE](https://github.com/toeverything/affine), local-first, yet collaborative.
 - [Pants](https://github.com/pantsbuild/pants): A fast, scalable, user-friendly build system for codebases of all sizes.

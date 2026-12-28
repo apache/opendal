@@ -391,9 +391,9 @@ class File:
 
         Parameters
         ----------
-        bs : bytes-like object
-            A C-contiguous buffer. The writer retains `bytes` directly and
-            copies other buffers before starting I/O.
+        bs : Buffer
+            The writer retains `bytes` directly and copies other buffers,
+            including strided views, in logical C order before starting I/O.
 
         Returns
         -------
@@ -402,8 +402,8 @@ class File:
 
         Raises
         ------
-        BufferError
-            If the buffer is not C-contiguous.
+        TypeError
+            If `bs` does not support the buffer protocol.
         ChecksumMismatch
             If checksum verification fails during the write. This error also
             inherits from `OSError`.

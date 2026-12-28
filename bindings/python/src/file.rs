@@ -31,7 +31,6 @@ use futures::FutureExt;
 use futures::SinkExt;
 use pyo3::IntoPyObjectExt;
 use pyo3::buffer::PyBuffer;
-use pyo3::exceptions::PyBufferError;
 use pyo3::exceptions::PyIOError;
 use pyo3::exceptions::PyValueError;
 use pyo3::ffi;
@@ -281,9 +280,9 @@ impl File {
     ///
     /// Parameters
     /// ----------
-    /// bs : bytes-like object
-    ///     A C-contiguous buffer. The writer retains `bytes` directly and
-    ///     copies other buffers before starting I/O.
+    /// bs : Buffer
+    ///     The writer retains `bytes` directly and copies other buffers,
+    ///     including strided views, in logical C order before starting I/O.
     ///
     /// Returns
     /// -------
@@ -292,8 +291,8 @@ impl File {
     ///
     /// Raises
     /// ------
-    /// BufferError
-    ///     If the buffer is not C-contiguous.
+    /// TypeError
+    ///     If `bs` does not support the buffer protocol.
     /// ChecksumMismatch
     ///     If checksum verification fails during the write. This error also
     ///     inherits from `OSError`.
@@ -319,9 +318,6 @@ impl File {
             // Protocol 5 can pass a typed PickleBuffer. Snapshot its raw bytes
             // because the writer may retain them after write() returns.
             let view = PyMemoryView::from(bs)?;
-            if !view.getattr("c_contiguous")?.is_truthy()? {
-                return Err(PyBufferError::new_err("buffer is not C-contiguous"));
-            }
             py_bytes_like_into_buffer(&view.call_method0("tobytes")?)?
         };
         let len = bs.len();

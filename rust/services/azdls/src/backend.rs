@@ -694,6 +694,32 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn rename_reports_directory_for_confirmed_destination_collisions() {
+        use super::test_util::{ScriptedTransport, test_operator};
+
+        for code in [
+            "PathAlreadyExists",
+            "InvalidSourceOrDestinationResourceType",
+        ] {
+            let op = test_operator(ScriptedTransport::new(vec![
+                http::Response::builder()
+                    .status(StatusCode::CONFLICT)
+                    .header("x-ms-error-code", code)
+                    .body(bytes::Bytes::new())
+                    .unwrap(),
+                http::Response::builder()
+                    .status(StatusCode::OK)
+                    .header("x-ms-resource-type", "directory")
+                    .header("content-length", 0)
+                    .body(bytes::Bytes::new())
+                    .unwrap(),
+            ]));
+            let err = op.rename("src", "p").await.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::IsADirectory, "{code}");
+        }
+    }
+
+    #[tokio::test]
     async fn rename_preserves_collision_when_destination_lookup_fails() {
         use super::test_util::{ScriptedTransport, test_operator};
 

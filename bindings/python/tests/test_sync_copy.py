@@ -137,9 +137,7 @@ def test_sync_copy_overwrite(service_name, operator, async_operator):
 
 
 @pytest.mark.need_capability("read", "write", "delete")
-def test_sync_copy_if_not_exists_unsupported(service_name, operator):
-    if service_name not in {"memory", "fs"}:
-        pytest.skip("test requires memory or fs")
+def test_sync_copy_if_not_exists_unsupported(operator):
     if operator.capability().copy_with_if_not_exists:
         pytest.skip("service supports conditional copy")
 

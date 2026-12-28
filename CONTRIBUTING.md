@@ -147,6 +147,7 @@ demonstrated problem or meet a concrete use case.
 
 - Link the change to an Issue that establishes the problem or requirement.
 - Keep `rust/opendal/tests/behavior/` portable: gate cases on `Capability` / `Hints` (not service schemes), never silently return `Ok(())` to skip, and place service-specific regressions in `rust/services/<service>/tests/`.
+- Follow the same portability rules in [Python binding tests](bindings/python/CONTRIBUTING.md#running-tests). Run `just lint-behavior` before submitting changes.
 - Verify a bug before fixing it, and add tests that demonstrate the failure and
   protect the intended behavior when practical.
 - Explain the user-facing, correctness, or maintenance value of the change.

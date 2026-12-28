@@ -40,6 +40,28 @@ class BehaviorLintTest(unittest.TestCase):
                 self.assertTrue(any("other" in error for error in errors))
                 self.assertTrue(any("stale" in error for error in errors))
 
+    def test_python_guards(self):
+        source = '''
+# OPENDAL_TEST_COMMENT
+async def test_case(service_name, operator):
+    if service_name == "fs" or operator.info().scheme() == "memory":
+        return
+    if os.getenv("OPENDAL_TEST_SWITCH") or os.environ["OPENDAL_S3_PROVIDER"]:
+        await asyncio.sleep(1)
+
+def test_portable(operator):
+    if not operator.capability().write:
+        pytest.skip("requires write")
+    assert operator.read("scheme") == b"data"
+'''
+        self.assertCountEqual(
+            lint.python_sites(source),
+            [("test_case", kind) for kind in (
+                "service_name", "scheme", "return", "OPENDAL_TEST_SWITCH",
+                "OPENDAL_S3_PROVIDER", "sleep",
+            )],
+        )
+
     def test_multiline_guards(self):
         source = '''
         fn case() {
@@ -60,13 +82,28 @@ class BehaviorLintTest(unittest.TestCase):
         reason = "# Listings can lag behind deletes"
         comment = f"{reason} {issue}"
         skip = 'echo "OPENDAL_TEST_SKIP=test_one,behavior::test_two" >> "$GITHUB_ENV"'
-        self.assertEqual(list(lint.check_setup([comment, skip])), [])
+        guard = 'if [ "${TEST_HARNESS:-rust}" = rust ]; then'
+        self.assertEqual(list(lint.check_setup([guard, comment, skip, "fi"])), [])
         for lines in (
             [skip], [reason, skip], [f"# {issue}", skip], [comment, "", skip],
             [comment.replace("issues", "pull"), skip],
-            [comment, "OPENDAL_TEST_SKIP=test_*"],
-            [comment, "OPENDAL_TEST_SKIP=test_one,"],
+            [comment, skip.replace("test_one", "test_*")],
+            [comment, skip.replace("behavior::test_two", "")],
             [comment, skip, skip],
         ):
             with self.subTest(lines=lines):
-                self.assertTrue(list(lint.check_setup(lines)))
+                self.assertTrue(list(lint.check_setup([guard, *lines, "fi"])))
+        for lines in (
+            [comment, skip], [guard, comment, skip],
+            [guard.replace("= rust", "= pyhton"), comment, skip, "fi"],
+            [guard.replace("= rust", "!= python"), comment, skip, "fi"],
+        ):
+            self.assertTrue(list(lint.check_setup(lines)))
+
+    def test_setup_dispatch_requires_a_harness(self):
+        setup = '    uses: ./.github/services/${{ inputs.service }}/${{ inputs.setup }}'
+        for lines in ([setup], [setup, "    env:", "      TEST_HARNESS: rust"]):
+            self.assertTrue(list(lint.check_dispatch(lines, "python")))
+        self.assertEqual(list(lint.check_dispatch(
+            [setup, "    env:", "      TEST_HARNESS: python"], "python"
+        )), [])

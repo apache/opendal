@@ -53,7 +53,6 @@ async_list.rs:test_list_with_versions_and_limit return Ok(())
 async_list.rs:test_list_with_versions_and_limit return Ok(())
 async_presign.rs:tests scheme()
 async_presign.rs:tests scheme()
-async_presign.rs:tests scheme()
 async_read.rs:tests scheme()
 async_read.rs:tests OPENDAL_TEST_REMOTESTORAGE_IGNORES_RANGE
 async_read.rs:test_read_with_override_cache_control scheme()

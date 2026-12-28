@@ -1,5 +1,18 @@
 # Unreleased
 
+## File writes on exceptional exit
+
+Previously, leaving `with` or `async with` after an exception could commit
+a partial write. OpenDAL now drops the unfinished writer and closes the
+handle when an exception escapes, including on task cancellation. To keep
+a partial result intentionally, call `close()` or `await file.close()`
+before the exception leaves the block.
+
+Use `open(..., abort_on_error=True)` to request cleanup of staged files
+and multipart uploads on exceptional exit. Call `file.abort()` or
+`await file.abort()` to request cleanup explicitly and handle errors.
+Services can retain bytes that were already visible.
+
 ## S3 providers in 0.49.0
 
 Use `Scheme.S3` and `S3Config` in place of the removed preset variants and

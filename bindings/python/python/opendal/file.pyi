@@ -38,6 +38,20 @@ class AsyncFile:
         exc_value: BaseException | None,
         traceback: types.TracebackType | None,
     ) -> collections.abc.Awaitable[None]: ...
+    def abort(self, /) -> collections.abc.Awaitable[None]:
+        """
+        Discard pending data and ask the service to abort the write.
+
+        The file stays closed even if cleanup fails. Calling `abort()` on a
+        closed file does nothing. Already visible data may remain.
+
+        Raises
+        ------
+        OSError
+            If the file is open for reading.
+        Unsupported
+            If the service cannot abort this write.
+        """
     def close(self, /) -> collections.abc.Awaitable[None]:
         """
         Close this file.
@@ -219,6 +233,20 @@ class File:
         exc_value: BaseException | None,
         traceback: types.TracebackType | None,
     ) -> None: ...
+    def abort(self, /) -> None:
+        """
+        Discard pending data and ask the service to abort the write.
+
+        The file stays closed even if cleanup fails. Calling `abort()` on a
+        closed file does nothing. Already visible data may remain.
+
+        Raises
+        ------
+        OSError
+            If the file is open for reading.
+        Unsupported
+            If the service cannot abort this write.
+        """
     def close(self, /) -> None:
         """
         Close this file.

@@ -518,7 +518,13 @@ class AsyncOperator:
             An awaitable that returns an async iterator over the entries.
         """
     def open(
-        self, /, path: str | PathLike[str], mode: str, **kwargs: Unpack[OpenKwargs]
+        self,
+        /,
+        path: str | PathLike[str],
+        mode: str,
+        *,
+        abort_on_error: bool = False,
+        **kwargs: Unpack[OpenKwargs],
     ) -> collections.abc.Awaitable[AsyncFile]:
         """
         Open an async file-like object for the given path.
@@ -536,6 +542,15 @@ class AsyncOperator:
             after the letter. All supported modes are binary; text modes such as
             `"rt"` raise `ValueError`. `AsyncFile` writes bytes, so encode text
             with `str.encode()` and decode reads with `bytes.decode()`.
+        abort_on_error : bool, optional
+            In write, append, or create mode, an exception escaping the
+            `async with` block, including `asyncio.CancelledError`, closes the
+            handle and discards pending buffers. Set `True` to also ask the
+            service to abort the write. Unsupported cleanup is ignored.
+            Other cleanup errors add a note to the original exception. Already
+            visible data may remain. Normal exit commits an unfinished write.
+            Use `await file.close()` to commit or `await file.abort()` to request
+            cleanup explicitly.
         **kwargs : dict
             Additional options for the underlying reader or writer. In write and
             create modes, `checksum` takes a `WriteChecksum`: `"any"`, a
@@ -1703,7 +1718,13 @@ class Operator:
             An iterator over the entries in the directory.
         """
     def open(
-        self, /, path: str | PathLike[str], mode: str, **kwargs: Unpack[OpenKwargs]
+        self,
+        /,
+        path: str | PathLike[str],
+        mode: str,
+        *,
+        abort_on_error: bool = False,
+        **kwargs: Unpack[OpenKwargs],
     ) -> File:
         """
         Open a file-like object for the given path.
@@ -1721,6 +1742,14 @@ class Operator:
             after the letter. All supported modes are binary; text modes such as
             `"rt"` raise `ValueError`. Wrap the returned file with
             `io.TextIOWrapper` to read or write text.
+        abort_on_error : bool, optional
+            In write, append, or create mode, an exception escaping the `with`
+            block closes the handle and discards pending buffers. Set `True`
+            to also ask the service to abort the write.
+            Unsupported cleanup is ignored. Other cleanup errors add a note to
+            the original exception. Already visible data may remain. Normal exit
+            commits an unfinished write. Call `close()` to commit or `abort()`
+            to request cleanup explicitly.
         **kwargs
             Additional options for the underlying reader or writer. In write and
             create modes, `checksum` takes a `WriteChecksum`: `"any"`, a

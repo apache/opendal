@@ -41,11 +41,6 @@ namespace OpenDAL.ServiceConfig
         /// </summary>
         public string? AuthorityHost { get; init; }
         /// <summary>
-        /// Deprecated: Azblob delete batch capability is enabled by default with Azure Blob's 256-operation batch limit.
-        /// </summary>
-        [System.Obsolete("Azblob delete batch capability is enabled by default with Azure Blob's 256-operation batch limit. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints.")]
-        public long? BatchMaxOperations { get; init; }
-        /// <summary>
         /// The client id of the service principal for Microsoft Entra ID authentication.
         /// </summary>
         public string? ClientId { get; init; }
@@ -107,12 +102,6 @@ namespace OpenDAL.ServiceConfig
             {
                 map["authority_host"] = Utilities.ToOptionString(AuthorityHost);
             }
-#pragma warning disable CS0618
-            if (BatchMaxOperations is not null)
-            {
-                map["batch_max_operations"] = Utilities.ToOptionString(BatchMaxOperations);
-            }
-#pragma warning restore CS0618
             if (ClientId is not null)
             {
                 map["client_id"] = Utilities.ToOptionString(ClientId);

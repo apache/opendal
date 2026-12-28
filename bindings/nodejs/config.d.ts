@@ -171,12 +171,6 @@ export interface AzblobConfig {
   accountName?: string
   /** The authority host of the service principal for Microsoft Entra ID authentication. Defaults to `https://login.microsoftonline.com`. */
   authorityHost?: string
-  /**
-   * Deprecated: Azblob delete batch capability is enabled by default with Azure Blob's 256-operation batch limit.
-   *
-   * @deprecated Since 0.57.0: Azblob delete batch capability is enabled by default with Azure Blob's 256-operation batch limit. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints.
-   */
-  batchMaxOperations?: number
   /** The client id of the service principal for Microsoft Entra ID authentication. */
   clientId?: string
   /** The client secret of the service principal for Microsoft Entra ID authentication. */
@@ -299,12 +293,6 @@ export interface CosConfig {
   bucket?: string
   /** Disable config load so that opendal will not load config from */
   disableConfigLoad?: boolean
-  /**
-   * Deprecated: COS versioning capability is enabled by default.
-   *
-   * @deprecated Since 0.57.0: COS versioning capability is enabled by default and this option is no longer needed.
-   */
-  enableVersioning?: boolean
   /** Endpoint of this backend. */
   endpoint?: string
   /** Root of this backend. */
@@ -689,12 +677,6 @@ export interface ObsConfig {
   bucket?: string
   /** Disable config load so that opendal will not load config from environment. For examples: - envs like `HUAWEI_CLOUD_ACCESS_KEY_ID` */
   disableConfigLoad?: boolean
-  /**
-   * Deprecated: OBS versioning capability is not controlled by service config.
-   *
-   * @deprecated Since 0.57.0: OBS versioning capability is not controlled by this option and this option is no longer needed.
-   */
-  enableVersioning?: boolean
   /** Enable virtual host style so that OpenDAL addresses the bucket as `{bucket}.{endpoint}` and signs with `/bucket/object` as CanonicalizedResource. By default, only Huawei public OBS hostnames (`obs.*.myhuaweicloud.com` / `obs.*.huawei.com`) use that mode. Every other endpoint is treated as a bucket-bound custom domain (CNAME), which signs with the endpoint host as the bucket name. Set this to `true` for an ordinary internal or third-party OBS service endpoint where the bucket is configured separately (see #8321). The endpoint host must resolve in DNS as `{bucket}.{endpoint host}`. Virtual host style therefore cannot address a literal IP endpoint, which Huawei's SDKs keep on path-style addressing, and the endpoint's port and path are not part of the signed host. */
   enableVirtualHostStyle?: boolean
   /** Endpoint for obs. */
@@ -745,12 +727,6 @@ export interface OnedriveConfig {
   clientId?: string
   /** Microsoft Graph API Application client secret that is in the Azure's app registration portal */
   clientSecret?: string
-  /**
-   * Deprecated: OneDrive supports version listing without this option.
-   *
-   * @deprecated Since 0.57.0: OneDrive supports version listing without this option.
-   */
-  enableVersioning?: boolean
   /** Microsoft Graph API (also OneDrive API) refresh token */
   refreshToken?: string
   /** The root path for the OneDrive service for the file access */
@@ -1179,28 +1155,10 @@ export interface VercelArtifactsConfig {
 export interface WebdavConfig {
   /** The service scheme; fixed to `'webdav'`. */
   scheme: 'webdav'
-  /**
-   * Deprecated: WebDAV copy capability is enabled by default.
-   *
-   * @deprecated Since 0.57.0: WebDAV copy capability is enabled by default and this option is no longer needed.
-   */
-  disableCopy?: boolean
   /** Disable automatic parent directory creation before writing files. By default, OpenDAL checks for parent directories using `PROPFIND` and creates missing directories using `MKCOL` before writing files. Enable this option to skip those checks and `MKCOL` calls for servers such as `bazel-remote`. Explicit `create_dir` calls are unaffected. Default: `false` */
   disableCreateDir?: boolean
   /** Disable native recursive listing with WebDAV's `Depth: infinity`. Set this to `true` for servers that reject or ignore infinity depth. With capability simulation enabled, OpenDAL walks the directory tree using `Depth: 1` requests instead. The default is `false`. */
   disableDepthInfinity?: boolean
-  /**
-   * Deprecated: WebDAV conditional read capabilities are enabled by default.
-   *
-   * @deprecated Since 0.60.0: WebDAV conditional read capabilities are enabled by default. Use CapabilityOverrideLayer to override read_with_if_match, read_with_if_none_match, read_with_if_modified_since and read_with_if_unmodified_since for endpoints without ETag support.
-   */
-  enableConditionalRead?: boolean
-  /**
-   * Deprecated: WebDAV user metadata capability is enabled by default.
-   *
-   * @deprecated Since 0.57.0: WebDAV user metadata capability is enabled by default. Use CapabilityOverrideLayer to override write_with_user_metadata for endpoints without PROPPATCH support.
-   */
-  enableUserMetadata?: boolean
   /** endpoint of this backend */
   endpoint?: string
   /** password of this backend */

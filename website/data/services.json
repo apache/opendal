@@ -224,17 +224,6 @@
           "comments": "The authority host of the service principal for Microsoft Entra ID authentication.\n\nDefaults to `https://login.microsoftonline.com`."
         },
         {
-          "name": "batch_max_operations",
-          "type": "integer",
-          "required": false,
-          "group": "General",
-          "deprecated": {
-            "since": "0.57.0",
-            "note": "Azblob delete batch capability is enabled by default with Azure Blob's 256-operation batch limit. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints."
-          },
-          "comments": "Deprecated: Azblob delete batch capability is enabled by default with Azure Blob's 256-operation batch limit."
-        },
-        {
           "name": "skip_signature",
           "type": "bool",
           "required": false,
@@ -845,17 +834,6 @@
           "required": false,
           "group": "General",
           "comments": "Bucket of this backend."
-        },
-        {
-          "name": "enable_versioning",
-          "type": "bool",
-          "required": false,
-          "group": "General",
-          "deprecated": {
-            "since": "0.57.0",
-            "note": "COS versioning capability is enabled by default and this option is no longer needed."
-          },
-          "comments": "Deprecated: COS versioning capability is enabled by default."
         },
         {
           "name": "disable_config_load",
@@ -2269,17 +2247,6 @@
           "comments": "user of this backend"
         },
         {
-          "name": "enable_append",
-          "type": "bool",
-          "required": false,
-          "group": "General",
-          "deprecated": {
-            "since": "0.57.0",
-            "note": "HDFS append capability is enabled by default and this option is no longer needed."
-          },
-          "comments": "Deprecated: HDFS append capability is enabled by default."
-        },
-        {
           "name": "atomic_write_dir",
           "type": "string",
           "required": false,
@@ -2313,8 +2280,7 @@
       "scheme": "hdfs-native",
       "groups": [
         "General",
-        "Credentials",
-        "Deprecated"
+        "Credentials"
       ],
       "configs": [
         {
@@ -2330,17 +2296,6 @@
           "required": false,
           "group": "General",
           "comments": "NameNode or cluster that the client connects to.\n\n- `default`: use `fs.defaultFS` from the Hadoop configuration or `options`.\n- `hdfs://mycluster`: use a logical nameservice configured in Hadoop.\nFor a delegation token issued to `ha-hdfs:mycluster`, use this URI\nor `default` if `fs.defaultFS` points to `hdfs://mycluster`.\n- `hdfs://127.0.0.1:9000`: connect to a single NameNode.\n- `hdfs://namenode1:9000,namenode2:9000`: connect to an HDFS HA cluster by its addresses.\n- `viewfs://mycluster`: use the ViewFS mount table `fs.viewfs.mounttable.mycluster.*` from the Hadoop configuration."
-        },
-        {
-          "name": "enable_append",
-          "type": "bool",
-          "required": false,
-          "group": "Deprecated",
-          "deprecated": {
-            "since": "0.57.0",
-            "note": "HDFS Native append capability is enabled by default and this option is no longer needed."
-          },
-          "comments": "Deprecated: HDFS Native append capability is enabled by default."
         },
         {
           "name": "options",
@@ -3300,17 +3255,6 @@
           "required": false,
           "group": "General",
           "comments": "Skip signature will skip loading credentials and signing requests."
-        },
-        {
-          "name": "enable_versioning",
-          "type": "bool",
-          "required": false,
-          "group": "General",
-          "deprecated": {
-            "since": "0.57.0",
-            "note": "OBS versioning capability is not controlled by this option and this option is no longer needed."
-          },
-          "comments": "Deprecated: OBS versioning capability is not controlled by service config."
         }
       ],
       "examples": [
@@ -3502,17 +3446,6 @@
           "required": false,
           "group": "General",
           "comments": "Microsoft Graph API Application client secret that is in the Azure's app registration portal"
-        },
-        {
-          "name": "enable_versioning",
-          "type": "bool",
-          "required": false,
-          "group": "General",
-          "deprecated": {
-            "since": "0.57.0",
-            "note": "OneDrive supports version listing without this option."
-          },
-          "comments": "Deprecated: OneDrive supports version listing without this option."
         }
       ],
       "examples": [
@@ -4829,28 +4762,6 @@
           "required": false,
           "group": "General",
           "comments": "Time limit for each SFTP connection setup stage and each pooled connection health check. Defaults to 10 seconds. Zero disables the limit."
-        },
-        {
-          "name": "control_directory",
-          "type": "string",
-          "required": false,
-          "group": "General",
-          "deprecated": {
-            "since": "0.60.0",
-            "note": "The SSH client no longer uses a control socket, so this option has no effect."
-          },
-          "comments": "Deprecated: the SSH client no longer uses a control socket."
-        },
-        {
-          "name": "enable_copy",
-          "type": "bool",
-          "required": false,
-          "group": "General",
-          "deprecated": {
-            "since": "0.57.0",
-            "note": "SFTP copy capability is enabled by default and this option is no longer needed."
-          },
-          "comments": "Deprecated: SFTP copy capability is enabled by default."
         }
       ],
       "examples": [
@@ -5673,17 +5584,6 @@
           "comments": "root of this backend"
         },
         {
-          "name": "disable_copy",
-          "type": "bool",
-          "required": false,
-          "group": "General",
-          "deprecated": {
-            "since": "0.57.0",
-            "note": "WebDAV copy capability is enabled by default and this option is no longer needed."
-          },
-          "comments": "Deprecated: WebDAV copy capability is enabled by default."
-        },
-        {
           "name": "disable_create_dir",
           "type": "bool",
           "required": false,
@@ -5698,17 +5598,6 @@
           "comments": "Disable native recursive listing with WebDAV's `Depth: infinity`.\n\nSet this to `true` for servers that reject or ignore infinity depth.\nWith capability simulation enabled, OpenDAL walks the directory tree\nusing `Depth: 1` requests instead.\n\nThe default is `false`."
         },
         {
-          "name": "enable_user_metadata",
-          "type": "bool",
-          "required": false,
-          "group": "General",
-          "deprecated": {
-            "since": "0.57.0",
-            "note": "WebDAV user metadata capability is enabled by default. Use CapabilityOverrideLayer to override write_with_user_metadata for endpoints without PROPPATCH support."
-          },
-          "comments": "Deprecated: WebDAV user metadata capability is enabled by default."
-        },
-        {
           "name": "user_metadata_prefix",
           "type": "string",
           "required": false,
@@ -5721,17 +5610,6 @@
           "required": false,
           "group": "General",
           "comments": "The XML namespace URI for user metadata properties.\n\nThis URI uniquely identifies the namespace for custom properties.\nDifferent servers may require different namespace URIs.\nFor example, Nextcloud might work better with its own namespace.\n\nDefault: `https://opendal.apache.org/ns`"
-        },
-        {
-          "name": "enable_conditional_read",
-          "type": "bool",
-          "required": false,
-          "group": "General",
-          "deprecated": {
-            "since": "0.60.0",
-            "note": "WebDAV conditional read capabilities are enabled by default. Use CapabilityOverrideLayer to override read_with_if_match, read_with_if_none_match, read_with_if_modified_since and read_with_if_unmodified_since for endpoints without ETag support."
-          },
-          "comments": "Deprecated: WebDAV conditional read capabilities are enabled by default."
         }
       ],
       "examples": [

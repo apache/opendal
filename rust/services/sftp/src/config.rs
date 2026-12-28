@@ -52,18 +52,6 @@ pub struct SftpConfig {
     /// Time limit for each SFTP connection setup stage and each pooled connection health check. Defaults to 10 seconds. Zero disables the limit.
     #[serde(default, with = "serde_option_duration")]
     pub connect_timeout: Option<Duration>,
-    /// Deprecated: the SSH client no longer uses a control socket.
-    #[deprecated(
-        since = "0.60.0",
-        note = "The SSH client no longer uses a control socket, so this option has no effect."
-    )]
-    pub control_directory: Option<String>,
-    /// Deprecated: SFTP copy capability is enabled by default.
-    #[deprecated(
-        since = "0.57.0",
-        note = "SFTP copy capability is enabled by default and this option is no longer needed."
-    )]
-    pub enable_copy: bool,
 }
 
 impl Debug for SftpConfig {
@@ -228,25 +216,33 @@ mod tests {
     }
 
     #[test]
-    #[allow(deprecated)]
-    fn deprecated_control_directory_is_accepted_and_ignored() {
-        use opendal_core::Builder;
+    fn removed_deprecated_options_are_ignored() {
+        let uri = OperatorUri::new(
+            "sftp://alice@host/upload",
+            vec![
+                (
+                    "control_directory".to_string(),
+                    "/tmp/sftp-control".to_string(),
+                ),
+                ("enable_copy".to_string(), "not-a-bool".to_string()),
+            ],
+        )
+        .unwrap();
+        let cfg = SftpConfig::from_uri(&uri).unwrap();
+        assert_eq!(cfg.endpoint.as_deref(), Some("ssh://host"));
+        assert_eq!(cfg.user.as_deref(), Some("alice"));
+        assert_eq!(cfg.root.as_deref(), Some("upload"));
 
-        let cfg = SftpConfig::from_iter([
-            ("endpoint".to_string(), "host".to_string()),
+        let op = opendal_core::Operator::from_iter::<SftpBuilder>([
+            ("endpoint".to_string(), "alice@host".to_string()),
             (
                 "control_directory".to_string(),
                 "/tmp/sftp-control".to_string(),
             ),
+            ("ENABLE_COPY".to_string(), "false".to_string()),
         ])
         .unwrap();
-        assert_eq!(cfg.control_directory.as_deref(), Some("/tmp/sftp-control"));
-        assert!(cfg.into_builder().build().is_ok());
-
-        let builder = SftpBuilder::default()
-            .endpoint("host")
-            .control_directory("/tmp/sftp-control");
-        assert!(builder.build().is_ok());
+        assert!(op.info().capability().copy());
     }
 
     #[test]

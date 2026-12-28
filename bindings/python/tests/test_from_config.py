@@ -395,3 +395,16 @@ def test_config_type_hints_are_resolvable_at_runtime():
     assert typing.get_origin(hints["bucket"]) is typing.Required
     assert typing.get_origin(hints["allow_anonymous"]) is typing.NotRequired
     assert S3Config.__required_keys__ == {"scheme", "bucket"}
+
+
+def test_scheme_members_match_names_and_configs():
+    members = [
+        value
+        for value in vars(opendal.services.Scheme).values()
+        if isinstance(value, opendal.services.Scheme)
+    ]
+    assert members
+    for member in members:
+        assert getattr(opendal.services.Scheme, member.name) == member
+        assert repr(member) == f"Scheme.{member.name}"
+        assert hasattr(opendal.config, f"{member.name}Config")

@@ -107,15 +107,6 @@ impl OnedriveBuilder {
         self.config.client_secret = Some(client_secret.to_string());
         self
     }
-
-    /// Deprecated: OneDrive supports version listing without this option.
-    #[deprecated(
-        since = "0.57.0",
-        note = "OneDrive supports version listing without this option."
-    )]
-    pub fn enable_versioning(self, _enabled: bool) -> Self {
-        self
-    }
 }
 
 impl Builder for OnedriveBuilder {

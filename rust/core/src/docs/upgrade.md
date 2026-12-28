@@ -13,6 +13,32 @@ saved `Lister::resume_token()` value in `ListOptions::resume_token` and omit
 `start_after`. Check the effective capability first. S3 supports this for
 general-purpose buckets with no `provider` set, including version listings.
 
+## Remove remaining no-op service config options
+
+The following deprecated no-op config fields and matching builder methods have
+been removed:
+
+- **WebDAV**: `disable_copy` (config field only), `enable_user_metadata`, and
+  `enable_conditional_read`
+- **SFTP**: `control_directory` and `enable_copy`
+- **Azblob**: `batch_max_operations`
+- **COS**, **OBS**, and **OneDrive**: `enable_versioning`
+- **HDFS** and **HDFS Native**: `enable_append`
+
+None of these options changed runtime behavior. Remove typed field references
+and builder calls in Rust, the removed builder calls in Java, the removed
+`TypedDict` keys in Python, the removed init properties in .NET, and the
+removed TypeScript config properties in Node.js:
+
+```diff
+-opendal::services::Azblob::default().batch_max_operations(100)
++opendal::services::Azblob::default()
+```
+
+Config maps and URIs that still carry these legacy keys remain accepted and
+ignored, with unchanged runtime capabilities. Java `ServiceConfig` constructors
+are private, so Java callers drop only the removed builder calls.
+
 ## Consolidate S3 providers in 0.61
 
 Replace the following standalone schemes, `services-<scheme>` features,

@@ -37,16 +37,6 @@ namespace OpenDAL.ServiceConfig
         /// </summary>
         public string? ConnectTimeout { get; init; }
         /// <summary>
-        /// Deprecated: the SSH client no longer uses a control socket.
-        /// </summary>
-        [System.Obsolete("The SSH client no longer uses a control socket, so this option has no effect.")]
-        public string? ControlDirectory { get; init; }
-        /// <summary>
-        /// Deprecated: SFTP copy capability is enabled by default.
-        /// </summary>
-        [System.Obsolete("SFTP copy capability is enabled by default and this option is no longer needed.")]
-        public bool? EnableCopy { get; init; }
-        /// <summary>
         /// endpoint of this backend
         /// </summary>
         public string? Endpoint { get; init; }
@@ -84,18 +74,6 @@ namespace OpenDAL.ServiceConfig
             {
                 map["connect_timeout"] = Utilities.ToOptionString(ConnectTimeout);
             }
-#pragma warning disable CS0618
-            if (ControlDirectory is not null)
-            {
-                map["control_directory"] = Utilities.ToOptionString(ControlDirectory);
-            }
-#pragma warning restore CS0618
-#pragma warning disable CS0618
-            if (EnableCopy is not null)
-            {
-                map["enable_copy"] = Utilities.ToOptionString(EnableCopy);
-            }
-#pragma warning restore CS0618
             if (Endpoint is not null)
             {
                 map["endpoint"] = Utilities.ToOptionString(Endpoint);

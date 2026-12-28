@@ -41,11 +41,6 @@ namespace OpenDAL.ServiceConfig
         /// </summary>
         public bool? DisableConfigLoad { get; init; }
         /// <summary>
-        /// Deprecated: OBS versioning capability is not controlled by service config.
-        /// </summary>
-        [System.Obsolete("OBS versioning capability is not controlled by this option and this option is no longer needed.")]
-        public bool? EnableVersioning { get; init; }
-        /// <summary>
         /// Enable virtual host style so that OpenDAL addresses the bucket as `{bucket}.{endpoint}` and signs with `/bucket/object` as CanonicalizedResource. By default, only Huawei public OBS hostnames (`obs.*.myhuaweicloud.com` / `obs.*.huawei.com`) use that mode. Every other endpoint is treated as a bucket-bound custom domain (CNAME), which signs with the endpoint host as the bucket name. Set this to `true` for an ordinary internal or third-party OBS service endpoint where the bucket is configured separately (see #8321). The endpoint host must resolve in DNS as `{bucket}.{endpoint host}`. Virtual host style therefore cannot address a literal IP endpoint, which Huawei's SDKs keep on path-style addressing, and the endpoint's port and path are not part of the signed host.
         /// </summary>
         public bool? EnableVirtualHostStyle { get; init; }
@@ -87,12 +82,6 @@ namespace OpenDAL.ServiceConfig
             {
                 map["disable_config_load"] = Utilities.ToOptionString(DisableConfigLoad);
             }
-#pragma warning disable CS0618
-            if (EnableVersioning is not null)
-            {
-                map["enable_versioning"] = Utilities.ToOptionString(EnableVersioning);
-            }
-#pragma warning restore CS0618
             if (EnableVirtualHostStyle is not null)
             {
                 map["enable_virtual_host_style"] = Utilities.ToOptionString(EnableVirtualHostStyle);

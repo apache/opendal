@@ -210,6 +210,16 @@ impl<T: oio::Write> oio::Write for Observed<T> {
         result
     }
 
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
+    async fn resume(&mut self) -> Result<u64> {
+        let result = self.inner.resume().await;
+        self.bucket.observe(&result);
+        result
+    }
+
     async fn write_source(
         &mut self,
         reader: opendal_core::Reader,

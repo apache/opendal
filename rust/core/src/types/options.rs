@@ -720,9 +720,17 @@ pub struct StatOptions {
 ///
 /// See the [conditional operation specification][crate::docs::specs::conditional_operations]
 /// for the complete cross-operation contract.
-#[derive(Debug, Clone, Default, Eq, PartialEq)]
+#[derive(Clone, Default, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct WriteOptions {
+    /// Opaque checkpoint from [`crate::Writer::resume_token`]. Keep it private.
+    /// Reopen the same path with matching options and seek the source to the
+    /// new writer's position. A buffered single-shot write supplies the suffix.
+    /// Requires [`crate::Capability::write_with_resume_token`]. Missing sessions
+    /// return [`crate::ErrorKind::NotFound`]. Append conflicts with this option
+    /// ([`crate::ErrorKind::ConfigInvalid`]). Presigning and reader inputs
+    /// return [`crate::ErrorKind::Unsupported`].
+    pub resume_token: Option<String>,
     /// Sets append mode for this operation.
     ///
     /// ### Capability
@@ -1009,6 +1017,34 @@ pub struct WriteOptions {
     /// - Lower operation costs
     /// - Better utilize network bandwidth
     pub chunk: Option<usize>,
+}
+
+impl std::fmt::Debug for WriteOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WriteOptions")
+            .field(
+                "resume_token",
+                &self.resume_token.as_ref().map(|_| "<redacted>"),
+            )
+            .field("append", &self.append)
+            .field("cache_control", &self.cache_control)
+            .field("content_type", &self.content_type)
+            .field("content_disposition", &self.content_disposition)
+            .field("content_encoding", &self.content_encoding)
+            .field("content_language", &self.content_language)
+            .field("user_metadata", &self.user_metadata)
+            .field("expires", &self.expires)
+            .field("checksum", &self.checksum)
+            .field("if_match", &self.if_match)
+            .field("if_none_match", &self.if_none_match)
+            .field("if_version_match", &self.if_version_match)
+            .field("if_version_not_match", &self.if_version_not_match)
+            .field("if_not_exists", &self.if_not_exists)
+            .field("if_not_changed", &self.if_not_changed)
+            .field("concurrent", &self.concurrent)
+            .field("chunk", &self.chunk)
+            .finish()
+    }
 }
 
 /// Options for one complete source object in a composition.

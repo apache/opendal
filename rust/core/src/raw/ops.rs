@@ -660,8 +660,8 @@ impl OpPresign {
     /// # Errors
     ///
     /// Returns [`ErrorKind::Unsupported`] for an unsupported presigned operation
-    /// or option. Presigned requests cannot append, set write expiration, or
-    /// delete recursively. A presigned suffix read requires native support.
+    /// or option. Presigned requests cannot append, resume uploads, set write
+    /// expiration, or delete recursively. A presigned suffix read requires native support.
     pub fn check(&self, capability: &Capability) -> Result<()> {
         let supported = match self.operation() {
             PresignOperation::Stat(_) => capability.presign_stat(),
@@ -682,6 +682,9 @@ impl OpPresign {
                 args.check(capability)
             }
             PresignOperation::Write(args) => {
+                if args.resume_token().is_some() {
+                    return Err(new_unsupported_error(Operation::Presign, "resume_token"));
+                }
                 if args.append() {
                     return Err(new_unsupported_error(Operation::Presign, "append"));
                 }
@@ -1441,7 +1444,7 @@ impl From<options::StatOptions> for OpStat {
 }
 
 /// Arguments for `write` operation.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct OpWrite {
     concurrent: usize,
     source: Option<Arc<WriteSource>>,
@@ -1475,9 +1478,26 @@ enum WriteField {
     UserMetadata,
     Expires,
     Checksum,
+    ResumeToken,
+}
+
+impl std::fmt::Debug for OpWrite {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OpWrite")
+            .field("resume_token", &self.resume_token().map(|_| "<redacted>"))
+            .field("append", &self.append())
+            .field("concurrent", &self.concurrent)
+            .field("source", &self.source)
+            .finish_non_exhaustive()
+    }
 }
 
 impl OpWrite {
+    /// Return the opaque session to reconcile before accepting data.
+    pub fn resume_token(&self) -> Option<&str> {
+        string_value(&self.values, WriteField::ResumeToken as usize)
+    }
+
     pub(crate) fn set_source(&mut self, size: u64, options: OpWriter, target: Capability) {
         self.source = Some(Arc::new(WriteSource {
             size,
@@ -1621,6 +1641,7 @@ impl OpWrite {
             None,
             expires.as_ref().map(<[u8; 12]>::as_slice),
             checksum.as_deref(),
+            options.resume_token.as_deref().map(str::as_bytes),
         ];
         let mut lengths = fields.map(|value| value.map(<[u8]>::len));
         lengths[WriteField::UserMetadata as usize] = user_metadata
@@ -1658,13 +1679,26 @@ impl OpWrite {
     ///
     /// # Errors
     ///
-    /// Returns [`ErrorKind::Unsupported`] if any set append, expiration,
-    /// checksum, user metadata, or conditional option is not advertised by
+    /// Returns [`ErrorKind::Unsupported`] if any set append, resume token,
+    /// expiration, checksum, user metadata, or conditional option is not advertised by
     /// `capability`, or if a full-file checksum is requested on an append.
-    /// Returns [`ErrorKind::ConfigInvalid`] if expiration is supported and the
-    /// supplied duration is zero. The service checks support for the individual
+    /// Returns [`ErrorKind::ConfigInvalid`] if append and a resume token are
+    /// combined or if a supported expiration has a zero duration.
+    /// The service checks support for the individual
     /// checksum intent before performing I/O.
     pub fn check(&self, capability: &Capability) -> Result<()> {
+        if self.resume_token().is_some() {
+            if self.append() {
+                return Err(Error::new(
+                    ErrorKind::ConfigInvalid,
+                    "append and resume_token are mutually exclusive",
+                )
+                .with_operation(Operation::Write));
+            }
+            if !capability.write_with_resume_token() {
+                return Err(new_unsupported_error(Operation::Write, "resume_token"));
+            }
+        }
         if self.append() && !capability.write_can_append() {
             return Err(new_unsupported_error(Operation::Write, "append"));
         }
@@ -3617,6 +3651,30 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
+    }
+
+    #[test]
+    fn write_checkpoints_are_private_and_cannot_be_presigned() {
+        let cap = Capability::new()
+            .with_write(true)
+            .with_write_with_resume_token(true)
+            .with_presign_write(true);
+        let options = options::WriteOptions {
+            resume_token: Some("private".into()),
+            ..Default::default()
+        };
+        let (args, _) = OpWrite::from_options(&cap, options.clone()).unwrap();
+        assert_eq!(args.resume_token(), Some("private"));
+        for debug in [format!("{options:?}"), format!("{args:?}")] {
+            assert!(debug.contains("<redacted>"));
+            assert!(!debug.contains("private"));
+        }
+        assert_eq!(
+            OpPresign::from_write(&cap, options, Duration::from_secs(60))
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Unsupported
+        );
     }
 
     #[test]

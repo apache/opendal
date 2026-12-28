@@ -56,6 +56,20 @@ Add `.if_not_exists(true)` when a selected version must not overwrite an
 object recreated by another writer. This condition requires an explicit
 version.
 
+## Resume a multipart upload
+
+General-purpose buckets with no `provider` set and multipart writes enabled
+support `write_with_resume_token`. Grant `s3:ListMultipartUploadParts` to
+resume and `s3:AbortMultipartUpload` to discard a session. Configure an
+incomplete-upload lifecycle rule to clean up sessions lost before the caller
+can save a checkpoint.
+
+Save the token once `Writer::resume_token()` returns one. Reopen with the same
+path, options and stable source. S3 lists the uploaded parts before the writer
+returns. Seek to the new writer's `position()` and replay the rest, including
+any part smaller than 5 MiB and all parts after a gap. A position of zero
+requires replay from the beginning. To discard the upload, call `abort()`.
+
 ## Write verification
 
 On general-purpose AWS S3 buckets, use [`opendal_core::WriteChecksum::Any`] or

@@ -613,6 +613,15 @@ where
         self.inner.write(bs).await
     }
 
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
+    async fn resume(&mut self) -> Result<u64> {
+        self.acquire().await;
+        self.inner.resume().await
+    }
+
     async fn write_source(
         &mut self,
         reader: opendal_core::Reader,

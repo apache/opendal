@@ -679,6 +679,21 @@ impl<R: oio::Write> oio::Write for TimeoutWrapper<R> {
         .await
     }
 
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
+    async fn resume(&mut self) -> Result<u64> {
+        let fut = self.inner.resume();
+        execute_with_timeout(
+            &self.executor,
+            self.timeout,
+            TimeoutKind::Io(Operation::Write),
+            fut,
+        )
+        .await
+    }
+
     async fn write_source(
         &mut self,
         reader: opendal_core::Reader,

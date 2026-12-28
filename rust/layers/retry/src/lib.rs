@@ -1219,6 +1219,20 @@ impl<R: oio::Write, I: RetryInterceptor> oio::Write for RetryWrapper<R, I> {
         }
     }
 
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
+    async fn resume(&mut self) -> Result<u64> {
+        let mut retry = self.policy.retry_loop(RetryOperation::Write);
+        loop {
+            match self.inner.resume().await {
+                Ok(offset) => return Ok(offset),
+                Err(err) => retry.sleep_or_fail(&self.executor, err).await?,
+            }
+        }
+    }
+
     async fn write_source(
         &mut self,
         reader: opendal_core::Reader,
@@ -1586,6 +1600,7 @@ mod tests {
                 .with_read(true)
                 .with_write(true)
                 .with_write_can_multi(true)
+                .with_write_with_resume_token(true)
                 .with_delete(true)
                 .with_delete_max_size(Some(10))
                 .with_stat(true)
@@ -1635,7 +1650,7 @@ mod tests {
         }
 
         fn write(&self, _ctx: &OperationContext, _: &str, _: OpWrite) -> Result<Self::Writer> {
-            Ok(MockWriter {})
+            Ok(MockWriter::default())
         }
 
         fn list(&self, _ctx: &OperationContext, path: &str, _: OpList) -> Result<Self::Lister> {
@@ -1707,9 +1722,24 @@ mod tests {
     }
 
     #[derive(Debug, Clone, Default)]
-    struct MockWriter {}
+    struct MockWriter {
+        attempts: usize,
+    }
 
     impl oio::Write for MockWriter {
+        fn resume_token(&self) -> Result<Option<String>> {
+            Ok(Some("checkpoint".to_string()))
+        }
+
+        async fn resume(&mut self) -> Result<u64> {
+            self.attempts += 1;
+            match self.attempts {
+                1 => Err(Error::new(ErrorKind::RateLimited, "retry listing parts").set_temporary()),
+                2 => Ok(42),
+                _ => panic!("reconciliation retried after success"),
+            }
+        }
+
         async fn write(&mut self, _: Buffer) -> Result<()> {
             Ok(())
         }
@@ -1914,6 +1944,23 @@ mod tests {
         // fifth attempt.
         assert_eq!(*builder.attempt.lock().unwrap(), 4);
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn retry_resume_recovers_the_offset_before_returning_the_writer() -> Result<()> {
+        let op = test_operator(MockBuilder::default())?
+            .layer(
+                RetryLayer::new()
+                    .with_min_delay(Duration::ZERO)
+                    .with_max_times(1),
+            )
+            .layer(LoggingLayer::default());
+        let mut writer = op.writer_with("target").resume_token("checkpoint").await?;
+        assert_eq!(writer.position(), 42);
+        assert_eq!(writer.resume_token()?.as_deref(), Some("checkpoint"));
+        writer.write("abc").await?;
+        assert_eq!(writer.position(), 45);
+        writer.abort().await
     }
 
     #[tokio::test]

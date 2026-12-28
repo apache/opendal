@@ -904,29 +904,34 @@ impl GdrivePathQuery {
             url.push_str(&percent_encode_path(drive_id));
         }
 
-        let req = Request::get(&url)
-            .extension(Operation::Stat)
-            .extension(ServiceOperation("ListFiles"))
-            .body(Buffer::new())
-            .map_err(new_request_build_error)?;
-
-        let req = self.auth.sign(ctx, req).await?;
-
-        let resp = ctx.http_transport().send(req).await?;
-        let status = resp.status();
-
-        match status {
-            StatusCode::OK => {
-                let body = resp.into_body();
-                let meta: GdriveFileList =
-                    serde_json::from_reader(body.reader()).map_err(new_json_deserialize_error)?;
-
-                Ok(meta.files.into_iter().next())
+        let base_len = url.len();
+        loop {
+            let req = Request::get(&url)
+                .extension(Operation::Stat)
+                .extension(ServiceOperation("ListFiles"))
+                .body(Buffer::new())
+                .map_err(new_request_build_error)?;
+            let req = self.auth.sign(ctx, req).await?;
+            let resp = ctx.http_transport().send(req).await?;
+            if resp.status() != StatusCode::OK {
+                return Err(parse_error(
+                    ErrorContext::new(ServiceOperation("ListFiles")),
+                    resp,
+                ));
             }
-            _ => Err(parse_error(
-                ErrorContext::new(ServiceOperation("ListFiles")),
-                resp,
-            )),
+
+            let page: GdriveFileList = serde_json::from_reader(resp.into_body().reader())
+                .map_err(new_json_deserialize_error)?;
+            if let Some(file) = page.files.into_iter().next() {
+                return Ok(Some(file));
+            }
+            // Drive can return an empty page before the end of the search.
+            let Some(token) = page.next_page_token else {
+                return Ok(None);
+            };
+            url.truncate(base_len);
+            url.push_str("&pageToken=");
+            url.push_str(&percent_encode_path(&token));
         }
     }
 }
@@ -1206,7 +1211,12 @@ mod tests {
                 let query = percent_decode_path(req.uri().query().unwrap());
                 assert!(query.contains("name = 'target'") && query.contains("'root' in parents"));
                 let body = if query.contains("mimeType = 'application/vnd.google-apps.folder'") {
-                    r#"{"files":[{"id":"folder","name":"target","mimeType":"application/vnd.google-apps.folder"}]}"#
+                    if query.contains("pageToken=") {
+                        assert!(req.uri().query().unwrap().contains("pageToken=a%26b"));
+                        r#"{"files":[{"id":"folder","name":"target","mimeType":"application/vnd.google-apps.folder"}]}"#
+                    } else {
+                        r#"{"files":[],"nextPageToken":"a&b"}"#
+                    }
                 } else {
                     r#"{"nextPageToken":"more","files":[{"id":"newer","name":"target","mimeType":"text/plain"}]}"#
                 };

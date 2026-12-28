@@ -76,6 +76,42 @@ pub trait MultipartWrite: Send + Sync + Unpin + 'static {
     ///   is less than the total size.
     fn initiate_part(&self) -> impl Future<Output = Result<String>> + MaybeSend;
 
+    /// Total length for a planned pull write. Other writers reject reader input
+    /// before starting a multipart session.
+    fn source_size(&self) -> Option<u64> {
+        None
+    }
+
+    /// Upload the complete reader range in one request.
+    fn write_once_source(
+        &self,
+        _reader: crate::Reader,
+        _range: std::ops::Range<u64>,
+    ) -> impl Future<Output = Result<Metadata>> + MaybeSend {
+        async {
+            Err(Error::new(
+                ErrorKind::Unsupported,
+                "multipart writer does not support reader input",
+            ))
+        }
+    }
+
+    /// Upload a single absolute source range as one multipart part.
+    fn write_part_source(
+        &self,
+        _upload_id: &str,
+        _part_number: usize,
+        _reader: crate::Reader,
+        _range: std::ops::Range<u64>,
+    ) -> impl Future<Output = Result<MultipartPart>> + MaybeSend {
+        async {
+            Err(Error::new(
+                ErrorKind::Unsupported,
+                "multipart writer does not support reader input",
+            ))
+        }
+    }
+
     /// write_part will write a part of the data and returns the result
     /// [`MultipartPart`].
     ///
@@ -145,6 +181,10 @@ pub struct MultipartPart {
 }
 
 enum MultipartInput {
+    Source {
+        reader: crate::Reader,
+        range: std::ops::Range<u64>,
+    },
     Write(Buffer),
     Copy {
         path: String,
@@ -153,7 +193,7 @@ enum MultipartInput {
     },
 }
 
-struct WriteInput<W: MultipartWrite> {
+struct MultipartTask<W: MultipartWrite> {
     w: Arc<W>,
     executor: Executor,
     upload_id: Arc<String>,
@@ -169,10 +209,10 @@ pub struct MultipartWriter<W: MultipartWrite> {
 
     upload_id: Option<Arc<String>>,
     parts: Vec<MultipartPart>,
-    cache: Option<Buffer>,
+    cache: Option<crate::WriteInputInner>,
     next_part_number: usize,
 
-    tasks: ConcurrentTasks<WriteInput<W>, MultipartPart>,
+    tasks: ConcurrentTasks<MultipartTask<W>, MultipartPart>,
 }
 
 impl<W: MultipartWrite> MultipartWriter<W> {
@@ -193,6 +233,17 @@ impl<W: MultipartWrite> MultipartWriter<W> {
                     async move {
                         let fut = async {
                             match &input.input {
+                                MultipartInput::Source { reader, range } => {
+                                    input
+                                        .w
+                                        .write_part_source(
+                                            &input.upload_id,
+                                            input.part_number,
+                                            reader.clone(),
+                                            range.clone(),
+                                        )
+                                        .await
+                                }
                                 MultipartInput::Write(bytes) => {
                                     input
                                         .w
@@ -247,7 +298,7 @@ impl<W: MultipartWrite> MultipartWriter<W> {
 
     fn fill_cache(&mut self, bs: Buffer) {
         assert!(self.cache.is_none());
-        self.cache = Some(bs);
+        self.cache = Some(crate::WriteInputInner::Buffer(bs));
     }
 
     async fn upload_id(&mut self) -> Result<Arc<String>> {
@@ -263,7 +314,7 @@ impl<W: MultipartWrite> MultipartWriter<W> {
     async fn schedule(&mut self, upload_id: Arc<String>, input: MultipartInput) -> Result<()> {
         let part_number = self.next_part_number;
         self.tasks
-            .execute(WriteInput {
+            .execute(MultipartTask {
                 w: self.w.clone(),
                 executor: self.executor.clone(),
                 upload_id,
@@ -286,13 +337,44 @@ where
             return Ok(());
         }
 
+        let Some(crate::WriteInputInner::Buffer(bytes)) = self.cache.clone() else {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "cannot mix reader and buffer writes",
+            ));
+        };
         let upload_id = self.upload_id().await?;
-        let bytes = self.cache.clone().expect("pending write must exist");
         self.schedule(upload_id, MultipartInput::Write(bytes))
             .await?;
         self.cache = None;
         self.fill_cache(bs);
         Ok(())
+    }
+
+    async fn write_source(
+        &mut self,
+        reader: crate::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        let size = self.w.source_size().ok_or_else(|| {
+            Error::new(
+                ErrorKind::Unsupported,
+                "multipart writer does not support reader input",
+            )
+        })?;
+        if self.cache.is_some() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "cannot mix reader input with pending data",
+            ));
+        }
+        if range.end - range.start == size {
+            self.cache = Some(crate::WriteInputInner::Source(reader, range));
+            return Ok(());
+        }
+        let upload_id = self.upload_id().await?;
+        self.schedule(upload_id, MultipartInput::Source { reader, range })
+            .await
     }
 
     async fn copy_from(&mut self, path: &str, args: OpRead, range: BytesRange) -> Result<()> {
@@ -305,7 +387,7 @@ where
         }
 
         let upload_id = self.upload_id().await?;
-        if let Some(bytes) = self.cache.clone() {
+        if let Some(crate::WriteInputInner::Buffer(bytes)) = self.cache.clone() {
             self.schedule(upload_id.clone(), MultipartInput::Write(bytes))
                 .await?;
             self.cache = None;
@@ -326,20 +408,22 @@ where
         let upload_id = match self.upload_id.clone() {
             Some(v) => v,
             None => {
-                let (size, body) = match self.cache.clone() {
-                    Some(cache) => (cache.len(), cache),
-                    None => (0, Buffer::new()),
+                let meta = match self.cache.clone() {
+                    Some(crate::WriteInputInner::Source(reader, range)) => {
+                        self.w.write_once_source(reader, range).await?
+                    }
+                    Some(crate::WriteInputInner::Buffer(body)) => {
+                        self.w.write_once(body.len() as u64, body).await?
+                    }
+                    None => self.w.write_once(0, Buffer::new()).await?,
                 };
-
-                // Call write_once if there is no upload_id.
-                let meta = self.w.write_once(size as u64, body).await?;
                 // make sure to clear the cache only after write_once succeeds; otherwise, retries may fail.
                 self.cache = None;
                 return Ok(meta);
             }
         };
 
-        if let Some(cache) = self.cache.clone() {
+        if let Some(crate::WriteInputInner::Buffer(cache)) = self.cache.clone() {
             self.schedule(upload_id.clone(), MultipartInput::Write(cache))
                 .await?;
             self.cache = None;

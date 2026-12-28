@@ -30,6 +30,7 @@ use crate::types::metadata::write_user_metadata;
 use crate::{Capability, Error, ErrorKind, Metadata, Result, WriteChecksum};
 
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 #[inline]
 fn string_value(values: &CompactValues, field: usize) -> Option<&str> {
@@ -1443,12 +1444,22 @@ impl From<options::StatOptions> for OpStat {
 #[derive(Debug, Clone, Default)]
 pub struct OpWrite {
     concurrent: usize,
-    flags: u8,
+    source: Option<Arc<WriteSource>>,
     values: CompactValues,
 }
 
-const OP_WRITE_APPEND: u8 = 1;
-const OP_WRITE_IF_NOT_EXISTS: u8 = 1 << 1;
+// Writer creation is synchronous. Routing layers select the destination before
+// the operator submits the first range through the entire writer stack.
+#[derive(Debug)]
+struct WriteSource {
+    size: u64,
+    options: OpWriter,
+    // Effective request size and total limit for the last selected destination.
+    target: Mutex<(u64, Option<u64>)>,
+}
+
+const OP_WRITE_APPEND: u16 = 1;
+const OP_WRITE_IF_NOT_EXISTS: u16 = 1 << 1;
 
 #[repr(usize)]
 enum WriteField {
@@ -1467,6 +1478,53 @@ enum WriteField {
 }
 
 impl OpWrite {
+    pub(crate) fn set_source(&mut self, size: u64, options: OpWriter, target: Capability) {
+        self.source = Some(Arc::new(WriteSource {
+            size,
+            options,
+            target: Mutex::new((size.max(1), None)),
+        }));
+        self.route_source(&target);
+    }
+
+    /// Select the destination for reader input before forwarding a write to a
+    /// different service stack. Nested routes replace the previous selection.
+    /// All clones of this operation share the selection during writer creation.
+    pub fn route_source(&self, target: &Capability) {
+        let Some(source) = &self.source else {
+            return;
+        };
+        let chunk = if target.write_can_multi() {
+            source
+                .options
+                .calculate_chunk_size(target)
+                .0
+                .map(|n| n as u64)
+                .unwrap_or(source.size)
+        } else {
+            source.size
+        };
+        *source.target.lock().unwrap() = (chunk.max(1), target.write_total_max_size());
+    }
+
+    /// Returns the total source length and effective request size for a pull write.
+    pub fn source(&self) -> Option<(u64, u64)> {
+        let source = self.source.as_ref()?;
+        Some((source.size, source.target.lock().unwrap().0))
+    }
+
+    pub(crate) fn source_chunk(&self) -> Result<u64> {
+        let source = self.source.as_ref().expect("reader input");
+        let (chunk, limit) = *source.target.lock().unwrap();
+        if limit.is_some_and(|max| source.size > max) {
+            return Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "reader input exceeds destination write size limit",
+            ));
+        }
+        Ok(chunk)
+    }
+
     /// Create a new `OpWrite`.
     ///
     /// If input path is not a file path, an error will be returned.
@@ -1572,7 +1630,7 @@ impl OpWrite {
             .map_err(|err| err.with_operation(Operation::Write))?;
         let args = Self {
             concurrent: options.concurrent.max(1),
-            flags,
+            source: None,
             values: CompactValues::try_encode_with(&lengths, |field, output| match field {
                 field if field == WriteField::UserMetadata as usize => {
                     write_user_metadata(
@@ -1584,7 +1642,8 @@ impl OpWrite {
                     output.write(fields[field].expect("present field has a value"));
                 }
             })
-            .map_err(|err| err.with_operation(Operation::Write))?,
+            .map_err(|err| err.with_operation(Operation::Write))?
+            .with_flags(flags),
         };
         Ok((args, writer))
     }
@@ -1673,7 +1732,7 @@ impl OpWrite {
     /// The append is the flag to indicate that this write operation is an append operation.
     #[inline]
     pub fn append(&self) -> bool {
-        self.flags & OP_WRITE_APPEND != 0
+        self.values.flags() & OP_WRITE_APPEND != 0
     }
 
     /// Return the requested checksum verification for this write.
@@ -1694,6 +1753,12 @@ impl OpWrite {
         checksum: WriteChecksum,
         capability: &Capability,
     ) -> Result<Self> {
+        if self.source().is_some() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "streaming writes do not support checksums",
+            ));
+        }
         Self::check_checksum_value(&checksum)?;
         self.values = self
             .values
@@ -1784,7 +1849,7 @@ impl OpWrite {
     /// Get If-Not-Exist from option
     #[inline]
     pub fn if_not_exists(&self) -> bool {
-        self.flags & OP_WRITE_IF_NOT_EXISTS != 0
+        self.values.flags() & OP_WRITE_IF_NOT_EXISTS != 0
     }
 
     /// Returns whether at least one conditional option is set.
@@ -1846,6 +1911,30 @@ pub struct OpWriter {
 }
 
 impl OpWriter {
+    pub(crate) fn calculate_chunk_size(&self, cap: &Capability) -> (Option<usize>, bool) {
+        let min_size = cap
+            .write_multi_min_size()
+            .map(|size| usize::try_from(size).unwrap_or(usize::MAX));
+        let max_size = cap
+            .write_multi_max_size()
+            .map(|size| usize::try_from(size).unwrap_or(usize::MAX));
+        let option_chunk = self.chunk();
+
+        let exact = option_chunk.is_some();
+        let chunk_size = option_chunk.or(min_size).map(|mut size| {
+            if let Some(v) = max_size {
+                size = size.min(v);
+            }
+            if let Some(v) = min_size {
+                size = size.max(v);
+            }
+
+            size
+        });
+
+        (chunk_size, exact)
+    }
+
     /// Create a new `OpWriter`.
     pub fn new() -> Self {
         Self::default()

@@ -184,8 +184,24 @@ macro_rules! http_probe {
 
 impl HttpTransport for DtraceHttpTransport {
     async fn fetch(&self, request: http::Request<Buffer>) -> Result<http::Response<HttpBody>> {
+        self.observe(request, |req| self.inner.fetch(req)).await
+    }
+    async fn fetch_stream(
+        &self,
+        request: http::Request<HttpBody>,
+    ) -> Result<http::Response<HttpBody>> {
+        self.observe(request, |req| self.inner.fetch_stream(req))
+            .await
+    }
+}
+impl DtraceHttpTransport {
+    async fn observe<B, F: std::future::Future<Output = Result<http::Response<HttpBody>>>>(
+        &self,
+        request: http::Request<B>,
+        send: impl FnOnce(http::Request<B>) -> F,
+    ) -> Result<http::Response<HttpBody>> {
         http_probe!(http_request_start);
-        let response = self.inner.fetch(request).await.inspect_err(|_| {
+        let response = send(request).await.inspect_err(|_| {
             http_probe!(http_request_error);
         })?;
         http_probe!(http_request_ok, response.status().as_u16());
@@ -465,6 +481,25 @@ impl<R: oio::Write> oio::Write for DtraceWrapper<R> {
         operation_probe!(writer_write_start, c_path.as_ptr());
         self.inner
             .write(bs)
+            .await
+            .map(|_| {
+                operation_probe!(writer_write_ok, c_path.as_ptr(), len);
+            })
+            .inspect_err(|_| {
+                operation_probe!(writer_write_error, c_path.as_ptr());
+            })
+    }
+
+    async fn write_source(
+        &mut self,
+        reader: opendal_core::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        let c_path = probe_cstring(&self.path);
+        let len = range.end - range.start;
+        operation_probe!(writer_write_start, c_path.as_ptr());
+        self.inner
+            .write_source(reader, range)
             .await
             .map(|_| {
                 operation_probe!(writer_write_ok, c_path.as_ptr(), len);

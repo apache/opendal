@@ -170,3 +170,35 @@ fn chained_temporary_redirects_replay_multi_chunk_body() {
 fn chained_permanent_redirects_replay_multi_chunk_body() {
     assert_replays(multi_chunk_body(), 2, StatusCode::PERMANENT_REDIRECT);
 }
+
+#[test]
+fn streaming_reopens_the_same_range_on_redirect() {
+    let (endpoint, server) = serve(2, StatusCode::TEMPORARY_REDIRECT, b"segment".to_vec());
+    let runtime = compio::runtime::Runtime::new().unwrap();
+    runtime
+        .block_on(compio::time::timeout(TIMEOUT, async {
+            let transport = HttpTransporter::new(CyperTransport::new());
+            let src =
+                opendal_core::Operator::new(opendal_core::services::Memory::default()).unwrap();
+            src.write("input", "prefix-segment-tail").await.unwrap();
+            let response = opendal_core::raw::send_write_source(
+                &transport,
+                src.reader("input").await.unwrap(),
+                7..14,
+                format!("{endpoint}/hop0").parse().unwrap(),
+                |uri, credentials| async move {
+                    assert!(credentials);
+                    Ok(Request::put(uri)
+                        .header(CONTENT_LENGTH, 7)
+                        .body(Buffer::new())
+                        .unwrap())
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(response.into_body().to_bytes(), "ok");
+        }))
+        .unwrap();
+    server.join().unwrap();
+}

@@ -422,6 +422,7 @@ struct CloseFaultBuilder {
     fs_root: Option<String>,
     fail_next_close: bool,
     pending_next_close: bool,
+    stall_after_commit: bool,
     recursive_delete: Option<Arc<RecursiveDeleteState>>,
     buffered_delete: Option<Arc<RecursiveDeleteState>>,
     stat_gate: Option<(String, Arc<Notify>, Arc<Notify>)>,
@@ -439,6 +440,7 @@ impl Builder for CloseFaultBuilder {
         Ok(CloseFaultService {
             inner,
             fail_next_close: Arc::new(AtomicBool::new(self.fail_next_close)),
+            stall_after_commit: self.stall_after_commit,
             pending_next_close: Arc::new(AtomicBool::new(self.pending_next_close)),
             recursive_delete: self.recursive_delete,
             buffered_delete: self.buffered_delete,
@@ -453,6 +455,7 @@ struct CloseFaultService {
     inner: Servicer,
     fail_next_close: Arc<AtomicBool>,
     pending_next_close: Arc<AtomicBool>,
+    stall_after_commit: bool,
     recursive_delete: Option<Arc<RecursiveDeleteState>>,
     buffered_delete: Option<Arc<RecursiveDeleteState>>,
     stat_gate: Option<(String, Arc<Notify>, Arc<Notify>)>,
@@ -463,6 +466,7 @@ struct CloseFaultWriter {
     inner: oio::Writer,
     fail_next_close: Arc<AtomicBool>,
     pending_next_close: Arc<AtomicBool>,
+    stall_after_commit: bool,
 }
 
 impl oio::Write for CloseFaultWriter {
@@ -477,7 +481,11 @@ impl oio::Write for CloseFaultWriter {
         if self.fail_next_close.swap(false, Ordering::SeqCst) {
             return Err(Error::new(ErrorKind::Unexpected, "injected close failure").set_temporary());
         }
-        self.inner.close().await
+        let metadata = self.inner.close().await?;
+        if self.stall_after_commit {
+            std::future::pending::<()>().await;
+        }
+        Ok(metadata)
     }
 
     async fn abort(&mut self) -> Result<()> {
@@ -581,6 +589,7 @@ impl Service for CloseFaultService {
             inner: self.inner.write(ctx, path, args)?,
             fail_next_close: self.fail_next_close.clone(),
             pending_next_close: self.pending_next_close.clone(),
+            stall_after_commit: self.stall_after_commit,
         })
     }
 
@@ -1490,6 +1499,23 @@ async fn aborted_append_write_evicts_cached_entry() {
 
     assert!(!cache2.contains(&key));
     assert_eq!(op2.read("log.txt").await.unwrap().to_vec(), b"hello world");
+}
+
+#[tokio::test]
+async fn cancelled_close_after_commit_evicts_cached_entry() -> Result<()> {
+    let (op, cache) = fault_operator(CloseFaultBuilder {
+        stall_after_commit: true,
+        ..Default::default()
+    })
+    .await;
+    let key = unversioned_key("object");
+    cache.insert(key.clone(), FoyerValue(Buffer::from("old")));
+    assert_eq!(op.read("object").await?.to_vec(), b"old");
+    let mut writer = op.writer("object").await?;
+    writer.write("new").await?;
+    assert!(futures::poll!(Box::pin(writer.close())).is_pending());
+    assert_eq!(op.read("object").await?.to_vec(), b"new");
+    Ok(())
 }
 
 #[tokio::test]

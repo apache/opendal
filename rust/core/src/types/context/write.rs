@@ -85,32 +85,8 @@ impl WriteContext {
         &self.options
     }
 
-    /// Calculate the chunk size for this write process.
-    ///
-    /// Returns the chunk size and if the chunk size is exact.
     fn calculate_chunk_size(&self) -> (Option<usize>, bool) {
-        let cap = self.srv.capability();
-        let min_size = cap
-            .write_multi_min_size()
-            .map(|size| usize::try_from(size).unwrap_or(usize::MAX));
-        let max_size = cap
-            .write_multi_max_size()
-            .map(|size| usize::try_from(size).unwrap_or(usize::MAX));
-        let option_chunk = self.options().chunk();
-
-        let exact = option_chunk.is_some();
-        let chunk_size = option_chunk.or(min_size).map(|mut size| {
-            if let Some(v) = max_size {
-                size = size.min(v);
-            }
-            if let Some(v) = min_size {
-                size = size.max(v);
-            }
-
-            size
-        });
-
-        (chunk_size, exact)
+        self.options.calculate_chunk_size(&self.srv.capability())
     }
 
     fn read_context(&self, path: &str, args: OpRead, options: OpReader) -> Result<ReadContext> {

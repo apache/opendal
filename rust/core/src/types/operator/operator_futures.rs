@@ -850,7 +850,7 @@ impl<F: Future<Output = Result<Reader>>> FutureReader<F> {
 /// [`Operator::write_with`] returns this future.
 ///
 /// Use its methods to configure the operation before awaiting it.
-pub type FutureWrite<F> = OperatorFuture<(options::WriteOptions, Buffer), Metadata, F>;
+pub type FutureWrite<F> = OperatorFuture<(options::WriteOptions, WriteInput), Metadata, F>;
 
 impl<F: Future<Output = Result<Metadata>>> FutureWrite<F> {
     /// Sets append mode for this write request.

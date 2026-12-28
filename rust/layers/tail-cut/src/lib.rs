@@ -625,6 +625,21 @@ impl<R: oio::Write> oio::Write for TailCutWrapper<R> {
             .await
     }
 
+    async fn write_source(
+        &mut self,
+        reader: opendal_core::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        self.state
+            .with_deadline(
+                &self.executor,
+                StatKey::Write(Some(range.end - range.start)),
+                DeadlineKind::BufferedIo,
+                self.inner.write_source(reader, range),
+            )
+            .await
+    }
+
     async fn copy_from(&mut self, path: &str, args: OpRead, range: BytesRange) -> Result<()> {
         self.state
             .with_deadline(

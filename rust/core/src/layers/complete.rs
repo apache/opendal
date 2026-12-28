@@ -584,6 +584,39 @@ impl oio::Write for CompleteWriter {
         Ok(())
     }
 
+    async fn write_source(
+        &mut self,
+        reader: crate::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        let len = range.end - range.start;
+
+        // The writer stays in the state while the write runs, so a canceled
+        // write never loses it.
+        let result = match &mut self.state {
+            State::Open(writer) | State::Written(writer) | State::Failed(writer) => {
+                writer.write_source(reader, range).await
+            }
+            State::Closed => {
+                return Err(Error::new(
+                    ErrorKind::Unexpected,
+                    "writer has been closed or aborted",
+                ));
+            }
+        };
+
+        let state = self.take_state();
+        self.state = if result.is_ok() {
+            state.written()
+        } else {
+            state.failed()
+        };
+        result?;
+        self.size += len;
+
+        Ok(())
+    }
+
     async fn copy_from(&mut self, path: &str, args: OpRead, range: BytesRange) -> Result<()> {
         // The writer stays in the state while the copy runs, so a canceled copy
         // never loses it.

@@ -32,6 +32,20 @@ pub trait Write: Unpin + Send + Sync {
     /// must return an error instead of treating a partial write as success.
     fn write(&mut self, bs: Buffer) -> impl Future<Output = Result<()>> + MaybeSend;
 
+    /// Accept one complete absolute range. Retries resubmit only this range.
+    fn write_source(
+        &mut self,
+        _reader: crate::Reader,
+        _range: std::ops::Range<u64>,
+    ) -> impl Future<Output = Result<()>> + MaybeSend {
+        async {
+            Err(Error::new(
+                ErrorKind::Unsupported,
+                "writer does not support reader input",
+            ))
+        }
+    }
+
     /// Copy one absolute bounded source range into this writer.
     ///
     /// Callers invoke this operation only when the composed service declares
@@ -85,6 +99,19 @@ impl Write for () {
 pub trait WriteDyn: Unpin + Send + Sync {
     /// The dyn version of [`Write::write`].
     fn write_dyn(&mut self, bs: Buffer) -> BoxedFuture<'_, Result<()>>;
+    /// Object-safe counterpart to [`Write::write_source`].
+    fn write_source_dyn(
+        &mut self,
+        _reader: crate::Reader,
+        _range: std::ops::Range<u64>,
+    ) -> BoxedFuture<'_, Result<()>> {
+        Box::pin(async {
+            Err(Error::new(
+                ErrorKind::Unsupported,
+                "writer does not support reader input",
+            ))
+        })
+    }
 
     /// The dyn version of [`Write::copy_from`].
     fn copy_from_dyn<'a>(
@@ -104,6 +131,13 @@ pub trait WriteDyn: Unpin + Send + Sync {
 impl<T: Write + ?Sized> WriteDyn for T {
     fn write_dyn(&mut self, bs: Buffer) -> BoxedFuture<'_, Result<()>> {
         Box::pin(self.write(bs))
+    }
+    fn write_source_dyn(
+        &mut self,
+        reader: crate::Reader,
+        range: std::ops::Range<u64>,
+    ) -> BoxedFuture<'_, Result<()>> {
+        Box::pin(self.write_source(reader, range))
     }
 
     fn copy_from_dyn<'a>(
@@ -127,6 +161,13 @@ impl<T: Write + ?Sized> WriteDyn for T {
 impl<T: WriteDyn + ?Sized> Write for Box<T> {
     async fn write(&mut self, bs: Buffer) -> Result<()> {
         self.deref_mut().write_dyn(bs).await
+    }
+    async fn write_source(
+        &mut self,
+        reader: crate::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        self.deref_mut().write_source_dyn(reader, range).await
     }
 
     async fn copy_from(&mut self, path: &str, args: OpRead, range: BytesRange) -> Result<()> {

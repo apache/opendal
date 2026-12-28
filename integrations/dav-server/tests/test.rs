@@ -39,8 +39,8 @@ use opendal_core::{
 use std::fs;
 use std::io::SeekFrom;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[tokio::test]
@@ -1513,6 +1513,16 @@ impl oio::Copy for CopyFromInnerCopier {
 #[derive(Debug)]
 struct MemoryWithCopyService {
     inner: Servicer,
+    listing: Option<Vec<oio::Entry>>,
+    stats: Mutex<Vec<String>>,
+}
+
+struct TestLister(std::vec::IntoIter<oio::Entry>);
+
+impl oio::List for TestLister {
+    async fn next(&mut self) -> opendal_core::Result<Option<oio::Entry>> {
+        Ok(self.0.next())
+    }
 }
 
 impl Service for MemoryWithCopyService {
@@ -1552,6 +1562,9 @@ impl Service for MemoryWithCopyService {
         path: &str,
         args: OpStat,
     ) -> opendal_core::Result<RpStat> {
+        if self.listing.is_some() {
+            self.stats.lock().unwrap().push(path.to_owned());
+        }
         self.inner.stat_dyn(ctx, path, args).await
     }
 
@@ -1583,6 +1596,9 @@ impl Service for MemoryWithCopyService {
         path: &str,
         args: OpList,
     ) -> opendal_core::Result<Self::Lister> {
+        if let Some(entries) = &self.listing {
+            return Ok(Box::new(TestLister(entries.clone().into_iter())));
+        }
         self.inner.list_dyn(ctx, path, args)
     }
 
@@ -1643,7 +1659,11 @@ fn memory_without_stat_dir_simulation() -> Result<Operator> {
     let raw_mem = Arc::new(opendal_core::Builder::build(
         opendal::services::Memory::default(),
     )?) as Servicer;
-    let service = Arc::new(MemoryWithCopyService { inner: raw_mem }) as Servicer;
+    let service = Arc::new(MemoryWithCopyService {
+        inner: raw_mem,
+        listing: None,
+        stats: Mutex::default(),
+    }) as Servicer;
     Ok(Operator::from_parts(OperationContext::default(), service)
         .layer(opendal_core::layers::SimulateLayer::default().with_stat_dir(false)))
 }
@@ -1656,6 +1676,89 @@ fn propfind_hrefs(xml: &[u8]) -> Result<Vec<String>> {
         .filter(|node| node.tag_name().name() == "href")
         .filter_map(|node| node.text().map(ToOwned::to_owned))
         .collect())
+}
+
+#[tokio::test]
+async fn test_propfind_reuses_only_complete_file_metadata_when_enabled() -> Result<()> {
+    let time = opendal_core::raw::Timestamp::from_millisecond(1_700_000_000_123)?;
+    let mut file = MetadataBuilder::file(0);
+    file.last_modified(time).etag("\"listed\"");
+    let mut no_tag = MetadataBuilder::file(1);
+    no_tag.last_modified(time);
+    let mut no_time = MetadataBuilder::file(1);
+    no_time.etag("tag");
+    let mut weak = MetadataBuilder::file(1);
+    weak.last_modified(time).etag("W/\"weak\"");
+    let service = Arc::new(MemoryWithCopyService {
+        inner: Arc::new(opendal_core::Builder::build(
+            opendal::services::Memory::default(),
+        )?),
+        listing: Some(vec![
+            oio::Entry::new("empty file", file.build()),
+            oio::Entry::new("no-tag", no_tag.build()),
+            oio::Entry::new("no-time", no_time.build()),
+            oio::Entry::new("weak", weak.build()),
+            oio::Entry::new("implicit/", MetadataBuilder::dir().build()),
+        ]),
+        stats: Mutex::default(),
+    });
+    let op = Operator::from_parts(OperationContext::default(), service.clone());
+    for path in ["no-tag", "no-time", "weak"] {
+        op.write(path, "abc").await?;
+    }
+    let fs = OpendalFs::new_with_list_metadata(op.clone());
+    let dav = DavHandler::builder().filesystem(fs.clone()).build_handler();
+    let req = Request::builder()
+        .method("PROPFIND")
+        .uri("/")
+        .header("Depth", "1")
+        .body(Body::empty())?;
+    let (status, body) = dav_request(&dav, req).await?;
+    assert_eq!(status, StatusCode::MULTI_STATUS);
+    assert_eq!(
+        propfind_hrefs(&body)?,
+        [
+            "/",
+            "/empty%20file",
+            "/no-tag",
+            "/no-time",
+            "/weak",
+            "/implicit/"
+        ]
+    );
+    let xml = std::str::from_utf8(&body)?;
+    assert!(xml.contains("<D:getetag>\"listed\"</D:getetag>"), "{xml}");
+    assert!(
+        xml.contains("<D:getlastmodified>Tue, 14 Nov 2023 22:13:20 GMT</D:getlastmodified>"),
+        "{xml}"
+    );
+    assert!(
+        xml.contains("<D:getcontentlength>0</D:getcontentlength>"),
+        "{xml}"
+    );
+    assert_eq!(
+        xml.matches("<D:getcontentlength>3</D:getcontentlength>")
+            .count(),
+        3
+    );
+    assert_eq!(
+        *service.stats.lock().unwrap(),
+        ["/", "no-tag", "no-time", "weak", "implicit/"]
+    );
+
+    // The listed file has since disappeared. Only opted-in Data reads can still see it.
+    let default = OpendalFs { op };
+    let root = DavPath::new("/")?;
+    for (adapter, mode) in [
+        (&default as &dyn DavFileSystem, ReadDirMeta::Data),
+        (fs.as_ref(), ReadDirMeta::DataSymlink),
+        (fs.as_ref(), ReadDirMeta::None),
+    ] {
+        let mut entries = adapter.read_dir(&root, mode).await?;
+        let entry = entries.try_next().await?.unwrap();
+        assert_eq!(entry.metadata().await.unwrap_err(), FsError::NotFound);
+    }
+    Ok(())
 }
 
 #[tokio::test]

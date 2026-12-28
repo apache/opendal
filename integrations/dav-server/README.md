@@ -46,6 +46,21 @@ async fn test() -> Result<()> {
 }
 ```
 
+## Directory listing metadata
+
+`OpendalFs::new(op)` checks each child with `stat`. If your application
+authorizes access to the metadata in a listing, you can use
+`OpendalFs::new_with_list_metadata(op)` to avoid a request per file during
+ordinary `PROPFIND` and directory index requests.
+
+This option uses the listed file length, modification time and strong ETag
+together. A file can still appear if it changes, disappears or becomes
+inaccessible after listing. LIST and HEAD can also differ in timestamp
+precision or permissions. Keep the default if you rely on per-file checks.
+
+Directories, incomplete entries, direct lookups and traversals that request
+symlink metadata still use `stat`.
+
 ## Branding
 
 The first and most prominent mentions must use the full form: **Apache OpenDAL™** of the name for any individual usage (webpage, handout, slides, etc.) Depending on the context and writing style, you should use the full form of the name sufficiently often to ensure that readers clearly understand the association of both the OpenDAL project and the OpenDAL software product to the ASF as the parent organization.

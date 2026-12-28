@@ -31,15 +31,17 @@ pub struct OpendalStream {
     op: Operator,
     lister: Lister,
     path: String,
+    use_list_metadata: bool,
 }
 
 impl OpendalStream {
     /// Create a new opendal stream.
-    pub fn new(op: Operator, lister: Lister, p: &str) -> Self {
+    pub fn new(op: Operator, lister: Lister, p: &str, use_list_metadata: bool) -> Self {
         OpendalStream {
             op,
             lister,
             path: normalize_path(p),
+            use_list_metadata,
         }
     }
 }
@@ -56,7 +58,11 @@ impl Stream for OpendalStream {
                     if entry.path() == dav_stream.path {
                         continue;
                     }
-                    let webdav_entry = OpendalDirEntry::new(dav_stream.op.clone(), entry);
+                    let webdav_entry = OpendalDirEntry {
+                        op: dav_stream.op.clone(),
+                        dir_entry: entry,
+                        use_list_metadata: dav_stream.use_list_metadata,
+                    };
                     return Ready(Some(Ok(Box::new(webdav_entry) as Box<dyn DavDirEntry>)));
                 }
                 None => return Ready(None),
@@ -69,13 +75,7 @@ impl Stream for OpendalStream {
 pub struct OpendalDirEntry {
     op: Operator,
     dir_entry: Entry,
-}
-
-impl OpendalDirEntry {
-    /// Create a new opendal dir entry.
-    pub fn new(op: Operator, dir_entry: Entry) -> Self {
-        OpendalDirEntry { dir_entry, op }
-    }
+    use_list_metadata: bool,
 }
 
 impl DavDirEntry for OpendalDirEntry {
@@ -89,20 +89,19 @@ impl DavDirEntry for OpendalDirEntry {
 
     fn metadata(&self) -> dav_server::fs::FsFuture<'_, Box<dyn DavMetaData>> {
         async move {
-            match self.op.stat(self.dir_entry.path()).await {
-                Ok(metadata) => {
-                    Ok(Box::new(OpendalMetaData::new(metadata)) as Box<dyn DavMetaData>)
+            let listed = self.dir_entry.metadata();
+            let metadata = if self.use_list_metadata && OpendalMetaData::can_use_listing(listed) {
+                listed.clone()
+            } else {
+                match self.op.stat(self.dir_entry.path()).await {
+                    Ok(metadata) => metadata,
+                    Err(err) if err.kind() == ErrorKind::NotFound && listed.is_dir() => {
+                        listed.clone()
+                    }
+                    Err(err) => return Err(convert_error(err)),
                 }
-                Err(err)
-                    if err.kind() == ErrorKind::NotFound && self.dir_entry.metadata().is_dir() =>
-                {
-                    Ok(
-                        Box::new(OpendalMetaData::new(self.dir_entry.metadata().clone()))
-                            as Box<dyn DavMetaData>,
-                    )
-                }
-                Err(err) => Err(convert_error(err)),
-            }
+            };
+            Ok(Box::new(OpendalMetaData::new(metadata)) as Box<dyn DavMetaData>)
         }
         .boxed()
     }

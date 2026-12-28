@@ -64,8 +64,11 @@ use super::utils::{convert_error, dir_exists, implicit_dir_exists};
 ///     Ok(())
 /// }
 /// ```
+pub type OpendalFs = FileSystem<false>;
+
+// Keep `OpendalFs { op }` usable without an extra field or type annotation.
 #[derive(Clone)]
-pub struct OpendalFs {
+pub struct FileSystem<const USE_LIST_METADATA: bool> {
     pub op: Operator,
 }
 
@@ -75,6 +78,19 @@ impl OpendalFs {
         Box::new(OpendalFs { op })
     }
 
+    /// Use complete file metadata from directory listings for [`ReadDirMeta::Data`].
+    ///
+    /// Enable this only when listing a file authorizes disclosing its metadata.
+    /// PROPFIND and directory indexes can show the listed version even if a
+    /// subsequent `stat` would fail or return a different timestamp or version.
+    /// Direct lookups, directories and files missing a modification time or
+    /// usable strong ETag still use `stat`.
+    pub fn new_with_list_metadata(op: Operator) -> Box<impl DavFileSystem + Clone> {
+        Box::new(FileSystem::<true> { op })
+    }
+}
+
+impl<const USE_LIST_METADATA: bool> FileSystem<USE_LIST_METADATA> {
     fn fs_path(&self, path: &DavPath) -> Result<String, FsError> {
         String::from_utf8(path.as_bytes().to_vec())
             .map(|path| normalize_path(path.as_str()))
@@ -118,7 +134,7 @@ impl OpendalFs {
     }
 }
 
-impl DavFileSystem for OpendalFs {
+impl<const USE_LIST_METADATA: bool> DavFileSystem for FileSystem<USE_LIST_METADATA> {
     fn open<'a>(
         &'a self,
         path: &'a DavPath,
@@ -135,15 +151,13 @@ impl DavFileSystem for OpendalFs {
     fn read_dir<'a>(
         &'a self,
         path: &'a DavPath,
-        _meta: ReadDirMeta,
+        meta: ReadDirMeta,
     ) -> FsFuture<'a, FsStream<Box<dyn DavDirEntry>>> {
         async move {
             let path = self.fs_dir_path(path)?;
-            self.op
-                .lister(path.as_str())
-                .await
-                .map(|lister| OpendalStream::new(self.op.clone(), lister, path.as_str()).boxed())
-                .map_err(convert_error)
+            let lister = self.op.lister(&path).await.map_err(convert_error)?;
+            let use_list_metadata = USE_LIST_METADATA && meta == ReadDirMeta::Data;
+            Ok(OpendalStream::new(self.op.clone(), lister, &path, use_list_metadata).boxed())
         }
         .boxed()
     }

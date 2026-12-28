@@ -442,6 +442,23 @@ public class AsyncOperator extends NativeObject {
         return AsyncRegistry.take(requestId);
     }
 
+    /**
+     * Copies a file with the supplied options.
+     *
+     * @param sourcePath the path of the source file
+     * @param targetPath the path of the destination file
+     * @param options the copy options
+     * @return a future that completes exceptionally with an {@link OpenDALException}
+     *     if options are invalid, an option is unsupported, a condition fails, or the copy fails
+     * @see CopyOptions
+     */
+    public CompletableFuture<Void> copy(String sourcePath, String targetPath, CopyOptions options) {
+        Objects.requireNonNull(options, "options");
+        final long requestId =
+                withOperatorAndExecutor((op, exec) -> copyWithOptions(op, exec, sourcePath, targetPath, options));
+        return AsyncRegistry.take(requestId);
+    }
+
     public CompletableFuture<Void> rename(String sourcePath, String targetPath) {
         final long requestId = withOperatorAndExecutor((op, exec) -> rename(op, exec, sourcePath, targetPath));
         return AsyncRegistry.take(requestId);
@@ -516,6 +533,9 @@ public class AsyncOperator extends NativeObject {
     private static native long createDir(long nativeHandle, long executorHandle, String path);
 
     private static native long copy(long nativeHandle, long executorHandle, String sourcePath, String targetPath);
+
+    private static native long copyWithOptions(
+            long nativeHandle, long executorHandle, String sourcePath, String targetPath, CopyOptions options);
 
     private static native long rename(long nativeHandle, long executorHandle, String sourcePath, String targetPath);
 

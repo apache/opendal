@@ -295,6 +295,28 @@ op.rename("old.txt", "new.txt");
 Both require a service that supports them; see
 [capability checks](./05-production.md#capability-checks).
 
+Pass `CopyOptions` to `Operator.copy` or `AsyncOperator.copy` to guard the
+destination, select a source version, or replace destination metadata.
+
+```java
+import java.util.Collections;
+import org.apache.opendal.CopyOptions;
+
+CopyOptions options = CopyOptions.builder()
+        .ifNotExists(true)
+        .replaceMetadata(true)
+        .contentType("text/csv")
+        .userMetadata(Collections.singletonMap("owner", "analytics"))
+        .build();
+op.copy("staging/report.csv", "published/report.csv", options);
+```
+
+Conditions check the destination file, never the source. An existing destination
+with `ifNotExists(true)` fails with `ConditionNotMatch`, and unsupported options
+fail with `Unsupported`. Metadata fields such as `contentType`, `contentLanguage`,
+and `userMetadata` require `replaceMetadata(true)`; supplying them without it
+fails with `ConfigInvalid`.
+
 To publish a staged file only if the destination is free, pass `RenameOptions`
 to `Operator.rename` or `AsyncOperator.rename`.
 

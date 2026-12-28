@@ -139,6 +139,25 @@ const JAVA_OPTIONS_FIELDS: &[OptionsSpec] = {
 
     &[
         OptionsSpec {
+            name: "CopyOptions",
+            fields: &[
+                ("if_not_exists", Bool),
+                ("if_match", OptionString),
+                ("if_none_match", OptionString),
+                ("if_version_match", OptionString),
+                ("if_version_not_match", OptionString),
+                ("if_not_changed", OptionMetadata),
+                ("source_version", OptionString),
+                ("replace_metadata", Bool),
+                ("user_metadata", OptionStringMap),
+                ("content_type", OptionString),
+                ("content_language", OptionString),
+                ("source_content_length_hint", OptionU64),
+                ("concurrent", Usize),
+                ("chunk", OptionUsize),
+            ],
+        },
+        OptionsSpec {
             name: "DeleteOptions",
             fields: &[
                 ("version", OptionString),
@@ -596,6 +615,17 @@ const INSTANT_RANGE_JAVADOC: &str = concat!(
 
 fn option_class_details(name: &str) -> Vec<String> {
     let mut details = match name {
+        "CopyOptions" => vec![
+            concat!(
+                "All supplied conditions must hold for the copy to proceed, and each checks the destination file, never the source. ",
+                "Unsupported options fail with {@link OpenDALException.Code#Unsupported}. ",
+                "Failed conditions fail with {@link OpenDALException.Code#ConditionNotMatch}. ",
+                "A missing source fails with {@link OpenDALException.Code#NotFound}. ",
+                "Invalid execution values, {@link #ifNotChanged} without identity, or metadata fields supplied without ",
+                "{@link #replaceMetadata} fail with {@link OpenDALException.Code#ConfigInvalid}."
+            ),
+            r#"See the <a href="https://opendal.apache.org/docs/specifications/conditional-operations/">conditional operation specification</a> for the complete cross-operation contract."#,
+        ],
         "DeleteOptions" => vec![concat!(
             "All supplied conditions must hold for deletion to proceed. ",
             "Unsupported options fail with {@link OpenDALException.Code#Unsupported}. ",
@@ -811,11 +841,13 @@ fn option_field_javadoc(
     match (spec.name, name) {
         ("RenameOptions", "if_not_exists")
         | ("RestoreOptions", _)
-        | ("DeleteOptions" | "WriteOptions", "if_not_changed") => details.extend(paragraphs()
+        | ("CopyOptions", "replace_metadata" | "user_metadata" | "content_type" | "content_language")
+        | ("CopyOptions" | "DeleteOptions" | "WriteOptions", "if_not_changed") => details.extend(paragraphs()
             .skip(1)
             .filter(|paragraph| !paragraph.is_empty())
             .map(render)),
-        ("DeleteOptions", "recursive")
+        ("CopyOptions", "source_version")
+        | ("DeleteOptions", "recursive")
         | ("WriteOptions", "content_language")
         | (_, "version" | "if_match" | "if_none_match" | "if_version_match" | "if_version_not_match"
             | "if_modified_since" | "if_unmodified_since" | "if_not_exists"
@@ -824,6 +856,42 @@ fn option_field_javadoc(
                 details.push(render(paragraph));
             }
         }
+        ("CopyOptions", "source_content_length_hint") => {
+            details.push(concat!(
+                "The default of {@code -1L} leaves the hint unset. Use {@code 0L} for an empty source object. ",
+                "Values below {@code -1L} fail with {@link OpenDALException.Code#ConfigInvalid}."
+            ).to_owned());
+            details.extend(
+                paragraphs()
+                    .skip(1)
+                    .filter(|paragraph| !paragraph.is_empty())
+                    .map(render),
+            );
+        }
+        ("CopyOptions", "concurrent") => details.extend([
+            concat!(
+                "This is a best-effort execution option. Services that cannot split copy into concurrent ",
+                "server-side tasks can ignore it."
+            ).to_owned(),
+            concat!(
+                "Defaults to {@code 1}. Values less than or equal to {@code 0}, or too large for the ",
+                "native platform's unsigned pointer-sized integer, fail with ",
+                "{@link OpenDALException.Code#ConfigInvalid}."
+            ).to_owned(),
+        ]),
+        ("CopyOptions", "chunk") => details.extend([
+            concat!(
+                "This is a best-effort execution option. Services that support server-side segmented copy ",
+                "can use it as the target size for each copy step. Services that cannot split copy ",
+                "operations can ignore it."
+            ).to_owned(),
+            concat!(
+                "The default of {@code -1L} uses the service's default chunk size. ",
+                "Positive values set the chunk size in bytes and must fit the native platform's ",
+                "unsigned pointer-sized integer. {@code 0L}, other negative values, and values that ",
+                "do not fit fail with {@link OpenDALException.Code#ConfigInvalid}."
+            ).to_owned(),
+        ]),
         ("ListOptions", "glob") => {
             details.extend(paragraphs().nth(1).map(render));
             details.push(concat!(
@@ -1227,6 +1295,10 @@ mod tests {
     fn test_options_fields_follow_java_order() {
         let expected = [
             (
+                "CopyOptions",
+                "ifNotExists ifMatch ifNoneMatch ifVersionMatch ifVersionNotMatch ifNotChanged sourceVersion replaceMetadata userMetadata contentType contentLanguage sourceContentLengthHint concurrent chunk",
+            ),
+            (
                 "DeleteOptions",
                 "version recursive ifMatch ifNoneMatch ifVersionMatch ifVersionNotMatch ifNotChanged",
             ),
@@ -1283,7 +1355,7 @@ mod tests {
             let rendered = template.render(context! { class => Serde(class) }).unwrap();
             let (declaration, modifiers) = match name {
                 "StatOptions" => ("public class", "private"),
-                "ReaderOptions" | "RenameOptions" | "RestoreOptions" => {
+                "CopyOptions" | "ReaderOptions" | "RenameOptions" | "RestoreOptions" => {
                     ("public final class", "public final")
                 }
                 _ => ("public class", "public final"),
@@ -1421,6 +1493,130 @@ mod tests {
             }
 
             match class.name {
+                "CopyOptions" => {
+                    assert_doc(
+                        "class",
+                        class_doc,
+                        &[
+                            "for the copy to proceed, and each checks the destination file, never the source.",
+                            "A missing source fails with {@link OpenDALException.Code#NotFound}.",
+                            "Invalid execution values, {@link #ifNotChanged} without identity, or metadata fields supplied without {@link #replaceMetadata} fail with {@link OpenDALException.Code#ConfigInvalid}.",
+                            "https://opendal.apache.org/docs/specifications/conditional-operations/",
+                        ],
+                    );
+                    assert!(rendered.contains("import java.util.Map;"));
+                    assert!(rendered.contains("public final long sourceContentLengthHint = -1L;"));
+                    assert!(rendered.contains("public final int concurrent = 1;"));
+                    assert!(rendered.contains("public final long chunk = -1L;"));
+                    assert_field(
+                        "ifNotExists",
+                        &[
+                            "An existing destination file fails the copy with {@link OpenDALException.Code#ConditionNotMatch}.",
+                            "@see Capability#copyWithIfNotExists",
+                        ],
+                    );
+                    assert_field(
+                        "ifMatch",
+                        &[
+                            "or a missing destination file, fails the copy with {@link OpenDALException.Code#ConditionNotMatch}.",
+                            "@see Capability#copyWithIfMatch",
+                        ],
+                    );
+                    assert_field(
+                        "ifNoneMatch",
+                        &[
+                            "fails the copy with {@link OpenDALException.Code#ConditionNotMatch}.",
+                            "@see Capability#copyWithIfNoneMatch",
+                        ],
+                    );
+                    assert_field(
+                        "ifVersionMatch",
+                        &[
+                            "or a missing destination file, fails the copy with {@link OpenDALException.Code#ConditionNotMatch}.",
+                            "@see Capability#copyWithIfVersionMatch",
+                        ],
+                    );
+                    assert_field(
+                        "ifVersionNotMatch",
+                        &[
+                            "fails the copy with {@link OpenDALException.Code#ConditionNotMatch}.",
+                            "When no destination file exists, no portable behavior is defined.",
+                            "@see Capability#copyWithIfVersionNotMatch",
+                        ],
+                    );
+                    assert_field(
+                        "ifNotChanged",
+                        &[
+                            "Pass metadata previously returned by OpenDAL for the destination path.",
+                            "A changed or missing destination file fails the copy with {@link OpenDALException.Code#ConditionNotMatch}, as does combining this option with a conflicting {@link #ifMatch} or {@link #ifVersionMatch} value.",
+                            "{@link OpenDALException.Code#Unsupported} when the service does not support the derived primitive condition",
+                            "{@link OpenDALException.Code#ConfigInvalid} when the metadata contains neither a version nor a non-weak ETag.",
+                        ],
+                    );
+                    assert_field(
+                        "sourceVersion",
+                        &[
+                            "selects which stored version of the source the copy reads; it is not a condition on the destination file.",
+                            "@see Capability#copyWithSourceVersion",
+                        ],
+                    );
+                    assert_field(
+                        "replaceMetadata",
+                        &[
+                            "When enabled, the copy uses the supplied metadata and resets omitted fields to service defaults or leaves them unset.",
+                            "The operation returns {@link OpenDALException.Code#Unsupported} when enabled without {@link Capability#copyWithReplaceMetadata}.",
+                            "It returns {@link OpenDALException.Code#ConfigInvalid} if any metadata option is supplied while this flag is {@code false}.",
+                            "@see Capability#copyWithReplaceMetadata",
+                        ],
+                    );
+                    assert_field(
+                        "userMetadata",
+                        &[
+                            "Requires {@link #replaceMetadata}.",
+                            "{@link OpenDALException.Code#Unsupported} without {@link Capability#copyWithUserMetadata}, even for an empty map.",
+                            "@see Capability#copyWithUserMetadata",
+                        ],
+                    );
+                    assert_field(
+                        "contentType",
+                        &["Requires {@link #replaceMetadata}.", "best-effort basis"],
+                    );
+                    assert_field(
+                        "contentLanguage",
+                        &[
+                            "Use a language tag or a comma-separated list of tags, such as {@code fr-CA, en}.",
+                            "Requires {@link #replaceMetadata}.",
+                        ],
+                    );
+                    assert_field(
+                        "sourceContentLengthHint",
+                        &[
+                            "{@code -1L} leaves the hint unset",
+                            "{@code 0L} for an empty source object",
+                            "Values below {@code -1L} fail with {@link OpenDALException.Code#ConfigInvalid}.",
+                            "{@link #sourceVersion}",
+                        ],
+                    );
+                    assert_field(
+                        "concurrent",
+                        &[
+                            "best-effort execution option",
+                            "Defaults to {@code 1}. Values less than or equal to {@code 0}",
+                            "native platform's unsigned pointer-sized integer, fail with {@link OpenDALException.Code#ConfigInvalid}.",
+                        ],
+                    );
+                    assert_field(
+                        "chunk",
+                        &[
+                            "best-effort execution option",
+                            "{@code -1L} uses the service's default chunk size",
+                            "{@code 0L}, other negative values, and values that do not fit fail with {@link OpenDALException.Code#ConfigInvalid}.",
+                            "@see Capability#copyCanMulti",
+                            "@see Capability#copyMultiMinSize",
+                            "@see Capability#copyMultiMaxSize",
+                        ],
+                    );
+                }
                 "DeleteOptions" => {
                     assert_doc("class", class_doc, &["for deletion to proceed"]);
                     assert_field(
@@ -1863,7 +2059,7 @@ mod tests {
             "Use [`Self::start_after`] & [`crate::Capability::list_with_recursive`]",
             "or [the guide](https://example.com/list?a=b&c=d).",
             "See [`Self::glob`], [`ReadOptions::chunk`], [`ReadOptions::checksum`],",
-            "[`CopyOptions`], [`crate::Reader::fetch`], and [`Metadata::checksum`].",
+            "[`CopyOptions`], [`ComposeOptions`], [`crate::Reader::fetch`], and [`Metadata::checksum`].",
             "",
             "Check `Capability::list_with_recursive` and `Capability::list_with_versions`.",
         ]
@@ -1874,7 +2070,7 @@ mod tests {
                 "Use {@link #startAfter} &amp; {@link Capability#listWithRecursive} ",
                 "or <a href=\"https://example.com/list?a=b&amp;c=d\">the guide</a>. ",
                 "See {@link #glob}, {@link ReadOptions#chunk}, {@code ReadOptions::checksum}, ",
-                "{@code CopyOptions}, {@code Reader::fetch}, and {@code Metadata::checksum}."
+                "{@link CopyOptions}, {@code ComposeOptions}, {@code Reader::fetch}, and {@code Metadata::checksum}."
             )
         );
         assert_eq!(
@@ -1910,6 +2106,7 @@ mod tests {
             .unwrap();
 
         let expected: &[(&str, &[&str])] = &[
+            ("copy", &[]),
             ("delete", &[]),
             ("list", &[]),
             ("read", &["result.checksum = false;"]),
@@ -1949,6 +2146,26 @@ mod tests {
                         "{name} must propagate errors reading {field}"
                     );
                 }
+            }
+            if name == "copy" {
+                assert!(converter.contains(
+                    "convert::read_positive_jint_to_usize(env, options, \"concurrent\", ErrorKind::ConfigInvalid)?;"
+                ));
+                assert!(converter.contains(
+                    "convert::read_jlong_field_to_usize(env, options, \"chunk\", ErrorKind::ConfigInvalid)?;"
+                ));
+                assert!(converter.contains(
+                    "convert::read_non_negative_jlong_to_u64(env, options, \"sourceContentLengthHint\")?;"
+                ));
+                assert!(converter.contains(
+                    "convert::read_metadata_condition_field(env, options, \"ifNotChanged\")?;"
+                ));
+                assert!(converter.contains(
+                    "result.user_metadata = convert::read_map_field(env, options, \"userMetadata\")?;"
+                ));
+                assert!(converter.contains(
+                    "result.replace_metadata = convert::read_bool_field(env, options, \"replaceMetadata\")?;"
+                ));
             }
             if name == "restore" {
                 assert!(converter.contains(

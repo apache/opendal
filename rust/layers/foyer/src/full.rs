@@ -190,7 +190,7 @@ impl FullReader {
                     // Commit the fetched entry to Foyer while holding
                     // `DeletedKeys`'s cache lock so staleness checks and cache
                     // insertion are serialized with `store`, `evict`,
-                    // `invalidate`, and `begin_delete`.
+                    // `invalidate`, and `begin_mutation`.
                     //
                     // Returning `FetchError::Committed` prevents Foyer's
                     // `RawFetch::handle_target` from inserting a second time

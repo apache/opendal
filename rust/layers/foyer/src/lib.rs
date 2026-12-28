@@ -249,7 +249,7 @@ enum PendingRepair {
 /// Invalidated cache keys and in-flight read/delete fences.
 ///
 /// Origin cache fills commit under `cache_lock` alongside `store`, `evict`,
-/// `invalidate`, and `begin_delete` so staleness checks and Foyer mutations
+/// `invalidate`, and `begin_mutation` so staleness checks and Foyer mutations
 /// are serialized. A key also stays pinned while reads that started before a
 /// mutation (or a `Deleter::close` call targeting the key) are still in
 /// flight; once those reads finish, any deferred cache repair is queued into
@@ -271,7 +271,7 @@ struct DeletedKeysState {
     epoch: u64,
     active_reads: HashMap<Arc<FoyerKey>, BTreeMap<u64, usize>>,
     pinned: HashMap<FoyerKey, PinnedEntry>,
-    active_deletes: HashMap<FoyerKey, usize>,
+    active_mutations: HashMap<FoyerKey, usize>,
     idle: IdleTombstones,
     pending_repairs: HashMap<FoyerKey, PendingRepair>,
 }
@@ -358,14 +358,14 @@ impl Drop for ReadGuardInner {
 }
 
 #[derive(Debug)]
-pub(crate) struct DeleteGuard<'a> {
+pub(crate) struct MutationGuard<'a> {
     deleted_keys: &'a DeletedKeys,
     cache: &'a HybridCache<FoyerKey, FoyerValue>,
     keys: &'a [FoyerKey],
     evict_keys: &'a [FoyerKey],
 }
 
-impl Drop for DeleteGuard<'_> {
+impl Drop for MutationGuard<'_> {
     fn drop(&mut self) {
         if self.keys.is_empty() && self.evict_keys.is_empty() {
             return;
@@ -376,11 +376,11 @@ impl Drop for DeleteGuard<'_> {
         {
             let mut state = self.deleted_keys.lock_state();
             for key in self.keys.iter().chain(self.evict_keys.iter()) {
-                if let Some(count) = state.active_deletes.get_mut(key) {
+                if let Some(count) = state.active_mutations.get_mut(key) {
                     if *count > 1 {
                         *count -= 1;
                     } else {
-                        state.active_deletes.remove(key);
+                        state.active_mutations.remove(key);
                     }
                 }
             }
@@ -461,7 +461,7 @@ impl DeletedKeys {
                 self.flush_repairs(cache);
                 continue;
             }
-            if state.active_deletes.contains_key(key.as_ref())
+            if state.active_mutations.contains_key(key.as_ref())
                 || state.idle.contains(key.as_ref())
                 || state.pinned.get(key.as_ref()).is_some_and(|entry| {
                     matches!(entry.kind, PinnedKind::Invalidate | PinnedKind::Evict)
@@ -564,7 +564,7 @@ impl DeletedKeys {
         self.drain_repairs_locked(&cache_guard, cache);
         let stale = {
             let state = self.lock_state();
-            state.active_deletes.contains_key(key)
+            state.active_mutations.contains_key(key)
                 || state.idle.contains(key)
                 || state
                     .pinned
@@ -605,12 +605,12 @@ impl DeletedKeys {
         self.drain_repairs_locked(&cache_guard, cache);
     }
 
-    pub(crate) fn begin_delete<'a>(
+    pub(crate) fn begin_mutation<'a>(
         &'a self,
         cache: &'a HybridCache<FoyerKey, FoyerValue>,
         keys: &'a [FoyerKey],
         evict_keys: &'a [FoyerKey],
-    ) -> DeleteGuard<'a> {
+    ) -> MutationGuard<'a> {
         if !keys.is_empty() || !evict_keys.is_empty() {
             let cache_guard = self.lock_cache();
             self.drain_repairs_locked(&cache_guard, cache);
@@ -620,7 +620,7 @@ impl DeletedKeys {
                     self.has_pending_repairs.store(true, Ordering::Release);
                 }
                 for key in keys.iter().chain(evict_keys.iter()) {
-                    *state.active_deletes.entry(key.clone()).or_insert(0) += 1;
+                    *state.active_mutations.entry(key.clone()).or_insert(0) += 1;
                 }
             }
             for key in evict_keys.iter().chain(keys.iter()) {
@@ -628,7 +628,7 @@ impl DeletedKeys {
             }
             self.drain_repairs_locked(&cache_guard, cache);
         }
-        DeleteGuard {
+        MutationGuard {
             deleted_keys: self,
             cache,
             keys,
@@ -690,14 +690,10 @@ impl DeletedKeys {
         self.drain_repairs_locked(&cache_guard, cache);
     }
 
-    fn evict(&self, cache: &HybridCache<FoyerKey, FoyerValue>, key: &FoyerKey) {
-        self.invalidate(cache, &[], std::slice::from_ref(key));
-    }
-
     #[cfg(test)]
     fn len(&self) -> usize {
         let state = self.lock_state();
-        state.idle.len() + state.pinned.len() + state.active_deletes.len()
+        state.idle.len() + state.pinned.len() + state.active_mutations.len()
     }
 
     #[cfg(test)]
@@ -708,7 +704,7 @@ impl DeletedKeys {
     #[cfg(test)]
     fn auxiliary_len(&self) -> usize {
         let state = self.lock_state();
-        state.idle.by_seq.len() + state.active_reads.len() + state.active_deletes.len()
+        state.idle.by_seq.len() + state.active_reads.len() + state.active_mutations.len()
     }
 }
 
@@ -722,8 +718,9 @@ impl DeletedKeys {
 ///   bytes during `write`, so they evict the superseded unversioned cache
 ///   entry on `write` and `close` even if `abort` is called or `close` fails.
 ///   Reader inputs bypass write-through caching and evict the unversioned entry
-///   on close, including when metadata updates fail after the upload commits.
-///   Aborting a buffered non-append write leaves the cache untouched.
+///   on source submission and close. Cancelling close evicts the old entry
+///   because the service may already have committed the write.
+///   Aborting a buffered non-append write before close leaves the cache untouched.
 /// - `read`: [`FoyerLayer`] checks the cache first. On a cache miss, it reads
 ///   and caches the entire object if its size is within the configured
 ///   [`FoyerLayer::with_size_limit`] range, even when only a byte range is requested.
@@ -2521,7 +2518,7 @@ mod tests {
         });
 
         let read_guard = deleted_keys.begin_read(&cache, &key).unwrap();
-        deleted_keys.evict(&cache, key.as_ref());
+        deleted_keys.invalidate(&cache, &[], std::slice::from_ref(key.as_ref()));
 
         // Simulate a late Foyer disk-load (`optional_fetch`) promoting stale bytes
         // into memory before the older read finishes.

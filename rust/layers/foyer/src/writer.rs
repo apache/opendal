@@ -69,16 +69,13 @@ impl<W> Writer<W> {
 impl<W: oio::Write> oio::Write for Writer<W> {
     async fn write(&mut self, bs: Buffer) -> Result<()> {
         if self.evict_only {
-            let res = self.w.write(bs).await;
-            // Append writers may persist bytes to the backend immediately in
-            // `write()` without rolling them back on error, `abort()`, or drop.
-            // Evict the unversioned entry right away so readers do not observe
-            // stale cached bytes.
-            let unversioned = self.unversioned_key();
-            self.inner
+            // Append may commit before the caller cancels the write.
+            let keys = [self.unversioned_key()];
+            let _guard = self
+                .inner
                 .deleted_keys
-                .evict(&self.inner.cache, &unversioned);
-            return res;
+                .begin_mutation(&self.inner.cache, &[], &keys);
+            return self.w.write(bs).await;
         }
 
         self.w.write(bs.clone()).await?;
@@ -102,19 +99,26 @@ impl<W: oio::Write> oio::Write for Writer<W> {
         range: std::ops::Range<u64>,
     ) -> Result<()> {
         self.evict_only = true;
+        let keys = [self.unversioned_key()];
+        let _guard = self
+            .inner
+            .deleted_keys
+            .begin_mutation(&self.inner.cache, &[], &keys);
         self.w.write_source(reader, range).await
     }
 
     async fn close(&mut self) -> Result<Metadata> {
-        let res = self.w.close().await;
-        if self.evict_only {
-            // A PUT can commit before a subsequent metadata operation fails.
-            let unversioned = self.unversioned_key();
-            self.inner
-                .deleted_keys
-                .evict(&self.inner.cache, &unversioned);
-        }
-        let metadata = res?;
+        // A PUT may commit while close is still waiting for metadata. Block
+        // stale fills and evict on cancellation as well as success or failure.
+        let unversioned = self.unversioned_key();
+        let metadata = {
+            let _guard = self.inner.deleted_keys.begin_mutation(
+                &self.inner.cache,
+                &[],
+                std::slice::from_ref(&unversioned),
+            );
+            self.w.close().await?
+        };
         if self.evict_only {
             return Ok(metadata);
         }
@@ -125,7 +129,6 @@ impl<W: oio::Write> oio::Write for Writer<W> {
             path: self.path.clone(),
             version: metadata.version().map(|v| v.to_string()),
         };
-        let unversioned = self.unversioned_key();
         let cacheable = !self.skip_cache && self.size_limit.contains(&buffer.len());
         if cacheable {
             // On a versioned backend the write produced a new version, so the

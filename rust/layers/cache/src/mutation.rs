@@ -33,9 +33,7 @@ pub(crate) struct Mutation<T> {
 
 impl Write for Mutation<oio::Writer> {
     async fn write(&mut self, data: Buffer) -> Result<()> {
-        // In-place and append writers can mutate storage before `close`, while
-        // buffered or multipart writers commit on `close`. Guard both paths.
-        self.state.begin_mutation(&[self.destination]);
+        let _guard = self.state.begin_write(self.destination).await;
         let result = self.inner.write(data).await;
         self.state.invalidate(&[self.destination]).await;
         result
@@ -46,9 +44,7 @@ impl Write for Mutation<oio::Writer> {
         reader: opendal_core::Reader,
         range: std::ops::Range<u64>,
     ) -> Result<()> {
-        // In-place and append writers can mutate storage before `close`, while
-        // buffered or multipart writers commit on `close`. Guard both paths.
-        self.state.begin_mutation(&[self.destination]);
+        let _guard = self.state.begin_write(self.destination).await;
         let result = self.inner.write_source(reader, range).await;
         self.state.invalidate(&[self.destination]).await;
         result
@@ -63,7 +59,7 @@ impl Write for Mutation<oio::Writer> {
     }
 
     async fn close(&mut self) -> Result<Metadata> {
-        self.state.begin_mutation(&[self.destination]);
+        let _guard = self.state.begin_write(self.destination).await;
         let result = self.inner.close().await;
         self.state.invalidate(&[self.destination]).await;
         result

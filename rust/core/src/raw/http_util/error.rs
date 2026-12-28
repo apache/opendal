@@ -29,6 +29,17 @@ pub fn new_request_build_error(err: http::Error) -> Error {
         .set_source(err)
 }
 
+/// Create a new error happened during signing request.
+pub fn new_request_credential_error(err: anyhow::Error) -> Error {
+    Error::new(
+        ErrorKind::Unexpected,
+        "loading credential to sign http request",
+    )
+    .set_temporary()
+    .with_operation("reqsign::LoadCredential")
+    .set_source(err)
+}
+
 /// Wrap a signing failure, mapping Reqsign's error kind and preserving its retryability.
 ///
 /// A missing crypto provider returns [`ErrorKind::ConfigInvalid`] with setup guidance.
@@ -194,6 +205,21 @@ mod tests {
         assert_eq!(error.kind(), ErrorKind::Unexpected);
         assert!(error.is_permanent());
         assert_eq!(error.source().unwrap().to_string(), "signing failed");
+    }
+
+    #[cfg(feature = "reqsign")]
+    #[test]
+    fn request_credential_error_stays_temporary() {
+        let source = reqsign_core::Error::permission_denied("credential lookup failed");
+        let error = new_request_credential_error(source.into());
+
+        assert_eq!(error.kind(), ErrorKind::Unexpected);
+        assert!(error.is_temporary());
+        assert!(error.to_string().contains("reqsign::LoadCredential"));
+        assert_eq!(
+            error.source().unwrap().to_string(),
+            "credential lookup failed"
+        );
     }
 
     #[test]

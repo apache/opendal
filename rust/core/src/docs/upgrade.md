@@ -1,16 +1,12 @@
 # Unreleased
 
-## Remove `raw::new_request_credential_error` and `raw::OpList::concurrent`
+## Remove `raw::OpList::concurrent`
 
-OpenDAL removes two unused raw APIs from `opendal::raw` (`opendal_core::raw`):
-
-- `raw::new_request_credential_error`: Wrap request-signing failures with
-  `raw::new_request_sign_error`, or construct an `Error` directly if custom
-  error mapping is required.
-- `raw::OpList::concurrent`: Deprecated since 0.53.2 as a no-op that always
-  returned `0`. Remove any remaining calls.
-
-Applications that use only `Operator` need no code changes.
+OpenDAL removes `raw::OpList::concurrent` from `opendal::raw`
+(`opendal_core::raw`). It was deprecated in 0.53.2 as a no-op that always
+returned `0`. Remove any remaining calls and any branch that requires a nonzero
+result, or use `0` if the old constant is needed. Applications that use only
+`Operator` need no code changes.
 
 ## Build operation options from defaults
 

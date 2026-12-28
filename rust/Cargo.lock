@@ -6836,7 +6836,6 @@ version = "0.60.0"
 dependencies = [
  "anyhow",
  "bytes",
- "crc-fast",
  "ctor",
  "divan",
  "futures",
@@ -8279,15 +8278,21 @@ dependencies = [
 name = "opendal-service-s3"
 version = "0.60.0"
 dependencies = [
+ "anyhow",
  "base64 0.23.1",
  "bytes",
  "crc-fast",
  "futures",
  "http 1.6.0",
+ "libtest-mimic",
  "log",
  "opendal-core",
+ "opendal-executor-tokio",
+ "opendal-http-transport-reqwest",
+ "opendal-layer-retry",
  "pretty_assertions",
  "quick-xml 0.43.0",
+ "rand 0.10.5",
  "reqsign-aws-v4",
  "reqsign-command-execute-tokio",
  "reqsign-core",
@@ -8296,6 +8301,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "url",
+ "uuid",
 ]
 
 [[package]]

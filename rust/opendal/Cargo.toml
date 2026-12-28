@@ -306,7 +306,6 @@ opendal-service-opfs = { path = "../services/opfs", version = "0.60.0", optional
 [dev-dependencies]
 anyhow = "1.0"
 bytes = { workspace = true }
-crc-fast = { workspace = true }
 divan = "0.1"
 futures = { workspace = true, default-features = true }
 http = { workspace = true }

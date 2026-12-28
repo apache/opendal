@@ -16,8 +16,6 @@
 // under the License.
 
 use std::collections::HashMap;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use anyhow::Result;
@@ -28,8 +26,6 @@ use futures::StreamExt;
 use futures::io::BufReader;
 use futures::io::Cursor;
 use futures::stream;
-use http::{Request, Response, StatusCode};
-use opendal::raw::ServiceOperation;
 
 use crate::*;
 
@@ -38,11 +34,6 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
     let write = cap.read() && cap.write() && cap.stat();
     let multipart = write && cap.write_can_multi();
     let checksum = cap.read() && cap.write() && cap.write_with_checksum();
-    let scheme = op.info().scheme();
-    let minio = scheme == "s3" && std::env::var("OPENDAL_S3_PROVIDER").as_deref() == Ok("minio");
-    let test_s3_checksums = scheme == "s3" && !minio;
-    let minio_without_crc64nvme =
-        minio && std::env::var("OPENDAL_TEST_MINIO_WITHOUT_CRC64NVME").as_deref() == Ok("true");
 
     tests.extend([
         case!(
@@ -161,92 +152,13 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
         ),
         case!(
             test_write_with_unsupported_checksum,
-            cap.write() && cap.stat() && (!cap.write_with_checksum() || test_s3_checksums),
+            cap.write() && cap.stat() && !cap.write_with_checksum(),
             "checksum"
         ),
-        case!(
-            test_s3_writer_rejects_sha256_checksum,
-            test_s3_checksums && cap.write() && cap.write_with_checksum(),
-            "checksum"
-        ),
-        case!(
-            test_minio_write_without_crc64nvme_receipt,
-            minio_without_crc64nvme && cap.read() && cap.write(),
-            "checksum"
-        ),
-        case!(
-            test_write_with_any_checksum,
-            checksum && !minio_without_crc64nvme,
-            "checksum"
-        ),
-        case!(
-            test_write_with_checksum,
-            checksum && test_s3_checksums && cap.stat(),
-            "checksum"
-        ),
-        case!(
-            test_write_with_checksum_mismatch,
-            checksum && test_s3_checksums && cap.stat(),
-            "checksum"
-        ),
-        case!(
-            test_writer_with_checksum_multipart,
-            checksum && test_s3_checksums && cap.stat() && cap.write_can_multi(),
-            "checksum"
-        ),
-        case!(
-            test_writer_with_checksum_multipart_mismatch,
-            checksum && test_s3_checksums && cap.stat() && cap.write_can_multi(),
-            "checksum"
-        ),
-        case!(
-            test_writer_with_any_checksum_multipart,
-            checksum && test_s3_checksums && cap.stat() && cap.write_can_multi(),
-            "checksum"
-        ),
+        case!(test_write_with_any_checksum, checksum, "checksum"),
         case!(test_write_with_append, write && cap.write_can_append()),
         case!(test_writer_with_append, write && cap.write_can_append()),
     ]);
-
-    let versioned = checksum && cap.read_with_version() && aws_s3_checksum_fixture(op);
-    for (name, intent, algo) in [
-        ("fast", WriteChecksum::Fast, ChecksumAlgo::Crc64Nvme),
-        (
-            "crc32c",
-            WriteChecksum::Algo(ChecksumAlgo::Crc32c),
-            ChecksumAlgo::Crc32c,
-        ),
-        (
-            "crc64nvme",
-            WriteChecksum::Algo(ChecksumAlgo::Crc64Nvme),
-            ChecksumAlgo::Crc64Nvme,
-        ),
-    ] {
-        let write_intent = intent.clone();
-        tests.push(Case {
-            name: format!("test_s3_write_with_{name}_checksum"),
-            spec: Some("checksum#write-intents"),
-            requires: versioned,
-            run: Box::new(move |op, fixture| {
-                Box::pin(test_s3_write_with_checksum_intent(
-                    op,
-                    fixture,
-                    write_intent,
-                    algo,
-                ))
-            }),
-        });
-        tests.push(Case {
-            name: format!("test_s3_writer_with_{name}_checksum_multipart"),
-            spec: Some("checksum#write-intents"),
-            requires: versioned && cap.write_can_multi(),
-            run: Box::new(move |op, fixture| {
-                Box::pin(test_s3_writer_with_checksum_intent(
-                    op, fixture, intent, algo,
-                ))
-            }),
-        });
-    }
 }
 
 /// Write a file with empty content.
@@ -1492,62 +1404,15 @@ pub async fn test_writer_write_non_contiguous_data(
     Ok(())
 }
 
-fn s3_crc_checksum(algo: ChecksumAlgo, content: &[u8]) -> Checksum {
-    match algo {
-        ChecksumAlgo::Crc32c => {
-            let crc = crc_fast::checksum(crc_fast::CrcAlgorithm::Crc32Iscsi, content) as u32;
-            Checksum::new(algo, crc.to_be_bytes())
-        }
-        ChecksumAlgo::Crc64Nvme => {
-            let crc = crc_fast::checksum(crc_fast::CrcAlgorithm::Crc64Nvme, content);
-            Checksum::new(algo, crc.to_be_bytes())
-        }
-        _ => unreachable!("S3 full-object write checksums use CRC32C or CRC64NVME"),
-    }
-}
-
-fn s3_default_write_checksum(op: &Operator) -> ChecksumAlgo {
-    let info = op.info();
-    if info.scheme() == "s3"
-        && info.name().ends_with("--x-s3")
-        && !info.capability().stat_with_version()
-    {
-        ChecksumAlgo::Crc32c
-    } else {
-        ChecksumAlgo::Crc64Nvme
-    }
-}
-
-fn s3_crc_checksums(op: &Operator, content: &[u8]) -> Vec<Checksum> {
-    let mut checksums = vec![s3_crc_checksum(ChecksumAlgo::Crc32c, content)];
-    if s3_default_write_checksum(op) == ChecksumAlgo::Crc64Nvme {
-        checksums.push(s3_crc_checksum(ChecksumAlgo::Crc64Nvme, content));
-    }
-    checksums
-}
-
-/// Return a checksum of the same algorithm and length that does not match.
-fn corrupt_checksum(checksum: &Checksum) -> Checksum {
-    let mut value = checksum.value.clone();
-    value[0] ^= 0xff;
-    Checksum::new(checksum.algo, value)
-}
-
 /// An unsupported checksum intent fails before writing anything.
 pub async fn test_write_with_unsupported_checksum(
     op: Operator,
     fixture: &mut Fixture,
 ) -> Result<()> {
-    let intent = if op.info().capability().write_with_checksum() {
-        WriteChecksum::Expected(Checksum::new(ChecksumAlgo::Md5, [0; 16]))
-    } else {
-        WriteChecksum::Any
-    };
-
     let path = fixture.new_file_path();
     let err = op
         .write_with(&path, "content")
-        .checksum(intent)
+        .checksum(WriteChecksum::Any)
         .await
         .expect_err("write with an unsupported checksum must fail");
     assert_eq!(err.kind(), ErrorKind::Unsupported);
@@ -1561,170 +1426,12 @@ pub async fn test_write_with_unsupported_checksum(
     Ok(())
 }
 
-pub async fn test_s3_writer_rejects_sha256_checksum(
-    op: Operator,
-    fixture: &mut Fixture,
-) -> Result<()> {
-    for intent in [
-        WriteChecksum::Algo(ChecksumAlgo::Sha256),
-        WriteChecksum::Expected(Checksum::new(ChecksumAlgo::Sha256, [0; 32])),
-    ] {
-        let err = op
-            .writer_with(&fixture.new_file_path())
-            .checksum(intent.clone())
-            .await
-            .expect_err("S3 must reject SHA-256 before opening a writer");
-        assert_eq!(err.kind(), ErrorKind::Unsupported, "{intent:?}: {err}");
-    }
-    Ok(())
-}
-
 pub async fn test_write_with_any_checksum(op: Operator, fixture: &mut Fixture) -> Result<()> {
     let (path, content, _) = fixture.new_file(op.clone());
     op.write_with(&path, content.clone())
         .checksum(WriteChecksum::Any)
         .await?;
     assert_eq!(op.read(&path).await?.to_bytes(), Bytes::from(content));
-    Ok(())
-}
-
-/// Write with a matching checksum should succeed and return the checksum.
-pub async fn test_write_with_checksum(op: Operator, fixture: &mut Fixture) -> Result<()> {
-    let (content, _) = gen_bytes(op.info().capability());
-
-    for checksum in s3_crc_checksums(&op, &content) {
-        let path = fixture.new_file_path();
-        let meta = op
-            .write_with(&path, content.clone())
-            .checksum(checksum.clone())
-            .await?;
-        assert_eq!(meta.checksum(), Some(checksum));
-        assert_eq!(
-            op.read(&path).await?.to_bytes(),
-            Bytes::from(content.clone())
-        );
-    }
-    Ok(())
-}
-
-struct S3ChecksumWriteAttempts {
-    inner: HttpTransporter,
-    operation: ServiceOperation,
-    completed: Arc<AtomicUsize>,
-}
-
-impl HttpTransport for S3ChecksumWriteAttempts {
-    async fn fetch(&self, request: Request<Buffer>) -> opendal::Result<Response<HttpBody>> {
-        let target = request.extensions().get::<ServiceOperation>() == Some(&self.operation);
-        let response = self.inner.fetch(request).await?;
-        let status = response.status();
-        if target
-            && !status.is_server_error()
-            && status != StatusCode::REQUEST_TIMEOUT
-            && status != StatusCode::TOO_MANY_REQUESTS
-        {
-            self.completed.fetch_add(1, Ordering::Relaxed);
-        }
-        Ok(response)
-    }
-}
-
-// RetryLayer makes exhausted errors persistent. Observe the completed requests
-// to distinguish a terminal checksum failure from retries of that failure.
-fn observe_s3_checksum_write(
-    op: &Operator,
-    operation: ServiceOperation,
-) -> (Operator, Arc<AtomicUsize>) {
-    let completed = Arc::new(AtomicUsize::new(0));
-    let context = op.context();
-    let transport = HttpTransporter::new(S3ChecksumWriteAttempts {
-        inner: context.http_transport().clone(),
-        operation,
-        completed: completed.clone(),
-    });
-    (
-        op.clone()
-            .with_context(context.with_http_transport(transport)),
-        completed,
-    )
-}
-
-/// The pinned MinIO fixture stores a PUT but omits the requested CRC-64/NVME receipt.
-async fn test_minio_write_without_crc64nvme_receipt(
-    op: Operator,
-    fixture: &mut Fixture,
-) -> Result<()> {
-    let content = Bytes::from_static(b"123456789");
-    for intent in [
-        WriteChecksum::Any,
-        WriteChecksum::Expected(Checksum::new(ChecksumAlgo::Crc64Nvme, [0; 8])),
-    ] {
-        let (op, attempts) = observe_s3_checksum_write(&op, ServiceOperation("PutObject"));
-        let path = fixture.new_file_path();
-        let err = op
-            .write_with(&path, content.clone())
-            .checksum(intent)
-            .await
-            .expect_err("a PUT without a checksum receipt must fail");
-        assert_eq!(err.kind(), ErrorKind::Unexpected, "{err}");
-        assert!(!err.is_temporary(), "{err}");
-        assert_eq!(attempts.load(Ordering::Relaxed), 1);
-        assert_eq!(op.read(&path).await?.to_bytes(), content);
-    }
-    Ok(())
-}
-
-/// Write with a mismatching checksum should fail without creating the file.
-pub async fn test_write_with_checksum_mismatch(op: Operator, fixture: &mut Fixture) -> Result<()> {
-    let (content, _) = gen_bytes(op.info().capability());
-
-    for checksum in s3_crc_checksums(&op, &content) {
-        let (op, attempts) = observe_s3_checksum_write(&op, ServiceOperation("PutObject"));
-        let path = fixture.new_file_path();
-        let err = op
-            .write_with(&path, content.clone())
-            .checksum(corrupt_checksum(&checksum))
-            .await
-            .expect_err("write with a mismatching checksum must fail");
-        assert_eq!(err.kind(), ErrorKind::ChecksumMismatch, "{err}");
-        assert_eq!(
-            attempts.load(Ordering::Relaxed),
-            1,
-            "must not retry BadDigest"
-        );
-        assert_eq!(
-            op.stat(&path)
-                .await
-                .expect_err("file must not exist")
-                .kind(),
-            ErrorKind::NotFound
-        );
-    }
-    Ok(())
-}
-
-/// S3 returns the verified digest of the exact bytes written by PutObject.
-async fn test_s3_write_with_checksum_intent(
-    op: Operator,
-    fixture: &mut Fixture,
-    intent: WriteChecksum,
-    algo: ChecksumAlgo,
-) -> Result<()> {
-    let path = fixture.new_file_path();
-    let content = Bytes::from_static(b"123456789");
-    let meta = op
-        .write_with(&path, content.clone())
-        .checksum(intent)
-        .await?;
-    assert_eq!(meta.checksum(), Some(s3_crc_checksum(algo, &content)));
-    let version = meta
-        .version()
-        .filter(|version| !version.is_empty() && *version != "null")
-        .expect("AWS fixture must return a version");
-    assert_eq!(
-        op.read_with(&path).version(version).await?.to_bytes(),
-        content
-    );
     Ok(())
 }
 
@@ -1740,130 +1447,4 @@ fn multipart_checksum_content(op: &Operator) -> Result<(usize, Vec<u8>)> {
     content.extend(std::iter::repeat_n(2, chunk));
     content.push(3);
     Ok((chunk, content))
-}
-
-/// S3 returns the verified digest across concurrent parts and the short final part.
-async fn test_s3_writer_with_checksum_intent(
-    op: Operator,
-    fixture: &mut Fixture,
-    intent: WriteChecksum,
-    algo: ChecksumAlgo,
-) -> Result<()> {
-    let path = fixture.new_file_path();
-    let (chunk, content) = multipart_checksum_content(&op)?;
-    let content = Bytes::from(content);
-    let mut writer = op
-        .writer_with(&path)
-        .chunk(chunk)
-        .concurrent(3)
-        .checksum(intent)
-        .await?;
-    writer.write(content.clone()).await?;
-    let meta = writer.close().await?;
-    assert_eq!(meta.checksum(), Some(s3_crc_checksum(algo, &content)));
-    let version = meta
-        .version()
-        .filter(|version| !version.is_empty() && *version != "null")
-        .expect("AWS fixture must return a version");
-    let stored = op.read_with(&path).version(version).await?.to_bytes();
-    assert!(
-        stored == content,
-        "exact-version read differs from the uploaded data"
-    );
-    Ok(())
-}
-
-/// A checksum covers the whole file when a writer splits it into parts.
-pub async fn test_writer_with_checksum_multipart(
-    op: Operator,
-    fixture: &mut Fixture,
-) -> Result<()> {
-    let (chunk, content) = multipart_checksum_content(&op)?;
-
-    for checksum in s3_crc_checksums(&op, &content) {
-        let path = fixture.new_file_path();
-        let mut writer = op
-            .writer_with(&path)
-            .chunk(chunk)
-            .concurrent(3)
-            .checksum(checksum.clone())
-            .await?;
-        for part in content.chunks(chunk) {
-            writer.write(part.to_vec()).await?;
-        }
-        let meta = writer.close().await?;
-        assert_eq!(meta.checksum(), Some(checksum));
-        assert_eq!(
-            op.read(&path).await?.to_bytes(),
-            Bytes::from(content.clone())
-        );
-    }
-    Ok(())
-}
-
-/// S3 verifies and returns the whole-object CRC for a concurrent checksum write.
-pub async fn test_writer_with_any_checksum_multipart(
-    op: Operator,
-    fixture: &mut Fixture,
-) -> Result<()> {
-    let (chunk, content) = multipart_checksum_content(&op)?;
-    let path = fixture.new_file_path();
-    let mut writer = op
-        .writer_with(&path)
-        .chunk(chunk)
-        .concurrent(3)
-        .checksum(WriteChecksum::Any)
-        .await?;
-    for part in content.chunks(chunk) {
-        writer.write(part.to_vec()).await?;
-    }
-    let meta = writer.close().await?;
-    assert_eq!(
-        meta.checksum(),
-        Some(s3_crc_checksum(s3_default_write_checksum(&op), &content))
-    );
-    assert_eq!(op.read(&path).await?.to_bytes(), Bytes::from(content));
-    Ok(())
-}
-
-/// A mismatching full-file checksum fails a multipart write on close.
-pub async fn test_writer_with_checksum_multipart_mismatch(
-    op: Operator,
-    fixture: &mut Fixture,
-) -> Result<()> {
-    let (chunk, content) = multipart_checksum_content(&op)?;
-
-    for checksum in s3_crc_checksums(&op, &content) {
-        let (op, attempts) =
-            observe_s3_checksum_write(&op, ServiceOperation("CompleteMultipartUpload"));
-        let path = fixture.new_file_path();
-        let mut writer = op
-            .writer_with(&path)
-            .chunk(chunk)
-            .concurrent(3)
-            .checksum(corrupt_checksum(&checksum))
-            .await?;
-        for part in content.chunks(chunk) {
-            writer.write(part.to_vec()).await?;
-        }
-        let err = writer
-            .close()
-            .await
-            .expect_err("close with a mismatching checksum must fail");
-        let _ = writer.abort().await;
-        assert_eq!(err.kind(), ErrorKind::ChecksumMismatch, "{err}");
-        assert_eq!(
-            attempts.load(Ordering::Relaxed),
-            1,
-            "must not retry BadDigest"
-        );
-        assert_eq!(
-            op.stat(&path)
-                .await
-                .expect_err("file must not exist")
-                .kind(),
-            ErrorKind::NotFound
-        );
-    }
-    Ok(())
 }

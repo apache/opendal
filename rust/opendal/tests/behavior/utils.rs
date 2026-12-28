@@ -34,11 +34,6 @@ pub(crate) const GZIP_HELLO: &[u8] = &[
     31, 139, 8, 0, 0, 0, 0, 0, 2, 3, 203, 72, 205, 201, 201, 7, 0, 134, 166, 16, 54, 5, 0, 0, 0,
 ];
 
-pub fn aws_s3_checksum_fixture(op: &Operator) -> bool {
-    op.info().scheme() == "s3"
-        && std::env::var("OPENDAL_TEST_AWS_S3_CHECKSUMS").as_deref() == Ok("true")
-}
-
 // These services use the S3 connector and share its response-override contract.
 pub fn uses_s3_presign(op: &Operator) -> bool {
     matches!(op.info().scheme(), "s3" | "oci" | "r2" | "supabase")

@@ -119,7 +119,7 @@ runs:
               # libtest-mimic requires an argument for the configured thread limit.
               cargo test behavior --features tests,$TEST_FEATURE -- \${RUST_TEST_THREADS:+--test-threads="\$RUST_TEST_THREADS"}
               if [ -f "services/$service_dir/tests/live.rs" ]; then
-                cargo test -p "opendal-service-$service_crate" --test live
+                OPENDAL_TEST_SETUP="$setup" cargo test -p "opendal-service-$service_crate" --test live
               fi
               if [ "$TEST_SERVICE/$setup" = remotestorage/armadietto ]; then
                 export OPENDAL_DISABLE_RANDOM_ROOT=false

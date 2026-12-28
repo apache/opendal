@@ -45,8 +45,6 @@ async_stat.rs:test_stat_with_override_content_disposition scheme()
 async_stat.rs:test_stat_with_override_content_disposition return Ok(())
 async_stat.rs:test_stat_with_override_content_type scheme()
 async_stat.rs:test_stat_with_override_content_type return Ok(())
-async_write.rs:tests scheme()
-async_write.rs:tests OPENDAL_TEST_MINIO_WITHOUT_CRC64NVME
 async_write.rs:check_write_presentation_header scheme()
 async_write.rs:test_write_with_content_language_multipart scheme()
 async_write.rs:test_writer_abort return Ok(())
@@ -55,11 +53,8 @@ async_write.rs:test_writer_abort return Ok(())
 async_write.rs:test_writer_abort_with_concurrent return Ok(())
 async_write.rs:test_writer_abort_with_concurrent return Ok(())
 async_write.rs:test_writer_abort_with_concurrent return Ok(())
-async_write.rs:s3_default_write_checksum scheme()
 main.rs:apply_setup_skips OPENDAL_TEST_SKIP
 main.rs:apply_setup_skips OPENDAL_TEST_SKIP
 main.rs:apply_setup_skips OPENDAL_TEST_SKIP
 main.rs:main return Ok(())
-utils.rs:aws_s3_checksum_fixture scheme()
-utils.rs:aws_s3_checksum_fixture OPENDAL_TEST_AWS_S3_CHECKSUMS
 utils.rs:uses_s3_presign scheme()

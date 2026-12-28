@@ -4467,6 +4467,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ceph_rgw_rejects_crc64nvme_at_writer_creation() -> Result<()> {
+        let op = Operator::new(
+            S3Builder::default()
+                .provider("ceph-rgw")
+                .bucket("bucket")
+                .endpoint("https://gateway.example.test")
+                .access_key_id("test-access")
+                .secret_access_key("test-secret")
+                .disable_config_load(),
+        )?;
+        for intent in [
+            WriteChecksum::Algo(ChecksumAlgo::Crc64Nvme),
+            WriteChecksum::Expected(Checksum::new(ChecksumAlgo::Crc64Nvme, [0; 8])),
+        ] {
+            let result = op.writer_with("file").checksum(intent).await;
+            assert!(matches!(result, Err(error) if error.kind() == ErrorKind::Unsupported));
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn provider_presigned_checksums_follow_gateway_protocol() -> Result<()> {
         for provider in ["ceph-rgw", "rustfs", "swift", "minio"] {
             let op = Operator::new(
@@ -4475,27 +4496,38 @@ mod tests {
                     .bucket("bucket")
                     .endpoint("https://gateway.example.test")
                     .access_key_id("test-access")
-                    .secret_access_key("test-secret"),
+                    .secret_access_key("test-secret")
+                    .disable_config_load(),
             )?;
             let presign = |checksum| {
                 op.presign_write_with("file", Duration::from_secs(60))
                     .checksum(checksum)
             };
-            let result = presign(Checksum::new(ChecksumAlgo::Crc32c, [0; 4])).await;
+            let crc32c = Checksum::new(ChecksumAlgo::Crc32c, [0xe3, 0x06, 0x92, 0x83]);
+            let result = presign(crc32c).await;
             if matches!(provider, "rustfs" | "swift") {
                 assert_eq!(result.unwrap_err().kind(), ErrorKind::Unsupported);
                 continue;
             }
             let signed = result?;
-            assert_eq!(signed.header()["x-amz-checksum-crc32c"], "AAAAAA==");
-            assert_eq!(
-                signed.header().contains_key("x-amz-sdk-checksum-algorithm"),
-                provider == "ceph-rgw"
-            );
+            assert_eq!(signed.header()["x-amz-checksum-crc32c"], "4waSgw==");
             let result = presign(Checksum::new(ChecksumAlgo::Crc64Nvme, [0; 8])).await;
             if provider == "ceph-rgw" {
                 assert_eq!(result.unwrap_err().kind(), ErrorKind::Unsupported);
+                assert_eq!(signed.header()["x-amz-sdk-checksum-algorithm"], "CRC32C");
+                let uri = url::Url::parse(&signed.uri().to_string()).unwrap();
+                let signed_headers = uri
+                    .query_pairs()
+                    .find_map(|(name, value)| (name == "X-Amz-SignedHeaders").then_some(value))
+                    .expect("presigned URL contains its signed header names");
+                for header in ["x-amz-checksum-crc32c", "x-amz-sdk-checksum-algorithm"] {
+                    assert!(
+                        signed_headers.split(';').any(|name| name == header),
+                        "missing {header} in {signed_headers}"
+                    );
+                }
             } else {
+                assert!(!signed.header().contains_key("x-amz-sdk-checksum-algorithm"));
                 assert!(result?.header().contains_key("x-amz-checksum-crc64nvme"));
             }
         }

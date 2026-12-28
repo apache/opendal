@@ -380,10 +380,16 @@ async fn test_write_with_checksum(op: Operator, fixture: &mut Fixture) -> Result
     Ok(())
 }
 
+#[derive(Default)]
+struct WriteAttempts {
+    completed: AtomicUsize,
+    puts_without_crc64nvme: AtomicUsize,
+}
+
 struct S3ChecksumWriteAttempts {
     inner: HttpTransporter,
     operation: ServiceOperation,
-    completed: Arc<AtomicUsize>,
+    attempts: Arc<WriteAttempts>,
 }
 
 impl HttpTransport for S3ChecksumWriteAttempts {
@@ -396,7 +402,15 @@ impl HttpTransport for S3ChecksumWriteAttempts {
             && status != StatusCode::REQUEST_TIMEOUT
             && status != StatusCode::TOO_MANY_REQUESTS
         {
-            self.completed.fetch_add(1, Ordering::Relaxed);
+            self.attempts.completed.fetch_add(1, Ordering::Relaxed);
+            if self.operation == ServiceOperation("PutObject")
+                && status.is_success()
+                && !response.headers().contains_key("x-amz-checksum-crc64nvme")
+            {
+                self.attempts
+                    .puts_without_crc64nvme
+                    .fetch_add(1, Ordering::Relaxed);
+            }
         }
         Ok(response)
     }
@@ -407,18 +421,18 @@ impl HttpTransport for S3ChecksumWriteAttempts {
 fn observe_s3_checksum_write(
     op: &Operator,
     operation: ServiceOperation,
-) -> (Operator, Arc<AtomicUsize>) {
-    let completed = Arc::new(AtomicUsize::new(0));
+) -> (Operator, Arc<WriteAttempts>) {
+    let attempts = Arc::new(WriteAttempts::default());
     let context = op.context();
     let transport = HttpTransporter::new(S3ChecksumWriteAttempts {
         inner: context.http_transport().clone(),
         operation,
-        completed: completed.clone(),
+        attempts: attempts.clone(),
     });
     (
         op.clone()
             .with_context(context.with_http_transport(transport)),
-        completed,
+        attempts,
     )
 }
 
@@ -441,7 +455,12 @@ async fn test_minio_write_without_crc64nvme_receipt(
             .expect_err("a PUT without a checksum receipt must fail");
         assert_eq!(err.kind(), ErrorKind::Unexpected, "{err}");
         assert!(!err.is_temporary(), "{err}");
-        assert_eq!(attempts.load(Ordering::Relaxed), 1);
+        assert_eq!(attempts.completed.load(Ordering::Relaxed), 1);
+        assert_eq!(
+            attempts.puts_without_crc64nvme.load(Ordering::Relaxed),
+            1,
+            "expected a successful PutObject without x-amz-checksum-crc64nvme"
+        );
         assert_eq!(op.read(&path).await?.to_bytes(), content);
     }
     Ok(())
@@ -461,7 +480,7 @@ async fn test_write_with_checksum_mismatch(op: Operator, fixture: &mut Fixture) 
             .expect_err("write with a mismatching checksum must fail");
         assert_eq!(err.kind(), ErrorKind::ChecksumMismatch, "{err}");
         assert_eq!(
-            attempts.load(Ordering::Relaxed),
+            attempts.completed.load(Ordering::Relaxed),
             1,
             "must not retry BadDigest"
         );
@@ -611,7 +630,7 @@ async fn test_writer_with_checksum_multipart_mismatch(
             .expect_err("close with a mismatching checksum must fail");
         assert_eq!(err.kind(), ErrorKind::ChecksumMismatch, "{err}");
         assert_eq!(
-            attempts.load(Ordering::Relaxed),
+            attempts.completed.load(Ordering::Relaxed),
             1,
             "must not retry BadDigest"
         );

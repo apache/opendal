@@ -47,6 +47,9 @@ runs:
         OPENDAL_TEST_CAPABILITY_OVERRIDES=stat_with_version=false,read_with_version=false,delete_with_version=false,list_with_versions=false,list_with_deleted=false,copy_with_source_version=false,restore=false,restore_with_version=false,restore_with_if_not_exists=false,write_can_append=false,copy_with_if_not_exists=false,copy_with_if_match=false,delete_with_if_match=false
         EOF
         if [ "${TEST_HARNESS:-rust}" = rust ]; then
-          # Pinned MinIO stores the PUT without a CRC64NVME receipt https://github.com/apache/opendal/pull/9241
+          # MinIO RELEASE.2024-09-22T00-33-43Z stores the PUT without a CRC64NVME receipt https://github.com/apache/opendal/issues/9182
           echo "OPENDAL_TEST_SKIP=test_write_with_any_checksum" >> "$GITHUB_ENV"
+        fi
+        if [ "${TEST_HARNESS:-rust}" = nodejs ]; then
+          echo "OPENDAL_TEST_MINIO_WITHOUT_CRC64NVME=true" >> "$GITHUB_ENV"
         fi

@@ -7603,16 +7603,24 @@ dependencies = [
 name = "opendal-service-baidu-netdisk"
 version = "0.60.0"
 dependencies = [
+ "anyhow",
  "bytes",
+ "dotenvy",
  "form_urlencoded",
  "futures",
  "hex",
  "http 1.6.0",
+ "libtest-mimic",
  "md-5",
  "opendal-core",
+ "opendal-executor-tokio",
+ "opendal-http-transport-reqwest",
+ "opendal-layer-retry",
  "reqsign-baidu-netdisk",
  "serde",
  "serde_json",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]

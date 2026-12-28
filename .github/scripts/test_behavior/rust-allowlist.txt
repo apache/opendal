@@ -18,8 +18,6 @@
 # Remove one entry per migrated occurrence. Do not add new exceptions.
 
 async_compose.rs:test_compose_with_content_type scheme()
-async_copy.rs:tests scheme()
-async_copy.rs:tests BAIDU_NETDISK_SCHEME
 async_copy.rs:test_copy_with_if_match_match return Ok(())
 async_delete.rs:tests scheme()
 async_delete.rs:tests OPENDAL_TEST_GCS_VERSION_HISTORY

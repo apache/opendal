@@ -19,6 +19,9 @@ cd rust
 OPENDAL_TEST=baidu-netdisk OPENDAL_TEST_IO_TIMEOUT=300 \
   OPENDAL_TEST_SKIP=test_copy_file_with_non_ascii_name \
   cargo test --locked --test behavior --features tests,services-baidu-netdisk -- --test-threads=1
+
+# Run the Baidu Netdisk filename case with the same credentials.
+OPENDAL_TEST=baidu-netdisk cargo test --locked -p opendal-service-baidu-netdisk --test live
 ```
 
 Only the access token reaches the test processes. Renew it before a run when
@@ -27,6 +30,8 @@ atomically save the new token pair before starting another run. If the exchange
 outcome is unknown or the latest refresh token was lost, authorize the account
 again. Each contributor can obtain a separate grant without sharing credentials.
 
-The command skips only the shared emoji copy case. The Baidu-specific filename case
-checks that those emoji names are rejected, then copies a Chinese filename
-to an accented Latin filename and verifies the contents.
+The first command skips only the shared emoji copy case. The second checks
+that Baidu Netdisk rejects both emoji names, then copies a Chinese filename
+to an accented Latin filename and verifies the contents. It creates a random
+`filename-copy-<uuid>/` directory under the configured root and attempts to
+remove it even if the case fails.

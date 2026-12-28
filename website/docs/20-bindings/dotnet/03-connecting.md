@@ -31,10 +31,11 @@ var options = new Dictionary<string, string>
 using var op = new Operator("s3", options);
 ```
 
-For S3-compatible storage such as MinIO, use the provider's credentials and set
-`options["provider"] = "minio";` and
+For MinIO, use your server's credentials and signing region and set
 `options["endpoint"] = "https://minio.example.com";` before constructing the
-operator. See [Compatible providers](/services/s3/#compatible-providers).
+operator. NuGet 0.4.0 requires an explicit endpoint and region for this example.
+The [`provider` option](/services/s3/#compatible-providers) requires a binding
+built with the upcoming Rust 0.61.
 
 A local filesystem operator roots every path under one directory:
 

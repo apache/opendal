@@ -135,8 +135,13 @@ function CompatibleProvidersSection({ providers }) {
         Compatible providers
       </Heading>
       <p className={styles.hint}>
-        Set <code>provider</code> on the <code>s3</code> scheme to connect to an
-        S3-compatible store. Named providers derive regional endpoints or select
+        The <code>provider</code> option on <code>s3</code> requires the upcoming
+        Rust 0.61 release or a binding built with it. Earlier versions can ignore
+        this option and send requests to AWS. Set the store’s <code>endpoint</code>{" "}
+        and signing <code>region</code> explicitly on those versions.
+      </p>
+      <p className={styles.hint}>
+        Named providers derive regional endpoints or select
         verified protocol behavior, and use direct keys, environment keys, and
         shared profile keys only without AWS endpoint, region, or compute
         metadata discovery. Set <code>provider=custom</code> with an explicit{" "}
@@ -145,7 +150,7 @@ function CompatibleProvidersSection({ providers }) {
       </p>
       <p className={styles.hint}>
         Cloudflare R2, Oracle Cloud Infrastructure, and Supabase Storage use
-        dedicated schemes included with <code>services-s3</code>:{" "}
+        dedicated schemes included with <code>services-s3</code> in Rust 0.61:{" "}
         {providers.preset_schemes.map((scheme, i) => (
           <React.Fragment key={scheme}>
             {i > 0 && ", "}
@@ -431,6 +436,20 @@ export default function ServicePage({ data }) {
             {available.map((id) => labelOf[id] || id).join(", ")}
           </p>
         </header>
+
+        {["s3", "r2", "oci", "supabase"].includes(service.scheme) && (
+          <p className={styles.hint}>
+            These examples target Rust 0.61 (upcoming) and corresponding binding
+            builds. In Rust 0.60, enable <code>services-{service.scheme}</code>.
+            {service.scheme === "s3" && (
+              <>
+                {" "}For S3-compatible stores, set <code>endpoint</code> and{" "}
+                <code>region</code> explicitly. Older builds can ignore{" "}
+                <code>provider</code> and send requests to AWS.
+              </>
+            )}
+          </p>
+        )}
 
         {example && (
           <section className={styles.section}>

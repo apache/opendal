@@ -63,13 +63,9 @@ async fn main() -> Result<()> {
 For Cloudflare R2, set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` to
 your R2 access keys. Unset `AWS_SESSION_TOKEN` if you previously used
 temporary AWS credentials in the same shell.
-`services-s3` also enables the `r2`, `oci`, and `supabase` schemes. Use your
-account ID and bucket name in this example, then call `let op = r2_operator()?;`
-in `main`. For MinIO or other S3-compatible stores, keep the `s3` scheme and
-set `provider` (for example `provider=minio` with your server's `endpoint`, or
-`provider=custom` with `endpoint` and `region`). See
-[Compatible providers](https://opendal.apache.org/services/s3#compatible-providers)
-for the full provider list.
+With Rust 0.60, run `cargo add opendal@0.60 --features services-r2` first.
+Replace the account ID and bucket name, then call `let op = r2_operator()?;`
+in `main`.
 
 ```rust
 use opendal::{Operator, Result};
@@ -78,6 +74,13 @@ fn r2_operator() -> Result<Operator> {
     Operator::from_uri("r2://my-bucket/reports?account_id=ACCOUNT_ID")
 }
 ```
+
+For MinIO, use `s3://` with your server's keys, `endpoint` (for example,
+`https://minio.example.com`) and signing `region` (often `us-east-1`).
+The upcoming Rust 0.61 adds the `provider` option and includes the `r2`, `oci`
+and `supabase` schemes in `services-s3`. See
+[Compatible providers](https://opendal.apache.org/services/s3#compatible-providers)
+for the full provider list.
 
 For tests, `Operator::from_uri("memory://")?` needs no extra feature or
 credentials. Reuse the operator to share data within a test.

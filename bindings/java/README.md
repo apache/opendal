@@ -103,11 +103,12 @@ try (Operator op = Operator.of("r2", conf)) {
 }
 ```
 
-For MinIO or another S3-compatible service, keep `"s3"` and set `provider`
-(for example, `conf.put("provider", "minio")` with your `endpoint`, or
-`conf.put("provider", "custom")` with `endpoint` and `region`). Keep the bucket
-name separate from the endpoint. See
-[Compatible providers](https://opendal.apache.org/services/s3#compatible-providers).
+For MinIO, use `s3` with your server's access keys, `endpoint` (for example,
+`https://minio.example.com`) and signing `region` (often `us-east-1`). Keep the
+bucket name out of the endpoint.
+
+Bindings built with the upcoming Rust 0.61 also support the `provider` option.
+See [Compatible providers](https://opendal.apache.org/services/s3#compatible-providers).
 
 For offline tests, use `Operator.of("memory", java.util.Collections.emptyMap())`
 and reuse the operator within a test.

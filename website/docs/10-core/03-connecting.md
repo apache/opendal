@@ -40,13 +40,14 @@ Enable the features for the services you use beyond memory:
 
 ```toml
 [dependencies]
-opendal = { version = "0.59", features = ["services-s3", "services-gcs"] }
+opendal = { version = "0.60", features = ["services-s3", "services-gcs"] }
 ```
 
-The in-memory service is always available; every other service needs its
-`services-*` feature (`services-s3` enables `s3` along with the `r2`, `oci`,
-and `supabase` schemes). Forgetting the feature is the most common reason a
-service "doesn't exist" at compile time.
+The in-memory service is always available. Enable the Cargo feature for each
+additional service. In Rust 0.60, use `services-r2`, `services-oci` or
+`services-supabase` for the corresponding scheme. In the upcoming 0.61 release,
+replace those features with `services-s3`, which registers all three alongside
+`s3`.
 
 ## Build an operator with a builder or map {#build-an-operator}
 

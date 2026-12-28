@@ -87,10 +87,12 @@ op = OpenDal::Operator.new("r2", {
 })
 ```
 
-For MinIO or another S3-compatible service, keep `"s3"` and set `"provider"`
-(for example, `"provider" => "minio"` with your `"endpoint"`, or
-`"provider" => "custom"` with `"endpoint"` and `"region"`). See
-[Compatible providers](https://opendal.apache.org/services/s3#compatible-providers).
+For MinIO, use `s3` with your server's access keys, `endpoint` (for example,
+`https://minio.example.com`) and signing `region` (often `us-east-1`). Keep the
+bucket name out of the endpoint.
+
+Bindings built with the upcoming Rust 0.61 also support the `provider` option.
+See [Compatible providers](https://opendal.apache.org/services/s3#compatible-providers).
 
 For offline tests, use `OpenDal::Operator.new("memory", {})` and reuse the
 operator within a test.

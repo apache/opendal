@@ -75,6 +75,9 @@ fn lookup_hints_distinguish_feature_conventions_from_registration() {
         ("file:///tmp", "services-fs"),
         ("https://example.com/", "services-http"),
         ("cosn://bucket/", "services-cos"),
+        ("r2://bucket/", "services-s3"),
+        ("oci://bucket/", "services-s3"),
+        ("supabase://bucket/", "services-s3"),
         ("s33", "services-s33"),
         ("memory:///?layers=retry", "layers-retry"),
         (

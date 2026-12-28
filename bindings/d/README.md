@@ -47,16 +47,18 @@ Run `dub run -b release` without arguments to try the same code in memory
 without credentials.
 
 `Operator.fromUri` accepts optional `OperatorOptions`. Explicit options
-override matching URI query keys. For S3-compatible storage, set `provider`
-along with your provider's endpoint or region when creating the operator. See
-[Compatible providers](https://opendal.apache.org/services/s3#compatible-providers).
+override matching URI query keys. For MinIO, use your server's keys,
+endpoint and signing region.
 
 ```d
 auto options = new OperatorOptions();
-options.set("provider", "minio");
+options.set("region", "us-east-1");
 options.set("endpoint", "https://minio.example.com");
 auto op = Operator.fromUri("s3://{{BUCKET_esw21l6r}}/opendal-quickstart/", options);
 ```
+
+Bindings built with the upcoming Rust 0.61 also support the `provider` option.
+See [Compatible providers](https://opendal.apache.org/services/s3#compatible-providers).
 
 From `bindings/d/`, run `dub test` to test the memory service.
 To exercise local storage, run `OPENDAL_TEST=fs OPENDAL_FS_ROOT=/tmp/test dub test`.

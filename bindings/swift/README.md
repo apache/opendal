@@ -54,11 +54,11 @@ Use only trusted URIs and options. Options override matching query keys,
 but other query settings, including endpoints and layers, still apply.
 Keep credentials out of the URI.
 
-For S3-compatible storage such as MinIO, use your provider's keys and set
-`provider` and `endpoint` (or `provider` and `region` for regional providers).
-For example, add `"provider": "minio"` and
-`"endpoint": "https://minio.example.com"` to `options`. See
-[Compatible providers](https://opendal.apache.org/services/s3#compatible-providers).
+For MinIO, use your server's keys and signing region and add its S3 API
+endpoint. For example, add `"endpoint": "https://minio.example.com"` to `options`.
+
+Bindings built with the upcoming Rust 0.61 also support the `provider` option.
+See [Compatible providers](https://opendal.apache.org/services/s3#compatible-providers).
 
 ```swift
 import Foundation

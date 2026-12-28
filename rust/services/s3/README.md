@@ -9,12 +9,15 @@ signing regions, and bucket addressing through the same implementation.
 Applications should enable `services-s3` on the `opendal` facade crate:
 
 ```shell
-# AWS S3, compatible providers, and the R2, OCI, and Supabase presets
 cargo add opendal --features services-s3
 ```
 
 Configure the matching builder from `opendal::services` and pass it to
-`opendal::Operator::new`. Select a provider with `S3::default().provider("minio")`
+`opendal::Operator::new`. On Rust 0.60, set the endpoint and signing region
+explicitly for S3-compatible stores. Use `services-r2`, `services-oci`, or
+`services-supabase` for the corresponding dedicated builder.
+
+In the upcoming Rust 0.61, select a provider with `S3::default().provider("minio")`
 or `s3://bucket/prefix?provider=oss&region=cn-hangzhou`. The `services-s3`
 feature also enables the `R2`, `Oci`, and `Supabase` builders and registers
 their `r2`, `oci`, and `supabase` URI schemes.

@@ -278,6 +278,7 @@ fn lookup_factory<F: Clone>(
                 "file" => "fs",
                 "https" => "http",
                 "cosn" => "cos",
+                "r2" | "oci" | "supabase" => "s3",
                 _ => scheme,
             };
             format!(

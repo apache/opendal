@@ -1,5 +1,9 @@
 ## Compatible services
 
+The `provider` option requires Rust 0.61 (upcoming) or a binding built with it.
+On earlier versions, set `endpoint` and `region` explicitly. An unrecognized
+`provider` option can be ignored, sending requests to AWS instead.
+
 Use the `s3` scheme and the `services-s3` feature. For example,
 `s3://bucket/prefix?provider=oss&region=cn-hangzhou` selects the Alibaba Cloud
 OSS S3 endpoint. The native `oss` service still uses its own API and credentials.

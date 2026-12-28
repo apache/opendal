@@ -42,8 +42,8 @@ The URI sets the operator root to `reports/`. Pass paths relative to this root.
 
 ## Cloudflare R2 and other S3-compatible stores
 
-`services-s3` also enables the [`r2`](/services/r2/), [`oci`](/services/oci/),
-and [`supabase`](/services/supabase/) schemes. For Cloudflare R2, use your
+On Rust 0.60, run `cargo add opendal@0.60 --features services-r2` to enable
+[Cloudflare R2](/services/r2/). Use your
 [R2 S3 credentials](https://developers.cloudflare.com/r2/api/tokens/) as
 `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in a separate shell without an
 AWS session token. Replace the `let op` statement in `main` with the following,
@@ -53,10 +53,10 @@ substituting your account ID and bucket name.
 let op = Operator::from_uri("r2://my-bucket/reports?account_id=ACCOUNT_ID")?;
 ```
 
-For MinIO, keep `s3://` and set `provider=minio` along with your server's S3
-API endpoint (for example, `http://127.0.0.1:9000`) and access keys. Keep the
-bucket name in the URI and omit it from `endpoint`. For other S3-compatible
-stores, set `provider` to a named provider or `custom` — see
+For MinIO, use `s3://` with your server's keys, `endpoint` (for example,
+`https://minio.example.com`) and signing `region` (often `us-east-1`).
+The upcoming Rust 0.61 adds the `provider` option and includes the [`r2`](/services/r2/),
+[`oci`](/services/oci/) and [`supabase`](/services/supabase/) schemes in `services-s3`. See
 [Compatible providers](/services/s3/#compatible-providers).
 
 ## Google Cloud Storage

@@ -41,9 +41,11 @@ environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
 cabal run exe:getting-started -- 's3://my-bucket/opendal-quickstart/?region=us-east-1'
 ```
 
-For S3-compatible storage such as MinIO, use your provider's keys and append
-`&provider=minio&endpoint=https://minio.example.com` inside the quotes (see
-[Compatible providers](https://opendal.apache.org/services/s3#compatible-providers)).
+For MinIO, use your server's keys and signing region and append
+`&endpoint=https://minio.example.com` inside the quotes.
+Bindings built with the upcoming Rust 0.61 also support the `provider` option.
+See [Compatible providers](https://opendal.apache.org/services/s3#compatible-providers).
+
 Run `cabal run exe:getting-started` without arguments to try it offline
 with the memory service.
 

@@ -1,6 +1,6 @@
 Builds a Supabase Storage operator using the shared S3 implementation.
-Applications that use the `opendal` facade enable `services-s3`, which includes
-`Supabase` alongside `S3`.
+On the `opendal` facade, enable `services-supabase` in
+Rust 0.60 or `services-s3` in the upcoming 0.61 release.
 
 The preset uses `https://<project_ref>.storage.supabase.co/storage/v1/s3` by
 default. Set `endpoint` to override the base URL.

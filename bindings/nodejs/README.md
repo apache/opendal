@@ -60,11 +60,12 @@ const op = Operator.fromUri("r2://my-bucket/reports", {
 });
 ```
 
-For MinIO, keep `s3://` and set `provider: "minio"` along with your server's
-S3 API endpoint (for example, `http://127.0.0.1:9000`) and access keys. Keep
-the bucket name in the URI and omit it from `endpoint`. See
-[Compatible providers](https://opendal.apache.org/services/s3#compatible-providers)
-for other S3-compatible providers.
+For MinIO, use `s3` with your server's access keys, `endpoint` (for example,
+`https://minio.example.com`) and signing `region` (often `us-east-1`). Keep the
+bucket name out of the endpoint.
+
+Bindings built with the upcoming Rust 0.61 also support the `provider` option.
+See [Compatible providers](https://opendal.apache.org/services/s3#compatible-providers).
 
 For tests, use `Operator.fromUri("memory://")` and reuse the
 same operator to share data without credentials.

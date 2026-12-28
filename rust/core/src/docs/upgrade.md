@@ -58,8 +58,13 @@ keys and disable config loading to exclude ambient credentials.
 
 The native `b2`, `cos`, `gcs`, `lakefs`, `obs`, `oss`, `swift` and `tos`
 schemes are unchanged. For S3 access to Swift and lakeFS the URI authority
-names the bucket. The native URIs identify the endpoint there. R2, OCI and
-Supabase retain their own schemes and features.
+names the bucket. The native URIs identify the endpoint there.
+
+R2, OCI and Supabase retain their own `r2`, `oci` and `supabase` schemes,
+builders, configs and registration functions, but their separate `services-r2`,
+`services-oci` and `services-supabase` Cargo features are removed. Enable
+`services-s3` instead; it always enables and registers `s3`, `r2`, `oci` and
+`supabase` together.
 
 ## Keep TLS for TOS requests and presigned URLs
 

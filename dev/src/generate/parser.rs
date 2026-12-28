@@ -31,7 +31,10 @@ use syn::{
 pub type Services = HashMap<String, Service>;
 
 pub fn service_feature(service: &str) -> String {
-    format!("services-{}", service.replace('_', "-"))
+    match service {
+        "r2" | "oci" | "supabase" => "services-s3".to_string(),
+        _ => format!("services-{}", service.replace('_', "-")),
+    }
 }
 
 pub fn sorted_services(services: Services, test: impl Fn(&str) -> bool) -> Services {
@@ -915,8 +918,9 @@ For example, Ceph RADOS S3 doesn't support write with if match.".to_string(),
     #[test]
     fn test_service_feature() {
         assert_eq!(service_feature("s3"), "services-s3");
-        assert_eq!(service_feature("r2"), "services-r2");
-        assert_eq!(service_feature("oci"), "services-oci");
+        assert_eq!(service_feature("r2"), "services-s3");
+        assert_eq!(service_feature("oci"), "services-s3");
+        assert_eq!(service_feature("supabase"), "services-s3");
         assert_eq!(service_feature("mini_moka"), "services-mini-moka");
     }
 

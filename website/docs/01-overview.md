@@ -22,7 +22,8 @@ Write your first object with [Rust](./10-core/02-getting-started.md),
 | Storage | How to connect |
 | --- | --- |
 | [Amazon S3](/services/s3/) | Use `s3://my-bucket/reports?region=us-west-2` with AWS environment credentials or an EC2 IAM role. |
-| [Cloudflare R2 and S3-compatible stores](/services/s3/) | Keep `s3://` and pass the provider's credentials, `endpoint`, and `region`. R2 uses `https://ACCOUNT_ID.r2.cloudflarestorage.com` and `auto`. |
+| [Cloudflare R2](/services/r2/) | Use `r2://my-bucket/reports?account_id=ACCOUNT_ID` with R2 S3 credentials (Rust 0.60 requires `services-r2`, upcoming 0.61 includes it in `services-s3`). |
+| [S3-compatible stores](/services/s3/#compatible-providers) | Use `s3://` with the store's credentials, `endpoint` and signing `region`. The `provider` option requires Rust 0.61 (upcoming) or a binding built with it. |
 | [Google Cloud Storage](/services/gcs/) | Use `gcs://my-bucket/reports` with Application Default Credentials. |
 | [Alibaba Cloud OSS](/services/oss/) | Use `oss://my-bucket/reports` with the bucket's regional `endpoint`, `access_key_id`, and `access_key_secret`. |
 | [Local disk](/services/fs/) | Use an absolute directory URI such as `fs:///tmp/opendal`. |

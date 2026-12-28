@@ -126,7 +126,10 @@ void buildCargoLibrary(BuildConfig config)
     string[] features = ["opendal/blocking"];
     foreach (service; config.services)
     {
-        features ~= "opendal/services-" ~ service.strip();
+        auto scheme = service.strip();
+        if (scheme == "r2" || scheme == "oci" || scheme == "supabase")
+            scheme = "s3";
+        features ~= "opendal/services-" ~ scheme;
     }
 
     // Construct cargo command

@@ -159,18 +159,16 @@ fn enabled_facade_features(workspace_dir: &Path) -> Result<Vec<String>> {
 
 pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
     let features = enabled_facade_features(&workspace_dir)?;
-    // Service keys are directory names under rust/services, which mix `-` and
-    // `_` (e.g. `aliyun-drive` vs `mini_moka`), so normalize both sides.
-    let enabled_services: HashSet<String> = features
+    let enabled_features: HashSet<String> = features
         .iter()
-        .filter_map(|name| name.strip_prefix("services-"))
-        .map(|service| service.replace('-', "_"))
+        .filter(|name| name.starts_with("services-"))
+        .cloned()
         .collect();
-    if enabled_services.is_empty() {
+    if enabled_features.is_empty() {
         bail!("no `services-*` feature enabled by the `{PLATFORM_FEATURE_PREFIX}*` features");
     }
     let srvs = sorted_services(services, |srv| {
-        enabled_services.contains(&srv.replace('-', "_"))
+        enabled_features.contains(&service_feature(srv))
     });
     let mut layers = vec!["capability_override"];
     layers.extend(

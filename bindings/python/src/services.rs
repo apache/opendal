@@ -88,7 +88,7 @@ pub enum Scheme {
     Mysql,
     #[cfg(feature = "services-obs")]
     Obs,
-    #[cfg(feature = "services-oci")]
+    #[cfg(feature = "services-s3")]
     Oci,
     #[cfg(feature = "services-onedrive")]
     Onedrive,
@@ -98,7 +98,7 @@ pub enum Scheme {
     Persy,
     #[cfg(feature = "services-postgresql")]
     Postgresql,
-    #[cfg(feature = "services-r2")]
+    #[cfg(feature = "services-s3")]
     R2,
     #[cfg(feature = "services-redb")]
     Redb,
@@ -116,7 +116,7 @@ pub enum Scheme {
     Sled,
     #[cfg(feature = "services-sqlite")]
     Sqlite,
-    #[cfg(feature = "services-supabase")]
+    #[cfg(feature = "services-s3")]
     Supabase,
     #[cfg(feature = "services-swift")]
     Swift,
@@ -234,7 +234,7 @@ impl_enum_to_str!(
         Mysql => "mysql",
         #[cfg(feature = "services-obs")]
         Obs => "obs",
-        #[cfg(feature = "services-oci")]
+        #[cfg(feature = "services-s3")]
         Oci => "oci",
         #[cfg(feature = "services-onedrive")]
         Onedrive => "onedrive",
@@ -244,7 +244,7 @@ impl_enum_to_str!(
         Persy => "persy",
         #[cfg(feature = "services-postgresql")]
         Postgresql => "postgresql",
-        #[cfg(feature = "services-r2")]
+        #[cfg(feature = "services-s3")]
         R2 => "r2",
         #[cfg(feature = "services-redb")]
         Redb => "redb",
@@ -262,7 +262,7 @@ impl_enum_to_str!(
         Sled => "sled",
         #[cfg(feature = "services-sqlite")]
         Sqlite => "sqlite",
-        #[cfg(feature = "services-supabase")]
+        #[cfg(feature = "services-s3")]
         Supabase => "supabase",
         #[cfg(feature = "services-swift")]
         Swift => "swift",

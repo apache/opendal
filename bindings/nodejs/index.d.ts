@@ -75,7 +75,11 @@ declare module './generated' {
     createReadStream(options?: ReadableOptions): Readable
   }
   interface Reader {
-    /** Create a readable stream from the underlying reader. */
+    /**
+     * Create a readable stream from the underlying reader.
+     * Destroying the stream does not close the reader; call `close()` to cancel
+     * an in-flight read and release resources.
+     */
     createReadStream(options?: ReadableOptions): Readable
 
     /**

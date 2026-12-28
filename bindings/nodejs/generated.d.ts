@@ -1149,6 +1149,20 @@ export declare class Reader {
    * resolves to a writable Buffer, or `null` at the end of the input.
    */
   readChunk(maxBytes: number): Promise<Buffer | null>
+  /**
+   * Close this reader, canceling any in-flight or queued reads and
+   * releasing the underlying reader.
+   *
+   * Interrupted, queued, and subsequent `read()` or `readChunk()` calls
+   * reject with an error whose `code` is `'Cancelled'`. Repeated and
+   * concurrent calls are idempotent and wait until the local reader has
+   * been released.
+   *
+   * Wait for any in-flight `read()` promise to settle before reusing the
+   * destination buffer. Destroying a stream returned by
+   * `createReadStream()` does not close the reader automatically.
+   */
+  close(): Promise<void>
 }
 
 /**

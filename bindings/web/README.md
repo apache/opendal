@@ -40,7 +40,11 @@ and treats `..` as a literal key component. File paths cannot end in `/`.
 Writes require an explicit byte budget and commit on successful close. Leave
 input bytes unchanged until the write settles. Reads snapshot the object at
 open time and return independent byte chunks. Lengths and offsets use `bigint`.
-A suffix longer than the file returns the entire file.
+A forward range with an explicit size requires exactly that many bytes. An end
+beyond the unsigned 64-bit limit fails with `RangeNotSatisfied` before opening
+the stream. Consume the stream to completion to detect `Unexpected` on early
+EOF. Omit the size to read through EOF. A suffix longer than the file returns
+the entire file.
 
 Pass `signal` in the operation options to cancel one operation. Aborting after
 `readStream` resolves errors its active stream with the signal's reason.

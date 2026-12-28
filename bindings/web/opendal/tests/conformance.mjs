@@ -44,14 +44,38 @@ export async function conformance(registry) {
     check((await op.stat("a/b")).contentLength === 4n, "normalized path");
     await rejects(sibling.stat("a/b"), "NotFound");
     await rejects(op.write("a/b", data, { maxSingleWriteBytes: 3n }), "ConfigInvalid");
-    const range = await op.readStream("a/b", { range: { kind: "forward", offset: 1n, size: 9n } });
+    const range = await op.readStream("a/b", { range: { kind: "forward", offset: 1n, size: 3n } });
     check(
       range.rangeOffset === 1n && range.size === 3n && range.metadata.contentLength === 4n,
       "range metadata",
     );
-    const first = await range.stream.getReader().read();
-    check(String(first.value) === "255,2,3", "bounded read through EOF");
-    first.value.fill(0);
+    const received = [];
+    for await (const chunk of range.stream) {
+      received.push(...chunk);
+      chunk.fill(0);
+    }
+    check(String(received) === "255,2,3", "exact bounded read");
+    const short = await op.readStream("a/b", { range: { kind: "forward", offset: 1n, size: 9n } });
+    const prefix = [];
+    async function consumeShortRead() {
+      for await (const chunk of short.stream) prefix.push(...chunk);
+    }
+    await rejects(consumeShortRead(), "Unexpected");
+    check(String(prefix) === "255,2,3", "available prefix before early EOF");
+    const max = (1n << 64n) - 1n;
+    await rejects(
+      op.readStream("a/b", { range: { kind: "forward", offset: 1n, size: max } }),
+      "RangeNotSatisfied",
+    );
+    const empty = await op.readStream("missing", {
+      range: { kind: "forward", offset: max, size: 0n },
+    });
+    check((await empty.stream.getReader().read()).done, "empty range without storage access");
+    const tail = await op.readStream("a/b", { range: { kind: "forward", offset: 1n } });
+    check(
+      String(new Uint8Array(await new Response(tail.stream).arrayBuffer())) === "255,2,3",
+      "open-ended read",
+    );
     const suffix = await op.readStream("a/b", { range: { kind: "suffix", length: 2n ** 60n } });
     check(
       String(new Uint8Array(await new Response(suffix.stream).arrayBuffer())) === "0,255,2,3",
@@ -74,13 +98,15 @@ export async function conformance(registry) {
     );
     await op.write("a/b", new Uint8Array(131072).fill(7), budget);
     const abort = new AbortController();
-    const a = await op.readStream("a/b", { signal: abort.signal });
-    const b = await op.readStream("a/b");
+    const full = { kind: "forward", offset: 0n, size: 131072n };
+    const a = await op.readStream("a/b", { range: full, signal: abort.signal });
+    const b = await op.readStream("a/b", { range: full });
     const reader = a.stream.getReader();
     check((await reader.read()).value[0] === 7, "first chunk");
     abort.abort();
+    await rejects(reader.closed, "AbortError");
     await rejects(reader.read(), "AbortError");
-    const cancelled = await op.readStream("a/b");
+    const cancelled = await op.readStream("a/b", { range: full });
     await cancelled.stream.cancel();
     check((await cancelled.stream.getReader().read()).done, "cancelled stream closed");
     await op.delete("a/b");

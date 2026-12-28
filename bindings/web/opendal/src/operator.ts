@@ -26,6 +26,55 @@ import {
 
 type Options = { signal?: AbortSignal };
 
+const U64_MAX = (1n << 64n) - 1n;
+
+export function checkRange(range: BytesRange) {
+  const values = range.kind === "suffix" ? [range.length] : [range.offset, range.size ?? 0n];
+  if (values.some((n) => typeof n !== "bigint" || n < 0n || n > U64_MAX)) {
+    throw new OpenDALError("RangeNotSatisfied", "read", "Expected unsigned 64-bit range");
+  }
+  if (range.kind === "forward" && range.size !== undefined && range.offset + range.size > U64_MAX) {
+    throw new OpenDALError("RangeNotSatisfied", "read", "Range end exceeds u64::MAX");
+  }
+}
+
+// An adapter can open a shorter response. Public bounded reads check the
+// requested length at EOF, even when the response reports its actual size.
+function exactStream(stream: ReadableStream<Uint8Array>, size: bigint) {
+  const source = stream.getReader();
+  let remaining = size;
+  return new ReadableStream<Uint8Array>(
+    {
+      start(controller) {
+        // Surface aborts and source failures even when the consumer is idle.
+        source.closed.catch((error) => controller.error(error));
+      },
+      async pull(controller) {
+        const { done, value } = await source.read();
+        if (done) {
+          if (remaining !== 0n) {
+            throw new OpenDALError("Unexpected", "read", "reader got too little data");
+          }
+          controller.close();
+          return;
+        }
+        remaining -= BigInt(value.byteLength);
+        if (remaining < 0n) {
+          const error = new OpenDALError("Unexpected", "read", "reader got too much data");
+          controller.error(error);
+          await source.cancel(error);
+          return;
+        }
+        controller.enqueue(value);
+      },
+      cancel(reason) {
+        return source.cancel(reason);
+      },
+    },
+    { highWaterMark: 0 },
+  );
+}
+
 export class Operator implements AsyncDisposable {
   #disposed = false;
   readonly #adapter: ServiceAdapter;
@@ -61,8 +110,25 @@ export class Operator implements AsyncDisposable {
     { range = { kind: "forward", offset: 0n }, signal }: Options & { range?: BytesRange } = {},
   ): Promise<ReadOpenResult> {
     signal?.throwIfAborted();
+    range = { ...range };
+    checkRange(range);
     const reader = await this.#service.read(path, undefined, signal);
-    return reader.open(range, signal);
+    const size = range.kind === "forward" ? range.size : undefined;
+    if (size === 0n || (range.kind === "suffix" && range.length === 0n)) {
+      signal?.throwIfAborted();
+      reader.checkRange(range);
+      return {
+        size: 0n,
+        stream: new ReadableStream({
+          start(controller) {
+            controller.close();
+          },
+        }),
+      };
+    }
+    const result = await reader.open(range, signal);
+    if (size === undefined) return result;
+    return { ...result, stream: exactStream(result.stream, size) };
   }
 
   async write(

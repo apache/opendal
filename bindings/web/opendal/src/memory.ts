@@ -22,6 +22,7 @@ import {
   type ServiceAdapter,
   type ServicePackage,
 } from "./adapter.js";
+import { checkRange } from "./operator.js";
 
 function file(path: string, operation: string) {
   const key = path
@@ -36,13 +37,6 @@ function file(path: string, operation: string) {
 
 function metadata(bytes: Uint8Array): Metadata {
   return { mode: "file", contentLength: BigInt(bytes.length), isDeleted: false };
-}
-
-function checkRange(range: BytesRange) {
-  const values = range.kind === "suffix" ? [range.length] : [range.offset, range.size ?? 0n];
-  if (values.some((n) => typeof n !== "bigint" || n < 0n || n > 0xffff_ffff_ffff_ffffn)) {
-    throw new OpenDALError("RangeNotSatisfied", "read", "Expected unsigned 64-bit range");
-  }
 }
 
 // Keep the immutable snapshot until EOF. Copy only the chunk returned to the caller.

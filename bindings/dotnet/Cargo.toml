@@ -49,6 +49,7 @@ opendal = { version = ">=0", path = "../../rust/opendal", features = [
   "layers-timeout",
 
   # enabled services
+  "services-aistore",
   "services-azblob",
   "services-azdls",
   "services-cos",

@@ -6866,6 +6866,7 @@ dependencies = [
  "opendal-layer-throttle",
  "opendal-layer-timeout",
  "opendal-layer-tracing",
+ "opendal-service-aistore",
  "opendal-service-aliyun-drive",
  "opendal-service-azblob",
  "opendal-service-azdls",
@@ -7476,6 +7477,22 @@ dependencies = [
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "opendal-service-aistore"
+version = "0.60.0"
+dependencies = [
+ "futures",
+ "http 1.6.0",
+ "log",
+ "opendal-core",
+ "opendal-executor-tokio",
+ "opendal-layer-retry",
+ "percent-encoding",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

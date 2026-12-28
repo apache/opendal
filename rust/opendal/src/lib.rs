@@ -153,6 +153,9 @@ pub fn init_default_registry() {
 fn init_default_registry_inner(registry: &OperatorRegistry) {
     opendal_core::services::register_memory_service(registry);
 
+    #[cfg(feature = "services-aistore")]
+    opendal_service_aistore::register_aistore_service(registry);
+
     #[cfg(feature = "services-aliyun-drive")]
     opendal_service_aliyun_drive::register_aliyun_drive_service(registry);
 
@@ -413,6 +416,8 @@ fn register_default_operator_registry() {
 /// [`Operator::via_iter`] when the `auto-register-services` feature is enabled.
 pub mod services {
     pub use opendal_core::services::*;
+    #[cfg(feature = "services-aistore")]
+    pub use opendal_service_aistore::*;
     #[cfg(feature = "services-aliyun-drive")]
     pub use opendal_service_aliyun_drive::*;
     #[cfg(feature = "services-azblob")]

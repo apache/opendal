@@ -43,6 +43,80 @@
   ],
   "services": [
     {
+      "name": "aistore",
+      "scheme": "aistore",
+      "groups": [
+        "target",
+        "connection",
+        "credentials"
+      ],
+      "configs": [
+        {
+          "name": "root",
+          "type": "string",
+          "required": false,
+          "group": "target",
+          "default": "/",
+          "example": "/datasets/train",
+          "comments": "Root path within the bucket for all operations."
+        },
+        {
+          "name": "endpoint",
+          "type": "string",
+          "required": true,
+          "group": "connection",
+          "example": "http://127.0.0.1:8080",
+          "comments": "Base URL of the AIStore proxy/gateway node."
+        },
+        {
+          "name": "bucket",
+          "type": "string",
+          "required": true,
+          "group": "target",
+          "example": "my-bucket",
+          "comments": "Bucket name in AIStore."
+        },
+        {
+          "name": "provider",
+          "type": "string",
+          "required": false,
+          "group": "target",
+          "default": "ais",
+          "example": "ais",
+          "comments": "Storage provider of the bucket (`ais`, `aws`, `gcp`, `azure`, `oci`).\n\nDefaults to `ais` when unset."
+        },
+        {
+          "name": "namespace",
+          "type": "string",
+          "required": false,
+          "group": "target",
+          "example": "#my-ns",
+          "comments": "Optional bucket namespace in AIStore format (for example `#ns` or `@uuid#ns`)."
+        },
+        {
+          "name": "token",
+          "type": "string",
+          "required": false,
+          "group": "credentials",
+          "comments": "Optional JWT bearer token for AIStore AuthN (`Authorization: Bearer <token>`)."
+        }
+      ],
+      "examples": [
+        {
+          "binding": "rust",
+          "language": "rust",
+          "minimal": "use opendal::Operator;\n\nlet operator = Operator::via_iter(\"aistore\", [\n    (\"endpoint\".to_string(), \"http://127.0.0.1:8080\".to_string()),\n    (\"bucket\".to_string(), \"my-bucket\".to_string()),\n])?;",
+          "full": "use opendal::Operator;\n\nlet operator = Operator::via_iter(\"aistore\", [\n    // --- target ---\n    // Root path within the bucket for all operations.\n    // (\"root\".to_string(), \"/\".to_string()),\n\n    // Bucket name in AIStore.\n    (\"bucket\".to_string(), \"my-bucket\".to_string()),\n\n    // Storage provider of the bucket (`ais`, `aws`, `gcp`, `azure`, `oci`).\n    //\n    // Defaults to `ais` when unset.\n    // (\"provider\".to_string(), \"ais\".to_string()),\n\n    // Optional bucket namespace in AIStore format (for example `#ns` or `@uuid#ns`).\n    // (\"namespace\".to_string(), \"#my-ns\".to_string()),\n    // --- connection ---\n    // Base URL of the AIStore proxy/gateway node.\n    (\"endpoint\".to_string(), \"http://127.0.0.1:8080\".to_string()),\n    // --- credentials ---\n    // Optional JWT bearer token for AIStore AuthN (`Authorization: Bearer <token>`).\n    // (\"token\".to_string(), \"...\".to_string()),\n])?;"
+        },
+        {
+          "binding": "java",
+          "language": "java",
+          "minimal": "import java.util.HashMap;\nimport java.util.Map;\nimport org.apache.opendal.Operator;\n\nMap<String, String> config = new HashMap<>();\nconfig.put(\"endpoint\", \"http://127.0.0.1:8080\");\nconfig.put(\"bucket\", \"my-bucket\");\nOperator operator = Operator.of(\"aistore\", config);",
+          "full": "import java.util.HashMap;\nimport java.util.Map;\nimport org.apache.opendal.Operator;\n\nMap<String, String> config = new HashMap<>();\n// --- target ---\n// Root path within the bucket for all operations.\n// config.put(\"root\", \"/\");\n\n// Bucket name in AIStore.\nconfig.put(\"bucket\", \"my-bucket\");\n\n// Storage provider of the bucket (`ais`, `aws`, `gcp`, `azure`, `oci`).\n//\n// Defaults to `ais` when unset.\n// config.put(\"provider\", \"ais\");\n\n// Optional bucket namespace in AIStore format (for example `#ns` or `@uuid#ns`).\n// config.put(\"namespace\", \"#my-ns\");\n// --- connection ---\n// Base URL of the AIStore proxy/gateway node.\nconfig.put(\"endpoint\", \"http://127.0.0.1:8080\");\n// --- credentials ---\n// Optional JWT bearer token for AIStore AuthN (`Authorization: Bearer <token>`).\n// config.put(\"token\", \"...\");\nOperator operator = Operator.of(\"aistore\", config);"
+        }
+      ]
+    },
+    {
       "name": "aliyun-drive",
       "scheme": "aliyun-drive",
       "groups": [

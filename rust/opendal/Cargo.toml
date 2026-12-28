@@ -112,6 +112,7 @@ layers-tail-cut = ["dep:opendal-layer-tail-cut"]
 layers-throttle = ["dep:opendal-layer-throttle"]
 layers-timeout = ["dep:opendal-layer-timeout"]
 layers-tracing = ["dep:opendal-layer-tracing"]
+services-aistore = ["dep:opendal-service-aistore"]
 services-aliyun-drive = ["dep:opendal-service-aliyun-drive"]
 services-azblob = ["dep:opendal-service-azblob"]
 services-azdls = ["dep:opendal-service-azdls"]
@@ -235,6 +236,7 @@ opendal-layer-tail-cut = { path = "../layers/tail-cut", version = "0.60.0", opti
 opendal-layer-throttle = { path = "../layers/throttle", version = "0.60.0", optional = true, default-features = false }
 opendal-layer-timeout = { path = "../layers/timeout", version = "0.60.0", optional = true, default-features = false }
 opendal-layer-tracing = { path = "../layers/tracing", version = "0.60.0", optional = true, default-features = false }
+opendal-service-aistore = { path = "../services/aistore", version = "0.60.0", optional = true, default-features = false }
 opendal-service-aliyun-drive = { path = "../services/aliyun-drive", version = "0.60.0", optional = true, default-features = false }
 opendal-service-azblob = { path = "../services/azblob", version = "0.60.0", optional = true, default-features = false }
 opendal-service-azdls = { path = "../services/azdls", version = "0.60.0", optional = true, default-features = false }

@@ -60,6 +60,73 @@ public interface ServiceConfig {
     Map<String, String> configMap();
 
     /**
+     * Configuration for service aistore.
+     */
+    @Builder
+    @Data
+    @ToString(onlyExplicitlyIncluded = true)
+    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
+    class Aistore implements ServiceConfig {
+        /**
+         * <p>Bucket name in AIStore.</p>
+         */
+        public final @NonNull String bucket;
+        /**
+         * <p>Base URL of the AIStore proxy/gateway node.</p>
+         */
+        public final @NonNull String endpoint;
+        /**
+         * <p>Optional bucket namespace in AIStore format (for example <code>#ns</code> or <code>@uuid#ns</code>).</p>
+         */
+        public final String namespace;
+        /**
+         * <p>Storage provider of the bucket (<code>ais</code>, <code>aws</code>, <code>gcp</code>, <code>azure</code>, <code>oci</code>).</p>
+         * <p>Defaults to <code>ais</code> when unset.</p>
+         */
+        public final String provider;
+        /**
+         * <p>Root path within the bucket for all operations.</p>
+         */
+        public final String root;
+        /**
+         * <p>Optional JWT bearer token for AIStore AuthN (<code>Authorization: Bearer &lt;token&gt;</code>).</p>
+         */
+        public final String token;
+
+        public static class AistoreBuilder {
+            @Override
+            public String toString() {
+                return "AistoreBuilder";
+            }
+        }
+
+        @Override
+        public String scheme() {
+            return "aistore";
+        }
+
+        @Override
+        public Map<String, String> configMap() {
+            final HashMap<String, String> map = new HashMap<>();
+            map.put("bucket", bucket);
+            map.put("endpoint", endpoint);
+            if (namespace != null) {
+                map.put("namespace", namespace);
+            }
+            if (provider != null) {
+                map.put("provider", provider);
+            }
+            if (root != null) {
+                map.put("root", root);
+            }
+            if (token != null) {
+                map.put("token", token);
+            }
+            return map;
+        }
+    }
+
+    /**
      * Configuration for service aliyun-drive.
      */
     @Builder

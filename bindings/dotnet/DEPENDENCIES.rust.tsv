@@ -312,6 +312,7 @@ opendal-layer-mime-guess@0.60.0		X
 opendal-layer-retry@0.60.0		X															
 opendal-layer-throttle@0.60.0		X															
 opendal-layer-timeout@0.60.0		X															
+opendal-service-aistore@0.60.0		X															
 opendal-service-aliyun-drive@0.60.0		X															
 opendal-service-azblob@0.60.0		X															
 opendal-service-azdls@0.60.0		X															

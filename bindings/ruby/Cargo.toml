@@ -33,7 +33,7 @@ doc = false
 name = "opendal_ruby"
 
 [dependencies]
-magnus = { version = "0.9", features = ["bytes", "io"] }
+magnus = { version = "0.9", features = ["bytes", "io", "rb-sys"] }
 # 1. we don't use published core but a local copy
 # 2. for a source release, this path must be the local "./core".
 #   we set it via rake copy_core. Read more in:

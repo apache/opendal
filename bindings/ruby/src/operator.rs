@@ -309,13 +309,27 @@ impl Operator {
     }
 
     /// @yard
-    /// @def open(path, mode)
-    /// Opens a `IO`-like reader for the given path.
+    /// @def open(path, mode = "r", perm = nil, **opts)
+    /// Opens a unidirectional {OpenDal::IO} stream for the given path.
+    ///
+    /// When called with a block, yields the stream to the block, ensures it is
+    /// closed before returning, and returns the block's result.
+    ///
+    /// Mode flags follow Ruby's `IO` encoding and conversion conventions: text-mode reads
+    /// (`"r"`) default to `Encoding.default_external` and `Encoding.default_internal`,
+    /// whereas binary modes (`"rb"`, `"wb"`, `"ab"`) use `ASCII-8BIT`. Supported modes
+    /// include reading (`"r"`, `"rb"`, `File::RDONLY`), overwriting writes (`"w"`, `"wb"`,
+    /// `File::WRONLY`), append (`"a"`, `File::WRONLY | File::APPEND`), and exclusive
+    /// creation (`"wx"`, `File::WRONLY | File::EXCL`). Because OpenDAL targets object
+    /// storage backends without partial in-place updates or POSIX mode bits, plain
+    /// `File::WRONLY` overwrites the full object and `perm` is parsed only for Ruby
+    /// signature compatibility. Read-write modes (`"r+"`, `"w+"`, `"a+"`, `File::RDWR`)
+    /// raise `ArgumentError` because OpenDAL exposes separate reader and writer handles.
     /// @param path [String] file path
-    /// @param mode [String] operation mode, e.g., `r`, `w`, or `rb`.
-    /// @raise [ArgumentError] invalid mode, or when the mode is not unique
-    /// @return [OpenDal::IO]
-    fn open(ruby: &Ruby, rb_self: &Self, args: &[Value]) -> Result<Io, Error> {
+    /// @param mode [String, Integer] operation mode, e.g., `"r"`, `"w"`, `"a"`, `"rb"`, or `File::WRONLY | File::APPEND`.
+    /// @raise [ArgumentError] invalid mode, or when a read-write mode is requested
+    /// @return [OpenDal::IO, Object]
+    fn open(ruby: &Ruby, rb_self: &Self, args: &[Value]) -> Result<Value, Error> {
         let args = scan_args::<(String,), (Option<Value>, Option<Value>), (), (), RHash, ()>(args)?;
         let (path,) = args.required;
         let (option_mode, option_permission) = args.optional;
@@ -326,7 +340,22 @@ impl Operator {
         let permission = option_permission.unwrap_or(ruby.qnil().as_value());
 
         let operator = rb_self.blocking_op.clone();
-        Io::new(ruby, operator, path, mode, permission, kwargs)
+        let io = Io::new(ruby, operator, path, mode, permission, kwargs)?;
+        let io_val = ruby.obj_wrap(io);
+
+        if !ruby.block_given() {
+            return Ok(io_val.as_value());
+        }
+
+        let block_result: Result<Value, Error> = ruby.yield_value(io_val);
+        let close_result = io_val.close_stream(ruby);
+        match block_result {
+            Ok(val) => {
+                close_result?;
+                Ok(val)
+            }
+            Err(err) => Err(err),
+        }
     }
 
     /// @yard

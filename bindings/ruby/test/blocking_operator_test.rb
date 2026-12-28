@@ -146,6 +146,41 @@ class BlockingOperatorTest < ActiveSupport::TestCase
     io.close
   end
 
+  test "open with block yields IO, closes on exit, and returns block value" do
+    captured = nil
+    result = @op.open("/sample", "r") do |io|
+      captured = io
+      assert_not io.closed?
+      io.read(6)
+    end
+    assert_equal "Sample", result
+    assert captured.closed?
+
+    @op.open("/block_written", "w") do |io|
+      io.write("committed")
+    end
+    assert_equal "committed", @op.read("/block_written")
+
+    errored_io = nil
+    assert_raises(RuntimeError) do
+      @op.open("/sample", "r") do |io|
+        errored_io = io
+        raise "boom"
+      end
+    end
+    assert errored_io.closed?
+
+    broken_io = nil
+    break_val = @op.open("/block_break", "w") do |io|
+      broken_io = io
+      io.write("before break")
+      break :early
+    end
+    assert_equal :early, break_val
+    assert broken_io.closed?
+    assert_equal "before break", @op.read("/block_break")
+  end
+
   test "built-in middleware can be reused without replacing the original operator" do
     middlewares = [
       OpenDal::Middleware::Retry.new,

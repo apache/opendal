@@ -1,5 +1,13 @@
 # Unreleased
 
+## `OpenDal::IO` follows Ruby `IO` default encodings and globals
+
+`OpenDal::IO` now follows Ruby's `IO` encoding, conversion-option, and global-variable semantics instead of returning `ASCII-8BIT` unconditionally:
+
+- Opening a reader in text mode (`op.open(path, "r")`) now uses `Encoding.default_external` (typically `UTF-8`) and `Encoding.default_internal` instead of `ASCII-8BIT`. Open binary data with `"rb"` (or call `io.binmode`) to read `ASCII-8BIT` bytes without encoding conversion.
+- `OpenDal::IO#gets` and `#readline` update `$_` and `$.`; `#print` with no arguments writes `$_` and respects `$,` and `$\`.
+- Encoding conversion options (`invalid:`, `undef:`, `replace:`, `fallback:`, `xml:`, `universal_newline:`, `cr_newline:`, `crlf_newline:`, `newline:`) match Ruby `IO` on both reads and writes, including rejecting newline decorators in binary mode.
+
 ## Consolidate S3 providers
 
 Use the `s3` scheme with `"provider"` in place of removed S3-compatible schemes

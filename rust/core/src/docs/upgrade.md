@@ -58,6 +58,24 @@ A struct literal or pattern that names every field and has no
 `..` no longer compiles. In a literal, add `http_method: None` or end it with
 `..Default::default()`. In a pattern, add `http_method` or end it with `..`.
 
+## Build service configs from `Default`
+
+`AzblobConfig`, `AzdlsConfig`, `AzfileConfig`, `CacacheConfig`,
+`CloudflareKvConfig`, `CompfsConfig`, `CosConfig`, and `DbfsConfig` are now
+`#[non_exhaustive]`, like the other service configs. So is
+`opendal_service_azure_common::AzureStorageConfig`. Struct literals outside the
+defining crate no longer compile, even with `..Default::default()`. Start from
+the default value and set the fields. End patterns with `..`.
+
+```diff
+-let config = CosConfig {
+-    bucket: Some("bucket".to_string()),
+-    ..Default::default()
+-};
++let mut config = CosConfig::default();
++config.bucket = Some("bucket".to_string());
+```
+
 ## Use `BufferCursor` to seek within a `Buffer`
 
 In Rust 0.61, `Buffer` no longer implements `std::io::Seek`. Reading consumes

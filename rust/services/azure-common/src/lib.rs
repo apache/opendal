@@ -30,6 +30,7 @@ use opendal_core::{Error, ErrorKind, Result};
 
 /// Configuration parsed from Azure storage connection string.
 #[derive(Default, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct AzureStorageConfig {
     /// Storage account name.
     pub account_name: Option<String>,

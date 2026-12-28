@@ -42,6 +42,8 @@ import org.junit.jupiter.api.TestInstance;
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class AsyncListTest extends BehaviorTestBase {
+    private static final DeleteOptions RECURSIVE =
+            DeleteOptions.builder().recursive(true).build();
 
     @BeforeAll
     public void precondition() {
@@ -98,7 +100,7 @@ class AsyncListTest extends BehaviorTestBase {
         expected.add(parentPath);
         Collections.sort(expected);
         assertThat(actual).isEqualTo(expected);
-        asyncOp().removeAll(parentPath).join();
+        asyncOp().delete(parentPath, RECURSIVE).join();
     }
 
     @Test
@@ -188,14 +190,11 @@ class AsyncListTest extends BehaviorTestBase {
             }
         }
 
-        asyncOp().removeAll(dir).join();
+        asyncOp().delete(dir, RECURSIVE).join();
     }
 
-    /**
-     * Remove all should remove all in this path.
-     */
     @Test
-    public void testRemoveAll() {
+    public void testRecursiveDelete() {
         final String parent = UUID.randomUUID().toString();
         final String[] expected = new String[] {
             "x/", "x/y", "x/x/", "x/x/y", "x/x/x/", "x/x/x/y", "x/x/x/x/",
@@ -210,7 +209,7 @@ class AsyncListTest extends BehaviorTestBase {
             }
         }
 
-        asyncOp().removeAll(parent + "/x/").join();
+        asyncOp().delete(parent + "/x/", RECURSIVE).join();
 
         for (String path : expected) {
             if (path.endsWith("/")) {
@@ -221,7 +220,7 @@ class AsyncListTest extends BehaviorTestBase {
                     .is(OpenDALExceptionCondition.ofAsync(OpenDALException.Code.NotFound));
         }
 
-        asyncOp().removeAll(parent + "/").join();
+        asyncOp().delete(parent + "/", RECURSIVE).join();
     }
 
     @Test
@@ -267,7 +266,7 @@ class AsyncListTest extends BehaviorTestBase {
         List<Entry> entries = asyncOp().list(dir, options).join();
         assertThat(entries.size()).isEqualTo(6);
 
-        asyncOp().removeAll(dir).join();
+        asyncOp().delete(dir, RECURSIVE).join();
     }
 
     @Test
@@ -291,7 +290,7 @@ class AsyncListTest extends BehaviorTestBase {
                 .extracting(Entry::getPath)
                 .filteredOn(path -> !path.equals(dir))
                 .containsExactlyInAnyOrderElementsOf(filesToCreate.subList(3, 5));
-        asyncOp().removeAll(dir).join();
+        asyncOp().delete(dir, RECURSIVE).join();
     }
 
     @Test
@@ -318,7 +317,7 @@ class AsyncListTest extends BehaviorTestBase {
                 })
                 .extracting(entry -> entry.getMetadata().getVersion())
                 .doesNotHaveDuplicates();
-        asyncOp().removeAll(dir).join();
+        asyncOp().delete(dir, RECURSIVE).join();
     }
 
     @Test
@@ -363,6 +362,6 @@ class AsyncListTest extends BehaviorTestBase {
                             && generation.equals(entry.getMetadata().getVersion()));
         }
 
-        asyncOp().removeAll(dir).join();
+        asyncOp().delete(dir, RECURSIVE).join();
     }
 }

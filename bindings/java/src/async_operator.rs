@@ -505,39 +505,6 @@ fn intern_rename(
 ///
 /// This function should not be called before the Operator is ready.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn Java_org_apache_opendal_AsyncOperator_removeAll<'local>(
-    mut env: EnvUnowned<'local>,
-    _: JClass<'local>,
-    op: *const Operator,
-    executor: *const Executor,
-    path: JString<'local>,
-) -> jlong {
-    env.with_env(|env| intern_remove_all(env, op, executor, path))
-        .resolve::<ThrowException>()
-}
-
-fn intern_remove_all(
-    env: &mut Env,
-    op: *const Operator,
-    executor: *const Executor,
-    path: JString,
-) -> Result<jlong> {
-    let op = unsafe { &*op }.clone();
-
-    let path = jstring_to_string(env, &path)?;
-
-    spawn_operation(
-        env,
-        executor,
-        async move { op.delete_with(&path).recursive(true).await },
-        |_, _| Ok(JObject::null()),
-    )
-}
-
-/// # Safety
-///
-/// This function should not be called before the Operator is ready.
-#[unsafe(no_mangle)]
 pub unsafe extern "system" fn Java_org_apache_opendal_AsyncOperator_list<'local>(
     mut env: EnvUnowned<'local>,
     _: JClass<'local>,

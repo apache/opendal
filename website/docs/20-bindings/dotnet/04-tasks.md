@@ -216,7 +216,7 @@ await foreach (var entry in op.EnumerateEntriesAsync("dir/", new ListOptions { R
 
 ```csharp
 op.Delete("path/to/file");   // single path
-op.RemoveAll("a/");
+op.Delete("a/", new DeleteOptions { Recursive = true });
 ```
 
 Pass a trailing slash to limit recursive deletion to the directory. On

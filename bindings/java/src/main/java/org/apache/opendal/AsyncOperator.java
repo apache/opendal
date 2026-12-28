@@ -476,11 +476,6 @@ public class AsyncOperator extends NativeObject {
         return AsyncRegistry.take(requestId);
     }
 
-    public CompletableFuture<Void> removeAll(String path) {
-        final long requestId = withOperatorAndExecutor((op, exec) -> removeAll(op, exec, path));
-        return AsyncRegistry.take(requestId);
-    }
-
     public CompletableFuture<List<Entry>> list(String path) {
         return list(path, ListOptions.builder().build());
     }
@@ -541,8 +536,6 @@ public class AsyncOperator extends NativeObject {
 
     private static native long renameWithOptions(
             long nativeHandle, long executorHandle, String sourcePath, String targetPath, RenameOptions options);
-
-    private static native long removeAll(long nativeHandle, long executorHandle, String path);
 
     private static native long list(long nativeHandle, long executorHandle, String path, ListOptions options);
 }

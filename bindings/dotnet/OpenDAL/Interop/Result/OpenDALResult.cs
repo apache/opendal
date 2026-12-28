@@ -26,7 +26,7 @@ namespace OpenDAL.Interop.Result;
 /// <summary>
 /// Result wrapper for operations that only return success or error.
 /// </summary>
-public struct OpenDALResult : INativeResult
+internal struct OpenDALResult : INativeResult
 {
     public OpenDALError Error;
 

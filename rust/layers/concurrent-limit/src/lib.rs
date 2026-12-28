@@ -103,18 +103,36 @@ impl ConcurrentLimitSemaphore for Arc<Semaphore> {
 /// semaphores. The HTTP request limit is independent of the storage operation
 /// limits.
 ///
-/// # Seeking from the end of a stream
+/// # Operations that need multiple permits
 ///
-/// With `ConcurrentLimitLayer::new(1)`, an active read stream holds the only
-/// shared permit. When a [`FuturesAsyncReader`] seeks from the end of an
-/// unbounded range and the object length is unknown, it can call `stat`
-/// while the stream is still open. The seek then deadlocks because `stat`
-/// waits for the permit held by the stream.
+/// An open read stream holds its permit until dropped. Once a writer acquires
+/// a permit, it keeps it across calls until `close` or `abort` succeeds or the
+/// writer is dropped.
+///
+/// ## Seeking from the end of a stream
+///
+/// When a [`FuturesAsyncReader`] seeks from the end of an unbounded range and
+/// the object length is unknown, it can call `stat` while the stream is still
+/// open. With `ConcurrentLimitLayer::new(1)`, the seek deadlocks because
+/// `stat` waits for the only permit, which the stream holds.
 ///
 /// Use `ConcurrentLimitLayer::new(1).with_read_concurrent_limit(1)` to give
 /// reads a separate permit and leave the default permit available for `stat`.
 /// If you know the exact length in bytes of the object version being read,
 /// `op.reader_with(path).content_length_hint(length)` avoids this `stat` call.
+///
+/// ## Streaming a copy into a writer
+///
+/// The streaming fallback for [`Writer::copy_from`] can write a chunk to the
+/// destination while the source stream still holds a read permit. With one
+/// shared permit, the destination write then waits forever for that permit.
+///
+/// Separate read and write limits avoid this conflict for a single writer,
+/// but concurrent writers can still deadlock. With one permit of each kind,
+/// one writer can hold the write permit from a previous call and need a read
+/// permit for its next copy. If another writer holds the read permit and is
+/// waiting to write, neither can proceed. With these limits, finish one writer
+/// before starting the next.
 ///
 /// # Examples
 ///

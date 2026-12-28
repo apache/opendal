@@ -1,5 +1,40 @@
 # Unreleased
 
+## Consolidate S3 providers in 0.61
+
+Replace the following standalone schemes, `services-<scheme>` features,
+builders, generated configs and registration functions with `s3`,
+`services-s3`, `S3`, `S3Config` and `register_s3_service`. Operators now report
+`s3`. Update scheme checks, URI allowlists and test environment prefixes.
+For example, replace `minio://bucket/path` with
+`s3://bucket/path?provider=minio` and keep the explicit endpoint.
+
+| Previous schemes | New settings |
+| --- | --- |
+| `ceph-rgw`, `garage`, `minio`, `rustfs`, `seaweedfs` | Set `provider` to the previous scheme and keep the endpoint. Garage requires a region. |
+| `swift-s3api` | Use `provider=swift` and the gateway endpoint. |
+| `b2-s3`, `cos-s3`, `obs-s3`, `oss-s3` | Drop `-s3` from the provider name. For example, use `s3://bucket/prefix?provider=oss&region=cn-hangzhou`. |
+| `ionos`, `ovhcloud`, `scaleway`, `wasabi` | Use the previous scheme as `provider` and keep `region`. |
+| `exoscale`, `qingstor`, `hetzner`, `spaces` | Use the previous scheme as `provider`. Rename `zone`, `location` or `datacenter` to `region`. Spaces signs derived endpoints in `us-east-1`. For separate signing and location values, set the complete base endpoint and signing region explicitly. |
+| `gcs-s3`, `tigris` | Use `provider=custom`, `region=auto` and `https://storage.googleapis.com` or `https://t3.storage.dev` respectively. Enable virtual hosts for Tigris. |
+| `neon` | Use `provider=custom` with the branch endpoint and its signing region. |
+| `akamai`, `ibm-cos`, `idrive-e2`, `storj`, `tos-s3`, `lakefs-s3` | Use `provider=custom` and keep the endpoint. Set the previous signing region (default `us-east-1`, IBM `us-standard`, TOS requires a region). Enable virtual hosts for Akamai and TOS. Keep the lakeFS branch as the first root segment. Custom endpoints do not validate service-specific fields such as the branch. |
+
+`S3Config::enable_virtual_host_style` now takes `Option<bool>`. Use `None` for
+the provider default, `Some(false)` for path style or `Some(true)` for virtual
+hosts. The builder accepts `.virtual_host_style(false)` and retains
+`.enable_virtual_host_style()`. Preserve any explicit addressing override.
+
+Keep `provider` set for these migrations. Omitting it enables AWS credential,
+region and endpoint discovery and changes checksum capabilities. Providers
+accept direct keys, environment keys and shared profile keys. Supply both
+keys and disable config loading to exclude ambient credentials.
+
+The native `b2`, `cos`, `gcs`, `lakefs`, `obs`, `oss`, `swift` and `tos`
+schemes are unchanged. For S3 access to Swift and lakeFS the URI authority
+names the bucket. The native URIs identify the endpoint there. R2, OCI and
+Supabase retain their own schemes and features.
+
 ## Remove `raw::OpList::concurrent`
 
 OpenDAL removes `raw::OpList::concurrent` from `opendal::raw`

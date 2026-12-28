@@ -105,6 +105,7 @@ pub mod constants {
 }
 
 pub struct S3Core {
+    pub(crate) provider: Option<String>,
     pub info: ServiceInfo,
     pub capability: Capability,
     pub(crate) read_checksum_mode: bool,
@@ -292,12 +293,12 @@ impl S3Core {
                 )),
             };
         }
-        match (self.info.scheme(), requested) {
-            (_, Some(ChecksumAlgo::Crc32c)) | (crate::CEPH_RGW_SCHEME, None) => {
+        match (self.provider.as_deref(), requested) {
+            (_, Some(ChecksumAlgo::Crc32c)) | (Some("ceph-rgw"), None) => {
                 Ok(ChecksumAlgorithm::Crc32c)
             }
             // RGW can commit a multipart upload with an incorrect CRC64NVME.
-            (crate::CEPH_RGW_SCHEME, Some(ChecksumAlgo::Crc64Nvme)) => Err(Error::new(
+            (Some("ceph-rgw"), Some(ChecksumAlgo::Crc64Nvme)) => Err(Error::new(
                 ErrorKind::Unsupported,
                 "Ceph RGW does not support full-object CRC64NVME verification",
             )),
@@ -821,7 +822,7 @@ impl S3Core {
         // A per-write checksum takes precedence over the configured one.
         if let Some((algorithm, value)) = checksum {
             req = req.header(algorithm.to_header_name(), value);
-            if self.info.scheme() == crate::CEPH_RGW_SCHEME {
+            if self.provider.as_deref() == Some("ceph-rgw") {
                 // RGW 20.2.5 ignores a checksum on PutObject without an algorithm header.
                 req = req.header("x-amz-sdk-checksum-algorithm", algorithm.to_string());
             }

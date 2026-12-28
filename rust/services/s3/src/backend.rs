@@ -39,6 +39,7 @@ use reqsign_aws_v4::StaticCredentialProvider;
 use reqsign_command_execute_tokio::TokioCommandExecute;
 use reqsign_core::OsEnv;
 use reqsign_core::ProvideCredential;
+#[cfg(test)]
 use reqsign_core::ProvideCredentialChain;
 use reqsign_core::ProvideCredentialDyn;
 use reqsign_file_read_tokio::TokioFileRead;
@@ -94,6 +95,18 @@ impl Debug for S3Builder {
 }
 
 impl S3Builder {
+    /// Select an S3-compatible provider. Use `custom` with an explicit endpoint and region.
+    pub fn provider(mut self, provider: &str) -> Self {
+        self.config.provider = Some(provider.to_owned());
+        self
+    }
+
+    /// Override the provider's addressing style. False selects path-style requests.
+    pub fn virtual_host_style(mut self, enabled: bool) -> Self {
+        self.config.enable_virtual_host_style = Some(enabled);
+        self
+    }
+
     /// Set root of this backend.
     ///
     /// All operations will happen under this root.
@@ -114,18 +127,8 @@ impl S3Builder {
         self
     }
 
-    /// Set endpoint of this backend.
-    ///
-    /// Endpoint must be full uri, e.g.
-    ///
-    /// - AWS S3: `https://s3.amazonaws.com` or `https://s3.{region}.amazonaws.com`
-    /// - Cloudflare R2: `https://<ACCOUNT_ID>.r2.cloudflarestorage.com`
-    /// - Aliyun OSS: `https://{region}.aliyuncs.com`
-    /// - Tencent COS: `https://cos.{region}.myqcloud.com`
-    /// - Minio: `http://127.0.0.1:9000`
-    ///
-    /// If user inputs endpoint without scheme like "s3.amazonaws.com", we
-    /// will prepend "https://" before it.
+    /// Set the base endpoint. Providers require an HTTP(S) URL without the bucket
+    /// and ignore AWS endpoint variables. Generic S3 also accepts a bare host.
     pub fn endpoint(mut self, endpoint: &str) -> Self {
         if !endpoint.is_empty() {
             // Trim trailing `/` so that we can accept `http://127.0.0.1:9000/`
@@ -135,12 +138,8 @@ impl S3Builder {
         self
     }
 
-    /// Region represent the signing region of this endpoint. This is required
-    /// if you are using the default AWS S3 endpoint.
-    ///
-    /// If using a custom endpoint,
-    /// - If region is set, we will take user's input first.
-    /// - If not, we will try to load it from environment.
+    /// Set the signing region. For Spaces with a derived endpoint, this selects
+    /// the datacenter and requests sign in us-east-1. Providers ignore AWS region variables.
     pub fn region(mut self, region: &str) -> Self {
         if !region.is_empty() {
             self.config.region = Some(region.to_string())
@@ -550,14 +549,9 @@ impl S3Builder {
         self.skip_signature()
     }
 
-    /// Enable virtual host style so that opendal will send API requests
-    /// in virtual host style instead of path style.
-    ///
-    /// - By default, opendal will send API to `https://s3.us-east-1.amazonaws.com/bucket_name`
-    /// - Enabled, opendal will send API to `https://bucket_name.s3.us-east-1.amazonaws.com`
-    pub fn enable_virtual_host_style(mut self) -> Self {
-        self.config.enable_virtual_host_style = true;
-        self
+    /// Enable virtual-hosted addressing. Use [`Self::virtual_host_style`] to override either default.
+    pub fn enable_virtual_host_style(self) -> Self {
+        self.virtual_host_style(true)
     }
 
     /// Use a custom credential provider or chain in place of the configured sources.
@@ -584,7 +578,7 @@ impl S3Builder {
         // If enable virtual host style, `bucket` will reside in domain part,
         // for example `https://bucket_name.s3.us-east-1.amazonaws.com`,
         // so `bucket` with dot can't be recognized correctly for this format.
-        if config.enable_virtual_host_style && config.bucket.contains('.') {
+        if config.enable_virtual_host_style.unwrap_or(false) && config.bucket.contains('.') {
             return false;
         }
         true
@@ -647,7 +641,8 @@ impl S3Builder {
         // Trim a leading `{bucket}.` host label only for virtual-host mode or
         // AWS endpoints; preserve non-AWS custom endpoints as given in default
         // path-style mode.
-        if (config.enable_virtual_host_style || Self::has_aws_bucket_host(&endpoint, bucket))
+        if (config.enable_virtual_host_style.unwrap_or(false)
+            || Self::has_aws_bucket_host(&endpoint, bucket))
             && let Some(stripped) = Self::strip_bucket_host_prefix(&endpoint, bucket)
         {
             endpoint = stripped;
@@ -663,7 +658,7 @@ impl S3Builder {
         };
 
         // Apply virtual host style.
-        if config.enable_virtual_host_style {
+        if config.enable_virtual_host_style.unwrap_or(false) {
             endpoint = endpoint.replace("//", &format!("//{bucket}."))
         } else {
             write!(endpoint, "/{bucket}").expect("write into string must succeed");
@@ -689,7 +684,7 @@ impl S3Builder {
         let Some(host) = endpoint.host_str() else {
             return false;
         };
-        let host = if config.enable_virtual_host_style {
+        let host = if config.enable_virtual_host_style.unwrap_or(false) {
             if endpoint.path() != "/" {
                 return false;
             }
@@ -886,7 +881,10 @@ impl S3Builder {
         // Reference: <https://neon.com/docs/storage/s3-compatibility>
         if let Some(region) = endpoint
             .strip_prefix("https://")
-            .and_then(crate::neon_config::region_from_branch_host)
+            .and_then(|host| host.strip_suffix(".aws.neon.tech"))
+            .and_then(|value| value.split_once(".storage."))
+            .and_then(|(_, value)| value.split_once('.'))
+            .map(|(_, region)| region)
         {
             return Some(region.to_string());
         }
@@ -975,30 +973,19 @@ impl Builder for S3Builder {
 }
 
 impl S3Builder {
-    pub(crate) fn from_provider_config(
-        config: S3Config,
-        credential_providers: ProvideCredentialChain<Credential>,
-    ) -> Self {
-        Self {
-            config,
-            credential_provider: None,
+    pub(crate) fn build_inner(mut self, scheme: &'static str) -> Result<S3Backend> {
+        #[allow(deprecated)]
+        if self.config.allow_anonymous {
+            self.config.skip_signature = true;
         }
-        .credential_provider(credential_providers)
-    }
-
-    pub(crate) fn build_with_resolved_endpoint(
-        self,
-        scheme: &'static str,
-        endpoint: String,
-    ) -> Result<S3Backend> {
-        self.build_backend(scheme, Some(endpoint))
-    }
-
-    pub(crate) fn build_inner(self, scheme: &'static str) -> Result<S3Backend> {
+        if let Some(provider) = self.config.provider.as_deref() {
+            let connection = crate::preset::Connection::for_provider(provider, &self.config)?;
+            return connection.build(self, scheme);
+        }
         self.build_backend(scheme, None)
     }
 
-    fn build_backend(
+    pub(crate) fn build_backend(
         self,
         scheme: &'static str,
         resolved_endpoint: Option<String>,
@@ -1009,11 +996,6 @@ impl S3Builder {
             mut config,
             credential_provider,
         } = self;
-
-        #[allow(deprecated)]
-        if config.allow_anonymous {
-            config.skip_signature = true;
-        }
 
         let root = normalize_root(&config.root.clone().unwrap_or_default());
         debug!("backend use root {}", root);
@@ -1147,6 +1129,7 @@ impl S3Builder {
         };
         let is_s3_express = s3_express_config.is_some();
         let read_checksum_mode = scheme == S3_SCHEME
+            && config.provider.is_none()
             && !config.skip_signature
             && !is_s3_express
             && Self::is_standard_aws_s3_endpoint(&config, &region, &endpoint);
@@ -1161,73 +1144,74 @@ impl S3Builder {
         #[cfg(not(target_arch = "wasm32"))]
         let ctx = ctx.with_command_execute(TokioCommandExecute);
 
-        let mut default_provider = {
-            let mut builder = DefaultCredentialProvider::builder();
-
-            if config.disable_config_load {
-                builder = builder.no_env().no_profile().no_web_identity();
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    builder = builder.no_sso().no_process();
-                }
-            } else if let Some(profile) = config
-                .profile
-                .as_deref()
-                .filter(|profile| !profile.is_empty())
-            {
-                builder = builder.with_profile(profile);
-            }
-
-            if config.disable_ec2_metadata {
-                builder = builder.no_imds();
-            }
-
-            if config.container_credentials_endpoint.is_some()
-                || config.container_credentials_relative_uri.is_some()
-                || config.container_authorization_token.is_some()
-                || config.container_authorization_token_file.is_some()
-                || config.container_metadata_uri_override.is_some()
-            {
-                let mut ecs = ECSCredentialProvider::new();
-
-                if let Some(endpoint) = config.container_credentials_endpoint.as_deref() {
-                    ecs = ecs.with_endpoint(endpoint);
-                }
-                if let Some(relative_uri) = config.container_credentials_relative_uri.as_deref() {
-                    ecs = ecs.with_relative_uri(relative_uri);
-                }
-                if let Some(token) = config.container_authorization_token.as_deref() {
-                    ecs = ecs.with_auth_token(token);
-                }
-                if let Some(token_file) = config.container_authorization_token_file.as_deref() {
-                    ecs = ecs.with_auth_token_file(token_file);
-                }
-                if let Some(uri_override) = config.container_metadata_uri_override.as_deref() {
-                    ecs = ecs.with_metadata_uri_override(uri_override);
-                }
-
-                builder = builder.ecs(ecs);
-            }
-
-            builder.build()
-        };
-
-        // Insert static key if user provided.
-        if let (Some(ak), Some(sk)) = (&config.access_key_id, &config.secret_access_key) {
-            let static_provider = if let Some(token) = config.session_token.as_deref() {
-                StaticCredentialProvider::new(ak, sk).with_session_token(token)
-            } else {
-                StaticCredentialProvider::new(ak, sk)
-            };
-            default_provider = default_provider.push_front(static_provider);
-        }
-
         let (base_provider, assume_role): (
             Arc<dyn ProvideCredentialDyn<Credential = Credential>>,
             Option<S3AssumeRoleConfig>,
         ) = if let Some(provider) = credential_provider {
             (provider, None)
         } else {
+            let mut default_provider = {
+                let mut builder = DefaultCredentialProvider::builder();
+
+                if config.disable_config_load {
+                    builder = builder.no_env().no_profile().no_web_identity();
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        builder = builder.no_sso().no_process();
+                    }
+                } else if let Some(profile) = config
+                    .profile
+                    .as_deref()
+                    .filter(|profile| !profile.is_empty())
+                {
+                    builder = builder.with_profile(profile);
+                }
+
+                if config.disable_ec2_metadata {
+                    builder = builder.no_imds();
+                }
+
+                if config.container_credentials_endpoint.is_some()
+                    || config.container_credentials_relative_uri.is_some()
+                    || config.container_authorization_token.is_some()
+                    || config.container_authorization_token_file.is_some()
+                    || config.container_metadata_uri_override.is_some()
+                {
+                    let mut ecs = ECSCredentialProvider::new();
+
+                    if let Some(endpoint) = config.container_credentials_endpoint.as_deref() {
+                        ecs = ecs.with_endpoint(endpoint);
+                    }
+                    if let Some(relative_uri) = config.container_credentials_relative_uri.as_deref()
+                    {
+                        ecs = ecs.with_relative_uri(relative_uri);
+                    }
+                    if let Some(token) = config.container_authorization_token.as_deref() {
+                        ecs = ecs.with_auth_token(token);
+                    }
+                    if let Some(token_file) = config.container_authorization_token_file.as_deref() {
+                        ecs = ecs.with_auth_token_file(token_file);
+                    }
+                    if let Some(uri_override) = config.container_metadata_uri_override.as_deref() {
+                        ecs = ecs.with_metadata_uri_override(uri_override);
+                    }
+
+                    builder = builder.ecs(ecs);
+                }
+
+                builder.build()
+            };
+
+            // Insert static key if user provided.
+            if let (Some(ak), Some(sk)) = (&config.access_key_id, &config.secret_access_key) {
+                let static_provider = if let Some(token) = config.session_token.as_deref() {
+                    StaticCredentialProvider::new(ak, sk).with_session_token(token)
+                } else {
+                    StaticCredentialProvider::new(ak, sk)
+                };
+                default_provider = default_provider.push_front(static_provider);
+            }
+
             let assume_role = config.role_arn.map(|role_arn| S3AssumeRoleConfig {
                 role_arn,
                 external_id: config.external_id,
@@ -1255,16 +1239,11 @@ impl S3Builder {
         let s3_can_checksum = if is_s3_express {
             scheme == S3_SCHEME && !config.skip_signature
         } else {
-            matches!(
-                scheme,
-                S3_SCHEME
-                    | crate::CEPH_RGW_SCHEME
-                    | crate::GARAGE_SCHEME
-                    | crate::MINIO_SCHEME
-                    | crate::RUSTFS_SCHEME
-                    | crate::SEAWEEDFS_SCHEME
-                    | crate::SWIFT_S3API_SCHEME
-            )
+            scheme == S3_SCHEME
+                && matches!(
+                    config.provider.as_deref(),
+                    None | Some("ceph-rgw" | "garage" | "minio" | "rustfs" | "seaweedfs" | "swift")
+                )
         };
 
         let mut capability = Capability::new()
@@ -1343,6 +1322,7 @@ impl S3Builder {
 
         Ok(S3Backend {
             core: Arc::new(S3Core {
+                provider: config.provider,
                 info: ServiceInfo::new(scheme, &root, bucket),
                 capability,
                 read_checksum_mode,
@@ -1396,10 +1376,7 @@ impl Service for S3Backend {
 
     fn hints(&self) -> Hints {
         let s3_file_and_dir_coexist = !self.core.signer_spec.is_express
-            && !matches!(
-                self.core.info.scheme(),
-                crate::MINIO_SCHEME | crate::SEAWEEDFS_SCHEME
-            );
+            && !matches!(self.core.provider.as_deref(), Some("minio" | "seaweedfs"));
         Hints::new()
             .with_shared(true)
             .with_file_and_dir_coexist(s3_file_and_dir_coexist)
@@ -1621,8 +1598,7 @@ impl Service for S3Backend {
                 "S3 presigned writes do not support append",
             )),
             PresignOperation::Write(v)
-                if self.core.info.scheme() == crate::SWIFT_S3API_SCHEME
-                    && v.checksum().is_some() =>
+                if self.core.provider.as_deref() == Some("swift") && v.checksum().is_some() =>
             {
                 Err(Error::new(
                     ErrorKind::Unsupported,
@@ -1638,7 +1614,7 @@ impl Service for S3Backend {
                             "S3 Express presigned writes do not support checksum intents",
                         ));
                     }
-                    Some(_) if self.core.info.scheme() == crate::RUSTFS_SCHEME => {
+                    Some(_) if self.core.provider.as_deref() == Some("rustfs") => {
                         return Err(Error::new(
                             ErrorKind::Unsupported,
                             "RustFS presigned writes do not support checksum intents",
@@ -1920,7 +1896,8 @@ mod tests {
         }
 
         let preset = Operator::new(
-            crate::Minio::default()
+            crate::S3::default()
+                .provider("minio")
                 .endpoint("https://s3.us-west-2.amazonaws.com")
                 .bucket("example")
                 .region("us-west-2")
@@ -4002,6 +3979,57 @@ mod tests {
         assert_eq!(sources.http_calls.load(Ordering::SeqCst), 1);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn providers_do_not_discover_aws_compute_or_federated_credentials() {
+        for profile in ["sso-test", "process-test"] {
+            let sources = AmbientCredentialSources::default();
+            let backend = S3Builder::default()
+                .provider("oss")
+                .bucket("example")
+                .region("cn-hangzhou")
+                .build_inner(S3_SCHEME)
+                .unwrap();
+            let ctx = opendal_core::raw::reqsign_context()
+                .with_env(reqsign_core::StaticEnv {
+                    home_dir: Some("test-home".into()),
+                    envs: HashMap::from([
+                        ("AWS_PROFILE".into(), profile.into()),
+                        (
+                            "AWS_ROLE_ARN".into(),
+                            "arn:aws:iam::000000000000:role/web-identity".into(),
+                        ),
+                        (
+                            "AWS_WEB_IDENTITY_TOKEN_FILE".into(),
+                            "test-home/web-identity-token".into(),
+                        ),
+                        (
+                            "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI".into(),
+                            "/v2/credentials/test".into(),
+                        ),
+                    ]),
+                })
+                .with_file_read(sources.clone())
+                .with_command_execute(sources.clone())
+                .with_http_send(sources.clone());
+            let (mut parts, ()) =
+                Request::get("https://example.s3.oss-cn-hangzhou.aliyuncs.com/file")
+                    .body(())
+                    .unwrap()
+                    .into_parts();
+            backend
+                .core
+                .signer_spec
+                .build(ctx)
+                .default()
+                .sign(&mut parts, None)
+                .await
+                .unwrap_err();
+            assert_eq!(sources.command_calls.load(Ordering::SeqCst), 0);
+            assert_eq!(sources.http_calls.load(Ordering::SeqCst), 0);
+        }
+    }
+
     struct StsErrorResponse {
         status: StatusCode,
         body: &'static str,
@@ -4422,8 +4450,76 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn ceph_rgw_rejects_crc64nvme_at_writer_creation() -> Result<()> {
+        let op = Operator::new(
+            S3Builder::default()
+                .provider("ceph-rgw")
+                .bucket("bucket")
+                .endpoint("https://gateway.example.test")
+                .access_key_id("test-access")
+                .secret_access_key("test-secret")
+                .disable_config_load(),
+        )?;
+        for intent in [
+            WriteChecksum::Algo(ChecksumAlgo::Crc64Nvme),
+            WriteChecksum::Expected(Checksum::new(ChecksumAlgo::Crc64Nvme, [0; 8])),
+        ] {
+            let result = op.writer_with("file").checksum(intent).await;
+            assert!(matches!(result, Err(error) if error.kind() == ErrorKind::Unsupported));
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn provider_presigned_checksums_follow_gateway_protocol() -> Result<()> {
+        for provider in ["ceph-rgw", "rustfs", "swift", "minio"] {
+            let op = Operator::new(
+                S3Builder::default()
+                    .provider(provider)
+                    .bucket("bucket")
+                    .endpoint("https://gateway.example.test")
+                    .access_key_id("test-access")
+                    .secret_access_key("test-secret")
+                    .disable_config_load(),
+            )?;
+            let presign = |checksum| {
+                op.presign_write_with("file", Duration::from_secs(60))
+                    .checksum(checksum)
+            };
+            let crc32c = Checksum::new(ChecksumAlgo::Crc32c, [0xe3, 0x06, 0x92, 0x83]);
+            let result = presign(crc32c).await;
+            if matches!(provider, "rustfs" | "swift") {
+                assert_eq!(result.unwrap_err().kind(), ErrorKind::Unsupported);
+                continue;
+            }
+            let signed = result?;
+            assert_eq!(signed.header()["x-amz-checksum-crc32c"], "4waSgw==");
+            let result = presign(Checksum::new(ChecksumAlgo::Crc64Nvme, [0; 8])).await;
+            if provider == "ceph-rgw" {
+                assert_eq!(result.unwrap_err().kind(), ErrorKind::Unsupported);
+                assert_eq!(signed.header()["x-amz-sdk-checksum-algorithm"], "CRC32C");
+                let uri = url::Url::parse(&signed.uri().to_string()).unwrap();
+                let signed_headers = uri
+                    .query_pairs()
+                    .find_map(|(name, value)| (name == "X-Amz-SignedHeaders").then_some(value))
+                    .expect("presigned URL contains its signed header names");
+                for header in ["x-amz-checksum-crc32c", "x-amz-sdk-checksum-algorithm"] {
+                    assert!(
+                        signed_headers.split(';').any(|name| name == header),
+                        "missing {header} in {signed_headers}"
+                    );
+                }
+            } else {
+                assert!(!signed.header().contains_key("x-amz-sdk-checksum-algorithm"));
+                assert!(result?.header().contains_key("x-amz-checksum-crc64nvme"));
+            }
+        }
+        Ok(())
+    }
+
     #[test]
-    fn test_s3_write_checksum_capability_by_scheme() -> Result<()> {
+    fn test_s3_write_checksum_capability_by_provider() -> Result<()> {
         let s3 = S3Builder::default()
             .bucket("test")
             .region("us-east-1")
@@ -4433,24 +4529,42 @@ mod tests {
         let endpoint = "http://127.0.0.1:9000";
         for op in [
             Operator::new(
-                crate::SwiftS3api::default()
+                crate::S3::default()
+                    .provider("swift")
                     .bucket("test")
                     .endpoint(endpoint),
             )?,
-            Operator::new(crate::Minio::default().bucket("test").endpoint(endpoint))?,
             Operator::new(
-                crate::Seaweedfs::default()
+                crate::S3::default()
+                    .provider("minio")
                     .bucket("test")
                     .endpoint(endpoint),
             )?,
-            Operator::new(crate::CephRgw::default().bucket("test").endpoint(endpoint))?,
             Operator::new(
-                crate::Garage::default()
+                crate::S3::default()
+                    .provider("seaweedfs")
+                    .bucket("test")
+                    .endpoint(endpoint),
+            )?,
+            Operator::new(
+                crate::S3::default()
+                    .provider("ceph-rgw")
+                    .bucket("test")
+                    .endpoint(endpoint),
+            )?,
+            Operator::new(
+                crate::S3::default()
+                    .provider("garage")
                     .bucket("test")
                     .endpoint(endpoint)
                     .region("garage"),
             )?,
-            Operator::new(crate::Rustfs::default().bucket("test").endpoint(endpoint))?,
+            Operator::new(
+                crate::S3::default()
+                    .provider("rustfs")
+                    .bucket("test")
+                    .endpoint(endpoint),
+            )?,
         ] {
             let info = op.info();
             assert!(info.capability().write_with_checksum(), "{}", info.scheme());

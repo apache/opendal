@@ -17,13 +17,17 @@
 
 //! The generated `ListOptions`, `StatOptions`, `DeleteOptions`,
 //! `ReadOptions`, `ReaderOptions`, `WriteOptions`, `CopyOptions`,
-//! `RenameOptions`, `DeleterOptions`, and `RestoreOptions` conversions in
-//! `options.rs` carry every bridge field to the core field of the same name,
-//! and absent values stay absent.
+//! `RenameOptions`, `DeleterOptions`, `RestoreOptions`,
+//! `ComposeSourceOptions`, and `ComposeOptions` conversions in `options.rs`
+//! carry every bridge field to the core field of the same name, and absent
+//! values stay absent.
 
 use std::collections::HashMap;
 
 use opendal::BytesRange;
+use opendal::MetadataBuilder;
+use opendal::options::ComposeOptions;
+use opendal::options::ComposeSourceOptions;
 use opendal::options::CopyOptions;
 use opendal::options::DeleteOptions;
 use opendal::options::DeleterOptions;
@@ -632,4 +636,148 @@ fn test_restore_options_keep_absent_values_absent() {
     };
 
     assert_eq!(RestoreOptions::from(opts), RestoreOptions::default());
+}
+
+fn bridge_metadata_condition(
+    present: bool,
+    version: Option<&str>,
+    etag: Option<&str>,
+) -> ffi::OptionalMetadataCondition {
+    ffi::OptionalMetadataCondition {
+        has_value: present,
+        version: bridge_string(version),
+        etag: bridge_string(etag),
+    }
+}
+
+fn absent_compose_options() -> ffi::FfiComposeOptions {
+    ffi::FfiComposeOptions {
+        cache_control: bridge_string(None),
+        content_type: bridge_string(None),
+        content_disposition: bridge_string(None),
+        content_encoding: bridge_string(None),
+        user_metadata: bridge_string_map(None),
+        if_match: bridge_string(None),
+        if_none_match: bridge_string(None),
+        if_version_match: bridge_string(None),
+        if_version_not_match: bridge_string(None),
+        if_not_exists: false,
+        if_not_changed: bridge_metadata_condition(false, Some("ignored-ver"), Some("\"ignored\"")),
+        concurrent: 0,
+    }
+}
+
+#[test]
+fn test_compose_source_options_carry_every_field() {
+    let opts = ffi::FfiComposeSourceOptions {
+        version: bridge_string(Some("src-v1")),
+        if_match: bridge_string(Some("\"src-etag\"")),
+        if_not_changed: bridge_metadata_condition(true, Some("snap-v1"), Some("\"snap-etag\"")),
+    };
+
+    let mut expected_meta = MetadataBuilder::unknown();
+    expected_meta.version("snap-v1").etag("\"snap-etag\"");
+    let mut expected = ComposeSourceOptions::default();
+    expected.version = Some("src-v1".to_string());
+    expected.if_match = Some("\"src-etag\"".to_string());
+    expected.if_not_changed = Some(expected_meta.build());
+    assert_eq!(ComposeSourceOptions::from(opts), expected);
+}
+
+#[test]
+fn test_compose_source_options_preserve_weak_and_empty_if_not_changed() {
+    let weak_opts = ffi::FfiComposeSourceOptions {
+        version: bridge_string(None),
+        if_match: bridge_string(None),
+        if_not_changed: bridge_metadata_condition(true, None, Some("W/\"weak-etag\"")),
+    };
+    let weak = ComposeSourceOptions::from(weak_opts);
+    let weak_meta = weak.if_not_changed.expect("present metadata condition");
+    assert_eq!(weak_meta.version(), None);
+    assert_eq!(weak_meta.etag(), Some("W/\"weak-etag\""));
+
+    let empty_opts = ffi::FfiComposeSourceOptions {
+        version: bridge_string(None),
+        if_match: bridge_string(None),
+        if_not_changed: bridge_metadata_condition(true, None, None),
+    };
+    let empty = ComposeSourceOptions::from(empty_opts);
+    let empty_meta = empty
+        .if_not_changed
+        .expect("empty metadata condition stays Some so core rejects ConfigInvalid");
+    assert_eq!(empty_meta.version(), None);
+    assert_eq!(empty_meta.etag(), None);
+}
+
+#[test]
+fn test_compose_source_options_keep_absent_values_absent() {
+    // C++ sends payloads behind `has_value == false`; they must not reach core.
+    let opts = ffi::FfiComposeSourceOptions {
+        version: bridge_string(None),
+        if_match: bridge_string(None),
+        if_not_changed: bridge_metadata_condition(false, Some("ignored-ver"), Some("\"ignored\"")),
+    };
+
+    assert_eq!(
+        ComposeSourceOptions::from(opts),
+        ComposeSourceOptions::default()
+    );
+}
+
+#[test]
+fn test_compose_options_carry_every_field() {
+    let opts = ffi::FfiComposeOptions {
+        cache_control: bridge_string(Some("no-cache")),
+        content_type: bridge_string(Some("text/plain")),
+        content_disposition: bridge_string(Some("attachment")),
+        content_encoding: bridge_string(Some("gzip")),
+        user_metadata: bridge_string_map(Some(&[("owner", "cpp"), ("Key", "Value")])),
+        if_match: bridge_string(Some("\"etag-match\"")),
+        if_none_match: bridge_string(Some("\"etag-none\"")),
+        if_version_match: bridge_string(Some("v-match")),
+        if_version_not_match: bridge_string(Some("v-none")),
+        if_not_exists: true,
+        if_not_changed: bridge_metadata_condition(true, Some("snap-v2"), Some("W/\"weak-etag\"")),
+        concurrent: 4,
+    };
+
+    let mut expected_meta = MetadataBuilder::unknown();
+    expected_meta.version("snap-v2").etag("W/\"weak-etag\"");
+    let mut expected = ComposeOptions::default();
+    expected.cache_control = Some("no-cache".to_string());
+    expected.content_type = Some("text/plain".to_string());
+    expected.content_disposition = Some("attachment".to_string());
+    expected.content_encoding = Some("gzip".to_string());
+    expected.user_metadata = Some(HashMap::from([
+        ("owner".to_string(), "cpp".to_string()),
+        ("Key".to_string(), "Value".to_string()),
+    ]));
+    expected.if_match = Some("\"etag-match\"".to_string());
+    expected.if_none_match = Some("\"etag-none\"".to_string());
+    expected.if_version_match = Some("v-match".to_string());
+    expected.if_version_not_match = Some("v-none".to_string());
+    expected.if_not_exists = true;
+    expected.if_not_changed = Some(expected_meta.build());
+    expected.concurrent = 4;
+    assert_eq!(ComposeOptions::from(opts), expected);
+}
+
+#[test]
+fn test_compose_options_keep_explicit_empty_user_metadata() {
+    let opts = ffi::FfiComposeOptions {
+        user_metadata: bridge_string_map(Some(&[])),
+        ..absent_compose_options()
+    };
+
+    let options = ComposeOptions::from(opts);
+    assert_eq!(options.user_metadata, Some(HashMap::new()));
+}
+
+#[test]
+fn test_compose_options_keep_absent_values_absent() {
+    // C++ sends payloads behind `has_value == false`; they must not reach core.
+    assert_eq!(
+        ComposeOptions::from(absent_compose_options()),
+        ComposeOptions::default()
+    );
 }

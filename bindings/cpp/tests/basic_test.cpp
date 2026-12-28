@@ -688,6 +688,13 @@ TEST(OpenDALHandleTest, DefaultConstructedOperatorThrows) {
   EXPECT_THROW(op.CreateDir("dir/"), std::logic_error);
   EXPECT_THROW(op.Copy("a", "b"), std::logic_error);
   EXPECT_THROW(op.Copy("a", "b", opendal::CopyOptions{}), std::logic_error);
+  EXPECT_THROW(op.Compose({"a", "b"}, "out"), std::logic_error);
+  EXPECT_THROW(op.Compose({"a", "b"}, "out", opendal::ComposeOptions{}),
+               std::logic_error);
+  EXPECT_THROW(op.ComposeSources({{"a"}, {"b"}}, "out"), std::logic_error);
+  EXPECT_THROW(
+      op.ComposeSources({{"a"}, {"b"}}, "out", opendal::ComposeOptions{}),
+      std::logic_error);
   EXPECT_THROW(op.Rename("a", "b"), std::logic_error);
   EXPECT_THROW(op.Rename("a", "b", opendal::RenameOptions{}), std::logic_error);
   EXPECT_THROW(op.Restore("a"), std::logic_error);
@@ -721,6 +728,13 @@ TEST(OpenDALHandleTest, MovedFromHandlesThrowAndMovedToHandlesWork) {
   EXPECT_THROW(src.Exists("a"), std::logic_error);
   EXPECT_THROW(src.Restore("a"), std::logic_error);
   EXPECT_THROW(src.Restore("a", opendal::RestoreOptions{}), std::logic_error);
+  EXPECT_THROW(src.Compose({"a", "b"}, "out"), std::logic_error);
+  EXPECT_THROW(src.Compose({"a", "b"}, "out", opendal::ComposeOptions{}),
+               std::logic_error);
+  EXPECT_THROW(src.ComposeSources({{"a"}, {"b"}}, "out"), std::logic_error);
+  EXPECT_THROW(
+      src.ComposeSources({{"a"}, {"b"}}, "out", opendal::ComposeOptions{}),
+      std::logic_error);
   EXPECT_THROW(src.Info(), std::logic_error);
 
   // Move assignment
@@ -731,6 +745,13 @@ TEST(OpenDALHandleTest, MovedFromHandlesThrowAndMovedToHandlesWork) {
   EXPECT_THROW(moved.Stat("a"), std::logic_error);
   EXPECT_THROW(moved.Restore("a"), std::logic_error);
   EXPECT_THROW(moved.Restore("a", opendal::RestoreOptions{}), std::logic_error);
+  EXPECT_THROW(moved.Compose({"a", "b"}, "out"), std::logic_error);
+  EXPECT_THROW(moved.Compose({"a", "b"}, "out", opendal::ComposeOptions{}),
+               std::logic_error);
+  EXPECT_THROW(moved.ComposeSources({{"a"}, {"b"}}, "out"), std::logic_error);
+  EXPECT_THROW(
+      moved.ComposeSources({{"a"}, {"b"}}, "out", opendal::ComposeOptions{}),
+      std::logic_error);
 
   op.Write("dir/file", "hello world");
   EXPECT_EQ(op.Read("dir/file"), "hello world");
@@ -1085,6 +1106,345 @@ TEST(OpenDALRestoreTest, PropagatesServiceErrors) {
   fixture.ClearError();
   EXPECT_NO_THROW(fixture.Op().Restore("a"));
   EXPECT_EQ(fixture.CallCount(), 3U);
+}
+
+TEST(OpenDALComposeTest, ForwardsDefaultAndExplicitOptionsAndMetadata) {
+  MockComposeOperator fixture;
+  MockComposeOperator isolated;
+  fixture.SetResponseMetadata(42, "\"composed-etag\"", "composed-v1");
+
+  // Braced initializer list resolves unambiguously to Compose(vector<string>).
+  const auto default_meta =
+      fixture.Op().Compose({"parts/0", "parts/0", "parts/1"}, "out/file");
+  EXPECT_EQ(fixture.CallCount(), 1U);
+  EXPECT_EQ(fixture.LastTarget(), "out/file");
+  EXPECT_EQ(fixture.LastConcurrent(), 1U);
+  EXPECT_FALSE(fixture.LastIfNotExists());
+  EXPECT_FALSE(fixture.LastOption("cache_control").has_value());
+  EXPECT_FALSE(fixture.LastUserMetadata().has_value());
+  ASSERT_EQ(fixture.LastSources().size(), 3U);
+  EXPECT_EQ(fixture.LastSources()[0].path, "parts/0");
+  EXPECT_EQ(fixture.LastSources()[1].path, "parts/0");
+  EXPECT_EQ(fixture.LastSources()[2].path, "parts/1");
+  EXPECT_EQ(default_meta.ContentLength(), 42U);
+  ASSERT_TRUE(default_meta.Etag().has_value());
+  EXPECT_EQ(*default_meta.Etag(), "\"composed-etag\"");
+  ASSERT_TRUE(default_meta.Version().has_value());
+  EXPECT_EQ(*default_meta.Version(), "composed-v1");
+
+  opendal::ComposeOptions dest_opts;
+  dest_opts.cache_control = "max-age=60";
+  dest_opts.content_type = "text/plain";
+  dest_opts.content_disposition = "inline";
+  dest_opts.content_encoding = "gzip";
+  dest_opts.user_metadata =
+      std::unordered_map<std::string, std::string>{{"k1", "v1"}, {"k2", "v2"}};
+  dest_opts.if_match = "\"dst-match\"";
+  dest_opts.if_none_match = "\"dst-none\"";
+  dest_opts.if_version_match = "dst-v1";
+  dest_opts.if_version_not_match = "dst-v0";
+  dest_opts.if_not_exists = true;
+  dest_opts.concurrent = 4;
+
+  const auto meta = fixture.Op().Compose({"a", "b"}, "target", dest_opts);
+  EXPECT_EQ(fixture.CallCount(), 2U);
+  EXPECT_EQ(fixture.LastTarget(), "target");
+  EXPECT_EQ(fixture.LastOption("cache_control"), "max-age=60");
+  EXPECT_EQ(fixture.LastOption("content_type"), "text/plain");
+  EXPECT_EQ(fixture.LastOption("content_disposition"), "inline");
+  EXPECT_EQ(fixture.LastOption("content_encoding"), "gzip");
+  ASSERT_TRUE(fixture.LastUserMetadata().has_value());
+  EXPECT_EQ(*fixture.LastUserMetadata(), *dest_opts.user_metadata);
+  EXPECT_EQ(fixture.LastOption("if_match"), "\"dst-match\"");
+  EXPECT_EQ(fixture.LastOption("if_none_match"), "\"dst-none\"");
+  EXPECT_EQ(fixture.LastOption("if_version_match"), "dst-v1");
+  EXPECT_EQ(fixture.LastOption("if_version_not_match"), "dst-v0");
+  EXPECT_TRUE(fixture.LastIfNotExists());
+  EXPECT_EQ(fixture.LastConcurrent(), 4U);
+  EXPECT_EQ(meta.CacheControl(), "max-age=60");
+  EXPECT_EQ(meta.ContentType(), "text/plain");
+  EXPECT_EQ(meta.ContentDisposition(), "inline");
+  EXPECT_EQ(meta.ContentEncoding(), "gzip");
+  ASSERT_TRUE(meta.UserMetadata().has_value());
+  EXPECT_EQ(*meta.UserMetadata(), *dest_opts.user_metadata);
+
+  // Explicit empty user_metadata stays set (Some({})) rather than absent.
+  opendal::ComposeOptions empty_user_meta;
+  empty_user_meta.user_metadata =
+      std::unordered_map<std::string, std::string>{};
+  fixture.Op().Compose({"a"}, "empty-meta", empty_user_meta);
+  ASSERT_TRUE(fixture.LastUserMetadata().has_value());
+  EXPECT_TRUE(fixture.LastUserMetadata()->empty());
+
+  // ComposeSources forwards per-source options in order.
+  opendal::ComposeSourceOptions src0_opts;
+  src0_opts.version = "s0-v1";
+  src0_opts.if_match = "\"s0-etag\"";
+  opendal::ComposeSourceOptions src1_opts;
+  src1_opts.version = "s1-v2";
+  fixture.Op().ComposeSources({{"s0", src0_opts}, {"s1", src1_opts}, {"s2"}},
+                              "combined");
+  const auto sources = fixture.LastSources();
+  ASSERT_EQ(sources.size(), 3U);
+  EXPECT_EQ(sources[0].path, "s0");
+  EXPECT_EQ(sources[0].version, "s0-v1");
+  EXPECT_EQ(sources[0].if_match, "\"s0-etag\"");
+  EXPECT_EQ(sources[1].path, "s1");
+  EXPECT_EQ(sources[1].version, "s1-v2");
+  EXPECT_FALSE(sources[1].if_match.has_value());
+  EXPECT_EQ(sources[2].path, "s2");
+  EXPECT_FALSE(sources[2].version.has_value());
+  EXPECT_FALSE(sources[2].if_match.has_value());
+
+  // Separate fixtures keep independent call state.
+  EXPECT_EQ(isolated.CallCount(), 0U);
+}
+
+TEST(OpenDALComposeTest, IfNotChangedSelectsVersionOrVerbatimEtag) {
+  using ::testing::StartsWith;
+  using ::testing::ThrowsMessage;
+
+  // Destination if_not_changed prefers version when supported.
+  {
+    MockComposeOperator fixture;
+    opendal::Metadata snap;
+    snap.version = "dst-v1";
+    snap.etag = "\"dst-strong-etag\"";
+
+    opendal::ComposeOptions opts;
+    opts.if_not_changed = snap;
+    fixture.Op().Compose({"a"}, "out", opts);
+    EXPECT_EQ(fixture.LastOption("if_version_match"), "dst-v1");
+    EXPECT_FALSE(fixture.LastOption("if_match").has_value());
+
+    // Matching explicit if_version_match succeeds; conflicting fails before
+    // reaching the backend.
+    opts.if_version_match = "dst-v1";
+    EXPECT_NO_THROW(fixture.Op().Compose({"a"}, "out", opts));
+
+    opts.if_version_match = "dst-v2";
+    const auto calls_before = fixture.CallCount();
+    EXPECT_THAT([&] { fixture.Op().Compose({"a"}, "out", opts); },
+                ThrowsMessage<std::exception>(StartsWith("ConditionNotMatch")));
+    EXPECT_EQ(fixture.CallCount(), calls_before);
+  }
+
+  // Destination if_not_changed falls back to verbatim quoted strong ETag when
+  // version matching is unsupported.
+  {
+    MockComposeCapabilities caps;
+    caps.if_version_match = false;
+    MockComposeOperator fixture(caps);
+
+    opendal::Metadata snap;
+    snap.version = "dst-v1";
+    snap.etag = "\"quoted-strong-etag\"";
+
+    opendal::ComposeOptions opts;
+    opts.if_not_changed = snap;
+    fixture.Op().Compose({"a"}, "out", opts);
+    EXPECT_EQ(fixture.LastOption("if_match"), "\"quoted-strong-etag\"");
+    EXPECT_FALSE(fixture.LastOption("if_version_match").has_value());
+
+    // Weak ETag with version falls back to version -> Unsupported because
+    // weak ETag must not be used as if_match.
+    opendal::Metadata weak_with_ver;
+    weak_with_ver.version = "dst-v1";
+    weak_with_ver.etag = "W/\"weak-etag\"";
+    opendal::ComposeOptions weak_ver_opts;
+    weak_ver_opts.if_not_changed = weak_with_ver;
+    EXPECT_THAT([&] { fixture.Op().Compose({"a"}, "out", weak_ver_opts); },
+                ThrowsMessage<std::exception>(StartsWith("Unsupported")));
+
+    // Weak ETag alone is rejected as ConfigInvalid (proving W/" survived FFI).
+    opendal::Metadata weak_only;
+    weak_only.etag = "W/\"weak-etag\"";
+    opendal::ComposeOptions weak_opts;
+    weak_opts.if_not_changed = weak_only;
+    EXPECT_THAT([&] { fixture.Op().Compose({"a"}, "out", weak_opts); },
+                ThrowsMessage<std::exception>(StartsWith("ConfigInvalid")));
+
+    // Empty metadata is rejected as ConfigInvalid.
+    opendal::ComposeOptions empty_opts;
+    empty_opts.if_not_changed = opendal::Metadata{};
+    EXPECT_THAT([&] { fixture.Op().Compose({"a"}, "out", empty_opts); },
+                ThrowsMessage<std::exception>(StartsWith("ConfigInvalid")));
+  }
+
+  // Source if_not_changed prefers source version when supported, otherwise
+  // verbatim strong ETag, and rejects weak ETag / conflicts.
+  {
+    MockComposeOperator fixture;
+    opendal::Metadata src_snap;
+    src_snap.version = "src-v1";
+    src_snap.etag = "\"src-etag\"";
+
+    opendal::ComposeSourceOptions src_opts;
+    src_opts.if_not_changed = src_snap;
+    fixture.Op().ComposeSources({{"a", src_opts}}, "out");
+    ASSERT_EQ(fixture.LastSources().size(), 1U);
+    EXPECT_EQ(fixture.LastSources()[0].version, "src-v1");
+    EXPECT_FALSE(fixture.LastSources()[0].if_match.has_value());
+
+    // Conflict with explicit source version fails with ConditionNotMatch.
+    src_opts.version = "src-v2";
+    EXPECT_THAT(
+        [&] { fixture.Op().ComposeSources({{"a", src_opts}}, "out"); },
+        ThrowsMessage<std::exception>(StartsWith("ConditionNotMatch")));
+  }
+
+  {
+    MockComposeCapabilities caps;
+    caps.source_version = false;
+    MockComposeOperator fixture(caps);
+
+    opendal::Metadata src_snap;
+    src_snap.version = "src-v1";
+    src_snap.etag = "\"src-quoted-etag\"";
+
+    opendal::ComposeSourceOptions src_opts;
+    src_opts.if_not_changed = src_snap;
+    fixture.Op().ComposeSources({{"a", src_opts}}, "out");
+    ASSERT_EQ(fixture.LastSources().size(), 1U);
+    EXPECT_FALSE(fixture.LastSources()[0].version.has_value());
+    EXPECT_EQ(fixture.LastSources()[0].if_match, "\"src-quoted-etag\"");
+
+    // Weak ETag alone on source is rejected with ConfigInvalid.
+    opendal::Metadata weak_only;
+    weak_only.etag = "W/\"src-weak\"";
+    opendal::ComposeSourceOptions weak_src;
+    weak_src.if_not_changed = weak_only;
+    EXPECT_THAT([&] { fixture.Op().ComposeSources({{"a", weak_src}}, "out"); },
+                ThrowsMessage<std::exception>(StartsWith("ConfigInvalid")));
+  }
+}
+
+TEST(OpenDALComposeTest, ValidatesPathsEmptySourcesCapabilitiesAndErrors) {
+  using ::testing::AllOf;
+  using ::testing::HasSubstr;
+  using ::testing::StartsWith;
+  using ::testing::ThrowsMessage;
+
+  // Path validation and empty sources.
+  {
+    MockComposeOperator fixture;
+
+    for (const std::string_view bad_target : {"dir/", "/", ""}) {
+      EXPECT_THAT([&] { fixture.Op().Compose({"a"}, bad_target); },
+                  ThrowsMessage<std::exception>(StartsWith("IsADirectory")))
+          << bad_target;
+    }
+    EXPECT_EQ(fixture.CallCount(), 0U);
+
+    EXPECT_THAT([&] { fixture.Op().Compose({}, "out"); },
+                ThrowsMessage<std::exception>(StartsWith("ConfigInvalid")));
+    EXPECT_THAT([&] { fixture.Op().ComposeSources({}, "out"); },
+                ThrowsMessage<std::exception>(StartsWith("ConfigInvalid")));
+
+    EXPECT_THAT([&] { fixture.Op().Compose({"dir/"}, "out"); },
+                ThrowsMessage<std::exception>(StartsWith("IsADirectory")));
+    EXPECT_THAT([&] { fixture.Op().Compose({"a", "out"}, "out"); },
+                ThrowsMessage<std::exception>(StartsWith("IsSameFile")));
+    EXPECT_THAT([&] { fixture.Op().ComposeSources({{"out"}}, "out"); },
+                ThrowsMessage<std::exception>(StartsWith("IsSameFile")));
+  }
+
+  // Capability gating.
+  {
+    MockComposeCapabilities none{};
+    none.compose = false;
+    none.user_metadata = false;
+    none.if_match = false;
+    none.if_none_match = false;
+    none.if_version_match = false;
+    none.if_version_not_match = false;
+    none.if_not_exists = false;
+    none.source_version = false;
+    none.source_if_match = false;
+    MockComposeOperator fixture(none);
+
+    EXPECT_THAT([&] { fixture.Op().Compose({"a"}, "out"); },
+                ThrowsMessage<std::exception>(StartsWith("Unsupported")));
+    EXPECT_EQ(fixture.CallCount(), 0U);
+  }
+
+  {
+    MockComposeCapabilities basic{};
+    basic.compose = true;
+    basic.user_metadata = false;
+    basic.if_match = false;
+    basic.if_none_match = false;
+    basic.if_version_match = false;
+    basic.if_version_not_match = false;
+    basic.if_not_exists = false;
+    basic.source_version = false;
+    basic.source_if_match = false;
+    MockComposeOperator fixture(basic);
+
+    EXPECT_NO_THROW(fixture.Op().Compose({"a"}, "out"));
+
+    opendal::ComposeOptions um;
+    um.user_metadata = std::unordered_map<std::string, std::string>{};
+    EXPECT_THAT([&] { fixture.Op().Compose({"a"}, "out", um); },
+                ThrowsMessage<std::exception>(
+                    AllOf(StartsWith("Unsupported"),
+                          HasSubstr("with the arguments user_metadata."))));
+
+    opendal::ComposeOptions ine;
+    ine.if_not_exists = true;
+    EXPECT_THAT([&] { fixture.Op().Compose({"a"}, "out", ine); },
+                ThrowsMessage<std::exception>(
+                    AllOf(StartsWith("Unsupported"),
+                          HasSubstr("with the arguments if_not_exists."))));
+
+    opendal::ComposeSourceOptions sv;
+    sv.version = "v1";
+    EXPECT_THAT([&] { fixture.Op().ComposeSources({{"a", sv}}, "out"); },
+                ThrowsMessage<std::exception>(StartsWith("Unsupported")));
+
+    opendal::ComposeSourceOptions sim;
+    sim.if_match = "\"e1\"";
+    EXPECT_THAT([&] { fixture.Op().ComposeSources({{"a", sim}}, "out"); },
+                ThrowsMessage<std::exception>(StartsWith("Unsupported")));
+  }
+
+  // Service error propagation.
+  {
+    MockComposeOperator fixture;
+    fixture.SetError("ConditionNotMatch", "destination changed");
+    EXPECT_THAT([&] { fixture.Op().Compose({"a"}, "out"); },
+                ThrowsMessage<std::exception>(
+                    AllOf(StartsWith("ConditionNotMatch"),
+                          HasSubstr("destination changed"))));
+
+    fixture.SetError("NotFound", "source missing");
+    EXPECT_THAT([&] { fixture.Op().Compose({"a"}, "out"); },
+                ThrowsMessage<std::exception>(
+                    AllOf(StartsWith("NotFound"),
+                          HasSubstr("source missing"))));
+
+    fixture.SetError("Conflict", "concurrent compose conflict");
+    EXPECT_THAT([&] { fixture.Op().Compose({"a"}, "out"); },
+                ThrowsMessage<std::exception>(
+                    AllOf(StartsWith("Conflict"),
+                          HasSubstr("concurrent compose conflict"))));
+
+    fixture.ClearError();
+    EXPECT_NO_THROW(fixture.Op().Compose({"a"}, "out"));
+  }
+
+  // CapabilityOverrideLayer disables compose capabilities left-to-right.
+  {
+    auto op = NewOperatorWithCapabilityOverrides(
+        "memory", {}, opendal::DefaultBehaviorLayerOptions(),
+        "compose=true,compose_with_if_not_exists=true,"
+        "compose=false,compose_with_if_not_exists=false");
+    const auto cap = op.Info();
+    EXPECT_FALSE(cap.compose);
+    EXPECT_FALSE(cap.compose_with_if_not_exists);
+    EXPECT_THAT([&] { op.Compose({"a"}, "out"); },
+                ThrowsMessage<std::exception>(StartsWith("Unsupported")));
+  }
 }
 
 TEST(OpenDALRestoreTest, CapabilityOverrideLayerUpdatesCapabilitiesAndHints) {

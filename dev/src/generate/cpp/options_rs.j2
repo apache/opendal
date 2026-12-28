@@ -61,6 +61,14 @@ pub mod ffi {
         start: u64,
         end: u64,
     }
+
+    /// Identity fields carried from a C++ `Metadata` snapshot for
+    /// `if_not_changed` conditions.
+    struct OptionalMetadataCondition {
+        has_value: bool,
+        version: OptionalString,
+        etag: OptionalString,
+    }
 {%- for s in options %}
 
     struct {{ s.bridge_name }} {
@@ -114,6 +122,21 @@ fn bytes_range(v: ffi::FfiBytesRange) -> opendal::BytesRange {
         3 => opendal::BytesRange::suffix(v.end),
         _ => opendal::BytesRange::default(),
     }
+}
+
+fn optional_metadata_condition(v: ffi::OptionalMetadataCondition) -> Option<opendal::Metadata> {
+    if !v.has_value {
+        return None;
+    }
+    // Conditional operations use only the version and ETag from the snapshot.
+    let mut builder = opendal::MetadataBuilder::unknown();
+    if let Some(version) = optional_string(v.version) {
+        builder.version(version);
+    }
+    if let Some(etag) = optional_string(v.etag) {
+        builder.etag(etag);
+    }
+    Some(builder.build())
 }
 {%- for s in options %}
 {% if s.fallible %}

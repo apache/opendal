@@ -104,6 +104,25 @@ Pass precomputed checksum bytes as a `Uint8Array` or `Buffer` in
 `checksum.value` for writes and `presignWrite`. Checksums returned in metadata
 still contain a `Buffer`.
 
+## Web Streams
+
+Use `createReadableStream()` and `createWritableStream()` with Web APIs such
+as `Response` and `pipeTo()`. Both adapters use `Uint8Array` chunks.
+
+```javascript
+const reader = await op.reader("hello.txt");
+const writer = await op.writer("copy.txt");
+await reader.createReadableStream().pipeTo(writer.createWritableStream());
+```
+
+The stream reads on demand from the reader's current cursor. Cancelling stops
+further reads, but a pending read can still advance the cursor.
+
+By default, `pipeTo()` closes the destination and waits for the write to
+commit. Aborting the stream or failing a write or close triggers an abort
+attempt. Some services can leave partial data. When writing chunks manually,
+keep each chunk unchanged until its write promise settles.
+
 ## Incremental listing
 
 ```javascript

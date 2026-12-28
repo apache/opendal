@@ -272,6 +272,7 @@ impl<R: oio::Write> oio::Write for AsyncBacktraceWrapper<R> {
         self.inner.write(bs).await
     }
 
+    #[async_backtrace::framed]
     async fn write_source(
         &mut self,
         reader: opendal_core::Reader,

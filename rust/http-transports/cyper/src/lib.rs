@@ -86,7 +86,8 @@ impl HttpTransport for CyperTransport {
             req.map(|body| {
                 Some(cyper::Body::stream(
                     body.into_stream()
-                        .map_ok(|buf| buf.to_bytes())
+                        .map_ok(|buf| futures::stream::iter(Iterator::map(buf, Ok::<_, Error>)))
+                        .try_flatten()
                         .map_err(|err| cyper::Error::System(std::io::Error::other(err))),
                 ))
             }),

@@ -66,6 +66,53 @@ pub fn map_upload_stream<R: ReadStream + 'static>(
     HttpTransporter::new(UploadTransport(inner, map))
 }
 
+async fn source_body(
+    reader: Reader,
+    range: Range<u64>,
+    size: u64,
+    state: Arc<Mutex<Result<bool>>>,
+) -> Result<HttpBody> {
+    if size == 0 {
+        Ok(HttpBody::new(stream::empty(), Some(0)))
+    } else {
+        let input = reader.into_stream(range).await?;
+
+        let chunks = stream::try_unfold((input, size), |(mut input, remaining)| async move {
+            if remaining == 0 {
+                return Ok(None);
+            }
+            let buf =
+                input.next().await.transpose()?.ok_or_else(|| {
+                    Error::new(ErrorKind::Unexpected, "upload source ended early")
+                })?;
+            let remaining = remaining
+                .checked_sub(buf.len() as u64)
+                .ok_or_else(|| Error::new(ErrorKind::Unexpected, "upload source exceeded range"))?;
+            // Content-Length lets a server commit before a transport polls EOF.
+            if remaining == 0 && input.next().await.transpose()?.is_some() {
+                return Err(Error::new(
+                    ErrorKind::Unexpected,
+                    "upload source exceeded range",
+                ));
+            }
+            Ok(Some(((buf, remaining), (input, remaining))))
+        })
+        .map(move |item| match item {
+            Ok((buf, remaining)) => {
+                if remaining == 0 {
+                    *state.lock().unwrap() = Ok(true);
+                }
+                Ok(buf)
+            }
+            Err(err) => {
+                *state.lock().unwrap() = Err(err);
+                Err(Error::new(ErrorKind::Unexpected, "upload source failed"))
+            }
+        });
+        Ok(upload_body(chunks, Some(size)))
+    }
+}
+
 /// Send one exact range. Build each hop afresh so URI-bound conditions and
 /// signatures never carry over. Once an origin changes, credentials stay off.
 pub async fn send_write_source<F: Future<Output = Result<Request<Buffer>>> + MaybeSend>(
@@ -85,44 +132,7 @@ pub async fn send_write_source<F: Future<Output = Result<Request<Buffer>>> + May
         // Some clients turn a body failure into a retryable network error.
         // Preserve the original error and detect premature success responses.
         let progress = Arc::new(Mutex::new(Ok(size == 0)));
-        let body = if size == 0 {
-            HttpBody::new(stream::empty(), Some(0))
-        } else {
-            let input = reader.clone().into_stream(range.clone()).await?;
-            let state = progress.clone();
-            let chunks = stream::try_unfold((input, size), |(mut input, remaining)| async move {
-                if remaining == 0 {
-                    return Ok(None);
-                }
-                let buf = input.next().await.transpose()?.ok_or_else(|| {
-                    Error::new(ErrorKind::Unexpected, "upload source ended early")
-                })?;
-                let remaining = remaining.checked_sub(buf.len() as u64).ok_or_else(|| {
-                    Error::new(ErrorKind::Unexpected, "upload source exceeded range")
-                })?;
-                // Content-Length lets a server commit before a transport polls EOF.
-                if remaining == 0 && input.next().await.transpose()?.is_some() {
-                    return Err(Error::new(
-                        ErrorKind::Unexpected,
-                        "upload source exceeded range",
-                    ));
-                }
-                Ok(Some(((buf, remaining), (input, remaining))))
-            })
-            .map(move |item| match item {
-                Ok((buf, remaining)) => {
-                    if remaining == 0 {
-                        *state.lock().unwrap() = Ok(true);
-                    }
-                    Ok(buf)
-                }
-                Err(err) => {
-                    *state.lock().unwrap() = Err(err);
-                    Err(Error::new(ErrorKind::Unexpected, "upload source failed"))
-                }
-            });
-            upload_body(chunks, Some(size))
-        };
+        let body = source_body(reader.clone(), range.clone(), size, progress.clone()).await?;
         let result = transport.send_stream(req.map(|_| body)).await;
         let complete = std::mem::replace(&mut *progress.lock().unwrap(), Ok(false))?;
         let response = result?;

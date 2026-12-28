@@ -143,7 +143,9 @@ impl HttpTransport for ReqwestTransport {
             client,
             req.map(|body| {
                 Some(reqwest::Body::wrap_stream(
-                    body.into_stream().map_ok(|buf| buf.to_bytes()),
+                    body.into_stream()
+                        .map_ok(|buf| futures::stream::iter(Iterator::map(buf, Ok::<_, Error>)))
+                        .try_flatten(),
                 ))
             }),
         )

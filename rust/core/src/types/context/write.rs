@@ -85,9 +85,7 @@ impl WriteContext {
         &self.options
     }
 
-    /// Calculate the chunk size for this write process.
-    ///
-    /// Returns the chunk size and if the chunk size is exact.
+    /// Freeze the pull-write plan before constructing the service writer.
     pub(crate) fn plan_source(&mut self, size: u64) -> Result<u64> {
         let chunk = if self.srv.capability().write_can_multi() {
             self.calculate_chunk_size()
@@ -102,6 +100,7 @@ impl WriteContext {
         Ok(chunk)
     }
 
+    /// Return the effective chunk size and whether to split at exact boundaries.
     fn calculate_chunk_size(&self) -> (Option<usize>, bool) {
         let cap = self.srv.capability();
         let min_size = cap

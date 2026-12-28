@@ -168,6 +168,18 @@ impl<ONE: oio::Write, TWO: oio::Write, THREE: oio::Write> oio::Write
         }
     }
 
+    async fn write_source(
+        &mut self,
+        reader: crate::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        match self {
+            Self::One(v) => v.write_source(reader, range).await,
+            Self::Two(v) => v.write_source(reader, range).await,
+            Self::Three(v) => v.write_source(reader, range).await,
+        }
+    }
+
     async fn close(&mut self) -> Result<Metadata> {
         match self {
             Self::One(v) => v.close().await,

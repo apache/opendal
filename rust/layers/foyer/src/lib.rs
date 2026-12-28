@@ -721,7 +721,9 @@ impl DeletedKeys {
 ///   entry. Append writes do not contain the whole object and may persist
 ///   bytes during `write`, so they evict the superseded unversioned cache
 ///   entry on `write` and `close` even if `abort` is called or `close` fails.
-///   Aborting a non-append write leaves the cache untouched.
+///   Reader inputs bypass write-through caching and evict the unversioned entry
+///   on close, including when metadata updates fail after the upload commits.
+///   Aborting a buffered non-append write leaves the cache untouched.
 /// - `read`: [`FoyerLayer`] checks the cache first. On a cache miss, it reads
 ///   and caches the entire object if its size is within the configured
 ///   [`FoyerLayer::with_size_limit`] range, even when only a byte range is requested.

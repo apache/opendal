@@ -53,6 +53,36 @@ continue to execute sequentially even when the option is present. Check
 [`Capability::write_can_multi`][crate::Capability::write_can_multi] before
 tuning multipart or block writes.
 
+## Upload from a reader
+
+When another operator can read a stable object by range, pass a reader and
+an exact byte range to the destination. This native S3 example uploads each
+part directly from its source range. A failed part can reopen that range.
+
+```rust
+# use opendal_core::{Operator, Result};
+# async fn transfer(source: &Operator, destination: &Operator, size: u64) -> Result<()> {
+let reader = source.reader("snapshot.bin").await?;
+destination.write_with("backup.bin", (reader, 0..size))
+    .chunk(64 * 1024 * 1024)
+    .concurrent(4)
+    .await?;
+# Ok(())
+# }
+```
+
+WebDAV uses one PUT and ignores these two tuning options for reader input.
+The write side retains stream buffers per active request. Account separately
+for source prefetch, read concurrency, and layers that cache whole objects.
+Use separate concurrency limit pools so uploads waiting for reads cannot
+hold all the permits those reads need.
+
+Keep the source unchanged until completion. For mutable objects, select an
+immutable version or use a strong ETag condition on the reader. Replaying
+after a lost response can create duplicate versions or fail a destination
+condition when an earlier attempt committed. A WebDAV metadata update may
+fail after the uploaded data becomes visible.
+
 ## Tuning
 
 Concurrent writes have two controls:

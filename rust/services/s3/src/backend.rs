@@ -1697,7 +1697,7 @@ mod tests {
     #[tokio::test]
     async fn test_stat_with_if_match_and_if_unmodified_since() -> Result<()> {
         const LAST_MODIFIED: &str = "Thu, 01 Jan 1970 00:00:00 GMT";
-        let epoch = Timestamp::from_second(0)?;
+        let epoch = Timestamp::UNIX_EPOCH;
         let op = Operator::new(
             S3Builder::default()
                 .bucket("example")
@@ -1726,7 +1726,7 @@ mod tests {
             let result = with_response(last_modified)
                 .stat_with("file")
                 .if_match("\"etag\"")
-                .if_unmodified_since(Timestamp::from_millisecond(cutoff_millis)?)
+                .if_unmodified_since(Timestamp::from_millisecond(cutoff_millis).unwrap())
                 .await;
             assert_eq!(
                 result.as_ref().err().map(Error::kind),
@@ -1780,7 +1780,7 @@ mod tests {
             let result = with_response(last_modified)
                 .read_with("file")
                 .if_match("\"etag\"")
-                .if_unmodified_since(Timestamp::from_millisecond(cutoff_millis)?)
+                .if_unmodified_since(Timestamp::from_millisecond(cutoff_millis).unwrap())
                 .await;
             assert_eq!(
                 result.as_ref().err().map(Error::kind),

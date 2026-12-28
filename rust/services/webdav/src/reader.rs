@@ -474,9 +474,9 @@ mod tests {
                 )),
             );
 
-        let earlier = Timestamp::from_second(-60)?;
-        let modified = Timestamp::from_second(0)?;
-        let later = Timestamp::from_second(60)?;
+        let earlier = Timestamp::from_second(-60).unwrap();
+        let modified = Timestamp::UNIX_EPOCH;
+        let later = Timestamp::from_second(60).unwrap();
 
         for range in [BytesRange::from(..), BytesRange::from(2..6)] {
             let err = op
@@ -547,7 +547,7 @@ mod tests {
                 )),
             );
 
-        let cutoff = Timestamp::from_second(0)?;
+        let cutoff = Timestamp::UNIX_EPOCH;
         for read in [
             op.read_with("file.txt")
                 .if_none_match("\"other\"")

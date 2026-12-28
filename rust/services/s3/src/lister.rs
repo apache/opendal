@@ -153,7 +153,7 @@ impl oio::PageList for S3ListerV1 {
             if let Some(etag) = &object.etag {
                 meta.etag(etag);
             }
-            meta.last_modified(object.last_modified.parse::<Timestamp>()?);
+            meta.last_modified(parse_timestamp(&object.last_modified)?);
 
             let de = oio::Entry::with(path, meta.build());
             ctx.entries.push_back(de);
@@ -268,7 +268,7 @@ impl oio::PageList for S3ListerV2 {
             if let Some(etag) = &object.etag {
                 meta.etag(etag);
             }
-            meta.last_modified(object.last_modified.parse::<Timestamp>()?);
+            meta.last_modified(parse_timestamp(&object.last_modified)?);
 
             let de = oio::Entry::with(path, meta.build());
             ctx.entries.push_back(de);
@@ -390,7 +390,7 @@ impl oio::PageList for S3ObjectVersionsLister {
             };
             meta.version(&version_object.version_id)
                 .is_current(Some(version_object.is_latest))
-                .last_modified(version_object.last_modified.parse::<Timestamp>()?);
+                .last_modified(parse_timestamp(&version_object.last_modified)?);
 
             if let Some(etag) = version_object.etag {
                 meta.etag(&etag);
@@ -415,7 +415,7 @@ impl oio::PageList for S3ObjectVersionsLister {
                 meta.version(&delete_marker.version_id)
                     .is_deleted(true)
                     .is_current(Some(delete_marker.is_latest))
-                    .last_modified(delete_marker.last_modified.parse::<Timestamp>()?);
+                    .last_modified(parse_timestamp(&delete_marker.last_modified)?);
 
                 let entry = oio::Entry::new(&path, meta.build());
                 ctx.entries.push_back(entry);

@@ -20,7 +20,7 @@ use std::str;
 
 use crate::Checksum;
 use crate::EntryMode;
-use crate::raw::Timestamp;
+use crate::Timestamp;
 use crate::types::compact::CompactFieldWriter;
 use crate::types::compact::CompactValues;
 use crate::{Error, ErrorKind, Result};
@@ -505,7 +505,6 @@ impl MetadataBuilder {
 
     /// Set the last-modified timestamp.
     pub fn last_modified(&mut self, value: Timestamp) -> &mut Self {
-        let value = value.into_inner();
         self.header.last_modified_seconds = value.as_second();
         self.header.last_modified_nanoseconds = value.subsec_nanosecond() as u32;
         self.header.set_flag(HAS_LAST_MODIFIED, true);

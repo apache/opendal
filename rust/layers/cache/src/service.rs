@@ -17,6 +17,7 @@
 
 use std::sync::{Arc, RwLock};
 
+use opendal_core::Timestamp;
 use opendal_core::raw::*;
 use opendal_core::{Capability, ErrorKind, Hints, OperationContext, Result};
 

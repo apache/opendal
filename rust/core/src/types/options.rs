@@ -21,8 +21,9 @@
 //! need. These structs are non-exhaustive so new options can be added over time.
 
 use crate::Metadata;
+use crate::Timestamp;
 use crate::WriteChecksum;
-use crate::raw::{Duration, Timestamp};
+use crate::raw::Duration;
 use crate::types::BytesRange;
 use std::collections::HashMap;
 

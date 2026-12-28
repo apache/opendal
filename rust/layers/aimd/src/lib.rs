@@ -25,11 +25,11 @@ use std::sync::Arc;
 
 use http::StatusCode;
 use opendal_core::raw::{
-    Instant, Layer, Operation, Servicer, Timestamp, parse_retry_after, signed_to_duration,
+    Instant, Layer, Operation, Servicer, parse_retry_after, signed_to_duration,
 };
 use opendal_core::{
     Buffer, Error, ErrorKind, Executor, HttpBody, HttpTransport, HttpTransporter, OperationContext,
-    OperatorRegistry, Result,
+    OperatorRegistry, Result, Timestamp,
 };
 
 mod bucket;

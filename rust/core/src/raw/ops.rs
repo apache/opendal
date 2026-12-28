@@ -20,6 +20,7 @@
 //! By using ops, users can add more context for operation.
 
 use crate::BytesRange;
+use crate::Timestamp;
 use crate::UserMetadata;
 use crate::options;
 use crate::raw::*;
@@ -37,7 +38,6 @@ fn string_value(values: &CompactValues, field: usize) -> Option<&str> {
 
 #[inline]
 fn encode_timestamp(value: Timestamp) -> [u8; 12] {
-    let value = value.into_inner();
     let mut encoded = [0; 12];
     encoded[..8].copy_from_slice(&value.as_second().to_le_bytes());
     encoded[8..].copy_from_slice(&value.subsec_nanosecond().to_le_bytes());

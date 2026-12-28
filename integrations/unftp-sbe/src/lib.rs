@@ -103,7 +103,7 @@ impl storage::Metadata for OpendalMetadata {
         // Listing output renders such entries without a timestamp instead.
         self.0
             .last_modified()
-            .map(Into::into)
+            .and_then(|ts| std::time::SystemTime::try_from(ts).ok())
             .ok_or_else(|| storage::ErrorKind::LocalError.into())
     }
 
@@ -623,11 +623,14 @@ mod tests {
 
     #[test]
     fn known_last_modified_returns_time() {
-        let ts = opendal::raw::Timestamp::new(1_700_000_000, 0).unwrap();
+        let ts = opendal::Timestamp::new(1_700_000_000, 0).unwrap();
         let mut builder = opendal::MetadataBuilder::file(5);
         builder.last_modified(ts);
         let file = OpendalMetadata(builder.build());
-        assert_eq!(file.modified().unwrap(), std::time::SystemTime::from(ts));
+        assert_eq!(
+            file.modified().unwrap(),
+            std::time::SystemTime::try_from(ts).unwrap()
+        );
     }
 
     #[test]

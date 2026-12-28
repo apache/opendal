@@ -120,9 +120,10 @@ impl oio::PositionWrite for Hf3fsWriteHandle {
             file.file.sync_all().map_err(new_std_io_error)?;
             let stat = file.file.metadata().map_err(new_std_io_error)?;
             let mut metadata = MetadataBuilder::file(stat.len());
-            metadata.last_modified(Timestamp::try_from(
-                stat.modified().map_err(new_std_io_error)?,
-            )?);
+            metadata.last_modified(
+                Timestamp::try_from(stat.modified().map_err(new_std_io_error)?)
+                    .map_err(new_timestamp_error)?,
+            );
             Ok(metadata.build())
         })
         .await

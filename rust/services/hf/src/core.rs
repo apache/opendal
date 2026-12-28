@@ -269,7 +269,7 @@ impl PathInfo {
         };
 
         if let Some(commit_info) = self.last_commit.as_ref() {
-            meta.last_modified(commit_info.date.parse::<Timestamp>()?);
+            meta.last_modified(parse_timestamp(&commit_info.date)?);
         }
 
         if mode == EntryMode::FILE {

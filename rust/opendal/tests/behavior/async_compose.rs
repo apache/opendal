@@ -19,59 +19,50 @@ use anyhow::Result;
 
 use crate::*;
 
-pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
+pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
     let cap = op.info().capability();
+    let compose = cap.read() && cap.write() && cap.compose();
 
-    if cap.read() && cap.write() && cap.compose() {
-        tests.extend(async_trials!(
-            op,
-            test_compose_ordered_sources,
-            test_compose_incrementally,
-            test_compose_empty,
-            test_compose_self,
-            test_compose_more_than_provider_request_limit
-        ));
-    }
-
-    if cap.read() && cap.write() && cap.stat() && cap.compose() {
-        tests.extend(async_trials!(op, test_compose_with_content_type));
-    }
-
-    if cap.read() && cap.write() && cap.stat() && cap.compose() && cap.compose_with_source_version()
-    {
-        tests.extend(async_trials!(op, test_compose_with_source_version));
-    }
-
-    if cap.read()
-        && cap.write()
-        && cap.stat()
-        && cap.compose()
-        && (cap.compose_with_source_version() || cap.compose_with_source_if_match())
-    {
-        tests.extend(async_trials!(op, test_compose_with_source_if_not_changed));
-    }
-
-    if cap.read()
-        && cap.write()
-        && cap.stat()
-        && cap.compose()
-        && cap.compose_with_if_version_match()
-    {
-        tests.extend(async_trials!(op, test_compose_with_if_version_match));
-    }
-
-    if cap.read()
-        && cap.write()
-        && cap.stat()
-        && cap.compose()
-        && (cap.compose_with_if_version_match() || cap.compose_with_if_match())
-    {
-        tests.extend(async_trials!(op, test_compose_with_if_not_changed));
-    }
-
-    if cap.read() && cap.write() && cap.compose() && cap.compose_with_if_not_exists() {
-        tests.extend(async_trials!(op, test_compose_with_if_not_exists));
-    }
+    tests.extend([
+        case!(test_compose_ordered_sources, compose),
+        case!(test_compose_incrementally, compose),
+        case!(test_compose_empty, compose),
+        case!(test_compose_self, compose),
+        case!(test_compose_more_than_provider_request_limit, compose),
+        case!(
+            test_compose_with_content_type,
+            compose && cap.stat(),
+            "metadata#presentation-headers"
+        ),
+        case!(
+            test_compose_with_source_version,
+            compose && cap.stat() && cap.compose_with_source_version()
+        ),
+        case!(
+            test_compose_with_source_if_not_changed,
+            compose
+                && cap.stat()
+                && (cap.compose_with_source_version() || cap.compose_with_source_if_match()),
+            "conditional-operations#if_not_changed-lowering"
+        ),
+        case!(
+            test_compose_with_if_version_match,
+            compose && cap.stat() && cap.compose_with_if_version_match(),
+            "conditional-operations"
+        ),
+        case!(
+            test_compose_with_if_not_changed,
+            compose
+                && cap.stat()
+                && (cap.compose_with_if_version_match() || cap.compose_with_if_match()),
+            "conditional-operations#if_not_changed-lowering"
+        ),
+        case!(
+            test_compose_with_if_not_exists,
+            compose && cap.compose_with_if_not_exists(),
+            "conditional-operations"
+        ),
+    ]);
 }
 
 pub async fn test_compose_ordered_sources(op: Operator) -> Result<()> {

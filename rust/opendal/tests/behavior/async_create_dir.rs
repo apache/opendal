@@ -19,12 +19,10 @@ use anyhow::Result;
 
 use crate::*;
 
-pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
+pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
     let cap = op.info().capability();
 
-    if cap.create_dir() && cap.stat() {
-        tests.extend(async_trials!(op, test_create_dir))
-    }
+    tests.push(case!(test_create_dir, cap.create_dir() && cap.stat()));
 }
 
 /// Create dir with dir path should succeed.

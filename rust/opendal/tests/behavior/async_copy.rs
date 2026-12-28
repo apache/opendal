@@ -21,105 +21,113 @@ use anyhow::Result;
 
 use crate::*;
 
-pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
+pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
     let cap = op.info().capability();
-
-    if cap.read() && cap.write() && cap.copy() {
-        tests.extend(async_trials!(
-            op,
-            test_copy_file_with_ascii_name,
-            test_copy_file_with_non_ascii_name,
-            test_copy_non_existing_source,
-            test_copy_source_dir,
-            test_copy_target_dir,
-            test_copy_self,
-            test_copy_nested,
-            test_copy_overwrite,
-            test_copier_file,
-            test_copier_completion,
-            test_copier_abort
-        ))
-    }
-
-    #[cfg(feature = "services-baidu-netdisk")]
-    if op.info().scheme() == services::BAIDU_NETDISK_SCHEME {
-        tests.extend(async_trials!(op, test_baidu_netdisk_filename_copy));
-    }
-
-    if cap.read() && cap.write() && cap.copy() && cap.copy_can_multi() {
-        tests.extend(async_trials!(
-            op,
-            test_copy_with_chunk,
-            test_copy_with_chunk_and_concurrent
-        ))
-    }
-
-    if cap.read() && cap.write() && cap.copy() && cap.copy_with_if_not_exists() {
-        tests.extend(async_trials!(
-            op,
-            test_copy_with_if_not_exists_to_new_file,
-            test_copy_with_if_not_exists_to_existing_file,
-            test_copier_with_if_not_exists_to_new_file,
-            test_copier_with_if_not_exists_to_existing_file
-        ))
-    }
-
-    if cap.read() && cap.write() && cap.copy() && cap.copy_with_if_match() {
-        tests.extend(async_trials!(
-            op,
-            test_copy_with_if_match_match,
-            test_copy_with_if_match_mismatch
-        ))
-    }
-
-    if cap.read() && cap.write() && cap.copy() && cap.copy_with_if_none_match() {
-        tests.extend(async_trials!(op, test_copy_with_if_none_match))
-    }
-
-    if cap.read()
-        && cap.write()
-        && cap.copy()
-        && cap.copy_with_if_version_match()
-        && cap.copy_with_if_version_not_match()
-    {
-        tests.extend(async_trials!(op, test_copy_with_version_conditions))
-    }
-
-    if cap.read()
-        && cap.write()
-        && cap.stat()
-        && cap.copy()
-        && (cap.copy_with_if_match() || cap.copy_with_if_version_match())
-    {
-        tests.extend(async_trials!(op, test_copy_if_not_changed))
-    }
-
-    if cap.read() && cap.write() && cap.stat() && cap.copy() && cap.copy_with_source_version() {
-        tests.extend(async_trials!(
-            op,
-            test_copy_with_source_version_to_new_file,
-            test_copy_with_source_version_to_same_file
-        ))
-    }
-
-    if cap.read()
-        && cap.write()
-        && cap.write_with_user_metadata()
-        && cap.stat()
-        && cap.copy()
-        && cap.copy_with_replace_metadata()
-    {
-        tests.extend(async_trials!(op, test_copy_replace_metadata_in_place));
-        if cap.copy_with_user_metadata() {
-            tests.extend(async_trials!(op, test_copy_with_user_metadata_in_place));
-            if cap.copy_can_multi() {
-                tests.extend(async_trials!(op, test_copy_with_metadata_multipart));
+    let copy = cap.read() && cap.write() && cap.copy();
+    // A multipart source needs one byte beyond the minimum chunk. Invalid
+    // limits must fail the selected copy case, even when other tests can run.
+    let multipart = copy
+        && cap.copy_can_multi()
+        && match (cap.copy_multi_min_size(), cap.copy_multi_max_size()) {
+            (Some(min), Some(max)) if min <= max => {
+                min < cap.write_total_max_size().unwrap_or(u64::MAX) && min < usize::MAX as u64
             }
-        }
-    }
+            _ => true,
+        };
+    let replace =
+        copy && cap.write_with_user_metadata() && cap.stat() && cap.copy_with_replace_metadata();
+
+    tests.extend([
+        case!(test_copy_file_with_ascii_name, copy),
+        case!(test_copy_file_with_non_ascii_name, copy),
+        case!(test_copy_non_existing_source, copy),
+        case!(test_copy_source_dir, copy && cap.create_dir()),
+        case!(test_copy_target_dir, copy && cap.create_dir()),
+        case!(test_copy_self, copy),
+        case!(test_copy_nested, copy),
+        case!(test_copy_overwrite, copy),
+        case!(test_copier_file, copy),
+        case!(test_copier_completion, copy),
+        case!(test_copier_abort, copy),
+        #[cfg(feature = "services-baidu-netdisk")]
+        case!(
+            test_baidu_netdisk_filename_copy,
+            op.info().scheme() == services::BAIDU_NETDISK_SCHEME
+        ),
+        case!(test_copy_with_chunk, multipart),
+        case!(test_copy_with_chunk_and_concurrent, multipart),
+        case!(
+            test_copy_with_if_not_exists_to_new_file,
+            copy && cap.copy_with_if_not_exists(),
+            "conditional-operations"
+        ),
+        case!(
+            test_copy_with_if_not_exists_to_existing_file,
+            copy && cap.copy_with_if_not_exists(),
+            "conditional-operations"
+        ),
+        case!(
+            test_copier_with_if_not_exists_to_new_file,
+            copy && cap.copy_with_if_not_exists(),
+            "conditional-operations"
+        ),
+        case!(
+            test_copier_with_if_not_exists_to_existing_file,
+            copy && cap.copy_with_if_not_exists(),
+            "conditional-operations"
+        ),
+        case!(
+            test_copy_with_if_match_match,
+            copy && cap.copy_with_if_match(),
+            "conditional-operations"
+        ),
+        case!(
+            test_copy_with_if_match_mismatch,
+            copy && cap.copy_with_if_match(),
+            "conditional-operations"
+        ),
+        case!(
+            test_copy_with_if_none_match,
+            copy && cap.copy_with_if_none_match(),
+            "conditional-operations"
+        ),
+        case!(
+            test_copy_with_version_conditions,
+            copy && cap.copy_with_if_version_match() && cap.copy_with_if_version_not_match(),
+            "conditional-operations"
+        ),
+        case!(
+            test_copy_if_not_changed,
+            copy && cap.stat() && (cap.copy_with_if_match() || cap.copy_with_if_version_match()),
+            "conditional-operations#if_not_changed-lowering"
+        ),
+        case!(
+            test_copy_with_source_version_to_new_file,
+            copy && cap.stat() && cap.copy_with_source_version()
+        ),
+        case!(
+            test_copy_with_source_version_to_same_file,
+            copy && cap.stat() && cap.copy_with_source_version()
+        ),
+        case!(
+            test_copy_replace_metadata_in_place,
+            replace,
+            "metadata#replacing-metadata-on-copy"
+        ),
+        case!(
+            test_copy_with_user_metadata_in_place,
+            replace && cap.copy_with_user_metadata(),
+            "metadata#replacing-metadata-on-copy"
+        ),
+        case!(
+            test_copy_with_metadata_multipart,
+            replace && cap.copy_with_user_metadata() && multipart,
+            "metadata#replacing-metadata-on-copy"
+        ),
+    ]);
 }
 
-fn copy_multi_chunk_size(cap: Capability) -> Option<(usize, usize)> {
+fn copy_multi_chunk_size(cap: Capability) -> (usize, usize) {
     let chunk = cap
         .copy_multi_min_size()
         .expect("copy_can_multi should set copy_multi_min_size");
@@ -131,19 +139,8 @@ fn copy_multi_chunk_size(cap: Capability) -> Option<(usize, usize)> {
         "copy_multi_min_size should not exceed copy_multi_max_size"
     );
 
-    let source_size = chunk.checked_add(1)?;
-
-    if cap
-        .write_total_max_size()
-        .is_some_and(|max_size| source_size > max_size)
-    {
-        return None;
-    }
-
-    Some((
-        usize::try_from(chunk).ok()?,
-        usize::try_from(source_size).ok()?,
-    ))
+    let chunk = usize::try_from(chunk).expect("chunk size must fit in usize");
+    (chunk, chunk + 1)
 }
 
 /// Copy a file with ascii name and test contents.
@@ -244,10 +241,6 @@ pub async fn test_copy_non_existing_source(op: Operator) -> Result<()> {
 
 /// Copy a dir as source should return an error.
 pub async fn test_copy_source_dir(op: Operator) -> Result<()> {
-    if !op.info().capability().create_dir() {
-        return Ok(());
-    }
-
     let source_path = format!("{}/", uuid::Uuid::new_v4());
     let target_path = uuid::Uuid::new_v4().to_string();
 
@@ -263,10 +256,6 @@ pub async fn test_copy_source_dir(op: Operator) -> Result<()> {
 
 /// Copy to a dir should return an error.
 pub async fn test_copy_target_dir(op: Operator) -> Result<()> {
-    if !op.info().capability().create_dir() {
-        return Ok(());
-    }
-
     let source_path = uuid::Uuid::new_v4().to_string();
     let (content, _) = gen_bytes(op.info().capability());
 
@@ -712,9 +701,7 @@ pub async fn test_copy_with_source_version_to_same_file(op: Operator) -> Result<
 /// Copy with chunk should copy a file successfully.
 pub async fn test_copy_with_chunk(op: Operator) -> Result<()> {
     let cap = op.info().capability();
-    let Some((chunk, source_size)) = copy_multi_chunk_size(cap) else {
-        return Ok(());
-    };
+    let (chunk, source_size) = copy_multi_chunk_size(cap);
 
     let source_path = uuid::Uuid::new_v4().to_string();
     let source_content = gen_fixed_bytes(source_size);
@@ -772,9 +759,7 @@ pub async fn test_copier_file(op: Operator) -> Result<()> {
 /// Copy with chunk and concurrent should copy a file successfully.
 pub async fn test_copy_with_chunk_and_concurrent(op: Operator) -> Result<()> {
     let cap = op.info().capability();
-    let Some((chunk, source_size)) = copy_multi_chunk_size(cap) else {
-        return Ok(());
-    };
+    let (chunk, source_size) = copy_multi_chunk_size(cap);
 
     let source_path = uuid::Uuid::new_v4().to_string();
     let source_content = gen_fixed_bytes(source_size);
@@ -1017,9 +1002,7 @@ pub async fn test_copy_replace_metadata_in_place(op: Operator) -> Result<()> {
 
 /// Multipart copy applies metadata to the destination and preserves the source.
 pub async fn test_copy_with_metadata_multipart(op: Operator) -> Result<()> {
-    let Some((chunk, source_size)) = copy_multi_chunk_size(op.info().capability()) else {
-        return Ok(());
-    };
+    let (chunk, source_size) = copy_multi_chunk_size(op.info().capability());
 
     let source_path = uuid::Uuid::new_v4().to_string();
     let content = gen_fixed_bytes(source_size);

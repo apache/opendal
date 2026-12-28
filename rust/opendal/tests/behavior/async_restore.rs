@@ -19,49 +19,50 @@ use anyhow::Result;
 
 use crate::*;
 
-pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
+pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
     let cap = op.info().capability();
+    let restore = cap.restore() && cap.read() && cap.write();
 
-    if cap.restore() && cap.read() && cap.write() && cap.delete() {
-        tests.extend(async_trials!(
-            op,
-            test_restore_deleted_file,
-            test_restore_repeated_delete,
-            test_restore_live_file,
-            test_restore_not_found,
-            test_restore_not_found_with_matching_prefix
-        ));
-    }
-
-    if cap.restore() && cap.restore_with_version() && cap.read() && cap.write() && cap.stat() {
-        tests.extend(async_trials!(op, test_restore_with_version));
-    }
-
-    if op.info().scheme() == "tos"
-        && cap.restore()
-        && cap.read()
-        && cap.write()
-        && cap.delete_with_version()
-        && cap.list_with_versions()
-        && cap.list_with_deleted()
-    {
-        tests.extend(async_trials!(op, test_tos_restore_adjacent_markers));
-    }
-
-    if cap.restore()
-        && cap.restore_with_version()
-        && cap.restore_with_if_not_exists()
-        && cap.read()
-        && cap.write()
-        && cap.delete()
-        && cap.stat_with_version()
-    {
-        tests.extend(async_trials!(
-            op,
+    tests.extend([
+        case!(test_restore_deleted_file, restore && cap.delete()),
+        case!(test_restore_repeated_delete, restore && cap.delete()),
+        case!(test_restore_live_file, restore && cap.delete()),
+        case!(test_restore_not_found, restore && cap.delete()),
+        case!(
+            test_restore_not_found_with_matching_prefix,
+            restore && cap.delete()
+        ),
+        case!(
+            test_restore_with_version,
+            restore && cap.restore_with_version() && cap.stat()
+        ),
+        case!(
+            test_tos_restore_adjacent_markers,
+            op.info().scheme() == "tos"
+                && restore
+                && cap.delete_with_version()
+                && cap.list_with_versions()
+                && cap.list_with_deleted()
+        ),
+        case!(
             test_restore_with_if_not_exists,
-            test_restore_with_if_not_exists_conflict
-        ));
-    }
+            restore
+                && cap.restore_with_version()
+                && cap.restore_with_if_not_exists()
+                && cap.delete()
+                && cap.stat_with_version(),
+            "conditional-operations"
+        ),
+        case!(
+            test_restore_with_if_not_exists_conflict,
+            restore
+                && cap.restore_with_version()
+                && cap.restore_with_if_not_exists()
+                && cap.delete()
+                && cap.stat_with_version(),
+            "conditional-operations"
+        ),
+    ]);
 }
 
 pub async fn test_restore_deleted_file(op: Operator) -> Result<()> {

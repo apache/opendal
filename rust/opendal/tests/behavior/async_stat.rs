@@ -25,44 +25,81 @@ use tokio::time::sleep;
 
 use crate::*;
 
-pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
+pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
     let cap = op.info().capability();
+    let writable = cap.stat() && cap.write();
+    let read_only = cap.stat() && !cap.write();
 
-    if cap.stat() {
-        tests.extend(async_trials!(op, test_stat_root, test_stat_not_exist));
-    }
-
-    if cap.stat() && cap.write() {
-        tests.extend(async_trials!(
-            op,
-            test_stat_file,
-            test_stat_dir,
+    tests.extend([
+        case!(test_stat_root, cap.stat()),
+        case!(test_stat_not_exist, cap.stat()),
+        case!(test_stat_file, writable),
+        case!(test_stat_dir, writable && cap.create_dir()),
+        case!(
             test_stat_nested_parent_dir,
-            test_stat_with_special_chars,
-            test_stat_not_cleaned_path,
+            writable && op.info().hints().dir_stat()
+        ),
+        case!(test_stat_with_special_chars, writable),
+        case!(test_stat_not_cleaned_path, writable),
+        case!(
             test_stat_with_if_match,
+            writable && cap.stat_with_if_match(),
+            "conditional-operations"
+        ),
+        case!(
             test_stat_with_if_none_match,
+            writable && cap.stat_with_if_none_match(),
+            "conditional-operations"
+        ),
+        case!(
             test_stat_with_version_conditions,
+            writable && cap.stat_with_if_version_match() && cap.stat_with_if_version_not_match(),
+            "conditional-operations"
+        ),
+        case!(
             test_stat_with_if_modified_since,
+            writable && cap.stat_with_if_modified_since(),
+            "conditional-operations"
+        ),
+        case!(
             test_stat_with_if_unmodified_since,
+            writable && cap.stat_with_if_unmodified_since(),
+            "conditional-operations"
+        ),
+        case!(
             test_stat_with_override_cache_control,
+            writable && cap.presign_stat(),
+            "metadata#presentation-headers"
+        ),
+        case!(
             test_stat_with_override_content_disposition,
+            writable && cap.presign_stat(),
+            "metadata#presentation-headers"
+        ),
+        case!(
             test_stat_with_override_content_type,
-            test_stat_with_version,
-            stat_with_not_existing_version
-        ))
-    }
-
-    if cap.stat() && !cap.write() {
-        tests.extend(async_trials!(
-            op,
-            test_read_only_stat_file_and_dir,
-            test_read_only_stat_special_chars,
-            test_read_only_stat_not_cleaned_path,
+            writable && cap.presign_stat(),
+            "metadata#presentation-headers"
+        ),
+        case!(test_stat_with_version, writable && cap.stat_with_version()),
+        case!(
+            stat_with_not_existing_version,
+            writable && cap.stat_with_version()
+        ),
+        case!(test_read_only_stat_file_and_dir, read_only),
+        case!(test_read_only_stat_special_chars, read_only),
+        case!(test_read_only_stat_not_cleaned_path, read_only),
+        case!(
             test_read_only_stat_with_if_match,
-            test_read_only_stat_with_if_none_match
-        ))
-    }
+            read_only && cap.stat_with_if_match(),
+            "conditional-operations"
+        ),
+        case!(
+            test_read_only_stat_with_if_none_match,
+            read_only && cap.stat_with_if_none_match(),
+            "conditional-operations"
+        ),
+    ]);
 }
 
 /// Stat existing file should return metadata
@@ -87,10 +124,6 @@ pub async fn test_stat_file(op: Operator) -> Result<()> {
 
 /// Stat existing file should return metadata
 pub async fn test_stat_dir(op: Operator) -> Result<()> {
-    if !op.info().capability().create_dir() {
-        return Ok(());
-    }
-
     let path = TEST_FIXTURE.new_dir_path();
 
     op.create_dir(&path).await.expect("write must succeed");
@@ -110,10 +143,6 @@ pub async fn test_stat_dir(op: Operator) -> Result<()> {
 
 /// Stat the parent dir of existing dir should return metadata
 pub async fn test_stat_nested_parent_dir(op: Operator) -> Result<()> {
-    if !op.info().hints().dir_stat() {
-        return Ok(());
-    }
-
     let parent = format!("{}", uuid::Uuid::new_v4());
     let file = format!("{}", uuid::Uuid::new_v4());
     let (path, content, _) =
@@ -177,10 +206,6 @@ pub async fn test_stat_not_exist(op: Operator) -> Result<()> {
 
 /// Stat with if_match should succeed, else get a ConditionNotMatch error.
 pub async fn test_stat_with_if_match(op: Operator) -> Result<()> {
-    if !op.info().capability().stat_with_if_match() {
-        return Ok(());
-    }
-
     let (path, content, size) = TEST_FIXTURE.new_file(op.clone());
 
     op.write(&path, content.clone())
@@ -214,10 +239,6 @@ pub async fn test_stat_with_if_match(op: Operator) -> Result<()> {
 
 /// Stat with if_none_match should succeed, else get a ConditionNotMatch.
 pub async fn test_stat_with_if_none_match(op: Operator) -> Result<()> {
-    if !op.info().capability().stat_with_if_none_match() {
-        return Ok(());
-    }
-
     let (path, content, size) = TEST_FIXTURE.new_file(op.clone());
 
     op.write(&path, content.clone())
@@ -256,10 +277,6 @@ pub async fn test_stat_with_if_none_match(op: Operator) -> Result<()> {
 /// Version preconditions should compare against the current live object version.
 pub async fn test_stat_with_version_conditions(op: Operator) -> Result<()> {
     let cap = op.info().capability();
-    if !cap.stat_with_if_version_match() || !cap.stat_with_if_version_not_match() {
-        return Ok(());
-    }
-
     let path = TEST_FIXTURE.new_file_path();
     let (first, _) = gen_bytes(cap);
     let (second, _) = gen_bytes(cap);
@@ -312,10 +329,6 @@ pub async fn test_stat_with_version_conditions(op: Operator) -> Result<()> {
 
 /// Stat file with if_modified_since should succeed, otherwise get a ConditionNotMatch error.
 pub async fn test_stat_with_if_modified_since(op: Operator) -> Result<()> {
-    if !op.info().capability().stat_with_if_modified_since() {
-        return Ok(());
-    }
-
     let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
 
     op.write(&path, content.clone())
@@ -350,10 +363,6 @@ pub async fn test_stat_with_if_modified_since(op: Operator) -> Result<()> {
 
 /// Stat file with if_unmodified_since should succeed, otherwise get a ConditionNotMatch error.
 pub async fn test_stat_with_if_unmodified_since(op: Operator) -> Result<()> {
-    if !op.info().capability().stat_with_if_unmodified_since() {
-        return Ok(());
-    }
-
     let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
 
     op.write(&path, content.clone())
@@ -388,9 +397,7 @@ pub async fn test_stat_with_if_unmodified_since(op: Operator) -> Result<()> {
 
 /// Stat file with override-cache-control should succeed.
 pub async fn test_stat_with_override_cache_control(op: Operator) -> Result<()> {
-    if !op.info().capability().presign_stat()
-        || !(uses_s3_presign(&op) || matches!(op.info().scheme(), "b2" | "oss"))
-    {
+    if !(uses_s3_presign(&op) || matches!(op.info().scheme(), "b2" | "oss")) {
         return Ok(());
     }
 
@@ -433,9 +440,7 @@ pub async fn test_stat_with_override_cache_control(op: Operator) -> Result<()> {
 
 /// Stat file with override_content_disposition should succeed.
 pub async fn test_stat_with_override_content_disposition(op: Operator) -> Result<()> {
-    if !op.info().capability().presign_stat()
-        || !(uses_s3_presign(&op) || matches!(op.info().scheme(), "b2" | "oss"))
-    {
+    if !(uses_s3_presign(&op) || matches!(op.info().scheme(), "b2" | "oss")) {
         return Ok(());
     }
 
@@ -479,9 +484,7 @@ pub async fn test_stat_with_override_content_disposition(op: Operator) -> Result
 
 /// Stat file with override_content_type should succeed.
 pub async fn test_stat_with_override_content_type(op: Operator) -> Result<()> {
-    if !op.info().capability().presign_stat()
-        || !(uses_s3_presign(&op) || op.info().scheme() == "b2")
-    {
+    if !(uses_s3_presign(&op) || op.info().scheme() == "b2") {
         return Ok(());
     }
 
@@ -569,10 +572,6 @@ pub async fn test_read_only_stat_not_cleaned_path(op: Operator) -> Result<()> {
 
 /// Stat with if_match should succeed, else get a ConditionNotMatch error.
 pub async fn test_read_only_stat_with_if_match(op: Operator) -> Result<()> {
-    if !op.info().capability().stat_with_if_match() {
-        return Ok(());
-    }
-
     let path = "normal_file.txt";
 
     let meta = op.stat(path).await?;
@@ -594,10 +593,6 @@ pub async fn test_read_only_stat_with_if_match(op: Operator) -> Result<()> {
 
 /// Stat with if_none_match should succeed, else get a ConditionNotMatch.
 pub async fn test_read_only_stat_with_if_none_match(op: Operator) -> Result<()> {
-    if !op.info().capability().stat_with_if_none_match() {
-        return Ok(());
-    }
-
     let path = "normal_file.txt";
 
     let meta = op.stat(path).await?;
@@ -619,10 +614,6 @@ pub async fn test_read_only_stat_with_if_none_match(op: Operator) -> Result<()> 
 }
 
 pub async fn test_stat_with_version(op: Operator) -> Result<()> {
-    if !op.info().capability().stat_with_version() {
-        return Ok(());
-    }
-
     let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
 
     op.write(path.as_str(), content.clone())
@@ -657,10 +648,6 @@ pub async fn test_stat_with_version(op: Operator) -> Result<()> {
 }
 
 pub async fn stat_with_not_existing_version(op: Operator) -> Result<()> {
-    if !op.info().capability().stat_with_version() {
-        return Ok(());
-    }
-
     // retrieve a valid version
     let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
     op.write(path.as_str(), content.clone())

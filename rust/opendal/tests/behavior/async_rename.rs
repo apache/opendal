@@ -19,31 +19,39 @@ use anyhow::Result;
 
 use crate::*;
 
-pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
+pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
     let cap = op.info().capability();
+    let rename = cap.read() && cap.write() && cap.rename();
 
-    if cap.read() && cap.write() && cap.rename() {
-        tests.extend(async_trials!(
-            op,
-            test_rename_file,
-            test_rename_non_existing_source,
-            test_rename_source_dir,
-            test_rename_target_dir,
-            test_rename_self,
-            test_rename_nested,
-            test_rename_overwrite
-        ))
-    }
-
-    if cap.read() && cap.write() && cap.rename() && cap.rename_with_if_not_exists() {
-        tests.extend(async_trials!(
-            op,
+    tests.extend([
+        case!(test_rename_file, rename),
+        case!(test_rename_non_existing_source, rename),
+        case!(test_rename_source_dir, rename && cap.create_dir()),
+        case!(test_rename_target_dir, rename && cap.create_dir()),
+        case!(test_rename_self, rename),
+        case!(test_rename_nested, rename),
+        case!(test_rename_overwrite, rename),
+        case!(
             test_rename_with_if_not_exists,
+            rename && cap.rename_with_if_not_exists(),
+            "conditional-operations"
+        ),
+        case!(
             test_rename_with_if_not_exists_nested,
+            rename && cap.rename_with_if_not_exists(),
+            "conditional-operations"
+        ),
+        case!(
             test_rename_with_if_not_exists_returns_condition_not_match,
-            test_rename_with_if_not_exists_race
-        ))
-    }
+            rename && cap.rename_with_if_not_exists(),
+            "conditional-operations"
+        ),
+        case!(
+            test_rename_with_if_not_exists_race,
+            rename && cap.rename_with_if_not_exists(),
+            "conditional-operations"
+        ),
+    ]);
 }
 
 /// Rename a file and test with stat.
@@ -90,10 +98,6 @@ pub async fn test_rename_non_existing_source(op: Operator) -> Result<()> {
 
 /// Rename a dir as source should return an error.
 pub async fn test_rename_source_dir(op: Operator) -> Result<()> {
-    if !op.info().capability().create_dir() {
-        return Ok(());
-    }
-
     let source_path = format!("{}/", uuid::Uuid::new_v4());
     let target_path = uuid::Uuid::new_v4().to_string();
 
@@ -109,10 +113,6 @@ pub async fn test_rename_source_dir(op: Operator) -> Result<()> {
 
 /// Rename to a dir should return an error.
 pub async fn test_rename_target_dir(op: Operator) -> Result<()> {
-    if !op.info().capability().create_dir() {
-        return Ok(());
-    }
-
     let source_path = uuid::Uuid::new_v4().to_string();
     let (content, _) = gen_bytes(op.info().capability());
 

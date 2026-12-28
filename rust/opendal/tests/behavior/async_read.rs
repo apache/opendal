@@ -30,90 +30,146 @@ use tokio::time::sleep;
 
 use crate::*;
 
-pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
+pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
     let cap = op.info().capability();
-
-    if cap.read() {
-        tests.extend(async_trials!(op, test_read_not_exist));
-    }
-
-    if cap.read() && cap.write() {
-        tests.extend(async_trials!(
-            op,
-            test_read_full,
-            test_read_range,
-            test_read_limit,
-            test_reader,
-            test_buffer_stream_metadata,
-            test_futures_bytes_stream_metadata,
-            test_reader_with_if_match,
-            test_reader_with_if_none_match,
-            test_reader_with_if_modified_since,
-            test_reader_with_if_unmodified_since,
-            test_read_with_if_match,
-            test_read_with_if_none_match,
-            test_read_with_version_conditions,
-            test_read_with_if_modified_since,
-            test_read_with_if_unmodified_since,
-            test_read_with_dir_path,
-            test_read_with_special_chars,
-            test_read_with_override_cache_control,
-            test_read_with_override_content_disposition,
-            test_read_with_override_content_type,
-            test_read_with_version,
-            test_read_with_not_existing_version
-        ))
-    }
-
-    if cap.read() && cap.write() && cap.read_with_suffix() {
-        tests.extend(async_trials!(
-            op,
-            test_read_suffix,
-            test_read_suffix_with_limit,
-            test_reader_suffix_with_chunk
-        ))
-    }
-
+    let writable = cap.read() && cap.write();
+    let read_only = cap.read() && !cap.write();
     // armadietto ignores Range, so its setup asserts the explicit error
     // instead of the shared range assertions.
     let remotestorage_ignores_range = op.info().scheme() == "remotestorage"
         && std::env::var("OPENDAL_TEST_REMOTESTORAGE_IGNORES_RANGE").as_deref() == Ok("true");
 
-    if cap.read() && !cap.write() {
-        tests.extend(async_trials!(
-            op,
-            test_read_only_read_full,
-            test_read_only_read_with_dir_path,
+    tests.extend([
+        case!(test_read_not_exist, cap.read()),
+        case!(test_read_full, writable),
+        case!(test_read_range, writable),
+        case!(test_read_limit, writable),
+        case!(test_reader, writable),
+        case!(test_buffer_stream_metadata, writable, "metadata"),
+        case!(test_futures_bytes_stream_metadata, writable, "metadata"),
+        case!(
+            test_reader_with_if_match,
+            writable && cap.read_with_if_match(),
+            "conditional-operations"
+        ),
+        case!(
+            test_reader_with_if_none_match,
+            writable && cap.read_with_if_none_match(),
+            "conditional-operations"
+        ),
+        case!(
+            test_reader_with_if_modified_since,
+            writable && cap.read_with_if_modified_since(),
+            "conditional-operations"
+        ),
+        case!(
+            test_reader_with_if_unmodified_since,
+            writable && cap.read_with_if_unmodified_since(),
+            "conditional-operations"
+        ),
+        case!(
+            test_read_with_if_match,
+            writable && cap.read_with_if_match(),
+            "conditional-operations"
+        ),
+        case!(
+            test_read_with_if_none_match,
+            writable && cap.read_with_if_none_match(),
+            "conditional-operations"
+        ),
+        case!(
+            test_read_with_version_conditions,
+            writable && cap.read_with_if_version_match() && cap.read_with_if_version_not_match(),
+            "conditional-operations"
+        ),
+        case!(
+            test_read_with_if_modified_since,
+            writable && cap.read_with_if_modified_since(),
+            "conditional-operations"
+        ),
+        case!(
+            test_read_with_if_unmodified_since,
+            writable && cap.read_with_if_unmodified_since(),
+            "conditional-operations"
+        ),
+        case!(test_read_with_dir_path, writable && cap.create_dir()),
+        case!(test_read_with_special_chars, writable),
+        case!(
+            test_read_with_override_cache_control,
+            writable && cap.presign_read(),
+            "metadata#presentation-headers"
+        ),
+        case!(
+            test_read_with_override_content_disposition,
+            writable && cap.presign_read(),
+            "metadata#presentation-headers"
+        ),
+        case!(
+            test_read_with_override_content_type,
+            writable && cap.presign_read(),
+            "metadata#presentation-headers"
+        ),
+        case!(test_read_with_version, writable && cap.read_with_version()),
+        case!(
+            test_read_with_not_existing_version,
+            writable && cap.read_with_version()
+        ),
+        case!(test_read_suffix, writable && cap.read_with_suffix()),
+        case!(
+            test_read_suffix_with_limit,
+            writable && cap.read_with_suffix()
+        ),
+        case!(
+            test_reader_suffix_with_chunk,
+            writable && cap.read_with_suffix()
+        ),
+        case!(test_read_only_read_full, read_only),
+        case!(test_read_only_read_with_dir_path, read_only),
+        case!(
             test_read_only_read_with_if_match,
+            read_only && cap.read_with_if_match(),
+            "conditional-operations"
+        ),
+        case!(
             test_read_only_read_with_if_none_match,
+            read_only && cap.read_with_if_none_match(),
+            "conditional-operations"
+        ),
+        case!(
             test_reader_only_read_with_if_match,
-            test_reader_only_read_with_if_none_match
-        ));
-        if remotestorage_ignores_range {
-            tests.extend(async_trials!(
-                op,
-                test_remotestorage_read_only_ignored_range_fails
-            ));
-        } else {
-            tests.extend(async_trials!(op, test_read_only_read_with_range));
-        }
-    }
-
-    if cap.read() && !cap.write() && cap.read_with_suffix() && !remotestorage_ignores_range {
-        tests.extend(async_trials!(op, test_read_only_read_with_suffix))
-    }
-
-    if cap.read()
-        && cap.read_with_version()
-        && cap.stat()
-        && cap.stat_with_version()
-        && cap.write()
-        && cap.write_with_checksum()
-        && cap.write_can_multi()
-        && aws_s3_checksum_fixture(op)
-    {
-        tests.extend(async_trials!(op, test_s3_read_and_stat_with_checksum));
-    }
+            read_only && cap.read_with_if_match(),
+            "conditional-operations"
+        ),
+        case!(
+            test_reader_only_read_with_if_none_match,
+            read_only && cap.read_with_if_none_match(),
+            "conditional-operations"
+        ),
+        case!(
+            test_remotestorage_read_only_ignored_range_fails,
+            read_only && remotestorage_ignores_range
+        ),
+        case!(
+            test_read_only_read_with_range,
+            read_only && !remotestorage_ignores_range
+        ),
+        case!(
+            test_read_only_read_with_suffix,
+            read_only && cap.read_with_suffix() && !remotestorage_ignores_range
+        ),
+        case!(
+            test_s3_read_and_stat_with_checksum,
+            cap.read()
+                && cap.read_with_version()
+                && cap.stat()
+                && cap.stat_with_version()
+                && cap.write()
+                && cap.write_with_checksum()
+                && cap.write_can_multi()
+                && aws_s3_checksum_fixture(op),
+            "checksum"
+        ),
+    ]);
 }
 
 /// Read full content should match.
@@ -489,10 +545,6 @@ pub async fn test_read_not_exist(op: Operator) -> anyhow::Result<()> {
 
 /// Reader with if_match should match, else get a ConditionNotMatch error.
 pub async fn test_reader_with_if_match(op: Operator) -> anyhow::Result<()> {
-    if !op.info().capability().read_with_if_match() {
-        return Ok(());
-    }
-
     let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
 
     op.write(&path, content.clone())
@@ -519,10 +571,6 @@ pub async fn test_reader_with_if_match(op: Operator) -> anyhow::Result<()> {
 
 /// Read with if_match should match, else get a ConditionNotMatch error.
 pub async fn test_read_with_if_match(op: Operator) -> anyhow::Result<()> {
-    if !op.info().capability().read_with_if_match() {
-        return Ok(());
-    }
-
     let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
 
     op.write(&path, content.clone())
@@ -556,10 +604,6 @@ pub async fn test_read_with_if_match(op: Operator) -> anyhow::Result<()> {
 
 /// Reader with if_none_match should match, else get a ConditionNotMatch error.
 pub async fn test_reader_with_if_none_match(op: Operator) -> anyhow::Result<()> {
-    if !op.info().capability().read_with_if_none_match() {
-        return Ok(());
-    }
-
     let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
 
     op.write(&path, content.clone())
@@ -589,10 +633,6 @@ pub async fn test_reader_with_if_none_match(op: Operator) -> anyhow::Result<()> 
 
 /// Reader with if_modified_since should match, otherwise, a ConditionNotMatch error will be returned.
 pub async fn test_reader_with_if_modified_since(op: Operator) -> anyhow::Result<()> {
-    if !op.info().capability().read_with_if_modified_since() {
-        return Ok(());
-    }
-
     let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
 
     op.write(&path, content.clone())
@@ -623,10 +663,6 @@ pub async fn test_reader_with_if_modified_since(op: Operator) -> anyhow::Result<
 
 /// Reader with if_unmodified_since should match, otherwise, a ConditionNotMatch error will be returned.
 pub async fn test_reader_with_if_unmodified_since(op: Operator) -> anyhow::Result<()> {
-    if !op.info().capability().read_with_if_unmodified_since() {
-        return Ok(());
-    }
-
     let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
 
     op.write(&path, content.clone())
@@ -657,10 +693,6 @@ pub async fn test_reader_with_if_unmodified_since(op: Operator) -> anyhow::Resul
 
 /// Read with if_none_match should match, else get a ConditionNotMatch error.
 pub async fn test_read_with_if_none_match(op: Operator) -> anyhow::Result<()> {
-    if !op.info().capability().read_with_if_none_match() {
-        return Ok(());
-    }
-
     let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
 
     op.write(&path, content.clone())
@@ -698,10 +730,6 @@ pub async fn test_read_with_if_none_match(op: Operator) -> anyhow::Result<()> {
 /// Version preconditions should compare against the current live object version.
 pub async fn test_read_with_version_conditions(op: Operator) -> anyhow::Result<()> {
     let cap = op.info().capability();
-    if !cap.read_with_if_version_match() || !cap.read_with_if_version_not_match() {
-        return Ok(());
-    }
-
     let path = TEST_FIXTURE.new_file_path();
     let (first, _) = gen_bytes(cap);
     let (second, _) = gen_bytes(cap);
@@ -756,10 +784,6 @@ pub async fn test_read_with_version_conditions(op: Operator) -> anyhow::Result<(
 
 /// Read with dir path should return an error.
 pub async fn test_read_with_dir_path(op: Operator) -> anyhow::Result<()> {
-    if !op.info().capability().create_dir() {
-        return Ok(());
-    }
-
     let path = TEST_FIXTURE.new_dir_path();
 
     op.create_dir(&path).await.expect("write must succeed");
@@ -789,9 +813,7 @@ pub async fn test_read_with_special_chars(op: Operator) -> anyhow::Result<()> {
 
 /// Read file with override-cache-control should succeed.
 pub async fn test_read_with_override_cache_control(op: Operator) -> anyhow::Result<()> {
-    if !op.info().capability().presign_read()
-        || !(uses_s3_presign(&op) || matches!(op.info().scheme(), "b2" | "oss" | "cos"))
-    {
+    if !(uses_s3_presign(&op) || matches!(op.info().scheme(), "b2" | "oss" | "cos")) {
         return Ok(());
     }
 
@@ -834,9 +856,7 @@ pub async fn test_read_with_override_cache_control(op: Operator) -> anyhow::Resu
 
 /// Read file with override_content_disposition should succeed.
 pub async fn test_read_with_override_content_disposition(op: Operator) -> anyhow::Result<()> {
-    if !op.info().capability().presign_read()
-        || !(uses_s3_presign(&op) || matches!(op.info().scheme(), "b2" | "oss" | "cos" | "gcs"))
-    {
+    if !(uses_s3_presign(&op) || matches!(op.info().scheme(), "b2" | "oss" | "cos" | "gcs")) {
         return Ok(());
     }
 
@@ -881,9 +901,7 @@ pub async fn test_read_with_override_content_disposition(op: Operator) -> anyhow
 
 /// Read file with override_content_type should succeed.
 pub async fn test_read_with_override_content_type(op: Operator) -> anyhow::Result<()> {
-    if !op.info().capability().presign_read()
-        || !(uses_s3_presign(&op) || matches!(op.info().scheme(), "b2" | "cos" | "gcs"))
-    {
+    if !(uses_s3_presign(&op) || matches!(op.info().scheme(), "b2" | "cos" | "gcs")) {
         return Ok(());
     }
 
@@ -928,10 +946,6 @@ pub async fn test_read_with_override_content_type(op: Operator) -> anyhow::Resul
 
 /// Read with if_modified_since should match, otherwise, a ConditionNotMatch error will be returned.
 pub async fn test_read_with_if_modified_since(op: Operator) -> anyhow::Result<()> {
-    if !op.info().capability().read_with_if_modified_since() {
-        return Ok(());
-    }
-
     let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
 
     op.write(&path, content.clone())
@@ -959,10 +973,6 @@ pub async fn test_read_with_if_modified_since(op: Operator) -> anyhow::Result<()
 
 /// Read with if_unmodified_since should match, otherwise, a ConditionNotMatch error will be returned.
 pub async fn test_read_with_if_unmodified_since(op: Operator) -> anyhow::Result<()> {
-    if !op.info().capability().read_with_if_unmodified_since() {
-        return Ok(());
-    }
-
     let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
 
     op.write(&path, content.clone())
@@ -1070,10 +1080,6 @@ pub async fn test_read_only_read_with_dir_path(op: Operator) -> anyhow::Result<(
 
 /// Reader with if_match should match, else get a ConditionNotMatch error.
 pub async fn test_reader_only_read_with_if_match(op: Operator) -> anyhow::Result<()> {
-    if !op.info().capability().read_with_if_match() {
-        return Ok(());
-    }
-
     let path = "normal_file.txt";
 
     let meta = op.stat(path).await?;
@@ -1102,10 +1108,6 @@ pub async fn test_reader_only_read_with_if_match(op: Operator) -> anyhow::Result
 
 /// Read with if_match should match, else get a ConditionNotMatch error.
 pub async fn test_read_only_read_with_if_match(op: Operator) -> anyhow::Result<()> {
-    if !op.info().capability().read_with_if_match() {
-        return Ok(());
-    }
-
     let path = "normal_file.txt";
 
     let meta = op.stat(path).await?;
@@ -1132,10 +1134,6 @@ pub async fn test_read_only_read_with_if_match(op: Operator) -> anyhow::Result<(
 
 /// Reader with if_none_match should match, else get a ConditionNotMatch error.
 pub async fn test_reader_only_read_with_if_none_match(op: Operator) -> anyhow::Result<()> {
-    if !op.info().capability().read_with_if_none_match() {
-        return Ok(());
-    }
-
     let path = "normal_file.txt";
 
     let meta = op.stat(path).await?;
@@ -1164,10 +1162,6 @@ pub async fn test_reader_only_read_with_if_none_match(op: Operator) -> anyhow::R
 
 /// Read with if_none_match should match, else get a ConditionNotMatch error.
 pub async fn test_read_only_read_with_if_none_match(op: Operator) -> anyhow::Result<()> {
-    if !op.info().capability().read_with_if_none_match() {
-        return Ok(());
-    }
-
     let path = "normal_file.txt";
 
     let meta = op.stat(path).await?;
@@ -1196,10 +1190,6 @@ pub async fn test_read_only_read_with_if_none_match(op: Operator) -> anyhow::Res
 }
 
 pub async fn test_read_with_version(op: Operator) -> anyhow::Result<()> {
-    if !op.info().capability().read_with_version() {
-        return Ok(());
-    }
-
     let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
     op.write(path.as_str(), content.clone())
         .await
@@ -1230,10 +1220,6 @@ pub async fn test_read_with_version(op: Operator) -> anyhow::Result<()> {
 }
 
 pub async fn test_read_with_not_existing_version(op: Operator) -> anyhow::Result<()> {
-    if !op.info().capability().read_with_version() {
-        return Ok(());
-    }
-
     // retrieve a valid version
     let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
     op.write(path.as_str(), content.clone())

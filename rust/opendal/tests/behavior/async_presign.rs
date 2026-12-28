@@ -26,30 +26,40 @@ use reqwest::Url;
 
 use crate::*;
 
-pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
+pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
     let cap = op.info().capability();
 
-    if cap.read() && cap.write() && cap.presign() {
-        tests.extend(async_trials!(
-            op,
+    tests.extend([
+        case!(
             test_presign_write,
+            cap.presign_write() && cap.stat() && cap.delete()
+        ),
+        case!(
             test_presign_read,
+            cap.write() && cap.presign_read() && cap.delete()
+        ),
+        case!(
             test_presign_stat,
-            test_presign_delete
-        ))
-    }
-
-    if op.info().scheme() == "s3" && cap.presign_write() && cap.stat() {
-        tests.extend(async_trials!(op, test_presign_write_with_metadata));
-    }
-
-    if op.info().scheme() == "b2" && cap.presign_write() {
-        tests.extend(async_trials!(op, test_presign_write_b2_headers));
-    }
-
-    if op.info().scheme() == "swift" && cap.write() && cap.presign_read() {
-        tests.extend(async_trials!(op, test_presign_read_with_range));
-    }
+            cap.write() && cap.presign_stat() && cap.delete()
+        ),
+        case!(
+            test_presign_delete,
+            cap.write() && cap.presign_delete() && cap.stat()
+        ),
+        case!(
+            test_presign_write_with_metadata,
+            op.info().scheme() == "s3" && cap.presign_write() && cap.stat(),
+            "metadata"
+        ),
+        case!(
+            test_presign_write_b2_headers,
+            op.info().scheme() == "b2" && cap.presign_write()
+        ),
+        case!(
+            test_presign_read_with_range,
+            op.info().scheme() == "swift" && cap.write() && cap.presign_read()
+        ),
+    ]);
 }
 
 /// Presign write should succeed.
@@ -342,11 +352,6 @@ async fn test_presign_read_with_range(op: Operator) -> Result<()> {
 
 /// Presign delete should succeed.
 pub async fn test_presign_delete(op: Operator) -> Result<()> {
-    let cap = op.info().capability();
-    if !cap.presign_delete() {
-        return Ok(());
-    }
-
     let path = uuid::Uuid::new_v4().to_string();
     debug!("Generate a random file: {}", path);
     let (content, _size) = gen_bytes(op.info().capability());

@@ -23,35 +23,54 @@ use opendal::layers::CapabilityOverrideLayer;
 
 use crate::*;
 
-pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
+pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
     let cap = op.info().capability();
+    let delete = cap.stat() && cap.delete() && cap.write();
+    let batch = delete && cap.delete_max_size().unwrap_or(1) > 1;
 
-    if cap.stat() && cap.delete() && cap.write() {
-        tests.extend(async_trials!(
-            op,
-            test_delete_file,
-            test_delete_empty_dir,
-            test_delete_with_special_chars,
-            test_delete_not_existing,
-            test_delete_stream,
-            test_remove_one_file,
+    tests.extend([
+        case!(test_delete_file, delete),
+        case!(test_delete_empty_dir, delete && cap.create_dir()),
+        case!(test_delete_with_special_chars, delete),
+        case!(test_delete_not_existing, delete),
+        case!(test_delete_stream, delete && cap.create_dir()),
+        case!(test_remove_one_file, delete),
+        case!(
             test_delete_with_version,
+            delete && cap.delete_with_version() && cap.stat_with_version()
+        ),
+        case!(
             test_delete_with_version_keeps_newer_object,
+            delete && cap.delete_with_version()
+        ),
+        case!(
             test_delete_with_not_existing_version,
-            test_batch_delete,
+            delete && cap.delete_with_version()
+        ),
+        case!(test_batch_delete, batch),
+        case!(
             test_batch_delete_with_version,
-            test_batch_delete_with_version_keeps_newer_objects
-        ));
-        if cap.delete_max_size().unwrap_or(1) > 1 {
-            tests.extend(async_trials!(op, test_batch_delete_with_missing_path));
-        }
-        if cap.delete_with_recursive() {
-            tests.extend(async_trials!(
-                op,
-                test_delete_with_recursive_basic,
-                test_delete_recursive_path_boundaries
-            ));
-            if op.info().scheme() == "gcs"
+            batch && cap.delete_with_version()
+        ),
+        case!(
+            test_batch_delete_with_version_keeps_newer_objects,
+            batch && cap.delete_with_version()
+        ),
+        case!(test_batch_delete_with_missing_path, batch),
+        case!(
+            test_delete_recursive_path_boundaries,
+            delete && cap.delete_with_recursive(),
+            "paths-and-directories#delete_withpathrecursivetrue"
+        ),
+        case!(
+            test_delete_with_recursive_basic,
+            delete && cap.delete_with_recursive()
+        ),
+        case!(
+            test_delete_with_recursive_preserves_versions,
+            delete
+                && cap.delete_with_recursive()
+                && op.info().scheme() == "gcs"
                 && cap.list_with_recursive()
                 && cap.list_with_versions()
                 && cap.read_with_version()
@@ -59,55 +78,66 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
                 && std::env::var("OPENDAL_TEST_GCS_VERSION_HISTORY").as_deref() == Ok("true")
                 && !std::env::vars_os()
                     .any(|(key, _)| key.eq_ignore_ascii_case("OPENDAL_GCS_ENDPOINT"))
-            {
-                tests.extend(async_trials!(
-                    op,
-                    test_delete_with_recursive_preserves_versions
-                ));
-            }
-        }
-        if cap.list_with_recursive() {
-            tests.extend(async_trials!(
-                op,
-                test_delete_recursive_preserves_sibling_prefixes
-            ));
-            if op.info().hints().file_and_dir_coexist() {
-                tests.extend(async_trials!(
-                    op,
-                    test_delete_recursive_with_existing_prefix_object
-                ));
-            }
-        }
-        if cap.delete_with_if_match() {
-            tests.extend(async_trials!(
-                op,
-                test_delete_with_if_match_match,
-                test_delete_with_if_match_mismatch,
-                test_delete_with_if_match_missing,
-                test_batch_delete_with_if_match
-            ));
-        }
-        if cap.delete_with_if_none_match() {
-            tests.extend(async_trials!(
-                op,
-                test_delete_with_if_none_match,
-                test_batch_delete_with_if_none_match
-            ));
-        }
-        if cap.delete_with_if_version_match() {
-            tests.extend(async_trials!(op, test_delete_with_if_version_match));
-        }
-        if cap.delete_with_if_version_not_match() {
-            tests.extend(async_trials!(op, test_delete_with_if_version_not_match));
-        }
-        if cap.delete_with_if_match() || cap.delete_with_if_version_match() {
-            tests.extend(async_trials!(
-                op,
-                test_delete_if_not_changed,
-                test_deleter_if_not_changed
-            ));
-        }
-    }
+        ),
+        case!(
+            test_delete_recursive_preserves_sibling_prefixes,
+            delete && cap.list_with_recursive()
+        ),
+        case!(
+            test_delete_recursive_with_existing_prefix_object,
+            delete && cap.list_with_recursive() && op.info().hints().file_and_dir_coexist()
+        ),
+        case!(
+            test_delete_with_if_match_match,
+            delete && cap.delete_with_if_match(),
+            "conditional-operations"
+        ),
+        case!(
+            test_delete_with_if_match_mismatch,
+            delete && cap.delete_with_if_match(),
+            "conditional-operations"
+        ),
+        case!(
+            test_delete_with_if_match_missing,
+            delete && cap.delete_with_if_match(),
+            "conditional-operations"
+        ),
+        case!(
+            test_batch_delete_with_if_match,
+            batch && cap.delete_with_if_match(),
+            "conditional-operations"
+        ),
+        case!(
+            test_delete_with_if_none_match,
+            delete && cap.delete_with_if_none_match(),
+            "conditional-operations"
+        ),
+        case!(
+            test_batch_delete_with_if_none_match,
+            batch && cap.delete_with_if_none_match(),
+            "conditional-operations"
+        ),
+        case!(
+            test_delete_with_if_version_match,
+            delete && cap.delete_with_if_version_match(),
+            "conditional-operations"
+        ),
+        case!(
+            test_delete_with_if_version_not_match,
+            delete && cap.delete_with_if_version_not_match(),
+            "conditional-operations"
+        ),
+        case!(
+            test_delete_if_not_changed,
+            delete && (cap.delete_with_if_match() || cap.delete_with_if_version_match()),
+            "conditional-operations#if_not_changed-lowering"
+        ),
+        case!(
+            test_deleter_if_not_changed,
+            delete && (cap.delete_with_if_match() || cap.delete_with_if_version_match()),
+            "conditional-operations#if_not_changed-lowering"
+        ),
+    ]);
 }
 
 /// Delete existing file should succeed.
@@ -126,10 +156,6 @@ pub async fn test_delete_file(op: Operator) -> Result<()> {
 
 /// Delete empty dir should succeed.
 pub async fn test_delete_empty_dir(op: Operator) -> Result<()> {
-    if !op.info().capability().create_dir() {
-        return Ok(());
-    }
-
     let path = TEST_FIXTURE.new_dir_path();
 
     op.create_dir(&path).await.expect("create must succeed");
@@ -190,9 +216,6 @@ pub async fn test_remove_one_file(op: Operator) -> Result<()> {
 
 /// Delete via stream.
 pub async fn test_delete_stream(op: Operator) -> Result<()> {
-    if !op.info().capability().create_dir() {
-        return Ok(());
-    }
     // Gdrive think that this test is an abuse of their service and redirect us
     // to an infinite loop. Let's ignore this test for gdrive.
     #[cfg(feature = "services-gdrive")]
@@ -286,15 +309,6 @@ pub async fn test_delete_recursive_path_boundaries(op: Operator) -> Result<()> {
 
 /// Remove a directory and its descendants without deleting sibling prefixes.
 pub async fn test_delete_recursive_preserves_sibling_prefixes(op: Operator) -> Result<()> {
-    #[cfg(feature = "services-hf")]
-    {
-        if op.info().scheme() == services::HF_SCHEME {
-            // Hugging Face does not provide a stable recursive delete contract
-            // for repository trees under concurrent commits.
-            return Ok(());
-        }
-    }
-
     let base = uuid::Uuid::new_v4();
     let directory = format!("{base}/a/");
     let descendants = [format!("{directory}b.txt"), format!("{directory}c/d.txt")];
@@ -334,15 +348,6 @@ pub async fn test_delete_recursive_preserves_sibling_prefixes(op: Operator) -> R
 /// directory semantics (e.g., git-based repos) cannot support this
 /// because a path cannot be both a file and a directory.
 pub async fn test_delete_recursive_with_existing_prefix_object(op: Operator) -> Result<()> {
-    #[cfg(feature = "services-hf")]
-    {
-        if op.info().scheme() == services::HF_SCHEME {
-            // Hugging Face does not provide a stable recursive delete contract
-            // for repository trees under concurrent commits.
-            return Ok(());
-        }
-    }
-
     let parent = uuid::Uuid::new_v4().to_string();
     let (content, _) = gen_bytes(op.info().capability());
     op.write(&parent, content)
@@ -370,12 +375,6 @@ pub async fn test_delete_recursive_with_existing_prefix_object(op: Operator) -> 
 }
 
 pub async fn test_delete_with_version(op: Operator) -> Result<()> {
-    let cap = op.info().capability();
-    // This test verifies deleted versions through versioned stat.
-    if !cap.delete_with_version() || !cap.stat_with_version() {
-        return Ok(());
-    }
-
     let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
 
     op.write(path.as_str(), content)
@@ -408,10 +407,6 @@ pub async fn test_delete_with_version(op: Operator) -> Result<()> {
 }
 
 pub async fn test_delete_with_version_keeps_newer_object(op: Operator) -> Result<()> {
-    if !op.info().capability().delete_with_version() {
-        return Ok(());
-    }
-
     let (path, old_content, _) = TEST_FIXTURE.new_file(op.clone());
     op.write(path.as_str(), old_content)
         .await
@@ -456,10 +451,6 @@ pub async fn test_delete_with_version_keeps_newer_object(op: Operator) -> Result
 }
 
 pub async fn test_delete_with_not_existing_version(op: Operator) -> Result<()> {
-    if !op.info().capability().delete_with_version() {
-        return Ok(());
-    }
-
     // retrieve a valid version
     let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
     op.write(path.as_str(), content)
@@ -488,13 +479,6 @@ pub async fn test_delete_with_not_existing_version(op: Operator) -> Result<()> {
 
 pub async fn test_batch_delete_with_version_keeps_newer_objects(op: Operator) -> Result<()> {
     let mut cap = op.info().capability();
-    if !cap.delete_with_version() {
-        return Ok(());
-    }
-    if cap.delete_max_size().unwrap_or(1) <= 1 {
-        return Ok(());
-    }
-
     cap = cap.with_delete_max_size(Some(2));
     let op = op.layer(CapabilityOverrideLayer::new(move |_| cap));
 
@@ -540,15 +524,6 @@ pub async fn test_batch_delete_with_version_keeps_newer_objects(op: Operator) ->
 }
 
 pub async fn test_delete_with_recursive_basic(op: Operator) -> Result<()> {
-    #[cfg(feature = "services-hf")]
-    {
-        if op.info().scheme() == services::HF_SCHEME {
-            // Hugging Face does not provide a stable recursive delete contract
-            // for repository trees under concurrent commits.
-            return Ok(());
-        }
-    }
-
     let base = format!("delete_recursive_{}/", uuid::Uuid::new_v4());
 
     let files = [
@@ -692,10 +667,6 @@ pub async fn test_batch_delete_with_missing_path(op: Operator) -> Result<()> {
 
 pub async fn test_batch_delete(op: Operator) -> Result<()> {
     let mut cap = op.info().capability();
-    if cap.delete_max_size().unwrap_or(1) <= 1 {
-        return Ok(());
-    }
-
     cap = cap.with_delete_max_size(Some(2));
     let op = op.layer(CapabilityOverrideLayer::new(move |_| cap));
 
@@ -723,13 +694,6 @@ pub async fn test_batch_delete(op: Operator) -> Result<()> {
 
 pub async fn test_batch_delete_with_version(op: Operator) -> Result<()> {
     let mut cap = op.info().capability();
-    if !cap.delete_with_version() {
-        return Ok(());
-    }
-    if cap.delete_max_size().unwrap_or(1) <= 1 {
-        return Ok(());
-    }
-
     cap = cap.with_delete_max_size(Some(2));
     let op = op.layer(CapabilityOverrideLayer::new(move |_| cap));
 
@@ -815,10 +779,6 @@ pub async fn test_delete_with_if_match_mismatch(op: Operator) -> Result<()> {
 /// Batch delete should apply each entry's `If-Match` condition independently.
 pub async fn test_batch_delete_with_if_match(op: Operator) -> Result<()> {
     let mut cap = op.info().capability();
-    if cap.delete_max_size().unwrap_or(1) <= 1 {
-        return Ok(());
-    }
-
     cap = cap.with_delete_max_size(Some(2));
     let op = op.layer(CapabilityOverrideLayer::new(move |_| cap));
 
@@ -919,10 +879,6 @@ pub async fn test_delete_with_if_none_match(op: Operator) -> Result<()> {
 /// Batch delete should preserve a successful non-match condition on a missing target.
 pub async fn test_batch_delete_with_if_none_match(op: Operator) -> Result<()> {
     let mut cap = op.info().capability();
-    if cap.delete_max_size().unwrap_or(1) <= 1 {
-        return Ok(());
-    }
-
     cap = cap.with_delete_max_size(Some(2));
     let op = op.layer(CapabilityOverrideLayer::new(move |_| cap));
 

@@ -19,24 +19,25 @@ use anyhow::Result;
 
 use crate::*;
 
-pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
+type BlockingCase = Case<fn(blocking::Operator) -> Result<()>>;
+
+pub fn tests(op: &Operator) -> [BlockingCase; 2] {
     let cap = op.info().capability();
-
-    if cap.read() && cap.write() && cap.compose() {
-        tests.extend(blocking_trials!(op, test_blocking_compose_ordered_sources));
-    }
-
-    if cap.read()
-        && cap.write()
-        && cap.stat()
-        && cap.compose()
-        && cap.compose_with_if_version_match()
-    {
-        tests.extend(blocking_trials!(
-            op,
-            test_blocking_compose_with_stale_version
-        ));
-    }
+    let compose = cap.read() && cap.write() && cap.compose();
+    [
+        Case {
+            name: stringify!(test_blocking_compose_ordered_sources).into(),
+            spec: Some("metadata#content-length"),
+            requires: compose,
+            run: test_blocking_compose_ordered_sources,
+        },
+        Case {
+            name: stringify!(test_blocking_compose_with_stale_version).into(),
+            spec: Some("conditional-operations#behavior-when-the-file-exists"),
+            requires: compose && cap.stat() && cap.compose_with_if_version_match(),
+            run: test_blocking_compose_with_stale_version,
+        },
+    ]
 }
 
 pub fn test_blocking_compose_ordered_sources(op: blocking::Operator) -> Result<()> {

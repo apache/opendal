@@ -121,21 +121,32 @@ pub fn gen_offset_length(size: usize) -> (u64, u64) {
     (offset as u64, length as u64)
 }
 
-#[macro_export]
-macro_rules! async_trials {
-    ($op:ident, $($test:ident),*) => {
-        vec![$(
-            $crate::build_async_trial(stringify!($test), $op, $test),
-        )*]
-    };
+pub(crate) type AsyncRun = Box<
+    dyn FnOnce(Operator) -> futures::future::LocalBoxFuture<'static, anyhow::Result<()>> + Send,
+>;
+
+pub(crate) struct Case<F = AsyncRun> {
+    pub name: String,
+    // Some legacy cases predate the portable specifications.
+    pub spec: Option<&'static str>,
+    pub requires: bool,
+    pub run: F,
 }
 
-#[macro_export]
-macro_rules! blocking_trials {
-    ($op:ident, $($test:ident),*) => {
-        vec![$(
-            $crate::build_blocking_trial(stringify!($test), $op, $test),
-        )*]
+macro_rules! case {
+    ($test:ident, $requires:expr $(,)?) => {
+        case!($test, $requires, None)
+    };
+    ($test:ident, $requires:expr, $spec:literal $(,)?) => {
+        case!($test, $requires, Some($spec))
+    };
+    ($test:ident, $requires:expr, $spec:expr $(,)?) => {
+        Case::<AsyncRun> {
+            name: stringify!($test).into(),
+            spec: $spec,
+            requires: $requires,
+            run: Box::new(|op| Box::pin($test(op))),
+        }
     };
 }
 

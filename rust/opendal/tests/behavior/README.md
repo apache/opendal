@@ -15,6 +15,18 @@ To support different testing backends simultaneously, we use `environment value`
 Run `just lint-behavior` from the repository root. Remove corresponding entries from
 `.github/scripts/test_behavior/rust-allowlist.txt` when migrating existing cases.
 
+Register an async case with its test function, requirements, and spec reference.
+For example, `case!(test_read_with_if_match, writable && cap.read_with_if_match(), "conditional-operations")`
+keeps the filter name `behavior::test_read_with_if_match`. Use the effective
+capabilities and hints for the operations the case needs. Keep assertions that
+depend on the response inside the case. Legacy cases without a matching
+specification can omit the reference.
+
+Use `--list` to see all registered cases and `--ignored --list` to see the
+ignored subset. A case with unmet requirements stays ignored during
+`--ignored` and `--include-ignored` runs. The browser suite logs these cases
+as ignored and runs the supported cases inside `memory_behavior`.
+
 ### Setup-specific skips
 
 The shared suite assumes strong consistency. Eventually consistent backends declare affected cases in setup-level `OPENDAL_TEST_SKIP` and test their own convergence in `rust/services/<svc>/tests/live.rs`.
@@ -77,7 +89,7 @@ Notice: If the env variables are not set, all behavior tests will be skipped by 
 
 ### Override Capability
 
-Behavior tests are selected by the operator's full capability. Test setups can override capability with `OPENDAL_TEST_CAPABILITY_OVERRIDES`:
+The registry evaluates requirements against the operator's effective capabilities. Test setups can override capability with `OPENDAL_TEST_CAPABILITY_OVERRIDES`:
 
 ```shell
 OPENDAL_TEST_CAPABILITY_OVERRIDES=stat_with_version=false,read_with_version=false,delete_max_size=700

@@ -419,7 +419,7 @@ export declare class LoggingLayer {
 /** Metadata carries all metadata associated with a path. */
 export declare class Metadata {
   /** Return this entry's mode. */
-  get mode(): EntryMode | null
+  get mode(): EntryMode
   /** Return `true` if this metadata is for a file. */
   isFile(): boolean
   /** Return `true` if this metadata is for a directory. */
@@ -435,7 +435,7 @@ export declare class Metadata {
   /** Return this entry's Cache-Control value. */
   get cacheControl(): string | null
   /** Return the full content length of this entry. */
-  get contentLength(): bigint | null
+  get contentLength(): bigint
   /** Return this entry's Content-MD5 value. */
   get contentMd5(): string | null
   /** Return this entry's Content-Type value. */

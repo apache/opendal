@@ -181,7 +181,7 @@ pub fn generate(workspace_dir: &Path, services: &Services) -> Result<()> {
 
 pub fn extract_all(workspace_dir: &Path, services: &Services) -> Result<CapabilitiesOutput> {
     let manifest =
-        capability::parse_manifest(&workspace_dir.join("rust/core/src/types/capability.rs"))?;
+        capability::parse_core_manifest(&workspace_dir.join("rust/core/src/types/capability.rs"))?;
     let fields = manifest
         .fields
         .iter()
@@ -326,11 +326,11 @@ fn parse_declaration(
             ManifestKind::Bit { index } => {
                 debug_assert!(*index < 128);
                 let doc = match (rel_path, field, service) {
-                    ("rust/services/s3/src/backend.rs", "write_with_checksum", preset)
-                        if preset != "s3" =>
-                    {
-                        None
-                    }
+                    (
+                        "rust/services/s3/src/backend.rs",
+                        "write_with_checksum" | "list_with_resume_token",
+                        preset,
+                    ) if preset != "s3" => None,
                     ("rust/services/s3/src/backend.rs", "file_and_dir_coexist", "s3") => {
                         Some(NativeBoolDoc::Conditional(
                             "General-purpose S3 buckets except MinIO and SeaweedFS".to_string(),
@@ -659,6 +659,9 @@ fn describe_bool_condition(expr: &Expr, rel_path: &str) -> Result<String> {
                 if ident == "s3_write_can_multi" {
                     return Ok("When `checksum_algorithm` is not `md5`".to_string());
                 }
+                if ident == "s3_can_resume_list" {
+                    return Ok("General-purpose S3 buckets without a provider".to_string());
+                }
                 if ident == "s3_can_checksum" {
                     return Ok(
                         "General-purpose S3 buckets without a provider, Ceph RGW, Garage, MinIO, RustFS, SeaweedFS, Swift S3 API, or signed non-append CRC32C writes to S3 Express One Zone directory buckets"
@@ -930,7 +933,7 @@ mod tests {
         let out = extract_all(&workspace, &services).expect("all service capabilities must parse");
         assert_eq!(out.services.len(), services.len());
         let manifest =
-            capability::parse_manifest(&workspace.join("rust/core/src/types/capability.rs"))
+            capability::parse_core_manifest(&workspace.join("rust/core/src/types/capability.rs"))
                 .unwrap();
         assert_eq!(
             out.fields.len(),

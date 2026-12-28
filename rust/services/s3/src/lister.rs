@@ -41,31 +41,22 @@ pub struct S3ListerV1 {
     ctx: OperationContext,
 
     path: String,
-    args: OpList,
+    limit: Option<usize>,
 
     delimiter: &'static str,
-    /// marker can also be used as `start-after` for list objects v1.
-    /// We will use it as `start-after` for the first page and then ignore
-    /// it in the following pages.
-    first_marker: String,
 }
 
 impl S3ListerV1 {
-    pub fn new(core: Arc<S3Core>, ctx: OperationContext, path: &str, args: OpList) -> Self {
+    pub fn new(core: Arc<S3Core>, ctx: OperationContext, path: &str, args: &OpList) -> Self {
         let delimiter = if args.recursive() { "" } else { "/" };
-        let first_marker = args
-            .start_after()
-            .map(|start_after| build_absolute_path(&core.root, start_after))
-            .unwrap_or_default();
 
         Self {
             core,
             ctx,
 
             path: path.to_string(),
-            args,
+            limit: args.limit(),
             delimiter,
-            first_marker,
         }
     }
 }
@@ -77,20 +68,15 @@ impl oio::PageList for S3ListerV1 {
             .s3_list_objects_v1(
                 &self.ctx,
                 &self.path,
-                // `marker` is used as `start-after` for the first page.
-                if !ctx.token.is_empty() {
-                    &ctx.token
-                } else {
-                    &self.first_marker
-                },
+                &ctx.token,
                 self.delimiter,
-                self.args.limit(),
+                self.limit,
             )
             .await?;
 
         if resp.status() != http::StatusCode::OK {
             return Err(parse_error(
-                ErrorContext::new(ServiceOperation("ListObjects")),
+                ErrorContext::for_list(ServiceOperation("ListObjects"), &ctx.token),
                 resp,
             ));
         }
@@ -169,53 +155,48 @@ pub struct S3ListerV2 {
     ctx: OperationContext,
 
     path: String,
-    args: OpList,
+    limit: Option<usize>,
 
     delimiter: &'static str,
-    abs_start_after: Option<String>,
 }
 
 impl S3ListerV2 {
-    pub fn new(core: Arc<S3Core>, ctx: OperationContext, path: &str, args: OpList) -> Self {
+    pub fn new(core: Arc<S3Core>, ctx: OperationContext, path: &str, args: &OpList) -> Self {
         let delimiter = if args.recursive() { "" } else { "/" };
-        let abs_start_after = args
-            .start_after()
-            .map(|start_after| build_absolute_path(&core.root, start_after));
 
         Self {
             core,
             ctx,
 
             path: path.to_string(),
-            args,
+            limit: args.limit(),
             delimiter,
-            abs_start_after,
         }
     }
 }
 
 impl oio::PageList for S3ListerV2 {
     async fn next_page(&self, ctx: &mut oio::PageContext) -> Result<()> {
+        let (cursor, start) = if let Some(key) = ctx.token.strip_prefix("start:") {
+            ("", Some(key.to_owned()))
+        } else {
+            (ctx.token.strip_prefix("next:").unwrap_or(&ctx.token), None)
+        };
         let resp = self
             .core
             .s3_list_objects_v2(
                 &self.ctx,
                 &self.path,
-                &ctx.token,
+                cursor,
                 self.delimiter,
-                self.args.limit(),
-                // start after should only be set for the first page.
-                if ctx.token.is_empty() {
-                    self.abs_start_after.clone()
-                } else {
-                    None
-                },
+                self.limit,
+                start,
             )
             .await?;
 
         if resp.status() != http::StatusCode::OK {
             return Err(parse_error(
-                ErrorContext::new(ServiceOperation("ListObjectsV2")),
+                ErrorContext::for_list(ServiceOperation("ListObjectsV2"), &ctx.token),
                 resp,
             ));
         }
@@ -242,7 +223,10 @@ impl oio::PageList for S3ListerV2 {
         } else {
             output.common_prefixes.is_empty() && output.contents.is_empty()
         };
-        ctx.token = output.next_continuation_token.clone().unwrap_or_default();
+        ctx.token = output
+            .next_continuation_token
+            .map(|token| format!("next:{token}"))
+            .unwrap_or_default();
 
         for prefix in output.common_prefixes {
             let de = oio::Entry::new(
@@ -284,39 +268,43 @@ pub struct S3ObjectVersionsLister {
     ctx: OperationContext,
 
     prefix: String,
-    args: OpList,
+    limit: Option<usize>,
+    versions: bool,
+    deleted: bool,
 
     delimiter: &'static str,
-    abs_start_after: Option<String>,
 }
 
 impl S3ObjectVersionsLister {
-    pub fn new(core: Arc<S3Core>, ctx: OperationContext, path: &str, args: OpList) -> Self {
+    pub fn new(core: Arc<S3Core>, ctx: OperationContext, path: &str, args: &OpList) -> Self {
         let delimiter = if args.recursive() { "" } else { "/" };
-        let abs_start_after = args
-            .start_after()
-            .map(|start_after| build_absolute_path(&core.root, start_after));
 
         Self {
             core,
             ctx,
             prefix: path.to_string(),
-            args,
+            limit: args.limit(),
+            versions: args.versions(),
+            deleted: args.deleted(),
             delimiter,
-            abs_start_after,
         }
     }
 }
 
 impl oio::PageList for S3ObjectVersionsLister {
     async fn next_page(&self, ctx: &mut PageContext) -> Result<()> {
-        let markers = ctx.token.split_once('\0');
-        let (key_marker, version_id_marker) = if let Some(data) = markers {
-            data
-        } else if let Some(start_after) = &self.abs_start_after {
-            (start_after.as_str(), "")
-        } else {
+        let (key_marker, version_id_marker) = if ctx.token.is_empty() {
             ("", "")
+        } else {
+            ctx.token
+                .split_once(':')
+                .and_then(|(len, markers)| markers.split_at_checked(len.parse().ok()?))
+                .ok_or_else(|| {
+                    Error::new(
+                        opendal_core::ErrorKind::ConfigInvalid,
+                        "invalid version listing checkpoint",
+                    )
+                })?
         };
 
         let resp = self
@@ -325,14 +313,14 @@ impl oio::PageList for S3ObjectVersionsLister {
                 &self.ctx,
                 &self.prefix,
                 self.delimiter,
-                self.args.limit(),
+                self.limit,
                 key_marker,
                 version_id_marker,
             )
             .await?;
         if resp.status() != http::StatusCode::OK {
             return Err(parse_error(
-                ErrorContext::new(ServiceOperation("ListObjectVersions")),
+                ErrorContext::for_list(ServiceOperation("ListObjectVersions"), &ctx.token),
                 resp,
             ));
         }
@@ -348,14 +336,16 @@ impl oio::PageList for S3ObjectVersionsLister {
             .map_err(Error::set_temporary)?;
 
         // Terminate pagination unless the server explicitly reports truncation
-        // and provides a non-empty NextKeyMarker. Join markers with NUL (`\0`),
-        // which is disallowed in XML 1.0 character data, so spaces in keys or
-        // version IDs cannot corrupt pagination tokens.
+        // and provides a non-empty NextKeyMarker. Prefix the key's byte
+        // length so the checkpoint can carry arbitrary keys without NULs.
         let next_key_marker = output.next_key_marker.as_deref().unwrap_or_default();
         let next_version_id_marker = output.next_version_id_marker.as_deref().unwrap_or_default();
         if output.is_truncated == Some(true) && !next_key_marker.is_empty() {
             ctx.done = false;
-            ctx.token = format!("{next_key_marker}\0{next_version_id_marker}");
+            ctx.token = format!(
+                "{}:{next_key_marker}{next_version_id_marker}",
+                next_key_marker.len()
+            );
         } else {
             ctx.done = true;
             ctx.token.clear();
@@ -374,7 +364,7 @@ impl oio::PageList for S3ObjectVersionsLister {
             // even if `versions` is not enabled.
             //
             // Here we skip all non-latest version objects if `versions` is not enabled.
-            if !(self.args.versions() || version_object.is_latest) {
+            if !(self.versions || version_object.is_latest) {
                 continue;
             }
 
@@ -400,7 +390,7 @@ impl oio::PageList for S3ObjectVersionsLister {
             ctx.entries.push_back(entry);
         }
 
-        if self.args.deleted() {
+        if self.deleted {
             for delete_marker in output.delete_marker {
                 let mut path = build_relative_path(&self.core.root, &delete_marker.key);
                 if path.is_empty() {
@@ -439,6 +429,8 @@ mod tests {
     use opendal_core::*;
 
     use crate::backend::S3Builder;
+    use crate::core::{ErrorContext, parse_error};
+    use opendal_core::raw::ServiceOperation;
 
     #[derive(Clone)]
     struct ScriptedListTransport {
@@ -496,6 +488,61 @@ mod tests {
         .expect("S3 operator must build")
         .with_context(OperationContext::new().with_http_transport(HttpTransporter::new(transport)));
         (op, queries)
+    }
+
+    #[tokio::test]
+    async fn resume_uses_the_next_cursor_without_replaying_the_first_page() -> Result<()> {
+        use futures::TryStreamExt;
+
+        let (op, queries) = operator_with_responses(vec![
+            r#"<ListBucketResult><IsTruncated>true</IsTruncated>
+            <NextContinuationToken>start:opaque=</NextContinuationToken>
+            <CommonPrefixes><Prefix>dir/a/</Prefix></CommonPrefixes></ListBucketResult>"#,
+            r#"<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>"#,
+        ]);
+        for malformed in ["private", "bad:private", "-1:private"] {
+            let err = op
+                .list_with("dir/")
+                .resume_token(malformed)
+                .await
+                .unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+            assert!(!format!("{err:?}").contains("private"));
+        }
+        let start = op
+            .lister_with("dir/")
+            .start_after("dir/0")
+            .await?
+            .resume_token()?
+            .unwrap();
+        let mut first = op.lister_with("dir/").resume_token(start).await?;
+        assert_eq!(first.try_next().await?.unwrap().path(), "dir/a/");
+        let saved = first.resume_token()?.unwrap();
+        drop(first);
+        assert!(op.list_with("dir/").resume_token(saved).await?.is_empty());
+        let queries = queries.lock().unwrap();
+        assert_eq!(queries.len(), 2);
+        assert!(queries[0].contains("start-after=dir/0"));
+        assert!(queries[1].contains("continuation-token=start%3Aopaque%3D"));
+        assert!(!queries[1].contains("start-after="));
+        Ok(())
+    }
+
+    #[test]
+    fn list_errors_hide_echoed_cursors_and_keep_retry_classification() {
+        let response = Response::builder()
+            .status(503)
+            .body(Buffer::from(
+                "<Error><Code>SlowDown</Code><Message>private</Message></Error>",
+            ))
+            .unwrap();
+        let err = parse_error(
+            ErrorContext::for_list(ServiceOperation("ListObjectsV2"), "private"),
+            response,
+        );
+        assert_eq!(err.kind(), ErrorKind::RateLimited);
+        assert!(err.is_temporary());
+        assert!(!format!("{err:?}").contains("private"));
     }
 
     #[tokio::test]

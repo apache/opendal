@@ -470,6 +470,8 @@ capability_manifest! {
                 104: list_with_deleted, with_list_with_deleted;
                 /// Indicates if listing with a glob pattern is supported by this service stack.
                 105: list_with_glob, with_list_with_glob;
+                /// Supports opaque list checkpoints for native listing modes.
+                106: list_with_resume_token, with_list_with_resume_token;
             }
         }
 

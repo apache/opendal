@@ -412,6 +412,10 @@ impl<R: oio::Write> oio::Write for TracingWrapper<R> {
 }
 
 impl<R: oio::List> oio::List for TracingWrapper<R> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         self.inner.next().instrument(self.span.clone()).await
     }

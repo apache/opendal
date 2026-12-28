@@ -71,6 +71,7 @@ OpenDAL models storage access through six orthogonal primitives:
 
 ## Data Model and Lifecycle Invariants
 
+- A [resumable listing](rust/core/src/docs/specs/list-resumption.md) checkpoints the next entry through the existing list handle. Services own native cursors, the page adapter tracks buffered progress, and transparent layers forward checkpoints synchronously. Simulated traversal cannot resume from a single service cursor. Only observed EOF ends a resumable listing.
 - `Buffer` stores contiguous or non-contiguous `Bytes` chunks and clones cheaply by reference count. Services and layers stream payloads without forcing extra copies or linearizing buffers until a caller requests contiguous memory.
 - `Metadata` is an owned, immutable value detached from response, reader, and lister lifetimes, sharing immutable storage across clones. Evaluate representation changes across the full application lifecycle: holding and cloning large listing results can outweigh construction cost.
 - Write calls are all-or-nothing per buffer: accepting a buffer means all bytes were accepted, never a silent partial write.

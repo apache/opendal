@@ -641,6 +641,30 @@ async fn test_delete() {
 #[tokio::test]
 async fn test_list() {
     let op = new_test_operator(Capability::new().with_list(true));
+    let err = op
+        .list_with("path/")
+        .resume_token("private")
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Unsupported);
+    let err = op
+        .list_with("path/")
+        .start_after("key")
+        .resume_token("private")
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    assert!(!format!("{err:?}").contains("private"));
+    let mut stream = op.lister("path/").await.unwrap();
+    assert_eq!(
+        stream.resume_token().unwrap_err().kind(),
+        ErrorKind::Unsupported
+    );
+    assert!(futures::StreamExt::next(&mut stream).await.is_none());
+    assert_eq!(
+        stream.resume_token().unwrap_err().kind(),
+        ErrorKind::Unsupported
+    );
     let err = op.list_with("path/").recursive(true).await.unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Unsupported);
     assert!(err.message().contains("recursive"));

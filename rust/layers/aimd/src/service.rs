@@ -230,6 +230,10 @@ impl<T: oio::Write> oio::Write for Observed<T> {
 }
 
 impl<T: oio::List> oio::List for Observed<T> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         let result = self.inner.next().await;
         self.bucket.observe(&result);

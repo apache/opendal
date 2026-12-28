@@ -49,14 +49,6 @@ pub struct HdfsNativeConfig {
     ///
     /// <!-- @group General -->
     pub name_node: Option<String>,
-    /// Deprecated: HDFS Native append capability is enabled by default.
-    ///
-    /// <!-- @group Deprecated -->
-    #[deprecated(
-        since = "0.57.0",
-        note = "HDFS Native append capability is enabled by default and this option is no longer needed."
-    )]
-    pub enable_append: bool,
     /// Hadoop configuration properties for the client, such as
     /// `dfs.client.socket-timeout`.
     ///
@@ -318,5 +310,24 @@ mod tests {
             hdfs_config.get("dfs.namenode.rpc-address.nameservice.nn1"),
             Some(&"namenode2:9000".to_string())
         );
+    }
+
+    #[test]
+    fn removed_deprecated_options_are_ignored() {
+        let uri = OperatorUri::new(
+            "hdfs-native://namenode:9000/user/project",
+            vec![("enable_append".to_string(), "not-a-bool".to_string())],
+        )
+        .unwrap();
+        let cfg = HdfsNativeConfig::from_uri(&uri).unwrap();
+        assert_eq!(cfg.name_node.as_deref(), Some("hdfs://namenode:9000"));
+        assert_eq!(cfg.root.as_deref(), Some("user/project"));
+
+        let op = opendal_core::Operator::from_iter::<HdfsNativeBuilder>([
+            ("name_node".to_string(), "hdfs://127.0.0.1:9000".to_string()),
+            ("ENABLE_APPEND".to_string(), "false".to_string()),
+        ])
+        .unwrap();
+        assert!(op.info().capability().write_can_append());
     }
 }

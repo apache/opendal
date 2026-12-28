@@ -37,8 +37,6 @@ handshakes at a time, because OpenSSH drops unauthenticated connections past
 `MaxStartups`, which defaults to 10. Both limits default to `10s` and accept
 subsecond values such as `500ms`. Set either limit to `0s` to disable it.
 
-`control_directory` is deprecated and has no effect.
-
 ### Authentication
 
 The service logs in as `user`, which defaults to the `USER` or `USERNAME`

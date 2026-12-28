@@ -33,11 +33,6 @@ namespace OpenDAL.ServiceConfig
         /// </summary>
         public string? ConfigDir { get; init; }
         /// <summary>
-        /// Deprecated: HDFS Native append capability is enabled by default.
-        /// </summary>
-        [System.Obsolete("HDFS Native append capability is enabled by default and this option is no longer needed.")]
-        public bool? EnableAppend { get; init; }
-        /// <summary>
         /// Kerberos credential cache that the client reads tickets from. Requires `kerberos_principal`. With `kerberos_keytab`, the client also stores the tickets it obtains from the keytab in this cache.
         /// </summary>
         public string? KerberosCache { get; init; }
@@ -75,12 +70,6 @@ namespace OpenDAL.ServiceConfig
             {
                 map["config_dir"] = Utilities.ToOptionString(ConfigDir);
             }
-#pragma warning disable CS0618
-            if (EnableAppend is not null)
-            {
-                map["enable_append"] = Utilities.ToOptionString(EnableAppend);
-            }
-#pragma warning restore CS0618
             if (KerberosCache is not null)
             {
                 map["kerberos_cache"] = Utilities.ToOptionString(KerberosCache);

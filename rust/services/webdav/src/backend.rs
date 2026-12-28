@@ -130,15 +130,6 @@ impl WebdavBuilder {
         self
     }
 
-    /// Deprecated: WebDAV user metadata capability is enabled by default.
-    #[deprecated(
-        since = "0.57.0",
-        note = "WebDAV user metadata capability is enabled by default. Use CapabilityOverrideLayer to override write_with_user_metadata for endpoints without PROPPATCH support."
-    )]
-    pub fn enable_user_metadata(self, _enable: bool) -> Self {
-        self
-    }
-
     /// Set the XML namespace prefix for user metadata properties.
     ///
     /// This prefix is used in PROPPATCH/PROPFIND XML requests.
@@ -162,15 +153,6 @@ impl WebdavBuilder {
         if !uri.is_empty() {
             self.config.user_metadata_uri = Some(uri.to_string());
         }
-        self
-    }
-
-    /// Deprecated: WebDAV conditional read capabilities are enabled by default.
-    #[deprecated(
-        since = "0.60.0",
-        note = "WebDAV conditional read capabilities are enabled by default. Use CapabilityOverrideLayer to override read_with_if_match, read_with_if_none_match, read_with_if_modified_since and read_with_if_unmodified_since for endpoints without ETag support."
-    )]
-    pub fn enable_conditional_read(self, _enable: bool) -> Self {
         self
     }
 }

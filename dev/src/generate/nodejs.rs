@@ -513,13 +513,10 @@ fn generate_metadata(workspace_dir: &Path) -> Result<()> {
 
 /// Precompute how one core accessor surfaces in JS.
 ///
-/// This table is the only place that maps a core return shape to its JS
-/// form. It keeps the types the binding exposed before codegen, so existing
-/// code sees no change: booleans are methods like `fs.Stats#isFile()`,
-/// everything else is a nullable getter, timestamps are RFC 3339 strings, and
-/// user metadata is a plain object, and the checksum is a [`generate_checksum`]
-/// object. The match is exhaustive, so a new shape in `metadata.rs` fails to
-/// compile here until it is mapped.
+/// Booleans are methods like `fs.Stats#isFile()`. Other fields are getters.
+/// Only optional core values are nullable in JS. Timestamps are RFC 3339
+/// strings, user metadata is a plain object, and the checksum is a
+/// [`generate_checksum`] object.
 fn metadata_field(accessor: metadata::MetadataAccessor) -> Result<MetadataField> {
     if accessor.name == "checksum" && accessor.output == syn::parse_quote!(-> Option<Checksum>) {
         return Ok(MetadataField {
@@ -546,12 +543,12 @@ fn metadata_field(accessor: metadata::MetadataAccessor) -> Result<MetadataField>
     let (napi, rs_type, rs_expr, note) = match f.kind {
         MetadataKind::Mode => (
             getter,
-            "Option<crate::EntryMode>",
-            format!("Some(self.0.{name}().into())"),
+            "crate::EntryMode",
+            format!("self.0.{name}().into()"),
             "",
         ),
         MetadataKind::Bool => (method, "bool", format!("self.0.{name}()"), ""),
-        MetadataKind::U64 => (getter, "Option<u64>", format!("Some(self.0.{name}())"), ""),
+        MetadataKind::U64 => (getter, "u64", format!("self.0.{name}()"), ""),
         MetadataKind::OptionBool => (
             method,
             "Option<bool>",

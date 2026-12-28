@@ -11,8 +11,16 @@ no effect on single-range reads in either the sync or async API.
 
 Replace `await op.removeAll(path)` with `await op.delete(path, { recursive: true })`
 and `op.removeAllSync(path)` with `op.deleteSync(path, { recursive: true })`.
-Keep the original path, including any trailing slash. Deletion remains
-non-recursive by default.
+Deletion remains non-recursive by default.
+
+Recursive deletion of `"a"` now removes the exact entry and the `"a/"` tree.
+Use `"a/"` to keep a coexisting file `"a"`. Both forms preserve `"ab/"`.
+Clearing `"/"` requires list access and preserves the configured root.
+
+For literal prefix cleanup, collect matching paths from a recursive listing.
+Delete files first, then directories deepest first, waiting for each level to
+finish. Skip the root and pass paths without version IDs to avoid permanently
+deleting specific versions.
 
 ### Capabilities and storage hints
 

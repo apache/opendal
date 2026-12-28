@@ -554,6 +554,7 @@ func DeleteWithVersion(version string) WithDeleteFn {
 // the exact entry and the entire `"a/"` tree. Use `"a/"` to preserve a
 // coexisting file `"a"`. Neither form removes siblings such as `"ab/"`.
 // Deleting `"/"` recursively clears the root but preserves the root itself.
+// Clearing the root requires list access to its immediate children.
 //
 // With `true`, the operation returns an `*Error` whose `Code()` is `CodeUnsupported`
 // when the service does not advertise

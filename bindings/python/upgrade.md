@@ -47,8 +47,16 @@ old readers, including during rollback.
 
 Replace `op.remove_all(path)` with `op.delete(path, recursive=True)`.
 For `AsyncOperator`, use `await op.delete(path, recursive=True)`.
-Keep the original path, including any trailing slash. Deletion remains
-non-recursive by default.
+Deletion remains non-recursive by default.
+
+Recursive deletion of `"a"` now removes the exact entry and the `"a/"` tree.
+Use `"a/"` to keep a coexisting file `"a"`. Both forms preserve `"ab/"`.
+Clearing `"/"` requires list access and preserves the configured root.
+
+For literal prefix cleanup, collect matching paths from a recursive listing.
+Delete files first, then directories deepest first, waiting for each level to
+finish. Skip the root and pass paths without version IDs to avoid permanently
+deleting specific versions.
 
 ## Remove the unused read gap
 

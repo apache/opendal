@@ -22,9 +22,16 @@ deleter.Close();
 
 Keep using `op.Remove(path)` for one object. To delete a directory and its
 contents, pass `opendal::DeleteOptions` with `recursive = true` to
-`op.Remove("logs/", options)`. Pass `"logs"` to remove a coexisting file `"logs"`
-as well. Both forms preserve `"logs-old/"`. For literal prefix cleanup, list
-matching entries recursively and delete their paths.
+`op.Remove("logs/", options)`.
+
+Recursive deletion of `"logs"` now removes the exact entry and the `"logs/"` tree.
+Use `"logs/"` to keep a coexisting file `"logs"`. Both forms preserve `"logs-old/"`.
+Clearing `"/"` requires list access and preserves the configured root.
+
+For literal prefix cleanup, collect matching paths from a recursive listing.
+Delete files first, then directories deepest first, waiting for each level to
+finish. Skip the root and pass paths without version IDs to avoid permanently
+deleting specific versions.
 
 ## Remove the unused read gap
 

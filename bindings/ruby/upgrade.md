@@ -7,9 +7,17 @@ See the [IPFS and IPMFS migration guide](https://github.com/apache/opendal/blob/
 
 ## Recursive deletion
 
-Replace `op.remove_all(path)` with `op.delete(path, recursive: true)`. Keep the
-path unchanged, including any trailing slash. `op.delete(path)` still deletes
-only the specified path.
+Replace `op.remove_all(path)` with `op.delete(path, recursive: true)`.
+`op.delete(path)` still deletes only the specified path.
+
+Recursive deletion of `"a"` now removes the exact entry and the `"a/"` tree.
+Use `"a/"` to keep a coexisting file `"a"`. Both forms preserve `"ab/"`.
+Clearing `"/"` requires list access and preserves the configured root.
+
+For literal prefix cleanup, collect matching paths from a recursive listing.
+Delete files first, then directories deepest first, waiting for each level to
+finish. Skip the root and pass paths without version IDs to avoid permanently
+deleting specific versions.
 
 ## Capabilities and storage hints
 

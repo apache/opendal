@@ -17,10 +17,19 @@ those variants locally with an `int64` payload each.
 #### Recursive deletion
 
 Replace `Operator.remove_all op path` with `Operator.delete ~recursive:true op path`.
-Keep the path unchanged, including any trailing slash. `Operator.delete op path`
-still deletes only the specified path. Low-level callers of
+`Operator.delete op path` still deletes only the specified path. Low-level callers of
 `Opendal_core.Operator.blocking_delete` must pass a final boolean argument.
 Use `true` to replace `blocking_remove_all` and `false` for a single path.
+
+Recursive deletion of `"a"` now removes the exact entry and the `"a/"` tree.
+Use `"a/"` to keep a coexisting file `"a"`. Both forms preserve `"ab/"`.
+Clearing `"/"` requires list access and preserves the configured root.
+
+For literal prefix cleanup, use `Operator.list` to collect matching paths,
+descending into each child directory and skipping its self-entry.
+Delete files first, then directories deepest first, waiting for each level to
+finish. Skip the root and pass paths without version IDs to avoid permanently
+deleting specific versions.
 
 #### Native IPMFS service removal
 

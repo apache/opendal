@@ -1888,6 +1888,7 @@ mod tests {
                             "Use {@code \"a/\"} to preserve a coexisting file {@code \"a\"}.",
                             "Neither form removes siblings such as {@code \"ab/\"}.",
                             "Deleting {@code \"/\"} recursively clears the root but preserves the root itself.",
+                            "Clearing the root requires list access to its immediate children.",
                         ],
                     );
                     assert_field(

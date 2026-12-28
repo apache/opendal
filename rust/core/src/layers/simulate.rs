@@ -1799,6 +1799,68 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn native_recursive_delete_keeps_root_and_requires_list_only_for_root() -> Result<()> {
+        let state = Arc::new(TreeState {
+            tree: HashMap::from([(
+                "/".to_owned(),
+                vec![
+                    ("/".to_owned(), true),
+                    ("d".to_owned(), false),
+                    ("d/".to_owned(), true),
+                    ("d-foo".to_owned(), false),
+                ],
+            )]),
+            ..Default::default()
+        });
+        let capability = Capability::new()
+            .with_delete(true)
+            .with_delete_with_recursive(true);
+        let service = |capability| {
+            Arc::new(MockService {
+                capability,
+                tree: Some(state.clone()),
+            }) as Servicer
+        };
+        let op = Operator::from_parts(OperationContext::default(), service(capability));
+        let err = op.delete_with("/").recursive(true).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unsupported);
+        op.delete_with("named").recursive(true).await?;
+        assert!(state.listed.lock().unwrap().is_empty());
+        assert_eq!(*state.deleted.lock().unwrap(), ["named"]);
+
+        let op = Operator::from_parts(
+            OperationContext::default().with_executor(crate::test_executor()),
+            service(capability.with_list(true)),
+        )
+        .layer(SimulateLayer::default().with_list_recursive(false));
+        op.delete_with(".").recursive(true).await?;
+        assert_eq!(*state.listed.lock().unwrap(), ["/"]);
+        assert_eq!(
+            *state.deleted.lock().unwrap(),
+            ["named", "d", "d/", "d-foo"]
+        );
+
+        state.deleted.lock().unwrap().clear();
+        // Consume the initial deleter so the root uses a fresh concurrent task.
+        let mut deleter = op.deleter_with().concurrent(2).await?;
+        deleter.delete("first").await?;
+        deleter
+            .delete((
+                "/".to_owned(),
+                options::DeleteOptions {
+                    recursive: true,
+                    ..Default::default()
+                },
+            ))
+            .await?;
+        deleter.close().await?;
+        let mut deleted = state.deleted.lock().unwrap().clone();
+        deleted.sort();
+        assert_eq!(deleted, ["d", "d-foo", "d/", "first"]);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn simulate_recursive_delete_only_submits_listed_targets() -> Result<()> {
         for (target, listed, expected) in [
             (

@@ -95,6 +95,15 @@ Use `.{}` for defaults or set individual fields, for example
 values until the call returns and manages the C option handles internally.
 `Operator.init` still accepts C service options through `opendal.c`.
 
+Recursive deletion of `"a"` now removes the exact entry and the `"a/"` tree.
+Use `"a/"` to keep a coexisting file `"a"`. Both forms preserve `"ab/"`.
+Clearing `"/"` requires list access and preserves the configured root.
+
+For literal prefix cleanup, collect matching paths from a recursive listing.
+Delete files first, then directories deepest first, waiting for each level to
+finish. Skip the root and pass paths without version IDs to avoid permanently
+deleting specific versions.
+
 Use `std.fmt.allocPrintZ` or `allocator.dupeZ` for paths, schemes, and URIs
 you build at runtime. The operator accepts `[:0]const u8` for these inputs.
 

@@ -26,7 +26,7 @@ use futures::stream::FuturesUnordered;
 use futures::{FutureExt, StreamExt};
 
 use crate::raw::oio::Delete;
-use crate::raw::{OpDelete, Service, Servicer, oio};
+use crate::raw::{OpDelete, Servicer, oio};
 use crate::types::Task;
 use crate::{Error, OperationContext, Result};
 
@@ -203,7 +203,7 @@ struct DeleteTask {
 impl DeleteTask {
     async fn run(&mut self, ctx: &OperationContext, service: &Servicer) -> Result<()> {
         if self.deleter.is_none() {
-            self.deleter = Some(service.delete(ctx)?);
+            self.deleter = Some(super::deleter::open_deleter(ctx, service)?);
         }
         let deleter = self.deleter.as_mut().expect("task deleter is initialized");
         while let Some((path, args)) = self.entries.front() {

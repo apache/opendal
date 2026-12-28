@@ -137,6 +137,8 @@ mod tests {
                 .write(op.base_context(), "/", OpWrite::new())?;
             writer.close().await?;
             op.write("-first", "file").await?;
+            op.write("d", "same name").await?;
+            op.write("d-foo", "sibling").await?;
             op.create_dir("d/").await?;
             op.write("d/a", "child").await?;
             op.delete_with("/").recursive(true).await?;

@@ -4,6 +4,17 @@
 
 ### Breaking Changes
 
+#### Recursive deletion
+
+Recursive deletion of `"a"` now removes the exact entry and the `"a/"` tree.
+Use `"a/"` to keep a coexisting file `"a"`. Both forms preserve `"ab/"`.
+Clearing `"/"` requires list access and preserves the configured root.
+
+For literal prefix cleanup, collect matching paths from a recursive listing.
+Delete files first, then directories deepest first, waiting for each level to
+finish. Skip the root and pass paths without version IDs to avoid permanently
+deleting specific versions.
+
 #### Upgrade the native library to C ABI 3
 
 Remove `ReadWithGap` and `ReaderWithGap` from option lists. Neither changed

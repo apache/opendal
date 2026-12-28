@@ -114,11 +114,14 @@ deletes sibling prefixes such as `d0/`, `dd/`, or `d-foo`.
 - **`delete_with("d").recursive(true)`:** Deletes the exact entry `d` (if
   present) and all descendants under `d/` (`k == "d" || k.starts_with("d/")`).
 - **`delete_with("/").recursive(true)`:** Deletes all entries inside the
-  configured `root` while preserving `root` itself.
+  configured `root` while preserving `root` itself. This requires listing the
+  root's immediate children. Without list support the operation returns
+  `ErrorKind::Unsupported`. Named targets do not have this extra requirement.
 
 Callers that want to delete objects matching a non-segment literal prefix
-(such as `"events/2026-12-"`) combine `lister_with(prefix).recursive(true)`
-with `Deleter` or `delete_try_stream`. When deleting current objects on
+(such as `"events/2026-12-"`) first collect paths from a recursive listing of
+that prefix. Delete files first, then directories in descending depth order,
+waiting for each level to finish. Skip the root itself. When deleting current objects on
 versioned stores, map each `Entry` to its path string rather than passing
 `Entry` directly so `IntoDeleteInput` does not forward `meta.version()` into a
 version-specific hard delete.

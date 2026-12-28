@@ -1873,6 +1873,7 @@ impl Operator {
     /// - With recursion enabled, `"a"` removes the exact entry and the entire `"a/"` tree.
     ///   Pass `"a/"` to preserve a coexisting file `"a"`. Neither form deletes `"ab/"`.
     ///   Deleting `"/"` recursively clears the contents of the operator root.
+    ///   This also requires [`crate::Capability::list`] for the root only.
     ///   Without [`crate::Capability::delete_with_recursive`], recursion returns
     ///   [`ErrorKind::Unsupported`].
     ///
@@ -1926,6 +1927,7 @@ impl Operator {
     /// - With recursion enabled, `"a"` removes the exact entry and the entire `"a/"` tree.
     ///   Pass `"a/"` to preserve a coexisting file `"a"`. Neither form deletes `"ab/"`.
     ///   Deleting `"/"` recursively clears the contents of the operator root.
+    ///   This also requires [`crate::Capability::list`] for the root only.
     ///   Without [`crate::Capability::delete_with_recursive`], recursion returns
     ///   [`ErrorKind::Unsupported`].
     ///

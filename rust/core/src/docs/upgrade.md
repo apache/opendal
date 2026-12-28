@@ -95,7 +95,10 @@ Recursive deletion now respects path boundaries on Memory and services using
 simulated recursive deletion. `"a"` deletes the exact entry and the entire
 `"a/"` tree, including its directory marker. Use `"a/"` to preserve a coexisting
 file `"a"`. Neither spelling deletes `"ab/"`. A recursive delete of `"/"` clears
-the contents of the configured root and keeps the root itself.
+the contents of the configured root and keeps the root itself. This requires
+list access to enumerate its immediate children. Without list support, recursive
+deletion of the root returns `Unsupported`. Named targets do not acquire this
+additional requirement.
 
 For `opendal::Operator`, enable recursion on `delete_with`.
 
@@ -113,18 +116,30 @@ For `opendal::blocking::Operator`, pass `DeleteOptions` to `delete_options`.
 +op.delete_options("a/", options)?;
 ```
 
-If you used a literal prefix to delete matching objects, list that prefix
-explicitly and delete the resulting paths. Listing still matches literal prefixes.
+For literal prefix cleanup, finish listing before deleting anything so that
+removing objects cannot shift later pages. Delete files first, then remove
+directory markers deepest first. Wait for each directory delete before
+removing its parent. The example buffers all matching paths.
 
 ```rust
 # use opendal_core::{Operator, Result};
 # async fn example(op: Operator) -> Result<()> {
+use std::cmp::Reverse;
 use futures::TryStreamExt;
 
 let prefix = "events/2026-12-";
-let entries = op.lister_with(prefix).recursive(true).await?;
-let paths = entries.map_ok(|e| e.path().to_owned());
-op.delete_try_stream(paths).await?;
+let paths: Vec<_> = op.lister_with(prefix).recursive(true).await?
+    .map_ok(|e| e.path().to_owned())
+    .try_collect().await?;
+let (mut dirs, files): (Vec<_>, Vec<_>) = paths.into_iter()
+    .partition(|path| path.ends_with('/'));
+op.delete_iter(files).await?;
+dirs.sort_unstable_by_key(|path| Reverse(path.matches('/').count()));
+for dir in dirs {
+    if dir != "/" {
+        op.delete(&dir).await?;
+    }
+}
 # Ok(())
 # }
 ```
@@ -132,6 +147,8 @@ op.delete_try_stream(paths).await?;
 Passing an `Entry` directly forwards its metadata version (`meta.version()`) to
 `IntoDeleteInput`. On versioned stores this can permanently delete a specific
 version. Pass path strings to request ordinary deletes of current objects.
+For a fallible stream of file paths from a stable snapshot, you can also use
+`delete_try_stream`. Finish that operation before deleting any directories.
 
 ## Directory creation accepts either spelling
 

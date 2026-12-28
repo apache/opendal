@@ -21,7 +21,7 @@ use futures::Stream;
 use futures::StreamExt;
 
 use super::concurrent::ConcurrentDeleter;
-use crate::raw::oio::Delete;
+use crate::raw::oio::{Delete, List};
 use crate::raw::*;
 use crate::*;
 
@@ -100,7 +100,7 @@ impl Deleter {
     ) -> Result<Self> {
         let scheme = srv.info().scheme();
         let capability = srv.capability();
-        let mut deleter = srv.delete(&ctx)?;
+        let mut deleter = open_deleter(&ctx, &srv)?;
         if concurrent > 1 {
             deleter = Box::new(ConcurrentDeleter::new(
                 ctx,
@@ -135,8 +135,16 @@ impl Deleter {
         let path = normalize_path(&path);
         let op = OpDelete::from_options(&self.capability, options)
             .map_err(|err| err.with_context("service", self.scheme))?;
-        self.deleter.delete(&path, op).await?;
-        Ok(())
+        if path == "/" && op.recursive() && !self.capability.list() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "clearing the root requires listing its children",
+            )
+            .with_operation(Operation::Delete)
+            .with_context("service", self.scheme)
+            .with_context("path", &path));
+        }
+        self.deleter.delete(&path, op).await
     }
 
     /// Delete an infallible iterator of paths.
@@ -235,6 +243,55 @@ impl Deleter {
     /// Convert the deleter into a sink.
     pub fn into_sink<T: IntoDeleteInput>(self) -> FuturesDeleteSink<T> {
         FuturesDeleteSink::new(self)
+    }
+}
+
+// Both serial deletes and individual concurrent tasks must expand a root
+// request inside the same task, before a native deleter can remove the root.
+pub(super) fn open_deleter(ctx: &OperationContext, service: &Servicer) -> Result<oio::Deleter> {
+    let inner = service.delete(ctx)?;
+    if !service.capability().delete_with_recursive() {
+        return Ok(inner);
+    }
+    Ok(Box::new(RootPreservingDeleter {
+        ctx: ctx.clone(),
+        service: service.clone(),
+        inner,
+    }))
+}
+
+struct RootPreservingDeleter {
+    ctx: OperationContext,
+    service: Servicer,
+    inner: oio::Deleter,
+}
+
+impl Delete for RootPreservingDeleter {
+    async fn delete(&mut self, path: &str, args: OpDelete) -> Result<()> {
+        if path != "/" || !args.recursive() {
+            return self.inner.delete(path, args).await;
+        }
+
+        // Finish listing before mutating the directory. Offset-based pagination
+        // can otherwise skip children when earlier pages disappear.
+        let mut lister = self.service.list(&self.ctx, "/", OpList::default())?;
+        let mut children = Vec::new();
+        while let Some(entry) = lister.next().await? {
+            if entry.path() != "/" {
+                children.push(entry.path().to_owned());
+            }
+        }
+        for child in children {
+            // A file and a directory with the same name may both be listed.
+            let mut options = args.clone();
+            options.set_recursive(child.ends_with('/'));
+            self.inner.delete(&child, options).await?;
+        }
+        Ok(())
+    }
+
+    async fn close(&mut self) -> Result<()> {
+        self.inner.close().await
     }
 }
 

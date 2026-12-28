@@ -956,22 +956,18 @@ mod tests {
         metadata.version("33");
 
         for (condition, options) in [
-            (
-                "if_version_match",
-                options::ComposeOptions {
-                    if_not_exists: true,
-                    if_version_match: Some("33".to_string()),
-                    ..Default::default()
-                },
-            ),
-            (
-                "if_not_changed",
-                options::ComposeOptions {
-                    if_not_exists: true,
-                    if_not_changed: Some(metadata.build()),
-                    ..Default::default()
-                },
-            ),
+            ("if_version_match", {
+                let mut options = options::ComposeOptions::default();
+                options.if_not_exists = true;
+                options.if_version_match = Some("33".to_string());
+                options
+            }),
+            ("if_not_changed", {
+                let mut options = options::ComposeOptions::default();
+                options.if_not_exists = true;
+                options.if_not_changed = Some(metadata.build());
+                options
+            }),
         ] {
             let err = op
                 .composer_options("target", options)
@@ -989,16 +985,18 @@ mod tests {
 
         for (options, query) in [
             (
-                options::ComposeOptions {
-                    if_not_exists: true,
-                    ..Default::default()
+                {
+                    let mut options = options::ComposeOptions::default();
+                    options.if_not_exists = true;
+                    options
                 },
                 "ifGenerationMatch=0",
             ),
             (
-                options::ComposeOptions {
-                    if_version_match: Some("33".to_string()),
-                    ..Default::default()
+                {
+                    let mut options = options::ComposeOptions::default();
+                    options.if_version_match = Some("33".to_string());
+                    options
                 },
                 "ifGenerationMatch=33",
             ),

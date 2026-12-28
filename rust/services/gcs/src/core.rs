@@ -1580,9 +1580,10 @@ mod tests {
                 core.gcs_insert_object_request(
                     "object",
                     Some(0),
-                    &write_args(options::WriteOptions {
-                        content_type: Some("text/plain".to_string()),
-                        ..Default::default()
+                    &write_args({
+                        let mut options = options::WriteOptions::default();
+                        options.content_type = Some("text/plain".to_string());
+                        options
                     }),
                     Buffer::new(),
                     Some("token"),
@@ -1625,9 +1626,10 @@ mod tests {
                     ("one".to_string(), OpDelete::new()),
                     (
                         "two".to_string(),
-                        delete_args(options::DeleteOptions {
-                            version: Some("123".to_string()),
-                            ..Default::default()
+                        delete_args({
+                            let mut options = options::DeleteOptions::default();
+                            options.version = Some("123".to_string());
+                            options
                         }),
                     ),
                 ])
@@ -1695,13 +1697,12 @@ mod tests {
     #[test]
     fn test_version_list_request_preserves_pagination_options() {
         let core = test_core();
-        let args = OpList::from(options::ListOptions {
-            versions: true,
-            recursive: true,
-            limit: Some(2),
-            start_after: Some("after one/".to_owned()),
-            ..Default::default()
-        });
+        let mut options = options::ListOptions::default();
+        options.versions = true;
+        options.recursive = true;
+        options.limit = Some(2);
+        options.start_after = Some("after one/".to_owned());
+        let args = OpList::from(options);
         let first = core
             .gcs_build_list_objects_request("dir/", "", &args, false)
             .unwrap();
@@ -1777,9 +1778,10 @@ mod tests {
             .gcs_insert_object_request(
                 "object",
                 Some(0),
-                &write_args(options::WriteOptions {
-                    content_type: Some("text/plain".to_owned()),
-                    ..Default::default()
+                &write_args({
+                    let mut options = options::WriteOptions::default();
+                    options.content_type = Some("text/plain".to_owned());
+                    options
                 }),
                 Buffer::new(),
                 Some("token-2"),
@@ -1824,9 +1826,10 @@ mod tests {
             .gcs_insert_object_request(
                 "object",
                 Some(0),
-                &write_args(options::WriteOptions {
-                    content_type: Some("text/plain\n".to_owned()),
-                    ..Default::default()
+                &write_args({
+                    let mut options = options::WriteOptions::default();
+                    options.content_type = Some("text/plain\n".to_owned());
+                    options
                 }),
                 Buffer::new(),
                 None,
@@ -1845,9 +1848,10 @@ mod tests {
             .gcs_get_object_request(
                 "object",
                 BytesRange::default(),
-                &read_args(options::ReadOptions {
-                    if_version_match: Some("123".to_owned()),
-                    ..Default::default()
+                &read_args({
+                    let mut options = options::ReadOptions::default();
+                    options.if_version_match = Some("123".to_owned());
+                    options
                 }),
             )
             .expect("read request must build");
@@ -1862,9 +1866,10 @@ mod tests {
             .gcs_get_object_request(
                 "object",
                 BytesRange::default(),
-                &read_args(options::ReadOptions {
-                    if_version_match: Some("0".to_owned()),
-                    ..Default::default()
+                &read_args({
+                    let mut options = options::ReadOptions::default();
+                    options.if_version_match = Some("0".to_owned());
+                    options
                 }),
             )
             .expect("generation zero must be forwarded");
@@ -1879,9 +1884,10 @@ mod tests {
         let stat = core
             .gcs_head_object_request(
                 "object",
-                &options::StatOptions {
-                    if_version_not_match: Some("456".to_owned()),
-                    ..Default::default()
+                &{
+                    let mut options = options::StatOptions::default();
+                    options.if_version_not_match = Some("456".to_owned());
+                    options
                 }
                 .into(),
             )
@@ -1896,13 +1902,11 @@ mod tests {
         let delete = core
             .gcs_delete_object_request(
                 "object",
-                &OpDelete::from_options(
-                    &core.capability,
-                    options::DeleteOptions {
-                        if_version_not_match: Some("456".to_owned()),
-                        ..Default::default()
-                    },
-                )
+                &OpDelete::from_options(&core.capability, {
+                    let mut options = options::DeleteOptions::default();
+                    options.if_version_not_match = Some("456".to_owned());
+                    options
+                })
                 .unwrap(),
             )
             .expect("delete request must build");
@@ -1918,9 +1922,10 @@ mod tests {
             .gcs_rewrite_object_request(
                 "source",
                 "target",
-                &copy_args(options::CopyOptions {
-                    if_version_not_match: Some("456".to_owned()),
-                    ..Default::default()
+                &copy_args({
+                    let mut options = options::CopyOptions::default();
+                    options.if_version_not_match = Some("456".to_owned());
+                    options
                 }),
                 Some(GCS_REWRITE_MIN_CHUNK_SIZE),
                 Some("token"),
@@ -1934,10 +1939,11 @@ mod tests {
             .gcs_rewrite_object_request(
                 "source",
                 "target",
-                &copy_args(options::CopyOptions {
-                    if_not_exists: true,
-                    if_version_match: Some("123".to_owned()),
-                    ..Default::default()
+                &copy_args({
+                    let mut options = options::CopyOptions::default();
+                    options.if_not_exists = true;
+                    options.if_version_match = Some("123".to_owned());
+                    options
                 }),
                 None,
                 None,
@@ -1975,10 +1981,11 @@ mod tests {
             .gcs_get_object_xml_request(
                 "object",
                 BytesRange::default(),
-                &read_args(options::ReadOptions {
-                    version: Some("123".to_owned()),
-                    override_content_type: Some("text/plain".to_string()),
-                    ..Default::default()
+                &read_args({
+                    let mut options = options::ReadOptions::default();
+                    options.version = Some("123".to_owned());
+                    options.override_content_type = Some("text/plain".to_string());
+                    options
                 }),
             )
             .expect("read request must build");
@@ -1991,9 +1998,10 @@ mod tests {
         let stat = core
             .gcs_head_object_xml_request(
                 "object",
-                &options::StatOptions {
-                    version: Some("123".to_owned()),
-                    ..Default::default()
+                &{
+                    let mut options = options::StatOptions::default();
+                    options.version = Some("123".to_owned());
+                    options
                 }
                 .into(),
             )
@@ -2026,10 +2034,11 @@ mod tests {
             .gcs_get_object_request(
                 "object",
                 BytesRange::default(),
-                &read_args(options::ReadOptions {
-                    version: Some("123".to_owned()),
-                    if_version_match: Some("456".to_owned()),
-                    ..Default::default()
+                &read_args({
+                    let mut options = options::ReadOptions::default();
+                    options.version = Some("123".to_owned());
+                    options.if_version_match = Some("456".to_owned());
+                    options
                 }),
             )
             .expect("read request must build");
@@ -2048,9 +2057,10 @@ mod tests {
             .gcs_rewrite_object_request(
                 "source",
                 "target",
-                &copy_args(options::CopyOptions {
-                    source_version: Some("123".to_owned()),
-                    ..Default::default()
+                &copy_args({
+                    let mut options = options::CopyOptions::default();
+                    options.source_version = Some("123".to_owned());
+                    options
                 }),
                 None,
                 Some("token"),
@@ -2070,10 +2080,11 @@ mod tests {
         let req = core
             .gcs_head_object_request(
                 "object",
-                &options::StatOptions {
-                    version: Some("123".to_owned()),
-                    if_version_match: Some("456".to_owned()),
-                    ..Default::default()
+                &{
+                    let mut options = options::StatOptions::default();
+                    options.version = Some("123".to_owned());
+                    options.if_version_match = Some("456".to_owned());
+                    options
                 }
                 .into(),
             )
@@ -2096,9 +2107,10 @@ mod tests {
         let req = core
             .gcs_delete_object_request(
                 "object",
-                &delete_args(options::DeleteOptions {
-                    version: Some("123".to_owned()),
-                    ..Default::default()
+                &delete_args({
+                    let mut options = options::DeleteOptions::default();
+                    options.version = Some("123".to_owned());
+                    options
                 }),
             )
             .expect("delete request must build");
@@ -2111,10 +2123,11 @@ mod tests {
         let req = core
             .gcs_delete_object_request(
                 "object",
-                &delete_args(options::DeleteOptions {
-                    version: Some("123".to_owned()),
-                    if_version_match: Some("456".to_owned()),
-                    ..Default::default()
+                &delete_args({
+                    let mut options = options::DeleteOptions::default();
+                    options.version = Some("123".to_owned());
+                    options.if_version_match = Some("456".to_owned());
+                    options
                 }),
             )
             .expect("delete request must build");
@@ -2130,9 +2143,10 @@ mod tests {
         let batch = vec![
             (
                 "one".to_string(),
-                delete_args(options::DeleteOptions {
-                    version: Some("123".to_owned()),
-                    ..Default::default()
+                delete_args({
+                    let mut options = options::DeleteOptions::default();
+                    options.version = Some("123".to_owned());
+                    options
                 }),
             ),
             ("two".to_string(), OpDelete::new()),
@@ -2164,18 +2178,16 @@ mod tests {
                 if_version_match: Some("22".to_string()),
             },
         ];
-        let args = OpCompose::from_options(
-            &core.capability,
-            options::ComposeOptions {
-                if_version_match: Some("33".to_string()),
-                cache_control: Some("no-cache".to_string()),
-                content_type: Some("text/plain".to_string()),
-                content_disposition: Some("attachment".to_string()),
-                content_encoding: Some("gzip".to_string()),
-                user_metadata: Some(HashMap::from([("key".to_string(), "value".to_string())])),
-                ..Default::default()
-            },
-        )
+        let args = OpCompose::from_options(&core.capability, {
+            let mut options = options::ComposeOptions::default();
+            options.if_version_match = Some("33".to_string());
+            options.cache_control = Some("no-cache".to_string());
+            options.content_type = Some("text/plain".to_string());
+            options.content_disposition = Some("attachment".to_string());
+            options.content_encoding = Some("gzip".to_string());
+            options.user_metadata = Some(HashMap::from([("key".to_string(), "value".to_string())]));
+            options
+        })
         .unwrap();
 
         let req = core
@@ -2222,31 +2234,35 @@ mod tests {
 
         for (options, expected) in [
             (
-                options::WriteOptions {
-                    if_not_exists: true,
-                    ..Default::default()
+                {
+                    let mut options = options::WriteOptions::default();
+                    options.if_not_exists = true;
+                    options
                 },
                 &["ifGenerationMatch=0"][..],
             ),
             (
-                options::WriteOptions {
-                    if_version_match: Some("123".to_owned()),
-                    ..Default::default()
+                {
+                    let mut options = options::WriteOptions::default();
+                    options.if_version_match = Some("123".to_owned());
+                    options
                 },
                 &["ifGenerationMatch=123"][..],
             ),
             (
-                options::WriteOptions {
-                    if_version_not_match: Some("456".to_owned()),
-                    ..Default::default()
+                {
+                    let mut options = options::WriteOptions::default();
+                    options.if_version_not_match = Some("456".to_owned());
+                    options
                 },
                 &["ifGenerationNotMatch=456"][..],
             ),
             (
-                options::WriteOptions {
-                    if_not_exists: true,
-                    if_version_not_match: Some("456".to_owned()),
-                    ..Default::default()
+                {
+                    let mut options = options::WriteOptions::default();
+                    options.if_not_exists = true;
+                    options.if_version_not_match = Some("456".to_owned());
+                    options
                 },
                 &["ifGenerationMatch=0", "ifGenerationNotMatch=456"][..],
             ),
@@ -2275,10 +2291,9 @@ mod tests {
     #[test]
     fn test_insert_requests_carry_content_disposition() {
         let core = test_core();
-        let args = write_args(options::WriteOptions {
-            content_disposition: Some("attachment".to_owned()),
-            ..Default::default()
-        });
+        let mut options = options::WriteOptions::default();
+        options.content_disposition = Some("attachment".to_owned());
+        let args = write_args(options);
 
         let insert = core
             .gcs_insert_object_request("object", Some(0), &args, Buffer::new(), None, None)
@@ -2311,11 +2326,10 @@ mod tests {
     #[test]
     fn test_write_requests_reject_combining_if_not_exists_with_version_match() {
         let core = test_core();
-        let args = write_args(options::WriteOptions {
-            if_not_exists: true,
-            if_version_match: Some("123".to_owned()),
-            ..Default::default()
-        });
+        let mut options = options::WriteOptions::default();
+        options.if_not_exists = true;
+        options.if_version_match = Some("123".to_owned());
+        let args = write_args(options);
 
         let insert = core
             .gcs_insert_object_request("object", Some(0), &args, Buffer::new(), None, None)
@@ -2341,9 +2355,10 @@ mod tests {
             .gcs_get_object_xml_request(
                 "object",
                 BytesRange::default(),
-                &read_args(options::ReadOptions {
-                    if_version_match: Some("123".to_owned()),
-                    ..Default::default()
+                &read_args({
+                    let mut options = options::ReadOptions::default();
+                    options.if_version_match = Some("123".to_owned());
+                    options
                 }),
             )
             .expect("read request must build");
@@ -2352,9 +2367,10 @@ mod tests {
         let stat = core
             .gcs_head_object_xml_request(
                 "object",
-                &options::StatOptions {
-                    if_version_match: Some("123".to_owned()),
-                    ..Default::default()
+                &{
+                    let mut options = options::StatOptions::default();
+                    options.if_version_match = Some("123".to_owned());
+                    options
                 }
                 .into(),
             )
@@ -2364,9 +2380,10 @@ mod tests {
         let write = core
             .gcs_insert_object_xml_request(
                 "object",
-                &write_args(options::WriteOptions {
-                    if_version_match: Some("123".to_owned()),
-                    ..Default::default()
+                &write_args({
+                    let mut options = options::WriteOptions::default();
+                    options.if_version_match = Some("123".to_owned());
+                    options
                 }),
                 Buffer::new(),
             )
@@ -2384,9 +2401,10 @@ mod tests {
         let create = core
             .gcs_insert_object_xml_request(
                 "object",
-                &write_args(options::WriteOptions {
-                    if_not_exists: true,
-                    ..Default::default()
+                &write_args({
+                    let mut options = options::WriteOptions::default();
+                    options.if_not_exists = true;
+                    options
                 }),
                 Buffer::new(),
             )
@@ -2400,18 +2418,20 @@ mod tests {
         let read = core.gcs_get_object_xml_request(
             "object",
             BytesRange::default(),
-            &read_args(options::ReadOptions {
-                if_version_not_match: Some("456".to_owned()),
-                ..Default::default()
+            &read_args({
+                let mut options = options::ReadOptions::default();
+                options.if_version_not_match = Some("456".to_owned());
+                options
             }),
         );
         assert_eq!(read.unwrap_err().kind(), ErrorKind::Unsupported);
 
         let stat = core.gcs_head_object_xml_request(
             "object",
-            &options::StatOptions {
-                if_version_not_match: Some("456".to_owned()),
-                ..Default::default()
+            &{
+                let mut options = options::StatOptions::default();
+                options.if_version_not_match = Some("456".to_owned());
+                options
             }
             .into(),
         );
@@ -2423,9 +2443,10 @@ mod tests {
         let err = test_core()
             .gcs_insert_object_xml_request(
                 "object",
-                &write_args(options::WriteOptions {
-                    if_version_not_match: Some("456".to_owned()),
-                    ..Default::default()
+                &write_args({
+                    let mut options = options::WriteOptions::default();
+                    options.if_version_not_match = Some("456".to_owned());
+                    options
                 }),
                 Buffer::new(),
             )
@@ -2439,10 +2460,11 @@ mod tests {
         let request = test_core()
             .gcs_insert_object_xml_request(
                 "object",
-                &write_args(options::WriteOptions {
-                    cache_control: Some("private, max-age=137".to_owned()),
-                    content_disposition: Some(content_disposition.to_owned()),
-                    ..Default::default()
+                &write_args({
+                    let mut options = options::WriteOptions::default();
+                    options.cache_control = Some("private, max-age=137".to_owned());
+                    options.content_disposition = Some(content_disposition.to_owned());
+                    options
                 }),
                 Buffer::new(),
             )
@@ -2460,13 +2482,13 @@ mod tests {
             .gcs_get_object_xml_request(
                 "object",
                 BytesRange::default(),
-                &read_args(options::ReadOptions {
-                    override_content_disposition: Some(
-                        "attachment; filename=\"other.txt\"".to_string(),
-                    ),
-                    override_content_type: Some("application/pdf".to_string()),
-                    override_cache_control: Some("max-age=3600".to_string()),
-                    ..Default::default()
+                &read_args({
+                    let mut options = options::ReadOptions::default();
+                    options.override_content_disposition =
+                        Some("attachment; filename=\"other.txt\"".to_string());
+                    options.override_content_type = Some("application/pdf".to_string());
+                    options.override_cache_control = Some("max-age=3600".to_string());
+                    options
                 }),
             )
             .expect("read request must build");
@@ -2488,13 +2510,13 @@ mod tests {
         let stat = core
             .gcs_head_object_xml_request(
                 "object",
-                &options::StatOptions {
-                    override_content_disposition: Some(
-                        "attachment; filename=\"other.txt\"".to_string(),
-                    ),
-                    override_content_type: Some("application/pdf".to_string()),
-                    override_cache_control: Some("max-age=3600".to_string()),
-                    ..Default::default()
+                &{
+                    let mut options = options::StatOptions::default();
+                    options.override_content_disposition =
+                        Some("attachment; filename=\"other.txt\"".to_string());
+                    options.override_content_type = Some("application/pdf".to_string());
+                    options.override_cache_control = Some("max-age=3600".to_string());
+                    options
                 }
                 .into(),
             )

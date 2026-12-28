@@ -559,10 +559,8 @@ mod tests {
         let service = WebdavBuilder::default()
             .endpoint("http://localhost:8080")
             .build()?;
-        let args = options::ListOptions {
-            recursive: true,
-            ..Default::default()
-        };
+        let mut args = options::ListOptions::default();
+        args.recursive = true;
 
         assert!(service.capability().list_with_recursive());
         assert!(service.capability().delete_with_recursive());
@@ -581,10 +579,8 @@ mod tests {
             .disable_depth_infinity(true)
             .build()?;
         let ctx = OperationContext::default();
-        let args = options::ListOptions {
-            recursive: true,
-            ..Default::default()
-        };
+        let mut args = options::ListOptions::default();
+        args.recursive = true;
 
         assert!(!service.capability().list_with_recursive());
         // `disable_depth_infinity` only controls recursive `PROPFIND`;

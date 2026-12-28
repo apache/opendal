@@ -74,14 +74,12 @@ async fn check_read_time_conditions(direct_io: bool) {
         (Some(earlier), Some(earlier), false),
     ] {
         let result = op
-            .read_options(
-                "data",
-                ReadOptions {
-                    if_modified_since,
-                    if_unmodified_since,
-                    ..Default::default()
-                },
-            )
+            .read_options("data", {
+                let mut options = ReadOptions::default();
+                options.if_modified_since = if_modified_since;
+                options.if_unmodified_since = if_unmodified_since;
+                options
+            })
             .await;
         if matches {
             assert_eq!(result.unwrap().to_bytes(), contents.as_slice());

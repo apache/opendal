@@ -142,15 +142,11 @@ pub fn cleanup_path_versions(op: &Operator, path: &str) -> AnyhowResult<()> {
     let mut first_err: Option<anyhow::Error> = None;
 
     if cap.list_with_versions() && cap.delete_with_version() {
-        let entries = op.0.list_options(
-            &normalized,
-            od::options::ListOptions {
-                recursive: cap.list_with_recursive(),
-                versions: true,
-                deleted: cap.list_with_deleted(),
-                ..Default::default()
-            },
-        )?;
+        let mut options = od::options::ListOptions::default();
+        options.recursive = cap.list_with_recursive();
+        options.versions = true;
+        options.deleted = cap.list_with_deleted();
+        let entries = op.0.list_options(&normalized, options)?;
         for entry in entries {
             if entry.path() != normalized {
                 continue;
@@ -163,13 +159,11 @@ pub fn cleanup_path_versions(op: &Operator, path: &str) -> AnyhowResult<()> {
                 }
                 continue;
             };
-            if let Err(err) = op.0.delete_options(
-                &normalized,
-                od::options::DeleteOptions {
-                    version: Some(version.to_owned()),
-                    ..Default::default()
-                },
-            ) && err.kind() != ErrorKind::NotFound
+            if let Err(err) = op.0.delete_options(&normalized, {
+                let mut options = od::options::DeleteOptions::default();
+                options.version = Some(version.to_owned());
+                options
+            }) && err.kind() != ErrorKind::NotFound
                 && first_err.is_none()
             {
                 first_err = Some(err.into());
@@ -203,14 +197,11 @@ pub fn new_content_language_operator(
     content_language: &str,
 ) -> AnyhowResult<*mut Operator> {
     let op = crate::into_blocking_operator(od::Operator::new(od::services::Memory::default())?)?;
-    op.0.write_options(
-        path,
-        Buffer::new(),
-        od::options::WriteOptions {
-            content_language: Some(content_language.to_string()),
-            ..Default::default()
-        },
-    )?;
+    op.0.write_options(path, Buffer::new(), {
+        let mut options = od::options::WriteOptions::default();
+        options.content_language = Some(content_language.to_string());
+        options
+    })?;
     Ok(Box::into_raw(Box::new(op)))
 }
 

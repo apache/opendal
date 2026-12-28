@@ -166,12 +166,11 @@ impl {{ o.c_name }} {
 {%- for f in o.fields if f.repr == "millis" %}
         let {{ f.name }} = parse_timestamp(self.{{ f.name }}, "{{ f.name }}")?;
 {%- endfor %}
-        Ok(options::{{ o.core }} {
+        let mut options = self.inner.clone();
 {%- for f in o.fields if f.repr == "millis" %}
-            {{ f.name }},
+        options.{{ f.name }} = {{ f.name }};
 {%- endfor %}
-            ..self.inner.clone()
-        })
+        Ok(options)
     }
 {%- else %}
     pub(crate) fn to_core(&self) -> options::{{ o.core }} {

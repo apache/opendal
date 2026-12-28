@@ -355,11 +355,9 @@ mod tests {
         S: Service,
         S::Lister: oio::List,
     {
-        let args: OpList = options::ListOptions {
-            recursive,
-            ..Default::default()
-        }
-        .into();
+        let mut options = options::ListOptions::default();
+        options.recursive = recursive;
+        let args: OpList = options.into();
         let mut lister = service.list(ctx, path, args)?;
 
         let mut paths = Vec::new();

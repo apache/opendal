@@ -373,14 +373,12 @@ mod tests {
         let mut deleter = op.deleter().await.unwrap();
         for (path, etag) in [("shared", "\"a\""), ("shared", "\"b\""), ("other", "\"a\"")] {
             deleter
-                .delete((
-                    path.to_string(),
-                    options::DeleteOptions {
-                        version: Some("v1".to_string()),
-                        if_match: Some(etag.to_string()),
-                        ..Default::default()
-                    },
-                ))
+                .delete((path.to_string(), {
+                    let mut options = options::DeleteOptions::default();
+                    options.version = Some("v1".to_string());
+                    options.if_match = Some(etag.to_string());
+                    options
+                }))
                 .await
                 .unwrap();
         }
@@ -595,10 +593,8 @@ mod tests {
 
         // Nothing is left to send.
         let root_version = |version: &str| {
-            let options = options::DeleteOptions {
-                version: Some(version.to_string()),
-                ..Default::default()
-            };
+            let mut options = options::DeleteOptions::default();
+            options.version = Some(version.to_string());
             ("/".to_string(), options)
         };
         op.delete_iter([root_version("v1"), root_version("v2")])

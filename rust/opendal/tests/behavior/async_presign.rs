@@ -93,17 +93,14 @@ async fn test_presign_write_with_metadata(op: Operator) -> Result<()> {
     let content_disposition = "attachment; filename=\"greeting.txt\"";
     let cache_control = "max-age=300";
     let signed_req = op
-        .presign_write_options(
-            &path,
-            Duration::from_secs(3600),
-            options::WriteOptions {
-                content_type: Some(content_type.to_owned()),
-                content_language: Some(content_language.to_owned()),
-                content_disposition: Some(content_disposition.to_owned()),
-                cache_control: Some(cache_control.to_owned()),
-                ..Default::default()
-            },
-        )
+        .presign_write_options(&path, Duration::from_secs(3600), {
+            let mut options = options::WriteOptions::default();
+            options.content_type = Some(content_type.to_owned());
+            options.content_language = Some(content_language.to_owned());
+            options.content_disposition = Some(content_disposition.to_owned());
+            options.cache_control = Some(cache_control.to_owned());
+            options
+        })
         .await?;
 
     let url = Url::parse(&signed_req.uri().to_string())?;
@@ -172,27 +169,25 @@ async fn test_presign_write_b2_headers(op: Operator) -> Result<()> {
             .contains_key("x-bz-info-cache-control")
     );
 
-    let mut options = options::WriteOptions {
-        user_metadata: Some(
-            [
-                ("Application-Validation", "b2 trial + café %"),
-                ("cache-control", "no-cache"),
-                ("Cache-Control", "no-store"),
-                ("b2-cache-control", "max-age=30"),
-                ("B2-Cache-Control", "max-age=60"),
-                ("B2-Content-Disposition", "inline"),
-                ("Content-Disposition", "attachment"),
-                ("B2-Content-Encoding", "identity"),
-                ("Content-Encoding", "br"),
-                ("B2-Content-Language", "de"),
-                ("Content-Language", "es"),
-                ("CoNtEnT-TyPe", "text/plain"),
-            ]
-            .map(|(key, value)| (key.to_owned(), value.to_owned()))
-            .into(),
-        ),
-        ..Default::default()
-    };
+    let mut options = options::WriteOptions::default();
+    options.user_metadata = Some(
+        [
+            ("Application-Validation", "b2 trial + café %"),
+            ("cache-control", "no-cache"),
+            ("Cache-Control", "no-store"),
+            ("b2-cache-control", "max-age=30"),
+            ("B2-Cache-Control", "max-age=60"),
+            ("B2-Content-Disposition", "inline"),
+            ("Content-Disposition", "attachment"),
+            ("B2-Content-Encoding", "identity"),
+            ("Content-Encoding", "br"),
+            ("B2-Content-Language", "de"),
+            ("Content-Language", "es"),
+            ("CoNtEnT-TyPe", "text/plain"),
+        ]
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .into(),
+    );
     let metadata_only = op
         .presign_write_options(&path, expire, options.clone())
         .await?;
@@ -325,14 +320,11 @@ async fn test_presign_read_with_range(op: Operator) -> Result<()> {
     op.write(&path, "abcdefgh").await?;
 
     let signed_req = op
-        .presign_read_options(
-            &path,
-            Duration::from_secs(3600),
-            options::ReadOptions {
-                range: (2..5).into(),
-                ..Default::default()
-            },
-        )
+        .presign_read_options(&path, Duration::from_secs(3600), {
+            let mut options = options::ReadOptions::default();
+            options.range = (2..5).into();
+            options
+        })
         .await?;
 
     let resp = reqwest::Client::new()

@@ -897,10 +897,8 @@ mod tests {
         assert_eq!(error.kind(), ErrorKind::NotFound);
         assert_eq!(read_semaphore.available_permits(), 1);
 
-        let options = options::WriteOptions {
-            if_not_exists: true,
-            ..Default::default()
-        };
+        let mut options = options::WriteOptions::default();
+        options.if_not_exists = true;
         let (args, _) = OpWrite::from_options(&service.capability(), options).unwrap();
         let mut writer = service.write(ctx, "existing", args).unwrap();
         assert_eq!(write_semaphore.available_permits(), 1);

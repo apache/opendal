@@ -239,20 +239,18 @@ mod tests {
             .with_write(true)
             .with_write_can_multi(true)
             .with_write_with_user_metadata(true);
-        let (op, _) = OpWrite::from_options(
-            &cap,
-            options::WriteOptions {
-                content_type: Some("text/csv".to_string()),
-                content_disposition: Some("attachment; filename=\"report.csv\"".to_string()),
-                content_encoding: Some("gzip".to_string()),
-                cache_control: Some("max-age=60".to_string()),
-                user_metadata: Some(HashMap::from([(
-                    "author".to_string(),
-                    "opendal".to_string(),
-                )])),
-                ..Default::default()
-            },
-        )
+        let (op, _) = OpWrite::from_options(&cap, {
+            let mut options = options::WriteOptions::default();
+            options.content_type = Some("text/csv".to_string());
+            options.content_disposition = Some("attachment; filename=\"report.csv\"".to_string());
+            options.content_encoding = Some("gzip".to_string());
+            options.cache_control = Some("max-age=60".to_string());
+            options.user_metadata = Some(HashMap::from([(
+                "author".to_string(),
+                "opendal".to_string(),
+            )]));
+            options
+        })
         .unwrap();
         let (writer, transport) = build_writer(op);
 

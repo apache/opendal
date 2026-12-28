@@ -310,10 +310,8 @@ async fn traces_deleter_and_preserves_results() -> Result<()> {
     let error = deleter.delete("dir/").await.unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Unexpected);
     assert_eq!(error.message(), "directory not empty");
-    let options = options::DeleteOptions {
-        recursive: true,
-        ..Default::default()
-    };
+    let mut options = options::DeleteOptions::default();
+    options.recursive = true;
     deleter.delete(("dir/".to_owned(), options)).await?;
     deleter.delete(nul_path).await?;
     deleter.close().await?;

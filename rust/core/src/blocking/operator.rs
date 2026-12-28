@@ -848,10 +848,9 @@ impl Operator {
     /// Use:
     /// ```ignore
     /// use opendal_core::options::DeleteOptions;
-    /// op.delete_options("a/", DeleteOptions {
-    ///     recursive: true,
-    ///     ..Default::default()
-    /// })?;
+    /// let mut options = DeleteOptions::default();
+    /// options.recursive = true;
+    /// op.delete_options("a/", options)?;
     /// ```
     ///
     /// # Notes

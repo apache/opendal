@@ -184,11 +184,9 @@ impl CachedReader {
     }
 
     async fn stat(&self, version: Option<&str>, checksum: bool) -> Result<Metadata> {
-        let options = StatOptions {
-            version: version.map(str::to_owned),
-            checksum,
-            ..Default::default()
-        };
+        let mut options = StatOptions::default();
+        options.version = version.map(str::to_owned);
+        options.checksum = checksum;
         let args = OpStat::from_options(&self.source.capability(), options)?;
         Ok(self
             .source
@@ -615,12 +613,10 @@ impl CachedReader {
         let checksum = checksum_requested && self.args.checksum_for_range(range);
         let args = if version != self.args.version() || etag.is_some() {
             let explicit = self.args.checksum();
-            let options = ReadOptions {
-                version: version.map(str::to_owned),
-                if_match: etag.map(str::to_owned),
-                checksum: explicit,
-                ..Default::default()
-            };
+            let mut options = ReadOptions::default();
+            options.version = version.map(str::to_owned);
+            options.if_match = etag.map(str::to_owned);
+            options.checksum = explicit;
             let (_, args, _) = OpRead::from_options(&cap, options)?;
             if checksum && !explicit {
                 // Retain the range scope and verification requirement for lower layers.

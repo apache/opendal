@@ -68,15 +68,11 @@ impl GcsComposer {
         let to = format!("__opendal/compose/{token}");
         let mut metadata = HashMap::new();
         metadata.insert(COMPOSE_TOKEN_KEY.to_string(), token.clone());
-        let args = OpCompose::from_options(
-            &self.core.capability,
-            options::ComposeOptions {
-                if_not_exists: true,
-                content_type: Some("application/octet-stream".to_string()),
-                user_metadata: Some(metadata),
-                ..Default::default()
-            },
-        )?;
+        let mut options = options::ComposeOptions::default();
+        options.if_not_exists = true;
+        options.content_type = Some("application/octet-stream".to_string());
+        options.user_metadata = Some(metadata);
+        let args = OpCompose::from_options(&self.core.capability, options)?;
 
         Ok(GcsComposeTask {
             core: self.core.clone(),
@@ -201,13 +197,9 @@ impl GcsComposer {
             let Some(version) = source.version.as_deref() else {
                 continue;
             };
-            let args = OpDelete::from_options(
-                &self.core.capability,
-                options::DeleteOptions {
-                    if_version_match: Some(version.to_string()),
-                    ..Default::default()
-                },
-            )?;
+            let mut options = options::DeleteOptions::default();
+            options.if_version_match = Some(version.to_string());
+            let args = OpDelete::from_options(&self.core.capability, options)?;
             deleter.delete(&source.path, args).await?;
         }
         deleter.close().await
@@ -614,13 +606,11 @@ mod tests {
             core,
             ctx,
             "target",
-            OpCompose::from_options(
-                &cap,
-                options::ComposeOptions {
-                    concurrent: 2,
-                    ..Default::default()
-                },
-            )
+            OpCompose::from_options(&cap, {
+                let mut options = options::ComposeOptions::default();
+                options.concurrent = 2;
+                options
+            })
             .unwrap(),
         );
 
@@ -706,13 +696,11 @@ mod tests {
             core,
             ctx,
             "target",
-            OpCompose::from_options(
-                &cap,
-                options::ComposeOptions {
-                    concurrent: 4,
-                    ..Default::default()
-                },
-            )
+            OpCompose::from_options(&cap, {
+                let mut options = options::ComposeOptions::default();
+                options.concurrent = 4;
+                options
+            })
             .unwrap(),
         );
 
@@ -890,13 +878,11 @@ mod tests {
             core,
             ctx,
             "target",
-            OpCompose::from_options(
-                &cap,
-                options::ComposeOptions {
-                    concurrent: 2,
-                    ..Default::default()
-                },
-            )
+            OpCompose::from_options(&cap, {
+                let mut options = options::ComposeOptions::default();
+                options.concurrent = 2;
+                options
+            })
             .unwrap(),
         );
 
@@ -936,13 +922,11 @@ mod tests {
             core,
             ctx,
             "target",
-            OpCompose::from_options(
-                &cap,
-                options::ComposeOptions {
-                    if_not_exists: true,
-                    ..Default::default()
-                },
-            )
+            OpCompose::from_options(&cap, {
+                let mut options = options::ComposeOptions::default();
+                options.if_not_exists = true;
+                options
+            })
             .unwrap(),
         );
 

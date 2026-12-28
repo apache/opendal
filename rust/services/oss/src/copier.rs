@@ -217,11 +217,9 @@ impl CopyRequest {
     }
 
     async fn source(&self, args: &OpCopy) -> Result<CopySource> {
-        let args = options::StatOptions {
-            version: args.source_version().map(str::to_owned),
-            ..Default::default()
-        }
-        .into();
+        let mut options = options::StatOptions::default();
+        options.version = args.source_version().map(str::to_owned);
+        let args = options.into();
         let resp = self
             .core
             .oss_head_object(&self.ctx, &self.from, &args)

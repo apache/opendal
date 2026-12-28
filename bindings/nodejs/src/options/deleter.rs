@@ -39,12 +39,12 @@ impl TryFrom<DeleterOptions> for opendal::options::DeleterOptions {
     type Error = napi::Error;
 
     fn try_from(value: DeleterOptions) -> napi::Result<Self> {
-        Ok(Self {
-            concurrent: value
-                .concurrent
-                .map(|v| crate::validate::parse_count(v, "concurrent", 0))
-                .transpose()?
-                .unwrap_or_default(),
-        })
+        let mut options = Self::default();
+        options.concurrent = value
+            .concurrent
+            .map(|v| crate::validate::parse_count(v, "concurrent", 0))
+            .transpose()?
+            .unwrap_or_default();
+        Ok(options)
     }
 }

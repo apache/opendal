@@ -63,14 +63,12 @@ fn test_list_options_carry_every_field() {
         ..bridge_list_options(Some(16), Some("start_after"))
     };
 
-    let expected = ListOptions {
-        limit: Some(16),
-        start_after: Some("start_after".to_string()),
-        recursive: true,
-        versions: true,
-        deleted: true,
-        ..Default::default()
-    };
+    let mut expected = ListOptions::default();
+    expected.limit = Some(16);
+    expected.start_after = Some("start_after".to_string());
+    expected.recursive = true;
+    expected.versions = true;
+    expected.deleted = true;
     assert_eq!(ListOptions::from(opts), expected);
 }
 
@@ -131,17 +129,15 @@ fn test_stat_options_carry_every_field() {
         override_content_disposition: bridge_string(Some("override_content_disposition")),
     };
 
-    let expected = StatOptions {
-        version: Some("version".to_string()),
-        if_match: Some("if_match".to_string()),
-        if_none_match: Some("if_none_match".to_string()),
-        if_modified_since: Some(Timestamp::new(1_700_000_000, 250_000).unwrap()),
-        if_unmodified_since: Some(Timestamp::new(-1, 999_999_000).unwrap()),
-        override_content_type: Some("override_content_type".to_string()),
-        override_cache_control: Some("override_cache_control".to_string()),
-        override_content_disposition: Some("override_content_disposition".to_string()),
-        ..Default::default()
-    };
+    let mut expected = StatOptions::default();
+    expected.version = Some("version".to_string());
+    expected.if_match = Some("if_match".to_string());
+    expected.if_none_match = Some("if_none_match".to_string());
+    expected.if_modified_since = Some(Timestamp::new(1_700_000_000, 250_000).unwrap());
+    expected.if_unmodified_since = Some(Timestamp::new(-1, 999_999_000).unwrap());
+    expected.override_content_type = Some("override_content_type".to_string());
+    expected.override_cache_control = Some("override_cache_control".to_string());
+    expected.override_content_disposition = Some("override_content_disposition".to_string());
     assert_eq!(StatOptions::try_from(opts).unwrap(), expected);
 }
 
@@ -185,11 +181,9 @@ fn test_delete_options_carry_every_field() {
     };
 
     // The conditions that C++ does not expose stay unset, as on `main`.
-    let expected = DeleteOptions {
-        version: Some("version".to_string()),
-        recursive: true,
-        ..Default::default()
-    };
+    let mut expected = DeleteOptions::default();
+    expected.version = Some("version".to_string());
+    expected.recursive = true;
     assert_eq!(DeleteOptions::from(opts), expected);
 }
 
@@ -260,21 +254,19 @@ fn test_read_options_carry_every_field() {
 
     // The options that C++ does not expose keep their core defaults, as on
     // `main`.
-    let expected = ReadOptions {
-        range: BytesRange::new(3, Some(7)),
-        version: Some("version".to_string()),
-        if_match: Some("if_match".to_string()),
-        if_none_match: Some("if_none_match".to_string()),
-        if_modified_since: Some(Timestamp::new(1_700_000_000, 250_000).unwrap()),
-        if_unmodified_since: Some(Timestamp::new(-1, 999_999_000).unwrap()),
-        content_length_hint: Some(u64::MAX),
-        concurrent: 4,
-        chunk: Some(16),
-        override_content_type: Some("override_content_type".to_string()),
-        override_cache_control: Some("override_cache_control".to_string()),
-        override_content_disposition: Some("override_content_disposition".to_string()),
-        ..Default::default()
-    };
+    let mut expected = ReadOptions::default();
+    expected.range = BytesRange::new(3, Some(7));
+    expected.version = Some("version".to_string());
+    expected.if_match = Some("if_match".to_string());
+    expected.if_none_match = Some("if_none_match".to_string());
+    expected.if_modified_since = Some(Timestamp::new(1_700_000_000, 250_000).unwrap());
+    expected.if_unmodified_since = Some(Timestamp::new(-1, 999_999_000).unwrap());
+    expected.content_length_hint = Some(u64::MAX);
+    expected.concurrent = 4;
+    expected.chunk = Some(16);
+    expected.override_content_type = Some("override_content_type".to_string());
+    expected.override_cache_control = Some("override_cache_control".to_string());
+    expected.override_content_disposition = Some("override_content_disposition".to_string());
     assert_eq!(ReadOptions::try_from(opts).unwrap(), expected);
 }
 
@@ -379,18 +371,16 @@ fn test_reader_options_carry_every_field() {
 
     // The options that C++ does not expose keep their core defaults, as on
     // `main`.
-    let expected = ReaderOptions {
-        version: Some("version".to_string()),
-        if_match: Some("if_match".to_string()),
-        if_none_match: Some("if_none_match".to_string()),
-        if_modified_since: Some(Timestamp::new(1_700_000_000, 250_000).unwrap()),
-        if_unmodified_since: Some(Timestamp::new(-1, 999_999_000).unwrap()),
-        content_length_hint: Some(u64::MAX),
-        concurrent: 4,
-        chunk: Some(16),
-        prefetch: 8,
-        ..Default::default()
-    };
+    let mut expected = ReaderOptions::default();
+    expected.version = Some("version".to_string());
+    expected.if_match = Some("if_match".to_string());
+    expected.if_none_match = Some("if_none_match".to_string());
+    expected.if_modified_since = Some(Timestamp::new(1_700_000_000, 250_000).unwrap());
+    expected.if_unmodified_since = Some(Timestamp::new(-1, 999_999_000).unwrap());
+    expected.content_length_hint = Some(u64::MAX);
+    expected.concurrent = 4;
+    expected.chunk = Some(16);
+    expected.prefetch = 8;
     assert_eq!(ReaderOptions::try_from(opts).unwrap(), expected);
 }
 
@@ -487,23 +477,21 @@ fn test_write_options_carry_every_field() {
 
     // The options that C++ does not expose keep their core defaults, as on
     // `main`.
-    let expected = WriteOptions {
-        append: true,
-        cache_control: Some("cache_control".to_string()),
-        content_type: Some("content_type".to_string()),
-        content_disposition: Some("content_disposition".to_string()),
-        content_encoding: Some("content_encoding".to_string()),
-        user_metadata: Some(HashMap::from([
-            ("owner".to_string(), "cpp".to_string()),
-            ("Key".to_string(), "Value".to_string()),
-        ])),
-        if_match: Some("if_match".to_string()),
-        if_none_match: Some("if_none_match".to_string()),
-        if_not_exists: true,
-        concurrent: 4,
-        chunk: Some(16),
-        ..Default::default()
-    };
+    let mut expected = WriteOptions::default();
+    expected.append = true;
+    expected.cache_control = Some("cache_control".to_string());
+    expected.content_type = Some("content_type".to_string());
+    expected.content_disposition = Some("content_disposition".to_string());
+    expected.content_encoding = Some("content_encoding".to_string());
+    expected.user_metadata = Some(HashMap::from([
+        ("owner".to_string(), "cpp".to_string()),
+        ("Key".to_string(), "Value".to_string()),
+    ]));
+    expected.if_match = Some("if_match".to_string());
+    expected.if_none_match = Some("if_none_match".to_string());
+    expected.if_not_exists = true;
+    expected.concurrent = 4;
+    expected.chunk = Some(16);
     assert_eq!(WriteOptions::from(opts), expected);
 }
 
@@ -555,16 +543,14 @@ fn test_copy_options_carry_every_field() {
     };
 
     // The options that C++ does not expose keep their core defaults.
-    let expected = CopyOptions {
-        if_not_exists: true,
-        if_match: Some("if_match".to_string()),
-        source_version: Some("source_version".to_string()),
-        source_content_length_hint: Some(1024),
-        concurrent: 4,
-        chunk: Some(16),
-        replace_metadata: true,
-        ..Default::default()
-    };
+    let mut expected = CopyOptions::default();
+    expected.if_not_exists = true;
+    expected.if_match = Some("if_match".to_string());
+    expected.source_version = Some("source_version".to_string());
+    expected.source_content_length_hint = Some(1024);
+    expected.concurrent = 4;
+    expected.chunk = Some(16);
+    expected.replace_metadata = true;
     assert_eq!(CopyOptions::from(opts), expected);
 }
 
@@ -597,7 +583,11 @@ fn test_rename_options_carry_every_field() {
 
         assert_eq!(
             RenameOptions::from(opts),
-            RenameOptions { if_not_exists },
+            {
+                let mut options = RenameOptions::default();
+                options.if_not_exists = if_not_exists;
+                options
+            },
             "if_not_exists={if_not_exists}"
         );
     }
@@ -610,7 +600,11 @@ fn test_deleter_options_carry_every_field() {
 
         assert_eq!(
             DeleterOptions::from(opts),
-            DeleterOptions { concurrent },
+            {
+                let mut options = DeleterOptions::default();
+                options.concurrent = concurrent;
+                options
+            },
             "concurrent={concurrent}"
         );
     }
@@ -623,10 +617,9 @@ fn test_restore_options_carry_every_field() {
         if_not_exists: true,
     };
 
-    let expected = RestoreOptions {
-        version: Some("version".to_string()),
-        if_not_exists: true,
-    };
+    let mut expected = RestoreOptions::default();
+    expected.version = Some("version".to_string());
+    expected.if_not_exists = true;
     assert_eq!(RestoreOptions::from(opts), expected);
 }
 

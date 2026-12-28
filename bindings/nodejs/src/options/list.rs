@@ -87,13 +87,13 @@ pub struct ListOptions {
 
 impl From<ListOptions> for opendal::options::ListOptions {
     fn from(value: ListOptions) -> Self {
-        Self {
-            limit: value.limit.map(|v| v as usize),
-            start_after: value.start_after,
-            recursive: value.recursive.unwrap_or_default(),
-            versions: value.versions.unwrap_or_default(),
-            deleted: value.deleted.unwrap_or_default(),
-            glob: value.glob,
-        }
+        let mut options = Self::default();
+        options.limit = value.limit.map(|v| v as usize);
+        options.start_after = value.start_after;
+        options.recursive = value.recursive.unwrap_or_default();
+        options.versions = value.versions.unwrap_or_default();
+        options.deleted = value.deleted.unwrap_or_default();
+        options.glob = value.glob;
+        options
     }
 }

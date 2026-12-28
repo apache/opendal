@@ -1,5 +1,26 @@
 # Unreleased
 
+## Build operation options from defaults
+
+In Rust 0.61, all operation options in `opendal::options`, including
+`FetchOptions`, are non-exhaustive. Outside `opendal-core`, struct literals no
+longer compile, even with `..Default::default()`. Start with the type's default
+and assign the public fields you need. Defaults and operation behavior stay the
+same. Add `..` to patterns that destructure options.
+
+```diff
+-let options = ReadOptions {
+-    range: (0..10).into(),
+-    ..Default::default()
+-};
++let mut options = ReadOptions::default();
++options.range = (0..10).into();
+ let data = op.read_options(path, options).await?;
+```
+
+You can also use the existing fluent API, for example
+`op.read_with(path).range(0..10).await?`.
+
 ## Python operator pickling and copying
 
 Python 0.49.0 preserves layers added with `.layer()` when copying or
@@ -139,7 +160,8 @@ single-range reads, streams, or presigned requests. Remove calls to
 +let buffers = reader.fetch_with(ranges).gap(0).await?;
 ```
 
-Equivalently, use `reader.fetch_options(ranges, options::FetchOptions { gap: 0 }).await?`.
+Alternatively, set `gap` to `0` on `options::FetchOptions::default()` and pass
+the options to `reader.fetch_options(ranges, options).await?`.
 Zero merges only overlapping or adjacent ranges. Plain `reader.fetch(ranges)`
 still merges gaps of up to 1 MiB.
 

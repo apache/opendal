@@ -877,8 +877,6 @@ struct OptionsModel {
     members: Vec<OptionMember>,
     /// Core fields that C++ does not expose, in core order.
     unexposed: Vec<String>,
-    /// Whether the Rust conversion leaves core fields to `Default::default()`.
-    fills_defaults: bool,
     /// Whether a member conversion can fail, so the Rust conversion into core
     /// is a `TryFrom` instead of a `From`.
     fallible: bool,
@@ -1408,7 +1406,6 @@ fn options_models(
             name: spec.name,
             bridge_name: format!("Ffi{}", spec.name),
             brief: spec.brief,
-            fills_defaults: !unexposed.is_empty() || core.has_unmirrored_fields,
             fallible: members.iter().any(|m| m.fallible),
             hpp_doc_lines: struct_doc_lines(spec.cpp_doc, &core_doc, &member_docs, names),
             members,
@@ -1997,7 +1994,7 @@ mod tests {
             "    struct FfiRestoreOptions {\n        version: OptionalString,\n        if_not_exists: bool,\n    }\n"
         ));
         assert!(bridge.contains(
-            "impl From<ffi::FfiRestoreOptions> for opendal::options::RestoreOptions {\n    fn from(opts: ffi::FfiRestoreOptions) -> Self {\n        Self {\n            version: optional_string(opts.version),\n            if_not_exists: opts.if_not_exists,\n        }\n    }\n}"
+            "impl From<ffi::FfiRestoreOptions> for opendal::options::RestoreOptions {\n    fn from(opts: ffi::FfiRestoreOptions) -> Self {\n        let mut options = Self::default();\n        options.version = optional_string(opts.version);\n        options.if_not_exists = opts.if_not_exists;\n        options\n    }\n}"
         ));
         let converter_hpp = rendered_options("bindings/cpp/src/utils/options_converter.hpp");
         assert!(converter_hpp.contains(
@@ -2492,12 +2489,20 @@ class Operator {
         assert_eq!(before[0].members, after[0].members);
         assert_eq!(after[0].unexposed[0], "new_mid");
         assert_eq!(after[0].unexposed[1..], before[0].unexposed[..]);
-        assert!(after[0].fills_defaults);
+        let bridge = Environment::new()
+            .render_str(
+                include_str!("cpp/options_rs.j2"),
+                context! { options => Serde(&after) },
+            )
+            .unwrap();
+        assert!(bridge.contains("let mut options = Self::default();"));
+        assert!(!bridge.contains("options.new_mid ="));
     }
 
     #[test]
     fn test_unexposed_lists_unmirrored_fields() {
-        let models = options_models(&parsed_options(), OPTIONS, &core_names()).unwrap();
+        let parsed = parsed_options();
+        let models = options_models(&parsed, OPTIONS, &core_names()).unwrap();
         let write = models.iter().find(|m| m.name == "WriteOptions").unwrap();
         assert_eq!(
             write.unexposed,
@@ -2527,12 +2532,24 @@ class Operator {
         let deleter_fields: Vec<&str> = deleter.members.iter().map(|m| m.name.as_str()).collect();
         assert_eq!(deleter_fields, ["concurrent"]);
         assert!(deleter.unexposed.is_empty());
-        assert!(!deleter.fills_defaults);
+        assert!(
+            !parsed
+                .iter()
+                .find(|s| s.name == deleter.name)
+                .unwrap()
+                .has_unmirrored_fields
+        );
         let restore = models.iter().find(|m| m.name == "RestoreOptions").unwrap();
         let restore_fields: Vec<&str> = restore.members.iter().map(|m| m.name.as_str()).collect();
         assert_eq!(restore_fields, ["version", "if_not_exists"]);
         assert!(restore.unexposed.is_empty());
-        assert!(!restore.fills_defaults);
+        assert!(
+            !parsed
+                .iter()
+                .find(|s| s.name == restore.name)
+                .unwrap()
+                .has_unmirrored_fields
+        );
     }
 
     #[test]

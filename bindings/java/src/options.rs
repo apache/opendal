@@ -28,29 +28,30 @@ pub(crate) fn make_delete_options(
     options: &JObject,
 ) -> Result<opendal::options::DeleteOptions> {
     let if_not_changed = convert::read_metadata_condition_field(env, options, "ifNotChanged")?;
-    Ok(opendal::options::DeleteOptions {
-        version: convert::read_string_field(env, options, "version")?,
-        recursive: convert::read_bool_field(env, options, "recursive")?,
-        if_match: convert::read_string_field(env, options, "ifMatch")?,
-        if_none_match: convert::read_string_field(env, options, "ifNoneMatch")?,
-        if_version_match: convert::read_string_field(env, options, "ifVersionMatch")?,
-        if_version_not_match: convert::read_string_field(env, options, "ifVersionNotMatch")?,
-        if_not_changed,
-    })
+    let mut result = opendal::options::DeleteOptions::default();
+    result.version = convert::read_string_field(env, options, "version")?;
+    result.recursive = convert::read_bool_field(env, options, "recursive")?;
+    result.if_match = convert::read_string_field(env, options, "ifMatch")?;
+    result.if_none_match = convert::read_string_field(env, options, "ifNoneMatch")?;
+    result.if_version_match = convert::read_string_field(env, options, "ifVersionMatch")?;
+    result.if_version_not_match = convert::read_string_field(env, options, "ifVersionNotMatch")?;
+    result.if_not_changed = if_not_changed;
+    Ok(result)
 }
 
 pub(crate) fn make_list_options(
     env: &mut Env<'_>,
     options: &JObject,
 ) -> Result<opendal::options::ListOptions> {
-    Ok(opendal::options::ListOptions {
-        limit: convert::read_jlong_field_to_usize(env, options, "limit", ErrorKind::ConfigInvalid)?,
-        start_after: convert::read_string_field(env, options, "startAfter")?,
-        recursive: convert::read_bool_field(env, options, "recursive")?,
-        versions: convert::read_bool_field(env, options, "versions")?,
-        deleted: convert::read_bool_field(env, options, "deleted")?,
-        glob: convert::read_string_field(env, options, "glob")?,
-    })
+    let mut result = opendal::options::ListOptions::default();
+    result.limit =
+        convert::read_jlong_field_to_usize(env, options, "limit", ErrorKind::ConfigInvalid)?;
+    result.start_after = convert::read_string_field(env, options, "startAfter")?;
+    result.recursive = convert::read_bool_field(env, options, "recursive")?;
+    result.versions = convert::read_bool_field(env, options, "versions")?;
+    result.deleted = convert::read_bool_field(env, options, "deleted")?;
+    result.glob = convert::read_string_field(env, options, "glob")?;
+    Ok(result)
 }
 
 pub(crate) fn make_read_options(
@@ -64,36 +65,28 @@ pub(crate) fn make_read_options(
     let content_length_hint =
         convert::read_non_negative_jlong_to_u64(env, options, "contentLengthHint")?;
     let limit = convert::read_non_negative_jlong_to_u64(env, options, "limit")?;
-    Ok(opendal::options::ReadOptions {
-        range: convert::read_range_fields(env, options)?,
-        limit,
-        version: convert::read_string_field(env, options, "version")?,
-        if_match: convert::read_string_field(env, options, "ifMatch")?,
-        if_none_match: convert::read_string_field(env, options, "ifNoneMatch")?,
-        if_version_match: convert::read_string_field(env, options, "ifVersionMatch")?,
-        if_version_not_match: convert::read_string_field(env, options, "ifVersionNotMatch")?,
-        if_modified_since: convert::read_instant_field_to_timestamp(
-            env,
-            options,
-            "ifModifiedSince",
-        )?,
-        if_unmodified_since: convert::read_instant_field_to_timestamp(
-            env,
-            options,
-            "ifUnmodifiedSince",
-        )?,
-        content_length_hint,
-        concurrent,
-        chunk,
-        override_content_type: convert::read_string_field(env, options, "overrideContentType")?,
-        override_cache_control: convert::read_string_field(env, options, "overrideCacheControl")?,
-        override_content_disposition: convert::read_string_field(
-            env,
-            options,
-            "overrideContentDisposition",
-        )?,
-        checksum: false,
-    })
+    let mut result = opendal::options::ReadOptions::default();
+    result.range = convert::read_range_fields(env, options)?;
+    result.limit = limit;
+    result.version = convert::read_string_field(env, options, "version")?;
+    result.if_match = convert::read_string_field(env, options, "ifMatch")?;
+    result.if_none_match = convert::read_string_field(env, options, "ifNoneMatch")?;
+    result.if_version_match = convert::read_string_field(env, options, "ifVersionMatch")?;
+    result.if_version_not_match = convert::read_string_field(env, options, "ifVersionNotMatch")?;
+    result.if_modified_since =
+        convert::read_instant_field_to_timestamp(env, options, "ifModifiedSince")?;
+    result.if_unmodified_since =
+        convert::read_instant_field_to_timestamp(env, options, "ifUnmodifiedSince")?;
+    result.content_length_hint = content_length_hint;
+    result.concurrent = concurrent;
+    result.chunk = chunk;
+    result.override_content_type = convert::read_string_field(env, options, "overrideContentType")?;
+    result.override_cache_control =
+        convert::read_string_field(env, options, "overrideCacheControl")?;
+    result.override_content_disposition =
+        convert::read_string_field(env, options, "overrideContentDisposition")?;
+    result.checksum = false;
+    Ok(result)
 }
 
 pub(crate) fn make_reader_options(
@@ -107,78 +100,64 @@ pub(crate) fn make_reader_options(
     let content_length_hint =
         convert::read_non_negative_jlong_to_u64(env, options, "contentLengthHint")?;
     let prefetch = convert::read_non_negative_jint_to_usize(env, options, "prefetch")?;
-    Ok(opendal::options::ReaderOptions {
-        version: convert::read_string_field(env, options, "version")?,
-        if_match: convert::read_string_field(env, options, "ifMatch")?,
-        if_none_match: convert::read_string_field(env, options, "ifNoneMatch")?,
-        if_version_match: convert::read_string_field(env, options, "ifVersionMatch")?,
-        if_version_not_match: convert::read_string_field(env, options, "ifVersionNotMatch")?,
-        if_modified_since: convert::read_instant_field_to_timestamp(
-            env,
-            options,
-            "ifModifiedSince",
-        )?,
-        if_unmodified_since: convert::read_instant_field_to_timestamp(
-            env,
-            options,
-            "ifUnmodifiedSince",
-        )?,
-        content_length_hint,
-        concurrent,
-        chunk,
-        prefetch,
-        checksum: false,
-    })
+    let mut result = opendal::options::ReaderOptions::default();
+    result.version = convert::read_string_field(env, options, "version")?;
+    result.if_match = convert::read_string_field(env, options, "ifMatch")?;
+    result.if_none_match = convert::read_string_field(env, options, "ifNoneMatch")?;
+    result.if_version_match = convert::read_string_field(env, options, "ifVersionMatch")?;
+    result.if_version_not_match = convert::read_string_field(env, options, "ifVersionNotMatch")?;
+    result.if_modified_since =
+        convert::read_instant_field_to_timestamp(env, options, "ifModifiedSince")?;
+    result.if_unmodified_since =
+        convert::read_instant_field_to_timestamp(env, options, "ifUnmodifiedSince")?;
+    result.content_length_hint = content_length_hint;
+    result.concurrent = concurrent;
+    result.chunk = chunk;
+    result.prefetch = prefetch;
+    result.checksum = false;
+    Ok(result)
 }
 
 pub(crate) fn make_rename_options(
     env: &mut Env<'_>,
     options: &JObject,
 ) -> Result<opendal::options::RenameOptions> {
-    Ok(opendal::options::RenameOptions {
-        if_not_exists: convert::read_bool_field(env, options, "ifNotExists")?,
-    })
+    let mut result = opendal::options::RenameOptions::default();
+    result.if_not_exists = convert::read_bool_field(env, options, "ifNotExists")?;
+    Ok(result)
 }
 
 pub(crate) fn make_stat_options(
     env: &mut Env<'_>,
     options: &JObject,
 ) -> Result<opendal::options::StatOptions> {
-    Ok(opendal::options::StatOptions {
-        version: convert::read_string_field(env, options, "version")?,
-        if_match: convert::read_string_field(env, options, "ifMatch")?,
-        if_none_match: convert::read_string_field(env, options, "ifNoneMatch")?,
-        if_version_match: convert::read_string_field(env, options, "ifVersionMatch")?,
-        if_version_not_match: convert::read_string_field(env, options, "ifVersionNotMatch")?,
-        if_modified_since: convert::read_instant_field_to_timestamp(
-            env,
-            options,
-            "ifModifiedSince",
-        )?,
-        if_unmodified_since: convert::read_instant_field_to_timestamp(
-            env,
-            options,
-            "ifUnmodifiedSince",
-        )?,
-        override_content_type: convert::read_string_field(env, options, "overrideContentType")?,
-        override_cache_control: convert::read_string_field(env, options, "overrideCacheControl")?,
-        override_content_disposition: convert::read_string_field(
-            env,
-            options,
-            "overrideContentDisposition",
-        )?,
-        checksum: false,
-    })
+    let mut result = opendal::options::StatOptions::default();
+    result.version = convert::read_string_field(env, options, "version")?;
+    result.if_match = convert::read_string_field(env, options, "ifMatch")?;
+    result.if_none_match = convert::read_string_field(env, options, "ifNoneMatch")?;
+    result.if_version_match = convert::read_string_field(env, options, "ifVersionMatch")?;
+    result.if_version_not_match = convert::read_string_field(env, options, "ifVersionNotMatch")?;
+    result.if_modified_since =
+        convert::read_instant_field_to_timestamp(env, options, "ifModifiedSince")?;
+    result.if_unmodified_since =
+        convert::read_instant_field_to_timestamp(env, options, "ifUnmodifiedSince")?;
+    result.override_content_type = convert::read_string_field(env, options, "overrideContentType")?;
+    result.override_cache_control =
+        convert::read_string_field(env, options, "overrideCacheControl")?;
+    result.override_content_disposition =
+        convert::read_string_field(env, options, "overrideContentDisposition")?;
+    result.checksum = false;
+    Ok(result)
 }
 
 pub(crate) fn make_restore_options(
     env: &mut Env<'_>,
     options: &JObject,
 ) -> Result<opendal::options::RestoreOptions> {
-    Ok(opendal::options::RestoreOptions {
-        version: convert::read_string_field(env, options, "version")?,
-        if_not_exists: convert::read_bool_field(env, options, "ifNotExists")?,
-    })
+    let mut result = opendal::options::RestoreOptions::default();
+    result.version = convert::read_string_field(env, options, "version")?;
+    result.if_not_exists = convert::read_bool_field(env, options, "ifNotExists")?;
+    Ok(result)
 }
 
 pub(crate) fn make_write_options(
@@ -187,23 +166,23 @@ pub(crate) fn make_write_options(
 ) -> Result<opendal::options::WriteOptions> {
     let concurrent =
         convert::read_positive_jint_to_usize(env, options, "concurrent", ErrorKind::ConfigInvalid)?;
-    Ok(opendal::options::WriteOptions {
-        append: convert::read_bool_field(env, options, "append")?,
-        cache_control: convert::read_string_field(env, options, "cacheControl")?,
-        content_type: convert::read_string_field(env, options, "contentType")?,
-        content_disposition: convert::read_string_field(env, options, "contentDisposition")?,
-        content_encoding: convert::read_string_field(env, options, "contentEncoding")?,
-        content_language: convert::read_string_field(env, options, "contentLanguage")?,
-        user_metadata: convert::read_map_field(env, options, "userMetadata")?,
-        expires: convert::read_duration_field(env, options, "expires")?,
-        if_match: convert::read_string_field(env, options, "ifMatch")?,
-        if_none_match: convert::read_string_field(env, options, "ifNoneMatch")?,
-        if_version_match: convert::read_string_field(env, options, "ifVersionMatch")?,
-        if_version_not_match: convert::read_string_field(env, options, "ifVersionNotMatch")?,
-        if_not_exists: convert::read_bool_field(env, options, "ifNotExists")?,
-        if_not_changed: convert::read_metadata_condition_field(env, options, "ifNotChanged")?,
-        concurrent,
-        chunk: convert::read_jlong_field_to_usize(env, options, "chunk", ErrorKind::ConfigInvalid)?,
-        ..Default::default()
-    })
+    let mut result = opendal::options::WriteOptions::default();
+    result.append = convert::read_bool_field(env, options, "append")?;
+    result.cache_control = convert::read_string_field(env, options, "cacheControl")?;
+    result.content_type = convert::read_string_field(env, options, "contentType")?;
+    result.content_disposition = convert::read_string_field(env, options, "contentDisposition")?;
+    result.content_encoding = convert::read_string_field(env, options, "contentEncoding")?;
+    result.content_language = convert::read_string_field(env, options, "contentLanguage")?;
+    result.user_metadata = convert::read_map_field(env, options, "userMetadata")?;
+    result.expires = convert::read_duration_field(env, options, "expires")?;
+    result.if_match = convert::read_string_field(env, options, "ifMatch")?;
+    result.if_none_match = convert::read_string_field(env, options, "ifNoneMatch")?;
+    result.if_version_match = convert::read_string_field(env, options, "ifVersionMatch")?;
+    result.if_version_not_match = convert::read_string_field(env, options, "ifVersionNotMatch")?;
+    result.if_not_exists = convert::read_bool_field(env, options, "ifNotExists")?;
+    result.if_not_changed = convert::read_metadata_condition_field(env, options, "ifNotChanged")?;
+    result.concurrent = concurrent;
+    result.chunk =
+        convert::read_jlong_field_to_usize(env, options, "chunk", ErrorKind::ConfigInvalid)?;
+    Ok(result)
 }

@@ -1596,7 +1596,12 @@ public partial class Operator : SafeHandle
     /// Opens a read stream for the specified path.
     /// </summary>
     /// <param name="path">Target path in the configured backend.</param>
-    /// <param name="options">Optional read options. <see cref="ReadOptions.Limit"/> applies only to reads that return a buffer.</param>
+    /// <param name="options">
+    /// Optional read options. This method accepts but ignores the response header overrides
+    /// <see cref="ReadOptions.OverrideContentType"/>, <see cref="ReadOptions.OverrideCacheControl"/>,
+    /// and <see cref="ReadOptions.OverrideContentDisposition"/>. Read and ReadAsync forward them to OpenDAL.
+    /// <see cref="ReadOptions.Limit"/> applies only to reads that return a buffer.
+    /// </param>
     /// <returns>A readable stream over the given path.</returns>
     public unsafe OperatorInputStream OpenReadStream(
         string path,

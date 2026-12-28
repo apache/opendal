@@ -113,6 +113,11 @@ using var ms = new MemoryStream();
 reader.CopyTo(ms);
 ```
 
+`OpenReadStream` accepts but ignores three response header overrides in
+`ReadOptions` — `OverrideContentType`, `OverrideCacheControl`, and
+`OverrideContentDisposition`. `Read` and `ReadAsync` forward these options to
+OpenDAL. Support depends on the storage service.
+
 ## Stream a large upload
 
 `OpenWriteStream` returns an `OperatorOutputStream`. Write incrementally, then

@@ -20,6 +20,8 @@ import types
 import typing
 from typing import Any, SupportsIndex, final
 
+from typing_extensions import Buffer
+
 __all__ = ["AsyncFile", "File"]
 
 @final
@@ -383,14 +385,15 @@ class File:
         bool
             True if this file can be written to.
         """
-    def write(self, /, bs: bytes) -> int:
+    def write(self, /, bs: Buffer) -> int:
         """
         Write bytes to this file.
 
         Parameters
         ----------
-        bs : bytes
-            The bytes to write to the file.
+        bs : bytes-like object
+            A C-contiguous buffer. The writer retains `bytes` directly and
+            copies other buffers before starting I/O.
 
         Returns
         -------
@@ -399,6 +402,8 @@ class File:
 
         Raises
         ------
+        BufferError
+            If the buffer is not C-contiguous.
         ChecksumMismatch
             If checksum verification fails during the write. This error also
             inherits from `OSError`.

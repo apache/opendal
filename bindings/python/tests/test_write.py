@@ -421,16 +421,31 @@ def test_sync_writer_drop_releases_pending_owner(service_name):
 
 
 @pytest.mark.need_capability("write", "read", "delete")
-def test_sync_writer_preserves_bytes_only_input(operator):
+def test_sync_writer_rejects_invalid_buffers(operator):
     filename = f"test_input_{uuid4()}"
     expected = b"valid bytes"
     with operator.open(filename, "wb") as file:
-        for content in (bytearray(b"mutable"), memoryview(b"view"), [1, 2]):
+        for content in ("text", 3, [1, 2]):
             with pytest.raises(TypeError):
                 file.write(content)
+        with pytest.raises(BufferError):
+            file.write(memoryview(b"view")[::2])
         assert file.write(expected) == len(expected)
     assert operator.read(filename) == expected
     operator.delete(filename)
+
+
+@pytest.mark.need_capability("write", "read", "delete")
+def test_sync_writer_snapshots_mutable_buffer(operator):
+    filename = f"test_buffer_{uuid4()}"
+    data = bytearray(b"abcdefgh")
+    try:
+        with operator.open(filename, "wb") as file:
+            assert file.write(memoryview(data).cast("I")) == len(data)
+            data[:] = b"12345678"
+        assert operator.read(filename) == b"abcdefgh"
+    finally:
+        operator.delete(filename)
 
 
 @pytest.mark.need_capability("write", "read", "stat", "delete")

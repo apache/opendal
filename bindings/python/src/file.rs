@@ -31,11 +31,13 @@ use futures::FutureExt;
 use futures::SinkExt;
 use pyo3::IntoPyObjectExt;
 use pyo3::buffer::PyBuffer;
+use pyo3::exceptions::PyBufferError;
 use pyo3::exceptions::PyIOError;
 use pyo3::exceptions::PyValueError;
 use pyo3::ffi;
 use pyo3::types::PyBytes;
 use pyo3::types::PyInt;
+use pyo3::types::PyMemoryView;
 
 use crate::runtime::{check_runtime_process, future_into_py, get_runtime, runtime_is_inherited};
 use crate::*;
@@ -279,8 +281,9 @@ impl File {
     ///
     /// Parameters
     /// ----------
-    /// bs : bytes
-    ///     The bytes to write to the file.
+    /// bs : bytes-like object
+    ///     A C-contiguous buffer. The writer retains `bytes` directly and
+    ///     copies other buffers before starting I/O.
     ///
     /// Returns
     /// -------
@@ -289,11 +292,13 @@ impl File {
     ///
     /// Raises
     /// ------
+    /// BufferError
+    ///     If the buffer is not C-contiguous.
     /// ChecksumMismatch
     ///     If checksum verification fails during the write. This error also
     ///     inherits from `OSError`.
-    #[pyo3(signature = (bs: "bytes"))]
-    pub fn write(&mut self, py: Python<'_>, bs: &Bound<PyBytes>) -> PyResult<usize> {
+    #[pyo3(signature = (bs: "Buffer"))]
+    pub fn write(&mut self, py: Python<'_>, bs: &Bound<PyAny>) -> PyResult<usize> {
         let writer = match &mut self.0 {
             FileState::Reader(_) => {
                 return Err(PyIOError::new_err(
@@ -308,7 +313,17 @@ impl File {
             }
         };
 
-        let bs = py_bytes_like_into_buffer(bs.as_any())?;
+        let bs = if bs.is_instance_of::<PyBytes>() {
+            py_bytes_like_into_buffer(bs)?
+        } else {
+            // Protocol 5 can pass a typed PickleBuffer. Snapshot its raw bytes
+            // because the writer may retain them after write() returns.
+            let view = PyMemoryView::from(bs)?;
+            if !view.getattr("c_contiguous")?.is_truthy()? {
+                return Err(PyBufferError::new_err("buffer is not C-contiguous"));
+            }
+            py_bytes_like_into_buffer(&view.call_method0("tobytes")?)?
+        };
         let len = bs.len();
         if len == 0 {
             return Ok(0);

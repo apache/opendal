@@ -32,8 +32,8 @@ use crate::convert::{bytes_to_jbytearray, jstring_to_string};
 use crate::error::ThrowException;
 use crate::make_metadata;
 use crate::{
-    make_delete_options, make_entry, make_list_options, make_restore_options, make_stat_options,
-    make_write_options,
+    make_copy_options, make_delete_options, make_entry, make_list_options, make_restore_options,
+    make_stat_options, make_write_options,
 };
 
 /// # Safety
@@ -224,7 +224,27 @@ pub unsafe extern "system" fn Java_org_apache_opendal_Operator_copy<'local>(
 ) {
     env.with_env(|env| {
         let op_ref = unsafe { &*op };
-        intern_copy(env, op_ref, source_path, target_path)
+        intern_copy(env, op_ref, source_path, target_path, Default::default())
+    })
+    .resolve::<ThrowException>()
+}
+
+/// # Safety
+///
+/// This function should not be called before the Operator is ready.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_apache_opendal_Operator_copyWithOptions<'local>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    op: *const blocking::Operator,
+    source_path: JString<'local>,
+    target_path: JString<'local>,
+    options: JObject<'local>,
+) {
+    env.with_env(|env| {
+        let op_ref = unsafe { &*op };
+        let options = make_copy_options(env, &options)?;
+        intern_copy(env, op_ref, source_path, target_path, options)
     })
     .resolve::<ThrowException>()
 }
@@ -234,11 +254,12 @@ fn intern_copy<'local>(
     op: &blocking::Operator,
     source_path: JString<'local>,
     target_path: JString<'local>,
+    options: opendal::options::CopyOptions,
 ) -> Result<()> {
     let source_path = jstring_to_string(env, &source_path)?;
     let target_path = jstring_to_string(env, &target_path)?;
 
-    op.copy(&source_path, &target_path)?;
+    let _ = op.copy_options(&source_path, &target_path, options)?;
     Ok(())
 }
 

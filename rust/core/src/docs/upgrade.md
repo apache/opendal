@@ -97,8 +97,9 @@ simulated recursive deletion. `"a"` deletes the exact entry and the entire
 file `"a"`. Neither spelling deletes `"ab/"`. A recursive delete of `"/"` clears
 the contents of the configured root and keeps the root itself. This requires
 list access to enumerate its immediate children. Without list support, recursive
-deletion of the root returns `Unsupported`. Named targets do not acquire this
-additional requirement.
+deletion of the root returns `Unsupported`. Root cleanup also rejects conditions
+and version selectors with `Unsupported`. To target a particular file version
+or check a condition, delete the named file directly.
 
 For `opendal::Operator`, enable recursion on `delete_with`.
 

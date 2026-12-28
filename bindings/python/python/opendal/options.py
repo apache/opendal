@@ -1017,6 +1017,7 @@ class DeleteKwargs(TypedDict, total=False):
     coexisting file `"a"`. Neither form removes siblings such as `"ab/"`.
     Deleting `"/"` recursively clears the root but preserves the root itself.
     Clearing the root requires list access to its immediate children.
+    Root cleanup rejects conditions and version selectors as unsupported.
 
     With `true`, the operation raises `opendal.exceptions.Unsupported`
     when the service does not advertise

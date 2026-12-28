@@ -1889,6 +1889,7 @@ mod tests {
                             "Neither form removes siblings such as {@code \"ab/\"}.",
                             "Deleting {@code \"/\"} recursively clears the root but preserves the root itself.",
                             "Clearing the root requires list access to its immediate children.",
+                            "Root cleanup rejects conditions and version selectors as unsupported.",
                         ],
                     );
                     assert_field(

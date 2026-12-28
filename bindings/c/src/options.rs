@@ -705,6 +705,7 @@ impl opendal_delete_options {
     /// coexisting file `"a"`. Neither form removes siblings such as `"ab/"`.
     /// Deleting `"/"` recursively clears the root but preserves the root itself.
     /// Clearing the root requires list access to its immediate children.
+    /// Root cleanup rejects conditions and version selectors as unsupported.
     ///
     /// With `true`, the operation returns `OPENDAL_UNSUPPORTED`
     /// when the service does not advertise

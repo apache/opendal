@@ -45,7 +45,7 @@ public class DeleteOptions {
     /**
      * Whether to delete the target recursively.
      *
-     * <p>The default, {@code false}, deletes a single object. With {@code true}, {@code "a"} removes the exact entry and the entire {@code "a/"} tree. Use {@code "a/"} to preserve a coexisting file {@code "a"}. Neither form removes siblings such as {@code "ab/"}. Deleting {@code "/"} recursively clears the root but preserves the root itself. Clearing the root requires list access to its immediate children.
+     * <p>The default, {@code false}, deletes a single object. With {@code true}, {@code "a"} removes the exact entry and the entire {@code "a/"} tree. Use {@code "a/"} to preserve a coexisting file {@code "a"}. Neither form removes siblings such as {@code "ab/"}. Deleting {@code "/"} recursively clears the root but preserves the root itself. Clearing the root requires list access to its immediate children. Root cleanup rejects conditions and version selectors as unsupported.
      *
      * @see Capability#deleteWithRecursive
      */

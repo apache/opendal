@@ -115,8 +115,10 @@ deletes sibling prefixes such as `d0/`, `dd/`, or `d-foo`.
   present) and all descendants under `d/` (`k == "d" || k.starts_with("d/")`).
 - **`delete_with("/").recursive(true)`:** Deletes all entries inside the
   configured `root` while preserving `root` itself. This requires listing the
-  root's immediate children. Without list support the operation returns
-  `ErrorKind::Unsupported`. Named targets do not have this extra requirement.
+  root's immediate children. Clearing the root returns `ErrorKind::Unsupported`
+  without list support or when given a condition or version selector. OpenDAL
+  never applies a root condition or version to its children. Named targets do
+  not have these extra restrictions.
 
 Callers that want to delete objects matching a non-segment literal prefix
 (such as `"events/2026-12-"`) first collect paths from a recursive listing of

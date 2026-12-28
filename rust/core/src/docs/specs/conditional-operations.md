@@ -24,6 +24,11 @@ A version selector chooses the stored version an operation acts on. A version
 condition compares the version of the file checked by the condition. They are
 different concepts.
 
+Recursive deletion of the operator root preserves the root and deletes its
+children. A condition or version selector for the root cannot identify those
+children. After validating the options, OpenDAL rejects such a request with
+`Unsupported` before listing or deleting any child.
+
 For directories whose metadata OpenDAL simulates, an unconditional `stat` may
 infer a directory from its children. A conditional `stat` checks the stored
 marker at the exact directory path and returns `NotFound` if that marker is

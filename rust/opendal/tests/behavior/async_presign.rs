@@ -63,8 +63,8 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
 }
 
 /// Presign write should succeed.
-pub async fn test_presign_write(op: Operator) -> Result<()> {
-    let path = uuid::Uuid::new_v4().to_string();
+pub async fn test_presign_write(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = fixture.new_file_path();
     debug!("Generate a random file: {}", path);
     let (content, size) = gen_bytes(op.info().capability());
 
@@ -91,13 +91,12 @@ pub async fn test_presign_write(op: Operator) -> Result<()> {
     let meta = op.stat(&path).await.expect("stat must succeed");
     assert_eq!(meta.content_length(), size as u64);
 
-    op.delete(&path).await.expect("delete must succeed");
     Ok(())
 }
 
 /// A presigned PUT should store the metadata supplied when it was generated.
-async fn test_presign_write_with_metadata(op: Operator) -> Result<()> {
-    let path = TEST_FIXTURE.new_file_path();
+async fn test_presign_write_with_metadata(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = fixture.new_file_path();
     let content_type = "text/plain";
     let content_language = "fr-CA";
     let content_disposition = "attachment; filename=\"greeting.txt\"";
@@ -158,7 +157,7 @@ async fn test_presign_write_with_metadata(op: Operator) -> Result<()> {
     Ok(())
 }
 
-async fn test_presign_write_b2_headers(op: Operator) -> Result<()> {
+async fn test_presign_write_b2_headers(op: Operator, fixture: &mut Fixture) -> Result<()> {
     fn assert_header_values(headers: &http::HeaderMap, name: &str, expected: &[&str]) {
         let mut values: Vec<_> = headers
             .get_all(name)
@@ -169,7 +168,7 @@ async fn test_presign_write_b2_headers(op: Operator) -> Result<()> {
         assert_eq!(values, expected, "{name}");
     }
 
-    let path = uuid::Uuid::new_v4().to_string();
+    let path = fixture.new_file_path();
     let expire = Duration::from_secs(60);
     let default_request = op.presign_write(&path, expire).await?;
     assert_header_values(default_request.header(), "content-type", &["b2/x-auto"]);
@@ -263,8 +262,8 @@ async fn test_presign_write_b2_headers(op: Operator) -> Result<()> {
     Ok(())
 }
 
-pub async fn test_presign_stat(op: Operator) -> Result<()> {
-    let path = uuid::Uuid::new_v4().to_string();
+pub async fn test_presign_stat(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = fixture.new_file_path();
     debug!("Generate a random file: {}", path);
     let (content, size) = gen_bytes(op.info().capability());
     op.write(&path, content.clone())
@@ -288,13 +287,12 @@ pub async fn test_presign_stat(op: Operator) -> Result<()> {
         .expect("content length must be present");
     assert_eq!(content_length, size as u64);
 
-    op.delete(&path).await.expect("delete must succeed");
     Ok(())
 }
 
 // Presign read should read content successfully.
-pub async fn test_presign_read(op: Operator) -> Result<()> {
-    let path = uuid::Uuid::new_v4().to_string();
+pub async fn test_presign_read(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = fixture.new_file_path();
     debug!("Generate a random file: {}", path);
     let (content, size) = gen_bytes(op.info().capability());
 
@@ -320,13 +318,12 @@ pub async fn test_presign_read(op: Operator) -> Result<()> {
     assert_eq!(size, bs.len(), "read size");
     assert_eq!(sha256_digest(&bs), sha256_digest(&content), "read content");
 
-    op.delete(&path).await.expect("delete must succeed");
     Ok(())
 }
 
 /// A presigned read should return only the requested bytes.
-async fn test_presign_read_with_range(op: Operator) -> Result<()> {
-    let path = TEST_FIXTURE.new_file_path();
+async fn test_presign_read_with_range(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = fixture.new_file_path();
     op.write(&path, "abcdefgh").await?;
 
     let signed_req = op
@@ -351,8 +348,8 @@ async fn test_presign_read_with_range(op: Operator) -> Result<()> {
 }
 
 /// Presign delete should succeed.
-pub async fn test_presign_delete(op: Operator) -> Result<()> {
-    let path = uuid::Uuid::new_v4().to_string();
+pub async fn test_presign_delete(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = fixture.new_file_path();
     debug!("Generate a random file: {}", path);
     let (content, _size) = gen_bytes(op.info().capability());
     // create a file

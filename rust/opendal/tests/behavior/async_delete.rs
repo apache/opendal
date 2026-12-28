@@ -141,8 +141,8 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
 }
 
 /// Delete existing file should succeed.
-pub async fn test_delete_file(op: Operator) -> Result<()> {
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_delete_file(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let (path, content, _) = fixture.new_file(op.clone());
 
     op.write(&path, content).await.expect("write must succeed");
 
@@ -155,8 +155,8 @@ pub async fn test_delete_file(op: Operator) -> Result<()> {
 }
 
 /// Delete empty dir should succeed.
-pub async fn test_delete_empty_dir(op: Operator) -> Result<()> {
-    let path = TEST_FIXTURE.new_dir_path();
+pub async fn test_delete_empty_dir(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = fixture.new_dir_path();
 
     op.create_dir(&path).await.expect("create must succeed");
 
@@ -166,9 +166,9 @@ pub async fn test_delete_empty_dir(op: Operator) -> Result<()> {
 }
 
 /// Delete file with special chars should succeed.
-pub async fn test_delete_with_special_chars(op: Operator) -> Result<()> {
+pub async fn test_delete_with_special_chars(op: Operator, fixture: &mut Fixture) -> Result<()> {
     let path = format!("{} !@#$%^&()_+-=;',.txt", uuid::Uuid::new_v4());
-    let (path, content, _) = TEST_FIXTURE.new_file_with_path(op.clone(), &path);
+    let (path, content, _) = fixture.new_file_with_path(op.clone(), &path);
 
     op.write(&path, content).await.expect("write must succeed");
 
@@ -181,7 +181,7 @@ pub async fn test_delete_with_special_chars(op: Operator) -> Result<()> {
 }
 
 /// Delete not existing file should also succeed.
-pub async fn test_delete_not_existing(op: Operator) -> Result<()> {
+pub async fn test_delete_not_existing(op: Operator, _fixture: &mut Fixture) -> Result<()> {
     let path = uuid::Uuid::new_v4().to_string();
 
     op.delete(&path).await?;
@@ -190,8 +190,8 @@ pub async fn test_delete_not_existing(op: Operator) -> Result<()> {
 }
 
 /// Remove one file
-pub async fn test_remove_one_file(op: Operator) -> Result<()> {
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_remove_one_file(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let (path, content, _) = fixture.new_file(op.clone());
 
     op.write(&path, content.clone())
         .await
@@ -215,7 +215,7 @@ pub async fn test_remove_one_file(op: Operator) -> Result<()> {
 }
 
 /// Delete via stream.
-pub async fn test_delete_stream(op: Operator) -> Result<()> {
+pub async fn test_delete_stream(op: Operator, fixture: &mut Fixture) -> Result<()> {
     // Gdrive think that this test is an abuse of their service and redirect us
     // to an infinite loop. Let's ignore this test for gdrive.
     #[cfg(feature = "services-gdrive")]
@@ -224,13 +224,14 @@ pub async fn test_delete_stream(op: Operator) -> Result<()> {
     }
 
     let dir = uuid::Uuid::new_v4().to_string();
-    op.create_dir(&format!("{dir}/"))
+    op.create_dir(&fixture.track(format!("{dir}/")))
         .await
         .expect("create must succeed");
 
     let expected: Vec<_> = (0..100).collect();
     for path in expected.iter() {
-        op.write(&format!("{dir}/{path}"), "delete_stream").await?;
+        op.write(&fixture.track(format!("{dir}/{path}")), "delete_stream")
+            .await?;
     }
 
     let mut deleter = op.deleter().await?;
@@ -251,7 +252,10 @@ pub async fn test_delete_stream(op: Operator) -> Result<()> {
 }
 
 /// Spec: paths-and-directories#delete_withpathrecursivetrue
-pub async fn test_delete_recursive_path_boundaries(op: Operator) -> Result<()> {
+pub async fn test_delete_recursive_path_boundaries(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
     let coexist = op.info().hints().file_and_dir_coexist();
     let marker = op.info().capability().create_dir();
     for target in ["d", "d/"] {
@@ -260,16 +264,14 @@ pub async fn test_delete_recursive_path_boundaries(op: Operator) -> Result<()> {
         let siblings = ["dd/a", "d0/a", "d_other", "d-foo"];
         let children = ["d/a", "d/sub/b"];
         if marker {
-            TEST_FIXTURE.add_path(path("d/"));
-            op.create_dir(&path("d/")).await?;
+            op.create_dir(&fixture.track(path("d/"))).await?;
         }
         for name in children
             .into_iter()
             .chain(siblings)
             .chain(coexist.then_some("d"))
         {
-            TEST_FIXTURE.add_path(path(name));
-            op.write(&path(name), "contents").await?;
+            op.write(&fixture.track(path(name)), "contents").await?;
         }
 
         op.delete_with(&path(target)).recursive(true).await?;
@@ -291,14 +293,13 @@ pub async fn test_delete_recursive_path_boundaries(op: Operator) -> Result<()> {
     }
 
     let base = uuid::Uuid::new_v4();
-    let sibling = format!("{base}-other");
-    TEST_FIXTURE.add_path(sibling.clone());
+    let sibling = fixture.track(format!("{base}-other"));
     op.write(&sibling, "keep").await?;
     let target = base.to_string();
     op.delete_with(&target).recursive(true).await?;
     assert!(op.exists(&sibling).await?);
     for file in [target.clone(), format!("{target}/child")] {
-        TEST_FIXTURE.add_path(file.clone());
+        let file = fixture.track(file);
         op.write(&file, "remove").await?;
         op.delete_with(&target).recursive(true).await?;
         assert!(!op.exists(&file).await?);
@@ -308,14 +309,17 @@ pub async fn test_delete_recursive_path_boundaries(op: Operator) -> Result<()> {
 }
 
 /// Remove a directory and its descendants without deleting sibling prefixes.
-pub async fn test_delete_recursive_preserves_sibling_prefixes(op: Operator) -> Result<()> {
+pub async fn test_delete_recursive_preserves_sibling_prefixes(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
     let base = uuid::Uuid::new_v4();
     let directory = format!("{base}/a/");
     let descendants = [format!("{directory}b.txt"), format!("{directory}c/d.txt")];
     let sibling_file = format!("{base}/ab/e.txt");
 
     for path in descendants.iter().chain(std::iter::once(&sibling_file)) {
-        TEST_FIXTURE.add_path(path.clone());
+        fixture.track(path.clone());
         op.write(path, "recursive delete").await?;
     }
 
@@ -347,15 +351,18 @@ pub async fn test_delete_recursive_preserves_sibling_prefixes(op: Operator) -> R
 /// and a directory prefix simultaneously (e.g., S3). Services with real
 /// directory semantics (e.g., git-based repos) cannot support this
 /// because a path cannot be both a file and a directory.
-pub async fn test_delete_recursive_with_existing_prefix_object(op: Operator) -> Result<()> {
-    let parent = uuid::Uuid::new_v4().to_string();
+pub async fn test_delete_recursive_with_existing_prefix_object(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
+    let parent = fixture.new_file_path();
     let (content, _) = gen_bytes(op.info().capability());
     op.write(&parent, content)
         .await
         .expect("write must succeed");
 
     for child in ["a", "a/b", "a/c", "a/b/e"] {
-        let path = format!("{parent}/{child}");
+        let path = fixture.track(format!("{parent}/{child}"));
         let (content, _) = gen_bytes(op.info().capability());
         op.write(&path, content).await.expect("write must succeed");
     }
@@ -374,8 +381,8 @@ pub async fn test_delete_recursive_with_existing_prefix_object(op: Operator) -> 
     Ok(())
 }
 
-pub async fn test_delete_with_version(op: Operator) -> Result<()> {
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_delete_with_version(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let (path, content, _) = fixture.new_file(op.clone());
 
     op.write(path.as_str(), content)
         .await
@@ -406,8 +413,11 @@ pub async fn test_delete_with_version(op: Operator) -> Result<()> {
     Ok(())
 }
 
-pub async fn test_delete_with_version_keeps_newer_object(op: Operator) -> Result<()> {
-    let (path, old_content, _) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_delete_with_version_keeps_newer_object(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
+    let (path, old_content, _) = fixture.new_file(op.clone());
     op.write(path.as_str(), old_content)
         .await
         .expect("write must success");
@@ -450,9 +460,12 @@ pub async fn test_delete_with_version_keeps_newer_object(op: Operator) -> Result
     Ok(())
 }
 
-pub async fn test_delete_with_not_existing_version(op: Operator) -> Result<()> {
+pub async fn test_delete_with_not_existing_version(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
     // retrieve a valid version
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+    let (path, content, _) = fixture.new_file(op.clone());
     op.write(path.as_str(), content)
         .await
         .expect("write must success");
@@ -464,7 +477,7 @@ pub async fn test_delete_with_not_existing_version(op: Operator) -> Result<()> {
         .expect("must have stat")
         .to_string();
 
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+    let (path, content, _) = fixture.new_file(op.clone());
     op.write(path.as_str(), content)
         .await
         .expect("write must success");
@@ -477,7 +490,10 @@ pub async fn test_delete_with_not_existing_version(op: Operator) -> Result<()> {
     Ok(())
 }
 
-pub async fn test_batch_delete_with_version_keeps_newer_objects(op: Operator) -> Result<()> {
+pub async fn test_batch_delete_with_version_keeps_newer_objects(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
     let mut cap = op.info().capability();
     cap = cap.with_delete_max_size(Some(2));
     let op = op.layer(CapabilityOverrideLayer::new(move |_| cap));
@@ -485,7 +501,7 @@ pub async fn test_batch_delete_with_version_keeps_newer_objects(op: Operator) ->
     let mut files = Vec::new();
     let mut deletes = Vec::new();
     for _ in 0..2 {
-        let (path, old_content, _) = TEST_FIXTURE.new_file(op.clone());
+        let (path, old_content, _) = fixture.new_file(op.clone());
         op.write(path.as_str(), old_content)
             .await
             .expect("write must succeed");
@@ -523,7 +539,7 @@ pub async fn test_batch_delete_with_version_keeps_newer_objects(op: Operator) ->
     Ok(())
 }
 
-pub async fn test_delete_with_recursive_basic(op: Operator) -> Result<()> {
+pub async fn test_delete_with_recursive_basic(op: Operator, fixture: &mut Fixture) -> Result<()> {
     let base = format!("delete_recursive_{}/", uuid::Uuid::new_v4());
 
     let files = [
@@ -533,6 +549,7 @@ pub async fn test_delete_with_recursive_basic(op: Operator) -> Result<()> {
     ];
 
     for path in &files {
+        fixture.track(path.clone());
         op.write(path, "delete recursive").await?;
     }
 
@@ -551,68 +568,67 @@ pub async fn test_delete_with_recursive_basic(op: Operator) -> Result<()> {
     Ok(())
 }
 
-pub async fn test_delete_with_recursive_preserves_versions(op: Operator) -> Result<()> {
+pub async fn test_delete_with_recursive_preserves_versions(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
     let prefix = format!("delete_recursive_versions_{}/", uuid::Uuid::new_v4());
     let path = format!("{prefix}nested/file.txt");
+    fixture.defer(cleanup_recursive_delete_versions(
+        op.clone(),
+        prefix.clone(),
+        path.clone(),
+    ));
     let older_bytes = "older version";
     let live_bytes = "version live before recursive delete";
-    let checks = async {
-        let older_metadata = op.write(&path, older_bytes).await?;
-        let older = older_metadata
-            .version()
-            .context("the older upload must return its generation")?;
-        let live_metadata = op.write(&path, live_bytes).await?;
-        let live = live_metadata
-            .version()
-            .context("the live upload must return its generation")?;
-        ensure!(older != live, "uploads must have distinct generations");
-        ensure!(
-            op.stat(&path).await?.version() == Some(live),
-            "the second upload must be live before deletion"
-        );
-        let older_before = op
+    let older_metadata = op.write(&path, older_bytes).await?;
+    let older = older_metadata
+        .version()
+        .context("the older upload must return its generation")?;
+    let live_metadata = op.write(&path, live_bytes).await?;
+    let live = live_metadata
+        .version()
+        .context("the live upload must return its generation")?;
+    ensure!(older != live, "uploads must have distinct generations");
+    ensure!(
+        op.stat(&path).await?.version() == Some(live),
+        "the second upload must be live before deletion"
+    );
+    let older_before = op
+        .read_with(&path)
+        .version(older)
+        .await
+        .context("the GCS fixture must retain older generations after overwrite")?;
+    ensure!(older_before.to_bytes() == older_bytes, "older bytes differ");
+
+    op.delete_with(&prefix).recursive(true).await?;
+    ensure!(
+        op.list_with(&prefix).recursive(true).await?.is_empty(),
+        "ordinary listing must be empty after recursive deletion"
+    );
+    ensure!(!op.exists(&path).await?, "the live path must be absent");
+    for (version, expected) in [(older, older_bytes), (live, live_bytes)] {
+        let body = op
             .read_with(&path)
-            .version(older)
+            .version(version)
             .await
-            .context("the GCS fixture must retain older generations after overwrite")?;
-        ensure!(older_before.to_bytes() == older_bytes, "older bytes differ");
-
-        op.delete_with(&prefix).recursive(true).await?;
+            .with_context(|| format!("generation {version} must remain readable"))?;
         ensure!(
-            op.list_with(&prefix).recursive(true).await?.is_empty(),
-            "ordinary listing must be empty after recursive deletion"
+            body.to_bytes() == expected,
+            "generation {version} changed bytes"
         );
-        ensure!(!op.exists(&path).await?, "the live path must be absent");
-        for (version, expected) in [(older, older_bytes), (live, live_bytes)] {
-            let body = op
-                .read_with(&path)
-                .version(version)
-                .await
-                .with_context(|| format!("generation {version} must remain readable"))?;
-            ensure!(
-                body.to_bytes() == expected,
-                "generation {version} changed bytes"
-            );
-        }
-        Ok(())
     }
-    .await;
-
-    let cleanup = cleanup_recursive_delete_versions(&op, &prefix, &path).await;
-    match (checks, cleanup) {
-        (Err(check), Err(cleanup)) => {
-            anyhow::bail!(
-                "recursive delete check failed: {check:#}\nfixture cleanup failed: {cleanup:#}"
-            )
-        }
-        (checks, cleanup) => checks.and(cleanup),
-    }
+    Ok(())
 }
 
-async fn cleanup_recursive_delete_versions(op: &Operator, prefix: &str, path: &str) -> Result<()> {
+async fn cleanup_recursive_delete_versions(
+    op: Operator,
+    prefix: String,
+    path: String,
+) -> Result<()> {
     // A failed write or a retried request can leave generations that the writer
     // did not return. Validate the full owned inventory before deleting any.
-    let entries = op.list_with(prefix).recursive(true).versions(true).await?;
+    let entries = op.list_with(&prefix).recursive(true).versions(true).await?;
     let mut versions = Vec::with_capacity(entries.len());
     for entry in &entries {
         ensure!(
@@ -628,11 +644,11 @@ async fn cleanup_recursive_delete_versions(op: &Operator, prefix: &str, path: &s
 
     let mut failures = Vec::new();
     for version in versions {
-        if let Err(err) = op.delete_with(path).version(version).await {
+        if let Err(err) = op.delete_with(&path).version(version).await {
             failures.push(format!("deleting generation {version}: {err:#}"));
         }
     }
-    match op.list_with(prefix).recursive(true).versions(true).await {
+    match op.list_with(&prefix).recursive(true).versions(true).await {
         Ok(entries) if entries.is_empty() => {}
         Ok(entries) => failures.push(format!(
             "{} entries remain in the fixture version inventory",
@@ -647,9 +663,12 @@ async fn cleanup_recursive_delete_versions(op: &Operator, prefix: &str, path: &s
 }
 
 /// A missing path must not prevent deletion of another file in the same batch.
-pub async fn test_batch_delete_with_missing_path(op: Operator) -> Result<()> {
-    let existing = TEST_FIXTURE.new_file_path();
-    let missing = TEST_FIXTURE.new_file_path();
+pub async fn test_batch_delete_with_missing_path(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
+    let existing = fixture.new_file_path();
+    let missing = fixture.new_file_path();
     op.write(&existing, "batch delete").await?;
     assert!(op.exists(&existing).await?, "{existing} should exist");
     assert!(!op.exists(&missing).await?, "{missing} should be absent");
@@ -665,14 +684,14 @@ pub async fn test_batch_delete_with_missing_path(op: Operator) -> Result<()> {
     Ok(())
 }
 
-pub async fn test_batch_delete(op: Operator) -> Result<()> {
+pub async fn test_batch_delete(op: Operator, fixture: &mut Fixture) -> Result<()> {
     let mut cap = op.info().capability();
     cap = cap.with_delete_max_size(Some(2));
     let op = op.layer(CapabilityOverrideLayer::new(move |_| cap));
 
     let mut files = Vec::new();
     for _ in 0..5 {
-        let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+        let (path, content, _) = fixture.new_file(op.clone());
         op.write(path.as_str(), content)
             .await
             .expect("write must succeed");
@@ -692,14 +711,14 @@ pub async fn test_batch_delete(op: Operator) -> Result<()> {
     Ok(())
 }
 
-pub async fn test_batch_delete_with_version(op: Operator) -> Result<()> {
+pub async fn test_batch_delete_with_version(op: Operator, fixture: &mut Fixture) -> Result<()> {
     let mut cap = op.info().capability();
     cap = cap.with_delete_max_size(Some(2));
     let op = op.layer(CapabilityOverrideLayer::new(move |_| cap));
 
     let mut files = Vec::new();
     for _ in 0..5 {
-        let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+        let (path, content, _) = fixture.new_file(op.clone());
         op.write(path.as_str(), content)
             .await
             .expect("write must succeed");
@@ -731,8 +750,8 @@ pub async fn test_batch_delete_with_version(op: Operator) -> Result<()> {
 }
 
 /// Delete with a matching `If-Match` ETag should succeed and remove the object.
-pub async fn test_delete_with_if_match_match(op: Operator) -> Result<()> {
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_delete_with_if_match_match(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let (path, content, _) = fixture.new_file(op.clone());
     op.write(&path, content).await.expect("write must succeed");
 
     let meta = op.stat(&path).await.expect("stat must succeed");
@@ -747,8 +766,8 @@ pub async fn test_delete_with_if_match_match(op: Operator) -> Result<()> {
 
 /// Delete with a stale `If-Match` ETag should fail with
 /// [`ErrorKind::ConditionNotMatch`] and leave the replacement intact.
-pub async fn test_delete_with_if_match_mismatch(op: Operator) -> Result<()> {
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_delete_with_if_match_mismatch(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let (path, content, _) = fixture.new_file(op.clone());
     op.write(&path, content).await.expect("write must succeed");
 
     let stale_etag = op
@@ -771,18 +790,16 @@ pub async fn test_delete_with_if_match_mismatch(op: Operator) -> Result<()> {
     assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
     assert_eq!(op.read(&path).await?.to_bytes(), replacement.as_bytes());
 
-    op.delete(&path).await?;
-
     Ok(())
 }
 
 /// Batch delete should apply each entry's `If-Match` condition independently.
-pub async fn test_batch_delete_with_if_match(op: Operator) -> Result<()> {
+pub async fn test_batch_delete_with_if_match(op: Operator, fixture: &mut Fixture) -> Result<()> {
     let mut cap = op.info().capability();
     cap = cap.with_delete_max_size(Some(2));
     let op = op.layer(CapabilityOverrideLayer::new(move |_| cap));
 
-    let (matching_path, matching_content, _) = TEST_FIXTURE.new_file(op.clone());
+    let (matching_path, matching_content, _) = fixture.new_file(op.clone());
     op.write(&matching_path, matching_content)
         .await
         .expect("write must succeed");
@@ -794,7 +811,7 @@ pub async fn test_batch_delete_with_if_match(op: Operator) -> Result<()> {
         .expect("etag must be present")
         .to_string();
 
-    let (stale_path, stale_content, _) = TEST_FIXTURE.new_file(op.clone());
+    let (stale_path, stale_content, _) = fixture.new_file(op.clone());
     op.write(&stale_path, stale_content)
         .await
         .expect("write must succeed");
@@ -832,14 +849,12 @@ pub async fn test_batch_delete_with_if_match(op: Operator) -> Result<()> {
         replacement.as_bytes()
     );
 
-    op.delete(&stale_path).await?;
-
     Ok(())
 }
 
 /// A matching delete condition requires a live target.
-pub async fn test_delete_with_if_match_missing(op: Operator) -> Result<()> {
-    let path = TEST_FIXTURE.new_file_path();
+pub async fn test_delete_with_if_match_missing(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = fixture.new_file_path();
     let err = op
         .delete_with(&path)
         .if_match("\"missing-etag\"")
@@ -850,8 +865,8 @@ pub async fn test_delete_with_if_match_missing(op: Operator) -> Result<()> {
 }
 
 /// Delete with `If-None-Match` should reject equality and accept inequality or absence.
-pub async fn test_delete_with_if_none_match(op: Operator) -> Result<()> {
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_delete_with_if_none_match(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let (path, content, _) = fixture.new_file(op.clone());
     op.write(&path, content).await?;
     let etag = op
         .stat(&path)
@@ -877,14 +892,17 @@ pub async fn test_delete_with_if_none_match(op: Operator) -> Result<()> {
 }
 
 /// Batch delete should preserve a successful non-match condition on a missing target.
-pub async fn test_batch_delete_with_if_none_match(op: Operator) -> Result<()> {
+pub async fn test_batch_delete_with_if_none_match(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
     let mut cap = op.info().capability();
     cap = cap.with_delete_max_size(Some(2));
     let op = op.layer(CapabilityOverrideLayer::new(move |_| cap));
 
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+    let (path, content, _) = fixture.new_file(op.clone());
     op.write(&path, content).await?;
-    let missing_path = TEST_FIXTURE.new_file_path();
+    let missing_path = fixture.new_file_path();
 
     op.delete_iter([
         (path.clone(), {
@@ -905,9 +923,9 @@ pub async fn test_batch_delete_with_if_none_match(op: Operator) -> Result<()> {
 }
 
 /// Version match should require equality with the current live target version.
-pub async fn test_delete_with_if_version_match(op: Operator) -> Result<()> {
+pub async fn test_delete_with_if_version_match(op: Operator, fixture: &mut Fixture) -> Result<()> {
     let cap = op.info().capability();
-    let path = TEST_FIXTURE.new_file_path();
+    let path = fixture.new_file_path();
     let (first, _) = gen_bytes(cap);
     let (second, _) = gen_bytes(cap);
     assert_ne!(first, second);
@@ -946,9 +964,12 @@ pub async fn test_delete_with_if_version_match(op: Operator) -> Result<()> {
 }
 
 /// Version non-match should accept a different or missing live target version.
-pub async fn test_delete_with_if_version_not_match(op: Operator) -> Result<()> {
+pub async fn test_delete_with_if_version_not_match(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
     let cap = op.info().capability();
-    let path = TEST_FIXTURE.new_file_path();
+    let path = fixture.new_file_path();
     let (first, _) = gen_bytes(cap);
     let (second, _) = gen_bytes(cap);
     assert_ne!(first, second);
@@ -983,9 +1004,9 @@ pub async fn test_delete_with_if_version_not_match(op: Operator) -> Result<()> {
 }
 
 /// `if_not_changed` should reject stale metadata and accept the current state.
-pub async fn test_delete_if_not_changed(op: Operator) -> Result<()> {
+pub async fn test_delete_if_not_changed(op: Operator, fixture: &mut Fixture) -> Result<()> {
     let cap = op.info().capability();
-    let path = TEST_FIXTURE.new_file_path();
+    let path = fixture.new_file_path();
     let (first, _) = gen_bytes(cap);
     let (second, _) = gen_bytes(cap);
     assert_ne!(first, second);
@@ -1015,8 +1036,8 @@ pub async fn test_delete_if_not_changed(op: Operator) -> Result<()> {
 }
 
 /// `Deleter` should lower `if_not_changed` before passing a delete to the raw queue.
-pub async fn test_deleter_if_not_changed(op: Operator) -> Result<()> {
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_deleter_if_not_changed(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let (path, content, _) = fixture.new_file(op.clone());
     op.write(&path, content).await?;
     let expected = op.stat(&path).await?;
 

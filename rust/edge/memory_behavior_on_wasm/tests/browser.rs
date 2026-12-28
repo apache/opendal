@@ -42,8 +42,6 @@ mod async_write;
 
 wasm_bindgen_test_configure!(run_in_browser);
 
-static TEST_FIXTURE: Fixture = Fixture::new();
-
 struct BrowserExecutor;
 
 impl Execute for BrowserExecutor {
@@ -231,12 +229,11 @@ async fn memory_behavior() {
             continue;
         }
         console_log!("behavior::{name}");
-        (case.run)(op.clone()).await.unwrap_or_else(|err| {
+        run_case(op.clone(), case.run).await.unwrap_or_else(|err| {
             panic!(
                 "behavior::{name} ({}) failed: {err:#}",
                 case.spec.unwrap_or("legacy")
             )
         });
     }
-    TEST_FIXTURE.cleanup(op).await;
 }

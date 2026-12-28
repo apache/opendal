@@ -26,8 +26,8 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
 }
 
 /// Create dir with dir path should succeed.
-pub async fn test_create_dir(op: Operator) -> Result<()> {
-    let path = TEST_FIXTURE.new_dir_path();
+pub async fn test_create_dir(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = fixture.new_dir_path();
 
     op.create_dir(path.trim_end_matches('/')).await?;
 

@@ -19,7 +19,7 @@ use anyhow::Result;
 
 use crate::*;
 
-type BlockingCase = Case<fn(blocking::Operator) -> Result<()>>;
+type BlockingCase = Case<fn(blocking::Operator, &mut Fixture) -> Result<()>>;
 
 pub fn tests(op: &Operator) -> [BlockingCase; 2] {
     let cap = op.info().capability();
@@ -40,10 +40,13 @@ pub fn tests(op: &Operator) -> [BlockingCase; 2] {
     ]
 }
 
-pub fn test_blocking_compose_ordered_sources(op: blocking::Operator) -> Result<()> {
-    let first = TEST_FIXTURE.new_file_path();
-    let second = TEST_FIXTURE.new_file_path();
-    let target = TEST_FIXTURE.new_file_path();
+pub fn test_blocking_compose_ordered_sources(
+    op: blocking::Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
+    let first = fixture.new_file_path();
+    let second = fixture.new_file_path();
+    let target = fixture.new_file_path();
 
     op.write(&first, "a")?;
     op.write(&second, "bc")?;
@@ -55,9 +58,12 @@ pub fn test_blocking_compose_ordered_sources(op: blocking::Operator) -> Result<(
     Ok(())
 }
 
-pub fn test_blocking_compose_with_stale_version(op: blocking::Operator) -> Result<()> {
-    let source = TEST_FIXTURE.new_file_path();
-    let target = TEST_FIXTURE.new_file_path();
+pub fn test_blocking_compose_with_stale_version(
+    op: blocking::Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
+    let source = fixture.new_file_path();
+    let target = fixture.new_file_path();
 
     op.write(&source, "new")?;
     op.write(&target, "old")?;

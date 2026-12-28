@@ -43,8 +43,6 @@ use opendal::tests::init_test_service;
 use opendal::*;
 use tokio::time::{Instant, sleep};
 
-pub static TEST_FIXTURE: Fixture = Fixture::new();
-
 impl<F: Send + 'static> Case<F> {
     fn into_trial(self, execute: impl FnOnce(F) -> anyhow::Result<()> + Send + 'static) -> Trial {
         let name = format!("behavior::{}", self.name);
@@ -132,17 +130,21 @@ fn main() -> anyhow::Result<()> {
         .into_iter()
         .map(|case| {
             let op = op.clone();
-            case.into_trial(move |run| TEST_RUNTIME.block_on(run(op)))
+            case.into_trial(move |run| TEST_RUNTIME.block_on(run_case(op, run)))
         })
         .collect::<Vec<_>>();
     tests.extend(blocking_compose::tests(&op).map(|case| {
         let op = op.clone();
         case.into_trial(move |run| {
-            let op = {
+            let blocking = {
                 let _guard = TEST_RUNTIME.enter();
-                blocking::Operator::new(op)?
+                blocking::Operator::new(op.clone())?
             };
-            run(op)
+            let mut fixture = Fixture::default();
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                run(blocking, &mut fixture)
+            }));
+            TEST_RUNTIME.block_on(fixture.finish(&op, result))
         })
     }));
 
@@ -154,8 +156,6 @@ fn main() -> anyhow::Result<()> {
 
     let conclusion = libtest_mimic::run(&args, tests);
 
-    // Cleanup the fixtures.
-    TEST_RUNTIME.block_on(TEST_FIXTURE.cleanup(op.clone()));
     drop(op);
 
     conclusion.exit()

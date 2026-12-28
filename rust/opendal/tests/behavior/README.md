@@ -27,6 +27,16 @@ ignored subset. A case with unmet requirements stays ignored during
 `--ignored` and `--include-ignored` runs. The browser suite logs these cases
 as ignored and runs the supported cases inside `memory_behavior`.
 
+Each case receives its own `&mut Fixture`. Allocate paths with `new_file_path` or
+`new_dir_path`. For custom names, call `fixture.track` before the first mutation
+and use a unique top-level name. The fixture owns the path and its parent
+directories. Never register the service root or shared input files.
+
+The runner awaits cleanup on success, error, and unwinding panic. With delete
+support it removes children before parents. Use `fixture.defer` for version
+inventories that need explicit deletion. Keep deletes under test and their
+assertions in the case. Cleanup failures fail the case.
+
 ### Setup-specific skips
 
 The shared suite assumes strong consistency. Eventually consistent backends declare affected cases in setup-level `OPENDAL_TEST_SKIP` and test their own convergence in `rust/services/<svc>/tests/live.rs`.

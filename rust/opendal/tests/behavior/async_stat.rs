@@ -103,8 +103,8 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
 }
 
 /// Stat existing file should return metadata
-pub async fn test_stat_file(op: Operator) -> Result<()> {
-    let (path, content, size) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_stat_file(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let (path, content, size) = fixture.new_file(op.clone());
 
     op.write(&path, content).await.expect("write must succeed");
 
@@ -123,8 +123,8 @@ pub async fn test_stat_file(op: Operator) -> Result<()> {
 }
 
 /// Stat existing file should return metadata
-pub async fn test_stat_dir(op: Operator) -> Result<()> {
-    let path = TEST_FIXTURE.new_dir_path();
+pub async fn test_stat_dir(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = fixture.new_dir_path();
 
     op.create_dir(&path).await.expect("write must succeed");
 
@@ -142,11 +142,10 @@ pub async fn test_stat_dir(op: Operator) -> Result<()> {
 }
 
 /// Stat the parent dir of existing dir should return metadata
-pub async fn test_stat_nested_parent_dir(op: Operator) -> Result<()> {
+pub async fn test_stat_nested_parent_dir(op: Operator, fixture: &mut Fixture) -> Result<()> {
     let parent = format!("{}", uuid::Uuid::new_v4());
     let file = format!("{}", uuid::Uuid::new_v4());
-    let (path, content, _) =
-        TEST_FIXTURE.new_file_with_path(op.clone(), &format!("{parent}/{file}"));
+    let (path, content, _) = fixture.new_file_with_path(op.clone(), &format!("{parent}/{file}"));
 
     op.write(&path, content.clone())
         .await
@@ -159,9 +158,9 @@ pub async fn test_stat_nested_parent_dir(op: Operator) -> Result<()> {
 }
 
 /// Stat existing file with special chars should return metadata
-pub async fn test_stat_with_special_chars(op: Operator) -> Result<()> {
+pub async fn test_stat_with_special_chars(op: Operator, fixture: &mut Fixture) -> Result<()> {
     let path = format!("{} !@#$%^&()_+-=;',.txt", uuid::Uuid::new_v4());
-    let (path, content, size) = TEST_FIXTURE.new_file_with_path(op.clone(), &path);
+    let (path, content, size) = fixture.new_file_with_path(op.clone(), &path);
 
     op.write(&path, content).await.expect("write must succeed");
 
@@ -173,8 +172,8 @@ pub async fn test_stat_with_special_chars(op: Operator) -> Result<()> {
 }
 
 /// Stat not cleaned path should also succeed.
-pub async fn test_stat_not_cleaned_path(op: Operator) -> Result<()> {
-    let (path, content, size) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_stat_not_cleaned_path(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let (path, content, size) = fixture.new_file(op.clone());
 
     op.write(&path, content).await.expect("write must succeed");
 
@@ -186,7 +185,7 @@ pub async fn test_stat_not_cleaned_path(op: Operator) -> Result<()> {
 }
 
 /// Stat not exist file should return NotFound
-pub async fn test_stat_not_exist(op: Operator) -> Result<()> {
+pub async fn test_stat_not_exist(op: Operator, _fixture: &mut Fixture) -> Result<()> {
     let path = uuid::Uuid::new_v4().to_string();
 
     // Stat not exist file should return NotFound.
@@ -205,8 +204,8 @@ pub async fn test_stat_not_exist(op: Operator) -> Result<()> {
 }
 
 /// Stat with if_match should succeed, else get a ConditionNotMatch error.
-pub async fn test_stat_with_if_match(op: Operator) -> Result<()> {
-    let (path, content, size) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_stat_with_if_match(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let (path, content, size) = fixture.new_file(op.clone());
 
     op.write(&path, content.clone())
         .await
@@ -226,7 +225,7 @@ pub async fn test_stat_with_if_match(op: Operator) -> Result<()> {
         .await;
     assert!(result.is_ok());
 
-    let missing = TEST_FIXTURE.new_file_path();
+    let missing = fixture.new_file_path();
     let err = op
         .stat_with(&missing)
         .if_match(meta.etag().expect("etag must exist"))
@@ -238,8 +237,8 @@ pub async fn test_stat_with_if_match(op: Operator) -> Result<()> {
 }
 
 /// Stat with if_none_match should succeed, else get a ConditionNotMatch.
-pub async fn test_stat_with_if_none_match(op: Operator) -> Result<()> {
-    let (path, content, size) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_stat_with_if_none_match(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let (path, content, size) = fixture.new_file(op.clone());
 
     op.write(&path, content.clone())
         .await
@@ -263,7 +262,7 @@ pub async fn test_stat_with_if_none_match(op: Operator) -> Result<()> {
     assert_eq!(res.mode(), meta.mode());
     assert_eq!(res.content_length(), meta.content_length());
 
-    let missing = TEST_FIXTURE.new_file_path();
+    let missing = fixture.new_file_path();
     let err = op
         .stat_with(&missing)
         .if_none_match(meta.etag().expect("etag must exist"))
@@ -275,9 +274,9 @@ pub async fn test_stat_with_if_none_match(op: Operator) -> Result<()> {
 }
 
 /// Version preconditions should compare against the current live object version.
-pub async fn test_stat_with_version_conditions(op: Operator) -> Result<()> {
+pub async fn test_stat_with_version_conditions(op: Operator, fixture: &mut Fixture) -> Result<()> {
     let cap = op.info().capability();
-    let path = TEST_FIXTURE.new_file_path();
+    let path = fixture.new_file_path();
     let (first, _) = gen_bytes(cap);
     let (second, _) = gen_bytes(cap);
     assert_ne!(first, second);
@@ -313,7 +312,7 @@ pub async fn test_stat_with_version_conditions(op: Operator) -> Result<()> {
         .expect_err("equal version non-match must fail");
     assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
 
-    let missing = TEST_FIXTURE.new_file_path();
+    let missing = fixture.new_file_path();
     for result in [
         op.stat_with(&missing).if_version_match(&current).await,
         op.stat_with(&missing).if_version_not_match(&current).await,
@@ -328,8 +327,8 @@ pub async fn test_stat_with_version_conditions(op: Operator) -> Result<()> {
 }
 
 /// Stat file with if_modified_since should succeed, otherwise get a ConditionNotMatch error.
-pub async fn test_stat_with_if_modified_since(op: Operator) -> Result<()> {
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_stat_with_if_modified_since(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let (path, content, _) = fixture.new_file(op.clone());
 
     op.write(&path, content.clone())
         .await
@@ -350,7 +349,7 @@ pub async fn test_stat_with_if_modified_since(op: Operator) -> Result<()> {
     assert!(res.is_err());
     assert_eq!(res.err().unwrap().kind(), ErrorKind::ConditionNotMatch);
 
-    let missing = TEST_FIXTURE.new_file_path();
+    let missing = fixture.new_file_path();
     let err = op
         .stat_with(&missing)
         .if_modified_since(since)
@@ -362,8 +361,8 @@ pub async fn test_stat_with_if_modified_since(op: Operator) -> Result<()> {
 }
 
 /// Stat file with if_unmodified_since should succeed, otherwise get a ConditionNotMatch error.
-pub async fn test_stat_with_if_unmodified_since(op: Operator) -> Result<()> {
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_stat_with_if_unmodified_since(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let (path, content, _) = fixture.new_file(op.clone());
 
     op.write(&path, content.clone())
         .await
@@ -384,7 +383,7 @@ pub async fn test_stat_with_if_unmodified_since(op: Operator) -> Result<()> {
     let res = op.stat_with(&path).if_unmodified_since(since).await?;
     assert_eq!(res.last_modified(), meta.last_modified());
 
-    let missing = TEST_FIXTURE.new_file_path();
+    let missing = fixture.new_file_path();
     let err = op
         .stat_with(&missing)
         .if_unmodified_since(since)
@@ -396,12 +395,15 @@ pub async fn test_stat_with_if_unmodified_since(op: Operator) -> Result<()> {
 }
 
 /// Stat file with override-cache-control should succeed.
-pub async fn test_stat_with_override_cache_control(op: Operator) -> Result<()> {
+pub async fn test_stat_with_override_cache_control(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
     if !(uses_s3_presign(&op) || matches!(op.info().scheme(), "b2" | "oss")) {
         return Ok(());
     }
 
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+    let (path, content, _) = fixture.new_file(op.clone());
 
     op.write(&path, content.clone())
         .await
@@ -439,12 +441,15 @@ pub async fn test_stat_with_override_cache_control(op: Operator) -> Result<()> {
 }
 
 /// Stat file with override_content_disposition should succeed.
-pub async fn test_stat_with_override_content_disposition(op: Operator) -> Result<()> {
+pub async fn test_stat_with_override_content_disposition(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
     if !(uses_s3_presign(&op) || matches!(op.info().scheme(), "b2" | "oss")) {
         return Ok(());
     }
 
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+    let (path, content, _) = fixture.new_file(op.clone());
 
     op.write(&path, content.clone())
         .await
@@ -483,12 +488,15 @@ pub async fn test_stat_with_override_content_disposition(op: Operator) -> Result
 }
 
 /// Stat file with override_content_type should succeed.
-pub async fn test_stat_with_override_content_type(op: Operator) -> Result<()> {
+pub async fn test_stat_with_override_content_type(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
     if !(uses_s3_presign(&op) || op.info().scheme() == "b2") {
         return Ok(());
     }
 
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+    let (path, content, _) = fixture.new_file(op.clone());
 
     op.write(&path, content.clone())
         .await
@@ -527,7 +535,7 @@ pub async fn test_stat_with_override_content_type(op: Operator) -> Result<()> {
 }
 
 /// Root should be able to stat and returns DIR.
-pub async fn test_stat_root(op: Operator) -> Result<()> {
+pub async fn test_stat_root(op: Operator, _fixture: &mut Fixture) -> Result<()> {
     let meta = op.stat("").await?;
     assert_eq!(meta.mode(), EntryMode::DIR);
 
@@ -538,7 +546,7 @@ pub async fn test_stat_root(op: Operator) -> Result<()> {
 }
 
 /// Stat normal file and dir should return metadata
-pub async fn test_read_only_stat_file_and_dir(op: Operator) -> Result<()> {
+pub async fn test_read_only_stat_file_and_dir(op: Operator, _fixture: &mut Fixture) -> Result<()> {
     let meta = op.stat("normal_file.txt").await?;
     assert_eq!(meta.mode(), EntryMode::FILE);
     assert_eq!(meta.content_length(), 30482);
@@ -550,7 +558,7 @@ pub async fn test_read_only_stat_file_and_dir(op: Operator) -> Result<()> {
 }
 
 /// Stat special file and dir should return metadata
-pub async fn test_read_only_stat_special_chars(op: Operator) -> Result<()> {
+pub async fn test_read_only_stat_special_chars(op: Operator, _fixture: &mut Fixture) -> Result<()> {
     let meta = op.stat("special_file  !@#$%^&()_+-=;',.txt").await?;
     assert_eq!(meta.mode(), EntryMode::FILE);
     assert_eq!(meta.content_length(), 30482);
@@ -562,7 +570,10 @@ pub async fn test_read_only_stat_special_chars(op: Operator) -> Result<()> {
 }
 
 /// Stat not cleaned path should also succeed.
-pub async fn test_read_only_stat_not_cleaned_path(op: Operator) -> Result<()> {
+pub async fn test_read_only_stat_not_cleaned_path(
+    op: Operator,
+    _fixture: &mut Fixture,
+) -> Result<()> {
     let meta = op.stat("//normal_file.txt").await?;
     assert_eq!(meta.mode(), EntryMode::FILE);
     assert_eq!(meta.content_length(), 30482);
@@ -571,7 +582,7 @@ pub async fn test_read_only_stat_not_cleaned_path(op: Operator) -> Result<()> {
 }
 
 /// Stat with if_match should succeed, else get a ConditionNotMatch error.
-pub async fn test_read_only_stat_with_if_match(op: Operator) -> Result<()> {
+pub async fn test_read_only_stat_with_if_match(op: Operator, _fixture: &mut Fixture) -> Result<()> {
     let path = "normal_file.txt";
 
     let meta = op.stat(path).await?;
@@ -592,7 +603,10 @@ pub async fn test_read_only_stat_with_if_match(op: Operator) -> Result<()> {
 }
 
 /// Stat with if_none_match should succeed, else get a ConditionNotMatch.
-pub async fn test_read_only_stat_with_if_none_match(op: Operator) -> Result<()> {
+pub async fn test_read_only_stat_with_if_none_match(
+    op: Operator,
+    _fixture: &mut Fixture,
+) -> Result<()> {
     let path = "normal_file.txt";
 
     let meta = op.stat(path).await?;
@@ -613,8 +627,8 @@ pub async fn test_read_only_stat_with_if_none_match(op: Operator) -> Result<()> 
     Ok(())
 }
 
-pub async fn test_stat_with_version(op: Operator) -> Result<()> {
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_stat_with_version(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let (path, content, _) = fixture.new_file(op.clone());
 
     op.write(path.as_str(), content.clone())
         .await
@@ -647,9 +661,9 @@ pub async fn test_stat_with_version(op: Operator) -> Result<()> {
     Ok(())
 }
 
-pub async fn stat_with_not_existing_version(op: Operator) -> Result<()> {
+pub async fn stat_with_not_existing_version(op: Operator, fixture: &mut Fixture) -> Result<()> {
     // retrieve a valid version
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+    let (path, content, _) = fixture.new_file(op.clone());
     op.write(path.as_str(), content.clone())
         .await
         .expect("write must success");
@@ -661,7 +675,7 @@ pub async fn stat_with_not_existing_version(op: Operator) -> Result<()> {
         .expect("must have version")
         .to_string();
 
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+    let (path, content, _) = fixture.new_file(op.clone());
     op.write(path.as_str(), content)
         .await
         .expect("write must success");

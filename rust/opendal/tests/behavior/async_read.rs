@@ -173,8 +173,8 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
 }
 
 /// Read full content should match.
-pub async fn test_read_full(op: Operator) -> anyhow::Result<()> {
-    let (path, content, size) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_read_full(op: Operator, fixture: &mut Fixture) -> anyhow::Result<()> {
+    let (path, content, size) = fixture.new_file(op.clone());
 
     op.write(&path, content.clone())
         .await
@@ -188,8 +188,8 @@ pub async fn test_read_full(op: Operator) -> anyhow::Result<()> {
 }
 
 /// Read range content should match.
-pub async fn test_read_range(op: Operator) -> anyhow::Result<()> {
-    let (path, content, size) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_read_range(op: Operator, fixture: &mut Fixture) -> anyhow::Result<()> {
+    let (path, content, size) = fixture.new_file(op.clone());
     let (offset, length) = gen_offset_length(size);
 
     op.write(&path, content.clone())
@@ -212,8 +212,8 @@ pub async fn test_read_range(op: Operator) -> anyhow::Result<()> {
 }
 
 /// A limited read returns the prefix of the requested range, including short reads.
-pub async fn test_read_limit(op: Operator) -> anyhow::Result<()> {
-    let (path, missing) = (TEST_FIXTURE.new_file_path(), TEST_FIXTURE.new_file_path());
+pub async fn test_read_limit(op: Operator, fixture: &mut Fixture) -> anyhow::Result<()> {
+    let (path, missing) = (fixture.new_file_path(), fixture.new_file_path());
     op.write(&path, "abcdef").await?;
 
     for (range, limit, expected) in [
@@ -251,7 +251,7 @@ pub async fn test_read_limit(op: Operator) -> anyhow::Result<()> {
     ));
 
     if op.info().capability().write_can_empty() {
-        let empty = TEST_FIXTURE.new_file_path();
+        let empty = fixture.new_file_path();
         op.write(&empty, Buffer::new()).await?;
         let err = op.read_with(&empty).limit(1).await.unwrap_err();
         assert_eq!(err.kind(), ErrorKind::RangeNotSatisfied);
@@ -261,8 +261,11 @@ pub async fn test_read_limit(op: Operator) -> anyhow::Result<()> {
 }
 
 /// A limited suffix read starts at the beginning of the suffix selection.
-pub async fn test_read_suffix_with_limit(op: Operator) -> anyhow::Result<()> {
-    let path = TEST_FIXTURE.new_file_path();
+pub async fn test_read_suffix_with_limit(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> anyhow::Result<()> {
+    let path = fixture.new_file_path();
     op.write(&path, "abcdef").await?;
 
     for (suffix, limit, expected) in [
@@ -283,8 +286,8 @@ pub async fn test_read_suffix_with_limit(op: Operator) -> anyhow::Result<()> {
 }
 
 /// A suffix is clipped to the object's length.
-pub async fn test_read_suffix(op: Operator) -> anyhow::Result<()> {
-    let path = TEST_FIXTURE.new_file_path();
+pub async fn test_read_suffix(op: Operator, fixture: &mut Fixture) -> anyhow::Result<()> {
+    let path = fixture.new_file_path();
     let content = gen_fixed_bytes(1024);
     op.write(&path, content.clone()).await?;
 
@@ -303,8 +306,11 @@ pub async fn test_read_suffix(op: Operator) -> anyhow::Result<()> {
 }
 
 /// Reader suffix with chunk should still return the requested suffix content.
-pub async fn test_reader_suffix_with_chunk(op: Operator) -> anyhow::Result<()> {
-    let path = TEST_FIXTURE.new_file_path();
+pub async fn test_reader_suffix_with_chunk(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> anyhow::Result<()> {
+    let path = fixture.new_file_path();
     let content = gen_fixed_bytes(4096);
     let suffix_size = 1025;
 
@@ -328,8 +334,8 @@ pub async fn test_reader_suffix_with_chunk(op: Operator) -> anyhow::Result<()> {
 }
 
 /// Read full content should match.
-pub async fn test_reader(op: Operator) -> anyhow::Result<()> {
-    let (path, content, size) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_reader(op: Operator, fixture: &mut Fixture) -> anyhow::Result<()> {
+    let (path, content, size) = fixture.new_file(op.clone());
 
     op.write(&path, content.clone())
         .await
@@ -369,8 +375,11 @@ pub async fn test_reader(op: Operator) -> anyhow::Result<()> {
 }
 
 /// BufferStream exposes the full object length before streaming a range when metadata is supported.
-pub async fn test_buffer_stream_metadata(op: Operator) -> anyhow::Result<()> {
-    let path = TEST_FIXTURE.new_file_path();
+pub async fn test_buffer_stream_metadata(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> anyhow::Result<()> {
+    let path = fixture.new_file_path();
     let content = gen_fixed_bytes(1024);
     op.write(&path, content.clone()).await?;
 
@@ -396,8 +405,11 @@ pub async fn test_buffer_stream_metadata(op: Operator) -> anyhow::Result<()> {
 }
 
 /// FuturesBytesStream exposes the full object length before streaming a range when metadata is supported.
-pub async fn test_futures_bytes_stream_metadata(op: Operator) -> anyhow::Result<()> {
-    let path = TEST_FIXTURE.new_file_path();
+pub async fn test_futures_bytes_stream_metadata(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> anyhow::Result<()> {
+    let path = fixture.new_file_path();
     let content = gen_fixed_bytes(1024);
     op.write(&path, content.clone()).await?;
 
@@ -491,9 +503,11 @@ async fn assert_s3_read_and_stat_checksum(
 }
 
 /// The checksum hint exposes only stored full-object digests on AWS S3.
-pub async fn test_s3_read_and_stat_with_checksum(op: Operator) -> anyhow::Result<()> {
-    let path = "s3-checksum-full-object";
-    TEST_FIXTURE.add_path(path.to_owned());
+pub async fn test_s3_read_and_stat_with_checksum(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> anyhow::Result<()> {
+    let path = &fixture.new_file_path();
     let content = Bytes::from_static(b"123456789");
     let meta = op
         .write_with(path, content.clone())
@@ -515,8 +529,7 @@ pub async fn test_s3_read_and_stat_with_checksum(op: Operator) -> anyhow::Result
     config.insert("root".to_string(), op.info().root().to_string());
     config.insert("checksum_algorithm".to_string(), "crc32c".to_string());
     let composite = Operator::via_iter("s3", config)?.with_context(op.context().clone());
-    let path = "s3-checksum-composite";
-    TEST_FIXTURE.add_path(path.to_owned());
+    let path = &fixture.new_file_path();
     let chunk = usize::try_from(
         op.info()
             .capability()
@@ -533,7 +546,7 @@ pub async fn test_s3_read_and_stat_with_checksum(op: Operator) -> anyhow::Result
 }
 
 /// Read not exist file should return NotFound
-pub async fn test_read_not_exist(op: Operator) -> anyhow::Result<()> {
+pub async fn test_read_not_exist(op: Operator, _fixture: &mut Fixture) -> anyhow::Result<()> {
     let path = uuid::Uuid::new_v4().to_string();
 
     let bs = op.read(&path).await;
@@ -544,8 +557,8 @@ pub async fn test_read_not_exist(op: Operator) -> anyhow::Result<()> {
 }
 
 /// Reader with if_match should match, else get a ConditionNotMatch error.
-pub async fn test_reader_with_if_match(op: Operator) -> anyhow::Result<()> {
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_reader_with_if_match(op: Operator, fixture: &mut Fixture) -> anyhow::Result<()> {
+    let (path, content, _) = fixture.new_file(op.clone());
 
     op.write(&path, content.clone())
         .await
@@ -570,8 +583,8 @@ pub async fn test_reader_with_if_match(op: Operator) -> anyhow::Result<()> {
 }
 
 /// Read with if_match should match, else get a ConditionNotMatch error.
-pub async fn test_read_with_if_match(op: Operator) -> anyhow::Result<()> {
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_read_with_if_match(op: Operator, fixture: &mut Fixture) -> anyhow::Result<()> {
+    let (path, content, _) = fixture.new_file(op.clone());
 
     op.write(&path, content.clone())
         .await
@@ -591,7 +604,7 @@ pub async fn test_read_with_if_match(op: Operator) -> anyhow::Result<()> {
         .to_bytes();
     assert_eq!(bs, content);
 
-    let missing = TEST_FIXTURE.new_file_path();
+    let missing = fixture.new_file_path();
     let err = op
         .read_with(&missing)
         .if_match(meta.etag().expect("etag must exist"))
@@ -603,8 +616,11 @@ pub async fn test_read_with_if_match(op: Operator) -> anyhow::Result<()> {
 }
 
 /// Reader with if_none_match should match, else get a ConditionNotMatch error.
-pub async fn test_reader_with_if_none_match(op: Operator) -> anyhow::Result<()> {
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_reader_with_if_none_match(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> anyhow::Result<()> {
+    let (path, content, _) = fixture.new_file(op.clone());
 
     op.write(&path, content.clone())
         .await
@@ -632,8 +648,11 @@ pub async fn test_reader_with_if_none_match(op: Operator) -> anyhow::Result<()> 
 }
 
 /// Reader with if_modified_since should match, otherwise, a ConditionNotMatch error will be returned.
-pub async fn test_reader_with_if_modified_since(op: Operator) -> anyhow::Result<()> {
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_reader_with_if_modified_since(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> anyhow::Result<()> {
+    let (path, content, _) = fixture.new_file(op.clone());
 
     op.write(&path, content.clone())
         .await
@@ -653,7 +672,7 @@ pub async fn test_reader_with_if_modified_since(op: Operator) -> anyhow::Result<
     assert!(res.is_err());
     assert_eq!(res.unwrap_err().kind(), ErrorKind::ConditionNotMatch);
 
-    let missing = TEST_FIXTURE.new_file_path();
+    let missing = fixture.new_file_path();
     let reader = op.reader_with(&missing).if_modified_since(since).await?;
     let err = reader.read(..).await.expect_err("missing target must fail");
     assert_eq!(err.kind(), ErrorKind::NotFound);
@@ -662,8 +681,11 @@ pub async fn test_reader_with_if_modified_since(op: Operator) -> anyhow::Result<
 }
 
 /// Reader with if_unmodified_since should match, otherwise, a ConditionNotMatch error will be returned.
-pub async fn test_reader_with_if_unmodified_since(op: Operator) -> anyhow::Result<()> {
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_reader_with_if_unmodified_since(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> anyhow::Result<()> {
+    let (path, content, _) = fixture.new_file(op.clone());
 
     op.write(&path, content.clone())
         .await
@@ -683,7 +705,7 @@ pub async fn test_reader_with_if_unmodified_since(op: Operator) -> anyhow::Resul
     let bs = reader.read(..).await?.to_bytes();
     assert_eq!(bs, content);
 
-    let missing = TEST_FIXTURE.new_file_path();
+    let missing = fixture.new_file_path();
     let reader = op.reader_with(&missing).if_unmodified_since(since).await?;
     let err = reader.read(..).await.expect_err("missing target must fail");
     assert_eq!(err.kind(), ErrorKind::NotFound);
@@ -692,8 +714,11 @@ pub async fn test_reader_with_if_unmodified_since(op: Operator) -> anyhow::Resul
 }
 
 /// Read with if_none_match should match, else get a ConditionNotMatch error.
-pub async fn test_read_with_if_none_match(op: Operator) -> anyhow::Result<()> {
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_read_with_if_none_match(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> anyhow::Result<()> {
+    let (path, content, _) = fixture.new_file(op.clone());
 
     op.write(&path, content.clone())
         .await
@@ -716,7 +741,7 @@ pub async fn test_read_with_if_none_match(op: Operator) -> anyhow::Result<()> {
         .to_bytes();
     assert_eq!(bs, content);
 
-    let missing = TEST_FIXTURE.new_file_path();
+    let missing = fixture.new_file_path();
     let err = op
         .read_with(&missing)
         .if_none_match(meta.etag().expect("etag must exist"))
@@ -728,9 +753,12 @@ pub async fn test_read_with_if_none_match(op: Operator) -> anyhow::Result<()> {
 }
 
 /// Version preconditions should compare against the current live object version.
-pub async fn test_read_with_version_conditions(op: Operator) -> anyhow::Result<()> {
+pub async fn test_read_with_version_conditions(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> anyhow::Result<()> {
     let cap = op.info().capability();
-    let path = TEST_FIXTURE.new_file_path();
+    let path = fixture.new_file_path();
     let (first, _) = gen_bytes(cap);
     let (second, _) = gen_bytes(cap);
     assert_ne!(first, second);
@@ -768,7 +796,7 @@ pub async fn test_read_with_version_conditions(op: Operator) -> anyhow::Result<(
         .expect_err("equal version non-match must fail");
     assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
 
-    let missing = TEST_FIXTURE.new_file_path();
+    let missing = fixture.new_file_path();
     for result in [
         op.read_with(&missing).if_version_match(&current).await,
         op.read_with(&missing).if_version_not_match(&current).await,
@@ -783,8 +811,8 @@ pub async fn test_read_with_version_conditions(op: Operator) -> anyhow::Result<(
 }
 
 /// Read with dir path should return an error.
-pub async fn test_read_with_dir_path(op: Operator) -> anyhow::Result<()> {
-    let path = TEST_FIXTURE.new_dir_path();
+pub async fn test_read_with_dir_path(op: Operator, fixture: &mut Fixture) -> anyhow::Result<()> {
+    let path = fixture.new_dir_path();
 
     op.create_dir(&path).await.expect("write must succeed");
 
@@ -796,9 +824,12 @@ pub async fn test_read_with_dir_path(op: Operator) -> anyhow::Result<()> {
 }
 
 /// Read file with special chars should succeed.
-pub async fn test_read_with_special_chars(op: Operator) -> anyhow::Result<()> {
+pub async fn test_read_with_special_chars(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> anyhow::Result<()> {
     let path = format!("{} !@#$%^&()_+-=;',.txt", uuid::Uuid::new_v4());
-    let (path, content, size) = TEST_FIXTURE.new_file_with_path(op.clone(), &path);
+    let (path, content, size) = fixture.new_file_with_path(op.clone(), &path);
 
     op.write(&path, content.clone())
         .await
@@ -812,12 +843,15 @@ pub async fn test_read_with_special_chars(op: Operator) -> anyhow::Result<()> {
 }
 
 /// Read file with override-cache-control should succeed.
-pub async fn test_read_with_override_cache_control(op: Operator) -> anyhow::Result<()> {
+pub async fn test_read_with_override_cache_control(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> anyhow::Result<()> {
     if !(uses_s3_presign(&op) || matches!(op.info().scheme(), "b2" | "oss" | "cos")) {
         return Ok(());
     }
 
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+    let (path, content, _) = fixture.new_file(op.clone());
 
     op.write(&path, content.clone())
         .await
@@ -855,12 +889,15 @@ pub async fn test_read_with_override_cache_control(op: Operator) -> anyhow::Resu
 }
 
 /// Read file with override_content_disposition should succeed.
-pub async fn test_read_with_override_content_disposition(op: Operator) -> anyhow::Result<()> {
+pub async fn test_read_with_override_content_disposition(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> anyhow::Result<()> {
     if !(uses_s3_presign(&op) || matches!(op.info().scheme(), "b2" | "oss" | "cos" | "gcs")) {
         return Ok(());
     }
 
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+    let (path, content, _) = fixture.new_file(op.clone());
 
     op.write(&path, content.clone())
         .await
@@ -900,12 +937,15 @@ pub async fn test_read_with_override_content_disposition(op: Operator) -> anyhow
 }
 
 /// Read file with override_content_type should succeed.
-pub async fn test_read_with_override_content_type(op: Operator) -> anyhow::Result<()> {
+pub async fn test_read_with_override_content_type(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> anyhow::Result<()> {
     if !(uses_s3_presign(&op) || matches!(op.info().scheme(), "b2" | "cos" | "gcs")) {
         return Ok(());
     }
 
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+    let (path, content, _) = fixture.new_file(op.clone());
 
     op.write(&path, content.clone())
         .await
@@ -945,8 +985,11 @@ pub async fn test_read_with_override_content_type(op: Operator) -> anyhow::Resul
 }
 
 /// Read with if_modified_since should match, otherwise, a ConditionNotMatch error will be returned.
-pub async fn test_read_with_if_modified_since(op: Operator) -> anyhow::Result<()> {
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_read_with_if_modified_since(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> anyhow::Result<()> {
+    let (path, content, _) = fixture.new_file(op.clone());
 
     op.write(&path, content.clone())
         .await
@@ -972,8 +1015,11 @@ pub async fn test_read_with_if_modified_since(op: Operator) -> anyhow::Result<()
 }
 
 /// Read with if_unmodified_since should match, otherwise, a ConditionNotMatch error will be returned.
-pub async fn test_read_with_if_unmodified_since(op: Operator) -> anyhow::Result<()> {
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_read_with_if_unmodified_since(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> anyhow::Result<()> {
+    let (path, content, _) = fixture.new_file(op.clone());
 
     op.write(&path, content.clone())
         .await
@@ -999,7 +1045,7 @@ pub async fn test_read_with_if_unmodified_since(op: Operator) -> anyhow::Result<
 }
 
 /// Read full content should match.
-pub async fn test_read_only_read_full(op: Operator) -> anyhow::Result<()> {
+pub async fn test_read_only_read_full(op: Operator, _fixture: &mut Fixture) -> anyhow::Result<()> {
     for path in ["normal_file.txt", "special_file  !@#$%^&()_+-=;',.txt"] {
         let bs = op.read(path).await?.to_bytes();
         assert_eq!(bs.len(), 30482, "{path}");
@@ -1013,7 +1059,10 @@ pub async fn test_read_only_read_full(op: Operator) -> anyhow::Result<()> {
 }
 
 /// Read full content should match.
-pub async fn test_read_only_read_with_range(op: Operator) -> anyhow::Result<()> {
+pub async fn test_read_only_read_with_range(
+    op: Operator,
+    _fixture: &mut Fixture,
+) -> anyhow::Result<()> {
     let bs = op
         .read_with("normal_file.txt")
         .range(1024..2048)
@@ -1030,7 +1079,10 @@ pub async fn test_read_only_read_with_range(op: Operator) -> anyhow::Result<()> 
 }
 
 /// Read suffix content should match.
-pub async fn test_read_only_read_with_suffix(op: Operator) -> anyhow::Result<()> {
+pub async fn test_read_only_read_with_suffix(
+    op: Operator,
+    _fixture: &mut Fixture,
+) -> anyhow::Result<()> {
     let bs = op
         .read_with("normal_file.txt")
         .range(BytesRange::suffix(1024))
@@ -1048,7 +1100,10 @@ pub async fn test_read_only_read_with_suffix(op: Operator) -> anyhow::Result<()>
 
 /// A remoteStorage server that ignores Range answers with the whole document.
 /// Offset and suffix reads must fail with a permanent `Unexpected` error.
-pub async fn test_remotestorage_read_only_ignored_range_fails(op: Operator) -> anyhow::Result<()> {
+pub async fn test_remotestorage_read_only_ignored_range_fails(
+    op: Operator,
+    _fixture: &mut Fixture,
+) -> anyhow::Result<()> {
     let offset = op.read_with("normal_file.txt").range(1024..2048).await;
     let suffix = op
         .read_with("normal_file.txt")
@@ -1068,7 +1123,10 @@ pub async fn test_remotestorage_read_only_ignored_range_fails(op: Operator) -> a
 }
 
 /// Read with dir path should return an error.
-pub async fn test_read_only_read_with_dir_path(op: Operator) -> anyhow::Result<()> {
+pub async fn test_read_only_read_with_dir_path(
+    op: Operator,
+    _fixture: &mut Fixture,
+) -> anyhow::Result<()> {
     let path = format!("{}/", uuid::Uuid::new_v4());
 
     let result = op.read(&path).await;
@@ -1079,7 +1137,10 @@ pub async fn test_read_only_read_with_dir_path(op: Operator) -> anyhow::Result<(
 }
 
 /// Reader with if_match should match, else get a ConditionNotMatch error.
-pub async fn test_reader_only_read_with_if_match(op: Operator) -> anyhow::Result<()> {
+pub async fn test_reader_only_read_with_if_match(
+    op: Operator,
+    _fixture: &mut Fixture,
+) -> anyhow::Result<()> {
     let path = "normal_file.txt";
 
     let meta = op.stat(path).await?;
@@ -1107,7 +1168,10 @@ pub async fn test_reader_only_read_with_if_match(op: Operator) -> anyhow::Result
 }
 
 /// Read with if_match should match, else get a ConditionNotMatch error.
-pub async fn test_read_only_read_with_if_match(op: Operator) -> anyhow::Result<()> {
+pub async fn test_read_only_read_with_if_match(
+    op: Operator,
+    _fixture: &mut Fixture,
+) -> anyhow::Result<()> {
     let path = "normal_file.txt";
 
     let meta = op.stat(path).await?;
@@ -1133,7 +1197,10 @@ pub async fn test_read_only_read_with_if_match(op: Operator) -> anyhow::Result<(
 }
 
 /// Reader with if_none_match should match, else get a ConditionNotMatch error.
-pub async fn test_reader_only_read_with_if_none_match(op: Operator) -> anyhow::Result<()> {
+pub async fn test_reader_only_read_with_if_none_match(
+    op: Operator,
+    _fixture: &mut Fixture,
+) -> anyhow::Result<()> {
     let path = "normal_file.txt";
 
     let meta = op.stat(path).await?;
@@ -1161,7 +1228,10 @@ pub async fn test_reader_only_read_with_if_none_match(op: Operator) -> anyhow::R
 }
 
 /// Read with if_none_match should match, else get a ConditionNotMatch error.
-pub async fn test_read_only_read_with_if_none_match(op: Operator) -> anyhow::Result<()> {
+pub async fn test_read_only_read_with_if_none_match(
+    op: Operator,
+    _fixture: &mut Fixture,
+) -> anyhow::Result<()> {
     let path = "normal_file.txt";
 
     let meta = op.stat(path).await?;
@@ -1189,8 +1259,8 @@ pub async fn test_read_only_read_with_if_none_match(op: Operator) -> anyhow::Res
     Ok(())
 }
 
-pub async fn test_read_with_version(op: Operator) -> anyhow::Result<()> {
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+pub async fn test_read_with_version(op: Operator, fixture: &mut Fixture) -> anyhow::Result<()> {
+    let (path, content, _) = fixture.new_file(op.clone());
     op.write(path.as_str(), content.clone())
         .await
         .expect("write must success");
@@ -1219,9 +1289,12 @@ pub async fn test_read_with_version(op: Operator) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub async fn test_read_with_not_existing_version(op: Operator) -> anyhow::Result<()> {
+pub async fn test_read_with_not_existing_version(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> anyhow::Result<()> {
     // retrieve a valid version
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+    let (path, content, _) = fixture.new_file(op.clone());
     op.write(path.as_str(), content.clone())
         .await
         .expect("write must success");
@@ -1233,7 +1306,7 @@ pub async fn test_read_with_not_existing_version(op: Operator) -> anyhow::Result
         .expect("must have version")
         .to_string();
 
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
+    let (path, content, _) = fixture.new_file(op.clone());
     op.write(path.as_str(), content)
         .await
         .expect("write must success");

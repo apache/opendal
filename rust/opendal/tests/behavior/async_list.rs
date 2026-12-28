@@ -119,16 +119,16 @@ fn skip_cos_create_dir_list_check(_op: &Operator) -> bool {
 }
 
 /// Check should be OK.
-pub async fn test_check(op: Operator) -> Result<()> {
+pub async fn test_check(op: Operator, _fixture: &mut Fixture) -> Result<()> {
     op.check().await.expect("operator check is ok");
 
     Ok(())
 }
 
 /// List dir should return newly created file.
-pub async fn test_list_dir(op: Operator) -> Result<()> {
+pub async fn test_list_dir(op: Operator, fixture: &mut Fixture) -> Result<()> {
     let parent = uuid::Uuid::new_v4().to_string();
-    let path = format!("{parent}/{}", uuid::Uuid::new_v4());
+    let path = fixture.track(format!("{parent}/{}", uuid::Uuid::new_v4()));
     debug!("Generate a random file: {}", path);
     let (content, size) = gen_bytes(op.info().capability());
 
@@ -147,13 +147,12 @@ pub async fn test_list_dir(op: Operator) -> Result<()> {
     }
     assert!(found, "file should be found in list");
 
-    op.delete(&path).await.expect("delete must succeed");
     Ok(())
 }
 
 /// List prefix should return newly created file.
-pub async fn test_list_prefix(op: Operator) -> Result<()> {
-    let path = uuid::Uuid::new_v4().to_string();
+pub async fn test_list_prefix(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let path = fixture.new_file_path();
     debug!("Generate a random file: {}", path);
     let (content, _) = gen_bytes(op.info().capability());
 
@@ -164,13 +163,12 @@ pub async fn test_list_prefix(op: Operator) -> Result<()> {
     assert_eq!(obs[0].path(), path);
     assert_eq!(obs[0].metadata().mode(), EntryMode::FILE);
 
-    op.delete(&path).await.expect("delete must succeed");
     Ok(())
 }
 
-pub async fn test_list_with_resume_token(op: Operator) -> Result<()> {
+pub async fn test_list_with_resume_token(op: Operator, fixture: &mut Fixture) -> Result<()> {
     let prefix = format!("{}/part-", uuid::Uuid::new_v4());
-    let paths = ["a", "b", "c"].map(|key| format!("{prefix}{key}"));
+    let paths = ["a", "b", "c"].map(|key| fixture.track(format!("{prefix}{key}")));
     for path in &paths {
         op.write(path, "data").await?;
     }
@@ -197,14 +195,15 @@ pub async fn test_list_with_resume_token(op: Operator) -> Result<()> {
     assert!(stream.try_next().await?.is_none());
     actual.sort();
     assert_eq!(actual, paths);
-    for path in paths {
-        op.delete(&path).await?;
-    }
     Ok(())
 }
 
-pub async fn test_list_with_resume_token_versions(op: Operator) -> Result<()> {
-    let path = format!("{}/é:key", uuid::Uuid::new_v4());
+pub async fn test_list_with_resume_token_versions(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
+    let path = format!("{}é:key", fixture.new_dir_path());
+    fixture.defer(cleanup_resume_versions(op.clone(), path.clone()));
     for value in ["a", "b", "c"] {
         op.write(&path, value).await?;
     }
@@ -224,38 +223,38 @@ pub async fn test_list_with_resume_token_versions(op: Operator) -> Result<()> {
         assert!(versions.insert(entry.metadata().version().expect("version id").to_owned()));
     }
     assert_eq!(versions.len(), 3);
-    for version in versions {
-        op.delete_with(&path).version(&version).await?;
+    Ok(())
+}
+
+async fn cleanup_resume_versions(op: Operator, path: String) -> Result<()> {
+    for entry in op.list_with(&path).versions(true).await? {
+        if entry.path() == path {
+            let version = entry
+                .metadata()
+                .version()
+                .ok_or_else(|| anyhow::anyhow!("missing cleanup version ID"))?;
+            op.delete_with(&path).version(version).await?;
+        }
     }
     Ok(())
 }
 
 /// List entries under a directory whose prefix contains non-ASCII characters.
-pub async fn test_list_non_ascii_prefix(op: Operator) -> Result<()> {
+pub async fn test_list_non_ascii_prefix(op: Operator, fixture: &mut Fixture) -> Result<()> {
     let prefix = format!("测试编码文件-{}/", uuid::Uuid::new_v4());
-    let path = format!("{prefix}aaaaaa.jpg");
-    let listing = async {
-        op.write(&path, "data").await?;
+    let path = fixture.track(format!("{prefix}aaaaaa.jpg"));
+    op.write(&path, "data").await?;
 
-        // COS ListObjects can temporarily omit a newly written key. See apache/opendal#7502.
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        loop {
-            let mut entries = op.list(&prefix).await?;
-            entries.retain(|entry| entry.path() != prefix);
-            if !entries.is_empty() || tokio::time::Instant::now() >= deadline {
-                return Ok::<_, opendal::Error>(entries);
-            }
-            tokio::time::sleep(Duration::from_millis(250)).await;
+    // COS ListObjects can temporarily omit a newly written key. See apache/opendal#7502.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let entries = loop {
+        let mut entries = op.list(&prefix).await?;
+        entries.retain(|entry| entry.path() != prefix);
+        if !entries.is_empty() || tokio::time::Instant::now() >= deadline {
+            break entries;
         }
-    }
-    .await;
-
-    let delete_file = op.delete(&path).await;
-    let delete_dir = op.delete(&prefix).await;
-
-    let entries = listing?;
-    delete_file?;
-    delete_dir?;
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    };
     assert_eq!(entries.len(), 1, "expected one file under {prefix:?}");
     assert_eq!(entries[0].path(), path);
     assert_eq!(entries[0].metadata().mode(), EntryMode::FILE);
@@ -263,11 +262,12 @@ pub async fn test_list_non_ascii_prefix(op: Operator) -> Result<()> {
 }
 
 /// Glob filters a streamed directory tree and preserves the service cursor.
-pub async fn test_list_with_glob(op: Operator) -> Result<()> {
+pub async fn test_list_with_glob(op: Operator, fixture: &mut Fixture) -> Result<()> {
     let root = format!("{}/", uuid::Uuid::new_v4());
     let names = ["a.jpg", "b.png", "nested/c.jpg", "nested/猫.jpg"];
     for name in names {
-        op.write(&format!("{root}{name}"), "data").await?;
+        op.write(&fixture.track(format!("{root}{name}")), "data")
+            .await?;
     }
 
     let expected = ["a.jpg", "nested/c.jpg", "nested/猫.jpg"];
@@ -301,12 +301,14 @@ pub async fn test_list_with_glob(op: Operator) -> Result<()> {
         [format!("{root}nested/猫.jpg")]
     );
 
-    op.delete_with(&root).recursive(true).await?;
     Ok(())
 }
 
 /// A glob returns the same entries at any page size.
-pub async fn test_list_with_glob_at_any_page_size(op: Operator) -> Result<()> {
+pub async fn test_list_with_glob_at_any_page_size(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
     let root = format!("{}/", uuid::Uuid::new_v4());
     let mut names = Vec::new();
     for directory in 0..40 {
@@ -319,7 +321,7 @@ pub async fn test_list_with_glob_at_any_page_size(op: Operator) -> Result<()> {
     names
         .iter()
         .map(|name| {
-            let path = format!("{root}{name}");
+            let path = fixture.track(format!("{root}{name}"));
             let op = &op;
             async move {
                 op.write(&path, "data").await.expect("write must succeed");
@@ -345,20 +347,20 @@ pub async fn test_list_with_glob_at_any_page_size(op: Operator) -> Result<()> {
         assert_eq!(paths, expected, "limit {limit}");
     }
 
-    op.delete_with(&root).recursive(true).await?;
     Ok(())
 }
 
 /// Listing uses literal prefixes and keeps the same paths across scan pages.
-pub async fn test_redis_list_literal_prefix(op: Operator) -> Result<()> {
+pub async fn test_redis_list_literal_prefix(op: Operator, fixture: &mut Fixture) -> Result<()> {
     let base = format!("{}/", uuid::Uuid::new_v4());
     let prefix = format!("{base}literal[*]?\\/");
     let paths = ["a.jpg", "empty", "nested/猫.jpg", "nested/other.jpg"];
     for path in paths {
         let value = if path == "empty" { "" } else { "data" };
-        op.write(&format!("{prefix}{path}"), value).await?;
+        op.write(&fixture.track(format!("{prefix}{path}")), value)
+            .await?;
     }
-    let sibling = format!("{base}literal-other/a.jpg");
+    let sibling = fixture.track(format!("{base}literal-other/a.jpg"));
     op.write(&sibling, "data").await?;
 
     let entries = op.list_with(&prefix).limit(1).await?;
@@ -390,18 +392,18 @@ pub async fn test_redis_list_literal_prefix(op: Operator) -> Result<()> {
     actual.sort_unstable();
     assert_eq!(actual, ["a.jpg", "nested/猫.jpg"]);
 
-    op.delete_with(&base).recursive(true).await?;
     Ok(())
 }
 
 /// Native etcd listings include descendants and stored directory markers.
-pub async fn test_etcd_recursive_list_without_simulation(op: Operator) -> Result<()> {
+pub async fn test_etcd_recursive_list_without_simulation(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
     let native = Operator::from_parts(op.base_context().clone(), op.base_service().clone());
     let prefix = format!("{}/", uuid::Uuid::new_v4());
-    let empty_dir = format!("{prefix}empty/");
-    let nested_file = format!("{prefix}implicit/file.txt");
-    TEST_FIXTURE.add_path(empty_dir.clone());
-    TEST_FIXTURE.add_path(nested_file.clone());
+    let empty_dir = fixture.track(format!("{prefix}empty/"));
+    let nested_file = fixture.track(format!("{prefix}implicit/file.txt"));
     op.create_dir(&empty_dir).await?;
     op.write(&nested_file, "data").await?;
 
@@ -417,7 +419,7 @@ pub async fn test_etcd_recursive_list_without_simulation(op: Operator) -> Result
 }
 
 /// listing a directory, which contains more objects than a single page can take.
-pub async fn test_list_rich_dir(op: Operator) -> Result<()> {
+pub async fn test_list_rich_dir(op: Operator, fixture: &mut Fixture) -> Result<()> {
     if skip_cos_create_dir_list_check(&op) {
         return Ok(());
     }
@@ -428,10 +430,12 @@ pub async fn test_list_rich_dir(op: Operator) -> Result<()> {
         return Ok(());
     }
 
-    let parent = "test_list_rich_dir/";
+    let parent = &fixture.new_dir_path();
     op.create_dir(parent).await?;
 
-    let mut expected: Vec<String> = (0..=10).map(|num| format!("{parent}file-{num}")).collect();
+    let mut expected: Vec<String> = (0..=10)
+        .map(|num| fixture.track(format!("{parent}file-{num}")))
+        .collect();
     for path in expected.iter() {
         op.write(path, "test_list_rich_dir").await?;
     }
@@ -448,18 +452,17 @@ pub async fn test_list_rich_dir(op: Operator) -> Result<()> {
 
     assert_eq!(actual, expected);
 
-    op.delete_with(parent).recursive(true).await?;
     Ok(())
 }
 
 /// List an empty directory whose name starts with a dot should return the
 /// directory itself. Some servers hide dot entries from their parent's
 /// listing, so the directory must be confirmed without it.
-pub async fn test_list_empty_hidden_dir(op: Operator) -> Result<()> {
+pub async fn test_list_empty_hidden_dir(op: Operator, fixture: &mut Fixture) -> Result<()> {
     if skip_cos_create_dir_list_check(&op) {
         return Ok(());
     }
-    let dir = format!(".{}/", uuid::Uuid::new_v4());
+    let dir = fixture.track(format!(".{}/", uuid::Uuid::new_v4()));
 
     op.create_dir(&dir).await.expect("create dir must succeed");
 
@@ -471,16 +474,15 @@ pub async fn test_list_empty_hidden_dir(op: Operator) -> Result<()> {
     );
     assert_eq!(objects[0].metadata().mode(), EntryMode::DIR);
 
-    op.delete(&dir).await.expect("delete must succeed");
     Ok(())
 }
 
 /// List empty dir should return itself.
-pub async fn test_list_empty_dir(op: Operator) -> Result<()> {
+pub async fn test_list_empty_dir(op: Operator, fixture: &mut Fixture) -> Result<()> {
     if skip_cos_create_dir_list_check(&op) {
         return Ok(());
     }
-    let dir = format!("{}/", uuid::Uuid::new_v4());
+    let dir = fixture.new_dir_path();
 
     op.create_dir(&dir).await.expect("write must succeed");
 
@@ -512,12 +514,11 @@ pub async fn test_list_empty_dir(op: Operator) -> Result<()> {
         );
     }
 
-    op.delete(&dir).await.expect("delete must succeed");
     Ok(())
 }
 
 /// List non exist dir should return nothing.
-pub async fn test_list_non_exist_dir(op: Operator) -> Result<()> {
+pub async fn test_list_non_exist_dir(op: Operator, _fixture: &mut Fixture) -> Result<()> {
     let dir = format!("{}/", uuid::Uuid::new_v4());
 
     let mut obs = op.lister(&dir).await?;
@@ -532,11 +533,11 @@ pub async fn test_list_non_exist_dir(op: Operator) -> Result<()> {
 }
 
 /// List dir should return correct sub dir.
-pub async fn test_list_sub_dir(op: Operator) -> Result<()> {
+pub async fn test_list_sub_dir(op: Operator, fixture: &mut Fixture) -> Result<()> {
     if skip_cos_create_dir_list_check(&op) {
         return Ok(());
     }
-    let path = format!("{}/", uuid::Uuid::new_v4());
+    let path = fixture.new_dir_path();
 
     op.create_dir(&path).await.expect("create must succeed");
 
@@ -558,31 +559,30 @@ pub async fn test_list_sub_dir(op: Operator) -> Result<()> {
         "dir should be found in list, but only got: {entries:?}"
     );
 
-    op.delete(&path).await.expect("delete must succeed");
     Ok(())
 }
 
 /// List dir should also to list nested dir.
-pub async fn test_list_nested_dir(op: Operator) -> Result<()> {
+pub async fn test_list_nested_dir(op: Operator, fixture: &mut Fixture) -> Result<()> {
     if skip_cos_create_dir_list_check(&op) {
         return Ok(());
     }
-    let parent = format!("{}/", uuid::Uuid::new_v4());
+    let parent = fixture.new_dir_path();
     op.create_dir(&parent)
         .await
         .expect("create dir must succeed");
 
-    let dir = format!("{parent}{}/", uuid::Uuid::new_v4());
+    let dir = fixture.track(format!("{parent}{}/", uuid::Uuid::new_v4()));
     op.create_dir(&dir).await.expect("create must succeed");
 
     let file_name = uuid::Uuid::new_v4().to_string();
-    let file_path = format!("{dir}{file_name}");
+    let file_path = fixture.track(format!("{dir}{file_name}"));
     op.write(&file_path, "test_list_nested_dir")
         .await
         .expect("create must succeed");
 
     let dir_name = format!("{}/", uuid::Uuid::new_v4());
-    let dir_path = format!("{dir}{dir_name}");
+    let dir_path = fixture.track(format!("{dir}{dir_name}"));
     op.create_dir(&dir_path).await.expect("create must succeed");
 
     let obs = op.list(&parent).await?;
@@ -638,16 +638,13 @@ pub async fn test_list_nested_dir(op: Operator) -> Result<()> {
         .await?;
     assert_eq!(meta.mode(), EntryMode::DIR);
 
-    op.delete(&file_path).await.expect("delete must succeed");
-    op.delete(&dir_path).await.expect("delete must succeed");
-    op.delete(&dir).await.expect("delete must succeed");
     Ok(())
 }
 
 /// List with path file should auto add / suffix.
-pub async fn test_list_dir_with_file_path(op: Operator) -> Result<()> {
+pub async fn test_list_dir_with_file_path(op: Operator, fixture: &mut Fixture) -> Result<()> {
     let parent = uuid::Uuid::new_v4().to_string();
-    let file = format!("{parent}/{}", uuid::Uuid::new_v4());
+    let file = fixture.track(format!("{parent}/{}", uuid::Uuid::new_v4()));
 
     let (content, _) = gen_bytes(op.info().capability());
     op.write(&file, content).await?;
@@ -657,19 +654,17 @@ pub async fn test_list_dir_with_file_path(op: Operator) -> Result<()> {
     assert_eq!(obs[0].path(), format!("{parent}/"));
     assert_eq!(obs[0].metadata().mode(), EntryMode::DIR);
 
-    op.delete(&file).await?;
-
     Ok(())
 }
 
 /// List with start after should start listing after the specified key
-pub async fn test_list_with_start_after(op: Operator) -> Result<()> {
-    let dir = &format!("{}/", uuid::Uuid::new_v4());
+pub async fn test_list_with_start_after(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let dir = &fixture.new_dir_path();
     op.create_dir(dir).await?;
 
     let given: Vec<String> = ["file-0", "file-1", "file-2", "file-3", "file-4", "file-5"]
         .iter()
-        .map(|name| format!("{dir}{name}-{}", uuid::Uuid::new_v4()))
+        .map(|name| fixture.track(format!("{dir}{name}-{}", uuid::Uuid::new_v4())))
         .collect();
 
     given
@@ -696,12 +691,13 @@ pub async fn test_list_with_start_after(op: Operator) -> Result<()> {
 
     assert_eq!(expected, actual);
 
-    op.delete_with(dir).recursive(true).await?;
-
     Ok(())
 }
 
-pub async fn test_list_non_exist_dir_with_recursive(op: Operator) -> Result<()> {
+pub async fn test_list_non_exist_dir_with_recursive(
+    op: Operator,
+    _fixture: &mut Fixture,
+) -> Result<()> {
     let dir = format!("{}/", uuid::Uuid::new_v4());
 
     let mut obs = op.lister_with(&dir).recursive(true).await?;
@@ -715,10 +711,10 @@ pub async fn test_list_non_exist_dir_with_recursive(op: Operator) -> Result<()> 
     Ok(())
 }
 
-pub async fn test_list_root_with_recursive(op: Operator) -> Result<()> {
+pub async fn test_list_root_with_recursive(op: Operator, fixture: &mut Fixture) -> Result<()> {
     op.create_dir("/").await?;
 
-    let file = TEST_FIXTURE.new_file_path();
+    let file = fixture.new_file_path();
     op.write(&file, "root listing").await?;
 
     let mut lister = op.lister_with("").recursive(true).await?;
@@ -737,7 +733,7 @@ pub async fn test_list_root_with_recursive(op: Operator) -> Result<()> {
 }
 
 // Walk top down should output as expected
-pub async fn test_list_dir_with_recursive(op: Operator) -> Result<()> {
+pub async fn test_list_dir_with_recursive(op: Operator, fixture: &mut Fixture) -> Result<()> {
     if skip_cos_create_dir_list_check(&op) {
         return Ok(());
     }
@@ -747,10 +743,11 @@ pub async fn test_list_dir_with_recursive(op: Operator) -> Result<()> {
         "x/", "x/x/", "x/x/x/", "x/x/x/x/", "x/x/x/y", "x/x/y", "x/y", "x/yy",
     ];
     for path in paths.iter() {
+        let path = fixture.track(format!("{parent}/{path}"));
         if path.ends_with('/') {
-            op.create_dir(&format!("{parent}/{path}")).await?;
+            op.create_dir(&path).await?;
         } else {
-            op.write(&format!("{parent}/{path}"), "test_scan").await?;
+            op.write(&path, "test_scan").await?;
         }
     }
     let w = op
@@ -778,7 +775,10 @@ pub async fn test_list_dir_with_recursive(op: Operator) -> Result<()> {
 }
 
 // same as test_list_dir_with_recursive except listing 'x' instead of 'x/'
-pub async fn test_list_dir_with_recursive_no_trailing_slash(op: Operator) -> Result<()> {
+pub async fn test_list_dir_with_recursive_no_trailing_slash(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
     if skip_cos_create_dir_list_check(&op) {
         return Ok(());
     }
@@ -788,10 +788,11 @@ pub async fn test_list_dir_with_recursive_no_trailing_slash(op: Operator) -> Res
         "x/", "x/x/", "x/x/x/", "x/x/x/x/", "x/x/x/y", "x/x/y", "x/y", "x/yy",
     ];
     for path in paths.iter() {
+        let path = fixture.track(format!("{parent}/{path}"));
         if path.ends_with('/') {
-            op.create_dir(&format!("{parent}/{path}")).await?;
+            op.create_dir(&path).await?;
         } else {
-            op.write(&format!("{parent}/{path}"), "test_scan").await?;
+            op.write(&path, "test_scan").await?;
         }
     }
     let w = op
@@ -816,10 +817,11 @@ pub async fn test_list_dir_with_recursive_no_trailing_slash(op: Operator) -> Res
     Ok(())
 }
 
-pub async fn test_list_file_with_recursive(op: Operator) -> Result<()> {
+pub async fn test_list_file_with_recursive(op: Operator, fixture: &mut Fixture) -> Result<()> {
     let parent = uuid::Uuid::new_v4().to_string();
     for path in ["y", "yy", "other"] {
-        op.write(&format!("{parent}/{path}"), "test_scan").await?;
+        op.write(&fixture.track(format!("{parent}/{path}")), "test_scan")
+            .await?;
     }
 
     let prefix = format!("{parent}/y");
@@ -849,7 +851,10 @@ pub async fn test_list_file_with_recursive(op: Operator) -> Result<()> {
     Ok(())
 }
 
-pub async fn test_delete_recursive_removes_nested_files(op: Operator) -> Result<()> {
+pub async fn test_delete_recursive_removes_nested_files(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
     if skip_cos_create_dir_list_check(&op) {
         return Ok(());
     }
@@ -859,10 +864,11 @@ pub async fn test_delete_recursive_removes_nested_files(op: Operator) -> Result<
         "x/", "x/y", "x/x/", "x/x/y", "x/x/x/", "x/x/x/y", "x/x/x/x/",
     ];
     for path in expected.iter() {
+        let path = fixture.track(format!("{parent}/{path}"));
         if path.ends_with('/') {
-            op.create_dir(&format!("{parent}/{path}")).await?;
+            op.create_dir(&path).await?;
         } else {
-            op.write(&format!("{parent}/{path}"), "test_scan").await?;
+            op.write(&path, "test_scan").await?;
         }
     }
 
@@ -883,7 +889,7 @@ pub async fn test_delete_recursive_removes_nested_files(op: Operator) -> Result<
 }
 
 /// Stat normal file and dir should return metadata
-pub async fn test_list_only(op: Operator) -> Result<()> {
+pub async fn test_list_only(op: Operator, _fixture: &mut Fixture) -> Result<()> {
     let mut entries = HashMap::new();
 
     let mut ds = op.lister("/").await?;
@@ -903,10 +909,10 @@ pub async fn test_list_only(op: Operator) -> Result<()> {
     Ok(())
 }
 
-pub async fn test_list_files_with_versions(op: Operator) -> Result<()> {
-    let parent = TEST_FIXTURE.new_dir_path();
-    let file_name = TEST_FIXTURE.new_file_path();
-    let file_path = format!("{parent}{file_name}");
+pub async fn test_list_files_with_versions(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let parent = fixture.new_dir_path();
+    let file_name = uuid::Uuid::new_v4().to_string();
+    let file_path = fixture.track(format!("{parent}{file_name}"));
     op.write(file_path.as_str(), "1").await?;
     op.write(file_path.as_str(), "2").await?;
 
@@ -924,10 +930,10 @@ pub async fn test_list_files_with_versions(op: Operator) -> Result<()> {
     Ok(())
 }
 
-pub async fn test_list_files_with_deleted(op: Operator) -> Result<()> {
-    let parent = TEST_FIXTURE.new_dir_path();
-    let file_name = TEST_FIXTURE.new_file_path();
-    let file_path = format!("{parent}{file_name}");
+pub async fn test_list_files_with_deleted(op: Operator, fixture: &mut Fixture) -> Result<()> {
+    let parent = fixture.new_dir_path();
+    let file_name = uuid::Uuid::new_v4().to_string();
+    let file_path = fixture.track(format!("{parent}{file_name}"));
     op.write(file_path.as_str(), "1").await?;
 
     // List with deleted should include self too.
@@ -985,7 +991,7 @@ pub async fn test_list_files_with_deleted(op: Operator) -> Result<()> {
 }
 
 // listing a directory with version, which contains more object versions than a page can take
-pub async fn test_list_with_versions_and_limit(op: Operator) -> Result<()> {
+pub async fn test_list_with_versions_and_limit(op: Operator, fixture: &mut Fixture) -> Result<()> {
     // Gdrive think that this test is an abuse of their service and redirect us
     // to an infinite loop. Let's ignore this test for gdrive.
     #[cfg(feature = "services-gdrive")]
@@ -996,10 +1002,12 @@ pub async fn test_list_with_versions_and_limit(op: Operator) -> Result<()> {
         return Ok(());
     }
 
-    let parent = "test_list_with_version_and_limit/";
+    let parent = &fixture.new_dir_path();
     op.create_dir(parent).await?;
 
-    let expected: Vec<String> = (0..=10).map(|num| format!("{parent}file-{num}")).collect();
+    let expected: Vec<String> = (0..=10)
+        .map(|num| fixture.track(format!("{parent}file-{num}")))
+        .collect();
     for path in expected.iter() {
         // each file has 2 versions
         op.write(path, "1").await?;
@@ -1022,16 +1030,18 @@ pub async fn test_list_with_versions_and_limit(op: Operator) -> Result<()> {
 
     assert_eq!(actual, expected);
 
-    op.delete_with(parent).recursive(true).await?;
     Ok(())
 }
 
-pub async fn test_list_with_versions_and_start_after(op: Operator) -> Result<()> {
-    let dir = &format!("{}/", uuid::Uuid::new_v4());
+pub async fn test_list_with_versions_and_start_after(
+    op: Operator,
+    fixture: &mut Fixture,
+) -> Result<()> {
+    let dir = &fixture.new_dir_path();
 
     let given: Vec<String> = ["file-0", "file-1", "file-2", "file-3", "file-4", "file-5"]
         .iter()
-        .map(|name| format!("{dir}{name}-{}", uuid::Uuid::new_v4()))
+        .map(|name| fixture.track(format!("{dir}{name}-{}", uuid::Uuid::new_v4())))
         .collect();
 
     given
@@ -1064,8 +1074,6 @@ pub async fn test_list_with_versions_and_start_after(op: Operator) -> Result<()>
     expected.sort_unstable();
     actual.sort_unstable();
     assert_eq!(expected, actual);
-
-    op.delete_with(dir).recursive(true).await?;
 
     Ok(())
 }

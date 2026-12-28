@@ -49,6 +49,14 @@ If your generic code requires `PrefixLister<L>: Sync`, add an `L: Sync` bound.
 Code that already requires `L: oio::List` needs no changes because `oio::List`
 requires `Sync`.
 
+## Metrics interceptors are private
+
+Rust 0.61.0 removes five exports hidden from rustdoc. Remove imports of
+`MetricsInterceptor`, `FastmetricsInterceptor`, `OtelMetricsInterceptor`,
+`PrometheusInterceptor`, and `PrometheusClientInterceptor`. If you constructed
+`MetricsInterceptor` directly, attach `opendal_layer_metrics::MetricsLayer::new()`
+to your operator with `.layer()` instead.
+
 ## HTTP metrics include `http_method`
 
 The `metrics`, `prometheus`, `prometheus-client`, `fastmetrics`, and

@@ -45,6 +45,55 @@ for action in ACTIONS.glob("test_behavior_*"):
         DISPATCHERS[action.name] = match[1]
 
 
+def nodejs_sites(source):
+    source = re.sub(
+        r'''("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|//[^\n]*|/\*.*?\*/''',
+        lambda match: match[1] or " ",
+        source,
+        flags=re.S,
+    )
+    case = "<module>"
+    title_start = title_end = 0
+    # Look ahead for static titles so guards and template expressions stay visible.
+    for match in re.finditer(
+        r"\b(?:test|it|describe)(?=\s*(?:\.\s*(?:runIf|skipIf)\s*\([^;{}]*?\)\s*)?"
+        r'''\(\s*(?P<case>"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\$]|\$(?!\{))*`))'''
+        r"|\b(?:scheme|service_name|serviceName|\w+_SCHEME|OPENDAL_\w+)\b"
+        r"|\b(?:loadTestSchemeFromEnv|loadConfigFromEnv|setupValue|checkRandomRootEnabled)\b(?=\s*\()"
+        r"|\breturn\b(?=[ \t]*(?:;|}|$|(?:undefined|null|false)\b))"
+        r"|\bwhile\b(?=\s*\(\s*(?:true|!?\s*await)\b)|\bfor\b(?=\s*\(\s*;)"
+        r"|\b(?:sleep|setTimeout|setInterval|poll|waitFor)\b(?=\s*\()"
+        r"|\bnew\s+Operator\b",
+        source,
+        re.M,
+    ):
+        if title_start <= match.start() < title_end:
+            continue
+        if match["case"]:
+            case = match["case"][1:-1]
+            title_start, title_end = match.span("case")
+        else:
+            yield case, match[0]
+
+
+def check_nodejs_suite():
+    suite = Path("bindings/nodejs/tests/suites")
+    paths = (p for p in suite.rglob("*") if p.suffix in {".js", ".mjs", ".cjs", ".ts"})
+    allowlist = ALLOWLIST.with_name("nodejs-allowlist.txt")
+    allowed = Counter(
+        line for line in allowlist.read_text().splitlines() if line and not line.startswith("#")
+    )
+    actual = Counter(
+        f"{path.relative_to(suite)}:{case} {kind}"
+        for path in sorted(paths)
+        for case, kind in nodejs_sites(path.read_text())
+    )
+    for site in (actual - allowed).elements():
+        yield f"{suite}/{site}: new non-portable occurrence"
+    for site in (allowed - actual).elements():
+        yield f"{allowlist}: remove stale entry: {site}"
+
+
 def sites(source):
     function = "<module>"
     # Preserve string literals (including URLs and glob patterns) when stripping comments.
@@ -157,6 +206,7 @@ def main():
     for path in sorted(Path(".github/services").glob("*/*/action.yml")):
         for error in check_setup(path.read_text().splitlines()):
             errors.append(f"{path}:{error}")
+    errors.extend(check_nodejs_suite())
     for error in errors:
         print(error, file=sys.stderr)
     return int(bool(errors))

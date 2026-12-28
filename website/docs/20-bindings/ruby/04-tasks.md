@@ -101,7 +101,7 @@ key to start listing from).
 
 ```ruby
 op.delete("path/to/file")     # single path
-op.remove_all("a/")
+op.delete("a/", recursive: true)
 ```
 
 Pass a trailing slash to limit recursive deletion to the directory. On

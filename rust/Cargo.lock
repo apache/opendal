@@ -8254,10 +8254,14 @@ dependencies = [
  "asyncband 0.9.0",
  "bytes",
  "http 1.6.0",
+ "libtest-mimic",
  "opendal-core",
+ "opendal-executor-tokio",
  "redis",
+ "rustls 0.23.46",
  "serde",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

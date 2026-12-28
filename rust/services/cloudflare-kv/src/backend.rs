@@ -620,9 +620,12 @@ mod tests {
         ]);
         let requests = transport.requests.clone();
         let ctx = OperationContext::default().with_http_transport(HttpTransporter::new(transport));
-        let mut backend = test_backend();
-        let core = Arc::get_mut(&mut backend.core).unwrap();
-        core.info = core.info.with_root("/root/");
+        let backend = CloudflareKvBuilder::default()
+            .api_token("test-token")
+            .account_id("acc123")
+            .namespace_id("ns456")
+            .root("/root/")
+            .build()?;
         for root in ["", "/"] {
             backend.create_dir(&ctx, root, OpCreateDir::new()).await?;
         }

@@ -159,12 +159,6 @@ public interface ServiceConfig {
          */
         public final String authorityHost;
         /**
-         * <p>Deprecated: Azblob delete batch capability is enabled by default with Azure Blob's 256-operation batch limit.</p>
-         *
-         * @deprecated Azblob delete batch capability is enabled by default with Azure Blob's 256-operation batch limit. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints.
-         */
-        public final Long batchMaxOperations;
-        /**
          * <p>The client id of the service principal for Microsoft Entra ID authentication.</p>
          */
         public final String clientId;
@@ -240,9 +234,6 @@ public interface ServiceConfig {
             }
             if (authorityHost != null) {
                 map.put("authority_host", authorityHost);
-            }
-            if (batchMaxOperations != null) {
-                map.put("batch_max_operations", String.valueOf(batchMaxOperations));
             }
             if (clientId != null) {
                 map.put("client_id", clientId);
@@ -773,12 +764,6 @@ public interface ServiceConfig {
          */
         public final Boolean disableConfigLoad;
         /**
-         * <p>Deprecated: COS versioning capability is enabled by default.</p>
-         *
-         * @deprecated COS versioning capability is enabled by default and this option is no longer needed.
-         */
-        public final Boolean enableVersioning;
-        /**
          * <p>Endpoint of this backend.</p>
          */
         public final String endpoint;
@@ -828,9 +813,6 @@ public interface ServiceConfig {
             }
             if (disableConfigLoad != null) {
                 map.put("disable_config_load", String.valueOf(disableConfigLoad));
-            }
-            if (enableVersioning != null) {
-                map.put("enable_versioning", String.valueOf(enableVersioning));
             }
             if (endpoint != null) {
                 map.put("endpoint", endpoint);
@@ -1969,12 +1951,6 @@ public interface ServiceConfig {
          */
         public final String configDir;
         /**
-         * <p>Deprecated: HDFS Native append capability is enabled by default.</p>
-         *
-         * @deprecated HDFS Native append capability is enabled by default and this option is no longer needed.
-         */
-        public final Boolean enableAppend;
-        /**
          * <p>Kerberos credential cache that the client reads tickets from.</p>
          * <p>Requires <code>kerberos_principal</code>. With <code>kerberos_keytab</code>, the client also
          * stores the tickets it obtains from the keytab in this cache.</p>
@@ -2061,9 +2037,6 @@ public interface ServiceConfig {
             final HashMap<String, String> map = new HashMap<>();
             if (configDir != null) {
                 map.put("config_dir", configDir);
-            }
-            if (enableAppend != null) {
-                map.put("enable_append", String.valueOf(enableAppend));
             }
             if (kerberosCache != null) {
                 map.put("kerberos_cache", kerberosCache);
@@ -2799,12 +2772,6 @@ public interface ServiceConfig {
          */
         public final Boolean disableConfigLoad;
         /**
-         * <p>Deprecated: OBS versioning capability is not controlled by service config.</p>
-         *
-         * @deprecated OBS versioning capability is not controlled by this option and this option is no longer needed.
-         */
-        public final Boolean enableVersioning;
-        /**
          * <p>Enable virtual host style so that OpenDAL addresses the bucket as
          * <code>{bucket}.{endpoint}</code> and signs with <code>/bucket/object</code> as
          * CanonicalizedResource.</p>
@@ -2870,9 +2837,6 @@ public interface ServiceConfig {
             }
             if (disableConfigLoad != null) {
                 map.put("disable_config_load", String.valueOf(disableConfigLoad));
-            }
-            if (enableVersioning != null) {
-                map.put("enable_versioning", String.valueOf(enableVersioning));
             }
             if (enableVirtualHostStyle != null) {
                 map.put("enable_virtual_host_style", String.valueOf(enableVirtualHostStyle));
@@ -2999,12 +2963,6 @@ public interface ServiceConfig {
          */
         public final String clientSecret;
         /**
-         * <p>Deprecated: OneDrive supports version listing without this option.</p>
-         *
-         * @deprecated OneDrive supports version listing without this option.
-         */
-        public final Boolean enableVersioning;
-        /**
          * <p>Microsoft Graph API (also OneDrive API) refresh token</p>
          */
         public final String refreshToken;
@@ -3036,9 +2994,6 @@ public interface ServiceConfig {
             }
             if (clientSecret != null) {
                 map.put("client_secret", clientSecret);
-            }
-            if (enableVersioning != null) {
-                map.put("enable_versioning", String.valueOf(enableVersioning));
             }
             if (refreshToken != null) {
                 map.put("refresh_token", refreshToken);
@@ -4233,18 +4188,6 @@ public interface ServiceConfig {
          */
         public final Duration connectTimeout;
         /**
-         * <p>Deprecated: the SSH client no longer uses a control socket.</p>
-         *
-         * @deprecated The SSH client no longer uses a control socket, so this option has no effect.
-         */
-        public final String controlDirectory;
-        /**
-         * <p>Deprecated: SFTP copy capability is enabled by default.</p>
-         *
-         * @deprecated SFTP copy capability is enabled by default and this option is no longer needed.
-         */
-        public final Boolean enableCopy;
-        /**
          * <p>endpoint of this backend</p>
          */
         public final String endpoint;
@@ -4289,12 +4232,6 @@ public interface ServiceConfig {
             }
             if (connectTimeout != null) {
                 map.put("connect_timeout", connectTimeout.toString());
-            }
-            if (controlDirectory != null) {
-                map.put("control_directory", controlDirectory);
-            }
-            if (enableCopy != null) {
-                map.put("enable_copy", String.valueOf(enableCopy));
             }
             if (endpoint != null) {
                 map.put("endpoint", endpoint);
@@ -5024,12 +4961,6 @@ public interface ServiceConfig {
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Webdav implements ServiceConfig {
         /**
-         * <p>Deprecated: WebDAV copy capability is enabled by default.</p>
-         *
-         * @deprecated WebDAV copy capability is enabled by default and this option is no longer needed.
-         */
-        public final Boolean disableCopy;
-        /**
          * <p>Disable automatic parent directory creation before writing files.</p>
          * <p>By default, OpenDAL checks for parent directories using <code>PROPFIND</code> and creates
          * missing directories using <code>MKCOL</code> before writing files. Enable this option to
@@ -5046,18 +4977,6 @@ public interface ServiceConfig {
          * <p>The default is <code>false</code>.</p>
          */
         public final Boolean disableDepthInfinity;
-        /**
-         * <p>Deprecated: WebDAV conditional read capabilities are enabled by default.</p>
-         *
-         * @deprecated WebDAV conditional read capabilities are enabled by default. Use CapabilityOverrideLayer to override read_with_if_match, read_with_if_none_match, read_with_if_modified_since and read_with_if_unmodified_since for endpoints without ETag support.
-         */
-        public final Boolean enableConditionalRead;
-        /**
-         * <p>Deprecated: WebDAV user metadata capability is enabled by default.</p>
-         *
-         * @deprecated WebDAV user metadata capability is enabled by default. Use CapabilityOverrideLayer to override write_with_user_metadata for endpoints without PROPPATCH support.
-         */
-        public final Boolean enableUserMetadata;
         /**
          * <p>endpoint of this backend</p>
          */
@@ -5109,20 +5028,11 @@ public interface ServiceConfig {
         @Override
         public Map<String, String> configMap() {
             final HashMap<String, String> map = new HashMap<>();
-            if (disableCopy != null) {
-                map.put("disable_copy", String.valueOf(disableCopy));
-            }
             if (disableCreateDir != null) {
                 map.put("disable_create_dir", String.valueOf(disableCreateDir));
             }
             if (disableDepthInfinity != null) {
                 map.put("disable_depth_infinity", String.valueOf(disableDepthInfinity));
-            }
-            if (enableConditionalRead != null) {
-                map.put("enable_conditional_read", String.valueOf(enableConditionalRead));
-            }
-            if (enableUserMetadata != null) {
-                map.put("enable_user_metadata", String.valueOf(enableUserMetadata));
             }
             if (endpoint != null) {
                 map.put("endpoint", endpoint);

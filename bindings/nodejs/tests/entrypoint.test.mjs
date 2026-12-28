@@ -195,6 +195,7 @@ describe('entrypoint exports parity', () => {
         const bytes = new Uint8Array(8)
         const checksum = { algorithm: 'crc64nvme' as const, value: bytes }
         const metadata = await op.write('file', bytes, { checksum })
+        const length: bigint = metadata.contentLength
         const digest: Buffer | undefined = metadata.checksum?.value
         op.writeSync('file', bytes, { checksum })
         await op.presignWrite('file', 60, { checksum })
@@ -237,7 +238,7 @@ describe('entrypoint exports parity', () => {
       import { EntryMode, ErrorKind, isOpenDALError, Operator } from 'opendal'
 
       const op = new Operator('memory')
-      const mode: EntryMode | null = op.statSync('file').mode
+      const mode: EntryMode = op.statSync('file').mode
       const isFile: boolean = mode === EntryMode.FILE
       const isDir: boolean = mode === EntryMode.DIR
       const unknownMode: EntryMode = EntryMode.Unknown
@@ -260,14 +261,18 @@ describe('entrypoint exports parity', () => {
     expect(diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'))).toEqual([])
 
     const op = new esm.Operator('memory')
-    op.writeSync('entry-mode-file', 'hello')
+    op.writeSync('entry-mode-file', '')
     op.createDirSync('entry-mode-dir/')
     expect(esm.EntryMode.FILE).toBe(0)
     expect(esm.EntryMode.DIR).toBe(1)
     expect(esm.EntryMode.Unknown).toBe(2)
     expect(cjs.EntryMode).toBe(esm.EntryMode)
-    expect(op.statSync('entry-mode-file').mode).toBe(esm.EntryMode.FILE)
-    expect(op.statSync('entry-mode-dir/').mode).toBe(esm.EntryMode.DIR)
+    const emptyFile = op.statSync('entry-mode-file')
+    const directory = op.statSync('entry-mode-dir/')
+    expect(emptyFile.mode).toBe(esm.EntryMode.FILE)
+    expect(directory.mode).toBe(esm.EntryMode.DIR)
+    expect(emptyFile.contentLength).toBe(0n)
+    expect(directory.contentLength).toBe(0n)
     expect(esm.ErrorKind.NotFound).toBe('NotFound')
     expect(cjs.ErrorKind).toBe(esm.ErrorKind)
   })

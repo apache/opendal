@@ -674,12 +674,19 @@ struct ActiveLister {
     discovered: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FlatTraversal {
+    List,
+    DeleteDirectories,
+    DeleteExplicitMarkers,
+}
+
 struct ServicerFlatLister {
     ctx: OperationContext,
     srv: Servicer,
     directory_args: OpList,
     start_after: Option<String>,
-    emit_empty_initial: bool,
+    traversal: FlatTraversal,
     next_dir: Option<NextDir>,
     active_lister: Vec<ActiveLister>,
 }
@@ -701,7 +708,7 @@ impl ServicerFlatLister {
             }
             .into(),
             start_after: args.start_after().map(str::to_owned),
-            emit_empty_initial: false,
+            traversal: FlatTraversal::List,
             next_dir: Some(NextDir::Directory(PendingDir::Initial(initial_path))),
             active_lister: vec![],
         }
@@ -718,7 +725,11 @@ impl ServicerFlatLister {
                     .list(&self.ctx, de.path(), self.directory_args.clone())
                 {
                     Ok(v) => v,
-                    Err(e) if de.is_discovered() && is_directory_permission_denied(&e) => {
+                    Err(e)
+                        if self.traversal == FlatTraversal::List
+                            && de.is_discovered()
+                            && is_directory_permission_denied(&e) =>
+                    {
                         log::warn!(
                             "ServicerFlatLister skipping directory due to permission denied: {}",
                             de.path()
@@ -760,7 +771,11 @@ impl ServicerFlatLister {
                         );
                         continue;
                     }
-                    Err(e) if de.is_discovered() && is_directory_permission_denied(&e) => {
+                    Err(e)
+                        if self.traversal == FlatTraversal::List
+                            && de.is_discovered()
+                            && is_directory_permission_denied(&e) =>
+                    {
                         log::warn!(
                             "ServicerFlatLister skipping directory due to permission denied during listing: {}",
                             de.path()
@@ -780,9 +795,12 @@ impl ServicerFlatLister {
                     // A non-recursive listing may omit the self-entry of an
                     // empty directory. Yield the exhausted directory in
                     // post-order only if a parent listing established its existence.
-                    None if de.is_discovered() || self.emit_empty_initial => {
-                        return de.try_into_entry().map(Some);
+                    None if de.is_discovered()
+                        && self.traversal == FlatTraversal::DeleteExplicitMarkers =>
+                    {
+                        continue;
                     }
+                    None if de.is_discovered() => return de.try_into_entry().map(Some),
                     None => return Ok(None),
                 };
 
@@ -798,6 +816,9 @@ impl ServicerFlatLister {
                     if v.path() != de.path() {
                         self.next_dir = Some(NextDir::Directory(PendingDir::Discovered(v)));
                         continue;
+                    }
+                    if self.traversal == FlatTraversal::DeleteExplicitMarkers {
+                        return Ok(Some(v));
                     }
                 } else {
                     return Ok(Some(v));
@@ -818,7 +839,11 @@ impl ServicerFlatLister {
                     let _ = self.active_lister.pop();
                     continue;
                 }
-                Err(e) if active.discovered && is_directory_permission_denied(&e) => {
+                Err(e)
+                    if self.traversal == FlatTraversal::List
+                        && active.discovered
+                        && is_directory_permission_denied(&e) =>
+                {
                     log::warn!(
                         "ServicerFlatLister skipping directory due to permission denied during recursive listing: {}",
                         active.entry.path()
@@ -832,6 +857,9 @@ impl ServicerFlatLister {
                         self.next_dir = Some(NextDir::Directory(PendingDir::Discovered(v)));
                         continue;
                     }
+                    if self.traversal == FlatTraversal::DeleteExplicitMarkers {
+                        return Ok(Some(v));
+                    }
                 }
                 Ok(Some(v)) => return Ok(Some(v)),
                 Ok(None) => {
@@ -839,7 +867,9 @@ impl ServicerFlatLister {
                         .active_lister
                         .pop()
                         .expect("the exhausted lister must still be active");
-                    return Ok(Some(active.entry));
+                    if self.traversal != FlatTraversal::DeleteExplicitMarkers {
+                        return Ok(Some(active.entry));
+                    }
                 }
             }
         }
@@ -907,10 +937,42 @@ impl SimulateDeleter {
             .into(),
         )?;
 
-        if let SimulateLister::Flat(flat) = &mut lister {
-            // Root expansion already listed this directory. Keep it as the
-            // initial target for error propagation, even when it is empty.
-            flat.emit_empty_initial = args.is_listed_dir();
+        if args.is_listed_dir() {
+            // A delimiter listing can expose an implicit prefix even on stores
+            // that forbid coexisting names. Never infer a versioned marker from it.
+            let markers_only = self.srv.hints().file_and_dir_coexist()
+                || self.srv.capability().delete_with_version();
+            if let SimulateLister::Flat(flat) = &mut lister {
+                flat.traversal = if markers_only {
+                    FlatTraversal::DeleteExplicitMarkers
+                } else {
+                    FlatTraversal::DeleteDirectories
+                };
+            }
+
+            // Drain every page before deleting anything: offsets can shift as
+            // children disappear. A recursive listing may put the directory
+            // first, last, or omit it entirely.
+            let mut delete_self = !markers_only;
+            let mut children = Vec::new();
+            while let Some(entry) = lister.next().await? {
+                if entry.path() == path {
+                    delete_self = true;
+                } else if entry.path().starts_with(path) {
+                    children.push(entry.path().to_owned());
+                }
+            }
+            // Every descendant sorts after its directory prefix.
+            children.sort_unstable_by(|a, b| b.cmp(a));
+            children.dedup();
+            let single = args.into_non_recursive();
+            for child in children {
+                self.inner.delete(&child, single.clone()).await?;
+            }
+            if delete_self {
+                self.inner.delete(path, single).await?;
+            }
+            return Ok(());
         }
         let non_recursive = args.into_non_recursive();
 
@@ -979,6 +1041,7 @@ mod tests {
     /// directory is being opened.
     #[derive(Debug, Default)]
     struct TreeState {
+        hints: Hints,
         /// Directory path to its children, as `(path, is_dir)`.
         tree: HashMap<String, Vec<(String, bool)>>,
         fail_first_list_on: Option<String>,
@@ -1129,7 +1192,9 @@ mod tests {
         }
 
         fn hints(&self) -> Hints {
-            Hints::new()
+            self.tree
+                .as_ref()
+                .map_or_else(Hints::new, |state| state.hints)
         }
 
         async fn create_dir(
@@ -1867,7 +1932,7 @@ mod tests {
 
     #[tokio::test]
     async fn simulate_root_delete_removes_discovered_directories_once() -> Result<()> {
-        for concurrent in [1, 2] {
+        for (direct, concurrent) in [(false, 1), (false, 2), (true, 1), (true, 2)] {
             let state = Arc::new(TreeState {
                 tree: HashMap::from([
                     (
@@ -1879,13 +1944,19 @@ mod tests {
                             ("data/".into(), true),
                         ],
                     ),
-                    ("marker/".into(), vec![("marker/".into(), true)]),
+                    (
+                        "marker/".into(),
+                        vec![("marker/".into(), true), ("marker/file".into(), false)],
+                    ),
                     ("data/".into(), vec![("data/empty/".into(), true)]),
                 ]),
                 ..Default::default()
             });
             let srv = Arc::new(MockService {
-                capability: Capability::new().with_list(true).with_delete(true),
+                capability: Capability::new()
+                    .with_list(true)
+                    .with_list_with_recursive(direct)
+                    .with_delete(true),
                 tree: Some(state.clone()),
             });
             let op = Operator::from_parts(
@@ -1907,7 +1978,14 @@ mod tests {
             deleter.close().await?;
             assert_eq!(
                 *state.deleted.lock().unwrap(),
-                ["empty/", "empty", "marker/", "data/empty/", "data/"]
+                [
+                    "empty/",
+                    "empty",
+                    "marker/file",
+                    "marker/",
+                    "data/empty/",
+                    "data/"
+                ]
             );
         }
         Ok(())
@@ -1915,20 +1993,69 @@ mod tests {
 
     #[tokio::test]
     async fn simulate_root_delete_propagates_child_listing_failure() -> Result<()> {
-        let state = Arc::new(TreeState {
-            tree: HashMap::from([("/".into(), vec![("empty/".into(), true)])]),
-            fail_first_next_on: Some("empty/".into()),
-            ..Default::default()
-        });
-        let srv = Arc::new(MockService {
-            capability: Capability::new().with_list(true).with_delete(true),
-            tree: Some(state.clone()),
-        });
-        let op =
-            Operator::from_parts(OperationContext::default(), srv).layer(SimulateLayer::default());
-        let err = op.delete_with("/").recursive(true).await.unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::Unexpected);
-        assert!(state.deleted.lock().unwrap().is_empty());
+        for direct in [false, true] {
+            let state = Arc::new(TreeState {
+                tree: HashMap::from([("/".into(), vec![("empty/".into(), true)])]),
+                fail_first_next_on: Some("empty/".into()),
+                ..Default::default()
+            });
+            let srv = Arc::new(MockService {
+                capability: Capability::new()
+                    .with_list(true)
+                    .with_list_with_recursive(direct)
+                    .with_delete(true),
+                tree: Some(state.clone()),
+            });
+            let op = Operator::from_parts(OperationContext::default(), srv)
+                .layer(SimulateLayer::default());
+            let err = op.delete_with("/").recursive(true).await.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Unexpected);
+            assert!(state.deleted.lock().unwrap().is_empty());
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn simulate_root_delete_only_removes_explicit_object_markers() -> Result<()> {
+        for (coexist, versioned, direct) in [
+            (false, true, true),
+            (true, false, true),
+            (true, true, true),
+            (false, true, false),
+            (true, false, false),
+            (true, true, false),
+        ] {
+            let state = Arc::new(TreeState {
+                hints: Hints::new().with_file_and_dir_coexist(coexist),
+                tree: HashMap::from([
+                    (
+                        "/".into(),
+                        vec![("implicit/".into(), true), ("explicit/".into(), true)],
+                    ),
+                    ("implicit/".into(), vec![("implicit/file".into(), false)]),
+                    (
+                        "explicit/".into(),
+                        vec![("explicit/".into(), true), ("explicit/file".into(), false)],
+                    ),
+                ]),
+                ..Default::default()
+            });
+            let srv = Arc::new(MockService {
+                capability: Capability::new()
+                    .with_list(true)
+                    .with_list_with_recursive(direct)
+                    .with_delete(true)
+                    .with_delete_with_version(versioned),
+                tree: Some(state.clone()),
+            });
+            let op = Operator::from_parts(OperationContext::default(), srv)
+                .layer(SimulateLayer::default());
+            op.delete_with("/").recursive(true).await?;
+            assert_eq!(
+                *state.deleted.lock().unwrap(),
+                ["implicit/file", "explicit/file", "explicit/"]
+            );
+        }
         Ok(())
     }
 

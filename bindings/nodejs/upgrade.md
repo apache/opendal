@@ -86,6 +86,12 @@ return `null` when the value is unknown:
 A class that reports checksums declares `get checksum(): Checksum | null`
 instead. The binding now exports `Checksum`.
 
+`Metadata.mode` and `Metadata.contentLength` now have the non-nullable types
+`EntryMode` and `bigint`. Wrappers can forward both properties directly.
+Test doubles should use `EntryMode.Unknown` and `0n` for an unknown entry.
+An empty file and a directory also report `0n`, with modes `EntryMode.FILE`
+and `EntryMode.DIR` respectively.
+
 `Capability` gains getters for the core capabilities it did not expose before,
 such as `restore`, `deleteWithRecursive`, and `writeWithChecksum`. Declare each
 one with the type from `generated.d.ts`: capability flags are `boolean`, so

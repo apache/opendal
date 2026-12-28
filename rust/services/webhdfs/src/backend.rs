@@ -156,6 +156,7 @@ impl Builder for WebhdfsBuilder {
             .with_stat(true)
             .with_read(true)
             .with_write(true)
+            .with_write_with_if_not_exists(true)
             .with_write_can_append(true)
             .with_write_can_multi(atomic_write_dir.is_some())
             .with_create_dir(true)

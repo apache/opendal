@@ -11,6 +11,7 @@ Depending on its configuration and the backing system, this service can expose:
 - [x] stat
 - [x] read
 - [x] write
+- [x] write (if_not_exists)
 - [x] delete
 - [x] list
 - [ ] copy
@@ -48,6 +49,29 @@ where the target file must not be empty, and its last block must be full. Due to
 This issue, identified as [HDFS-6641](https://issues.apache.org/jira/browse/HDFS-6641), has been addressed in later versions of HDFS.
 
 In summary, OpenDAL WebHDFS is designed for optimal compatibility with HDFS, specifically versions 2.9 and later.
+
+## Conditional Write
+
+A write with `if_not_exists` fails with `ConditionNotMatch` when a file or a directory already exists at the path.
+
+| Write | Request that checks the condition |
+| --- | --- |
+| One chunk, also when `atomic_write_dir` is set | `CREATE` with `overwrite=false` |
+| Multi-write | `RENAME` of the temporary file with `renameoptions=NONE` |
+| Append | `CREATE` with `overwrite=false`, then `APPEND` |
+
+In that request, the server checks that no file exists at the path. A write does not replace a file that another writer creates at the same time.
+Before that request, each write with `if_not_exists` sends one `GETFILESTATUS` request.
+
+`CREATE` makes the file visible before the upload ends.
+If the upload fails, a partial file stays at the path. A later write with `if_not_exists` then fails with `ConditionNotMatch`.
+
+If concurrent writers write to the same new path, at most one writer creates the file.
+Each other writer gets `ConditionNotMatch` or a temporary `Unexpected` error. A retry of that error returns `ConditionNotMatch`.
+The `Unexpected` error occurs when the server closes the connection of the upload, and on HttpFS, which answers a `CREATE` that loses with HTTP 500.
+
+A directory that another client creates at the path while a multi-write commits does not give `ConditionNotMatch`.
+The NameNode fails the write with `Unexpected`. HttpFS ignores `renameoptions`: there, each such write succeeds and stores its file in that directory.
 
 ## Configuration
 

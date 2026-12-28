@@ -95,6 +95,7 @@ impl WebhdfsCore {
         ctx: &OperationContext,
         path: &str,
         size: Option<u64>,
+        overwrite: bool,
         args: &OpWrite,
         body: Buffer,
     ) -> Result<Response<Buffer>> {
@@ -104,7 +105,7 @@ impl WebhdfsCore {
             .push_auth_query(
                 QueryPairsWriter::new(&base)
                     .push("op", "CREATE")
-                    .push("overwrite", "true")
+                    .push("overwrite", if overwrite { "true" } else { "false" })
                     .push("noredirect", "true"),
             )
             .finish();
@@ -156,6 +157,7 @@ impl WebhdfsCore {
         ctx: &OperationContext,
         from: &str,
         to: &str,
+        if_not_exists: bool,
     ) -> Result<Response<Buffer>> {
         let from = build_absolute_path(&self.root, from);
         let to = build_rooted_absolute_path(&self.root, to);
@@ -165,13 +167,13 @@ impl WebhdfsCore {
             self.endpoint,
             percent_encode_path(&from)
         );
-        let url = self
-            .push_auth_query(
-                QueryPairsWriter::new(&base)
-                    .push("op", "RENAME")
-                    .push("destination", &percent_encode_path(&to)),
-            )
-            .finish();
+        let mut query = QueryPairsWriter::new(&base)
+            .push("op", "RENAME")
+            .push("destination", &percent_encode_path(&to));
+        if if_not_exists {
+            query = query.push("renameoptions", "NONE");
+        }
+        let url = self.push_auth_query(query).finish();
 
         let req = Request::put(&url)
             .body(Buffer::new())
@@ -434,11 +436,22 @@ struct WebHdfsError {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ErrorContext {
     service_operation: ServiceOperation,
+    if_not_exists: bool,
 }
 
 impl ErrorContext {
     pub(crate) const fn new(service_operation: ServiceOperation) -> Self {
-        Self { service_operation }
+        Self {
+            service_operation,
+            if_not_exists: false,
+        }
+    }
+
+    pub(crate) const fn with_if_not_exists(self, if_not_exists: bool) -> Self {
+        Self {
+            if_not_exists,
+            ..self
+        }
     }
 }
 
@@ -473,6 +486,9 @@ fn classify_forbidden_error(
         | "SecurityException"
         | "AuthorizationException"
         | "InvalidToken" => (ErrorKind::PermissionDenied, false),
+        "FileAlreadyExistsException" | "AlreadyBeingCreatedException" if ctx.if_not_exists => {
+            (ErrorKind::ConditionNotMatch, false)
+        }
         "FileAlreadyExistsException" => (ErrorKind::AlreadyExists, false),
         "ParentNotDirectoryException" | "PathIsNotDirectoryException" => {
             (ErrorKind::NotADirectory, false)
@@ -793,6 +809,7 @@ mod tests {
             &ctx,
             "file.txt",
             Some(4),
+            true,
             &OpWrite::default(),
             Buffer::from("data"),
         )

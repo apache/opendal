@@ -28,6 +28,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include <algorithm>
 #include <memory>
@@ -80,9 +81,18 @@ public:
     }
     bool disable_random_root() const { return disable_random_root_; }
     
+    std::unordered_set<const testing::TestInfo*> setup_skips;
+
+    static const char* setup_value(const char* name) {
+        const char* value = std::getenv(name);
+        return value && std::string_view(value) != "__OPENDAL_TEST_UNSET__" ? value : nullptr;
+    }
+
     void initialize() {
+        config_.clear();
+        setup_skips.clear();
         // Read service name from environment
-        const char* env_service = std::getenv("OPENDAL_TEST");
+        const char* env_service = setup_value("OPENDAL_TEST");
         if (env_service) {
             service_name_ = env_service;
         } else {
@@ -109,7 +119,7 @@ public:
                 
                 std::transform(key.begin(), key.end(), key.begin(), ::tolower);
                 
-                if (key.find(prefix) == 0) {
+                if (key.find(prefix) == 0 && value != "__OPENDAL_TEST_UNSET__") {
                     std::string config_key = key.substr(prefix.length());
                     config_[config_key] = value;
                 }
@@ -117,11 +127,11 @@ public:
         }
         
         // Check if random root is disabled
-        const char* disable_random = std::getenv("OPENDAL_DISABLE_RANDOM_ROOT");
+        const char* disable_random = setup_value("OPENDAL_DISABLE_RANDOM_ROOT");
         disable_random_root_ = (disable_random && std::string(disable_random) == "true");
 
         const char* capability_overrides =
-            std::getenv("OPENDAL_TEST_CAPABILITY_OVERRIDES");
+            setup_value("OPENDAL_TEST_CAPABILITY_OVERRIDES");
         if (capability_overrides != nullptr) {
             capability_overrides_ = capability_overrides;
         } else {
@@ -131,7 +141,7 @@ public:
         if (!disable_random_root_) {
             // Add random root path to avoid conflicts
             std::string root = config_.count("root") ? config_["root"] : "/";
-            if (root.back() != '/') root += "/";
+            if (root.empty() || root.back() != '/') root += "/";
             root += generate_uuid() + "/";
             config_["root"] = root;
         }
@@ -224,6 +234,10 @@ protected:
     
     void SetUp() override {
         auto& config = TestConfig::instance();
+        auto* test = testing::UnitTest::GetInstance()->current_test_info();
+        if (config.setup_skips.count(test)) {
+            GTEST_SKIP() << "OPENDAL_TEST_SKIP: " << test->name();
+        }
         rng_.seed(std::time(nullptr));
         
         try {
@@ -287,11 +301,16 @@ protected:
 class AsyncOpenDALTest : public OpenDALTest {
 protected:
     std::optional<opendal::async::Operator> async_op_;
+    int write_concurrency_ = 100;
 
     void SetUp() override {
+        // vsftpd limits connections per client during concurrent setup writes.
+        if (TestConfig::instance().service_name() == "ftp") write_concurrency_ = 10;
+
         // The async operator has no Info(). Use the same service configuration
         // and capability overrides as the blocking behavior tests.
         ASSERT_NO_FATAL_FAILURE(OpenDALTest::SetUp());
+        if (IsSkipped()) return;
         // Release exclusive database locks before opening the async operator.
         op_ = opendal::Operator{};
         const auto& config = TestConfig::instance();
@@ -321,41 +340,41 @@ inline void initialize_test_framework() {
 #define OPENDAL_SKIP_IF_UNSUPPORTED_WRITE() \
     do { \
         if (!this->supports_write()) { \
-            GTEST_SKIP() << "Write operations not supported by service: " << opendal::test::TestConfig::instance().service_name(); \
+            GTEST_SKIP() << "Write operations not supported"; \
         } \
     } while(0)
 
 #define OPENDAL_SKIP_IF_UNSUPPORTED_DELETE() \
     do { \
         if (!this->supports_delete()) { \
-            GTEST_SKIP() << "Delete operations not supported by service: " << opendal::test::TestConfig::instance().service_name(); \
+            GTEST_SKIP() << "Delete operations not supported"; \
         } \
     } while(0)
 
 #define OPENDAL_SKIP_IF_UNSUPPORTED_CREATE_DIR() \
     do { \
         if (!this->supports_create_dir()) { \
-            GTEST_SKIP() << "Create directory operations not supported by service: " << opendal::test::TestConfig::instance().service_name(); \
+            GTEST_SKIP() << "Create directory operations not supported"; \
         } \
     } while(0)
 
 #define OPENDAL_SKIP_IF_UNSUPPORTED_LIST() \
     do { \
         if (!this->supports_list()) { \
-            GTEST_SKIP() << "List operations not supported by service: " << opendal::test::TestConfig::instance().service_name(); \
+            GTEST_SKIP() << "List operations not supported"; \
         } \
     } while(0)
 
 #define OPENDAL_SKIP_IF_UNSUPPORTED_COPY() \
     do { \
         if (!this->supports_copy()) { \
-            GTEST_SKIP() << "Copy operations not supported by service: " << opendal::test::TestConfig::instance().service_name(); \
+            GTEST_SKIP() << "Copy operations not supported"; \
         } \
     } while(0)
 
 #define OPENDAL_SKIP_IF_UNSUPPORTED_RENAME() \
     do { \
         if (!this->supports_rename()) { \
-            GTEST_SKIP() << "Rename operations not supported by service: " << opendal::test::TestConfig::instance().service_name(); \
+            GTEST_SKIP() << "Rename operations not supported"; \
         } \
     } while(0)

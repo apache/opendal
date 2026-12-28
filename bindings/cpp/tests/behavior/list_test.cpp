@@ -271,8 +271,7 @@ OPENDAL_TEST_F(ListBehaviorTest, ListerIterator) {
     OPENDAL_SKIP_IF_UNSUPPORTED_CREATE_DIR();
     OPENDAL_SKIP_IF_UNSUPPORTED_LIST();
     if (!capability_.stat) {
-        GTEST_SKIP() << "Stat operations not supported by service: "
-                     << TestConfig::instance().service_name();
+        GTEST_SKIP() << "Stat operations not supported";
     }
     auto dir_path = random_dir_path();
     auto file1_path = dir_path + "file1.txt";

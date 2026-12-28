@@ -235,6 +235,39 @@ def check_c_suite():
     yield from check_sites(suite, ALLOWLIST.with_name("c-allowlist.txt"), paths, c_sites)
 
 
+CPP_SERVICES = {"memory"} | {
+    path.name for path in (ACTIONS.parents[1] / "rust/services").iterdir() if path.is_dir()
+}
+CPP_SELECTOR = "|".join(map(re.escape, sorted(CPP_SERVICES)))
+CPP_SITE = re.compile(
+    r"\b(?:OPENDAL_)?TEST(?:_F|_P)?\s*\(\s*(\w+)\s*,\s*(\w+)"
+    r'|"((?:\\.|[^"\\])*)"|//[^\n]*|/\*.*?\*/'
+    r"|\b((?:co_)?return\s*;|OPENDAL_(?!SKIP_IF_UNSUPPORTED_)\w+|TestConfig|getenv"
+    rf"|(?i:(?:is|uses|(?:should_?)?skip)_?(?:service|{CPP_SELECTOR})\w*)(?=\s*\()"
+    r"|(?i:\w*(?:scheme|service_?name)\w*|(?:get_?)?service\b)"
+    r"|\w*(?:[Ss]leep|[Pp]oll|[Vv]isibility|[Ww]ait[Ff]or|wait_for|wait_until)\w*(?=\s*\())",
+    re.S,
+)
+
+
+def cpp_sites(source):
+    case = "<module>"
+    for match in CPP_SITE.finditer(source):
+        suite, name, literal, kind = match.groups()
+        if suite:
+            case = f"{suite}.{name}"
+        elif literal in CPP_SERVICES or (literal and literal.startswith("OPENDAL_")):
+            yield case, literal
+        elif kind:
+            yield case, re.sub(r"\s+", "", kind)
+
+
+def check_cpp_suite():
+    suite = Path("bindings/cpp/tests/behavior")
+    paths = (path for path in suite.rglob("*") if path.suffix in {".cpp", ".cc", ".h", ".hpp"})
+    yield from check_sites(suite, ALLOWLIST.with_name("cpp-allowlist.txt"), paths, cpp_sites)
+
+
 def check_suite():
     yield from check_sites(SUITE, ALLOWLIST, SUITE.rglob("*.rs"), sites)
 
@@ -294,7 +327,7 @@ def check_setup(lines):
 
 
 def main():
-    errors = [*check_suite(), *check_python_suite(), *check_java_suite(), *check_go_suite(), *check_c_suite()]
+    errors = [*check_suite(), *check_python_suite(), *check_java_suite(), *check_go_suite(), *check_c_suite(), *check_cpp_suite()]
     for name, harness in sorted(DISPATCHERS.items()):
         for path in (ACTIONS / name).glob("action.y*ml"):
             for error in check_dispatch(path.read_text().splitlines(), harness):

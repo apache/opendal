@@ -70,8 +70,8 @@ impl PcloudCore {
             "{}/getfilelink?path=/{}&username={}&password={}",
             self.endpoint,
             percent_encode_path(&path),
-            self.username,
-            self.password
+            percent_encode_path(&self.username),
+            percent_encode_path(&self.password)
         );
 
         let req = Request::get(url);
@@ -177,8 +177,8 @@ impl PcloudCore {
             "{}/createfolderifnotexists?path=/{}&username={}&password={}",
             self.endpoint,
             percent_encode_path(path),
-            self.username,
-            self.password
+            percent_encode_path(&self.username),
+            percent_encode_path(&self.password)
         );
 
         let req = Request::post(url);
@@ -207,8 +207,8 @@ impl PcloudCore {
             self.endpoint,
             percent_encode_path(&from),
             percent_encode_path(&to),
-            self.username,
-            self.password
+            percent_encode_path(&self.username),
+            percent_encode_path(&self.password)
         );
 
         let req = Request::post(url);
@@ -236,8 +236,8 @@ impl PcloudCore {
             self.endpoint,
             percent_encode_path(&from),
             percent_encode_path(&to),
-            self.username,
-            self.password
+            percent_encode_path(&self.username),
+            percent_encode_path(&self.password)
         );
 
         let req = Request::post(url);
@@ -263,8 +263,8 @@ impl PcloudCore {
             "{}/deletefolder?path=/{}&username={}&password={}",
             self.endpoint,
             percent_encode_path(&path),
-            self.username,
-            self.password
+            percent_encode_path(&self.username),
+            percent_encode_path(&self.password)
         );
 
         let req = Request::post(url);
@@ -290,8 +290,8 @@ impl PcloudCore {
             "{}/deletefile?path=/{}&username={}&password={}",
             self.endpoint,
             percent_encode_path(&path),
-            self.username,
-            self.password
+            percent_encode_path(&self.username),
+            percent_encode_path(&self.password)
         );
 
         let req = Request::post(url);
@@ -320,8 +320,8 @@ impl PcloudCore {
             self.endpoint,
             percent_encode_path(&from),
             percent_encode_path(&to),
-            self.username,
-            self.password
+            percent_encode_path(&self.username),
+            percent_encode_path(&self.password)
         );
 
         let req = Request::post(url);
@@ -350,8 +350,8 @@ impl PcloudCore {
             self.endpoint,
             percent_encode_path(&from),
             percent_encode_path(&to),
-            self.username,
-            self.password
+            percent_encode_path(&self.username),
+            percent_encode_path(&self.password)
         );
 
         let req = Request::post(url);
@@ -375,8 +375,8 @@ impl PcloudCore {
             "{}/stat?path=/{}&username={}&password={}",
             self.endpoint,
             percent_encode_path(path),
-            self.username,
-            self.password
+            percent_encode_path(&self.username),
+            percent_encode_path(&self.password)
         );
 
         let req = Request::post(url);
@@ -406,8 +406,8 @@ impl PcloudCore {
             self.endpoint,
             percent_encode_path(path),
             percent_encode_path(name),
-            self.username,
-            self.password
+            percent_encode_path(&self.username),
+            percent_encode_path(&self.password)
         );
 
         let req = Request::put(url);
@@ -439,8 +439,8 @@ impl PcloudCore {
             "{}/listfolder?path={}&username={}&password={}",
             self.endpoint,
             percent_encode_path(path),
-            self.username,
-            self.password
+            percent_encode_path(&self.username),
+            percent_encode_path(&self.password)
         );
 
         let req = Request::get(url);
@@ -577,9 +577,122 @@ pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::sync::Mutex;
+
+    use bytes::Bytes;
+    use futures::stream;
     use http::StatusCode;
 
     use super::*;
+
+    #[derive(Clone)]
+    struct RecordingTransport {
+        uris: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl HttpTransport for RecordingTransport {
+        async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
+            self.uris.lock().unwrap().push(req.uri().to_string());
+            let data = Bytes::from_static(br#"{"result":0}"#);
+            let len = data.len() as u64;
+            Ok(Response::builder()
+                .status(StatusCode::OK)
+                .body(HttpBody::new(
+                    stream::iter(vec![Ok(Buffer::from(data))]),
+                    Some(len),
+                ))
+                .unwrap())
+        }
+    }
+
+    #[tokio::test]
+    async fn credentials_are_percent_encoded_in_query_strings() {
+        let uris = Arc::new(Mutex::new(Vec::new()));
+        let ctx =
+            OperationContext::new().with_http_transport(HttpTransporter::new(RecordingTransport {
+                uris: uris.clone(),
+            }));
+        let core = PcloudCore {
+            info: ServiceInfo::new("pcloud", "/", ""),
+            capability: Capability::default(),
+            root: "/".to_string(),
+            endpoint: "https://api.pcloud.com".to_string(),
+            username: "alice+pcloud@gmail.com".to_string(),
+            password: "p&ss=word#1".to_string(),
+        };
+
+        let _ = core.get_file_link(&ctx, "file.txt").await; // the mock response may fail response parsing, but the URI is recorded
+        let _ = core.create_folder_if_not_exists(&ctx, "dir").await; // the mock response may fail response parsing, but the URI is recorded
+        let _ = core.rename_file(&ctx, "a", "b").await; // the mock response may fail response parsing, but the URI is recorded
+        let _ = core.rename_folder(&ctx, "a", "b").await; // the mock response may fail response parsing, but the URI is recorded
+        let _ = core.delete_folder(&ctx, "dir").await; // the mock response may fail response parsing, but the URI is recorded
+        let _ = core.delete_file(&ctx, "file.txt").await; // the mock response may fail response parsing, but the URI is recorded
+        let _ = core.copy_file(&ctx, "a", "b").await; // the mock response may fail response parsing, but the URI is recorded
+        let _ = core.copy_folder(&ctx, "a", "b").await; // the mock response may fail response parsing, but the URI is recorded
+        let _ = core.stat(&ctx, "file.txt").await; // the mock response may fail response parsing, but the URI is recorded
+        let _ = core.upload_file(&ctx, "file.txt", Buffer::new()).await; // the mock response may fail response parsing, but the URI is recorded
+        let _ = core.list_folder(&ctx, "dir").await; // the mock response may fail response parsing, but the URI is recorded
+
+        let uris = uris.lock().unwrap();
+        assert_eq!(uris.len(), 11);
+        assert_eq!(
+            uris.iter()
+                .find(|uri| uri.starts_with("https://api.pcloud.com/stat?"))
+                .unwrap(),
+            "https://api.pcloud.com/stat?path=/file.txt&username=alice%2Bpcloud%40gmail.com&password=p%26ss%3Dword%231"
+        );
+        for uri in uris.iter() {
+            assert!(
+                uri.contains("&username=alice%2Bpcloud%40gmail.com&password=p%26ss%3Dword%231"),
+                "credentials were not percent-encoded in {uri}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn credentials_round_trip_for_adversarial_values() {
+        use opendal_core::raw::percent_decode_path;
+
+        let cases: &[(&str, &str)] = &[
+            ("", ""),
+            ("alice+pcloud@gmail.com", "p&ss=word#1"),
+            ("user%2Fname", "p%ss"),
+            ("päss🔑", "🔑/pass?word"),
+            ("a b", "c d"),
+            ("a/b", "c?d"),
+            ("x=y", "z#w"),
+        ];
+        for (username, password) in cases {
+            let uris = Arc::new(Mutex::new(Vec::new()));
+            let ctx = OperationContext::new().with_http_transport(HttpTransporter::new(
+                RecordingTransport { uris: uris.clone() },
+            ));
+            let core = PcloudCore {
+                info: ServiceInfo::new("pcloud", "/", ""),
+                capability: Capability::default(),
+                root: "/".to_string(),
+                endpoint: "https://api.pcloud.com".to_string(),
+                username: (*username).to_string(),
+                password: (*password).to_string(),
+            };
+            assert!(core.stat(&ctx, "file.txt").await.is_ok());
+            let uris = uris.lock().unwrap();
+            assert_eq!(uris.len(), 1);
+            let query = uris[0].split_once('?').unwrap().1;
+            let params: Vec<(&str, &str)> = query
+                .split('&')
+                .map(|p| p.split_once('=').unwrap())
+                .collect();
+            assert_eq!(
+                params.len(),
+                3,
+                "credential injection changed the query shape: {query}"
+            );
+            assert_eq!(percent_decode_path(params[1].1), *username);
+            assert_eq!(percent_decode_path(params[2].1), *password);
+        }
+    }
 
     #[tokio::test]
     async fn test_parse_error() {

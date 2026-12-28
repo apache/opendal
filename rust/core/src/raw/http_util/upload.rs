@@ -17,7 +17,7 @@
 
 use crate::raw::MaybeSend;
 use crate::raw::oio::ReadStream;
-use crate::{Buffer, Error, ErrorKind, HttpBody, HttpTransport, HttpTransporter, Reader, Result};
+use crate::{Buffer, Error, ErrorKind, HttpBody, HttpTransporter, Reader, Result};
 use futures::{Stream, StreamExt, stream};
 use http::{Request, Response, StatusCode, Uri};
 use std::ops::Range;
@@ -37,33 +37,28 @@ fn upload_body(
     )
 }
 
-/// Apply a layer's read-stream adapter to outgoing streaming requests only.
+/// Wrap every range opened for an upload, including retries and redirects.
+/// The adapter travels with the source even if a route replaces the destination context.
 pub fn map_upload_stream<R: ReadStream + 'static>(
-    inner: HttpTransporter,
-    map: impl Fn(HttpBody) -> R + Send + Sync + Unpin + 'static,
-) -> HttpTransporter {
-    struct UploadTransport<F>(HttpTransporter, F);
-    impl<R: ReadStream + 'static, F: Fn(HttpBody) -> R + Send + Sync + Unpin + 'static>
-        HttpTransport for UploadTransport<F>
-    {
-        async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
-            self.0.fetch(req).await
-        }
-        async fn fetch_stream(&self, req: Request<HttpBody>) -> Result<Response<HttpBody>> {
-            let size = req.body().size();
-            let req = req.map(|body| {
-                upload_body(
-                    stream::try_unfold((self.1)(body), |mut reader| async move {
-                        let buf = reader.read().await?;
-                        Ok((!buf.is_empty()).then_some((buf, reader)))
-                    }),
-                    size,
-                )
-            });
-            self.0.fetch_stream(req).await
-        }
-    }
-    HttpTransporter::new(UploadTransport(inner, map))
+    mut reader: Reader,
+    map: impl Fn(HttpBody) -> R + Send + Sync + 'static,
+) -> Reader {
+    let previous = reader.upload_map.take();
+    reader.upload_map = Some(Arc::new(move |body| {
+        let body = match &previous {
+            Some(wrap) => wrap(body),
+            None => body,
+        };
+
+        upload_body(
+            stream::try_unfold(map(body), |mut reader| async move {
+                let buf = reader.read().await?;
+                Ok((!buf.is_empty()).then_some((buf, reader)))
+            }),
+            None,
+        )
+    }));
+    reader
 }
 
 async fn source_body(
@@ -75,21 +70,32 @@ async fn source_body(
     if size == 0 {
         Ok(HttpBody::new(stream::empty(), Some(0)))
     } else {
+        let mut reader = reader;
+        let map = reader.upload_map.take();
         let input = reader.into_stream(range).await?;
+        // Count bytes after any adapter has split its pending buffer. A successful
+        // source read alone does not mean the transport has consumed the request.
+        let mut input = upload_body(input, None);
+        if let Some(map) = map {
+            input = map(input);
+        }
 
         let chunks = stream::try_unfold((input, size), |(mut input, remaining)| async move {
             if remaining == 0 {
                 return Ok(None);
             }
-            let buf =
-                input.next().await.transpose()?.ok_or_else(|| {
-                    Error::new(ErrorKind::Unexpected, "upload source ended early")
-                })?;
+            let buf = input.read().await?;
+            if buf.is_empty() {
+                return Err(Error::new(
+                    ErrorKind::Unexpected,
+                    "upload source ended early",
+                ));
+            }
             let remaining = remaining
                 .checked_sub(buf.len() as u64)
                 .ok_or_else(|| Error::new(ErrorKind::Unexpected, "upload source exceeded range"))?;
             // Content-Length lets a server commit before a transport polls EOF.
-            if remaining == 0 && input.next().await.transpose()?.is_some() {
+            if remaining == 0 && !input.read().await?.is_empty() {
                 return Err(Error::new(
                     ErrorKind::Unexpected,
                     "upload source exceeded range",
@@ -139,7 +145,7 @@ pub async fn send_write_source<F: Future<Output = Result<Request<Buffer>>> + May
         if response.status().is_success() && !complete {
             return Err(Error::new(
                 ErrorKind::Unexpected,
-                "upload succeeded before source EOF",
+                "upload succeeded before consuming the entire request body",
             ));
         }
         if !matches!(
@@ -175,9 +181,9 @@ pub async fn send_write_source<F: Future<Output = Result<Request<Buffer>>> + May
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ReadContext;
     use crate::raw::{OpRead, OpReader, RpRead, oio};
     use crate::{BytesRange, Operator, services};
+    use crate::{HttpTransport, ReadContext};
 
     struct Source(ErrorKind);
     impl oio::StreamRead for Source {

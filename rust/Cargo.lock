@@ -8400,11 +8400,15 @@ dependencies = [
 name = "opendal-service-tos"
 version = "0.60.0"
 dependencies = [
+ "anyhow",
  "bytes",
  "crc-fast",
  "futures",
  "http 1.6.0",
+ "libtest-mimic",
  "opendal-core",
+ "opendal-executor-tokio",
+ "opendal-http-transport-reqwest",
  "quick-xml 0.43.0",
  "reqsign-core",
  "reqsign-file-read-tokio",
@@ -8412,6 +8416,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

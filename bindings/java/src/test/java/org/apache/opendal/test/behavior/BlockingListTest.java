@@ -41,6 +41,8 @@ import org.junit.jupiter.api.TestInstance;
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 public class BlockingListTest extends BehaviorTestBase {
+    private static final DeleteOptions RECURSIVE =
+            DeleteOptions.builder().recursive(true).build();
 
     @BeforeAll
     public void precondition() {
@@ -80,11 +82,8 @@ public class BlockingListTest extends BehaviorTestBase {
         assertTrue(list.isEmpty());
     }
 
-    /**
-     * Remove all should remove all in this path.
-     */
     @Test
-    public void testBlockingRemoveAll() {
+    public void testBlockingRecursiveDelete() {
         final String parent = UUID.randomUUID().toString();
         final String[] expected = new String[] {
             "x/", "x/y", "x/x/", "x/x/y", "x/x/x/", "x/x/x/y", "x/x/x/x/",
@@ -97,7 +96,7 @@ public class BlockingListTest extends BehaviorTestBase {
             }
         }
 
-        op().removeAll(parent + "/x/");
+        op().delete(parent + "/x/", RECURSIVE);
 
         for (String path : expected) {
             if (path.endsWith("/")) {
@@ -107,7 +106,7 @@ public class BlockingListTest extends BehaviorTestBase {
                     .is(OpenDALExceptionCondition.ofSync(OpenDALException.Code.NotFound));
         }
 
-        op().removeAll(parent + "/");
+        op().delete(parent + "/", RECURSIVE);
     }
 
     @Test
@@ -161,7 +160,7 @@ public class BlockingListTest extends BehaviorTestBase {
         List<Entry> entries = op().list(dir, options);
         assertThat(entries.size()).isEqualTo(6);
 
-        op().removeAll(dir);
+        op().delete(dir, RECURSIVE);
     }
 
     @Test
@@ -184,7 +183,7 @@ public class BlockingListTest extends BehaviorTestBase {
         List<String> actual = entries.stream().map(Entry::getPath).sorted().collect(Collectors.toList());
 
         assertThat(actual).containsAnyElementsOf(filesToCreate.subList(3, 5));
-        op().removeAll(dir);
+        op().delete(dir, RECURSIVE);
     }
 
     @Test
@@ -202,7 +201,7 @@ public class BlockingListTest extends BehaviorTestBase {
         List<Entry> entries = op().list(dir, options);
 
         assertThat(entries).isNotEmpty();
-        op().removeAll(dir);
+        op().delete(dir, RECURSIVE);
     }
 
     @Test
@@ -241,6 +240,6 @@ public class BlockingListTest extends BehaviorTestBase {
                             && generation.equals(entry.getMetadata().getVersion()));
         }
 
-        op().removeAll(dir);
+        op().delete(dir, RECURSIVE);
     }
 }

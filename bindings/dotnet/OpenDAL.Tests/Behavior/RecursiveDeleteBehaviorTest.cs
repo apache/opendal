@@ -20,46 +20,60 @@
 namespace OpenDAL.Tests;
 
 [Collection("BehaviorOperator")]
-public sealed class RemoveAllBehaviorTest : BehaviorTestBase
+public sealed class RecursiveDeleteBehaviorTest : BehaviorTestBase
 {
     private static CancellationToken CT => TestContext.Current.CancellationToken;
 
-    public RemoveAllBehaviorTest(BehaviorOperatorFixture fixture)
+    public RecursiveDeleteBehaviorTest(BehaviorOperatorFixture fixture)
         : base(fixture)
     {
     }
 
     [Fact]
-    public void RemoveAllBehavior_RemovesRecursiveTree()
+    public void RecursiveDeleteBehavior_RemovesRecursiveTree()
     {
         if (!Supports(c => c.DeleteWithRecursive && c.Write && c.List))
         {
             return;
         }
 
-        var dir = NewPath("remove-all") + "/";
+        var dir = NewPath("recursive-delete") + "/";
 
         Op.Write($"{dir}a.txt", RandomBytes(16));
         Op.Write($"{dir}nested/b.txt", RandomBytes(16));
-        Op.RemoveAll(dir);
+        if (IsService("memory") || IsService("fs"))
+        {
+            var error = Assert.Throws<OpenDALException>(() => Op.Delete(dir));
+            Assert.Equal(ErrorCode.Unexpected, error.Code);
+            Assert.Equal(16, Op.Read($"{dir}nested/b.txt").Length);
+        }
+
+        Op.Delete(dir, new Options.DeleteOptions { Recursive = true });
 
         var entries = Op.List(dir, new Options.ListOptions { Recursive = true });
         Assert.Empty(entries);
     }
 
     [Fact]
-    public async Task RemoveAllBehavior_RemovesRecursiveTreeAsync()
+    public async Task RecursiveDeleteBehavior_RemovesRecursiveTreeAsync()
     {
         if (!Supports(c => c.DeleteWithRecursive && c.Write && c.List))
         {
             return;
         }
 
-        var dir = NewPath("remove-all-async") + "/";
+        var dir = NewPath("recursive-delete-async") + "/";
 
         await Op.WriteAsync($"{dir}a.txt", RandomBytes(16), cancellationToken: CT);
         await Op.WriteAsync($"{dir}nested/b.txt", RandomBytes(16), cancellationToken: CT);
-        await Op.RemoveAllAsync(dir, CT);
+        if (IsService("memory") || IsService("fs"))
+        {
+            var error = await Assert.ThrowsAsync<OpenDALException>(() => Op.DeleteAsync(dir, cancellationToken: CT));
+            Assert.Equal(ErrorCode.Unexpected, error.Code);
+            Assert.Equal(16, (await Op.ReadAsync($"{dir}nested/b.txt", cancellationToken: CT)).Length);
+        }
+
+        await Op.DeleteAsync(dir, new Options.DeleteOptions { Recursive = true }, CT);
 
         var entries = await Op.ListAsync(dir, new Options.ListOptions { Recursive = true }, CT);
         Assert.Empty(entries);

@@ -1577,27 +1577,6 @@ impl Operator {
             .map_err(format_pyerr)
     }
 
-    /// Recursively remove all files and directories at the given path.
-    ///
-    /// Parameters
-    /// ----------
-    /// path : str
-    ///     The path to remove.
-    pub fn remove_all(&self, py: Python<'_>, path: PathBuf) -> PyResult<()> {
-        use ocore::options::DeleteOptions;
-        let path = path.to_string_lossy().to_string();
-        check_runtime_process()?;
-        let this = self.core.clone();
-        py.detach(move || {
-            this.delete_options(&path, {
-                let mut options = DeleteOptions::default();
-                options.recursive = true;
-                options
-            })
-        })
-        .map_err(format_pyerr)
-    }
-
     /// Create a directory at the given path.
     ///
     /// Notes
@@ -1691,7 +1670,7 @@ impl Operator {
     /// Empty collections do nothing. Paths that do not exist are ignored.
     /// Storage or path-validation errors can leave some paths deleted; this
     /// operation is not atomic and does not guarantee a single remote request.
-    /// Use `remove_all` to recursively delete a path prefix.
+    /// Use `delete(path, recursive=True)` to recursively delete a path prefix.
     ///
     /// Parameters
     /// ----------
@@ -3295,30 +3274,6 @@ impl AsyncOperator {
         })
     }
 
-    /// Recursively remove all files and directories at the given path.
-    ///
-    /// Parameters
-    /// ----------
-    /// path : str
-    ///     The path to remove.
-    ///
-    /// Returns
-    /// -------
-    /// coroutine
-    ///     An awaitable that completes when the removal is finished.
-    #[pyo3(signature = (path) -> "collections.abc.Awaitable[None]")]
-    pub fn remove_all<'p>(&'p self, py: Python<'p>, path: PathBuf) -> PyResult<Bound<'p, PyAny>> {
-        let this = self.core.clone();
-        let path = path.to_string_lossy().to_string();
-        future_into_py(py, async move {
-            this.delete_with(&path)
-                .recursive(true)
-                .await
-                .map_err(format_pyerr)?;
-            Ok(None::<()>)
-        })
-    }
-
     /// Check if the operator is able to work correctly.
     ///
     /// Returns
@@ -3447,7 +3402,7 @@ impl AsyncOperator {
     /// Empty collections do nothing. Paths that do not exist are ignored.
     /// Storage or path-validation errors can leave some paths deleted; this
     /// operation is not atomic and does not guarantee a single remote request.
-    /// Use `remove_all` to recursively delete a path prefix.
+    /// Use `delete(path, recursive=True)` to recursively delete a path prefix.
     ///
     /// Parameters
     /// ----------

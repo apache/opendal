@@ -254,8 +254,7 @@ A failed condition returns `ConditionNotMatch` and an unsupported option returns
 `Unsupported`.
 
 Pass a trailing slash to limit recursive deletion to the directory. On
-prefix-based services, `"a"` can also match entries under `"ab/"`. You can also
-use `op.removeAll("a/")` for recursive deletion.
+prefix-based services, `"a"` can also match entries under `"ab/"`.
 
 ## Restore a file
 

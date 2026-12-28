@@ -6,6 +6,13 @@ The default Java build no longer accepts the `tikv` scheme. Replace
 `tikv` operators created from string configuration or URIs.
 See the [TiKV migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-tikv-service-removal).
 
+## Recursive deletion
+
+On `Operator` and `AsyncOperator`, replace `op.removeAll(path)` with
+`op.delete(path, DeleteOptions.builder().recursive(true).build())`.
+Keep the original path, including any trailing slash. Deletion remains
+non-recursive by default.
+
 ## Native monoiofs service removal
 
 Replace `ServiceConfig.Monoiofs` with `ServiceConfig.Fs` for ordinary

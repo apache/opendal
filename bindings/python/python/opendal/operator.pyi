@@ -336,7 +336,7 @@ class AsyncOperator:
         Empty collections do nothing. Paths that do not exist are ignored.
         Storage or path-validation errors can leave some paths deleted; this
         operation is not atomic and does not guarantee a single remote request.
-        Use `remove_all` to recursively delete a path prefix.
+        Use `delete(path, recursive=True)` to recursively delete a path prefix.
 
         Parameters
         ----------
@@ -888,22 +888,6 @@ class AsyncOperator:
         -------
         coroutine
             An awaitable that returns the contents of the file as bytes.
-        """
-    def remove_all(
-        self, /, path: str | PathLike[str]
-    ) -> collections.abc.Awaitable[None]:
-        """
-        Recursively remove all files and directories at the given path.
-
-        Parameters
-        ----------
-        path : str
-            The path to remove.
-
-        Returns
-        -------
-        coroutine
-            An awaitable that completes when the removal is finished.
         """
     def rename(
         self,
@@ -1543,7 +1527,7 @@ class Operator:
         Empty collections do nothing. Paths that do not exist are ignored.
         Storage or path-validation errors can leave some paths deleted; this
         operation is not atomic and does not guarantee a single remote request.
-        Use `remove_all` to recursively delete a path prefix.
+        Use `delete(path, recursive=True)` to recursively delete a path prefix.
 
         Parameters
         ----------
@@ -2088,15 +2072,6 @@ class Operator:
         -------
         bytes
             The contents of the file as bytes.
-        """
-    def remove_all(self, /, path: str | PathLike[str]) -> None:
-        """
-        Recursively remove all files and directories at the given path.
-
-        Parameters
-        ----------
-        path : str
-            The path to remove.
         """
     def rename(
         self,

@@ -43,6 +43,13 @@ formats, drain or separate the old queue before switching producers. Retire
 the workaround once those jobs finish. Keep new layered payloads away from
 old readers, including during rollback.
 
+## Recursive deletion
+
+Replace `op.remove_all(path)` with `op.delete(path, recursive=True)`.
+For `AsyncOperator`, use `await op.delete(path, recursive=True)`.
+Keep the original path, including any trailing slash. Deletion remains
+non-recursive by default.
+
 ## Remove the unused read gap
 
 Remove the `gap` keyword from `read()` and `open()` and from any option

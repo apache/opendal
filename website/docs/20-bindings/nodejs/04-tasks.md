@@ -199,7 +199,7 @@ const entries = await op.list("dir/", { recursive: true });
 ```javascript
 await op.delete("path/to/file");      // single path; succeeds even if missing
 await op.remove(["a.txt", "b.txt"]);  // a batch of paths
-await op.removeAll("a/");
+await op.delete("a/", { recursive: true });
 ```
 
 `delete` succeeds even if the path does not exist.

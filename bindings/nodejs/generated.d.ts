@@ -934,30 +934,6 @@ export declare class Operator {
    */
   removeSync(paths: Array<string>, options?: DeleterOptions | undefined | null): void
   /**
-   * Remove the path and all nested dirs and files recursively.
-   *
-   * ### Notes
-   * If underlying services support delete in batch, we will use batch delete instead.
-   *
-   * ### Examples
-   * ```javascript
-   * await op.removeAll("path/to/dir/");
-   * ```
-   */
-  removeAll(path: string): Promise<void>
-  /**
-   * Remove the path and all nested dirs and files recursively.
-   *
-   * ### Notes
-   * If underlying services support delete in batch, we will use batch delete instead.
-   *
-   * ### Examples
-   * ```javascript
-   * op.removeAllSync("path/to/dir/");
-   * ```
-   */
-  removeAllSync(path: string): void
-  /**
    * List the given path.
    *
    * This function will return an array of entries.

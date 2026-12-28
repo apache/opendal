@@ -924,47 +924,6 @@ impl Operator {
         deleter.close().map_err(format_napi_error(env))
     }
 
-    /// Remove the path and all nested dirs and files recursively.
-    ///
-    /// ### Notes
-    /// If underlying services support delete in batch, we will use batch delete instead.
-    ///
-    /// ### Examples
-    /// ```javascript
-    /// await op.removeAll("path/to/dir/");
-    /// ```
-    #[napi(ts_return_type = "Promise<void>")]
-    pub fn remove_all<'env>(&self, env: &'env Env, path: String) -> Result<PromiseRaw<'env, ()>> {
-        let op = self.async_op.clone();
-        spawn(env, async move {
-            op.delete_with(&path)
-                .recursive(true)
-                .await
-                .map_err(Into::into)
-        })
-    }
-
-    /// Remove the path and all nested dirs and files recursively.
-    ///
-    /// ### Notes
-    /// If underlying services support delete in batch, we will use batch delete instead.
-    ///
-    /// ### Examples
-    /// ```javascript
-    /// op.removeAllSync("path/to/dir/");
-    /// ```
-    #[napi]
-    pub fn remove_all_sync(&self, env: &Env, path: String) -> Result<()> {
-        use opendal::options::DeleteOptions;
-        self.blocking_op
-            .delete_options(&path, {
-                let mut options = DeleteOptions::default();
-                options.recursive = true;
-                options
-            })
-            .map_err(format_napi_error(env))
-    }
-
     /// List the given path.
     ///
     /// This function will return an array of entries.

@@ -1455,28 +1455,6 @@ public partial class Operator : SafeHandle
     }
 
     /// <summary>
-    /// Removes all entries under the specified path recursively.
-    /// </summary>
-    /// <param name="path">Target path in the configured backend.</param>
-    public void RemoveAll(string path)
-    {
-        var options = new DeleteOptions { Recursive = true };
-        Delete(path, options);
-    }
-
-    /// <summary>
-    /// Removes all entries under the specified path recursively asynchronously.
-    /// </summary>
-    /// <param name="path">Target path in the configured backend.</param>
-    /// <param name="cancellationToken">Cancellation token for the managed task.</param>
-    /// <returns>A task that completes when the native callback reports completion.</returns>
-    public Task RemoveAllAsync(string path, CancellationToken cancellationToken = default)
-    {
-        var options = new DeleteOptions { Recursive = true };
-        return DeleteAsync(path, options, cancellationToken);
-    }
-
-    /// <summary>
     /// Creates a presigned read request asynchronously.
     /// </summary>
     public Task<PresignedRequest> PresignReadAsync(

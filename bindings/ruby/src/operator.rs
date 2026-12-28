@@ -166,14 +166,31 @@ impl Operator {
     }
 
     /// @yard
-    /// @def delete(path)
-    /// Deletes given path
-    /// @param path [String]
+    /// @def delete(path, recursive: false)
+    /// Deletes a single path by default.
+    /// @param path [String] Use a trailing slash to limit recursive deletion to a directory.
+    /// @param recursive [Boolean] Delete matching descendants as well.
     /// @return [nil]
-    fn delete(ruby: &Ruby, rb_self: &Self, path: String) -> Result<(), Error> {
+    fn delete(ruby: &Ruby, rb_self: &Self, args: &[Value]) -> Result<(), Error> {
+        let args = scan_args::<(String,), (), (), (), _, ()>(args)?;
+        let (path,) = args.required;
+        let kwargs = get_kwargs::<_, (), (Option<Value>,), ()>(args.keywords, &[], &["recursive"])?;
+        let (recursive,) = kwargs.optional;
+        let mut options = ocore::options::DeleteOptions::default();
+        options.recursive = match recursive {
+            None => false,
+            Some(v) if v.is_kind_of(ruby.class_false_class()) => false,
+            Some(v) if v.is_kind_of(ruby.class_true_class()) => true,
+            Some(_) => {
+                return Err(Error::new(
+                    ruby.exception_type_error(),
+                    "recursive must be true or false",
+                ));
+            }
+        };
         rb_self
             .blocking_op
-            .delete(&path)
+            .delete_options(&path, options)
             .map_err(|err| Error::new(ruby.exception_runtime_error(), err.to_string()))
     }
 
@@ -199,23 +216,6 @@ impl Operator {
         rb_self
             .blocking_op
             .rename(&from, &to)
-            .map_err(|err| Error::new(ruby.exception_runtime_error(), err.to_string()))
-    }
-
-    /// @yard
-    /// @def remove_all(path)
-    /// Removes the path and all nested directories and files recursively
-    /// @param path [String]
-    /// @return [nil]
-    fn remove_all(ruby: &Ruby, rb_self: &Self, path: String) -> Result<(), Error> {
-        use ocore::options::DeleteOptions;
-        rb_self
-            .blocking_op
-            .delete_options(&path, {
-                let mut options = DeleteOptions::default();
-                options.recursive = true;
-                options
-            })
             .map_err(|err| Error::new(ruby.exception_runtime_error(), err.to_string()))
     }
 
@@ -308,10 +308,9 @@ pub fn include(ruby: &Ruby, gem_module: &RModule) -> Result<(), Error> {
     class.define_method("capability", method!(Operator::capability, 0))?;
     class.define_method("hints", method!(Operator::hints, 0))?;
     class.define_method("create_dir", method!(Operator::create_dir, 1))?;
-    class.define_method("delete", method!(Operator::delete, 1))?;
+    class.define_method("delete", method!(Operator::delete, -1))?;
     class.define_method("exist?", method!(Operator::exists, 1))?;
     class.define_method("rename", method!(Operator::rename, 2))?;
-    class.define_method("remove_all", method!(Operator::remove_all, 1))?;
     class.define_method("copy", method!(Operator::copy, 2))?;
     class.define_method("open", method!(Operator::open, -1))?;
     class.define_method("list", method!(Operator::list, -1))?;

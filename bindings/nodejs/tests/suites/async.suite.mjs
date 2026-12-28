@@ -377,7 +377,7 @@ export function run(op) {
       expect(paths.sort()).toEqual([dirname, ...names.map((name) => `${dirname}${name}`)].sort())
       expect(results.filter((entry) => entry === null)).toHaveLength(3)
 
-      await memory.removeAll(dirname)
+      await memory.delete(dirname, { recursive: true })
     })
 
     test('lister.next pending in a terminated worker does not crash the process at exit', async () => {
@@ -664,10 +664,10 @@ export function run(op) {
       ['rename', 'webdav', ['from', 'to']],
       ['delete', 'webdav', ['object']],
       ['remove', 'webdav', [['object']]],
-      ['removeAll', 'webdav', ['dir/']],
+      ['delete', 'webdav', ['dir/', { recursive: true }]],
       ['list', 'webdav', ['dir/']],
     ])(
-      'op.%s releases its pending request when its worker terminates',
+      'op.%s (%#) releases its pending request when its worker terminates',
       async (method, scheme, args) => {
         const server = createServer()
         server.listen(0, '127.0.0.1')

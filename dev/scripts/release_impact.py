@@ -30,7 +30,7 @@ from release_inventory import current_package_name, parse_package_versions, rust
 
 PLAN_PATH = ".release/plan.json"
 INVENTORY_PATH = "dev/src/release/package.rs"
-NON_STANDALONE_COMPONENTS = {"bindings/ocaml", "bindings/zig"}
+NON_STANDALONE_COMPONENTS = {"bindings/haskell", "bindings/ocaml", "bindings/zig"}
 PENDING_BREAKING_ISSUE = "#9753"
 # cargo-semver-checks 0.52.0 reserves this exit code for deny-level lint violations.
 SEMVER_LINT_FAILURE_EXIT_CODE = 100

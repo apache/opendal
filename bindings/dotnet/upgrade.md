@@ -6,6 +6,14 @@ Remove `ReadOptions.Gap` from object initializers. It had no effect on reads.
 Deploy the managed assembly and native library together because the native
 read options layout changed.
 
+## Recursive deletion
+
+Replace `op.RemoveAll(path)` with `op.Delete(path, new DeleteOptions { Recursive = true })`.
+Replace `op.RemoveAllAsync(path, token)` with
+`op.DeleteAsync(path, new DeleteOptions { Recursive = true }, token)`.
+Keep the original path, including any trailing slash. Deletion remains
+non-recursive by default.
+
 ## Full-file checksum metadata
 
 `Metadata.Checksum` returns an optional `(string Algorithm, byte[] Value)`

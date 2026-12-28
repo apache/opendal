@@ -281,10 +281,6 @@ public class Operator extends NativeObject {
         useHandle(handle -> renameWithOptions(handle, sourcePath, targetPath, options));
     }
 
-    public void removeAll(String path) {
-        useHandle(handle -> removeAll(handle, path));
-    }
-
     /**
      * Opens a blocking iterator with default listing options.
      *
@@ -353,8 +349,6 @@ public class Operator extends NativeObject {
     private static native void rename(long op, String sourcePath, String targetPath);
 
     private static native void renameWithOptions(long op, String sourcePath, String targetPath, RenameOptions options);
-
-    private static native void removeAll(long op, String path);
 
     private static native Entry[] list(long op, String path, ListOptions options);
 }

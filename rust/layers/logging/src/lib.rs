@@ -21,9 +21,13 @@
 #![deny(missing_docs)]
 use std::fmt::Debug;
 use std::fmt::Display;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::Context;
+use std::task::Poll;
+use std::time::Duration;
 
-use futures::StreamExt;
+use futures::Stream;
 use log::Level;
 use log::log;
 use opendal_core::raw::*;
@@ -96,8 +100,9 @@ pub fn register_logging_layer(registry: &OperatorRegistry) {
 ///
 /// # Logging Interceptor
 ///
-/// You can implement your own logging interceptor to customize operation logs.
-/// HTTP records use the `log` facade directly.
+/// You can implement your own logging interceptor to customize operation logs
+/// and receive outbound HTTP request events via [`LoggingInterceptor::log_http`].
+/// Built-in HTTP records continue to use the `log` facade directly.
 ///
 /// ```no_run
 /// # use opendal_core::raw;
@@ -164,19 +169,57 @@ impl<I: LoggingInterceptor> Layer for LoggingLayer<I> {
         let transport = HttpTransporter::new(LoggingHttpTransport {
             inner: inner.http_transport().clone(),
             info: service.info(),
+            logger: self.logger.clone(),
         });
         inner.with_http_transport(transport)
     }
 }
 
-struct LoggingHttpTransport {
-    inner: HttpTransporter,
-    info: ServiceInfo,
+/// Summary of an outbound HTTP request emitted to [`LoggingInterceptor::log_http`].
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct HttpEvent {
+    /// HTTP request method.
+    pub method: http::Method,
+    /// HTTP request URI. Call [`HttpUri::redacted_uri`] before logging to mask credentials.
+    pub uri: HttpUri,
+    /// HTTP response status code, if a response was received.
+    pub status: Option<http::StatusCode>,
+    /// Elapsed wall-clock duration from request start to completion, failure, or drop.
+    pub duration: Duration,
+    /// Number of bytes in the request body.
+    pub bytes_sent: u64,
+    /// Number of response body bytes yielded before completion, failure, or drop.
+    pub bytes_received: u64,
+    /// Final outcome of the HTTP request.
+    pub outcome: HttpOutcome,
 }
 
-impl HttpTransport for LoggingHttpTransport {
+/// Final outcome of an outbound HTTP request reported in [`HttpEvent`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum HttpOutcome {
+    /// The response body stream reached EOF without error. `HttpBody` checks the
+    /// expected size after this event, so the read can still fail.
+    Finished,
+    /// The transport or response body stream returned an error.
+    Failed(ErrorKind),
+    /// The request was dropped before a response arrived, or the response body before EOF.
+    Dropped,
+}
+
+struct LoggingHttpTransport<I> {
+    inner: HttpTransporter,
+    info: ServiceInfo,
+    logger: I,
+}
+
+impl<I: LoggingInterceptor> HttpTransport for LoggingHttpTransport<I> {
     async fn fetch(&self, request: http::Request<Buffer>) -> Result<http::Response<HttpBody>> {
         let method = request.method().clone();
+        let uri = HttpUri::new(request.uri().to_string());
+        let bytes_sent = request.body().len() as u64;
+        let start = Instant::now();
         log!(
             target: HTTP_LOGGING_TARGET,
             Level::Debug,
@@ -185,28 +228,115 @@ impl HttpTransport for LoggingHttpTransport {
             self.info.name(),
         );
 
-        let response = self.inner.fetch(request).await.inspect_err(|err| {
-            log_http_error(&self.info, &method, "failed", err.kind());
-        })?;
+        let mut event = PendingHttpEvent {
+            info: self.info.clone(),
+            logger: self.logger.clone(),
+            method,
+            uri,
+            status: None,
+            start,
+            bytes_sent,
+            bytes_received: 0,
+            emitted: false,
+        };
+        let response = match self.inner.fetch(request).await {
+            Ok(response) => response,
+            Err(err) => {
+                log_http_error(&event.info, &event.method, "failed", err.kind());
+                event.emit(HttpOutcome::Failed(err.kind()));
+                return Err(err);
+            }
+        };
+        let status = response.status();
+        event.status = Some(status);
         log!(
             target: HTTP_LOGGING_TARGET,
             Level::Debug,
-            "service={} name={} method={method} status={}: http::fetch finished",
+            "service={} name={} method={} status={}: http::fetch finished",
             self.info.scheme(),
             self.info.name(),
-            response.status().as_u16(),
+            event.method,
+            status.as_u16(),
         );
-
-        let info = self.info.clone();
         Ok(response.map(|body| {
             body.map_inner(|stream| {
-                Box::new(stream.inspect(move |result| {
-                    if let Err(err) = result {
-                        log_http_error(&info, &method, "body failed", err.kind());
-                    }
-                }))
+                Box::new(LoggingHttpStream {
+                    inner: stream,
+                    event,
+                })
             })
         }))
+    }
+}
+
+/// Emits one event for each request, also when the fetch future or the body is dropped.
+struct PendingHttpEvent<I: LoggingInterceptor> {
+    info: ServiceInfo,
+    logger: I,
+    method: http::Method,
+    uri: HttpUri,
+    status: Option<http::StatusCode>,
+    start: Instant,
+    bytes_sent: u64,
+    bytes_received: u64,
+    emitted: bool,
+}
+
+impl<I: LoggingInterceptor> PendingHttpEvent<I> {
+    fn emit(&mut self, outcome: HttpOutcome) {
+        if std::mem::replace(&mut self.emitted, true) {
+            return;
+        }
+        self.logger.log_http(
+            &self.info,
+            &HttpEvent {
+                method: self.method.clone(),
+                uri: self.uri.clone(),
+                status: self.status,
+                duration: self.start.elapsed(),
+                bytes_sent: self.bytes_sent,
+                bytes_received: self.bytes_received,
+                outcome,
+            },
+        );
+    }
+}
+
+impl<I: LoggingInterceptor> Drop for PendingHttpEvent<I> {
+    fn drop(&mut self) {
+        self.emit(HttpOutcome::Dropped);
+    }
+}
+
+struct LoggingHttpStream<S, I: LoggingInterceptor> {
+    inner: S,
+    event: PendingHttpEvent<I>,
+}
+
+impl<S, I> Stream for LoggingHttpStream<S, I>
+where
+    S: Stream<Item = Result<Buffer>> + Unpin,
+    I: LoggingInterceptor,
+{
+    type Item = Result<Buffer>;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let this = self.get_mut();
+        let item = std::task::ready!(Pin::new(&mut this.inner).poll_next(cx));
+        match &item {
+            Some(Ok(buf)) => this.event.bytes_received += buf.len() as u64,
+            Some(Err(err)) => {
+                log_http_error(
+                    &this.event.info,
+                    &this.event.method,
+                    "body failed",
+                    err.kind(),
+                );
+                this.event.emit(HttpOutcome::Failed(err.kind()));
+            }
+            None => this.event.emit(HttpOutcome::Finished),
+        }
+        Poll::Ready(item)
     }
 }
 
@@ -250,6 +380,18 @@ pub trait LoggingInterceptor: Debug + Clone + Send + Sync + Unpin + 'static {
         message: &str,
         err: Option<&Error>,
     );
+
+    /// Called once when an outbound HTTP request finishes, fails, or is dropped before EOF.
+    ///
+    /// The default implementation does nothing. Built-in `opendal::services::http` records
+    /// continue to be emitted through the `log` facade without URLs, headers, bodies, or
+    /// error details.
+    ///
+    /// # Performance
+    ///
+    /// This method runs inline with the HTTP transport and response stream path. Avoid
+    /// expensive I/O, network calls, or long-running work here.
+    fn log_http(&self, _info: &ServiceInfo, _event: &HttpEvent) {}
 }
 
 /// The DefaultLoggingInterceptor will log the message by the standard logging macro.

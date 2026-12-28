@@ -77,6 +77,48 @@ where
     })
 }
 
+fn apply_setup_skips(args: &Arguments, tests: Vec<Trial>) -> anyhow::Result<Vec<Trial>> {
+    let Some(value) = std::env::var_os("OPENDAL_TEST_SKIP") else {
+        return Ok(tests);
+    };
+    if value == "__OPENDAL_TEST_UNSET__" {
+        return Ok(tests);
+    }
+    let value = value
+        .into_string()
+        .map_err(|_| anyhow::anyhow!("OPENDAL_TEST_SKIP must be UTF-8"))?;
+    let mut names = std::collections::BTreeSet::new();
+    for name in value.split(',').map(str::trim) {
+        let name = name.strip_prefix("behavior::").unwrap_or(name);
+        anyhow::ensure!(
+            names.insert(format!("behavior::{name}")),
+            "duplicate setup skip: {name}"
+        );
+    }
+    let mut skipped = Vec::new();
+    let tests = tests
+        .into_iter()
+        .map(|test| {
+            if !names.remove(test.name()) {
+                return test;
+            }
+            let test = test.with_ignored_flag(true);
+            if !args.is_filtered_out(&test) && args.is_ignored(&test) {
+                skipped.push(test.name().to_owned());
+            }
+            test
+        })
+        .collect::<Vec<_>>();
+    anyhow::ensure!(
+        names.is_empty(),
+        "OPENDAL_TEST_SKIP: unregistered cases: {names:?}"
+    );
+    if !skipped.is_empty() {
+        eprintln!("Setup skips ({}): {}", skipped.len(), skipped.join(", "));
+    }
+    Ok(tests)
+}
+
 fn main() -> anyhow::Result<()> {
     let args = Arguments::from_args();
 
@@ -100,6 +142,8 @@ fn main() -> anyhow::Result<()> {
     async_stat::tests(&op, &mut tests);
     async_write::tests(&op, &mut tests);
     blocking_compose::tests(&op, &mut tests);
+
+    let tests = apply_setup_skips(&args, tests)?;
 
     // Don't init logging while building operator which may break cargo
     // nextest output

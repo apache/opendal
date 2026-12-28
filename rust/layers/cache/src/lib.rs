@@ -87,10 +87,15 @@ const DEFAULT_CHUNK_SIZE: usize = 1024 * 1024;
 /// The default chunk size is 1 MiB, capped by the cache operator's advertised
 /// maximum total write size. The default metadata TTL is 60 seconds.
 /// Use a cache backend with capacity eviction to reclaim chunks from old object
-/// identities. Use separate cache roots or instances for different tenants,
-/// endpoints, or credentials because cache hits can skip source I/O. When a
-/// read requests an applicable checksum missing from cached metadata,
-/// `CacheLayer` can still contact the source before the metadata TTL expires.
+/// identities.
+///
+/// Give each distinct source operator its own cache root or a separate cache
+/// instance. The scheme, root, and name in `ServiceInfo` can be identical
+/// across tenants, credentials, endpoints, branches, revisions, or repository
+/// types. A read can reuse fresh metadata and cached chunks without contacting
+/// the source. When a read requests an applicable checksum missing from cached
+/// metadata, `CacheLayer` can still contact the source before the metadata TTL
+/// expires.
 ///
 /// Add source retry layers before this layer so they retry individual source
 /// requests. If a cached stream detects that the source changed after yielding

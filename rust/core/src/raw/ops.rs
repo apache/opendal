@@ -113,6 +113,7 @@ pub struct OpDelete {
 
 const OP_DELETE_RECURSIVE: u8 = 1;
 const OP_DELETE_DEFER_BATCH_FLUSH: u8 = 2;
+const OP_DELETE_LISTED_DIR: u8 = 4;
 
 #[repr(usize)]
 enum DeleteField {
@@ -279,6 +280,19 @@ impl OpDelete {
             || self.if_version_not_match().is_some()
     }
 
+    /// A directory found while expanding a root delete is a known entry,
+    /// even if listing its children returns no entries.
+    pub(crate) fn listed_dir() -> Self {
+        Self {
+            flags: OP_DELETE_RECURSIVE | OP_DELETE_LISTED_DIR,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn is_listed_dir(&self) -> bool {
+        self.flags & OP_DELETE_LISTED_DIR != 0
+    }
+
     pub(crate) fn defer_batch_flush(&mut self) {
         self.flags |= OP_DELETE_DEFER_BATCH_FLUSH;
     }
@@ -289,12 +303,9 @@ impl OpDelete {
         deferred
     }
 
-    pub(crate) fn set_recursive(&mut self, recursive: bool) {
-        if recursive {
-            self.flags |= OP_DELETE_RECURSIVE;
-        } else {
-            self.flags &= !OP_DELETE_RECURSIVE;
-        }
+    pub(crate) fn into_non_recursive(mut self) -> Self {
+        self.flags &= !(OP_DELETE_RECURSIVE | OP_DELETE_LISTED_DIR);
+        self
     }
 
     #[doc(hidden)]

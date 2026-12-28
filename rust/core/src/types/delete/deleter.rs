@@ -297,8 +297,11 @@ impl Delete for RootPreservingDeleter {
         }
         for child in children {
             // A file and a directory with the same name may both be listed.
-            let mut options = OpDelete::new();
-            options.set_recursive(child.ends_with('/'));
+            let options = if child.ends_with('/') {
+                OpDelete::listed_dir()
+            } else {
+                OpDelete::new()
+            };
             self.inner.delete(&child, options).await?;
         }
         Ok(())

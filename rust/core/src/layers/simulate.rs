@@ -679,6 +679,7 @@ struct ServicerFlatLister {
     srv: Servicer,
     directory_args: OpList,
     start_after: Option<String>,
+    emit_empty_initial: bool,
     next_dir: Option<NextDir>,
     active_lister: Vec<ActiveLister>,
 }
@@ -700,6 +701,7 @@ impl ServicerFlatLister {
             }
             .into(),
             start_after: args.start_after().map(str::to_owned),
+            emit_empty_initial: false,
             next_dir: Some(NextDir::Directory(PendingDir::Initial(initial_path))),
             active_lister: vec![],
         }
@@ -777,12 +779,11 @@ impl ServicerFlatLister {
                     Some(v) => v,
                     // A non-recursive listing may omit the self-entry of an
                     // empty directory. Yield the exhausted directory in
-                    // post-order instead of dropping it. The top-level prefix
-                    // itself is not an entry, so an empty prefix stays empty.
-                    None => match de {
-                        PendingDir::Initial(_) => return Ok(None),
-                        PendingDir::Discovered(entry) => return Ok(Some(entry)),
-                    },
+                    // post-order only if a parent listing established its existence.
+                    None if de.is_discovered() || self.emit_empty_initial => {
+                        return de.try_into_entry().map(Some);
+                    }
+                    None => return Ok(None),
                 };
 
                 let discovered = de.is_discovered();
@@ -894,9 +895,6 @@ impl SimulateDeleter {
             ));
         }
 
-        let mut non_recursive = args;
-        non_recursive.set_recursive(false);
-
         let mut lister = SimulateService::simulate_list(
             &self.srv,
             &self.config,
@@ -908,6 +906,13 @@ impl SimulateDeleter {
             }
             .into(),
         )?;
+
+        if let SimulateLister::Flat(flat) = &mut lister {
+            // Root expansion already listed this directory. Keep it as the
+            // initial target for error propagation, even when it is empty.
+            flat.emit_empty_initial = args.is_listed_dir();
+        }
+        let non_recursive = args.into_non_recursive();
 
         // Listing matches literal prefixes. Only delete listed targets so a missing
         // bare key cannot acquire a delete marker on a versioned store.
@@ -1857,6 +1862,73 @@ mod tests {
         let mut deleted = state.deleted.lock().unwrap().clone();
         deleted.sort();
         assert_eq!(deleted, ["d", "d-foo", "d/", "first"]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn simulate_root_delete_removes_discovered_directories_once() -> Result<()> {
+        for concurrent in [1, 2] {
+            let state = Arc::new(TreeState {
+                tree: HashMap::from([
+                    (
+                        "/".into(),
+                        vec![
+                            ("empty/".into(), true),
+                            ("empty".into(), false),
+                            ("marker/".into(), true),
+                            ("data/".into(), true),
+                        ],
+                    ),
+                    ("marker/".into(), vec![("marker/".into(), true)]),
+                    ("data/".into(), vec![("data/empty/".into(), true)]),
+                ]),
+                ..Default::default()
+            });
+            let srv = Arc::new(MockService {
+                capability: Capability::new().with_list(true).with_delete(true),
+                tree: Some(state.clone()),
+            });
+            let op = Operator::from_parts(
+                OperationContext::default().with_executor(crate::test_executor()),
+                srv,
+            )
+            .layer(SimulateLayer::default());
+            op.delete_with("missing/").recursive(true).await?;
+            let mut deleter = op.deleter_with().concurrent(concurrent).await?;
+            deleter
+                .delete((
+                    "/".to_owned(),
+                    options::DeleteOptions {
+                        recursive: true,
+                        ..Default::default()
+                    },
+                ))
+                .await?;
+            deleter.close().await?;
+            assert_eq!(
+                *state.deleted.lock().unwrap(),
+                ["empty/", "empty", "marker/", "data/empty/", "data/"]
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn simulate_root_delete_propagates_child_listing_failure() -> Result<()> {
+        let state = Arc::new(TreeState {
+            tree: HashMap::from([("/".into(), vec![("empty/".into(), true)])]),
+            fail_first_next_on: Some("empty/".into()),
+            ..Default::default()
+        });
+        let srv = Arc::new(MockService {
+            capability: Capability::new().with_list(true).with_delete(true),
+            tree: Some(state.clone()),
+        });
+        let op =
+            Operator::from_parts(OperationContext::default(), srv).layer(SimulateLayer::default());
+        let err = op.delete_with("/").recursive(true).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(state.deleted.lock().unwrap().is_empty());
         Ok(())
     }
 

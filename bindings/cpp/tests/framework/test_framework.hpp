@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <ctime>
+#include <filesystem>
 #include <random>
 #include <string>
 #include <string_view>
@@ -61,6 +62,19 @@ public:
     
     const std::string& service_name() const { return service_name_; }
     const std::unordered_map<std::string, std::string>& config() const { return config_; }
+    std::unordered_map<std::string, std::string> operator_config() const {
+        auto options = config_;
+        // Sled can retain the database lock after an operator is dropped.
+        // A logical root cannot isolate successive opens of the same database.
+        if (service_name_ == "sled" && !disable_random_root_) {
+            auto dir = options.find("datadir");
+            if (dir != options.end() && !dir->second.empty()) {
+                dir->second = (std::filesystem::path(dir->second) / generate_uuid()).string();
+            }
+        }
+        return options;
+    }
+
     const std::string& capability_overrides() const {
         return capability_overrides_;
     }
@@ -129,7 +143,7 @@ private:
     std::string capability_overrides_;
     bool disable_random_root_ = false;
     
-    std::string generate_uuid() {
+    static std::string generate_uuid() {
         std::random_device rd;
         std::mt19937 gen(rd());
         std::uniform_int_distribution<> dis(0, 15);
@@ -213,13 +227,14 @@ protected:
         rng_.seed(std::time(nullptr));
         
         try {
+            auto options = config.operator_config();
             if (!config.capability_overrides().empty()) {
                 op_ = NewOperatorWithCapabilityOverrides(
-                    config.service_name(), config.config(),
+                    config.service_name(), options,
                     opendal::DefaultBehaviorLayerOptions(),
                     config.capability_overrides());
             } else {
-                op_ = opendal::Operator(config.service_name(), config.config(),
+                op_ = opendal::Operator(config.service_name(), options,
                                         opendal::DefaultBehaviorLayerOptions());
             }
             ASSERT_TRUE(op_.Available()) << "Operator not available for service: " << config.service_name();
@@ -280,7 +295,7 @@ protected:
         // Release exclusive database locks before opening the async operator.
         op_ = opendal::Operator{};
         const auto& config = TestConfig::instance();
-        async_op_.emplace(config.service_name(), config.config());
+        async_op_.emplace(config.service_name(), config.operator_config());
     }
 };
 #endif

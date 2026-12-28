@@ -180,11 +180,6 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
             "checksum"
         ),
         case!(
-            test_oss_writer_with_fast_checksum,
-            checksum && scheme == "oss" && cap.write_can_multi(),
-            "checksum"
-        ),
-        case!(
             test_write_with_checksum,
             checksum && test_s3_checksums && cap.stat(),
             "checksum"
@@ -1745,28 +1740,6 @@ fn multipart_checksum_content(op: &Operator) -> Result<(usize, Vec<u8>)> {
     content.extend(std::iter::repeat_n(2, chunk));
     content.push(3);
     Ok((chunk, content))
-}
-
-/// OSS verifies and returns the full-object CRC across unequal concurrent parts.
-pub async fn test_oss_writer_with_fast_checksum(op: Operator, fixture: &mut Fixture) -> Result<()> {
-    let (chunk, content) = multipart_checksum_content(&op)?;
-    let crc = crc_fast::checksum(crc_fast::CrcAlgorithm::Crc64Xz, &content);
-    let content = Bytes::from(content);
-    let path = fixture.new_file_path();
-    let mut writer = op
-        .writer_with(&path)
-        .chunk(chunk)
-        .concurrent(3)
-        .checksum(WriteChecksum::Fast)
-        .await?;
-    writer.write(content.clone()).await?;
-    let metadata = writer.close().await?;
-    assert_eq!(
-        metadata.checksum(),
-        Some(Checksum::new(ChecksumAlgo::Crc64Ecma, crc.to_be_bytes()))
-    );
-    assert_eq!(op.read(&path).await?.to_bytes(), content);
-    Ok(())
 }
 
 /// S3 returns the verified digest across concurrent parts and the short final part.

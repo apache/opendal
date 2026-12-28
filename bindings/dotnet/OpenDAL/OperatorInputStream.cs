@@ -224,7 +224,7 @@ public sealed class OperatorInputStream : Stream
         var error = next.GetError();
         if (error.IsError)
         {
-            var exception = new OpenDALException(error);
+            var exception = error.ToException();
             next.Release();
             throw exception;
         }

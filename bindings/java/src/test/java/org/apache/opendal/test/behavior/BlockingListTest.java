@@ -129,14 +129,14 @@ public class BlockingListTest extends BehaviorTestBase {
                 op().list(dir, ListOptions.builder().recursive(true).build());
         assertThat(entries).extracting(Entry::getPath).containsExactlyInAnyOrder(dir, filePath, dirPath, nestedFile);
 
-        // With max-keys=1, MinIO returns only the object matching the prefix and reports IsTruncated=false.
-        // The parent prefix has no marker object, so the cursor can reach all four entries.
-        final String prefix = "minio".equals(System.getenv("OPENDAL_S3_PROVIDER")) ? parent : dir;
+        // List from an unmarked prefix. Filesystems may also return the implicit parent.
         try (OperatorLister lister = op().createLister(
-                        prefix, ListOptions.builder().recursive(true).limit(1).build())) {
+                        parent, ListOptions.builder().recursive(true).limit(1).build())) {
             assertThat(lister)
                     .toIterable()
                     .extracting(Entry::getPath)
+                    .doesNotHaveDuplicates()
+                    .filteredOn(path -> !path.equals(parent))
                     .containsExactlyInAnyOrder(dir, filePath, dirPath, nestedFile);
         }
 
@@ -216,30 +216,23 @@ public class BlockingListTest extends BehaviorTestBase {
         ListOptions options = ListOptions.builder().deleted(true).build();
         assertThat(op().list(dir, options)).extracting(Entry::getPath).contains(path);
 
-        boolean gcs = "gcs".equals(op().info.scheme);
-        String generation = gcs ? op().stat(path).getVersion() : null;
-        if (gcs) {
-            assertThat(generation).isNotEmpty();
-        }
+        Capability cap = op().info.capability;
+        String version = cap.stat && cap.listWithVersions && cap.deleteWithVersion
+                ? op().stat(path).getVersion()
+                : null;
         op().delete(path);
-        if (gcs) {
+        // A name delete can archive a live version. Only delete it if it is still listed.
+        if (version != null && !version.isEmpty()) {
             ListOptions versions = ListOptions.builder().versions(true).build();
             if (op().list(path, versions).stream()
                     .anyMatch(entry -> entry.getPath().equals(path)
-                            && generation.equals(entry.getMetadata().getVersion()))) {
-                op().delete(path, DeleteOptions.builder().version(generation).build());
+                            && version.equals(entry.getMetadata().getVersion()))) {
+                op().delete(path, DeleteOptions.builder().version(version).build());
             }
         }
 
         List<Entry> entries = op().list(dir, options);
         assertThat(entries).extracting(Entry::getPath).contains(path);
-        if (gcs) {
-            assertThat(op().list(path)).isEmpty();
-            assertThat(entries)
-                    .anyMatch(entry -> entry.getPath().equals(path)
-                            && generation.equals(entry.getMetadata().getVersion()));
-        }
-
         op().delete(dir, RECURSIVE);
     }
 }

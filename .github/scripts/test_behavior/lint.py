@@ -139,6 +139,31 @@ def python_sites(source):
     yield from visit(ast.parse(source), "<module>")
 
 
+def java_sites(source):
+    function = "<class>"
+    # Keep environment keys in literals, but ignore examples in comments.
+    tokens = re.compile(
+        r'//[^\n]*|/\*.*?\*/|"(?P<string>(?:\\.|[^"\\])*)"'
+        r'|\bvoid\s+(?P<function>\w+)\s*\('
+        r'|\b(?P<site>scheme|getScheme|\w+_SCHEME|getenv|sleep|return(?=\s*;))\b',
+        re.S,
+    )
+    for match in tokens.finditer(source):
+        if match["function"]:
+            function = match["function"]
+        elif match["site"]:
+            yield function, match["site"]
+        elif match["string"]:
+            for key in re.findall(r"\bOPENDAL_\w+", match["string"]):
+                yield function, key
+
+
+def check_java_suite():
+    suite = Path("bindings/java/src/test/java/org/apache/opendal/test/behavior")
+    paths = (path for path in suite.rglob("*.java") if path != suite / "BehaviorExtension.java")
+    yield from check_sites(suite, ALLOWLIST.with_name("java-allowlist.txt"), paths, java_sites)
+
+
 def check_suite():
     yield from check_sites(SUITE, ALLOWLIST, SUITE.rglob("*.rs"), sites)
 
@@ -198,7 +223,7 @@ def check_setup(lines):
 
 
 def main():
-    errors = [*check_suite(), *check_python_suite()]
+    errors = [*check_suite(), *check_python_suite(), *check_java_suite()]
     for name, harness in sorted(DISPATCHERS.items()):
         for path in (ACTIONS / name).glob("action.y*ml"):
             for error in check_dispatch(path.read_text().splitlines(), harness):

@@ -17,11 +17,13 @@
  * under the License.
  */
 
-package org.apache.opendal.test.behavior;
+package org.apache.opendal.test.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import org.apache.opendal.Capability;
+import org.apache.opendal.test.behavior.BehaviorExtension;
+import org.apache.opendal.test.behavior.BehaviorTestBase;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledIfEnvironmentVariable;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;

@@ -23,9 +23,13 @@ import io.github.cdimascio.dotenv.Dotenv;
 import io.github.cdimascio.dotenv.DotenvEntry;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.lang.reflect.Method;
 import java.nio.file.Paths;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import lombok.Cleanup;
 import lombok.extern.slf4j.Slf4j;
@@ -33,29 +37,80 @@ import org.apache.opendal.AsyncOperator;
 import org.apache.opendal.Operator;
 import org.apache.opendal.layer.CapabilityOverrideLayer;
 import org.apache.opendal.layer.RetryLayer;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.AfterAllCallback;
 import org.junit.jupiter.api.extension.BeforeAllCallback;
+import org.junit.jupiter.api.extension.ConditionEvaluationResult;
+import org.junit.jupiter.api.extension.ExecutionCondition;
 import org.junit.jupiter.api.extension.ExtensionContext;
 import org.junit.jupiter.api.extension.TestWatcher;
+import org.junit.platform.commons.support.ReflectionSupport;
 
 @Slf4j
-public class BehaviorExtension implements BeforeAllCallback, AfterAllCallback, TestWatcher {
-    private String testName;
+public class BehaviorExtension implements BeforeAllCallback, AfterAllCallback, TestWatcher, ExecutionCondition {
+    private static final String UNSET = "__OPENDAL_TEST_UNSET__";
 
-    public String scheme;
+    private String testName;
+    private Set<Method> skipped = Collections.emptySet();
     public AsyncOperator asyncOperator;
     public Operator operator;
+
+    // Resolve against the entire portable suite, even for a filtered Surefire run.
+    static Set<Method> setupSkips(String value) {
+        if (value == null || UNSET.equals(value)) {
+            return Collections.emptySet();
+        }
+        Map<String, Set<Method>> cases = new HashMap<>();
+        for (Class<?> type : ReflectionSupport.findAllClassesInPackage(
+                BehaviorTestBase.class.getPackage().getName(),
+                BehaviorTestBase.class::isAssignableFrom,
+                name -> name.endsWith("Test"))) {
+            for (Method method : type.getDeclaredMethods()) {
+                if (method.isAnnotationPresent(Test.class)) {
+                    cases.computeIfAbsent(method.getName(), key -> new HashSet<>())
+                            .add(method);
+                }
+            }
+        }
+        Set<Method> result = new HashSet<>();
+        for (String entry : value.split(",", -1)) {
+            String name = entry.trim().replaceFirst("^behavior::", "");
+            Set<Method> matches = cases.get(name);
+            if (matches == null) {
+                throw new IllegalArgumentException("Unknown OPENDAL_TEST_SKIP case: '" + name + "'");
+            }
+            if (matches.size() != 1) {
+                throw new IllegalArgumentException("Ambiguous OPENDAL_TEST_SKIP case: " + name + " in " + matches);
+            }
+            if (!result.addAll(matches)) {
+                throw new IllegalArgumentException("Duplicate OPENDAL_TEST_SKIP case: " + name);
+            }
+        }
+        return result;
+    }
+
+    @Override
+    public ConditionEvaluationResult evaluateExecutionCondition(ExtensionContext context) {
+        if (context.getTestMethod().filter(skipped::contains).isPresent()) {
+            String reason =
+                    "OPENDAL_TEST_SKIP: " + context.getRequiredTestMethod().getName();
+            log.info(reason);
+            return ConditionEvaluationResult.disabled(reason);
+        }
+        return ConditionEvaluationResult.enabled("No setup skip");
+    }
 
     @Override
     public void beforeAll(ExtensionContext context) {
         final Dotenv dotenv = Dotenv.configure().ignoreIfMissing().load();
         final String scheme = dotenv.get("OPENDAL_TEST");
-        if (scheme != null) {
+        skipped = setupSkips(dotenv.get("OPENDAL_TEST_SKIP"));
+        if (scheme != null && !UNSET.equals(scheme)) {
             final Map<String, String> config = new HashMap<>();
             final String prefix = "opendal_" + scheme.toLowerCase() + "_";
             for (DotenvEntry entry : dotenv.entries()) {
                 final String key = entry.getKey().toLowerCase();
-                if (key.startsWith(prefix)) {
+                if (key.startsWith(prefix) && !UNSET.equals(entry.getValue())) {
                     config.put(key.substring(prefix.length()), entry.getValue());
                 }
             }
@@ -78,12 +133,15 @@ public class BehaviorExtension implements BeforeAllCallback, AfterAllCallback, T
             final AsyncOperator op = AsyncOperator.of(scheme.toLowerCase().replace('_', '-'), config);
             this.asyncOperator = op.layer(RetryLayer.builder().build());
             final String capabilityOverrides = dotenv.get("OPENDAL_TEST_CAPABILITY_OVERRIDES");
-            if (capabilityOverrides != null && !capabilityOverrides.trim().isEmpty()) {
-                this.asyncOperator = this.asyncOperator.layer(new CapabilityOverrideLayer(capabilityOverrides));
+            if (capabilityOverrides != null
+                    && !UNSET.equals(capabilityOverrides)
+                    && !capabilityOverrides.trim().isEmpty()) {
+                try (AsyncOperator retry = this.asyncOperator) {
+                    this.asyncOperator = retry.layer(new CapabilityOverrideLayer(capabilityOverrides));
+                }
             }
             this.operator = this.asyncOperator.blocking();
 
-            this.scheme = scheme;
             this.testName = String.format("%s(%s)", context.getDisplayName(), scheme);
             log.info(
                     "\n================================================================================"
@@ -111,7 +169,7 @@ public class BehaviorExtension implements BeforeAllCallback, AfterAllCallback, T
             operator = null;
         }
 
-        this.scheme = null;
+        skipped = Collections.emptySet();
         this.testName = null;
     }
 

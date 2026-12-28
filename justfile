@@ -23,7 +23,7 @@ generate language:
 fmt mode='':
     ./dev/scripts/workspace.py cargo fmt -- {{ if mode == '--check' { '--check' } else if mode == '' { '' } else { error('expected --check') } }}
 
-# Check Rust and Python behavior tests and documented setup skips.
+# Check shared behavior tests and documented setup skips.
 lint-behavior:
     python3 .github/scripts/test_behavior/lint.py
 

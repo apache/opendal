@@ -62,6 +62,31 @@ public class WriteOptionsTest {
     Path root;
 
     @Test
+    void testWriteMetadataOnMemory() {
+        try (AsyncOperator async =
+                        AsyncOperator.of(ServiceConfig.Memory.builder().build());
+                Operator op = async.blocking()) {
+            WriteOptions cache =
+                    WriteOptions.builder().cacheControl("max-age=3600").build();
+            op.write("cache", CONTENT, cache);
+            assertThat(op.stat("cache").getCacheControl()).isEqualTo("max-age=3600");
+            op.write(
+                    "type",
+                    CONTENT,
+                    WriteOptions.builder().contentType("application/json").build());
+            assertThat(op.stat("type").getContentType()).isEqualTo("application/json");
+            String disposition = "attachment; filename=\"test.txt\"";
+            op.write(
+                    "disposition",
+                    CONTENT,
+                    WriteOptions.builder().contentDisposition(disposition).build());
+            assertThat(op.stat("disposition").getContentDisposition()).isEqualTo(disposition);
+            async.write("async", CONTENT, cache).join();
+            assertThat(async.stat("async").join().getCacheControl()).isEqualTo("max-age=3600");
+        }
+    }
+
+    @Test
     void testContentLanguageRoundTripOnMemory() throws Exception {
         try (AsyncOperator async =
                         AsyncOperator.of(ServiceConfig.Memory.builder().build());

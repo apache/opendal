@@ -1397,9 +1397,9 @@ TEST(OpenDALComposeTest, ValidatesPathsEmptySourcesCapabilitiesAndErrors) {
                     AllOf(StartsWith("Unsupported"),
                           HasSubstr("with the arguments user_metadata."))));
 
-    opendal::ComposeOptions ine;
-    ine.if_not_exists = true;
-    EXPECT_THAT([&] { fixture.Op().Compose({"a"}, "out", ine); },
+    opendal::ComposeOptions if_not_exists;
+    if_not_exists.if_not_exists = true;
+    EXPECT_THAT([&] { fixture.Op().Compose({"a"}, "out", if_not_exists); },
                 ThrowsMessage<std::exception>(
                     AllOf(StartsWith("Unsupported"),
                           HasSubstr("with the arguments if_not_exists."))));

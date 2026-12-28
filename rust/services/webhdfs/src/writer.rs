@@ -165,7 +165,7 @@ impl oio::BlockWrite for WebhdfsWriter {
         // rename concat file to path
         let resp = self
             .core
-            .webhdfs_rename_object(&self.ctx, &first_block_id, &self.path)
+            .webhdfs_rename_object(&self.ctx, &first_block_id, &self.path, None)
             .await?;
 
         let status = resp.status();

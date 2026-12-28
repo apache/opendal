@@ -26,7 +26,7 @@ use log::debug;
 use super::WEBHDFS_SCHEME;
 use super::config::WebhdfsConfig;
 use super::core::parse_error;
-use super::core::{ErrorContext, WebhdfsCore};
+use super::core::{ErrorContext, WebhdfsCore, is_rename_target_parent_not_found};
 use super::deleter::WebhdfsDeleter;
 use super::lister::WebhdfsLister;
 use super::message::BooleanResp;
@@ -161,7 +161,9 @@ impl Builder for WebhdfsBuilder {
             .with_create_dir(true)
             .with_delete(true)
             .with_delete_with_recursive(true)
-            .with_list(true);
+            .with_list(true)
+            .with_rename(true)
+            .with_rename_with_if_not_exists(true);
 
         let accessor_info = info;
         let core = Arc::new(WebhdfsCore {
@@ -416,15 +418,62 @@ impl Service for WebhdfsBackend {
 
     async fn rename(
         &self,
-        _ctx: &OperationContext,
-        _from: &str,
-        _to: &str,
-        _args: OpRename,
+        ctx: &OperationContext,
+        from: &str,
+        to: &str,
+        args: OpRename,
     ) -> Result<RpRename> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
+        let renameoptions = if args.if_not_exists() {
+            "NONE"
+        } else {
+            "OVERWRITE"
+        };
+
+        let mut resp = self
+            .core
+            .webhdfs_rename_object(ctx, from, to, Some(renameoptions))
+            .await?;
+
+        if is_rename_target_parent_not_found(&resp) {
+            self.create_dir(ctx, get_parent(to), OpCreateDir::new())
+                .await?;
+            resp = self
+                .core
+                .webhdfs_rename_object(ctx, from, to, Some(renameoptions))
+                .await?;
+        }
+
+        match resp.status() {
+            StatusCode::OK if resp.body().is_empty() => Ok(RpRename::default()),
+            // HttpFS ignores `renameoptions`. It does a plain rename and returns a boolean.
+            StatusCode::OK => {
+                let renamed = serde_json::from_reader::<_, BooleanResp>(resp.into_body().reader())
+                    .map_err(new_json_deserialize_error)?
+                    .boolean;
+
+                if !renamed {
+                    return Err(Error::new(
+                        ErrorKind::Unexpected,
+                        "the server ignored renameoptions and did not rename the source",
+                    ));
+                }
+
+                // A plain rename moves the source into a target that is a directory.
+                let target = self.stat(ctx, to, OpStat::new()).await?.into_metadata();
+                if target.is_dir() {
+                    return Err(Error::new(
+                        ErrorKind::IsADirectory,
+                        "the server ignored renameoptions and renamed the source to or into the target directory",
+                    ));
+                }
+                Ok(RpRename::default())
+            }
+            _ => Err(parse_error(
+                ErrorContext::new(ServiceOperation("Rename"))
+                    .with_conditional(args.if_not_exists()),
+                resp,
+            )),
+        }
     }
 
     async fn presign(
@@ -442,6 +491,9 @@ impl Service for WebhdfsBackend {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
+
     use http::{Request, Response};
 
     use super::*;
@@ -567,6 +619,142 @@ mod tests {
                 .status(StatusCode::OK)
                 .body(HttpBody::new(futures::stream::iter([Ok(body)]), Some(size)))
                 .unwrap())
+        }
+    }
+
+    // Response bodies of Hadoop 3.5.0, captured with `curl`.
+    const NAMENODE_SOURCE_NOT_FOUND: &str = r#"{"RemoteException":{"exception":"FileNotFoundException","javaClassName":"java.io.FileNotFoundException","message":"rename source /opendal/nosuch is not found."}}"#;
+    const NAMENODE_TARGET_IS_DIR: &str = r#"{"RemoteException":{"exception":"IOException","javaClassName":"java.io.IOException","message":"Source /opendal/src and destination /opendal/dir must both be directories"}}"#;
+    const HTTPFS_RENAMED: &str = r#"{"boolean":true}"#;
+    const HTTPFS_NOT_RENAMED: &str = r#"{"boolean":false}"#;
+    const HTTPFS_FILE: &str = r#"{"FileStatus":{"pathSuffix":"","type":"FILE","length":3,"owner":"hadoop","group":"supergroup","permission":"644","accessTime":1798432478967,"modificationTime":1798432479209,"blockSize":134217728,"replication":1,"childrenNum":0,"fileId":18514,"storagePolicy":0}}"#;
+    const HTTPFS_DIR: &str = r#"{"FileStatus":{"pathSuffix":"","type":"DIRECTORY","length":0,"owner":"hadoop","group":"supergroup","permission":"755","accessTime":0,"modificationTime":1798432477842,"blockSize":0,"replication":0,"childrenNum":0,"fileId":18512,"storagePolicy":0}}"#;
+
+    struct SequenceTransport {
+        responses: Mutex<VecDeque<(StatusCode, &'static str)>>,
+        requests: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl HttpTransport for SequenceTransport {
+        async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
+            let target = req.uri().path_and_query().unwrap().as_str();
+            self.requests
+                .lock()
+                .unwrap()
+                .push(format!("{} {target}", req.method()));
+            let (status, body) = self
+                .responses
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("unexpected request in SequenceTransport");
+            let body = Buffer::from(body);
+            let size = body.len() as u64;
+            Ok(Response::builder()
+                .status(status)
+                .body(HttpBody::new(futures::stream::iter([Ok(body)]), Some(size)))
+                .unwrap())
+        }
+    }
+
+    async fn rename_with_responses(
+        from: &str,
+        to: &str,
+        if_not_exists: bool,
+        responses: &[(StatusCode, &'static str)],
+    ) -> (Result<RpRename>, Vec<String>) {
+        let backend = WebhdfsBackend {
+            core: Arc::new(WebhdfsCore {
+                info: ServiceInfo::new(WEBHDFS_SCHEME, "/", ""),
+                capability: Capability::default(),
+                root: "/".to_string(),
+                endpoint: WEBHDFS_DEFAULT_ENDPOINT.to_string(),
+                user_name: None,
+                delegation: None,
+                root_checker: OnceCell::from_value(()),
+                atomic_write_dir: None,
+                disable_list_batch: false,
+            }),
+        };
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let ctx = OperationContext::default().with_http_transport(HttpTransporter::new(
+            SequenceTransport {
+                responses: Mutex::new(responses.iter().copied().collect()),
+                requests: requests.clone(),
+            },
+        ));
+
+        let result = backend
+            .rename(
+                &ctx,
+                from,
+                to,
+                OpRename::new().with_if_not_exists(if_not_exists),
+            )
+            .await;
+        let requests = requests.lock().unwrap().clone();
+        (result, requests)
+    }
+
+    #[tokio::test]
+    async fn test_rename_maps_namenode_errors_without_more_requests() {
+        for (from, to, response, expected) in [
+            (
+                "opendal/src",
+                "opendal/dir",
+                (StatusCode::FORBIDDEN, NAMENODE_TARGET_IS_DIR),
+                ErrorKind::IsADirectory,
+            ),
+            (
+                "opendal/nosuch",
+                "opendal/p/q/dst",
+                (StatusCode::NOT_FOUND, NAMENODE_SOURCE_NOT_FOUND),
+                ErrorKind::NotFound,
+            ),
+        ] {
+            let (result, requests) = rename_with_responses(from, to, false, &[response]).await;
+
+            assert_eq!(result.unwrap_err().kind(), expected, "{from} -> {to}");
+            assert_eq!(
+                requests,
+                [format!(
+                    "PUT /webhdfs/v1/{from}?op=RENAME&destination=/{to}&renameoptions=OVERWRITE"
+                )]
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_rename_checks_plain_rename_of_httpfs() {
+        const RENAME: &str = "PUT /webhdfs/v1/opendal/src?op=RENAME&destination=/opendal/dst&renameoptions=OVERWRITE";
+        const STAT_TARGET: &str = "GET /webhdfs/v1/opendal/dst?op=GETFILESTATUS";
+        let ok = StatusCode::OK;
+
+        for (case, responses, expected, expected_requests) in [
+            (
+                "new target",
+                vec![(ok, HTTPFS_RENAMED), (ok, HTTPFS_FILE)],
+                None,
+                vec![RENAME, STAT_TARGET],
+            ),
+            (
+                "target is a directory",
+                vec![(ok, HTTPFS_RENAMED), (ok, HTTPFS_DIR)],
+                Some(ErrorKind::IsADirectory),
+                vec![RENAME, STAT_TARGET],
+            ),
+            (
+                "source is not renamed",
+                vec![(ok, HTTPFS_NOT_RENAMED)],
+                Some(ErrorKind::Unexpected),
+                vec![RENAME],
+            ),
+        ] {
+            let (result, requests) =
+                rename_with_responses("opendal/src", "opendal/dst", false, &responses).await;
+
+            assert_eq!(result.err().map(|err| err.kind()), expected, "{case}");
+            assert_eq!(requests, expected_requests, "{case}");
         }
     }
 

@@ -151,11 +151,14 @@ impl WebhdfsCore {
         ctx.http_transport().send(req).await
     }
 
+    /// With `renameoptions`, the NameNode returns an empty body or an error.
+    /// Without it, the server does a plain rename and returns a boolean.
     pub async fn webhdfs_rename_object(
         &self,
         ctx: &OperationContext,
         from: &str,
         to: &str,
+        renameoptions: Option<&str>,
     ) -> Result<Response<Buffer>> {
         let from = build_absolute_path(&self.root, from);
         let to = build_rooted_absolute_path(&self.root, to);
@@ -165,15 +168,17 @@ impl WebhdfsCore {
             self.endpoint,
             percent_encode_path(&from)
         );
-        let url = self
-            .push_auth_query(
-                QueryPairsWriter::new(&base)
-                    .push("op", "RENAME")
-                    .push("destination", &percent_encode_path(&to)),
-            )
-            .finish();
+        let mut query = QueryPairsWriter::new(&base)
+            .push("op", "RENAME")
+            .push("destination", &percent_encode_path(&to));
+        if let Some(renameoptions) = renameoptions {
+            query = query.push("renameoptions", renameoptions);
+        }
+        let url = self.push_auth_query(query).finish();
 
         let req = Request::put(&url)
+            .extension(Operation::Rename)
+            .extension(ServiceOperation("Rename"))
             .body(Buffer::new())
             .map_err(new_request_build_error)?;
 
@@ -434,12 +439,34 @@ struct WebHdfsError {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ErrorContext {
     service_operation: ServiceOperation,
+    conditional: bool,
 }
 
 impl ErrorContext {
     pub(crate) const fn new(service_operation: ServiceOperation) -> Self {
-        Self { service_operation }
+        Self {
+            service_operation,
+            conditional: false,
+        }
     }
+
+    pub(crate) const fn with_conditional(mut self, conditional: bool) -> Self {
+        self.conditional = conditional;
+        self
+    }
+}
+
+/// The NameNode answers 404 `FileNotFoundException` for a missing source and for a missing
+/// parent directory of the target. Only the message tells the two cases apart.
+pub(crate) fn is_rename_target_parent_not_found(resp: &Response<Buffer>) -> bool {
+    if resp.status() != StatusCode::NOT_FOUND {
+        return false;
+    }
+    serde_json::from_slice::<WebHdfsErrorWrapper>(&resp.body().to_bytes()).is_ok_and(|e| {
+        e.remote_exception
+            .message
+            .starts_with("rename destination parent ")
+    })
 }
 
 fn classify_forbidden_error(
@@ -459,6 +486,14 @@ fn classify_forbidden_error(
         return (ErrorKind::RangeNotSatisfied, false);
     }
 
+    // Hadoop reports a RENAME between a file and a directory as a 403 IOException.
+    if ctx.service_operation == ServiceOperation("Rename")
+        && error.java_class_name == "java.io.IOException"
+        && error.message.ends_with(" must both be directories")
+    {
+        return (ErrorKind::IsADirectory, false);
+    }
+
     // WebHDFS maps all java.io.IOException subclasses (except FileNotFoundException)
     // to HTTP 403 Forbidden, so inspect the Java exception class before assuming permission error.
     let exception_name = error
@@ -473,6 +508,7 @@ fn classify_forbidden_error(
         | "SecurityException"
         | "AuthorizationException"
         | "InvalidToken" => (ErrorKind::PermissionDenied, false),
+        "FileAlreadyExistsException" if ctx.conditional => (ErrorKind::ConditionNotMatch, false),
         "FileAlreadyExistsException" => (ErrorKind::AlreadyExists, false),
         "ParentNotDirectoryException" | "PathIsNotDirectoryException" => {
             (ErrorKind::NotADirectory, false)

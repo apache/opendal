@@ -15,19 +15,32 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::fmt::Debug;
+
 use asyncband::once::OnceCell;
 use sqlx::PgPool;
 use sqlx::postgres::PgConnectOptions;
 
 use opendal_core::*;
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct PostgresqlCore {
     pool: OnceCell<PgPool>,
     config: PgConnectOptions,
     table: String,
     key_field: String,
     value_field: String,
+}
+
+// sqlx prints the password in the `Debug` output of its connect options.
+impl Debug for PostgresqlCore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PostgresqlCore")
+            .field("table", &self.table)
+            .field("key_field", &self.key_field)
+            .field("value_field", &self.value_field)
+            .finish_non_exhaustive()
+    }
 }
 
 impl PostgresqlCore {

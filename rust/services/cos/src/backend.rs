@@ -142,15 +142,6 @@ impl CosBuilder {
         self
     }
 
-    /// Deprecated: COS versioning capability is enabled by default.
-    #[deprecated(
-        since = "0.57.0",
-        note = "COS versioning capability is enabled by default and this option is no longer needed."
-    )]
-    pub fn enable_versioning(self, _enabled: bool) -> Self {
-        self
-    }
-
     /// Disable config load so that opendal will not load config from
     /// environment.
     ///

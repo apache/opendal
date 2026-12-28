@@ -79,12 +79,6 @@ pub struct ObsConfig {
     pub disable_config_load: bool,
     /// Skip signature will skip loading credentials and signing requests.
     pub skip_signature: bool,
-    /// Deprecated: OBS versioning capability is not controlled by service config.
-    #[deprecated(
-        since = "0.57.0",
-        note = "OBS versioning capability is not controlled by this option and this option is no longer needed."
-    )]
-    pub enable_versioning: bool,
 }
 
 impl Debug for ObsConfig {
@@ -175,5 +169,29 @@ mod tests {
                 "alias {key} should enable virtual host style"
             );
         }
+    }
+
+    #[test]
+    fn removed_deprecated_options_are_ignored() {
+        let uri = OperatorUri::new(
+            "obs://example-bucket/path",
+            vec![("enable_versioning".to_string(), "not-a-bool".to_string())],
+        )
+        .unwrap();
+        let cfg = ObsConfig::from_uri(&uri).unwrap();
+        assert_eq!(cfg.bucket.as_deref(), Some("example-bucket"));
+        assert_eq!(cfg.root.as_deref(), Some("path"));
+
+        let op = opendal_core::Operator::from_iter::<ObsBuilder>(vec![
+            ("bucket".to_string(), "example-bucket".to_string()),
+            (
+                "endpoint".to_string(),
+                "https://obs.cn-north-4.myhuaweicloud.com".to_string(),
+            ),
+            ("skip_signature".to_string(), "true".to_string()),
+            ("ENABLE_VERSIONING".to_string(), "true".to_string()),
+        ])
+        .unwrap();
+        assert!(op.info().capability().list());
     }
 }

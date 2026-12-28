@@ -37,12 +37,6 @@ pub struct HdfsConfig {
     pub kerberos_ticket_cache_path: Option<String>,
     /// user of this backend
     pub user: Option<String>,
-    /// Deprecated: HDFS append capability is enabled by default.
-    #[deprecated(
-        since = "0.57.0",
-        note = "HDFS append capability is enabled by default and this option is no longer needed."
-    )]
-    pub enable_append: bool,
     /// atomic_write_dir of this backend
     pub atomic_write_dir: Option<String>,
 }
@@ -110,5 +104,27 @@ mod tests {
 
         let cfg = HdfsConfig::from_uri(&uri).unwrap();
         assert!(cfg.name_node.is_none());
+    }
+
+    #[test]
+    fn removed_deprecated_options_are_ignored() {
+        let uri = OperatorUri::new(
+            "hdfs://cluster.local:8020/user/data",
+            vec![("enable_append".to_string(), "not-a-bool".to_string())],
+        )
+        .unwrap();
+        let cfg = HdfsConfig::from_uri(&uri).unwrap();
+        assert_eq!(cfg.name_node.as_deref(), Some("hdfs://cluster.local:8020"));
+        assert_eq!(cfg.root.as_deref(), Some("user/data"));
+
+        let cfg = HdfsConfig::from_iter([
+            (
+                "name_node".to_string(),
+                "hdfs://cluster.local:8020".to_string(),
+            ),
+            ("ENABLE_APPEND".to_string(), "false".to_string()),
+        ])
+        .unwrap();
+        assert_eq!(cfg.name_node.as_deref(), Some("hdfs://cluster.local:8020"));
     }
 }

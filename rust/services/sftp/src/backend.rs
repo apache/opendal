@@ -154,24 +154,6 @@ impl SftpBuilder {
 
         self
     }
-
-    /// Deprecated: the SSH client no longer uses a control socket.
-    #[deprecated(
-        since = "0.60.0",
-        note = "The SSH client no longer uses a control socket, so this option has no effect."
-    )]
-    pub fn control_directory(self, _dir: &str) -> Self {
-        self
-    }
-
-    /// Deprecated: SFTP copy capability is enabled by default.
-    #[deprecated(
-        since = "0.57.0",
-        note = "SFTP copy capability is enabled by default and this option is no longer needed."
-    )]
-    pub fn enable_copy(self, _enable_copy: bool) -> Self {
-        self
-    }
 }
 
 impl Builder for SftpBuilder {

@@ -81,15 +81,6 @@ impl HdfsBuilder {
         self
     }
 
-    /// Deprecated: HDFS append capability is enabled by default.
-    #[deprecated(
-        since = "0.57.0",
-        note = "HDFS append capability is enabled by default and this option is no longer needed."
-    )]
-    pub fn enable_append(self, _enable_append: bool) -> Self {
-        self
-    }
-
     /// Stage writes in this directory before renaming them to the destination.
     ///
     /// Aborting a staged write removes its temporary file until the writer starts

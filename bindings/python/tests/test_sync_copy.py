@@ -38,6 +38,9 @@ COPY_CONDITIONS = (
 COPY_METADATA = {
     "content_type": "text/csv",
     "content_language": "fr-CA",
+    "content_disposition": "attachment",
+    "content_encoding": "identity",
+    "cache_control": "no-store",
     "user_metadata": {"origin": "copy"},
 }
 
@@ -232,7 +235,7 @@ def test_sync_copy_with_metadata(operator):
             return
 
         presentation = {
-            key: COPY_METADATA[key] for key in ("content_type", "content_language")
+            key: value for key, value in COPY_METADATA.items() if key != "user_metadata"
         }
         if cap.copy_with_user_metadata:
             operator.copy(source, target, replace_metadata=True, **COPY_METADATA)

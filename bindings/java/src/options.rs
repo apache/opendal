@@ -46,6 +46,9 @@ pub(crate) fn make_copy_options(
     result.user_metadata = convert::read_map_field(env, options, "userMetadata")?;
     result.content_type = convert::read_string_field(env, options, "contentType")?;
     result.content_language = convert::read_string_field(env, options, "contentLanguage")?;
+    result.content_disposition = convert::read_string_field(env, options, "contentDisposition")?;
+    result.content_encoding = convert::read_string_field(env, options, "contentEncoding")?;
+    result.cache_control = convert::read_string_field(env, options, "cacheControl")?;
     result.source_content_length_hint = source_content_length_hint;
     result.concurrent = concurrent;
     result.chunk = chunk;

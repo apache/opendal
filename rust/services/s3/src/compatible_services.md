@@ -108,8 +108,10 @@ The S3 service advertises `copy_with_replace_metadata` and
 enabled, single-request copy sends `x-amz-metadata-directive: REPLACE` and
 multipart copy sets the destination metadata on `CreateMultipartUpload`.
 Omit the metadata options to reset the copied metadata to service defaults.
-Content-Type and Content-Language are best effort. Stat the destination to
-verify their stored values.
+Content-Type, Content-Language, Content-Disposition, Content-Encoding,
+and Cache-Control are best effort. Stat the destination to verify their stored
+values. For both copy paths, OpenDAL omits Content-Encoding on S3 Express
+directory buckets unless the value is `aws-chunked`.
 
 Ordinary `CopyObject` uses S3's default metadata directive. Ordinary multipart
 copy creates a new upload with the service defaults.

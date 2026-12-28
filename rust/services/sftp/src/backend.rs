@@ -19,8 +19,9 @@ use std::sync::Arc;
 
 use asyncband::semaphore::Semaphore;
 use log::debug;
+use russh_sftp::client::RawSftpSession;
 use russh_sftp::client::error::Error as SftpClientError;
-use russh_sftp::protocol::{OpenFlags, Packet, SftpHandle, StatusCode};
+use russh_sftp::protocol::{OpenFlags, Packet, SftpHandle, SftpString, StatusCode};
 use serde::Serialize;
 
 use super::SFTP_SCHEME;
@@ -33,6 +34,7 @@ use super::core::SftpCore;
 use super::core::SshEndpoint;
 use super::core::create_dir_all;
 use super::core::expand_home;
+use super::core::is_sftp_failure;
 use super::core::parse_sftp_error;
 use super::core::to_metadata;
 use super::deleter::SftpDeleter;
@@ -361,12 +363,14 @@ impl Service for SftpBackend {
         let to = self.core.remote_path(to);
         // SFTP v3 rename fails when the destination exists, but the OpenSSH
         // extension replaces it atomically.
-        if client.posix_rename {
-            client.sftp.posix_rename(from, to).await
+        let result = if client.posix_rename {
+            client.sftp.posix_rename(from, to.as_str()).await
         } else {
-            client.sftp.rename(from, to).await
+            client.sftp.rename(from, to.as_str()).await
+        };
+        if let Err(err) = result {
+            return Err(destination_error(&client.sftp, to.into(), err).await);
         }
-        .map_err(parse_sftp_error)?;
 
         Ok(RpRename::default())
     }
@@ -382,6 +386,20 @@ impl Service for SftpBackend {
             "operation is not supported",
         ))
     }
+}
+
+// OpenSSH reports a directory collision as SSH_FX_FAILURE. Check the entry
+// itself because rename replaces symlinks and copy already resolved its path.
+async fn destination_error(sftp: &RawSftpSession, path: SftpString, err: SftpClientError) -> Error {
+    if is_sftp_failure(&err)
+        && sftp
+            .lstat(path)
+            .await
+            .is_ok_and(|attrs| attrs.attrs.is_dir())
+    {
+        return Error::new(ErrorKind::IsADirectory, "destination is a directory").set_source(err);
+    }
+    parse_sftp_error(err)
 }
 
 /// Request data of the `copy-data` extension in
@@ -457,13 +475,16 @@ async fn copy_file(
         ));
     }
 
-    let dst = OpenHandle::open(
+    let dst = match OpenHandle::open(
         client.clone(),
-        dst_path,
+        dst_path.clone(),
         OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::TRUNCATE,
     )
     .await
-    .map_err(parse_sftp_error)?;
+    {
+        Ok(dst) => dst,
+        Err(err) => return Err(destination_error(&client.sftp, dst_path, err).await),
+    };
 
     let request = russh_sftp::ser::to_bytes(&CopyData {
         read_from: src.handle(),

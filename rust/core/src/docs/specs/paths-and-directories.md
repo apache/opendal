@@ -49,6 +49,17 @@ accept only non-trailing-slash paths. Passing `"/"` or any path ending with `/`
 fails before dispatch with `ErrorKind::IsADirectory`. OpenDAL does not define
 portable directory `copy` or `rename`.
 
+When `copy` or `rename` targets a non-trailing-slash path `p` and a directory
+`p/` already exists, the operation must never modify or delete entries under
+`p/`:
+
+- When `Hints::file_and_dir_coexist()` is `true`, the operation creates or
+  overwrites file `p` independently of `p/`.
+- When `Hints::file_and_dir_coexist()` is `false`, the operation must fail and
+  leave `p/` untouched, returning `ErrorKind::IsADirectory` when the backend
+  can identify the target as a directory (all services with `Hints::dir_stat()`
+  set to `true`).
+
 ### `create_dir`
 
 `create_dir(path)` accepts a path with or without a trailing `/`. For any

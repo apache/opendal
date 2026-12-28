@@ -191,6 +191,22 @@ pub(crate) fn read_string_field(
     }
 }
 
+pub(crate) fn read_bytes_field(
+    env: &mut Env<'_>,
+    obj: &JObject,
+    field: &str,
+) -> Result<Option<Vec<u8>>> {
+    let result = env
+        .get_field(obj, JNIString::new(field), jni_sig!("[B"))?
+        .l()?;
+    if result.is_null() {
+        Ok(None)
+    } else {
+        let result = env.cast_local::<JByteArray>(result)?;
+        Ok(Some(env.convert_byte_array(result)?))
+    }
+}
+
 pub(crate) fn read_map_field(
     env: &mut Env<'_>,
     obj: &JObject,

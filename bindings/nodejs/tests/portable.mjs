@@ -56,6 +56,9 @@ for (const { Operator } of [esm, require('../index.cjs')]) {
   const destination = (await op.writer('copy')).createWritableStream()
   await reader.createReadableStream().pipeTo(destination)
   assert.deepEqual(new Uint8Array(await op.read('copy')), payload.subarray(view.length))
+  await reader.close()
+  await reader.close()
+  await assert.rejects(reader.readChunk(8), { code: 'Cancelled' })
 
   const missing = (await op.reader('missing')).createReadableStream()
   const aborted = await op.writer('aborted')

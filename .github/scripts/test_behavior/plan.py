@@ -33,10 +33,6 @@ LANGUAGE_BINDING = ["java", "python", "ruby", "nodejs", "go", "c", "cpp", "dotne
 
 INTEGRATIONS = ["object_store"]
 
-SHARED_SERVICE_SCHEMES = {
-    "s3": {"s3", "minio"},
-}
-
 VALID_MODES = ("pr", "nightly-local", "nightly-live")
 
 # Setups that access external network services without 1Password secrets.
@@ -151,7 +147,7 @@ def calculate_hint(changed_files: list[str]) -> Hint:
     def mark_service_affected(service: str) -> None:
         for svc in _expand_service_dependents(service):
             if svc not in SERVICE_HELPER_CRATES:
-                hint.core_services.update(SHARED_SERVICE_SCHEMES.get(svc, {svc}))
+                hint.core_services.add(svc)
 
     for p in changed_files:
         # Behavior workflow / planner wiring changes.
@@ -282,7 +278,9 @@ def _filter_binding_cases(
     # one setup per service.
     cases = [v for v in cases if (v["service"], v["setup"]) not in WINDOWS_SETUPS]
 
-    cases = unique_cases(cases)
+    # Keep both S3 implementations in nightly binding coverage.
+    minio = [v for v in cases if v["setup"] == "minio_s3"]
+    cases = unique_cases(cases) + minio
 
     # Disable aliyun_drive case for every language due to upstream rate limits.
     cases = [v for v in cases if v["service"] != "aliyun_drive"]
@@ -338,7 +336,6 @@ def _filter_binding_cases(
                 "memory",
                 "obs",
                 "oss",
-                "minio",
                 "s3",
                 "webdav",
                 "webhdfs",

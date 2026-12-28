@@ -132,7 +132,7 @@ public class BlockingListTest extends BehaviorTestBase {
 
         // With max-keys=1, MinIO returns only the object matching the prefix and reports IsTruncated=false.
         // The parent prefix has no marker object, so the cursor can reach all four entries.
-        final String prefix = "minio".equals(scheme()) ? parent : dir;
+        final String prefix = "minio".equals(System.getenv("OPENDAL_S3_PROVIDER")) ? parent : dir;
         try (OperatorLister lister = op().createLister(
                         prefix, ListOptions.builder().recursive(true).limit(1).build())) {
             assertThat(lister)

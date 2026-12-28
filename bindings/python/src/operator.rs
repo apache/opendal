@@ -391,6 +391,128 @@ fn extract_typed_config(
     Ok((scheme, map))
 }
 
+// Only pickle reconstruction accepts the pre-0.49 schemes. Store the migrated
+// options so a subsequent pickle no longer depends on the legacy spelling.
+fn migrate_pickled_s3_preset(
+    base: &str,
+    map: HashMap<String, String>,
+) -> PyResult<(String, HashMap<String, String>)> {
+    let scheme = base
+        .split_once("://")
+        .map_or(base, |(scheme, _)| scheme)
+        .to_ascii_lowercase();
+    let provider = match scheme.as_str() {
+        "b2-s3" | "cos-s3" | "obs-s3" | "oss-s3" => scheme.trim_end_matches("-s3"),
+        "swift-s3api" => "swift",
+        "ceph-rgw" | "garage" | "minio" | "rustfs" | "seaweedfs" | "exoscale" | "hetzner"
+        | "ionos" | "ovhcloud" | "qingstor" | "scaleway" | "spaces" | "wasabi" => &scheme,
+        "akamai" | "gcs-s3" | "ibm-cos" | "idrive-e2" | "lakefs-s3" | "neon" | "storj"
+        | "tigris" | "tos-s3" => "custom",
+        _ => return Ok((base.to_owned(), map)),
+    };
+    let uri = ocore::OperatorUri::new(base, map).map_err(format_pyerr)?;
+    let mut options = uri.options().clone();
+    if let Some(bucket) = uri.name() {
+        options.insert("bucket".into(), bucket.into());
+    }
+    if let Some(root) = uri.root() {
+        options.insert("root".into(), root.into());
+    }
+    options.insert("provider".into(), provider.into());
+    match scheme.as_str() {
+        "exoscale" | "qingstor" => {
+            if let Some(zone) = options.remove("zone") {
+                options.insert("region".into(), zone);
+            }
+        }
+        "hetzner" | "spaces" => {
+            let (field, suffix) = if scheme == "hetzner" {
+                ("location", "your-objectstorage.com")
+            } else {
+                ("datacenter", "digitaloceanspaces.com")
+            };
+            if let Some(location) = options.remove(field) {
+                if !options.contains_key("endpoint") && !options.contains_key("region") {
+                    options.insert("region".into(), location);
+                    return Ok(("s3".into(), options));
+                }
+                if !options.contains_key("endpoint") {
+                    if !location
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                        || location.is_empty()
+                        || location.len() > 63
+                        || location.starts_with('-')
+                        || location.ends_with('-')
+                    {
+                        return Err(PyValueError::new_err("invalid storage location"));
+                    }
+                    options.insert("endpoint".into(), format!("https://{location}.{suffix}"));
+                }
+                options.entry("region".into()).or_insert_with(|| {
+                    if scheme == "spaces" {
+                        "us-east-1".into()
+                    } else {
+                        location
+                    }
+                });
+            } else if scheme == "spaces" {
+                options
+                    .entry("region".into())
+                    .or_insert_with(|| "us-east-1".into());
+            }
+        }
+        _ if provider == "custom" => {
+            if matches!(scheme.as_str(), "akamai" | "tos-s3" | "tigris") {
+                options
+                    .entry("enable_virtual_host_style".into())
+                    .or_insert_with(|| "true".into());
+            }
+            let region = match scheme.as_str() {
+                "gcs-s3" | "tigris" => {
+                    let endpoint = if scheme == "gcs-s3" {
+                        "https://storage.googleapis.com"
+                    } else {
+                        "https://t3.storage.dev"
+                    };
+                    options
+                        .entry("endpoint".into())
+                        .or_insert_with(|| endpoint.into());
+                    "auto"
+                }
+                "ibm-cos" => "us-standard",
+                "neon" | "tos-s3" => {
+                    if scheme == "neon"
+                        && !options.contains_key("region")
+                        && let Some(endpoint) = options
+                            .get("endpoint")
+                            .filter(|v| v.starts_with("https://"))
+                    {
+                        let endpoint =
+                            ocore::OperatorUri::new(endpoint, []).map_err(format_pyerr)?;
+                        if let Some(region) = endpoint
+                            .name()
+                            .and_then(|host| host.strip_suffix(".aws.neon.tech"))
+                            .and_then(|host| host.split_once(".storage."))
+                            .and_then(|(_, suffix)| suffix.split_once('.'))
+                            .map(|(_, region)| region)
+                        {
+                            options.insert("region".into(), region.into());
+                        }
+                    }
+                    return Ok(("s3".into(), options));
+                }
+                _ => "us-east-1",
+            };
+            options
+                .entry("region".into())
+                .or_insert_with(|| region.into());
+        }
+        _ => {}
+    }
+    Ok(("s3".into(), options))
+}
+
 /// Rebuild a blocking [`Operator`] while unpickling.
 ///
 /// Routes through `from_uri`, not the scheme-based `__new__`, whose scheme
@@ -417,13 +539,14 @@ pub fn _reconstruct_async_operator(
     map: HashMap<String, String>,
     layers: Vec<Py<Layer>>,
 ) -> PyResult<AsyncOperator> {
-    let mut core = build_operator_from_uri(scheme, map.clone())?;
+    let (scheme, map) = migrate_pickled_s3_preset(scheme, map)?;
+    let mut core = build_operator_from_uri(&scheme, map.clone())?;
     for layer in &layers {
         core = layer.borrow(py).inner.layer(core);
     }
     Ok(AsyncOperator {
         core,
-        __scheme: scheme.to_string(),
+        __scheme: scheme,
         __map: map,
         layers,
     })

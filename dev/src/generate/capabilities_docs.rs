@@ -329,23 +329,15 @@ fn parse_declaration(
                     ("rust/services/s3/src/backend.rs", "write_with_checksum", preset)
                         if preset != "s3" =>
                     {
-                        matches!(
-                            preset,
-                            "ceph-rgw"
-                                | "garage"
-                                | "minio"
-                                | "rustfs"
-                                | "seaweedfs"
-                                | "swift-s3api"
-                        )
-                        .then_some(NativeBoolDoc::Supported(true))
+                        None
                     }
-                    ("rust/services/s3/src/backend.rs", "file_and_dir_coexist", "s3") => Some(
-                        NativeBoolDoc::Conditional("General-purpose S3 buckets".to_string()),
-                    ),
-                    ("rust/services/s3/src/backend.rs", "file_and_dir_coexist", preset) => {
-                        (!matches!(preset, "minio" | "seaweedfs"))
-                            .then_some(NativeBoolDoc::Supported(true))
+                    ("rust/services/s3/src/backend.rs", "file_and_dir_coexist", "s3") => {
+                        Some(NativeBoolDoc::Conditional(
+                            "General-purpose S3 buckets except MinIO and SeaweedFS".to_string(),
+                        ))
+                    }
+                    ("rust/services/s3/src/backend.rs", "file_and_dir_coexist", _) => {
+                        Some(NativeBoolDoc::Supported(true))
                     }
                     _ => eval_bool_field(value, rel_path)?,
                 };
@@ -669,7 +661,7 @@ fn describe_bool_condition(expr: &Expr, rel_path: &str) -> Result<String> {
                 }
                 if ident == "s3_can_checksum" {
                     return Ok(
-                        "General-purpose S3 buckets, or signed non-append CRC32C writes to S3 Express One Zone directory buckets"
+                        "General-purpose S3 buckets without a provider, Ceph RGW, Garage, MinIO, RustFS, SeaweedFS, Swift S3 API, or signed non-append CRC32C writes to S3 Express One Zone directory buckets"
                             .to_string(),
                     );
                 }
@@ -974,21 +966,18 @@ mod tests {
         assert_eq!(
             s3.native.get("write_with_checksum"),
             Some(&NativeBoolDoc::Conditional(
-                "General-purpose S3 buckets, or signed non-append CRC32C writes to S3 Express One Zone directory buckets"
+                "General-purpose S3 buckets without a provider, Ceph RGW, Garage, MinIO, RustFS, SeaweedFS, Swift S3 API, or signed non-append CRC32C writes to S3 Express One Zone directory buckets"
                     .to_string()
             ))
         );
-        for scheme in [
-            "ceph-rgw",
-            "garage",
-            "minio",
-            "rustfs",
-            "seaweedfs",
-            "swift-s3api",
-        ] {
+        for scheme in ["r2", "oci", "supabase"] {
             let preset = out.services.iter().find(|s| s.scheme == scheme).unwrap();
+            assert!(
+                !preset.native.contains_key("write_with_checksum"),
+                "{scheme}"
+            );
             assert_eq!(
-                preset.native.get("write_with_checksum"),
+                preset.native.get("file_and_dir_coexist"),
                 Some(&NativeBoolDoc::Supported(true)),
                 "{scheme}"
             );
@@ -1000,16 +989,10 @@ mod tests {
         assert_eq!(
             s3.native.get("file_and_dir_coexist"),
             Some(&NativeBoolDoc::Conditional(
-                "General-purpose S3 buckets".to_string()
+                "General-purpose S3 buckets except MinIO and SeaweedFS".to_string()
             ))
         );
-        for scheme in ["minio", "seaweedfs"] {
-            let preset = out.services.iter().find(|s| s.scheme == scheme).unwrap();
-            assert!(
-                !preset.native.contains_key("file_and_dir_coexist"),
-                "{scheme}"
-            );
-        }
+
         assert_eq!(
             s3.limits.get("write_multi_min_size"),
             Some(&LimitValueDoc {

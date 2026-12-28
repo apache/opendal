@@ -195,7 +195,7 @@ impl Builder for R2Builder {
             region: "auto".to_owned(),
             virtual_host_style: false,
         };
-        connection.build(config, R2_SCHEME)
+        connection.build(opendal_core::Configurator::into_builder(config), R2_SCHEME)
     }
 }
 

@@ -33,9 +33,10 @@ export function run(capability, { mode, bind, expectError }, scheme) {
   const write = bind('write')
   const openWriter = bind('writer')
   // Core checks named algorithms and multipart `'any'` writes on these schemes only.
-  const s3Checksums = scheme === 's3' || scheme === 'seaweedfs'
+  const minio = scheme === 's3' && process.env.OPENDAL_S3_PROVIDER === 'minio'
+  const s3Checksums = scheme === 's3' && !minio
   // The pinned MinIO fixture lacks CRC64NVME, which `'any'` selects.
-  const minioWithoutCrc64nvme = scheme === 'minio' && process.env.OPENDAL_TEST_MINIO_WITHOUT_CRC64NVME === 'true'
+  const minioWithoutCrc64nvme = minio && process.env.OPENDAL_TEST_MINIO_WITHOUT_CRC64NVME === 'true'
 
   describe.runIf(capability.read && capability.write && capability.stat)(`${mode} writeOptions test`, () => {
     test.runIf(capability.writeCanMulti)('write with concurrent', async () => {

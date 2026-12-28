@@ -916,7 +916,7 @@ For example, Ceph RADOS S3 doesn't support write with if match.".to_string(),
     fn test_service_feature() {
         assert_eq!(service_feature("s3"), "services-s3");
         assert_eq!(service_feature("r2"), "services-r2");
-        assert_eq!(service_feature("minio"), "services-minio");
+        assert_eq!(service_feature("oci"), "services-oci");
         assert_eq!(service_feature("mini_moka"), "services-mini-moka");
     }
 
@@ -937,7 +937,7 @@ For example, Ceph RADOS S3 doesn't support write with if match.".to_string(),
         let services = parse(&path.to_string_lossy()).unwrap();
         assert!(services.contains_key("s3"));
         assert!(services.contains_key("r2"));
-        assert!(services.contains_key("minio"));
-        assert!(services.contains_key("ceph-rgw"));
+        assert!(!services.contains_key("minio"));
+        assert!(!services.contains_key("ceph-rgw"));
     }
 }

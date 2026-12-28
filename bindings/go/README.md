@@ -90,24 +90,26 @@ func run() error {
 
 ### Cloudflare R2 and S3-compatible storage
 
-For Cloudflare R2, use the `s3` service with your account's S3 endpoint and
-the signing region `auto`. Replace `ACCOUNT_ID` and `my-bucket`, then set
-`R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` to your R2 S3 credentials.
-Add `"os"` to the imports and replace the `op, err :=` line in `run`.
+For Cloudflare R2, use the `r2` scheme with your Cloudflare account ID. Replace
+`ACCOUNT_ID` and `my-bucket`, then set `R2_ACCESS_KEY_ID` and
+`R2_SECRET_ACCESS_KEY` to your R2 S3 credentials. Add `"os"` to the imports and
+replace the `op, err :=` line in `run`.
 
 ```go
-op, err := opendal.NewOperator("s3", opendal.OperatorOptions{
+op, err := opendal.NewOperator("r2", opendal.OperatorOptions{
 	"bucket":            "my-bucket",
 	"root":              "/reports/",
-	"endpoint":          "https://ACCOUNT_ID.r2.cloudflarestorage.com",
-	"region":            "auto",
+	"account_id":        "ACCOUNT_ID",
 	"access_key_id":     os.Getenv("R2_ACCESS_KEY_ID"),
 	"secret_access_key": os.Getenv("R2_SECRET_ACCESS_KEY"),
 })
 ```
 
-For MinIO or another S3-compatible service, use its endpoint, signing region,
-and access keys. Keep the bucket name separate from the endpoint.
+For MinIO or another S3-compatible service, keep `"s3"` and set `"provider"`
+(for example, `"provider": "minio"` with your `"endpoint"`, or
+`"provider": "custom"` with `"endpoint"` and `"region"`). Keep the bucket name
+separate from the endpoint. See
+[Compatible providers](https://opendal.apache.org/services/s3#compatible-providers).
 
 For offline tests, replace the S3 constructor in the original program with
 `opendal.NewOperatorFromURI("memory://", nil)`. Reuse the operator within a test.

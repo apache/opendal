@@ -41,9 +41,10 @@ environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
 cabal run exe:getting-started -- 's3://my-bucket/opendal-quickstart/?region=us-east-1'
 ```
 
-For S3-compatible storage, use your provider's keys and region and append
-`&endpoint=https://minio.example.com` with your S3 API endpoint inside the
-quotes. Run `cabal run exe:getting-started` without arguments to try it offline
+For S3-compatible storage such as MinIO, use your provider's keys and append
+`&provider=minio&endpoint=https://minio.example.com` inside the quotes (see
+[Compatible providers](https://opendal.apache.org/services/s3#compatible-providers)).
+Run `cabal run exe:getting-started` without arguments to try it offline
 with the memory service.
 
 With `OverloadedStrings`, pass a URI literal to `newOperatorFromUri`. It uses

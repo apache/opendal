@@ -6,18 +6,18 @@ signing regions, and bucket addressing through the same implementation.
 
 ## Use through `opendal`
 
-Applications should enable the service or provider they use through its
-matching `opendal` facade feature:
+Applications should enable `services-s3` on the `opendal` facade crate:
 
 ```shell
-# AWS S3 and compatible providers
+# AWS S3, compatible providers, and the R2, OCI, and Supabase presets
 cargo add opendal --features services-s3
-# Cloudflare R2
-cargo add opendal --features services-r2
 ```
 
 Configure the matching builder from `opendal::services` and pass it to
-`opendal::Operator::new`. Select a provider with `S3::default().provider("minio")` or `s3://bucket/prefix?provider=oss&region=cn-hangzhou`. Only R2, OCI and Supabase have separate preset features.
+`opendal::Operator::new`. Select a provider with `S3::default().provider("minio")`
+or `s3://bucket/prefix?provider=oss&region=cn-hangzhou`. The `services-s3`
+feature also enables the `R2`, `Oci`, and `Supabase` builders and registers
+their `r2`, `oci`, and `supabase` URI schemes.
 
 ## Use with `opendal-core`
 

@@ -63,21 +63,19 @@ async fn main() -> Result<()> {
 For Cloudflare R2, set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` to
 your R2 access keys. Unset `AWS_SESSION_TOKEN` if you previously used
 temporary AWS credentials in the same shell.
-Use your account ID and bucket name in this example, then call
-`let op = r2_operator()?;` in `main`. For MinIO, use your server's `endpoint`,
-signing region, and access keys.
+`services-s3` also enables the `r2`, `oci`, and `supabase` schemes. Use your
+account ID and bucket name in this example, then call `let op = r2_operator()?;`
+in `main`. For MinIO or other S3-compatible stores, keep the `s3` scheme and
+set `provider` (for example `provider=minio` with your server's `endpoint`, or
+`provider=custom` with `endpoint` and `region`). See
+[Compatible providers](https://opendal.apache.org/services/s3#compatible-providers)
+for the full provider list.
 
 ```rust
 use opendal::{Operator, Result};
 
 fn r2_operator() -> Result<Operator> {
-    Operator::from_uri((
-        "s3://my-bucket/reports",
-        [
-            ("region", "auto"),
-            ("endpoint", "https://ACCOUNT_ID.r2.cloudflarestorage.com"),
-        ],
-    ))
+    Operator::from_uri("r2://my-bucket/reports?account_id=ACCOUNT_ID")
 }
 ```
 

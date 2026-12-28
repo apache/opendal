@@ -9,7 +9,8 @@ description: Build the OpenDAL C++ binding with S3 support and read and write an
 ## Build the binding
 
 Install CMake 3.22 or later, Rust, and Clang with C++17 support. In this
-checkout, the default build includes `memory`, S3, and Cloudflare R2.
+checkout, the default build includes `memory` and `services-s3` (covering S3,
+Cloudflare R2, OCI, and Supabase).
 Create `bindings/cpp/quickstart/CMakeLists.txt` with the following contents.
 This project builds the binding and the example together with S3 enabled.
 
@@ -24,8 +25,9 @@ target_link_libraries(quickstart PRIVATE opendal_cpp)
 
 `OPENDAL_FEATURES` adds comma-separated [Cargo features](https://github.com/apache/opendal/blob/main/rust/opendal/Cargo.toml),
 for example `-DOPENDAL_FEATURES=opendal/services-fs` for the local filesystem.
-Use `-DOPENDAL_DEFAULT_FEATURES=OFF` to omit S3 and R2. Built-in `memory` and
-any explicitly requested features remain available.
+Use `-DOPENDAL_DEFAULT_FEATURES=OFF` to omit S3 (including R2, OCI, and
+Supabase). Built-in `memory` and any explicitly requested features remain
+available.
 
 ## Write and read an S3 object {#point-it-at-a-real-backend}
 
@@ -36,9 +38,11 @@ where you can write and read objects. This example overwrites
 OpenDAL reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the
 environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
 
-For S3-compatible storage such as MinIO, use your provider's keys, region,
-and S3 API URL. For example, add
-`{"endpoint", "https://minio.example.com"}` to the configuration map.
+For S3-compatible storage such as MinIO, use your provider's keys and set
+`provider` and `endpoint` (or `provider` and `region` for regional providers).
+For example, add `{"provider", "minio"}` and
+`{"endpoint", "https://minio.example.com"}` to the configuration map. See
+[Compatible providers](/services/s3/#compatible-providers).
 
 ```cpp
 #include "opendal.hpp"

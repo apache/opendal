@@ -31,9 +31,10 @@ var options = new Dictionary<string, string>
 using var op = new Operator("s3", options);
 ```
 
-For S3-compatible storage such as MinIO, use the provider's credentials and
-signing region. Set `options["endpoint"] = "https://minio.example.com";` to
-your server's S3 API URL before constructing the operator.
+For S3-compatible storage such as MinIO, use the provider's credentials and set
+`options["provider"] = "minio";` and
+`options["endpoint"] = "https://minio.example.com";` before constructing the
+operator. See [Compatible providers](/services/s3/#compatible-providers).
 
 A local filesystem operator roots every path under one directory:
 

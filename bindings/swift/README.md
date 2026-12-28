@@ -26,9 +26,9 @@ checkout as the Swift package. From the repository root, run
 make -C bindings/swift build-c
 ```
 
-The C library in this checkout includes `memory`, S3, and Cloudflare R2 by
-default. To add the local filesystem, append `OPENDAL_FEATURES=opendal/services-fs`
-to the command above.
+The C library in this checkout includes `memory` and `services-s3` (covering S3,
+Cloudflare R2, OCI, and Supabase) by default. To add the local filesystem,
+append `OPENDAL_FEATURES=opendal/services-fs` to the command above.
 
 ## Quickstart with S3
 
@@ -54,9 +54,11 @@ Use only trusted URIs and options. Options override matching query keys,
 but other query settings, including endpoints and layers, still apply.
 Keep credentials out of the URI.
 
-For S3-compatible storage such as MinIO, use your provider's keys, region,
-and S3 API URL. For example, add
-`"endpoint": "https://minio.example.com"` to `options`.
+For S3-compatible storage such as MinIO, use your provider's keys and set
+`provider` and `endpoint` (or `provider` and `region` for regional providers).
+For example, add `"provider": "minio"` and
+`"endpoint": "https://minio.example.com"` to `options`. See
+[Compatible providers](https://opendal.apache.org/services/s3#compatible-providers).
 
 ```swift
 import Foundation

@@ -45,24 +45,25 @@ and `read` returns a `String`.
 
 ## Cloudflare R2 and S3-compatible storage
 
-For Cloudflare R2, use the `s3` service with your account's S3 endpoint and
-the signing region `auto`. Replace `ACCOUNT_ID` and `my-bucket`, then set
-`R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` to your R2 S3 credentials.
-Replace the operator definition in `hello.rb`.
+For Cloudflare R2, use the [`r2`](/services/r2/) scheme with your Cloudflare
+account ID. Replace `ACCOUNT_ID` and `my-bucket`, then set `R2_ACCESS_KEY_ID`
+and `R2_SECRET_ACCESS_KEY` to your R2 S3 credentials. Replace the operator
+definition in `hello.rb`.
 
 ```ruby
-op = OpenDal::Operator.new("s3", {
+op = OpenDal::Operator.new("r2", {
   "bucket" => "my-bucket",
   "root" => "/reports/",
-  "endpoint" => "https://ACCOUNT_ID.r2.cloudflarestorage.com",
-  "region" => "auto",
+  "account_id" => "ACCOUNT_ID",
   "access_key_id" => ENV.fetch("R2_ACCESS_KEY_ID"),
   "secret_access_key" => ENV.fetch("R2_SECRET_ACCESS_KEY"),
 })
 ```
 
-For MinIO, use your server's S3 API endpoint (for example,
-`http://127.0.0.1:9000`), signing region, and MinIO credentials.
+For MinIO or another S3-compatible service, keep `"s3"` and set `"provider"`
+(for example, `"provider" => "minio"` with your `"endpoint"`, or
+`"provider" => "custom"` with `"endpoint"` and `"region"`). See
+[Compatible providers](/services/s3/#compatible-providers).
 
 ## Google Cloud Storage
 

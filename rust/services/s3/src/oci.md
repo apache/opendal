@@ -1,5 +1,6 @@
 Builds an Oracle Cloud Infrastructure Object Storage operator using the shared
-S3 implementation.
+S3 implementation. Applications that use the `opendal` facade enable
+`services-s3`, which includes `Oci` alongside `S3`.
 
 The preset uses
 `https://<namespace>.compat.objectstorage.<region>.oci.customer-oci.com` by

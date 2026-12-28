@@ -55,7 +55,7 @@ http = "1.4"
 
 [features]
 b2-behavior-diagnostics = ["dep:http", "dep:serde", "dep:serde_json"]
-default = ["opendal/services-r2", "opendal/services-s3"]
+default = ["opendal/services-s3"]
 
 # Match the services shipped in Python's Linux, macOS, and Windows wheels.
 # The memory service is built into OpenDAL.
@@ -89,12 +89,10 @@ services-go-common = [
   "opendal/services-mongodb",
   "opendal/services-mysql",
   "opendal/services-obs",
-  "opendal/services-oci",
   "opendal/services-onedrive",
   "opendal/services-oss",
   "opendal/services-persy",
   "opendal/services-postgresql",
-  "opendal/services-r2",
   "opendal/services-redb",
   "opendal/services-redis",
   "opendal/services-remotestorage",
@@ -103,7 +101,6 @@ services-go-common = [
   "opendal/services-sftp",
   "opendal/services-sled",
   "opendal/services-sqlite",
-  "opendal/services-supabase",
   "opendal/services-swift",
   "opendal/services-tos",
   "opendal/services-upyun",

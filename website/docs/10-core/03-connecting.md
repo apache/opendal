@@ -44,8 +44,9 @@ opendal = { version = "0.59", features = ["services-s3", "services-gcs"] }
 ```
 
 The in-memory service is always available; every other service needs its
-`services-*` feature. Forgetting the feature is the most common reason a service
-"doesn't exist" at compile time.
+`services-*` feature (`services-s3` enables `s3` along with the `r2`, `oci`,
+and `supabase` schemes). Forgetting the feature is the most common reason a
+service "doesn't exist" at compile time.
 
 ## Build an operator with a builder or map {#build-an-operator}
 

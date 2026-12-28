@@ -75,7 +75,8 @@ write checksum verification. For example, use
 `s3://bucket?provider=custom&endpoint=https%3A%2F%2Fstorage.googleapis.com&region=auto`
 for the Google Cloud Storage XML API. Cloudflare R2, Oracle Cloud Infrastructure
 and Supabase retain their [`crate::R2`], [`crate::Oci`] and [`crate::Supabase`]
-builders for account, namespace and project settings.
+builders and `r2`, `oci` and `supabase` schemes for account, namespace and
+project settings; all three are enabled automatically with `services-s3`.
 
 ### Destination conditions on copy
 

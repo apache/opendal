@@ -21,7 +21,8 @@ From `bindings/d/`, build the binding.
 dub build -b release
 ```
 
-This checkout includes memory, S3, and Cloudflare R2 by default.
+This checkout includes `memory` and `services-s3` (covering S3, Cloudflare R2,
+OCI, and Supabase) by default.
 `OPENDAL_TEST` enables an additional service when building the C library.
 
 ## Quickstart with S3
@@ -46,13 +47,14 @@ Run `dub run -b release` without arguments to try the same code in memory
 without credentials.
 
 `Operator.fromUri` accepts optional `OperatorOptions`. Explicit options
-override matching URI query keys. For S3-compatible storage, set your
-provider's endpoint and region when creating the operator.
+override matching URI query keys. For S3-compatible storage, set `provider`
+along with your provider's endpoint or region when creating the operator. See
+[Compatible providers](https://opendal.apache.org/services/s3#compatible-providers).
 
 ```d
 auto options = new OperatorOptions();
+options.set("provider", "minio");
 options.set("endpoint", "https://minio.example.com");
-options.set("region", "us-east-1");
 auto op = Operator.fromUri("s3://{{BUCKET_esw21l6r}}/opendal-quickstart/", options);
 ```
 

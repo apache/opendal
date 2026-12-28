@@ -42,24 +42,22 @@ The URI sets the operator root to `reports/`. Pass paths relative to this root.
 
 ## Cloudflare R2 and other S3-compatible stores
 
-Use your [R2 S3 credentials](https://developers.cloudflare.com/r2/api/tokens/)
-as `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in a separate shell
-without an AWS session token. Replace the `let op` statement in `main`
-with the following, substituting your account ID and bucket name.
+`services-s3` also enables the [`r2`](/services/r2/), [`oci`](/services/oci/),
+and [`supabase`](/services/supabase/) schemes. For Cloudflare R2, use your
+[R2 S3 credentials](https://developers.cloudflare.com/r2/api/tokens/) as
+`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in a separate shell without an
+AWS session token. Replace the `let op` statement in `main` with the following,
+substituting your account ID and bucket name.
 
 ```rust
-let op = Operator::from_uri((
-    "s3://my-bucket/reports",
-    [
-        ("region", "auto"),
-        ("endpoint", "https://ACCOUNT_ID.r2.cloudflarestorage.com"),
-    ],
-))?;
+let op = Operator::from_uri("r2://my-bucket/reports?account_id=ACCOUNT_ID")?;
 ```
 
-For MinIO, use your server's S3 API endpoint (for example,
-`http://127.0.0.1:9000`), signing region, and access keys. Keep the bucket
-name in the URI and omit it from `endpoint`.
+For MinIO, keep `s3://` and set `provider=minio` along with your server's S3
+API endpoint (for example, `http://127.0.0.1:9000`) and access keys. Keep the
+bucket name in the URI and omit it from `endpoint`. For other S3-compatible
+stores, set `provider` to a named provider or `custom` — see
+[Compatible providers](/services/s3/#compatible-providers).
 
 ## Google Cloud Storage
 

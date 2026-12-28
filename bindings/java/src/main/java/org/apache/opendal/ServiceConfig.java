@@ -3938,9 +3938,14 @@ public interface ServiceConfig {
          */
         public final String profile;
         /**
-         * <p>S3-compatible provider. Omit for AWS, or use <code>custom</code> with an explicit endpoint and region.
-         * Named providers derive regional endpoints or select verified protocol behavior.
-         * Provider credentials use direct keys, environment keys and shared profile keys only.</p>
+         * <p>S3-compatible provider. Omit for AWS, or use <code>custom</code> with an explicit endpoint and region.</p>
+         * <p>Regional providers: <code>b2</code>, <code>cos</code>, <code>exoscale</code>, <code>hetzner</code>, <code>ionos</code>, <code>obs</code>, <code>oss</code>,
+         * <code>ovhcloud</code>, <code>qingstor</code>, <code>scaleway</code>, <code>spaces</code>, <code>wasabi</code>.
+         * Protocol-specific providers (explicit endpoint required): <code>minio</code>, <code>ceph-rgw</code>,
+         * <code>garage</code>, <code>rustfs</code>, <code>seaweedfs</code>, <code>swift</code>.
+         * Provider credentials use direct keys, environment keys and shared profile keys only.
+         * For Cloudflare R2, Oracle Cloud Infrastructure, and Supabase Storage, use the
+         * <code>r2</code>, <code>oci</code>, and <code>supabase</code> schemes (included in <code>services-s3</code>).</p>
          */
         public final String provider;
         /**

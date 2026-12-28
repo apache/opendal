@@ -1,5 +1,16 @@
 # Unreleased
 
+## Consolidate S3 providers
+
+Use the `s3` scheme and `ServiceConfig.S3` with `provider` in place of the
+removed preset schemes and config classes (for example,
+`ServiceConfig.S3.builder().provider("minio").bucket("bucket").endpoint("https://minio.example.com").build()`).
+`r2`, `oci`, and `supabase` retain their own schemes and config classes
+(`ServiceConfig.R2`, `ServiceConfig.Oci`, `ServiceConfig.Supabase`) and are
+enabled automatically with `services-s3`. See the
+[provider migration table](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#consolidate-s3-providers-in-061)
+for the complete mapping.
+
 ## Write checksum intents
 
 Use `WriteOptions.builder().checksum(...).build()` with `Operator.write`,

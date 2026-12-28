@@ -36,23 +36,25 @@ Pass a string or a `Buffer` to `write`. `read` returns a `Buffer`.
 
 ## Cloudflare R2 and other S3-compatible stores
 
-For Cloudflare R2, replace `ACCOUNT_ID` and `my-bucket` with your account ID
-and bucket name. Set `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` to your
+For Cloudflare R2, use the [`r2`](/services/r2/) scheme and replace
+`ACCOUNT_ID` and `my-bucket` with your account ID and bucket name. Set
+`R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` to your
 [R2 S3 credentials](https://developers.cloudflare.com/r2/api/tokens/).
 Replace the operator definition above and keep the same write and read calls.
 
 ```javascript
-const op = Operator.fromUri("s3://my-bucket/reports", {
-  region: "auto",
-  endpoint: "https://ACCOUNT_ID.r2.cloudflarestorage.com",
+const op = Operator.fromUri("r2://my-bucket/reports", {
+  account_id: "ACCOUNT_ID",
   access_key_id: process.env.R2_ACCESS_KEY_ID,
   secret_access_key: process.env.R2_SECRET_ACCESS_KEY,
 });
 ```
 
-For MinIO, use your server's S3 API endpoint (for example,
-`http://127.0.0.1:9000`), signing region, and access keys. Keep the bucket
-name in the URI and omit it from `endpoint`.
+For MinIO, keep `s3://` and set `provider: "minio"` along with your server's
+S3 API endpoint (for example, `http://127.0.0.1:9000`) and access keys. Keep
+the bucket name in the URI and omit it from `endpoint`. For other S3-compatible
+stores, set `provider` to a named provider or `"custom"` — see
+[Compatible providers](/services/s3/#compatible-providers).
 
 ## Google Cloud Storage
 

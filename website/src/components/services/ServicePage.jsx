@@ -128,6 +128,119 @@ function ConfigTable({ rows }) {
   );
 }
 
+function CompatibleProvidersSection({ providers }) {
+  return (
+    <section className={styles.section}>
+      <Heading as="h2" id="compatible-providers">
+        Compatible providers
+      </Heading>
+      <p className={styles.hint}>
+        Set <code>provider</code> on the <code>s3</code> scheme to connect to an
+        S3-compatible store. Named providers derive regional endpoints or select
+        verified protocol behavior, and use direct keys, environment keys, and
+        shared profile keys only without AWS endpoint, region, or compute
+        metadata discovery. Set <code>provider=custom</code> with an explicit{" "}
+        <code>endpoint</code> and <code>region</code> for other S3-compatible
+        gateways.
+      </p>
+      <p className={styles.hint}>
+        Cloudflare R2, Oracle Cloud Infrastructure, and Supabase Storage use
+        dedicated schemes included with <code>services-s3</code>:{" "}
+        {providers.preset_schemes.map((scheme, i) => (
+          <React.Fragment key={scheme}>
+            {i > 0 && ", "}
+            <Link to={`/services/${scheme}`}>
+              <code>{scheme}</code>
+            </Link>
+          </React.Fragment>
+        ))}
+        .
+      </p>
+
+      <details className={styles.group} open>
+        <summary className={styles.groupSummary}>
+          Regional endpoints
+          <span className={styles.groupCount}>{providers.regional.length}</span>
+        </summary>
+        <div className={styles.tableWrap}>
+          <table className={styles.table}>
+            <thead className={styles.tableHead}>
+              <tr className={styles.tableHeaderRow}>
+                <th className={styles.tableHeaderCell} scope="col">
+                  Provider
+                </th>
+                <th className={styles.tableHeaderCell} scope="col">
+                  Default host
+                </th>
+                <th className={styles.tableHeaderCell} scope="col">
+                  Addressing
+                </th>
+              </tr>
+            </thead>
+            <tbody className={styles.tableBody}>
+              {providers.regional.map((row) => (
+                <tr key={row.provider} className={styles.tableRow}>
+                  <td className={cx(styles.tableCell, styles.tableKeyCell)}>
+                    <code className={styles.configKey}>{row.provider}</code>
+                  </td>
+                  <td className={styles.tableCell} data-label="Default host">
+                    {renderComment(row.default_host)}
+                  </td>
+                  <td className={cx(styles.tableCell, styles.desc)} data-label="Addressing">
+                    {renderComment(row.addressing)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
+
+      <details className={styles.group} open>
+        <summary className={styles.groupSummary}>
+          Providers with protocol differences
+          <span className={styles.groupCount}>{providers.protocol.length}</span>
+        </summary>
+        <div className={styles.tableWrap}>
+          <table className={styles.table}>
+            <thead className={styles.tableHead}>
+              <tr className={styles.tableHeaderRow}>
+                <th className={styles.tableHeaderCell} scope="col">
+                  Provider
+                </th>
+                <th className={styles.tableHeaderCell} scope="col">
+                  Signing region
+                </th>
+                <th className={styles.tableHeaderCell} scope="col">
+                  Write verification
+                </th>
+              </tr>
+            </thead>
+            <tbody className={styles.tableBody}>
+              {providers.protocol.map((row) => (
+                <tr key={row.provider} className={styles.tableRow}>
+                  <td className={cx(styles.tableCell, styles.tableKeyCell)}>
+                    <code className={styles.configKey}>{row.provider}</code>
+                  </td>
+                  <td className={styles.tableCell} data-label="Signing region">
+                    {renderComment(row.signing_region)}
+                  </td>
+                  <td
+                    className={cx(styles.tableCell, styles.desc)}
+                    data-label="Write verification"
+                  >
+                    {renderComment(row.write_verification)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </section>
+  );
+}
+
 function CapabilityTable({ rows }) {
   return (
     <div className={styles.tableWrap}>
@@ -394,6 +507,10 @@ export default function ServicePage({ data }) {
             )
           )}
         </section>
+
+        {service.providers && (
+          <CompatibleProvidersSection providers={service.providers} />
+        )}
 
         {capability && (
           <section className={styles.section}>

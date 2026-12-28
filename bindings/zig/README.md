@@ -53,9 +53,12 @@ where you can write and read objects. This example overwrites
 OpenDAL reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the
 environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
 
-For S3-compatible storage such as MinIO, use your provider's keys, region,
-and S3 API URL. For example, add
-`c.opendal_operator_options_set(options, "endpoint", "https://minio.example.com");`
+For S3-compatible storage such as MinIO, use your provider's keys and set
+`provider` and `endpoint` (or `provider` and `region` for regional providers).
+For example, add
+`c.opendal_operator_options_set(options, "provider", "minio");` and
+`c.opendal_operator_options_set(options, "endpoint", "https://minio.example.com");`.
+See [Compatible providers](https://opendal.apache.org/services/s3#compatible-providers).
 before `Operator.fromUri`.
 
 ```zig

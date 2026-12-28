@@ -124,7 +124,6 @@ public sealed class ReadOptions : IOptions<OpenDALReadOptions>
 
     /// <summary>
     /// Request a <c>content-type</c> response header override from services that support it, including for presigned read requests.
-    /// <see cref="Operator.OpenReadStream"/> ignores this option.
     /// </summary>
     /// <remarks>
     /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
@@ -133,7 +132,6 @@ public sealed class ReadOptions : IOptions<OpenDALReadOptions>
 
     /// <summary>
     /// Request a <c>cache-control</c> response header override from services that support it, including for presigned read requests.
-    /// <see cref="Operator.OpenReadStream"/> ignores this option.
     /// </summary>
     /// <remarks>
     /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
@@ -142,7 +140,6 @@ public sealed class ReadOptions : IOptions<OpenDALReadOptions>
 
     /// <summary>
     /// Request a <c>content-disposition</c> response header override from services that support it, including for presigned read requests.
-    /// <see cref="Operator.OpenReadStream"/> ignores this option.
     /// </summary>
     /// <remarks>
     /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.

@@ -341,6 +341,7 @@ Operation wrappers implement `raw::Service`, store the inner `Servicer`, forward
 - In [Java behavior tests](bindings/java/CONTRIBUTING.md#run-behavior-tests), use JUnit assumptions for capability and hint gates. Keep service regressions in the `service` package and local JNI assertions in ordinary tests with explicit operators.
 - Apply the same rules to [shared Python binding tests](bindings/python/CONTRIBUTING.md#running-tests). Use explicit local operators for binding-only contracts and keep backend polling out of shared cases. Run `just lint-behavior` and shrink the allowlists as cases migrate.
 - Apply these rules to [shared Go binding tests](bindings/go/CONTRIBUTING.md#behavior-tests). Register stable subtest names before filtering. Use `t.Skip` or `t.Skipf` for unmet prerequisites and keep service-specific cases separate.
+- Keep [C behavior cases](bindings/c/tests/README.md#setup-skips) portable. Declare required capabilities in the suite and keep service configuration in the runner. Use ordinary native tests for local ABI contracts.
 - Never branch on `op.info().scheme()`, service constants, or test-only env switches in the shared behavior suite, and never silently skip a test by returning `Ok(())`.
 - Put service-specific protocol quirks, wire-header checks, and backend-only regressions in `rust/services/<service>/tests/`.
 - Only use conditional assertions when the spec explicitly allows multiple outcomes, and assert the invariant shared by all allowed outcomes.

@@ -198,6 +198,43 @@ def check_go_suite():
     yield from check_sites(suite, ALLOWLIST.with_name("go-allowlist.txt"), paths, go_sites)
 
 
+C_SERVICES = "|".join(
+    sorted(re.escape(path.name) for path in (ACTIONS.parent / "services").iterdir() if path.is_dir())
+)
+C_SITE = re.compile(
+    r"^\s*(?:static\s+)?(?:inline\s+)?\w+\s+\**(?P<function>\w+)\s*\([^;{}]*\)\s*\{"
+    r"|\b(?:\w*(?:scheme|service_name)\w*|getenv|setup_value|opendal_operator_new(?:_with_layers)?)\s*(?=\()"
+    rf"|\b(?:is|uses)_(?:{C_SERVICES}|service|backend)\s*(?=\()"
+    r"|(?:->|\.)service\b"
+    r"|\b(?:scheme|service_name|\w+_SCHEME|OPENDAL_TEST(?:_\w+)?|OPENDAL_\w+_BEHAVIOR)\b"
+    r'|(?<=")OPENDAL_\w+'
+    r"|\b(?:sleep(?:_for|_until)?|usleep|nanosleep|poll|wait_for)\s*(?=\()"
+    r"|\breturn\s*;",
+    re.M,
+)
+
+
+def c_sites(source):
+    source = re.sub(
+        r'("(?:\\.|[^"\\])*")|//[^\n]*|/\*.*?\*/',
+        lambda match: match[1] or " ",
+        source,
+        flags=re.S,
+    )
+    function = "<module>"
+    for match in C_SITE.finditer(source):
+        if match["function"]:
+            function = match["function"]
+        else:
+            yield function, "return" if match[0].endswith(";") else match[0].strip()
+
+
+def check_c_suite():
+    suite = Path("bindings/c/tests")
+    paths = (path for path in suite.glob("test_suites*") if path.suffix in {".cpp", ".h", ".hpp"})
+    yield from check_sites(suite, ALLOWLIST.with_name("c-allowlist.txt"), paths, c_sites)
+
+
 def check_suite():
     yield from check_sites(SUITE, ALLOWLIST, SUITE.rglob("*.rs"), sites)
 
@@ -257,7 +294,7 @@ def check_setup(lines):
 
 
 def main():
-    errors = [*check_suite(), *check_python_suite(), *check_java_suite(), *check_go_suite()]
+    errors = [*check_suite(), *check_python_suite(), *check_java_suite(), *check_go_suite(), *check_c_suite()]
     for name, harness in sorted(DISPATCHERS.items()):
         for path in (ACTIONS / name).glob("action.y*ml"):
             for error in check_dispatch(path.read_text().splitlines(), harness):

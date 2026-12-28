@@ -26,6 +26,12 @@ ignored, with unchanged runtime capabilities. Java callers drop builder
 calls on `ServiceConfig.S3` and `ServiceConfig.Oss` (their constructors
 are private, so there are no positional constructor arguments to update).
 
+## Unused raw types removed
+
+`opendal::raw` no longer exports `RpDelete`, `RpList`, `RpWrite`, `RpCopy`, and
+`FourWays`. No OpenDAL API uses them. Remove any imports of these types. If you
+use `FourWays`, copy the enum into your crate or nest `TwoWays`.
+
 ## Handle errors from `raw::BytesContentRange::to_header`
 
 `to_header()` now returns `opendal::Result<String>`. Invalid outgoing ranges

@@ -229,8 +229,8 @@ err = op.Delete(ctx, "a/", opendal.DeleteWithRecursive(true))
 
 `Delete` succeeds even if the path does not exist.
 
-Pass a trailing slash to limit recursive deletion to the directory. On
-prefix-based services, `"a"` can also match entries under `"ab/"`.
+Recursive deletion of `"a"` removes the exact entry and the entire `"a/"` tree.
+Use `"a/"` to keep a coexisting file `"a"`. Both forms preserve `"ab/"`.
 
 ## Delete many paths
 
@@ -305,7 +305,7 @@ func deleteAsDiscovered(ctx context.Context, op *opendal.Operator, paths []strin
 ## Create a directory
 
 ```go
-err := op.CreateDir(ctx, "path/to/dir/") // the trailing slash is required
+err := op.CreateDir(ctx, "path/to/dir/") // the trailing slash is optional
 ```
 
 Creating a directory that already exists succeeds, and creation is recursive

@@ -909,10 +909,17 @@ impl SimulateDeleter {
             .into(),
         )?;
 
+        // Listing matches literal prefixes. Only delete listed targets so a missing
+        // bare key cannot acquire a delete marker on a versioned store.
+        let directory = path.trim_end_matches('/');
         while let Some(entry) = lister.next().await? {
-            self.inner
-                .delete(entry.into_entry().path(), non_recursive.clone())
-                .await?;
+            let key = entry.path();
+            let in_tree = key
+                .strip_prefix(directory)
+                .is_some_and(|suffix| suffix.starts_with('/'));
+            if key != "/" && (path == "/" || key == path || in_tree) {
+                self.inner.delete(key, non_recursive.clone()).await?;
+            }
         }
 
         Ok(())
@@ -1788,6 +1795,45 @@ mod tests {
             .expect_err("oversized directory entry must fail cleanly");
         assert_eq!(err.kind(), ErrorKind::Unexpected);
 
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn simulate_recursive_delete_only_submits_listed_targets() -> Result<()> {
+        for (target, listed, expected) in [
+            (
+                "d",
+                vec!["d", "d-foo", "d/", "d/a", "d0/a"],
+                vec!["d", "d/", "d/a"],
+            ),
+            ("d/", vec!["d/", "d/a"], vec!["d/", "d/a"]),
+            ("d", vec!["d/a", "d0/a"], vec!["d/a"]),
+            ("d", vec!["dd/a"], vec![]),
+            ("/", vec!["/", "d", "d/a", "d0/a"], vec!["d", "d/a", "d0/a"]),
+        ] {
+            let entries = listed
+                .into_iter()
+                .map(|key| (key.to_owned(), key.ends_with('/')))
+                .collect();
+            let state = Arc::new(TreeState {
+                tree: HashMap::from([(target.to_owned(), entries)]),
+                ..Default::default()
+            });
+            let srv = Arc::new(MockService {
+                capability: Capability::new()
+                    .with_list(true)
+                    .with_list_with_recursive(true)
+                    .with_delete(true),
+                tree: Some(state.clone()),
+            });
+            let op = Operator::from_parts(OperationContext::default(), srv)
+                .layer(SimulateLayer::default());
+            op.delete_with(target).recursive(true).await?;
+            assert_eq!(
+                *state.deleted.lock().expect("mutex must not poison"),
+                expected
+            );
+        }
         Ok(())
     }
 

@@ -32,9 +32,8 @@ deleter.Close();
 ## Delete a directory recursively
 
 When `op.Info().delete_with_recursive` is true, set `recursive` to delete the
-directory and its descendants. Include the trailing slash to scope the deletion
-to `logs/`. Without it, matching depends on the service. For example, the
-memory service also matches `logs-old/` when given `"logs"`.
+directory and its descendants. `"logs/"` preserves a coexisting file `"logs"`.
+`"logs"` also removes that file. Both forms preserve `"logs-old/"`.
 
 ```cpp
 opendal::DeleteOptions options;

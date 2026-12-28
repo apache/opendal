@@ -550,11 +550,10 @@ func DeleteWithVersion(version string) WithDeleteFn {
 //
 // Whether to delete the target recursively.
 //
-// The default, `false`, deletes a single object. With `true`, a trailing
-// slash (for example, `"a/"`) scopes deletion to a directory and its
-// descendants across services. Prefix matching for paths without a
-// trailing slash is service-specific. On prefix-based services such as
-// `memory`, `"a"` also matches entries under `"ab/"`.
+// The default, `false`, deletes a single object. With `true`, `"a"` removes
+// the exact entry and the entire `"a/"` tree. Use `"a/"` to preserve a
+// coexisting file `"a"`. Neither form removes siblings such as `"ab/"`.
+// Deleting `"/"` recursively clears the root but preserves the root itself.
 //
 // With `true`, the operation returns an `*Error` whose `Code()` is `CodeUnsupported`
 // when the service does not advertise

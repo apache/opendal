@@ -22,8 +22,9 @@ deleter.Close();
 
 Keep using `op.Remove(path)` for one object. To delete a directory and its
 contents, pass `opendal::DeleteOptions` with `recursive = true` to
-`op.Remove("logs/", options)`. Keep the trailing slash to limit deletion to
-that directory. On prefix-based services, `"logs"` can also match `"logs-old/"`.
+`op.Remove("logs/", options)`. Pass `"logs"` to remove a coexisting file `"logs"`
+as well. Both forms preserve `"logs-old/"`. For literal prefix cleanup, list
+matching entries recursively and delete their paths.
 
 ## Remove the unused read gap
 

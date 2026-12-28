@@ -91,9 +91,11 @@ its managed assembly. The native copy options layout has changed.
 ## Replace Rust `remove_all` with recursive deletion
 
 Both Rust operators have removed the `remove_all` method deprecated in 0.55.0.
-Keep the same path to preserve existing behavior. For directory cleanup, include
-the trailing slash. On prefix-based services such as `memory`, `"a"` can also
-match entries under `"ab/"`.
+Recursive deletion now respects path boundaries on Memory and services using
+simulated recursive deletion. `"a"` deletes the exact entry and the entire
+`"a/"` tree, including its directory marker. Use `"a/"` to preserve a coexisting
+file `"a"`. Neither spelling deletes `"ab/"`. A recursive delete of `"/"` clears
+the contents of the configured root and keeps the root itself.
 
 For `opendal::Operator`, enable recursion on `delete_with`.
 
@@ -110,6 +112,32 @@ For `opendal::blocking::Operator`, pass `DeleteOptions` to `delete_options`.
 +options.recursive = true;
 +op.delete_options("a/", options)?;
 ```
+
+If you used a literal prefix to delete matching objects, list that prefix
+explicitly and delete the resulting paths. Listing still matches literal prefixes.
+
+```rust
+# use opendal_core::{Operator, Result};
+# async fn example(op: Operator) -> Result<()> {
+use futures::TryStreamExt;
+
+let prefix = "events/2026-12-";
+let entries = op.lister_with(prefix).recursive(true).await?;
+let paths = entries.map_ok(|e| e.path().to_owned());
+op.delete_try_stream(paths).await?;
+# Ok(())
+# }
+```
+
+Passing an `Entry` directly forwards its metadata version (`meta.version()`) to
+`IntoDeleteInput`. On versioned stores this can permanently delete a specific
+version. Pass path strings to request ordinary deletes of current objects.
+
+## Directory creation accepts either spelling
+
+`create_dir("a/b")` now creates `"a/b/"` just like `create_dir("a/b/")`.
+Callers that relied on `NotADirectory` to validate a trailing slash must check
+their input explicitly. Directory entries still end in `/`.
 
 ## Python operator pickling and copying
 

@@ -16,11 +16,25 @@
 # under the License.
 
 import os
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
 
+import opendal
 from opendal.exceptions import NotFound
+
+
+def test_pathlib_directory_and_recursive_delete():
+    op = opendal.Operator("memory")
+    op.create_dir(Path("a/b"))
+    assert op.stat("a/b/").mode.is_dir()
+    op.write("batch/42/data", b"remove")
+    op.write("batch/420/data", b"keep")
+    op.delete(Path("batch/42"), recursive=True)
+    with pytest.raises(NotFound):
+        op.read("batch/42/data")
+    assert op.read("batch/420/data") == b"keep"
 
 
 @pytest.mark.need_capability("read", "write", "delete", "list", "create_dir")

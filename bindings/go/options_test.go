@@ -788,9 +788,7 @@ func TestDeleteOptionsOnMemory(t *testing.T) {
 		}
 	}
 
-	// Not recursive, a directory's children stay; recursive with a trailing
-	// slash deletes only the directory; and on memory "a" also matches
-	// entries under "ab/".
+	// Both recursive spellings preserve sibling paths.
 	write("a/x", "a/sub/y", "ab/z")
 	// Memory fails to delete a directory that has children.
 	err = op.Delete(ctx, "a/", DeleteWithRecursive(true), DeleteWithRecursive(false))
@@ -807,12 +805,12 @@ func TestDeleteOptionsOnMemory(t *testing.T) {
 	if exists("a/x") || exists("a/sub/y") || !exists("ab/z") {
 		t.Fatal("Delete(a/) with recursive must remove a/ and keep ab/z")
 	}
-	write("a/x")
+	write("a", "a/x")
 	if err := op.Delete(ctx, "a", DeleteWithRecursive(true)); err != nil {
 		t.Fatal(err)
 	}
-	if exists("a/x") || exists("ab/z") {
-		t.Fatal("Delete(a) with recursive must remove a/x and ab/z on memory")
+	if exists("a") || exists("a/x") || !exists("ab/z") {
+		t.Fatal("Delete(a) with recursive must remove a and a/x and keep ab/z")
 	}
 }
 

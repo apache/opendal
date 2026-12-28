@@ -93,7 +93,7 @@ $content = $op->read("data.bin"); // same bytes as $binaryContent
 
 ## Create a directory
 
-The trailing slash is required; omitting it produces a `NotADirectory` error.
+The trailing slash is optional.
 Creation is always recursive (equivalent to `mkdir -p`).
 
 ```php

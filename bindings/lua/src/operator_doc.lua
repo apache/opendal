@@ -61,7 +61,7 @@ local _M = {}
 -- @function rename
 
 --- Create a directory.
--- @tparam string path Directory path ending in a slash.
+-- @tparam string path Directory path with an optional trailing slash.
 -- @function create_dir
 
 --- Check whether a path exists.

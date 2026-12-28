@@ -268,7 +268,7 @@ class AsyncOperator:
 
         Notes
         -----
-        To indicate that a path is a directory, it must end with a `/`.
+        The trailing `/` is optional.
         This operation is always recursive, like `mkdir -p`.
 
         Parameters
@@ -346,7 +346,7 @@ class AsyncOperator:
         Empty collections do nothing. Paths that do not exist are ignored.
         Storage or path-validation errors can leave some paths deleted; this
         operation is not atomic and does not guarantee a single remote request.
-        Use `delete(path, recursive=True)` to recursively delete a path prefix.
+        Use `delete(path, recursive=True)` to delete a path and its descendants.
 
         Parameters
         ----------
@@ -1479,7 +1479,7 @@ class Operator:
 
         Notes
         -----
-        To indicate that a path is a directory, it must end with a `/`.
+        The trailing `/` is optional.
         This operation is always recursive, like `mkdir -p`.
 
         Parameters
@@ -1547,7 +1547,7 @@ class Operator:
         Empty collections do nothing. Paths that do not exist are ignored.
         Storage or path-validation errors can leave some paths deleted; this
         operation is not atomic and does not guarantee a single remote request.
-        Use `delete(path, recursive=True)` to recursively delete a path prefix.
+        Use `delete(path, recursive=True)` to delete a path and its descendants.
 
         Parameters
         ----------

@@ -86,10 +86,21 @@ impl MemoryCore {
         Ok(())
     }
 
-    pub fn delete_prefix(&self, prefix: &str) -> Result<()> {
+    pub fn delete_recursive(&self, mut key: String, is_root: bool) -> Result<()> {
         let mut data = self.data.lock().unwrap();
+        if !is_root && !key.ends_with('/') {
+            data.remove(&key);
+            // Start a separate range at d/ because d-foo sorts between d and d/.
+            key.push('/');
+        }
+        let prefix = key.as_str();
+        let start = if is_root {
+            Bound::Excluded(prefix)
+        } else {
+            Bound::Included(prefix)
+        };
         let keys: Vec<_> = data
-            .range::<str, _>((Bound::Included(prefix), Bound::Unbounded))
+            .range::<str, _>((start, Bound::Unbounded))
             .map(|(key, _)| key)
             .take_while(|key| key.starts_with(prefix))
             .cloned()

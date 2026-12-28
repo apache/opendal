@@ -373,18 +373,11 @@ impl Operator {
         }
     }
 
-    /// Create a dir at given path.
+    /// Create a directory and any missing parents. Existing directories succeed.
     ///
-    /// # Notes
-    ///
-    /// To indicate that a path is a directory, it is compulsory to include
-    /// a trailing / in the path. Failure to do so may result in
-    /// `NotADirectory` error being returned by OpenDAL.
-    ///
-    /// # Behavior
-    ///
-    /// - Create on existing dir will succeed.
-    /// - Create dir is always recursive, works like `mkdir -p`
+    /// Both `"a/b"` and `"a/b/"` create `"a/b/"`. Without
+    /// [`crate::Capability::create_dir`], this returns [`ErrorKind::Unsupported`]
+    /// even for the root `"/"`.
     ///
     /// # Examples
     ///
@@ -765,9 +758,11 @@ impl Operator {
     ///
     /// - Deleting a file that does not exist is a successful no-op, unless a
     ///   condition such as `if_match` fails first.
-    /// - With [`options::DeleteOptions::recursive`] enabled, include the trailing
-    ///   slash in directory paths (for example, `"a/"`). On prefix-based
-    ///   services, `"a"` can also match entries under `"ab/"`.
+    /// - With recursion enabled, `"a"` removes the exact entry and the entire `"a/"` tree.
+    ///   Pass `"a/"` to preserve a coexisting file `"a"`. Neither form deletes `"ab/"`.
+    ///   Deleting `"/"` recursively clears the contents of the operator root.
+    ///   Without [`crate::Capability::delete_with_recursive`], recursion returns
+    ///   [`ErrorKind::Unsupported`].
     ///
     /// # Examples
     ///

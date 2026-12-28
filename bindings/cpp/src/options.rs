@@ -381,6 +381,9 @@ impl From<ffi::FfiCopyOptions> for opendal::options::CopyOptions {
         // - `user_metadata`
         // - `content_type`
         // - `content_language`
+        // - `content_disposition`
+        // - `content_encoding`
+        // - `cache_control`
         options
     }
 }

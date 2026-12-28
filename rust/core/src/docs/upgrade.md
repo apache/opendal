@@ -64,6 +64,16 @@ same. Add `..` to patterns that destructure options.
 You can also use the existing fluent API, for example
 `op.read_with(path).range(0..10).await?`.
 
+## Presentation headers on copy
+
+When replacing metadata, you can now set `content_disposition`,
+`content_encoding` and `cache_control` on `CopyOptions` or the copy and copier
+builders. Set `replace_metadata` to `true` and supply every field you want to
+keep. Copy preserves the bytes. Use `stat` to verify the stored headers.
+
+If you deploy the .NET native library separately, upgrade it together with
+its managed assembly. The native copy options layout has changed.
+
 ## Replace Rust `remove_all` with recursive deletion
 
 Both Rust operators have removed the `remove_all` method deprecated in 0.55.0.

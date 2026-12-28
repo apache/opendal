@@ -1300,6 +1300,13 @@ impl Operator {
     ///     The requested Content-Type when replacing metadata (best effort).
     /// content_language : str, optional
     ///     The requested Content-Language when replacing metadata (best effort).
+    /// content_disposition : str, optional
+    ///     The requested Content-Disposition when replacing metadata (best effort).
+    /// content_encoding : str, optional
+    ///     The requested Content-Encoding when replacing metadata (best effort).
+    ///     Copy does not re-encode the bytes.
+    /// cache_control : str, optional
+    ///     The requested Cache-Control when replacing metadata (best effort).
     /// source_content_length_hint : int, optional
     ///     The known size of the source file. Set it only when the source
     ///     cannot change, for example with `source_version`.
@@ -1320,6 +1327,9 @@ impl Operator {
         user_metadata=None,
         content_type=None,
         content_language=None,
+        content_disposition=None,
+        content_encoding=None,
+        cache_control=None,
         source_content_length_hint=None,
         concurrent=None,
         chunk=None))]
@@ -1339,6 +1349,9 @@ impl Operator {
         user_metadata: Option<HashMap<String, String>>,
         content_type: Option<String>,
         content_language: Option<String>,
+        content_disposition: Option<String>,
+        content_encoding: Option<String>,
+        cache_control: Option<String>,
         source_content_length_hint: Option<u64>,
         concurrent: Option<usize>,
         chunk: Option<usize>,
@@ -1357,6 +1370,9 @@ impl Operator {
             user_metadata,
             content_type,
             content_language,
+            content_disposition,
+            content_encoding,
+            cache_control,
             source_content_length_hint,
             concurrent,
             chunk,
@@ -3038,6 +3054,13 @@ impl AsyncOperator {
     ///     The requested Content-Type when replacing metadata (best effort).
     /// content_language : str, optional
     ///     The requested Content-Language when replacing metadata (best effort).
+    /// content_disposition : str, optional
+    ///     The requested Content-Disposition when replacing metadata (best effort).
+    /// content_encoding : str, optional
+    ///     The requested Content-Encoding when replacing metadata (best effort).
+    ///     Copy does not re-encode the bytes.
+    /// cache_control : str, optional
+    ///     The requested Cache-Control when replacing metadata (best effort).
     /// source_content_length_hint : int, optional
     ///     The known size of the source file. Set it only when the source
     ///     cannot change, for example with `source_version`.
@@ -3063,6 +3086,9 @@ impl AsyncOperator {
         user_metadata=None,
         content_type=None,
         content_language=None,
+        content_disposition=None,
+        content_encoding=None,
+        cache_control=None,
         source_content_length_hint=None,
         concurrent=None,
         chunk=None) -> "collections.abc.Awaitable[None]")]
@@ -3082,6 +3108,9 @@ impl AsyncOperator {
         user_metadata: Option<HashMap<String, String>>,
         content_type: Option<String>,
         content_language: Option<String>,
+        content_disposition: Option<String>,
+        content_encoding: Option<String>,
+        cache_control: Option<String>,
         source_content_length_hint: Option<u64>,
         concurrent: Option<usize>,
         chunk: Option<usize>,
@@ -3101,6 +3130,9 @@ impl AsyncOperator {
             user_metadata,
             content_type,
             content_language,
+            content_disposition,
+            content_encoding,
+            cache_control,
             source_content_length_hint,
             concurrent,
             chunk,

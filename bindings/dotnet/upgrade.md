@@ -82,8 +82,12 @@ write with `UserMetadata`, including an empty dictionary, requires
 Use `CopyOptions.ReplaceMetadata = true` with `Copy` or `CopyAsync` to replace
 the entire metadata set. Leave the metadata options unset to clear the copied
 metadata. Check `Capability.CopyWithReplaceMetadata` and, when supplying a
-user metadata map, `Capability.CopyWithUserMetadata`. `ContentType` and
-`ContentLanguage` are best effort. Stat the destination to verify their values.
+user metadata map, `Capability.CopyWithUserMetadata`.
+
+`ContentType`, `ContentLanguage`, `ContentDisposition`, `ContentEncoding` and
+`CacheControl` are best effort. Stat the destination to verify their values.
+The native copy options layout has changed. Upgrade the managed assembly and
+native library together.
 
 ## Operation options
 

@@ -20,8 +20,79 @@
 use crate::Result;
 use crate::convert;
 use jni::Env;
+use jni::jni_sig;
 use jni::objects::JObject;
-use opendal::ErrorKind;
+use jni::strings::JNIString;
+use opendal::{Checksum, ChecksumAlgo, Error, ErrorKind, WriteChecksum};
+
+fn parse_checksum_algorithm(name: &str) -> Result<ChecksumAlgo> {
+    match name {
+{%- for name, variant in algorithms %}
+        "{{ name }}" => Ok(ChecksumAlgo::{{ variant }}),
+{%- endfor %}
+        _ => Err(Error::new(
+            ErrorKind::ConfigInvalid,
+            format!(
+                "unknown checksum algorithm `{name}`; expected one of {{ algorithm_list }}"
+            ),
+        )
+        .into()),
+    }
+}
+
+fn read_write_checksum(
+    env: &mut Env<'_>,
+    options: &JObject,
+    field: &str,
+) -> Result<Option<WriteChecksum>> {
+    let checksum = env
+        .get_field(
+            options,
+            JNIString::new(field),
+            jni_sig!("Lorg/apache/opendal/WriteChecksum;"),
+        )?
+        .l()?;
+    if checksum.is_null() {
+        return Ok(None);
+    }
+
+    match convert::read_int_field(env, &checksum, "kind")? {
+{%- for name, variant, tag in write_names %}
+        {{ tag }} => Ok(Some(WriteChecksum::{{ variant }})),
+{%- endfor %}
+        {{ algorithm_tag }} => {
+            let algorithm =
+                convert::read_string_field(env, &checksum, "algorithm")?.ok_or_else(|| {
+                    Error::new(
+                        ErrorKind::ConfigInvalid,
+                        "checksum algorithm must not be null",
+                    )
+                })?;
+            Ok(Some(WriteChecksum::{{ algorithm_variant }}(parse_checksum_algorithm(
+                &algorithm,
+            )?)))
+        }
+        {{ digest_tag }} => {
+            let algorithm =
+                convert::read_string_field(env, &checksum, "algorithm")?.ok_or_else(|| {
+                    Error::new(
+                        ErrorKind::ConfigInvalid,
+                        "checksum algorithm must not be null",
+                    )
+                })?;
+            let algo = parse_checksum_algorithm(&algorithm)?;
+            let digest = convert::read_bytes_field(env, &checksum, "digest")?.ok_or_else(|| {
+                Error::new(ErrorKind::ConfigInvalid, "checksum digest must not be null")
+            })?;
+            Ok(Some(WriteChecksum::{{ digest_variant }}(Checksum::new(algo, digest))))
+        }
+        kind => Err(Error::new(
+            ErrorKind::ConfigInvalid,
+            format!("invalid WriteChecksum kind: {kind}"),
+        )
+        .into()),
+    }
+}
 {%- for class in classes %}
 
 pub(crate) fn make_{{ class.rs_name }}(

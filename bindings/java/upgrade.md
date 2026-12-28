@@ -1,5 +1,25 @@
 # Unreleased
 
+## Write checksum intents
+
+Use `WriteOptions.builder().checksum(...).build()` with `Operator.write`,
+`AsyncOperator.write`, `Operator.createOutputStream`, or
+`AsyncOperator.presignWrite` to request native checksum verification:
+
+- `WriteChecksum.any()` lets the service choose a native checksum (per-part or
+  full-file verification).
+- `WriteChecksum.algorithm(name)` computes and verifies a full-file checksum
+  using one of `crc32c`, `crc64nvme`, `crc64ecma`, `md5`, `sha1`, or `sha256`.
+- `WriteChecksum.expected(name, digest)` or
+  `WriteChecksum.expected(metadata.getChecksum())` verifies the written object
+  against a caller-supplied full-file raw digest before commit.
+
+Unrecognized algorithm names and wrong-length digests fail with
+`OpenDALException.Code.ConfigInvalid`. Unsupported services, intents,
+algorithms, or append combinations fail with
+`OpenDALException.Code.Unsupported` before I/O. Pre-commit rejections report
+`OpenDALException.Code.ChecksumMismatch`.
+
 ## Full-file checksums on stat
 
 Use `StatOptions.builder().checksum(true).build()` with `Operator.stat` or

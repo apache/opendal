@@ -41,6 +41,19 @@ impl Write for Mutation<oio::Writer> {
         result
     }
 
+    async fn write_source(
+        &mut self,
+        reader: opendal_core::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        // In-place and append writers can mutate storage before `close`, while
+        // buffered or multipart writers commit on `close`. Guard both paths.
+        self.state.begin_mutation(&[self.destination]);
+        let result = self.inner.write_source(reader, range).await;
+        self.state.invalidate(&[self.destination]).await;
+        result
+    }
+
     async fn copy_from(&mut self, path: &str, args: OpRead, range: BytesRange) -> Result<()> {
         let result = self.inner.copy_from(path, args, range).await;
         if result.is_err() {

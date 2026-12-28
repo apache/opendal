@@ -892,8 +892,12 @@ impl Operator {
     ///
     /// ## Streaming Write
     ///
-    /// This method executes a single bulk write operation. For more precise memory management
-    /// or to write data in a streaming fashion, use [`Operator::writer`] instead.
+    /// Pass a buffer or `(reader, start..end)`. Native services that support pull writes
+    /// read this exact range on demand. Keep the source stable across retries and
+    /// use independent concurrency limits on the two operators. Empty ranges write
+    /// zero bytes. Inverted ranges return [`ErrorKind::ConfigInvalid`]. Unsupported
+    /// services, transports, append and write checksums return [`ErrorKind::Unsupported`]
+    /// for reader inputs. Use [`Operator::writer`] to push incremental buffers.
     ///
     /// ## Multipart Uploads
     ///
@@ -912,10 +916,12 @@ impl Operator {
     ///
     /// # async fn test(op: Operator) -> Result<()> {
     /// op.write("path/to/file", vec![0; 4096]).await?;
+    /// let source = op.reader("path/to/file").await?;
+    /// op.write("path/to/slice", (source, 1024..4096)).await?;
     /// # Ok(())
     /// # }
     /// ```
-    pub async fn write(&self, path: &str, bs: impl Into<Buffer>) -> Result<Metadata> {
+    pub async fn write(&self, path: &str, bs: impl Into<WriteInput>) -> Result<Metadata> {
         let bs = bs.into();
         self.write_with(path, bs).await
     }
@@ -929,8 +935,12 @@ impl Operator {
     ///
     /// ## Streaming Write
     ///
-    /// This method executes a single bulk write operation. For more precise memory management
-    /// or to write data in a streaming fashion, use [`Operator::writer`] instead.
+    /// Pass a buffer or `(reader, start..end)`. Native services that support pull writes
+    /// read this exact range on demand. Keep the source stable across retries and
+    /// use independent concurrency limits on the two operators. Empty ranges write
+    /// zero bytes. Inverted ranges return [`ErrorKind::ConfigInvalid`]. Unsupported
+    /// services, transports, append and write checksums return [`ErrorKind::Unsupported`]
+    /// for reader inputs. Use [`Operator::writer`] to push incremental buffers.
     ///
     /// ## Multipart Uploads
     ///
@@ -962,7 +972,7 @@ impl Operator {
     pub fn write_with(
         &self,
         path: &str,
-        bs: impl Into<Buffer>,
+        bs: impl Into<WriteInput>,
     ) -> FutureWrite<impl Future<Output = Result<Metadata>>> {
         let path = normalize_path(path);
         let bs = bs.into();
@@ -985,8 +995,12 @@ impl Operator {
     ///
     /// ## Streaming Write
     ///
-    /// This method executes a single bulk write operation. For more precise memory management
-    /// or to write data in a streaming fashion, use [`Operator::writer`] instead.
+    /// Pass a buffer or `(reader, start..end)`. Native services that support pull writes
+    /// read this exact range on demand. Keep the source stable across retries and
+    /// use independent concurrency limits on the two operators. Empty ranges write
+    /// zero bytes. Inverted ranges return [`ErrorKind::ConfigInvalid`]. Unsupported
+    /// services, transports, append and write checksums return [`ErrorKind::Unsupported`]
+    /// for reader inputs. Use [`Operator::writer`] to push incremental buffers.
     ///
     /// ## Multipart Uploads
     ///
@@ -1013,7 +1027,7 @@ impl Operator {
     pub async fn write_options(
         &self,
         path: &str,
-        bs: impl Into<Buffer>,
+        bs: impl Into<WriteInput>,
         opts: options::WriteOptions,
     ) -> Result<Metadata> {
         let path = normalize_path(path);
@@ -1032,7 +1046,7 @@ impl Operator {
         ctx: OperationContext,
         srv: Servicer,
         path: String,
-        bs: Buffer,
+        bs: WriteInput,
         opts: options::WriteOptions,
     ) -> Result<Metadata> {
         if !validate_path(&path, EntryMode::FILE) {
@@ -1044,6 +1058,43 @@ impl Operator {
             );
         }
 
+        let bs = match bs.0 {
+            WriteInputInner::Buffer(bs) => bs,
+            WriteInputInner::Source(reader, range) => {
+                let size = range.end.checked_sub(range.start).ok_or_else(|| {
+                    Error::new(ErrorKind::ConfigInvalid, "inverted write source range")
+                })?;
+                if opts.append || opts.checksum.is_some() || cfg!(target_arch = "wasm32") {
+                    return Err(Error::new(
+                        ErrorKind::Unsupported,
+                        "streaming writes require a native target without append or write checksum",
+                    ));
+                }
+                let (args, options) = OpWrite::from_options(&srv.capability(), opts)?;
+                let mut plan = WriteContext::new(ctx, srv, path, args, options);
+                let chunk = plan.plan_source(size)?;
+                let mut writer =
+                    plan.service()
+                        .write(plan.context(), plan.path(), plan.args().clone())?;
+                let result = async {
+                    let mut start = range.start;
+                    loop {
+                        let end = start + chunk.min(range.end - start);
+                        oio::Write::write_source(&mut writer, reader.clone(), start..end).await?;
+                        if end == range.end {
+                            break;
+                        }
+                        start = end;
+                    }
+                    oio::Write::close(&mut writer).await
+                }
+                .await;
+                if result.is_err() {
+                    let _ = oio::Write::abort(&mut writer).await;
+                }
+                return result;
+            }
+        };
         let mut w = Self::writer_inner(ctx, srv, path, opts).await?;
         if let Err(err) = w.write(bs).await {
             let _ = w.abort().await;

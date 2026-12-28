@@ -32,10 +32,8 @@ pub(crate) struct Writer<W> {
     pub(crate) path: String,
     pub(crate) inner: Arc<Inner>,
     pub(crate) size_limit: std::ops::Range<usize>,
-    /// Whether the write appends to an existing object. Appended chunks never
-    /// complete the cached object, so they are not buffered and a successful
-    /// close evicts the superseded entry instead of inserting one.
-    pub(crate) append: bool,
+    /// Appends and pull writes never have a complete cacheable buffer.
+    evict_only: bool,
     /// Once the buffered bytes can no longer match the object's final size,
     /// the writer stops buffering and stays uncacheable until close.
     pub(crate) skip_cache: bool,
@@ -55,7 +53,7 @@ impl<W> Writer<W> {
             path,
             inner,
             size_limit,
-            append,
+            evict_only: append,
             skip_cache: false,
         }
     }
@@ -70,7 +68,7 @@ impl<W> Writer<W> {
 
 impl<W: oio::Write> oio::Write for Writer<W> {
     async fn write(&mut self, bs: Buffer) -> Result<()> {
-        if self.append {
+        if self.evict_only {
             let res = self.w.write(bs).await;
             // Append writers may persist bytes to the backend immediately in
             // `write()` without rolling them back on error, `abort()`, or drop.
@@ -98,20 +96,26 @@ impl<W: oio::Write> oio::Write for Writer<W> {
         Ok(())
     }
 
+    async fn write_source(
+        &mut self,
+        reader: opendal_core::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        self.evict_only = true;
+        self.w.write_source(reader, range).await
+    }
+
     async fn close(&mut self) -> Result<Metadata> {
         let res = self.w.close().await;
-        if self.append {
-            // Appended bytes are only a suffix of the object, so the cached
-            // entry is superseded while the object remains cacheable. Evict on
-            // both success and failure because a buffered append writer may
-            // have already committed bytes before returning an error.
+        if self.evict_only {
+            // A PUT can commit before a subsequent metadata operation fails.
             let unversioned = self.unversioned_key();
             self.inner
                 .deleted_keys
                 .evict(&self.inner.cache, &unversioned);
         }
         let metadata = res?;
-        if self.append {
+        if self.evict_only {
             return Ok(metadata);
         }
         // Keep the buffer intact until close succeeds so a failed or

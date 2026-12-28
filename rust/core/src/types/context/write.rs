@@ -88,6 +88,20 @@ impl WriteContext {
     /// Calculate the chunk size for this write process.
     ///
     /// Returns the chunk size and if the chunk size is exact.
+    pub(crate) fn plan_source(&mut self, size: u64) -> Result<u64> {
+        let chunk = if self.srv.capability().write_can_multi() {
+            self.calculate_chunk_size()
+                .0
+                .map(|n| n as u64)
+                .unwrap_or(size)
+        } else {
+            size
+        }
+        .max(1);
+        self.args.set_source(size, chunk)?;
+        Ok(chunk)
+    }
+
     fn calculate_chunk_size(&self) -> (Option<usize>, bool) {
         let cap = self.srv.capability();
         let min_size = cap

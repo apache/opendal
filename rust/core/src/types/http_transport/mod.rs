@@ -54,6 +54,19 @@ static DEFAULT_HTTP_TRANSPORTER: OnceLock<HttpTransporter> = OnceLock::new();
 ///
 /// [Customize request headers]: crate::docs::performance::http_optimization#customize-request-headers
 pub trait HttpTransport: Send + Sync + Unpin + 'static {
+    /// Send one exact-length request without following redirects. The service
+    /// owns replay and signing. Unsupported transports must not poll the body.
+    fn fetch_stream(
+        &self,
+        _req: Request<HttpBody>,
+    ) -> impl Future<Output = Result<Response<HttpBody>>> + crate::raw::MaybeSend {
+        async {
+            Err(Error::new(
+                ErrorKind::Unsupported,
+                "transport does not support streaming request bodies",
+            ))
+        }
+    }
     /// Fetch a request and return a streamable [`HttpBody`].
     #[cfg(not(target_arch = "wasm32"))]
     fn fetch(
@@ -70,11 +83,21 @@ pub trait HttpTransport: Send + Sync + Unpin + 'static {
 pub(crate) trait HttpTransportDyn: Send + Sync + Unpin + 'static {
     /// Fetch a request through a boxed future.
     fn fetch_dyn(&self, req: Request<Buffer>) -> BoxedFuture<'_, Result<Response<HttpBody>>>;
+    fn fetch_stream_dyn(
+        &self,
+        req: Request<HttpBody>,
+    ) -> BoxedFuture<'_, Result<Response<HttpBody>>>;
 }
 
 impl<T: HttpTransport + ?Sized> HttpTransportDyn for T {
     fn fetch_dyn(&self, req: Request<Buffer>) -> BoxedFuture<'_, Result<Response<HttpBody>>> {
         Box::pin(self.fetch(req))
+    }
+    fn fetch_stream_dyn(
+        &self,
+        req: Request<HttpBody>,
+    ) -> BoxedFuture<'_, Result<Response<HttpBody>>> {
+        Box::pin(self.fetch_stream(req))
     }
 }
 
@@ -141,6 +164,23 @@ impl HttpTransporter {
     /// Mark credential headers as sensitive for diagnostics without changing
     /// their values.
     pub async fn fetch(&self, mut req: Request<Buffer>) -> Result<Response<HttpBody>> {
+        Self::mark_sensitive(&mut req);
+        Self::prepare_response(self.inner.fetch_dyn(req).await?)
+    }
+
+    /// Send one streaming request and return its response stream.
+    pub async fn fetch_stream(&self, mut req: Request<HttpBody>) -> Result<Response<HttpBody>> {
+        Self::mark_sensitive(&mut req);
+        Self::prepare_response(self.inner.fetch_stream_dyn(req).await?)
+    }
+
+    /// Send one streaming request and collect only the response body.
+    pub async fn send_stream(&self, req: Request<HttpBody>) -> Result<Response<Buffer>> {
+        let (parts, mut body) = self.fetch_stream(req).await?.into_parts();
+        Ok(Response::from_parts(parts, body.read_all().await?))
+    }
+
+    fn mark_sensitive<T>(req: &mut Request<T>) {
         // Mark credentials at the shared boundary before any transport wrapper
         // formats the request. Values on the wire remain unchanged.
         for (name, value) in req.headers_mut() {
@@ -151,7 +191,8 @@ impl HttpTransporter {
                 value.set_sensitive(true);
             }
         }
-        let mut resp = self.inner.fetch_dyn(req).await?;
+    }
+    fn prepare_response(mut resp: Response<HttpBody>) -> Result<Response<HttpBody>> {
         for (name, value) in resp.headers_mut() {
             if matches!(
                 name.as_str(),
@@ -167,6 +208,9 @@ impl HttpTransporter {
 }
 
 impl HttpTransport for HttpTransporter {
+    async fn fetch_stream(&self, req: Request<HttpBody>) -> Result<Response<HttpBody>> {
+        HttpTransporter::fetch_stream(self, req).await
+    }
     #[cfg(not(target_arch = "wasm32"))]
     async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
         HttpTransporter::fetch(self, req).await
@@ -208,6 +252,18 @@ impl reqsign_core::HttpSend for HttpTransporter {
 struct DefaultHttpTransport;
 
 impl HttpTransport for DefaultHttpTransport {
+    async fn fetch_stream(&self, req: Request<HttpBody>) -> Result<Response<HttpBody>> {
+        DEFAULT_HTTP_TRANSPORTER
+            .get()
+            .ok_or_else(|| {
+                Error::new(
+                    ErrorKind::ConfigInvalid,
+                    "default HTTP transport is not installed",
+                )
+            })?
+            .fetch_stream(req)
+            .await
+    }
     #[cfg(not(target_arch = "wasm32"))]
     async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
         fetch_with_default_transport(req).await

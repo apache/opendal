@@ -120,3 +120,9 @@ impl Drop for Reader {
         }
     }
 }
+
+impl From<(Reader, std::ops::Range<u64>)> for crate::WriteInput {
+    fn from((mut reader, range): (Reader, std::ops::Range<u64>)) -> Self {
+        Self::from_reader(reader.inner.take().expect("reader is live"), range)
+    }
+}

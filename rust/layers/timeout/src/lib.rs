@@ -679,6 +679,21 @@ impl<R: oio::Write> oio::Write for TimeoutWrapper<R> {
         .await
     }
 
+    async fn write_source(
+        &mut self,
+        reader: opendal_core::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        let fut = self.inner.write_source(reader, range);
+        execute_with_timeout(
+            &self.executor,
+            self.timeout,
+            TimeoutKind::WriterMutation,
+            fut,
+        )
+        .await
+    }
+
     async fn copy_from(&mut self, path: &str, args: OpRead, range: BytesRange) -> Result<()> {
         let fut = self.inner.copy_from(path, args, range);
         execute_with_timeout(

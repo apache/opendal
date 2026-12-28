@@ -46,6 +46,7 @@ use opendal_core::raw::parse_content_encoding;
 use opendal_core::raw::parse_content_length;
 
 thread_local! {
+    static UPLOAD_CLIENT: RefCell<Option<(Waker, cyper::Client)>> = const { RefCell::new(None) };
     static CLIENT: RefCell<Option<(Waker, cyper::Client)>> = const { RefCell::new(None) };
 }
 
@@ -68,28 +69,54 @@ impl CyperTransport {
 
 impl HttpTransport for CyperTransport {
     async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
-        let (reply, response) = oneshot::channel();
-        {
-            let runtime = Runtime::try_current().ok_or_else(|| {
-                Error::new(ErrorKind::ConfigInvalid, "Cyper requires a Compio runtime")
-                    .with_operation("cyper::fetch")
-            })?;
-            let client = client_for_runtime(&runtime)?;
-            runtime.spawn(drive_request(client, req, reply)).detach();
-        }
-        response.await.map_err(|err| {
-            Error::new(
-                ErrorKind::Unexpected,
-                "Compio stopped before response headers",
-            )
-            .with_operation("cyper::fetch")
-            .set_source(err)
-        })?
+        send(
+            req.map(|body| {
+                if body.is_empty() {
+                    None
+                } else {
+                    Some(cyper::Body::from(body.to_bytes()))
+                }
+            }),
+            false,
+        )
+        .await
+    }
+    async fn fetch_stream(&self, req: Request<HttpBody>) -> Result<Response<HttpBody>> {
+        send(
+            req.map(|body| {
+                Some(cyper::Body::stream(
+                    body.into_stream()
+                        .map_ok(|buf| buf.to_bytes())
+                        .map_err(|err| cyper::Error::System(std::io::Error::other(err))),
+                ))
+            }),
+            true,
+        )
+        .await
     }
 }
-
-fn client_for_runtime(runtime: &Runtime) -> Result<cyper::Client> {
-    CLIENT.with_borrow_mut(|cached| {
+async fn send(req: Request<Option<cyper::Body>>, streaming: bool) -> Result<Response<HttpBody>> {
+    let (reply, response) = oneshot::channel();
+    {
+        let runtime = Runtime::try_current().ok_or_else(|| {
+            Error::new(ErrorKind::ConfigInvalid, "Cyper requires a Compio runtime")
+                .with_operation("cyper::fetch")
+        })?;
+        let client = client_for_runtime(&runtime, streaming)?;
+        runtime.spawn(drive_request(client, req, reply)).detach();
+    }
+    response.await.map_err(|err| {
+        Error::new(
+            ErrorKind::Unexpected,
+            "Compio stopped before response headers",
+        )
+        .with_operation("cyper::fetch")
+        .set_source(err)
+    })?
+}
+fn client_for_runtime(runtime: &Runtime, streaming: bool) -> Result<cyper::Client> {
+    let cache = if streaming { &UPLOAD_CLIENT } else { &CLIENT };
+    cache.with_borrow_mut(|cached| {
         // A different runtime on this thread cannot drive the cached pool's connections.
         let waker = runtime.waker();
         if let Some((owner, client)) = cached
@@ -99,6 +126,11 @@ fn client_for_runtime(runtime: &Runtime) -> Result<cyper::Client> {
         }
 
         let builder = cyper::Client::builder();
+        let builder = if streaming {
+            builder.redirect(cyper::redirect::Policy::none())
+        } else {
+            builder
+        };
         #[cfg(feature = "rustls")]
         let builder = {
             use rustls_platform_verifier::BuilderVerifierExt;
@@ -131,7 +163,7 @@ fn client_for_runtime(runtime: &Runtime) -> Result<cyper::Client> {
 
 async fn drive_request(
     client: cyper::Client,
-    req: Request<Buffer>,
+    req: Request<Option<cyper::Body>>,
     mut reply: oneshot::Sender<Result<Response<HttpBody>>>,
 ) {
     // Cancel a request even when it has yet to receive its response headers.
@@ -193,7 +225,7 @@ async fn drive_request(
 
 async fn fetch(
     client: &cyper::Client,
-    req: Request<Buffer>,
+    req: Request<Option<cyper::Body>>,
 ) -> Result<(Response<impl Stream<Item = Result<Buffer>>>, Option<u64>)> {
     // Uri stores all string-like data in `Bytes`, so this clone is cheap.
     let uri = req.uri().clone();
@@ -213,15 +245,8 @@ async fn fetch(
         .headers(parts.headers)
         .version(parts.version);
 
-    if !body.is_empty() {
-        // `Buffer` is already fully buffered in memory, and cyper can only replay
-        // a `Bytes` body on 307 and 308 redirects; it returns the redirect
-        // response for a stream body. Converting a contiguous `Buffer` is
-        // zero-copy, and only a multi-chunk `Buffer` is copied, so release the
-        // source chunks before sending.
-        let bytes = body.to_bytes();
-        drop(body);
-        req_builder = req_builder.body(cyper::Body::from(bytes));
+    if let Some(body) = body {
+        req_builder = req_builder.body(body);
     }
 
     let mut resp = client.execute(req_builder.build()).await.map_err(|err| {

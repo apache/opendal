@@ -123,6 +123,17 @@ impl ThrottleLayer {
 }
 
 impl Layer for ThrottleLayer {
+    fn apply_context(&self, _: Servicer, inner: OperationContext) -> OperationContext {
+        let limiter = self.rate_limiter.clone();
+        inner.with_http_transport(map_upload_stream(
+            inner.http_transport().clone(),
+            move |body| ThrottleReadStream {
+                inner: Box::new(body),
+                limiter: limiter.clone(),
+                pending: Buffer::new(),
+            },
+        ))
+    }
     fn apply_service(&self, inner: Servicer) -> Servicer {
         Arc::new(ThrottleService {
             inner,
@@ -340,6 +351,14 @@ impl<R: oio::Write> oio::Write for ThrottleWrapper<R> {
     async fn write(&mut self, bs: Buffer) -> Result<()> {
         self.limiter.acquire(bs.len() as u64).await?;
         self.inner.write(bs).await
+    }
+
+    async fn write_source(
+        &mut self,
+        reader: opendal_core::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        self.inner.write_source(reader, range).await
     }
 
     async fn copy_from(&mut self, path: &str, args: OpRead, range: BytesRange) -> Result<()> {

@@ -68,6 +68,17 @@ impl<ONE: oio::Write, TWO: oio::Write> oio::Write for TwoWays<ONE, TWO> {
         }
     }
 
+    async fn write_source(
+        &mut self,
+        reader: crate::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        match self {
+            Self::One(v) => v.write_source(reader, range).await,
+            Self::Two(v) => v.write_source(reader, range).await,
+        }
+    }
+
     async fn copy_from(&mut self, path: &str, args: OpRead, range: BytesRange) -> Result<()> {
         match self {
             Self::One(v) => v.copy_from(path, args, range).await,

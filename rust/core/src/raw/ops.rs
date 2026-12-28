@@ -1428,9 +1428,29 @@ enum WriteField {
     UserMetadata,
     Expires,
     Checksum,
+    Source,
 }
 
 impl OpWrite {
+    pub(crate) fn set_source(&mut self, size: u64, chunk: u64) -> Result<()> {
+        let mut plan = [0; 16];
+        plan[..8].copy_from_slice(&size.to_le_bytes());
+        plan[8..].copy_from_slice(&chunk.to_le_bytes());
+        self.values = self
+            .values
+            .try_replace(WriteField::Source as usize, &plan)?;
+        Ok(())
+    }
+
+    /// Returns the total source length and effective request size for a pull write.
+    pub fn source(&self) -> Option<(u64, u64)> {
+        let plan = self.values.get(WriteField::Source as usize)?;
+        Some((
+            u64::from_le_bytes(plan[..8].try_into().unwrap()),
+            u64::from_le_bytes(plan[8..].try_into().unwrap()),
+        ))
+    }
+
     /// Create a new `OpWrite`.
     ///
     /// If input path is not a file path, an error will be returned.
@@ -1658,6 +1678,12 @@ impl OpWrite {
         checksum: WriteChecksum,
         capability: &Capability,
     ) -> Result<Self> {
+        if self.source().is_some() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "streaming writes do not support checksums",
+            ));
+        }
         Self::check_checksum_value(&checksum)?;
         self.values = self
             .values

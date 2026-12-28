@@ -501,6 +501,11 @@ struct DropboxTokenResponse {
     expires_in: u64,
 }
 
+#[derive(Deserialize)]
+pub(crate) struct DropboxRelocationResult {
+    pub(crate) metadata: DropboxMetadataResponse,
+}
+
 #[derive(Default, Debug, Deserialize)]
 #[serde(default)]
 pub struct DropboxMetadataResponse {

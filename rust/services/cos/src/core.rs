@@ -568,6 +568,10 @@ impl CosCore {
             Operation::Write,
         );
 
+        if let Some(encoding) = args.content_encoding() {
+            req = req.header(CONTENT_ENCODING, encoding)
+        }
+
         if let Some(mime) = args.content_type() {
             req = req.header(CONTENT_TYPE, mime)
         }

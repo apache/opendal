@@ -30,8 +30,10 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 opendal = { path = "../../opendal", default-features = false, features = [
   "http-transport-reqwest",
-  "reqsign-rustcrypto",
   "services-s3",
+] }
+opendal-core = { path = "../../core", default-features = false, features = [
+  "reqsign-default-crypto",
 ] }
 wasm-bindgen = "0.2.89"
 wasm-bindgen-futures = "0.4.39"

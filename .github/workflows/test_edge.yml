@@ -27,6 +27,7 @@ on:
       - "rust/Cargo.lock"
       - "rust/core/Cargo.toml"
       - "rust/core/src/**"
+      - "rust/executors/web/**"
       - "rust/layers/**"
       - "rust/testkit/**"
       - "!rust/core/src/docs/**"
@@ -119,6 +120,25 @@ jobs:
 
       - name: Test Memory behavior in headless Chrome
         run: wasm-pack test --headless --chrome --chromedriver "$CHROMEWEBDRIVER/chromedriver" -- --locked --test browser
+
+  test_web_executor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: rust/executors/web
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Rust toolchain
+        uses: ./.github/actions/setup
+
+      - name: Install WASM target and wasm-pack
+        uses: ./.github/actions/setup-wasm-pack
+
+      - name: Test in headless Chrome
+        run: wasm-pack test --headless --chrome --chromedriver "$CHROMEWEBDRIVER/chromedriver" -- --locked
 
   test_s3_read_on_wasm:
     runs-on: ubuntu-latest

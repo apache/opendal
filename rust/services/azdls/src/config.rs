@@ -17,6 +17,7 @@
 
 use std::fmt::Debug;
 
+use opendal_core::raw::RedactedEndpoint;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -70,7 +71,7 @@ impl Debug for AzdlsConfig {
         f.debug_struct("AzdlsConfig")
             .field("root", &self.root)
             .field("filesystem", &self.filesystem)
-            .field("endpoint", &self.endpoint)
+            .field("endpoint", &self.endpoint.as_deref().map(RedactedEndpoint))
             .finish_non_exhaustive()
     }
 }
@@ -164,5 +165,50 @@ mod tests {
 
         let cfg = AzdlsConfig::from_uri(&uri).unwrap();
         assert_eq!(cfg.filesystem, "logs".to_string());
+    }
+
+    #[test]
+    fn debug_redacts_endpoint_credentials_and_omits_secrets() {
+        let endpoint = "https://alice:endpoint-secret@example.com?token=query-secret".to_string();
+        let cfg = AzdlsConfig {
+            root: Some("/data".to_string()),
+            filesystem: "fs".to_string(),
+            endpoint: Some(endpoint),
+            account_key: Some("account-key-secret".to_string()),
+            client_secret: Some("client-secret-value".to_string()),
+            sas_token: Some("sas-secret".to_string()),
+            ..Default::default()
+        };
+        let builder = AzdlsBuilder {
+            config: cfg.clone(),
+            credential_provider: None,
+        };
+
+        let expected = r#"endpoint: Some("https://[REDACTED]@example.com?[REDACTED]")"#;
+        for debug in [format!("{cfg:?}"), format!("{builder:?}")] {
+            for secret in [
+                "alice",
+                "endpoint-secret",
+                "query-secret",
+                "account-key-secret",
+                "client-secret-value",
+                "sas-secret",
+            ] {
+                assert!(!debug.contains(secret), "{debug}");
+            }
+            assert!(debug.contains(expected), "{debug}");
+            assert!(debug.contains("fs"), "{debug}");
+            assert!(debug.contains("/data"), "{debug}");
+        }
+
+        let plain = AzdlsConfig {
+            endpoint: Some("https://example.com".to_string()),
+            ..Default::default()
+        };
+        let plain_debug = format!("{plain:?}");
+        assert!(
+            plain_debug.contains("endpoint: Some(\"https://example.com\")"),
+            "{plain_debug}"
+        );
     }
 }

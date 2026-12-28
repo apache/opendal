@@ -17,6 +17,7 @@
 
 use std::fmt::Debug;
 
+use opendal_core::raw::RedactedEndpoint;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -76,7 +77,10 @@ impl Debug for EtcdConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("EtcdConfig")
             .field("root", &self.root)
-            .field("endpoints", &self.endpoints)
+            .field(
+                "endpoints",
+                &self.endpoints.as_deref().map(RedactedEndpoint),
+            )
             .field("username", &self.username)
             .field("ca_path", &self.ca_path)
             .field("cert_path", &self.cert_path)

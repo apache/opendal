@@ -23,14 +23,11 @@
 // ANCHOR: quickstart
 use opendal::Operator;
 use opendal::Result;
-use opendal::services;
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    // Configure a service, then build an operator from it.
-    let op = Operator::new(services::Memory::default())?;
+    let op = Operator::from_uri("memory://")?;
 
-    // The same verbs work on every service.
     op.write("hello.txt", "Hello, World!").await?;
 
     let bytes = op.read("hello.txt").await?;

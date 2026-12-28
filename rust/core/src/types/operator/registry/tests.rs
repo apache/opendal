@@ -53,15 +53,97 @@ fn unsupported_components_list_registered_names() {
     ] {
         let err = registry.load(uri).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::Unsupported);
-        let message = err.to_string();
-        assert!(
-            message.contains(&format!("{kind} is not registered")),
-            "{message}"
-        );
-        assert!(message.contains("missing"), "{message}");
-        assert!(message.contains("available"), "{message}");
-        assert!(message.contains(available), "{message}");
-        assert!(!message.contains("dummy-value"), "{message}");
+        for message in [err.to_string(), format!("{err:?}")] {
+            assert!(message.contains("at OperatorRegistry::load"), "{message}");
+            assert!(
+                message.contains(&format!("{kind} is not registered")),
+                "{message}"
+            );
+            assert!(message.contains("missing"), "{message}");
+            assert!(message.contains("available"), "{message}");
+            assert!(message.contains(available), "{message}");
+            assert!(!message.contains("dummy-value"), "{message}");
+        }
+    }
+}
+
+#[test]
+fn lookup_hints_distinguish_feature_conventions_from_registration() {
+    let registry = memory_registry();
+    for (uri, feature) in [
+        ("s3://bucket/", "services-s3"),
+        ("file:///tmp", "services-fs"),
+        ("https://example.com/", "services-http"),
+        ("cosn://bucket/", "services-cos"),
+        ("s33", "services-s33"),
+        ("memory:///?layers=retry", "layers-retry"),
+        (
+            "memory:///?layers=concurrent_limit",
+            "layers-concurrent-limit",
+        ),
+    ] {
+        let err = registry.load(uri).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unsupported);
+        for message in [err.to_string(), format!("{err:?}")] {
+            assert!(message.contains(&format!("`{feature}`")), "{message}");
+            assert!(message.contains("if available"), "{message}");
+            assert!(message.contains("opendal::install_default"), "{message}");
+            assert!(message.contains("register custom"), "{message}");
+        }
+    }
+    for name in ["http", "custom"] {
+        let err = registry
+            .load(format!("memory:///?context.{name}.key=private"))
+            .unwrap_err();
+        for message in [err.to_string(), format!("{err:?}")] {
+            assert!(message.contains("register_context"), "{message}");
+            assert!(!message.contains("contexts-") && !message.contains("private"));
+            assert_eq!(message.contains("http-transport-reqwest"), name == "http");
+        }
+    }
+}
+
+#[test]
+fn registry_diagnostics_identify_invalid_options_without_echoing_input() {
+    let registry = memory_registry();
+    for (key, value, detail) in [
+        (
+            "context.alpha.",
+            "private",
+            "expected: context.alpha.<field>",
+        ),
+        (
+            "layer.private\x1b[31m.field",
+            "secret",
+            "expected: layer.<name>.<field>",
+        ),
+        ("layers", "alpha,private\x1b[31m", "entry: 2"),
+        ("layers", "alpha,beta,", "entry: 3"),
+        ("layers", "alpha,beta, ALPHA", "duplicate: alpha"),
+    ] {
+        let err = registry.load(("missing", [(key, value)])).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        for message in [err.to_string(), format!("{err:?}")] {
+            assert!(message.contains("at OperatorRegistry::load"), "{message}");
+            assert!(message.contains(detail), "{message}");
+            assert!(!message.contains("private") && !message.contains("secret"));
+            assert!(!message.contains('\x1b'));
+        }
+    }
+}
+
+#[test]
+fn bare_scheme_redaction_only_affects_diagnostics() {
+    let registry = memory_registry();
+    registry.register::<Memory>("custom\x1b[31m");
+    registry.load("custom\x1b[31m").unwrap();
+    let err = registry.load("private\x1b[31m").unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Unsupported);
+    for message in [err.to_string(), format!("{err:?}")] {
+        assert!(message.contains("scheme is not registered"));
+        assert!(message.contains("custom"));
+        assert!(!message.contains("services-"));
+        assert!(!message.contains("private") && !message.contains('\x1b'));
     }
 }
 

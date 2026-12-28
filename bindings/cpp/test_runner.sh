@@ -27,7 +27,6 @@ SERVICE="memory"
 ASYNC_MODE=""
 TEST_FILTER=""
 VERBOSE=""
-BENCHMARK_ONLY=""
 DEV_MODE="ON"
 
 # Colors for output
@@ -43,7 +42,6 @@ print_usage() {
     echo "  -s, --service SERVICE    Set test service (default: memory)"
     echo "  -a, --async             Enable async tests"
     echo "  -f, --filter PATTERN    Run tests matching pattern"
-    echo "  -b, --benchmark         Run only benchmark tests"
     echo "  -v, --verbose           Verbose test output"
     echo "  -c, --clean             Clean build directory before building"
     echo "  -d, --build-dir DIR     Build directory (default: build)"
@@ -53,9 +51,7 @@ print_usage() {
     echo "  $0                      # Run all tests with memory service"
     echo "  $0 -a                   # Run all tests including async"
     echo "  $0 -f 'ReadBehavior*'   # Run only read behavior tests"
-    echo "  $0 -b                   # Run only benchmark tests"
     echo "  $0 -s fs                # Run tests with filesystem service"
-    echo "  $0 -a -b -v             # Run async benchmark tests with verbose output"
 }
 
 log_info() {
@@ -88,10 +84,6 @@ while [[ $# -gt 0 ]]; do
         -f|--filter)
             TEST_FILTER="$2"
             shift 2
-            ;;
-        -b|--benchmark)
-            BENCHMARK_ONLY="YES"
-            shift
             ;;
         -v|--verbose)
             VERBOSE="--gtest_verbose"
@@ -158,13 +150,7 @@ make opendal_cpp_test
 TEST_ARGS=""
 
 if [[ -n "$TEST_FILTER" ]]; then
-    if [[ -n "$BENCHMARK_ONLY" ]]; then
-        TEST_ARGS="--gtest_filter=*Benchmark*:$TEST_FILTER"
-    else
-        TEST_ARGS="--gtest_filter=$TEST_FILTER"
-    fi
-elif [[ -n "$BENCHMARK_ONLY" ]]; then
-    TEST_ARGS="--gtest_filter=*Benchmark*"
+    TEST_ARGS="--gtest_filter=$TEST_FILTER"
 fi
 
 if [[ -n "$VERBOSE" ]]; then

@@ -649,15 +649,7 @@ fn options_class(options: &OptionsStruct, operation: &str) -> OptionsClass {
             pascal: pascal.clone(),
             cs_type: cs_type.to_string(),
             initializer: initializer.to_string(),
-            summary: if options.name == "ReadOptions" && key == "gap" {
-                "If specified, the value must be positive. It has no effect on single-range reads \
-                 through the <see cref=\"Operator.Read(string, ReadOptions)\"/> and \
-                 <see cref=\"Operator.ReadAsync(string, ReadOptions, CancellationToken)\"/> overloads \
-                 or on sequential reads from <see cref=\"Operator.OpenReadStream\"/>."
-                    .to_string()
-            } else {
-                ctx.summary(&f.doc)
-            },
+            summary: ctx.summary(&f.doc),
             remarks: None,
             see_also: capability_refs(&f.doc),
         };
@@ -1284,10 +1276,8 @@ mod tests {
             fs::read_to_string(service_config_dir.join("HuggingfaceServiceConfig.cs")).unwrap();
         assert!(!hf.contains("HfBuilder::"));
 
-        let monoiofs =
-            fs::read_to_string(service_config_dir.join("MonoiofsServiceConfig.cs")).unwrap();
-        assert!(monoiofs.contains("Building the operator will return error if not set."));
-        assert!(!monoiofs.contains("Builder::build"));
+        let doc = service_config_doc("Builder::build will return error if not set.", &[]);
+        assert_eq!(doc, "Building the operator will return error if not set.");
 
         let moka = fs::read_to_string(service_config_dir.join("MokaServiceConfig.cs")).unwrap();
         assert!(

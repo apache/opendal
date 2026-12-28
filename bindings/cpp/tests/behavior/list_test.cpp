@@ -270,6 +270,10 @@ OPENDAL_TEST_F(ListBehaviorTest, ListerIterator) {
     OPENDAL_SKIP_IF_UNSUPPORTED_WRITE();
     OPENDAL_SKIP_IF_UNSUPPORTED_CREATE_DIR();
     OPENDAL_SKIP_IF_UNSUPPORTED_LIST();
+    if (!capability_.stat) {
+        GTEST_SKIP() << "Stat operations not supported by service: "
+                     << TestConfig::instance().service_name();
+    }
     auto dir_path = random_dir_path();
     auto file1_path = dir_path + "file1.txt";
     auto file2_path = dir_path + "file2.txt";
@@ -279,8 +283,7 @@ OPENDAL_TEST_F(ListBehaviorTest, ListerIterator) {
     op_.Write(file1_path, random_string(100));
     op_.Write(file2_path, random_string(200));
     
-    // Use lister
-    auto lister = op_.List(dir_path);
+    auto lister = op_.GetLister(dir_path);
     std::set<std::string> expected_paths = {file1_path, file2_path};
     std::set<std::string> actual_paths;
     
@@ -311,13 +314,25 @@ OPENDAL_TEST_F(ListBehaviorTest, ListerIterator) {
 // Test listing root directory
 OPENDAL_TEST_F(ListBehaviorTest, ListRootDirectory) {
     OPENDAL_SKIP_IF_UNSUPPORTED_LIST();
-    // List root directory (empty path or "/")
+    auto path = random_path();
+    if (supports_write()) {
+        op_.Write(path, "root entry");
+    }
+
     auto entries = op_.List("/");
-    
-    // Should not throw and return some entries
-    EXPECT_NO_THROW({
-        auto entries = op_.List("/");
-    });
+    bool found = false;
+    for (const auto& entry : entries) {
+        EXPECT_FALSE(entry.path.empty());
+        if (entry.path == path) {
+            found = true;
+        }
+    }
+    if (supports_write()) {
+        EXPECT_TRUE(found) << "Missing root entry: " << path;
+        if (supports_delete()) {
+            op_.Remove(path);
+        }
+    }
 }
 
 // Test metadata in list results

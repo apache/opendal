@@ -1,5 +1,147 @@
 # Unreleased
 
+## Python operator pickling and copying
+
+Python 0.49.0 preserves layers added with `.layer()` when copying or
+pickling operators. Upgrade workers first and stop reapplying layers to
+new payloads. See the [Python migration guide](https://github.com/apache/opendal/blob/main/bindings/python/upgrade.md#pickling-and-copying-layered-operators-in-0490).
+
+## Remove no-op S3 and OSS config options
+
+The S3 and OSS builders no longer accept `enable_versioning`,
+`batch_max_operations`, `delete_max_size`, `disable_stat_with_override`,
+`disable_write_with_if_match` and `enable_write_with_append` (S3), or
+`enable_versioning`, `batch_max_operations` and `delete_max_size` (OSS).
+None of these fields changed behavior. Remove typed field references and
+builder calls in Rust, the removed builder calls in Java, the removed
+`TypedDict` keys in Python, and the removed init properties in .NET:
+
+```diff
+-opendal::services::S3::default().enable_versioning(true)
++opendal::services::S3::default()
+```
+
+Config maps and URIs that still carry the old keys remain accepted and
+ignored, with unchanged runtime capabilities. Java callers drop builder
+calls on `ServiceConfig.S3` and `ServiceConfig.Oss` (their constructors
+are private, so there are no positional constructor arguments to update).
+
+## Handle errors from `raw::BytesContentRange::to_header`
+
+`to_header()` now returns `opendal::Result<String>`. Invalid outgoing ranges
+return `ErrorKind::ConfigInvalid` and display as empty text. Propagate the
+error before setting the header in functions that return `opendal::Result`.
+
+```diff
+-request = request.header("Content-Range", range.to_header());
++request = request.header("Content-Range", range.to_header()?);
+```
+
+## HTTP metrics include `http_method`
+
+The `metrics`, `prometheus`, `prometheus-client`, `fastmetrics`, and
+`otelmetrics` layers add an `http_method` label to all nine HTTP metrics. The label
+holds the request method, such as `GET` or `PROPFIND`. The
+[`opendal-layer-observe-metrics-common`](https://docs.rs/opendal-layer-observe-metrics-common)
+docs list the reported methods. Each other method reports as `_OTHER`.
+Operation metrics keep their labels. Update metrics consumers and dashboards
+that assume the previous HTTP metric label set.
+
+Before you upgrade, remove or rename each registry-wide constant label named
+`http_method`. With such a label, `prometheus` and `prometheus-client` export
+`http_method` twice in each HTTP sample, and `FastmetricsLayer` registration
+returns an error.
+
+`opendal_layer_observe_metrics_common::MetricLabels` has a new public field,
+`http_method: Option<&'static str>`. Storage operations set it to `None`.
+A struct literal or pattern that names every field and has no
+`..` no longer compiles. In a literal, add `http_method: None` or end it with
+`..Default::default()`. In a pattern, add `http_method` or end it with `..`.
+
+## Use `BufferCursor` to seek within a `Buffer`
+
+In Rust 0.61, `Buffer` no longer implements `std::io::Seek`. Reading consumes
+bytes, so `Buffer` could report the wrong position and could not rewind.
+Sequential reads need no changes. For random access, wrap the buffer in
+`opendal::BufferCursor` before the first read. Position zero refers to the start
+of the remaining data. The cursor cannot recover bytes already consumed.
+
+```rust
+use opendal::{Buffer, BufferCursor};
+use std::io::{Read, Seek, SeekFrom};
+
+let buffer = Buffer::from("abcdef");
+let mut cursor = BufferCursor::new(buffer);
+let mut bytes = [0; 2];
+cursor.read_exact(&mut bytes)?;
+assert_eq!(cursor.stream_position()?, 2);
+assert_eq!(cursor.seek(SeekFrom::Start(7))?, 7);
+assert_eq!(cursor.read(&mut bytes)?, 0);
+cursor.rewind()?;
+cursor.read_exact(&mut bytes)?;
+assert_eq!(&bytes, b"ab");
+# Ok::<(), std::io::Error>(())
+```
+
+`Buffer::seek` rejected positions past EOF. `BufferCursor` accepts them and
+reads return `Ok(0)` until you seek back into the data. If you need an upper
+bound, save `buffer.len()` before wrapping the buffer and check the target.
+
+## Set the merge gap on each multi-range fetch
+
+Remove `gap` from `ReadOptions` and `ReaderOptions`. It had no effect on
+single-range reads, streams, or presigned requests. Remove calls to
+`FutureReader::gap` and `raw::OpReader::{with_gap, gap}`. Pass the threshold to
+`Reader::fetch_with` or `Reader::fetch_options` instead.
+
+```diff
+-let reader = op.reader_with(path).gap(0).await?;
+-let buffers = reader.fetch(ranges).await?;
++let reader = op.reader(path).await?;
++let buffers = reader.fetch_with(ranges).gap(0).await?;
+```
+
+Equivalently, use `reader.fetch_options(ranges, options::FetchOptions { gap: 0 }).await?`.
+Zero merges only overlapping or adjacent ranges. Plain `reader.fetch(ranges)`
+still merges gaps of up to 1 MiB.
+
+## C ABI 3 and the Go loader
+
+Remove calls to `opendal_read_options_set_gap` and `opendal_reader_options_set_gap`.
+Rebuild native callers with the matching ABI 3 header and library. The Go
+binding in this checkout requires ABI 3. Go v0.2.0 and its bundled v0.60.0
+library remain on ABI 2. See the [C migration guide](https://github.com/apache/opendal/blob/main/bindings/c/upgrade.md#c-abi-3).
+
+## Zig operation options
+
+Pass a Zig value as the final argument to operations that take options,
+including `Deleter.delete`. Use `.{}` for defaults. `Operator.init` still takes
+C service options.
+
+```diff
+-var data = try op.read(path);
++var data = try op.read(path, .{});
+-try op.renameWith(src, dest, opts);
++try op.rename(src, dest, .{ .if_not_exists = true });
+```
+
+`write` returns void. For the owned metadata from the write itself, call
+`op.writeWithMetadata(path, data, .{})` or `writer.closeWithMetadata()` and
+release the result with `deinit()`.
+
+## Rust XML error helpers
+
+In OpenDAL 0.61, `raw::new_xml_serialize_error` and
+`raw::new_xml_deserialize_error` accept `quick_xml::SeError` and
+`quick_xml::DeError` from `quick-xml` 0.43. If you pass errors to these helpers,
+update your `quick-xml` dependency to 0.43. Rust treats errors from 0.42 and 0.43
+as distinct types, so `map_err` cannot pass a 0.42 error to a 0.61 helper.
+
+Upgrade `opendal-core` and the service crates you use together. Both versions
+of `quick-xml` can coexist in a dependency graph. Keep 0.42 for calls to the
+OpenDAL 0.60.x helpers. Applications that use only `Operator` need no code
+changes.
+
 ## S3 custom endpoints in path-style mode
 
 `services::S3` no longer strips a leading `<bucket>.` label from non-AWS custom
@@ -15,14 +157,45 @@ the parent host (for example `https://store.test:9100`). Virtual-hosted-style
 mode, standard AWS S3 endpoint normalization, and region detection for AWS, R2,
 OSS, and Neon are unchanged.
 
-## `monoiofs` deprecation
+## Native TiKV service removal
 
-OpenDAL now marks `monoiofs` as deprecated in the documentation. For ordinary
-local file I/O, enable `services-fs` and use `opendal::services::Fs`. The `fs`
-service does not reproduce the `monoio` runtime's I/O behavior.
+OpenDAL removes the `services-tikv` feature, the `opendal-service-tikv` crate,
+and the `Tikv` builder and `TikvConfig` in `opendal::services`. The default
+registry returns `ErrorKind::Unsupported` for the `tikv` scheme.
 
-The `services-monoiofs` feature and the existing API remain available.
-No removal version has been set.
+Use a TiKV RawKV client to access existing data. Configure the same PD
+endpoints and TLS settings. OpenDAL used the normalized path without a
+leading slash as the key. For example, the path `dir/file` maps to the
+RawKV key `dir/file`. Read a known key to verify the mapping before writing.
+To defer migration, pin a release that includes the service.
+
+## Native monoiofs service removal
+
+OpenDAL removes the `services-monoiofs` feature, the `opendal-service-monoiofs`
+crate, and `opendal::services::{Monoiofs, MonoiofsConfig}`. The default
+registry returns `ErrorKind::Unsupported` for the `monoiofs` scheme.
+
+For ordinary local file I/O, enable `services-fs` and use `opendal::services::Fs`
+or the `fs` scheme with the same root. The `fs` service does not reproduce
+the `monoio` runtime’s I/O behavior. If you rely on that behavior, use
+`monoio` directly or pin an earlier release that includes `monoiofs`.
+
+## Native IPFS and IPMFS service removal
+
+OpenDAL removes the `ipfs` gateway reader and the `ipmfs` service for Kubo's
+mutable file system (MFS). Remove the `services-ipfs` and `services-ipmfs` Cargo
+features and dependencies on `opendal-service-ipfs` and `opendal-service-ipmfs`.
+`opendal::services` no longer exports `Ipfs`, `Ipmfs`, their configuration types,
+scheme constants, or registration functions. With the default registry,
+`Operator::via_iter` and `Operator::from_uri` return `ErrorKind::Unsupported`
+for either scheme. Bindings that included these services also reject those schemes.
+
+For reads by content ID, use an IPFS gateway client and verify how it handles
+paths, directory listings, and byte ranges. For mutable paths, use a client
+that supports Kubo's MFS API. An HTTP gateway URL alone cannot replace MFS
+operations. To defer migration, pin a previous release that includes the
+service. Python users who store integer scheme values should first follow the
+[Python upgrade guide](https://github.com/apache/opendal/blob/main/bindings/python/upgrade.md#native-ipfs-and-ipmfs-service-removal).
 
 ## Removed `docs::rfcs` module
 
@@ -32,6 +205,43 @@ carries only living documentation (`DESIGN.md`, [`crate::docs::specs`], and API
 documentation). Historical RFCs remain available on their original GitHub pull
 requests and in git history; new design proposals live in
 [GitHub Discussions (Proposals)](https://github.com/apache/opendal/discussions/categories/proposals).
+
+## HDFS Native uses hdfs-native 0.16
+
+`services-hdfs-native` uses `hdfs-native` 0.16. These changes affect existing
+users:
+
+- The client applies its umask to new files and directories, including the
+  parent directories that `rename` creates. With the default umask `022`,
+  directories get mode `0755` instead of `0777`, and files keep `0644`. With
+  another umask, file modes change too: umask `002` gives `0664` files. To keep
+  `0777` directories, set `fs.permissions.umask-mode` to `000`. Files then get
+  `0666`.
+- New files take `dfs.blocksize` and `dfs.replication` from the client's Hadoop
+  configuration. To keep the NameNode's defaults, remove these keys from
+  `options` and from the client's configuration files.
+- Building the service fails with `ConfigInvalid` when the umask, block size or
+  replication value cannot be parsed.
+- For a service without `kerberos_*` settings, a token for the NameNode in
+  `HADOOP_TOKEN_FILE_LOCATION` now takes precedence over the Kerberos ticket
+  cache, and over `user` with simple authentication. The NameNode then treats
+  the token's owner as the caller.
+- When `dfs.namenode.kerberos.principal` is set, the NameNode must have that
+  principal. Correct a wrong value, or remove it. With `_HOST` and a NameNode IP
+  address that has no reverse DNS name, set the exact principal.
+- With `kerberos` authentication, the client no longer falls back to simple
+  authentication. Set `ipc.client.fallback-to-simple-auth-allowed` to `true` to
+  allow it.
+- The client enforces `hadoop.rpc.protection`. Include the level that the
+  NameNode requires, or remove the property. With simple authentication, the
+  list must include `authentication`.
+- An `AccessControlException` that ends the NameNode connection, for example
+  when the NameNode rejects simple authentication, now fails with
+  `PermissionDenied` instead of `Unexpected`.
+
+The
+[`HdfsNative` documentation](https://docs.rs/opendal-service-hdfs-native/latest/opendal_service_hdfs_native/struct.HdfsNative.html)
+describes these rules.
 
 # Upgrade to v0.60
 

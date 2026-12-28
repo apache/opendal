@@ -213,16 +213,18 @@ impl Builder for SwiftBuilder {
         let root = normalize_root(&self.config.root.unwrap_or_default());
         debug!("backend use root {root}");
 
+        let auth_url = self.config.auth_url.filter(|url| !url.is_empty());
+        if let Some(auth_url) = &auth_url {
+            parse_http_endpoint(auth_url)?;
+        }
         let endpoint = match self.config.endpoint {
             Some(endpoint) => {
+                validate_http_endpoint(&endpoint)?;
                 let endpoint = endpoint.trim_end_matches('/');
-                if endpoint.is_empty() {
-                    return Err(Error::new(
-                        ErrorKind::ConfigInvalid,
-                        "missing endpoint for Swift",
-                    ));
-                }
-                if endpoint.starts_with("http://") || endpoint.starts_with("https://") {
+                if endpoint
+                    .split_once("://")
+                    .is_some_and(|(scheme, _)| !scheme.contains('/'))
+                {
                     Some(endpoint.to_string())
                 } else {
                     Some(format!("https://{endpoint}"))
@@ -244,7 +246,7 @@ impl Builder for SwiftBuilder {
         let credential_provider: Option<Arc<dyn ProvideCredentialDyn<Credential = Credential>>> =
             if let Some(provider) = self.credential_provider {
                 Some(provider)
-            } else if let Some(auth_url) = self.config.auth_url.filter(|url| !url.is_empty()) {
+            } else if let Some(auth_url) = auth_url {
                 let (Some(username), Some(password), Some(project_name)) = (
                     self.config.username.filter(|name| !name.is_empty()),
                     self.config.password.filter(|value| !value.is_empty()),
@@ -576,6 +578,32 @@ mod tests {
             req.uri()
                 .to_string()
                 .starts_with("https://http-proxy.example.com/v1/AUTH_test/photos/pic.jpg?")
+        );
+
+        let routed = SwiftConfig {
+            endpoint: Some("proxy.example:9443/route/https://origin.example".into()),
+            auth_url: Some(String::new()),
+            container: Some("photos".into()),
+            temp_url_key: Some("secret".into()),
+            ..Default::default()
+        };
+        let op = Operator::from_config(routed.clone()).unwrap();
+        let req = rt
+            .block_on(op.presign_read("pic.jpg", std::time::Duration::from_secs(60)))
+            .unwrap();
+        assert_eq!(req.uri().scheme_str(), Some("https"));
+        assert_eq!(req.uri().authority().unwrap(), "proxy.example:9443");
+        assert_eq!(
+            req.uri().path(),
+            "/route/https://origin.example/photos/pic.jpg"
+        );
+        let missing = SwiftConfig {
+            endpoint: None,
+            ..routed
+        };
+        assert_eq!(
+            Operator::from_config(missing).unwrap_err().kind(),
+            ErrorKind::ConfigInvalid
         );
 
         let http_cfg = SwiftConfig {

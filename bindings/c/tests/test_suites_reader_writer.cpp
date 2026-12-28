@@ -360,7 +360,6 @@ void test_reader_with_options(opendal_test_context* ctx)
     OPENDAL_ASSERT_NOT_NULL(options, "Reader options should not be null");
     opendal_reader_options_set_concurrent(options, 2);
     opendal_reader_options_set_chunk(options, 1024 * 1024);
-    opendal_reader_options_set_gap(options, 4096);
     opendal_reader_options_set_prefetch(options, 2);
 
     opendal_reader* reader = NULL;

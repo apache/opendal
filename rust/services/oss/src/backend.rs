@@ -117,15 +117,6 @@ impl OssBuilder {
         self
     }
 
-    /// Deprecated: OSS versioning capability is enabled by default.
-    #[deprecated(
-        since = "0.57.0",
-        note = "OSS versioning capability is enabled by default and this option is no longer needed."
-    )]
-    pub fn enable_versioning(self, _enabled: bool) -> Self {
-        self
-    }
-
     /// Set an endpoint for generating presigned urls.
     ///
     /// You can offer a public endpoint like <https://oss-cn-beijing.aliyuncs.com> to return a presinged url for
@@ -201,16 +192,14 @@ impl OssBuilder {
     ) -> Result<(String, String)> {
         let (endpoint, host) = match endpoint.clone() {
             Some(ep) => {
-                let uri = ep.parse::<Uri>().map_err(|err| {
+                validate_http_endpoint(&ep)?;
+                let uri = ep.parse::<Uri>().map_err(|_| {
                     Error::new(ErrorKind::ConfigInvalid, "endpoint is invalid")
                         .with_context("service", OSS_SCHEME)
-                        .with_context("endpoint", &ep)
-                        .set_source(err)
                 })?;
                 let host = uri.host().ok_or_else(|| {
                     Error::new(ErrorKind::ConfigInvalid, "endpoint host is empty")
                         .with_context("service", OSS_SCHEME)
-                        .with_context("endpoint", &ep)
                 })?;
                 let full_host = match addressing_style {
                     AddressingStyle::Virtual => {
@@ -227,11 +216,6 @@ impl OssBuilder {
                             host.to_string()
                         }
                     }
-                };
-                if let Some(port) = uri.port_u16() {
-                    format!("{bucket}.{host}:{port}")
-                } else {
-                    format!("{bucket}.{host}")
                 };
                 let endpoint = match uri.scheme_str() {
                     Some(scheme_str) => match scheme_str {
@@ -292,24 +276,6 @@ impl OssBuilder {
         if !v.is_empty() {
             self.config.server_side_encryption_key_id = Some(v.to_string())
         }
-        self
-    }
-
-    /// Deprecated: OSS delete batch capability is enabled by default.
-    #[deprecated(
-        since = "0.57.0",
-        note = "OSS delete batch capability is enabled by default and this option is no longer needed."
-    )]
-    pub fn batch_max_operations(self, _delete_max_size: usize) -> Self {
-        self
-    }
-
-    /// Deprecated: OSS delete batch capability is enabled by default.
-    #[deprecated(
-        since = "0.57.0",
-        note = "OSS delete batch capability is enabled by default and this option is no longer needed."
-    )]
-    pub fn delete_max_size(self, _delete_max_size: usize) -> Self {
         self
     }
 
@@ -441,6 +407,9 @@ impl Builder for OssBuilder {
     type Config = OssConfig;
 
     fn build(self) -> Result<impl Service> {
+        if let Some(endpoint) = self.config.sts_endpoint.as_deref() {
+            validate_http_endpoint(endpoint)?;
+        }
         debug!("backend build started: {:?}", self);
 
         #[allow(deprecated)]
@@ -1668,6 +1637,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_multipart_initiation_preserves_user_metadata() {
+        struct CheckInitiation;
+
+        impl HttpTransport for CheckInitiation {
+            async fn fetch(&self, req: http::Request<Buffer>) -> Result<http::Response<HttpBody>> {
+                assert_eq!(req.method(), http::Method::POST);
+                assert_eq!(req.uri().query(), Some("uploads"));
+                assert_eq!(req.headers()["x-oss-meta-job-id"], "42");
+                Ok(http::Response::new(HttpBody::new(
+                    futures::stream::empty(),
+                    Some(0),
+                )))
+            }
+        }
+
+        let core = build_test_core(
+            OssBuilder::default()
+                .bucket("test-bucket")
+                .endpoint("https://oss-cn-hangzhou.aliyuncs.com")
+                .skip_signature()
+                .disable_config_load(),
+        );
+        let ctx =
+            OperationContext::new().with_http_transport(HttpTransporter::new(CheckInitiation));
+        let (args, _) = OpWrite::from_options(
+            &core.capability,
+            options::WriteOptions {
+                user_metadata: Some(HashMap::from([("job-id".to_owned(), "42".to_owned())])),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        core.oss_initiate_upload(&ctx, "data", &args, false)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
     async fn test_presign_write_omits_content_length_header() {
         let op = Operator::new(
             OssBuilder::default()
@@ -1733,5 +1740,26 @@ mod tests {
             .oss_put_object_request("empty.txt", Some(0), &OpWrite::new(), Buffer::new(), false)
             .unwrap();
         assert_eq!(empty_put_req.headers()[http::header::CONTENT_LENGTH], "0");
+    }
+
+    #[test]
+    fn build_rejects_credentials_in_all_endpoints() {
+        let builder = || {
+            OssBuilder::default()
+                .bucket("test-bucket")
+                .endpoint("https://oss-cn-hangzhou.aliyuncs.com")
+                .skip_signature()
+                .disable_config_load()
+        };
+        let invalid = "https://test-user:{{PASSWORD_5pjqqgs9}}@oss.example.com";
+        for builder in [
+            builder().endpoint(invalid),
+            builder().presign_endpoint(invalid),
+            builder().sts_endpoint(invalid),
+        ] {
+            let err = builder.build().unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+            assert!(!format!("{err} {err:?}").contains("secret"));
+        }
     }
 }

@@ -125,7 +125,6 @@ impl Service for OpfsBackend {
         path: &str,
         _: OpCreateDir,
     ) -> Result<RpCreateDir> {
-        debug_assert!(path != "/", "root path should be handled upstream");
         let p = build_absolute_path(&self.core.root, path);
         get_directory_handle(&p, true).await?;
 

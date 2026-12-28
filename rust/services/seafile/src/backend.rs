@@ -159,6 +159,7 @@ impl Builder for SeafileBuilder {
                 .with_operation("Builder::build")
                 .with_context("service", SEAFILE_SCHEME)
         })?;
+        validate_http_endpoint(&endpoint)?;
         let endpoint = endpoint.trim_end_matches('/').to_string();
 
         let credential_provider = match self.credential_provider {

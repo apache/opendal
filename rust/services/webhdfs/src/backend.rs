@@ -92,12 +92,9 @@ impl WebhdfsBuilder {
         self
     }
 
-    /// Set the delegation token of this backend,
-    /// used for authentication
+    /// Set the delegation token for authentication.
     ///
-    /// # Note
-    /// The builder prefers using delegation token over username.
-    /// If both are set, delegation token will be used.
+    /// If a username is also configured, NameNode requests include both query parameters.
     pub fn delegation(mut self, delegation: &str) -> Self {
         if !delegation.is_empty() {
             self.config.delegation = Some(delegation.to_string());
@@ -188,52 +185,19 @@ fn normalize_endpoint(endpoint: Option<String>) -> Result<String> {
         return Ok(WEBHDFS_DEFAULT_ENDPOINT.to_string());
     };
 
-    let endpoint = endpoint.trim();
-    if endpoint.is_empty() {
-        return Err(Error::new(
-            ErrorKind::ConfigInvalid,
-            "endpoint must not be empty",
-        ));
-    }
-
-    let normalized = if let Some((scheme, rest)) = endpoint.split_once("://") {
-        if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+    validate_http_endpoint(&endpoint)?;
+    let endpoint = endpoint.trim_end_matches('/');
+    Ok(if let Some((scheme, rest)) = endpoint.split_once("://") {
+        if scheme.contains('/') {
             return Err(Error::new(
                 ErrorKind::ConfigInvalid,
-                format!("endpoint scheme must be http or https, got: {scheme}"),
-            ));
-        }
-        let rest = rest.trim_end_matches('/');
-        if rest.is_empty() {
-            return Err(Error::new(
-                ErrorKind::ConfigInvalid,
-                "endpoint authority is missing",
+                "invalid WebHDFS endpoint scheme",
             ));
         }
         format!("{}://{rest}", scheme.to_ascii_lowercase())
     } else {
-        let rest = endpoint.trim_end_matches('/');
-        if rest.is_empty() {
-            return Err(Error::new(
-                ErrorKind::ConfigInvalid,
-                "endpoint must not be empty",
-            ));
-        }
-        format!("http://{rest}")
-    };
-
-    let uri = normalized.parse::<http::Uri>().map_err(|err| {
-        Error::new(ErrorKind::ConfigInvalid, "endpoint is invalid").set_source(err)
-    })?;
-
-    if uri.host().is_none_or(str::is_empty) || uri.query().is_some() {
-        return Err(Error::new(
-            ErrorKind::ConfigInvalid,
-            "endpoint must be a valid http or https base URI",
-        ));
-    }
-
-    Ok(normalized)
+        format!("http://{endpoint}")
+    })
 }
 
 fn normalize_atomic_write_dir(dir: Option<String>) -> Result<Option<String>> {
@@ -327,10 +291,6 @@ impl Service for WebhdfsBackend {
         let resp = self.core.webhdfs_create_dir(ctx, path).await?;
 
         let status = resp.status();
-        // WebHDFS's has a two-step create/append to prevent clients to send out
-        // data before creating it.
-        // According to the redirect policy of `reqwest` HTTP Client we are using,
-        // the redirection should be done automatically.
         match status {
             StatusCode::CREATED | StatusCode::OK => {
                 let bs = resp.into_body();
@@ -437,7 +397,6 @@ impl Service for WebhdfsBackend {
             ));
         }
 
-        let path = path.trim_end_matches('/');
         let l = WebhdfsLister::new(self.core.clone(), ctx.clone(), path);
         Ok(oio::PageLister::new(l))
     }
@@ -508,6 +467,10 @@ mod tests {
             "http://127.0.0.1:9870"
         );
 
+        WebhdfsBuilder::default().endpoint("").build().unwrap();
+        let cfg = WebhdfsConfig::from_iter([("endpoint".to_string(), String::new())]).unwrap();
+        cfg.into_builder().build().unwrap();
+
         // Empty endpoint via WebhdfsConfig or whitespace via from_iter is rejected with ConfigInvalid.
         let cfg = WebhdfsConfig {
             endpoint: Some(String::new()),
@@ -526,6 +489,7 @@ mod tests {
             "",
             "   ",
             "ftp://host:9870",
+            "proxy.example:9443/route/https://origin.example",
             "http://",
             "http://host:9870?a=1",
         ] {

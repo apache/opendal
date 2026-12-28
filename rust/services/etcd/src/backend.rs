@@ -144,6 +144,10 @@ impl Builder for EtcdBuilder {
 
         let endpoints: Vec<String> = endpoints.split(',').map(|s| s.to_string()).collect();
 
+        for endpoint in &endpoints {
+            validate_http_endpoint(endpoint)?;
+        }
+
         let mut options = ConnectOptions::new();
 
         if self.config.cert_path.is_some() != self.config.key_path.is_some() {
@@ -279,10 +283,15 @@ impl Service for EtcdBackend {
     async fn stat(&self, _ctx: &OperationContext, path: &str, _: OpStat) -> Result<RpStat> {
         let abs_path = build_absolute_path(&self.info.root(), path);
 
-        // First check if it's a direct key
-        match self.core.get(&abs_path).await? {
+        // The default root marker is "/", but its children use the empty prefix.
+        let key = if abs_path.is_empty() {
+            "/"
+        } else {
+            abs_path.as_str()
+        };
+        match self.core.get(key).await? {
             Some(buffer) => {
-                let metadata = if abs_path.ends_with('/') {
+                let metadata = if key.ends_with('/') {
                     MetadataBuilder::dir()
                 } else {
                     MetadataBuilder::file(buffer.len() as u64)
@@ -291,7 +300,7 @@ impl Service for EtcdBackend {
             }
             None => {
                 // Check if it's a directory by looking for keys with this prefix
-                let prefix = if abs_path.ends_with('/') {
+                let prefix = if key.ends_with('/') {
                     abs_path
                 } else {
                     format!("{abs_path}/")
@@ -383,6 +392,23 @@ impl Service for EtcdBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    #[ignore = "requires an empty, isolated etcd at OPENDAL_ETCD_ENDPOINTS"]
+    async fn stat_default_root_without_simulation() -> Result<()> {
+        let endpoints = std::env::var("OPENDAL_ETCD_ENDPOINTS").unwrap();
+        let service = EtcdBuilder::default().endpoints(&endpoints).build()?;
+        let op = Operator::from_parts(OperationContext::new(), Arc::new(service));
+
+        assert_eq!(op.stat("/").await.unwrap_err().kind(), ErrorKind::NotFound);
+        op.create_dir("/").await?;
+        assert!(op.stat("/").await?.is_dir());
+        op.write("child", "value").await?;
+        op.delete("/").await?;
+        assert!(op.stat("/").await?.is_dir());
+        op.delete("child").await?;
+        Ok(())
+    }
 
     #[test]
     fn incomplete_client_identity_is_rejected() {

@@ -504,8 +504,6 @@ impl SwiftCore {
     }
 
     /// Build the segment path for an SLO part.
-    ///
-    /// Segments are stored as: `.segments/{object_path}/{upload_id}/{part_number:08}`
     pub fn slo_segment_path(&self, path: &str, upload_id: &str, part_number: usize) -> String {
         let abs = build_absolute_path(&self.root, path);
         format!(

@@ -25,7 +25,6 @@ use crate::copier::new_tos_copier;
 use crate::core::constants::X_TOS_VERSION_ID;
 use crate::core::constants::{X_TOS_DIRECTORY, X_TOS_META_PREFIX};
 use crate::core::parse_error;
-use crate::core::tos_parse_into_metadata;
 use crate::core::*;
 use crate::deleter::TosDeleter;
 use crate::lister::{TosLister, TosListers, TosObjectVersionsLister};
@@ -160,6 +159,7 @@ impl Builder for TosBuilder {
         }
 
         let endpoint = config.endpoint.clone().unwrap();
+        validate_http_endpoint(&endpoint)?;
         let bucket = config.bucket.clone();
         let root = normalize_root(&config.root.clone().unwrap_or_default());
 
@@ -245,7 +245,6 @@ impl Builder for TosBuilder {
             endpoint: endpoint.clone(),
             endpoint_domain: endpoint_domain.to_string(),
             root,
-            default_storage_class: None,
             skip_signature: config.skip_signature,
             sign_ctx: ctx,
             credential_provider,
@@ -303,7 +302,7 @@ impl Service for TosBackend {
         match status {
             StatusCode::OK => {
                 let headers = resp.headers();
-                let mut meta = tos_parse_into_metadata(path, headers)?.into_builder();
+                let mut meta = parse_into_metadata(path, headers)?.into_builder();
 
                 let user_meta = parse_prefixed_headers(headers, X_TOS_META_PREFIX);
                 if !user_meta.is_empty() {

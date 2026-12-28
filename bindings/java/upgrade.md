@@ -1,5 +1,23 @@
 # Unreleased
 
+## Native TiKV service removal
+
+The default Java build no longer accepts the `tikv` scheme. Replace
+`tikv` operators created from string configuration or URIs.
+See the [TiKV migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-tikv-service-removal).
+
+## Native monoiofs service removal
+
+Replace `ServiceConfig.Monoiofs` with `ServiceConfig.Fs` for ordinary
+local file I/O. The default Java build already supports `fs`.
+See the [monoiofs migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-monoiofs-service-removal).
+
+## Native IPFS and IPMFS service removal
+
+The Java binding removes `ServiceConfig.Ipfs`, `ServiceConfig.Ipmfs`, and the
+`ipfs` and `ipmfs` schemes.
+See the [IPFS and IPMFS migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-ipfs-and-ipmfs-service-removal).
+
 ## Capabilities, storage hints, and best-effort options
 
 Read `operator.info.hints.shared` in place of

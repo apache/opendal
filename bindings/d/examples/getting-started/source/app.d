@@ -17,20 +17,14 @@
  * under the License.
  */
 
-// The Getting Started example for the D binding, embedded into the website
-// guide. It runs against the in-memory service with no credentials, so CI can
-// execute it directly. The region between the ANCHOR markers is what the docs
-// show — keep it copy-pasteable.
-
 // ANCHOR: quickstart
 import opendal;
 import std.stdio : writeln;
 
-void main() @safe
+void main(string[] args) @safe
 {
-    // Build an OperatorOptions, then construct the Operator.
-    auto options = new OperatorOptions();
-    auto op = Operator("memory", options);
+    // Use memory when no trusted storage URI is supplied.
+    auto op = Operator.fromUri(args.length > 1 ? args[1] : "memory:///");
 
     // Write bytes to a path.
     string data = "Hello, OpenDAL!";

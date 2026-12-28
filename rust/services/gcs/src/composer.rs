@@ -84,7 +84,7 @@ impl GcsComposer {
             sources,
             to,
             args,
-            token: Some(token),
+            token,
         })
     }
 
@@ -345,7 +345,7 @@ struct GcsComposeTask {
     sources: Vec<GcsComposeSource>,
     to: String,
     args: OpCompose,
-    token: Option<String>,
+    token: String,
 }
 
 impl GcsComposeTask {
@@ -358,15 +358,10 @@ impl GcsComposeTask {
             let err = parse_error(
                 ErrorContext::new(ServiceOperation("ComposeObject"))
                     .with_caller_condition(self.args.is_conditional())
-                    .with_internal_condition(self.token.is_some()),
+                    .with_internal_condition(true),
                 resp,
             );
-            let recoverable_condition = if self.token.is_some() {
-                ErrorKind::Conflict
-            } else {
-                ErrorKind::ConditionNotMatch
-            };
-            if err.kind() == recoverable_condition
+            if err.kind() == ErrorKind::Conflict
                 && let Some(source) = self.recover_completed_intermediate().await?
             {
                 return Ok(source);
@@ -379,9 +374,6 @@ impl GcsComposeTask {
     }
 
     async fn recover_completed_intermediate(&self) -> Result<Option<GcsComposeSource>> {
-        let Some(token) = self.token.as_deref() else {
-            return Ok(None);
-        };
         let resp = self
             .core
             .gcs_get_object_metadata(&self.ctx, &self.to, &OpStat::new())
@@ -393,7 +385,7 @@ impl GcsComposeTask {
         if metadata
             .user_metadata()
             .and_then(|values| values.get(COMPOSE_TOKEN_KEY))
-            .is_none_or(|value| value != token)
+            != Some(&self.token)
         {
             return Ok(None);
         }

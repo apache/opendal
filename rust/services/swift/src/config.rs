@@ -17,6 +17,7 @@
 
 use std::fmt::Debug;
 
+use opendal_core::raw::RedactedEndpoint;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -68,7 +69,7 @@ pub struct SwiftConfig {
 impl Debug for SwiftConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SwiftConfig")
-            .field("endpoint", &self.endpoint)
+            .field("endpoint", &self.endpoint.as_deref().map(RedactedEndpoint))
             .field("container", &self.container)
             .field("root", &self.root)
             .finish_non_exhaustive()

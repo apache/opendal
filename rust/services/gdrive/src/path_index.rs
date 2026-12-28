@@ -111,12 +111,11 @@ impl<Q: GdrivePathQueryer> GdrivePathIndex<Q> {
         &self,
         ctx: &OperationContext,
         chain: Vec<String>,
-        start_index: usize,
         start_id: String,
     ) -> Result<Option<String>> {
         let mut current_id = start_id;
 
-        for path in chain.into_iter().skip(start_index) {
+        for path in chain {
             let name = get_basename(&path);
             current_id = match self.query.query(ctx, &current_id, name).await? {
                 Some(id) => {
@@ -187,17 +186,11 @@ impl<Q: GdrivePathQueryer> GdrivePathIndex<Q> {
         }
 
         let (start_id, missing_paths) = self.lookup_resolve_plan(ctx, path).await?;
-        match start_id {
-            Some(start_id) => {
-                self.resolve_from_chain(ctx, missing_paths, 0, start_id)
-                    .await
-            }
-            None => {
-                let root_id = self.root_id(ctx).await?;
-                self.resolve_from_chain(ctx, missing_paths, 0, root_id)
-                    .await
-            }
-        }
+        let start_id = match start_id {
+            Some(id) => id,
+            None => self.root_id(ctx).await?,
+        };
+        self.resolve_from_chain(ctx, missing_paths, start_id).await
     }
 
     /// Insert or replace a file mapping.
@@ -221,6 +214,14 @@ impl<Q: GdrivePathQueryer> GdrivePathIndex<Q> {
     pub async fn invalidate_file(&self, path: &str) {
         let mut state = self.state.lock().await;
         Self::remove_path_candidates(&mut state.entries, path);
+    }
+
+    /// Preserve a newer mapping if the file was recreated during the lookup.
+    pub async fn invalidate_file_if_matches(&self, path: &str, id: &str) {
+        let mut state = self.state.lock().await;
+        if Self::lookup_cached_id(&state.entries, path).as_deref() == Some(id) {
+            Self::remove_path_candidates(&mut state.entries, path);
+        }
     }
 
     /// Remove a directory mapping and all known descendants.
@@ -418,6 +419,9 @@ mod tests {
         let ctx = OperationContext::new();
         index.upsert_file("root/file", "old-id").await;
         index.upsert_file("root/file", "new-id").await;
+        index
+            .invalidate_file_if_matches("root/file", "old-id")
+            .await;
 
         assert_eq!(
             index.get(&ctx, "root/file").await.unwrap().as_deref(),
@@ -431,6 +435,9 @@ mod tests {
         let ctx = OperationContext::new();
         index.upsert_file("root/dir", "file-id").await;
         index.upsert_dir("root/dir", "dir-id").await;
+        index
+            .invalidate_file_if_matches("root/dir", "file-id")
+            .await;
 
         assert_eq!(
             index.get(&ctx, "root/dir").await.unwrap().as_deref(),
@@ -440,6 +447,10 @@ mod tests {
             index.get(&ctx, "root/dir/").await.unwrap().as_deref(),
             Some("dir-id")
         );
+
+        index.invalidate_file_if_matches("root/dir", "dir-id").await;
+        assert_eq!(index.get(&ctx, "root/dir").await.unwrap(), None);
+        assert_eq!(index.get(&ctx, "root/dir/").await.unwrap(), None);
     }
 
     #[tokio::test]

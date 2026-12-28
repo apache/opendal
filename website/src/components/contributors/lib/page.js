@@ -17,16 +17,14 @@
  * under the License.
  */
 
-// A contributor's page, mounted by ContributorPage.jsx: the card, the
+// A contributor's page, mounted by ContributorPage.jsx: the
 // contribution wall, the release ribbon, and the two lists everything else
 // leads into: the changelog (commits, by release) and the rest (reviews,
 // issues, discussions, by month).
 
-import { face, ready as markReady } from "./card.js";
-import { mount as mountStage } from "./stage.js";
 import { backbar, behavior, esc, focusOn, fragment, here, month, plural, pulse, rove, spa, tooltip } from "./ui.js";
 
-// data: { card, shared, first }; opts: { navigate, pictures, logo }.
+// data: { card, shared }; opts: { navigate }.
 // Returns a function that undoes it all.
 export function mount(root, data, opts) {
   const { card: c, shared } = data;
@@ -36,27 +34,9 @@ export function mount(root, data, opts) {
   const controller = new AbortController();
   const { signal } = controller;
   const relDate = new Map(releases.map((r) => [r.v, r.t]));
-  const pic = c.pic ? opts.pictures + c.pic : "";
-  const env = { releases, first: data.first, face: null };
   const kindOf = (a) => (a.k === "answer" ? "discussion" : a.k); // the list's filters, the wall's rows
   const ym = (t) => { const d = new Date(t * 1000); return d.getUTCFullYear() * 12 + d.getUTCMonth(); };
   const code = (s) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>");
-
-  // ------------------------------------------------------------ the card
-  const display = $(".stage");
-  const cardBtn = $(".stage:not(.odl-c3d-inline-stage) .card3d");
-  let stage = null;
-  if (display && cardBtn) {
-    display.hidden = false;
-    stage = mountStage(cardBtn, { card: c, env, hint: $(".stage-hint"), pointerArea: display });
-    cardBtn.addEventListener("click", stage.flip, { signal });
-    const ready = Promise.all([markReady(opts.logo), face(pic).then((f) => { env.face = f; })]).then(() => { if (!signal.aborted) stage.redraw(); });
-    const save = $(".act-save");
-    if (save && HTMLCanvasElement.prototype.toBlob) {
-      save.hidden = false;
-      save.addEventListener("click", async () => { await ready; stage.save(`opendal-card-${c.id}.png`); }, { signal });
-    }
-  }
 
   const link = location.href.split(/[?#]/)[0];
   const copy = $(".act-copy");
@@ -80,7 +60,7 @@ export function mount(root, data, opts) {
   }
 
   // the way back, after any jump
-  const stageEl = stage?.el || display;
+  const stageEl = $(".stage");
   const bar = backbar(root, () => Math.max(480, stageEl ? stageEl.offsetTop + stageEl.offsetHeight * 0.8 : 480), signal);
 
   // ------------------------------------------------------------- a list
@@ -313,8 +293,5 @@ export function mount(root, data, opts) {
   // other pages of the site, without a full page load
   spa(root, opts.navigate, signal);
 
-  return () => {
-    controller.abort();
-    stage?.destroy();
-  };
+  return () => controller.abort();
 }

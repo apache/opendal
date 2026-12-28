@@ -47,6 +47,10 @@ use crate::*;
 /// Buffer supports non-contiguous bytes that a storage service returns. For example,
 /// HTTP-based services such as S3 can produce non-contiguous bytes while streaming.
 ///
+/// Reading consumes bytes and shortens the buffer. To use [`Seek`], wrap the
+/// buffer in [`BufferCursor::new`] before the first read. The cursor starts at
+/// position zero in the remaining bytes and can seek past the end.
+///
 /// ## Features
 ///
 /// - [`Buffer`] can be used as [`Buf`], [`Iterator`], [`Stream`] directly.
@@ -355,9 +359,29 @@ impl Buffer {
     /// Please use API from [`Buf`], [`Iterator`] or [`Stream`] whenever possible.
     #[inline]
     pub fn to_vec(&self) -> Vec<u8> {
-        let mut ret = Vec::with_capacity(self.len());
-        ret.put(self.clone());
-        ret
+        match &self.0 {
+            Inner::Contiguous(bs) => bs.to_vec(),
+            Inner::NonContiguous {
+                parts,
+                size,
+                idx,
+                offset,
+            } => {
+                let mut ret = Vec::with_capacity(*size);
+                let mut new_offset = *offset;
+                let mut remaining = *size;
+                for part in parts.iter().skip(*idx) {
+                    if remaining == 0 {
+                        break;
+                    }
+                    let n = (part.len() - new_offset).min(remaining);
+                    ret.extend_from_slice(&part[new_offset..new_offset + n]);
+                    remaining -= n;
+                    new_offset = 0;
+                }
+                ret
+            }
+        }
     }
 
     /// Convert buffer into a slice of [`IoSlice`] for vectored write.
@@ -726,53 +750,6 @@ impl Read for Buffer {
         buf[..len].copy_from_slice(&chunk[..len]);
         self.advance(len);
         Ok(len)
-    }
-}
-
-impl Seek for Buffer {
-    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
-        let len = self.len() as u64;
-        let new_pos = match pos {
-            SeekFrom::Start(offset) => offset,
-            SeekFrom::End(offset) => {
-                if offset < 0 {
-                    len.checked_sub(offset.unsigned_abs())
-                        .ok_or(io::Error::new(
-                            io::ErrorKind::InvalidInput,
-                            "invalid seek to a negative position",
-                        ))?
-                } else {
-                    len.checked_add(offset as u64).ok_or(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        "seek out of bounds",
-                    ))?
-                }
-            }
-            SeekFrom::Current(offset) => {
-                let current_pos = (len - self.remaining() as u64) as i64;
-                let new_pos = current_pos.checked_add(offset).ok_or(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "seek out of bounds",
-                ))?;
-                if new_pos < 0 {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        "invalid seek to a negative position",
-                    ));
-                }
-                new_pos as u64
-            }
-        };
-
-        if new_pos > len {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "seek out of bounds",
-            ));
-        }
-
-        self.advance((new_pos - (len - self.remaining() as u64)) as usize);
-        Ok(new_pos)
     }
 }
 
@@ -1377,15 +1354,6 @@ mod tests {
     }
 
     #[test]
-    fn test_seek_trait() {
-        let mut buffer = Buffer::from(vec![Bytes::from("Hello"), Bytes::from("World")]);
-        buffer.seek(SeekFrom::Start(5)).unwrap();
-        let mut output = vec![0; 5];
-        buffer.read_exact(&mut output).unwrap();
-        assert_eq!(&output, b"World");
-    }
-
-    #[test]
     fn test_bufread_trait() {
         let mut buffer = Buffer::from(vec![Bytes::from("Hello"), Bytes::from("World")]);
         let mut output = String::new();
@@ -1414,15 +1382,6 @@ mod tests {
     }
 
     #[test]
-    fn test_seek_and_read() {
-        let mut buffer = Buffer::from(vec![Bytes::from("SeekAndRead")]);
-        buffer.seek(SeekFrom::Start(4)).unwrap();
-        let mut output = vec![0; 3];
-        buffer.read_exact(&mut output).unwrap();
-        assert_eq!(&output, b"And");
-    }
-
-    #[test]
     fn test_bufread_consume() {
         let mut buffer = Buffer::from(vec![Bytes::from("ConsumeTest")]);
         let buf = buffer.fill_buf().unwrap();
@@ -1439,13 +1398,6 @@ mod tests {
         let size = buffer.read(&mut output).unwrap();
         assert_eq!(size, 0);
         assert_eq!(&output, &[0; 5]);
-    }
-
-    #[test]
-    fn test_seek_out_of_bounds() {
-        let mut buffer = Buffer::from(vec![Bytes::from("OutOfBounds")]);
-        let result = buffer.seek(SeekFrom::Start(100));
-        assert!(result.is_err());
     }
 
     #[test]
@@ -1752,6 +1704,35 @@ mod tests {
     }
 
     #[test]
+    fn test_buffer_cursor_seek_after_read() -> io::Result<()> {
+        for buffer in [
+            Buffer::from("HelloWorld"),
+            Buffer::from(vec![Bytes::from("Hello"), Bytes::from("World")]),
+        ] {
+            let mut cursor = BufferCursor::new(buffer);
+            let mut out = [0; 5];
+            cursor.read_exact(&mut out[..2])?;
+            assert_eq!(&out[..2], b"He");
+            assert_eq!(cursor.stream_position()?, 2);
+
+            assert_eq!(cursor.seek(SeekFrom::Start(0))?, 0);
+            cursor.read_exact(&mut out[..2])?;
+            assert_eq!(&out[..2], b"He");
+            assert_eq!(cursor.seek(SeekFrom::Start(5))?, 5);
+            assert_eq!(cursor.seek(SeekFrom::Start(5))?, 5);
+            cursor.read_exact(&mut out)?;
+            assert_eq!(&out, b"World");
+            assert_eq!(cursor.stream_position()?, 10);
+
+            assert_eq!(cursor.seek(SeekFrom::Current(-7))?, 3);
+            cursor.read_exact(&mut out)?;
+            assert_eq!(&out, b"loWor");
+            assert_eq!(cursor.stream_position()?, 8);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn test_buffer_cursor_seek_negative_and_overflow() -> io::Result<()> {
         let mut cur = BufferCursor::new(Buffer::from(vec![
             Bytes::from_static(b"abc"),
@@ -1847,5 +1828,62 @@ mod tests {
         assert_eq!(cur.stream_position()?, 6);
 
         Ok(())
+    }
+    #[test]
+    fn to_vec_matches_a_sliced_and_advanced_non_contiguous_view() {
+        let parts: Vec<bytes::Bytes> = (0..8)
+            .map(|i| bytes::Bytes::from(vec![i as u8; (i as usize + 1) * 3]))
+            .collect();
+        let expected: Vec<u8> = parts.iter().flat_map(|p| p.iter().copied()).collect();
+
+        for (begin, advance) in [(0, 0), (1, 0), (0, 5), (3, 4), (7, 9), (0, 17)] {
+            let mut buffer = Buffer::from(parts.clone()).slice(begin..);
+            buffer.advance(advance);
+            assert_eq!(
+                buffer.to_vec(),
+                expected[begin + advance..],
+                "slice({begin}..) then advance({advance})"
+            );
+        }
+
+        let mut buffer = Buffer::from(parts.clone());
+        buffer.truncate(11);
+        assert_eq!(buffer.to_vec(), expected[..11]);
+        let mut buffer = Buffer::from(parts.clone()).slice(2..15);
+        buffer.advance(3);
+        assert_eq!(buffer.to_vec(), expected[5..15]);
+    }
+
+    #[test]
+    fn to_vec_matches_split_helpers_and_exhausted_views() {
+        let parts: Vec<bytes::Bytes> = (0..8)
+            .map(|i| bytes::Bytes::from(vec![i as u8; (i as usize + 1) * 3]))
+            .collect();
+        let expected: Vec<u8> = parts.iter().flat_map(|p| p.iter().copied()).collect();
+
+        let mut buffer = Buffer::from(parts.clone());
+        let head = buffer.split_to(13);
+        assert_eq!(head.to_vec(), expected[..13]);
+        assert_eq!(buffer.to_vec(), expected[13..]);
+
+        let tail = buffer.split_off(expected.len() - 13 - 20);
+        assert_eq!(buffer.to_vec(), expected[13..expected.len() - 20]);
+        assert_eq!(tail.to_vec(), expected[expected.len() - 20..]);
+
+        let mut exhausted = Buffer::from(parts.clone());
+        exhausted.advance(exhausted.len());
+        assert!(exhausted.to_vec().is_empty());
+
+        let mut truncated = Buffer::from(parts.clone());
+        truncated.truncate(0);
+        assert!(truncated.to_vec().is_empty());
+
+        let mut consumed = Buffer::from(parts.clone());
+        let mut flat = Vec::new();
+        for part in Iterator::by_ref(&mut consumed) {
+            flat.extend_from_slice(&part);
+        }
+        assert_eq!(flat, expected);
+        assert!(consumed.to_vec().is_empty());
     }
 }

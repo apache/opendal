@@ -42,7 +42,6 @@ SEMVER_FOUNDATIONDB_PACKAGES = {"opendal-service-foundationdb"}
 SEMVER_PROTOC_PACKAGES = {
     "opendal-service-etcd",
     "opendal-service-gcs-grpc",
-    "opendal-service-tikv",
 }
 SEMVER_JAVA_PACKAGES = {"opendal-service-hdfs"}
 

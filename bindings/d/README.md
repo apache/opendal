@@ -3,8 +3,8 @@
 [![Status: unreleased](https://img.shields.io/badge/status-unreleased-red)](https://opendal.apache.org/docs/bindings/d)
 
 An early-stage D binding for [Apache OpenDAL](https://opendal.apache.org), built
-on top of the C binding. Access the local filesystem, memory, S3, and
-[50+ other storage services](/services) through one API.
+on top of the C binding. Access S3, the local filesystem, and
+[other storage services](https://opendal.apache.org/services) through one API.
 
 **User guide**: https://opendal.apache.org/docs/bindings/d
 
@@ -12,27 +12,52 @@ on top of the C binding. Access the local filesystem, memory, S3, and
 
 Requirements:
 
-- A D compiler: [dmd, ldc, or gdc](https://dlang.org/download)
+- A [D compiler](https://dlang.org/download) and DUB
 - Rust and Cargo (to build the underlying C library)
 
-```bash
-# From bindings/d/
+From `bindings/d/`, build the binding.
 
-# Build libopendal_c and the D library (release mode)
-OPENDAL_TEST=memory dub build -b release
-
-# Build and run unit tests against the memory backend
-OPENDAL_TEST=memory dub test
+```shell
+dub build -b release
 ```
 
-`OPENDAL_TEST` is read by the build script at build time to compile the named
-service into the C library. Omitting it builds only core functionality with no
-storage backends. To test against a different service, set `OPENDAL_TEST` and
-the matching `OPENDAL_{SERVICE}_*` environment variables:
+This checkout includes memory, S3, and Cloudflare R2 by default.
+`OPENDAL_TEST` enables an additional service when building the C library.
 
-```bash
-OPENDAL_TEST=fs OPENDAL_FS_ROOT=/tmp/test dub test
+## Quickstart with S3
+
+Use a test bucket and an unused prefix. The example writes, reads, inspects,
+and deletes `hello.txt` under that prefix, overwriting any existing object.
+Replace `my-bucket`, `opendal-quickstart`, and `us-east-1` with your values.
+
+OpenDAL reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the
+environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
+Only use trusted URIs because they can select a storage endpoint. Keep
+credentials out of URIs and command-line arguments.
+
+From `bindings/d/`, run the [example](examples/getting-started/source/app.d) with a storage URI.
+
+```shell
+cd examples/getting-started
+dub run -b release -- 's3://{{BUCKET_esw21l6r}}/opendal-quickstart/?region=us-east-1'
 ```
+
+Run `dub run -b release` without arguments to try the same code in memory
+without credentials.
+
+`Operator.fromUri` accepts optional `OperatorOptions`. Explicit options
+override matching URI query keys. For S3-compatible storage, set your
+provider's endpoint and region when creating the operator.
+
+```d
+auto options = new OperatorOptions();
+options.set("endpoint", "https://minio.example.com");
+options.set("region", "us-east-1");
+auto op = Operator.fromUri("s3://{{BUCKET_esw21l6r}}/opendal-quickstart/", options);
+```
+
+From `bindings/d/`, run `dub test` to test the memory service.
+To exercise local storage, run `OPENDAL_TEST=fs OPENDAL_FS_ROOT=/tmp/test dub test`.
 
 See the [user guide](https://opendal.apache.org/docs/bindings/d) for a
 full example and API reference.

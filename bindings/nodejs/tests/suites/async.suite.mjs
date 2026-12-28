@@ -27,7 +27,7 @@ import { setImmediate } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { Worker } from 'node:worker_threads'
 import { onTestFinished, test } from 'vitest'
-import { Operator } from '../../index.mjs'
+import { ErrorKind, Operator } from '../../index.mjs'
 import { generateBytes, generateFixedBytes } from '../utils.mjs'
 
 function detachArrayBuffer(ab) {
@@ -43,11 +43,10 @@ export function run(op) {
     test('async stat not exist files', async () => {
       const filename = `random_file_${randomUUID()}`
 
-      try {
-        await op.stat(filename)
-      } catch (error) {
-        assert.include(error.message, 'NotFound')
-      }
+      await expect(op.stat(filename)).rejects.toMatchObject({
+        kind: ErrorKind.NotFound,
+        message: expect.stringContaining('NotFound'),
+      })
     })
 
     test.runIf(op.capability().write && op.capability().stat)('stat exposes every metadata accessor', async () => {
@@ -713,28 +712,32 @@ export function run(op) {
     )
 
     test.runIf(op.capability().read && op.capability().write)('write with behavior', async () => {
-      let c = Buffer.from('hello world')
+      const initial = Buffer.from('hello world')
       const filename = `random_file_${randomUUID()}`
 
+      const capability = op.capability()
+      if (capability.delete) {
+        onTestFinished(() => op.delete(filename))
+      }
+
       const options = {
+        append: capability.writeCanAppend,
         chunk: 1024n * 1024n,
         contentType: 'text/plain',
         contentDisposition: 'attachment;filename=test.txt',
         cacheControl: 'public, max-age=31536000, immutable',
       }
-      if (op.capability().writeCanAppend) {
-        options.append = true
-      }
-      await op.write(filename, c, options)
 
-      if (op.capability().writeCanMulti) {
+      await op.write(filename, initial, options)
+      expect(await op.read(filename)).toEqual(initial)
+
+      if (capability.writeCanMulti) {
+        const next = Buffer.from('second write')
         const writer = await op.writer(filename, options)
-        await writer.write(c)
+        await writer.write(next)
         await writer.close()
-      }
-
-      if (op.capability().delete) {
-        op.deleteSync(filename)
+        const expected = options.append ? Buffer.concat([initial, next]) : next
+        expect(await op.read(filename)).toEqual(expected)
       }
     })
 

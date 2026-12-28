@@ -34,7 +34,7 @@
 // the pointer, and the terrain layer, set a little deeper than the ink,
 // drifts against it (CSS, from --px/--py).
 
-import { W, H, R, composite, render, rrect } from "./card.js";
+import { W, H, composite, render, saveCardPng } from "./card.js";
 
 const DEG = Math.PI / 180;
 const unit = (x, y, z) => { const l = Math.hypot(x, y, z); return { x: x / l, y: y / l, z: z / l }; };
@@ -178,39 +178,11 @@ export function mount(btn, { card: c, env, hint, pointerArea = btn, initialBack 
 
   // ------------------------------------------------------------- saving
   // both faces, one above the other, on the page's own ground
-  async function save(filename) {
-    const k = 2, pad = 80, gap = 56;
-    const out = document.createElement("canvas");
-    out.width = (W + pad * 2) * k;
-    out.height = (H * 2 + gap + pad * 2) * k;
-    const x = out.getContext("2d");
-    x.scale(k, k);
+  function save(filename) {
     const dark = document.documentElement.dataset.theme === "dark";
-    x.fillStyle = dark ? "#0a0d11" : "#f6f8fa";
-    x.fillRect(0, 0, W + pad * 2, H * 2 + gap + pad * 2);
-    for (const side of [0, 1]) {
-      const y = pad + side * (H + gap);
-      x.save();
-      x.shadowColor = dark ? "rgba(0,0,0,.6)" : "rgba(10,13,17,.22)";
-      x.shadowBlur = 60;
-      x.shadowOffsetY = 28;
-      rrect(x, pad, y, W, H, R);
-      x.fillStyle = dark ? "#0a0d11" : "#d4dbe3";
-      x.fill();
-      x.restore();
-      x.drawImage(composite(c, side, env, k), pad, y, W, H);
-    }
-    x.fillStyle = dark ? "#a1acb9" : "#475569";
-    x.font = "20px system-ui, sans-serif";
-    x.textAlign = "center";
-    x.fillText("opendal.apache.org/community/contributors/" + c.id, W / 2 + pad, H * 2 + gap + pad * 1.57, W);
-    const blob = await new Promise((done) => out.toBlob(done, "image/png"));
-    if (!blob) return;
-    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: filename });
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    return saveCardPng(c.id, dark, filename, (x, side, left, top, scale) => {
+      x.drawImage(composite(c, side, env, scale), left, top, W, H);
+    });
   }
 
   function destroy() {

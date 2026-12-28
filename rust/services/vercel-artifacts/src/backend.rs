@@ -28,7 +28,6 @@ use super::writer::VercelArtifactsWriter;
 use opendal_core::raw::*;
 use opendal_core::*;
 
-#[doc = include_str!("docs.md")]
 use std::fmt::Debug;
 
 use super::VERCEL_ARTIFACTS_SCHEME;
@@ -111,6 +110,7 @@ impl Builder for VercelArtifactsBuilder {
             .config
             .endpoint
             .unwrap_or_else(|| "https://api.vercel.com".to_string());
+        validate_http_endpoint(&endpoint)?;
 
         let mut query = QueryPairsWriter::new("");
         if let Some(team_id) = self.config.team_id.as_deref() {

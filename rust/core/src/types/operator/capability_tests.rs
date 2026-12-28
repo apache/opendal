@@ -33,6 +33,7 @@ struct MockService {
     capability: Capability,
     calls: Arc<AtomicUsize>,
     checksum_hints: Arc<Mutex<Vec<(Operation, bool)>>>,
+    list: Option<fn(OpList) -> Result<MockLister>>,
 }
 
 impl Builder for MockService {
@@ -46,7 +47,7 @@ impl Builder for MockService {
 impl Service for MockService {
     type Reader = MockReader;
     type Writer = MockWriter;
-    type Lister = ();
+    type Lister = MockLister;
     type Deleter = MockDeleter;
     type Copier = MockCopier;
     type Composer = MockComposer;
@@ -98,9 +99,12 @@ impl Service for MockService {
         Ok(MockWriter)
     }
 
-    fn list(&self, _ctx: &OperationContext, _: &str, _: OpList) -> Result<Self::Lister> {
+    fn list(&self, _ctx: &OperationContext, _: &str, args: OpList) -> Result<Self::Lister> {
         self.calls.fetch_add(1, Ordering::Relaxed);
-        Ok(())
+        match self.list {
+            Some(list) => list(args),
+            None => Ok(MockLister(None)),
+        }
     }
 
     fn delete(&self, _ctx: &OperationContext) -> Result<Self::Deleter> {
@@ -691,6 +695,56 @@ async fn test_list() {
     assert!(op.list_with("path/").start_after("path/key").await.is_ok());
     assert!(op.list_with("path/").versions(true).await.is_ok());
     assert!(op.list_with("path/").deleted(true).await.is_ok());
+}
+
+struct MockLister(Option<Result<oio::Entry>>);
+
+impl oio::List for MockLister {
+    async fn next(&mut self) -> Result<Option<oio::Entry>> {
+        self.0.take().transpose()
+    }
+}
+
+#[cfg(feature = "blocking")]
+#[test]
+fn test_blocking_check_list_limit_and_errors() -> Result<()> {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let check = |list: fn(OpList) -> Result<MockLister>| {
+        let op = Operator::new(MockService {
+            capability: Capability::new().with_list(true),
+            list: Some(list),
+            ..Default::default()
+        })?;
+        let op = {
+            let _guard = rt.enter();
+            blocking::Operator::new(op)?
+        };
+        op.check()
+    };
+
+    let err = check(|args| {
+        assert_eq!(args.limit(), Some(1));
+        Err(Error::new(ErrorKind::NotFound, "opening list"))
+    })
+    .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::NotFound);
+
+    check(|_| {
+        let err = Error::new(ErrorKind::NotFound, "first entry");
+        Ok(MockLister(Some(Err(err))))
+    })?;
+    let err = check(|_| {
+        let err = Error::new(ErrorKind::PermissionDenied, "first entry");
+        Ok(MockLister(Some(Err(err))))
+    })
+    .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::PermissionDenied);
+
+    check(|_| Ok(MockLister(None)))?;
+    check(|_| {
+        let entry = oio::Entry::new("file", MetadataBuilder::file(1).build());
+        Ok(MockLister(Some(Ok(entry))))
+    })
 }
 
 /// `limit` is a backend hint, so it is not gated on a capability.

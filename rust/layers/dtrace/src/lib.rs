@@ -143,33 +143,9 @@ fn probe_cstring(value: &str) -> CString {
 /// # }
 /// ```
 ///
-/// Then you can use `readelf -n target/debug/examples/dtrace` to see the probes:
-///
-/// ```text
-/// Displaying notes found in: .note.stapsdt
-///   Owner                Data size        Description
-///   stapsdt              0x00000039       NT_STAPSDT (SystemTap probe descriptors)
-///     Provider: opendal
-///     Name: create_dir_start
-///     Location: 0x00000000000f8f05, Base: 0x0000000000000000, Semaphore: 0x00000000003649f8
-///     Arguments: -8@%rax
-///   stapsdt              0x00000037       NT_STAPSDT (SystemTap probe descriptors)
-///     Provider: opendal
-///     Name: create_dir_end
-///     Location: 0x00000000000f9284, Base: 0x0000000000000000, Semaphore: 0x00000000003649fa
-///     Arguments: -8@%rax
-///   stapsdt              0x0000003c       NT_STAPSDT (SystemTap probe descriptors)
-///     Provider: opendal
-///     Name: blocking_list_start
-///     Location: 0x00000000000f9487, Base: 0x0000000000000000, Semaphore: 0x0000000000364a28
-///     Arguments: -8@%rax
-///   stapsdt              0x0000003a       NT_STAPSDT (SystemTap probe descriptors)
-///     Provider: opendal
-///     Name: blocking_list_end
-///     Location: 0x00000000000f9546, Base: 0x0000000000000000, Semaphore: 0x0000000000364a2a
-///     Arguments: -8@%rax
-///   stapsdt              0x0000003c       NT_STAPSDT (SystemTap probe descriptors)
-/// ```
+/// On Linux, run `readelf -n` on the compiled binary and look for the
+/// `opendal` provider in `.note.stapsdt`. The example uses the `write_start`,
+/// `write_end`, `read_start`, and `read_end` probes.
 #[derive(Clone, Debug, Default)]
 #[non_exhaustive]
 pub struct DtraceLayer {}

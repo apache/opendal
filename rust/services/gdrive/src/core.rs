@@ -223,11 +223,6 @@ impl GdriveCore {
                 {
                     return None;
                 }
-                if let Some(latest_entry) = lookup_recent_entry(&recent_entries.entries, path)
-                    && latest_entry.expires_at > entry.expires_at
-                {
-                    return None;
-                }
                 if recent_entry_in_scope(scope_path, path, metadata.mode(), recursive) {
                     Some((path.clone(), metadata))
                 } else {
@@ -419,30 +414,36 @@ impl GdriveCore {
         ctx.http_transport().send(req).await
     }
 
-    // Update with content and metadata
-    pub async fn gdrive_patch_metadata_request(
+    pub async fn build_rename_request(
         &self,
         ctx: &OperationContext,
         source: &str,
         target: &str,
-    ) -> Result<Response<Buffer>> {
-        let source_file_id = match self.resolve_path(ctx, source).await? {
-            Some(id) => id,
-            None => self
-                .resolve_path_after_refresh(ctx, source)
-                .await?
-                .ok_or(Error::new(
+    ) -> Result<Request<Buffer>> {
+        // A cached ID can still refer to a file that has moved or been trashed.
+        let source_file_id = self
+            .resolve_path_after_refresh(ctx, source)
+            .await?
+            .ok_or_else(|| {
+                Error::new(
                     ErrorKind::NotFound,
                     format!("source path not found: {source}"),
-                ))?,
-        };
+                )
+            })?;
         let source_parent = get_parent(source);
         let source_parent_id = match self.resolve_path(ctx, source_parent).await? {
-            Some(id) => id,
-            None => self
-                .resolve_path_after_refresh(ctx, source_parent)
-                .await?
-                .expect("old parent must exist"),
+            Some(id) => Some(id),
+            None => self.resolve_path_after_refresh(ctx, source_parent).await?,
+        };
+        let Some(source_parent_id) = source_parent_id else {
+            // The source lookup may have repopulated the index after a concurrent delete.
+            self.path_index
+                .invalidate_file_if_matches(source, &source_file_id)
+                .await;
+            return Err(Error::new(
+                ErrorKind::NotFound,
+                format!("source parent not found: {source_parent}"),
+            ));
         };
 
         let target_parent_id = self.ensure_dir(ctx, get_parent(target)).await?;
@@ -463,9 +464,7 @@ impl GdriveCore {
             .body(Buffer::from(Bytes::from(metadata.to_string())))
             .map_err(new_request_build_error)?;
 
-        let req = self.auth.sign(ctx, req).await?;
-
-        ctx.http_transport().send(req).await
+        self.auth.sign(ctx, req).await
     }
 
     pub async fn gdrive_trash(
@@ -623,7 +622,7 @@ impl GdriveCore {
         let req = Request::put(session_uri)
             .header(header::CONTENT_TYPE, "application/octet-stream")
             .header(header::CONTENT_LENGTH, body.len())
-            .header(header::CONTENT_RANGE, range.to_header())
+            .header(header::CONTENT_RANGE, range.to_header()?)
             .extension(Operation::Write)
             .extension(ServiceOperation("UploadResumableChunk"))
             .body(body)
@@ -1175,6 +1174,69 @@ mod tests {
         let uris = transport.uris.lock().unwrap();
         assert_eq!(uris.len(), 1);
         assert!(uris[0].contains("pageToken=a%26b"), "{}", uris[0]);
+    }
+
+    #[tokio::test]
+    async fn test_rename_source_parent_disappears() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct Lookup {
+            core: Arc<GdriveCore>,
+            requests: Arc<AtomicUsize>,
+        }
+
+        impl HttpTransport for Lookup {
+            async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
+                assert_eq!(
+                    req.method(),
+                    http::Method::GET,
+                    "must not modify the target"
+                );
+                let query = req.uri().query().unwrap();
+                let body = match self.requests.fetch_add(1, Ordering::Relaxed) {
+                    0 => {
+                        assert!(query.contains("container"));
+                        r#"{"files":[{"id":"d","name":"container","mimeType":"application/vnd.google-apps.folder"}]}"#
+                    }
+                    1 => {
+                        assert!(query.contains("source"));
+                        // A concurrent delete invalidates the parent before the source lookup returns.
+                        self.core.invalidate_dir_id("container/").await;
+                        r#"{"files":[{"id":"f","name":"source","mimeType":"text/plain"}]}"#
+                    }
+                    _ => {
+                        assert!(query.contains("container"));
+                        r#"{"files":[]}"#
+                    }
+                };
+                Ok(Response::new(HttpBody::new(
+                    futures::stream::iter([Ok(Buffer::from(body))]),
+                    Some(body.len() as u64),
+                )))
+            }
+        }
+
+        let core = Arc::new(mock_gdrive_core());
+        core.cache_file_id("target", "existing").await;
+        let requests = Arc::new(AtomicUsize::new(0));
+        let ctx = OperationContext::new().with_http_transport(HttpTransporter::new(Lookup {
+            core: core.clone(),
+            requests: requests.clone(),
+        }));
+        let backend = crate::backend::GdriveBackend { core: core.clone() };
+        let err = backend
+            .rename(&ctx, "container/source", "target", OpRename::new())
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::NotFound);
+        // The initial parent lookup and its refresh must both observe the deletion.
+        assert_eq!(requests.load(Ordering::Relaxed), 4);
+
+        let err = core
+            .gdrive_copy(&ctx, "container/source", "target")
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::NotFound);
     }
 
     fn mock_gdrive_core() -> GdriveCore {

@@ -23,6 +23,8 @@
 // - Back: Original OpenDAL release-barcode stripe, First mark (first contribution), Shaped module chips,
 //   mirrored engraving watermark, and footer hallmark.
 
+import { saveCardPng } from "./card.js";
+
 export const W = 1000;
 export const H = 631;
 export const R = 32;
@@ -332,9 +334,7 @@ function drawContours(x, field, opts) {
       }
     }
     const lift = l / N;
-    x.strokeStyle = opts.mono
-      ? `rgba(255,0,0,${(index ? 0.85 : 0.42) * opts.alpha})`
-      : index
+    x.strokeStyle = index
       ? `rgba(${opts.line},${(0.16 + 0.09 * lift) * opts.alpha})`
       : `rgba(${opts.line},${(0.055 + 0.045 * lift) * opts.alpha})`;
     x.lineWidth = index ? 1.25 : 0.85;
@@ -342,7 +342,7 @@ function drawContours(x, field, opts) {
   }
 }
 
-function drawEngraving(x, c, back, C, monoRed = false) {
+function drawEngraving(x, c, back, C) {
   const rand = rng("engraving/" + c.id);
   const cx = 735 + rand() * 38;
   const cy = 278 + rand() * 28;
@@ -352,9 +352,7 @@ function drawEngraving(x, c, back, C, monoRed = false) {
     x.scale(-1, 1);
   }
   x.translate(cx, cy);
-  x.strokeStyle = monoRed
-    ? `rgba(255,0,0,${back ? 0.28 : 0.90})`
-    : `rgba(${C.line},${back ? 0.11 : 0.36})`;
+  x.strokeStyle = `rgba(${C.line},${back ? 0.11 : 0.36})`;
   x.lineWidth = 1.6;
   const count = 7 + Math.floor(rand() * 5);
   x.beginPath();
@@ -565,14 +563,13 @@ function paintRedMaskFromLayer(maskCtx, sourceCanvas) {
 
 function paintCardArtwork(ctx, card, field, usesTerrain, C, isBack, scale) {
   if (!usesTerrain) {
-    drawEngraving(ctx, card, isBack, C, false);
+    drawEngraving(ctx, card, isBack, C);
   } else {
     const o = makeCanvas(Math.round(W * scale), Math.round(H * scale));
     drawContours(o.ctx, field, {
       alpha: isBack ? 0.42 : 0.9,
       mirror: isBack,
       line: C.line,
-      mono: false,
     });
     o.ctx.globalCompositeOperation = "destination-in";
     const g = isBack
@@ -817,15 +814,6 @@ export function drawBackCanvases(card, finish, releaseCount, releaseSpan = [], s
   };
 }
 
-export function drawCardCanvases(card, finish, releaseCount, assets, releaseSpan = [], opts = {}) {
-  const front = drawFrontCanvases(card, finish, releaseCount, assets, opts);
-  const back = drawBackCanvases(card, finish, releaseCount, releaseSpan, front, {
-    ...opts,
-    featherWatermark: assets?.featherWatermark ?? null,
-  });
-  return { ...front, ...back };
-}
-
 export function buildThreeTextures(THREE, card, finish, releaseCount, assets, releaseSpan = []) {
   const scale = 1.5;
   const front = drawFrontCanvases(card, finish, releaseCount, assets, { scale, includeMask: true });
@@ -864,55 +852,7 @@ export function buildThreeTextures(THREE, card, finish, releaseCount, assets, re
       if (!backCanvases) {
         backCanvases = drawBackCanvases(card, finish, releaseCount, releaseSpan, front, backOpts);
       }
-      const k = 2;
-      const pad = 80;
-      const gap = 56;
-      const out = document.createElement("canvas");
-      out.width = (W + pad * 2) * k;
-      out.height = (H * 2 + gap + pad * 2) * k;
-      const x = out.getContext("2d");
-      x.scale(k, k);
-      const dark = finish.mode === "dark";
-      x.fillStyle = dark ? "#0a0d11" : "#f6f8fa";
-      x.fillRect(0, 0, W + pad * 2, H * 2 + gap + pad * 2);
-
-      const faces = [
-        [front.frontBase, front.frontTopo, front.frontInk],
-        [backCanvases.backBase, backCanvases.backInk],
-      ];
-      faces.forEach((layers, side) => {
-        const y = pad + side * (H + gap);
-        x.save();
-        x.shadowColor = dark ? "rgba(0,0,0,.6)" : "rgba(10,13,17,.22)";
-        x.shadowBlur = 60;
-        x.shadowOffsetY = 28;
-        rrect(x, pad, y, W, H, R);
-        x.fillStyle = dark ? "#0a0d11" : "#d4dbe3";
-        x.fill();
-        x.restore();
-
-        x.save();
-        rrect(x, pad, y, W, H, R);
-        x.clip();
-        for (const layer of layers) x.drawImage(layer, pad, y, W, H);
-        x.restore();
-      });
-
-      x.fillStyle = dark ? "#a1acb9" : "#475569";
-      x.font = "20px system-ui, sans-serif";
-      x.textAlign = "center";
-      x.fillText(`opendal.apache.org/community/contributors/${card.id}`, W / 2 + pad, H * 2 + gap + pad * 1.57, W);
-
-      const blob = await new Promise((done) => out.toBlob(done, "image/png"));
-      if (!blob) return;
-      const a = Object.assign(document.createElement("a"), {
-        href: URL.createObjectURL(blob),
-        download: filename || `opendal-card-${card.id}.png`,
-      });
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      return saveTexturePng(card.id, finish.mode === "dark", filename, front, backCanvases);
     },
     dispose() {
       this.tBase?.dispose();
@@ -1023,53 +963,19 @@ export async function exportBothFacesPng(card, finish, releaseCount, assets, rel
     scale: 2,
     featherWatermark: assets?.featherWatermark ?? null,
   });
-  const k = 2;
-  const pad = 80;
-  const gap = 56;
-  const out = document.createElement("canvas");
-  out.width = (W + pad * 2) * k;
-  out.height = (H * 2 + gap + pad * 2) * k;
-  const x = out.getContext("2d");
-  x.scale(k, k);
-  const dark = finish.id === "dark";
-  x.fillStyle = dark ? "#0a0d11" : "#f6f8fa";
-  x.fillRect(0, 0, W + pad * 2, H * 2 + gap + pad * 2);
+  return saveTexturePng(card.id, finish.id === "dark", filename, front, back);
+}
 
+function saveTexturePng(cardId, dark, filename, front, back) {
   const faces = [
     [front.frontBase, front.frontTopo, front.frontInk],
     [back.backBase, back.backInk],
   ];
-  faces.forEach((layers, side) => {
-    const y = pad + side * (H + gap);
+  return saveCardPng(cardId, dark, filename || `opendal-card-${cardId}.png`, (x, side, left, top) => {
     x.save();
-    x.shadowColor = dark ? "rgba(0,0,0,.6)" : "rgba(10,13,17,.22)";
-    x.shadowBlur = 60;
-    x.shadowOffsetY = 28;
-    rrect(x, pad, y, W, H, R);
-    x.fillStyle = dark ? "#0a0d11" : "#d4dbe3";
-    x.fill();
-    x.restore();
-
-    x.save();
-    rrect(x, pad, y, W, H, R);
+    rrect(x, left, top, W, H, R);
     x.clip();
-    for (const layer of layers) x.drawImage(layer, pad, y, W, H);
+    for (const layer of faces[side]) x.drawImage(layer, left, top, W, H);
     x.restore();
   });
-
-  x.fillStyle = dark ? "#a1acb9" : "#475569";
-  x.font = "20px system-ui, sans-serif";
-  x.textAlign = "center";
-  x.fillText(`opendal.apache.org/community/contributors/${card.id}`, W / 2 + pad, H * 2 + gap + pad * 1.57, W);
-
-  const blob = await new Promise((done) => out.toBlob(done, "image/png"));
-  if (!blob) return;
-  const a = Object.assign(document.createElement("a"), {
-    href: URL.createObjectURL(blob),
-    download: filename || `opendal-card-${card.id}.png`,
-  });
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }

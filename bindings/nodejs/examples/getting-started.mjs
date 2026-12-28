@@ -21,10 +21,8 @@
 import { Operator } from 'opendal'
 
 async function main() {
-  // Configure a service, then build an operator from it.
-  const op = new Operator('memory')
+  const op = Operator.fromUri('memory://')
 
-  // The same verbs work on every service.
   await op.write('hello.txt', 'Hello, World!')
 
   const bs = await op.read('hello.txt') // returns a Buffer

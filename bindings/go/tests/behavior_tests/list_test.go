@@ -166,6 +166,7 @@ func testListNonExistDir(ctx context.Context, assert *require.Assertions, op *op
 	assert.Nil(err)
 	defer obs.Close()
 	assert.False(obs.Next(ctx), "dir should only return empty")
+	assert.Nil(obs.Error())
 }
 
 func testListSubDir(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {

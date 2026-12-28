@@ -626,7 +626,6 @@ pub fn build_proppatch_request(
 ) -> String {
     let mut writer = Writer::new(Cursor::new(Vec::new()));
 
-    // Write XML declaration
     writer
         .write_event(Event::Decl(quick_xml::events::BytesDecl::new(
             "1.0",
@@ -635,7 +634,6 @@ pub fn build_proppatch_request(
         )))
         .expect("write xml decl");
 
-    // Write <D:propertyupdate> with namespace declarations
     let mut propertyupdate = BytesStart::new("D:propertyupdate");
     propertyupdate.push_attribute(("xmlns:D", "DAV:"));
     propertyupdate.push_attribute((
@@ -646,17 +644,14 @@ pub fn build_proppatch_request(
         .write_event(Event::Start(propertyupdate))
         .expect("write propertyupdate");
 
-    // Write <D:set>
     writer
         .write_event(Event::Start(BytesStart::new("D:set")))
         .expect("write set");
 
-    // Write <D:prop>
     writer
         .write_event(Event::Start(BytesStart::new("D:prop")))
         .expect("write prop");
 
-    // Write each user metadata property
     for (key, value) in user_metadata {
         // Note: key needs to be escaped for XML tag name, value is handled by BytesText
         let escaped_key = escape(key);
@@ -673,7 +668,6 @@ pub fn build_proppatch_request(
             .expect("write prop end");
     }
 
-    // Close tags
     writer
         .write_event(Event::End(BytesEnd::new("D:prop")))
         .expect("write prop end");

@@ -111,8 +111,6 @@ impl HfWriter {
     ///
     /// 1. Commit data to XET CAS (may already be done by `stream.finish()`)
     /// 2. Register the file via git LFS commit or bucket batch API
-    ///
-    /// Retries on transient CAS propagation delays.
     async fn commit(&mut self, file_info: &XetFileInfo) -> Result<Metadata> {
         // Finalize the XET CAS upload. May return AlreadyCompleted
         // if stream.finish() already committed internally.

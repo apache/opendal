@@ -101,9 +101,6 @@ class AsyncListTest extends BehaviorTestBase {
         asyncOp().removeAll(parentPath).join();
     }
 
-    /**
-     * List empty dir should return nothing.
-     */
     @Test
     public void testListEmptyDir() {
         final String dir = String.format("%s/", UUID.randomUUID());
@@ -290,9 +287,10 @@ class AsyncListTest extends BehaviorTestBase {
         ListOptions options =
                 ListOptions.builder().startAfter(filesToCreate.get(2)).build();
         List<Entry> entries = asyncOp().list(dir, options).join();
-        List<String> actual = entries.stream().map(Entry::getPath).sorted().collect(Collectors.toList());
-
-        assertThat(actual).containsAnyElementsOf(filesToCreate.subList(3, 5));
+        assertThat(entries)
+                .extracting(Entry::getPath)
+                .filteredOn(path -> !path.equals(dir))
+                .containsExactlyInAnyOrderElementsOf(filesToCreate.subList(3, 5));
         asyncOp().removeAll(dir).join();
     }
 
@@ -310,7 +308,16 @@ class AsyncListTest extends BehaviorTestBase {
         ListOptions options = ListOptions.builder().versions(true).build();
         List<Entry> entries = asyncOp().list(dir, options).join();
 
-        assertThat(entries).isNotEmpty();
+        assertThat(entries)
+                .filteredOn(entry -> !entry.getPath().equals(dir))
+                .hasSize(2)
+                .allSatisfy(entry -> {
+                    assertThat(entry.getPath()).isEqualTo(path);
+                    assertThat(entry.getMetadata().isFile()).isTrue();
+                    assertThat(entry.getMetadata().getVersion()).isNotEmpty();
+                })
+                .extracting(entry -> entry.getMetadata().getVersion())
+                .doesNotHaveDuplicates();
         asyncOp().removeAll(dir).join();
     }
 

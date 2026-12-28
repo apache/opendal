@@ -22,12 +22,8 @@ use ::opendal as od;
 use ext_php_rs::binary::Binary;
 use ext_php_rs::builders::ClassBuilder;
 use ext_php_rs::class::RegisteredClass;
-use ext_php_rs::convert::FromZval;
-use ext_php_rs::describe::abi::Str;
 use ext_php_rs::exception::PhpException;
-use ext_php_rs::flags::DataType;
 use ext_php_rs::prelude::*;
-use ext_php_rs::types::Zval;
 use ext_php_rs::zend::ce;
 
 static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
@@ -45,7 +41,14 @@ pub struct Operator(od::blocking::Operator);
 #[php(change_method_case = "none")]
 impl Operator {
     pub fn __construct(scheme: String, config: HashMap<String, String>) -> PhpResult<Self> {
-        let op = od::Operator::via_iter(scheme, config).map_err(format_php_err)?;
+        Self::from_uri(scheme, config)
+    }
+
+    /// Create an operator from a trusted URI and optional string options.
+    /// Explicit options override matching query keys.
+    #[php(defaults(config = HashMap::new()))]
+    pub fn from_uri(uri: String, config: HashMap<String, String>) -> PhpResult<Self> {
+        let op = od::Operator::from_uri((uri, config)).map_err(format_php_err)?;
 
         let handle = RUNTIME.handle();
         let _enter = handle.enter();
@@ -172,14 +175,6 @@ impl Metadata {
 #[php_class]
 #[php(name = "OpenDAL\\EntryMode")]
 pub struct EntryMode(od::EntryMode);
-
-impl<'b> FromZval<'b> for EntryMode {
-    const TYPE: DataType = DataType::Object(Str::new("OpenDAL\\EntryMode"));
-
-    fn from_zval(zval: &'b Zval) -> Option<Self> {
-        zval.object().and_then(|obj| obj.get_property("mode").ok())
-    }
-}
 
 #[php_impl]
 #[php(change_method_case = "none")]

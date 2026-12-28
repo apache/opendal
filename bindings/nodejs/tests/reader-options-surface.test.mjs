@@ -38,7 +38,6 @@ const FROZEN_MEMBERS = [
   ['concurrent?: number', 4, 'concurrent', null],
   ['chunk?: number', 3, 'chunk', null],
   ['prefetch?: number', 2, 'prefetch', null],
-  ['gap?: bigint', 1n, 'gap', null],
   ['ifMatch?: string', '"etag"', 'if_match', 'readWithIfMatch'],
   ['ifNoneMatch?: string', '"etag"', 'if_none_match', 'readWithIfNoneMatch'],
   ['ifModifiedSince?: string', new Date(0).toISOString(), 'if_modified_since', 'readWithIfModifiedSince'],
@@ -112,7 +111,7 @@ describe('ReaderOptions keeps its historical surface', () => {
   }
 
   for (const [method, open] of READERS) {
-    test(`${method} reads with chunk, concurrent, and prefetch, and accepts valid chunk and gap`, async () => {
+    test(`${method} reads with chunk, concurrent, and prefetch`, async () => {
       // Which `concurrent` and `prefetch` reach core is not observable on
       // memory; the generator test `test_reader_options_conversion` pins
       // their conversion.
@@ -126,9 +125,6 @@ describe('ReaderOptions keeps its historical surface', () => {
         const reader = await open(op, missing, options)
         await expect(readAll(reader)).rejects.toThrowError(/^NotFound \(permanent\) at read\b/)
       }
-      // Valid `gap` values leave this single-range read unchanged.
-      assert.equal(await readAll(await open(op, file, { gap: 0n })), content)
-      assert.equal(await readAll(await open(op, file, { gap: 1n })), content)
     })
 
     test(`${method} with chunk trusts contentLengthHint instead of stating the file`, async () => {

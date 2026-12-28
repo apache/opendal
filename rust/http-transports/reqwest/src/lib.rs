@@ -323,7 +323,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_install_default_is_lazy() {
+    fn install_default_does_not_require_a_runtime() {
         install_default();
     }
 

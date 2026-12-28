@@ -1,19 +1,42 @@
 ---
 title: Connecting to your storage
 sidebar_label: Connecting to your storage
-description: Build an OpenDAL operator for any backend — typed builders, key-value config, URIs, credentials, and feature flags.
+description: Build an OpenDAL operator for any backend — URIs, typed builders, key-value config, credentials, and feature flags.
 ---
 
 # Connecting to your storage
 
-Switching backends is a configuration change, not a code change. This page
-covers the ways to build an operator and the things that trip people up:
-feature flags and credentials. For the configuration keys of a specific service,
-see [Services](/services).
+The URI scheme selects the storage service. See [Services](/services) for
+the configuration keys each service accepts.
+
+## From a URI
+
+```rust
+use opendal::Operator;
+
+let op = Operator::from_uri("memory://")?;
+```
+
+Use `s3://my-bucket/reports?region=us-west-2` for S3 and `memory://` for tests.
+Each call with `memory://` creates a fresh store. Reuse the operator to share
+files within a test.
+
+The default `auto-register-services` feature registers enabled services before
+`main`. If you disable it, call `opendal::install_default()` before using
+`Operator::from_uri`.
+
+Only pass trusted URIs and options. Extra options override matching query keys
+but leave other keys active. Keep secrets out of URIs that may appear in logs.
+
+With OpenDAL 0.60 or later, use [capability overrides](../04-specifications/04-operator-configuration.mdx#capability-overrides)
+to test how your code handles a missing capability. For example,
+`memory:///?layers=capability_override&layer.capability_override.overrides=write_with_if_not_exists=false`
+disables conditional writes with `if_not_exists`. Test service-specific behavior
+against the actual service.
 
 ## Enable the service feature
 
-Every service is behind a `services-*` Cargo feature. Enable the ones you use:
+Enable the features for the services you use beyond memory:
 
 ```toml
 [dependencies]
@@ -24,9 +47,9 @@ The in-memory service is always available; every other service needs its
 `services-*` feature. Forgetting the feature is the most common reason a service
 "doesn't exist" at compile time.
 
-## Build an operator
+## Build an operator with a builder or map {#build-an-operator}
 
-### From a typed builder (recommended)
+### From a typed builder
 
 Each service has a builder with checked, discoverable options:
 
@@ -64,17 +87,6 @@ let cfg = HashMap::from([
 ]);
 
 let op = Operator::from_iter::<services::S3>(cfg)?;
-```
-
-### From a URI
-
-Registered services can be constructed from a URI, with the scheme selecting the
-backend at runtime:
-
-```rust
-use opendal::Operator;
-
-let op = Operator::from_uri("memory://")?;
 ```
 
 Use `Operator::via_iter(scheme, pairs)` for the same runtime-selected

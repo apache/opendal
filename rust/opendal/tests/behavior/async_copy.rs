@@ -367,10 +367,6 @@ pub async fn test_copy_overwrite(op: Operator) -> Result<()> {
 
 /// Copy with if_not_exists to a new file should succeed.
 pub async fn test_copy_with_if_not_exists_to_new_file(op: Operator) -> Result<()> {
-    if !op.info().capability().copy_with_if_not_exists() {
-        return Ok(());
-    }
-
     let source_path = uuid::Uuid::new_v4().to_string();
     let (source_content, _) = gen_bytes(op.info().capability());
 
@@ -400,10 +396,6 @@ pub async fn test_copy_with_if_not_exists_to_new_file(op: Operator) -> Result<()
 
 /// Copy with if_not_exists to an existing file should fail.
 pub async fn test_copy_with_if_not_exists_to_existing_file(op: Operator) -> Result<()> {
-    if !op.info().capability().copy_with_if_not_exists() {
-        return Ok(());
-    }
-
     let source_path = uuid::Uuid::new_v4().to_string();
     let (source_content, _) = gen_bytes(op.info().capability());
 
@@ -442,10 +434,6 @@ pub async fn test_copy_with_if_not_exists_to_existing_file(op: Operator) -> Resu
 
 /// Copy with if_match matching the destination ETag should overwrite it.
 pub async fn test_copy_with_if_match_match(op: Operator) -> Result<()> {
-    if !op.info().capability().copy_with_if_match() {
-        return Ok(());
-    }
-
     let source_path = uuid::Uuid::new_v4().to_string();
     let (source_content, _) = gen_bytes(op.info().capability());
     op.write(&source_path, source_content.clone()).await?;
@@ -482,10 +470,6 @@ pub async fn test_copy_with_if_match_match(op: Operator) -> Result<()> {
 
 /// Copy with if_match not matching the destination ETag should fail.
 pub async fn test_copy_with_if_match_mismatch(op: Operator) -> Result<()> {
-    if !op.info().capability().copy_with_if_match() {
-        return Ok(());
-    }
-
     let source_path = uuid::Uuid::new_v4().to_string();
     let (source_content, _) = gen_bytes(op.info().capability());
     op.write(&source_path, source_content.clone()).await?;
@@ -655,10 +639,6 @@ pub async fn test_copy_if_not_changed(op: Operator) -> Result<()> {
 
 /// Copy with source_version should copy a specific source version to a new file.
 pub async fn test_copy_with_source_version_to_new_file(op: Operator) -> Result<()> {
-    if !op.info().capability().copy_with_source_version() {
-        return Ok(());
-    }
-
     let source_path = uuid::Uuid::new_v4().to_string();
     let (source_content, _) = gen_bytes(op.info().capability());
     let (new_content, _) = gen_bytes(op.info().capability());
@@ -696,10 +676,6 @@ pub async fn test_copy_with_source_version_to_new_file(op: Operator) -> Result<(
 
 /// Copy with source_version should allow copying a specific source version to itself.
 pub async fn test_copy_with_source_version_to_same_file(op: Operator) -> Result<()> {
-    if !op.info().capability().copy_with_source_version() {
-        return Ok(());
-    }
-
     let source_path = uuid::Uuid::new_v4().to_string();
     let (source_content, _) = gen_bytes(op.info().capability());
     let (new_content, _) = gen_bytes(op.info().capability());
@@ -845,7 +821,7 @@ pub async fn test_copier_completion(op: Operator) -> Result<()> {
     Ok(())
 }
 
-/// Aborting a copier should be explicit and idempotent for completed one-shot copies.
+/// Aborting a pending copier stops progress and prevents completion.
 pub async fn test_copier_abort(op: Operator) -> Result<()> {
     let source_path = uuid::Uuid::new_v4().to_string();
     let (source_content, _) = gen_bytes(op.info().capability());
@@ -855,6 +831,12 @@ pub async fn test_copier_abort(op: Operator) -> Result<()> {
     let target_path = uuid::Uuid::new_v4().to_string();
     let mut copier = op.copier(&source_path, &target_path).await?;
     copier.abort().await?;
+    assert!(copier.next().await?.is_none());
+    assert!(futures::StreamExt::next(&mut copier).await.is_none());
+    copier
+        .close()
+        .await
+        .expect_err("an aborted copier cannot close");
 
     op.delete(&source_path).await.expect("delete must succeed");
     let _ = op.delete(&target_path).await;

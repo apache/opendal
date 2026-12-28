@@ -25,6 +25,7 @@ use std::fmt::Debug;
 
 use http::Uri;
 use http::response::Parts;
+use opendal_core::raw::RedactedEndpoint;
 use opendal_core::{Error, ErrorKind, Result};
 
 /// Configuration parsed from Azure storage connection string.
@@ -52,10 +53,13 @@ impl Debug for AzureStorageConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AzureStorageConfig")
             .field("account_name", &self.account_name)
-            .field("endpoint", &self.endpoint)
+            .field("endpoint", &self.endpoint.as_deref().map(RedactedEndpoint))
             .field("client_id", &self.client_id)
             .field("tenant_id", &self.tenant_id)
-            .field("authority_host", &self.authority_host)
+            .field(
+                "authority_host",
+                &self.authority_host.as_deref().map(RedactedEndpoint),
+            )
             .finish_non_exhaustive()
     }
 }
@@ -166,7 +170,7 @@ fn parse_connection_string(conn_str: &str) -> Result<HashMap<String, String>> {
         .map(|field| {
             let (key, value) = field.trim().split_once('=').ok_or(Error::new(
                 ErrorKind::ConfigInvalid,
-                format!("Invalid connection string, expected '=' in field: {field}"),
+                "Invalid connection string, expected '=' in field",
             ))?;
             Ok((key.to_string(), value.to_string()))
         })
@@ -276,7 +280,7 @@ fn collect_endpoint_from_parts(
     if protocol != "http" && protocol != "https" {
         return Err(Error::new(
             ErrorKind::ConfigInvalid,
-            format!("Invalid DefaultEndpointsProtocol: {protocol}"),
+            "Invalid DefaultEndpointsProtocol",
         ));
     }
 
@@ -362,7 +366,6 @@ mod tests {
 
     #[test]
     fn test_azure_config_from_connection_string() {
-        #[allow(unused_mut)]
         let mut test_cases = vec![
             ("minimal fields",
                 (AzureStorageService::Blob, "BlobEndpoint=https://testaccount.blob.core.windows.net/"),
@@ -570,7 +573,7 @@ mod tests {
             let actual = azure_config_from_connection_string(conn_str, storage);
 
             if let Some(expected) = expected {
-                assert_azure_storage_config_eq(&actual.expect(name), &expected, name);
+                assert_eq!(actual.expect(name), expected, "{name}");
             } else {
                 assert!(actual.is_err(), "Expected error for case: {name}");
             }
@@ -612,29 +615,5 @@ mod tests {
             .unwrap();
         let expected = "https://foo.bar/path?foo=foo&bar=bar";
         assert_eq!(censor_sas_uri(&uri), expected);
-    }
-
-    /// Helper function to compare AzureStorageConfig fields manually.
-    fn assert_azure_storage_config_eq(
-        actual: &AzureStorageConfig,
-        expected: &AzureStorageConfig,
-        name: &str,
-    ) {
-        assert_eq!(
-            actual.account_name, expected.account_name,
-            "account_name mismatch: {name}"
-        );
-        assert_eq!(
-            actual.account_key, expected.account_key,
-            "account_key mismatch: {name}"
-        );
-        assert_eq!(
-            actual.endpoint, expected.endpoint,
-            "endpoint mismatch: {name}"
-        );
-        assert_eq!(
-            actual.sas_token, expected.sas_token,
-            "sas_token mismatch: {name}"
-        );
     }
 }

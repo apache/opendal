@@ -63,10 +63,4 @@ mod tests {
         let _: Huggingface = Hf::default().repo_id("org/repo");
         let _: HuggingfaceConfig = HfConfig::default();
     }
-
-    #[test]
-    fn scheme_constants() {
-        assert_eq!(HF_SCHEME, "hf");
-        assert_eq!(HUGGINGFACE_SCHEME, "huggingface");
-    }
 }

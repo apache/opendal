@@ -17,6 +17,7 @@
 
 use std::fmt::Debug;
 
+use opendal_core::raw::RedactedEndpoint;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -41,6 +42,7 @@ pub struct GoosefsConfig {
     /// For single master: `"10.0.0.1:9200"`
     /// For HA (comma-separated): `"10.0.0.1:9200,10.0.0.2:9200,10.0.0.3:9200"`
     ///
+    /// Master addresses must not contain userinfo, queries, or fragments.
     /// When multiple addresses are provided, the client uses
     /// `PollingMasterInquireClient` to discover the Primary Master automatically.
     ///
@@ -94,7 +96,10 @@ impl Debug for GoosefsConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("GoosefsConfig")
             .field("root", &self.root)
-            .field("master_addr", &self.master_addr)
+            .field(
+                "master_addr",
+                &self.master_addr.as_deref().map(RedactedEndpoint),
+            )
             .field("block_size", &self.block_size)
             .field("chunk_size", &self.chunk_size)
             .field("write_type", &self.write_type)

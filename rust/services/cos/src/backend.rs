@@ -182,12 +182,13 @@ impl Builder for CosBuilder {
         debug!("backend use bucket {}", bucket);
 
         let uri = match &self.config.endpoint {
-            Some(endpoint) => endpoint.parse::<Uri>().map_err(|err| {
-                Error::new(ErrorKind::ConfigInvalid, "endpoint is invalid")
-                    .with_context("service", COS_SCHEME)
-                    .with_context("endpoint", endpoint)
-                    .set_source(err)
-            }),
+            Some(endpoint) => {
+                validate_http_endpoint(endpoint)?;
+                endpoint.parse::<Uri>().map_err(|_| {
+                    Error::new(ErrorKind::ConfigInvalid, "endpoint is invalid")
+                        .with_context("service", COS_SCHEME)
+                })
+            }
             None => Err(Error::new(ErrorKind::ConfigInvalid, "endpoint is empty")
                 .with_context("service", COS_SCHEME)),
         }?;
@@ -572,7 +573,6 @@ fn build_endpoint(uri: &Uri, bucket: &str) -> Result<String> {
     let host = uri.host().ok_or_else(|| {
         Error::new(ErrorKind::ConfigInvalid, "endpoint host is empty")
             .with_context("service", COS_SCHEME)
-            .with_context("endpoint", uri.to_string())
     })?;
 
     // If the endpoint already carries the bucket as its leftmost label, don't add it twice.
@@ -757,5 +757,16 @@ mod tests {
                 "expected an error for {raw}"
             );
         }
+    }
+
+    #[test]
+    fn build_rejects_endpoint_credentials() {
+        let err = CosBuilder::default()
+            .bucket("examplebucket-1250000000")
+            .endpoint("https://test-user:{{PASSWORD_5pjqqgs9}}@cos.example.com")
+            .build()
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        assert!(!format!("{err} {err:?}").contains("secret"));
     }
 }

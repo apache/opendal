@@ -14,13 +14,14 @@ backend supports.
 
 In the Go binding, layers are configured when you build the operator by passing
 options to `NewOperator` after the `OperatorOptions` map. Two layers are
-exposed: retry and timeout.
+exposed: retry and timeout. For S3, use your bucket and region and
+[configure credentials](./03-connecting.md#credentials).
 
 ```go
 import "time"
 
 op, err := opendal.NewOperator(
-	s3.Scheme,
+	"s3",
 	opendal.OperatorOptions{"bucket": "my-bucket", "region": "us-east-1"},
 	opendal.WithTimeout(10*time.Second, 60*time.Second),
 	opendal.WithRetry(opendal.RetryMaxTimes(3)),

@@ -509,7 +509,7 @@ where
 struct ConcurrentLimitWrapper<R, S: ConcurrentLimitSemaphore> {
     inner: R,
     semaphore: S,
-    // Hold this permit until the wrapped operation body is dropped.
+    // Hold this permit until the wrapped operation finishes or is dropped.
     permit: Option<S::Permit>,
 }
 
@@ -534,6 +534,16 @@ impl<R, S: ConcurrentLimitSemaphore> ConcurrentLimitWrapper<R, S> {
         if self.permit.is_none() {
             self.permit = Some(self.semaphore.acquire().await);
         }
+    }
+
+    /// Release the permit once the operation has finished successfully.
+    ///
+    /// A failed close or abort keeps the permit because the caller can retry it.
+    fn release_on_success<T>(&mut self, result: Result<T>) -> Result<T> {
+        if result.is_ok() {
+            self.permit = None;
+        }
+        result
     }
 }
 
@@ -564,12 +574,14 @@ where
 
     async fn close(&mut self) -> Result<Metadata> {
         self.acquire().await;
-        self.inner.close().await
+        let result = self.inner.close().await;
+        self.release_on_success(result)
     }
 
     async fn abort(&mut self) -> Result<()> {
         self.acquire().await;
-        self.inner.abort().await
+        let result = self.inner.abort().await;
+        self.release_on_success(result)
     }
 }
 
@@ -594,7 +606,8 @@ where
 
     async fn close(&mut self) -> Result<()> {
         self.acquire().await;
-        self.inner.close().await
+        let result = self.inner.close().await;
+        self.release_on_success(result)
     }
 }
 
@@ -609,12 +622,14 @@ where
 
     async fn close(&mut self) -> Result<Metadata> {
         self.acquire().await;
-        self.inner.close().await
+        let result = self.inner.close().await;
+        self.release_on_success(result)
     }
 
     async fn abort(&mut self) -> Result<()> {
         self.acquire().await;
-        self.inner.abort().await
+        let result = self.inner.abort().await;
+        self.release_on_success(result)
     }
 }
 
@@ -629,7 +644,8 @@ where
 
     async fn close(&mut self) -> Result<Metadata> {
         self.acquire().await;
-        self.inner.close().await
+        let result = self.inner.close().await;
+        self.release_on_success(result)
     }
 }
 
@@ -799,6 +815,30 @@ mod tests {
         assert!(op.stat("source").now_or_never().unwrap().is_ok());
         assert!(op.create_dir("dir/").now_or_never().unwrap().is_ok());
         assert!(op.delete("source").now_or_never().unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn finished_writer_and_deleter_release_permits() {
+        let op = Operator::new(services::Memory::default())
+            .unwrap()
+            .layer(ConcurrentLimitLayer::new(1));
+
+        let mut writer = op.writer("file").await.unwrap();
+        writer.write("data").await.unwrap();
+        assert!(op.stat("file").now_or_never().is_none());
+        writer.close().await.unwrap();
+        assert!(op.stat("file").now_or_never().unwrap().is_ok());
+
+        let mut aborted = op.writer("aborted").await.unwrap();
+        aborted.write("data").await.unwrap();
+        aborted.abort().await.unwrap();
+        assert!(op.stat("file").now_or_never().unwrap().is_ok());
+
+        let mut deleter = op.deleter().await.unwrap();
+        deleter.delete("file").await.unwrap();
+        assert!(op.exists("file").now_or_never().is_none());
+        deleter.close().await.unwrap();
+        assert!(!op.exists("file").now_or_never().unwrap().unwrap());
     }
 
     #[tokio::test]

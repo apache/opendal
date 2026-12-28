@@ -17,6 +17,7 @@
 
 use std::fmt::Debug;
 
+use opendal_core::raw::RedactedEndpoint;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -113,6 +114,7 @@ impl Default for WebdavConfig {
 impl Debug for WebdavConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("WebdavConfig")
+            .field("endpoint", &self.endpoint.as_deref().map(RedactedEndpoint))
             .field("username", &self.username)
             .field("root", &self.root)
             .field("disable_create_dir", &self.disable_create_dir)
@@ -152,14 +154,20 @@ mod tests {
     use opendal_core::OperatorUri;
 
     #[test]
-    fn debug_omits_endpoint() {
+    fn debug_redacts_endpoint_credentials() {
         let builder = WebdavBuilder::default()
             .endpoint("https://dav-user-marker@dav.invalid/storage?view=dav-query-marker")
             .root("/diagnostics/");
         for rendered in [
             format!("{:?}", builder.config),
             format!("{builder:#?}"),
-            format!("{:#?}", builder.build().unwrap()),
+            format!(
+                "{:#?}",
+                builder
+                    .endpoint("https://dav.invalid/storage%3Fview=dav-query-marker")
+                    .build()
+                    .unwrap()
+            ),
         ] {
             assert!(rendered.contains("/diagnostics/"), "{rendered}");
             assert!(!rendered.contains("dav-user-marker"), "{rendered}");

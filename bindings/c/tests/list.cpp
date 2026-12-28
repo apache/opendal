@@ -220,8 +220,14 @@ TEST_F(OpendalListTest, InvalidGlob)
     }
 }
 
-// todo: Try list an empty directory
-TEST_F(OpendalListTest, ListEmptyDirTest) { }
+TEST_F(OpendalListTest, ListNotExistDirTest)
+{
+    opendal_lister* lister = nullptr;
+    ASSERT_EQ(opendal_operator_list(this->p, "missing/", &lister), nullptr);
+    ASSERT_NE(lister, nullptr);
 
-// todo: Try list a directory that does not exist
-TEST_F(OpendalListTest, ListNotExistDirTest) { }
+    opendal_entry* entry = reinterpret_cast<opendal_entry*>(0x1);
+    EXPECT_EQ(opendal_lister_next(lister, &entry), nullptr);
+    EXPECT_EQ(entry, nullptr);
+    opendal_lister_free(lister);
+}

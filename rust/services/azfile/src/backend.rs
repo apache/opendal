@@ -108,8 +108,8 @@ impl AzfileBuilder {
 
     /// Set account_name of this backend.
     ///
-    /// - If account_name is set, we will take user's input first.
-    /// - If not, we will try to load it from environment.
+    /// For Shared Key authentication, a nonempty account name takes precedence.
+    /// Otherwise, the builder infers it from a recognized Azure endpoint.
     pub fn account_name(mut self, account_name: &str) -> Self {
         if !account_name.is_empty() {
             self.config.account_name = Some(account_name.to_string());
@@ -130,7 +130,7 @@ impl AzfileBuilder {
         self
     }
 
-    /// Set file share name of this backend.
+    /// Set the required, nonempty file share name.
     ///
     /// # Notes
     /// You can find more about from: <https://learn.microsoft.com/en-us/rest/api/storageservices/operations-on-shares--file-service>
@@ -267,18 +267,27 @@ impl AzfileBuilder {
         debug!("backend use root {root}");
 
         let endpoint = match &self.config.endpoint {
-            Some(endpoint) => Ok(endpoint.trim_end_matches('/').to_string()),
+            Some(endpoint) => {
+                validate_http_endpoint(endpoint)?;
+                Ok(endpoint.trim_end_matches('/').to_string())
+            }
             None => Err(Error::new(ErrorKind::ConfigInvalid, "endpoint is empty")
                 .with_operation("Builder::build")
                 .with_context("service", AZFILE_SCHEME)),
         }?;
         debug!("backend use endpoint {}", endpoint);
 
+        if self.config.share_name.is_empty() {
+            return Err(Error::new(ErrorKind::ConfigInvalid, "share name is empty")
+                .with_operation("Builder::build")
+                .with_context("service", AZFILE_SCHEME));
+        }
+
         let account_name = self
             .config
             .account_name
-            .clone()
-            .or_else(|| azure_account_name_from_endpoint(endpoint.as_str()));
+            .filter(|name| !name.is_empty())
+            .or_else(|| azure_account_name_from_endpoint(&endpoint));
 
         let ctx = opendal_core::raw::reqsign_context()
             .with_file_read(TokioFileRead)
@@ -310,6 +319,7 @@ impl AzfileBuilder {
             client_secret = client_secret.with_client_secret(v);
         }
         if let Some(v) = authority_host {
+            parse_http_endpoint(v)?;
             client_secret = client_secret.with_authority_host(v);
         }
 
@@ -330,7 +340,7 @@ impl AzfileBuilder {
         };
 
         if let (Some(account_name), Some(account_key)) = (
-            account_name.as_deref().filter(|v| !v.is_empty()),
+            account_name.as_deref(),
             self.config.account_key.as_deref().filter(|v| !v.is_empty()),
         ) {
             credential_providers = credential_providers.push_front(
@@ -361,6 +371,7 @@ impl AzfileBuilder {
             .with_stat(true)
             .with_read(true)
             .with_write(true)
+            .with_write_can_empty(true)
             .with_write_with_user_metadata(true)
             // Azure Files limits each Put Range update to 4 MiB.
             // ref: <https://learn.microsoft.com/en-us/rest/api/storageservices/put-range>
@@ -607,16 +618,30 @@ mod tests {
         assert!(backend.capability().rename_with_if_not_exists());
     }
 
+    #[test]
+    fn build_rejects_empty_share_name() {
+        let err = AzfileBuilder::default()
+            .endpoint("https://account.file.core.windows.net")
+            .build_backend()
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    }
+
     #[tokio::test]
-    async fn placeholder_sas_token_falls_back_to_shared_key() {
-        for sas_token in ["", "?"] {
+    async fn empty_config_fields_allow_shared_key_signing() {
+        for (endpoint, account_name, sas_token) in [
+            ("http://127.0.0.1:10002", "account", Some("")),
+            ("http://127.0.0.1:10002", "account", Some("?")),
+            ("https://account.file.core.windows.net", "", None),
+            ("https://alias.file.core.windows.net", "account", None),
+        ] {
             let backend = AzfileBuilder {
                 config: AzfileConfig {
-                    endpoint: Some("http://127.0.0.1:10002".to_string()),
+                    endpoint: Some(endpoint.to_string()),
                     share_name: "share".to_string(),
-                    account_name: Some("account".to_string()),
+                    account_name: Some(account_name.to_string()),
                     account_key: Some("a2V5".to_string()),
-                    sas_token: Some(sas_token.to_string()),
+                    sas_token: sas_token.map(str::to_string),
                     ..Default::default()
                 },
                 credential_provider: None,
@@ -626,7 +651,7 @@ mod tests {
             let signer = backend.core.signer_with_context(
                 opendal_core::raw::reqsign_context().with_env(reqsign_core::StaticEnv::default()),
             );
-            let (mut parts, _) = http::Request::get("http://127.0.0.1:10002/share/file.txt")
+            let (mut parts, _) = http::Request::get(format!("{endpoint}/share/file.txt"))
                 .body(())
                 .unwrap()
                 .into_parts();
@@ -637,7 +662,7 @@ mod tests {
                     .to_str()
                     .unwrap()
                     .starts_with("SharedKey account:"),
-                "{sas_token:?}"
+                "{endpoint} account_name={account_name:?} sas_token={sas_token:?}"
             );
         }
     }
@@ -740,41 +765,49 @@ mod tests {
 
     #[tokio::test]
     async fn client_secret_credentials_use_configured_authority_and_tenant() {
-        let backend = AzfileBuilder::default()
-            .endpoint("http://127.0.0.1:10002")
-            .share_name("share")
-            .client_id("client-123")
-            .client_secret("secret-123")
-            .tenant_id("tenant-123")
-            .authority_host("https://custom.authority.example")
-            .build_backend()
-            .unwrap();
+        let builder = || {
+            AzfileBuilder::default()
+                .endpoint("http://127.0.0.1:10002")
+                .share_name("share")
+                .client_id("client-123")
+                .client_secret("secret-123")
+                .tenant_id("tenant-123")
+        };
+        let mut empty = builder();
+        empty.config.authority_host = Some(String::new());
+        let custom = "https://custom.authority.example";
+        for (builder, expected) in [
+            (empty, "https://login.microsoftonline.com"),
+            (builder().authority_host(custom), custom),
+        ] {
+            let backend = builder.build_backend().unwrap();
 
-        let http = MockTokenHttpSend::default();
-        let ctx = opendal_core::raw::reqsign_context()
-            .with_env(reqsign_core::StaticEnv::default())
-            .with_http_send(http.clone());
-        let signer = backend.core.signer_with_context(ctx);
+            let http = MockTokenHttpSend::default();
+            let ctx = opendal_core::raw::reqsign_context()
+                .with_env(reqsign_core::StaticEnv::default())
+                .with_http_send(http.clone());
+            let signer = backend.core.signer_with_context(ctx);
 
-        let (mut parts, _) = http::Request::get("http://127.0.0.1:10002/share/file.txt")
-            .body(())
-            .unwrap()
-            .into_parts();
-        signer.sign(&mut parts, None).await.unwrap();
+            let (mut parts, _) = http::Request::get("http://127.0.0.1:10002/share/file.txt")
+                .body(())
+                .unwrap()
+                .into_parts();
+            signer.sign(&mut parts, None).await.unwrap();
 
-        assert_eq!(
-            parts.headers[http::header::AUTHORIZATION],
-            "Bearer azfile-bearer-token"
-        );
-        let captured = http.captured.lock().unwrap();
-        assert_eq!(captured.len(), 1);
-        assert_eq!(
-            captured[0].0,
-            "https://custom.authority.example/tenant-123/oauth2/v2.0/token"
-        );
-        assert!(captured[0].1.contains("client_id=client-123"));
-        assert!(captured[0].1.contains("client_secret=secret-123"));
-        assert!(captured[0].1.contains("grant_type=client_credentials"));
+            assert_eq!(
+                parts.headers[http::header::AUTHORIZATION],
+                "Bearer azfile-bearer-token"
+            );
+            let captured = http.captured.lock().unwrap();
+            assert_eq!(captured.len(), 1);
+            assert_eq!(
+                captured[0].0,
+                format!("{expected}/tenant-123/oauth2/v2.0/token")
+            );
+            assert!(captured[0].1.contains("client_id=client-123"));
+            assert!(captured[0].1.contains("client_secret=secret-123"));
+            assert!(captured[0].1.contains("grant_type=client_credentials"));
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]

@@ -215,15 +215,7 @@ impl oio::MultipartWrite for OssWriter {
 
         let resp = self
             .core
-            .oss_upload_part_request(
-                &self.ctx,
-                &self.path,
-                upload_id,
-                part_number,
-                false,
-                size,
-                body,
-            )
+            .oss_upload_part_request(&self.ctx, &self.path, upload_id, part_number, size, body)
             .await?;
 
         let status = resp.status();

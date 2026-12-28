@@ -61,7 +61,7 @@ jobs:
             -D rustdoc::bare_urls
         run: |
           cargo doc --workspace --lib --no-deps --all-features
-          cargo doc --package opendal-service-opfs --lib --no-deps --all-features \
+          cargo doc --package opendal-service-opfs --package opendal-executor-web --lib --no-deps --all-features \
             --target wasm32-unknown-unknown
 
   check_clippy:
@@ -236,8 +236,6 @@ jobs:
             services-http
             services-hf
             services-hf3fs
-            services-ipfs
-            services-ipmfs
             services-memcached
             services-memory
             services-mini-moka
@@ -256,7 +254,6 @@ jobs:
             services-sftp
             services-sled
             services-swift
-            services-tikv
             services-vercel-artifacts
             services-webdav
             services-webhdfs

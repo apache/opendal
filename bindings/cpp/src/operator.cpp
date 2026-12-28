@@ -94,8 +94,6 @@ Operator &Operator::operator=(Operator &&other) noexcept {
 
 bool Operator::Available() const { return operator_ != nullptr; }
 
-// We can't avoid copy, because std::vector hides the internal structure.
-// std::vector doesn't support init from a pointer without copy.
 std::string Operator::Read(std::string_view path) {
   auto rust_vec = CheckedOperator(operator_).read(utils::rust_str(path));
   return {rust_vec.begin(), rust_vec.end()};
@@ -147,6 +145,15 @@ void Operator::Rename(std::string_view src, std::string_view dst,
                       const RenameOptions &options) {
   CheckedOperator(operator_).rename_options(
       utils::rust_str(src), utils::rust_str(dst), utils::ToFfiOptions(options));
+}
+
+void Operator::Restore(std::string_view path) {
+  CheckedOperator(operator_).restore(utils::rust_str(path));
+}
+
+void Operator::Restore(std::string_view path, const RestoreOptions &options) {
+  CheckedOperator(operator_).restore_options(utils::rust_str(path),
+                                             utils::ToFfiOptions(options));
 }
 
 void Operator::Remove(std::string_view path) {

@@ -17,9 +17,9 @@
  * under the License.
  */
 
-import { assert, describe, test } from 'vitest'
+import { assert, describe, expect, test } from 'vitest'
 
-import { Operator } from '../index.mjs'
+import { ErrorKind, Operator } from '../index.mjs'
 import { declared } from './declarations.mjs'
 
 // `ListOptions` and the list methods as `generated.d.ts` declares them.
@@ -42,11 +42,9 @@ const FROZEN_SIGNATURES = [
   'listerSync(path: string, options?: ListOptions | undefined | null): BlockingLister',
 ]
 
-// Values of each declared type that the memory service accepts.
-const SAMPLES = { number: 0, string: 'a', boolean: false }
-
 describe('ListOptions keeps its historical surface', () => {
   const op = new Operator('memory')
+  for (const path of ['a', 'b', 'sub/c']) op.writeSync(path, 'content')
   const members = declared('interface', 'ListOptions')
 
   test('declares exactly the frozen members', () => {
@@ -59,16 +57,52 @@ describe('ListOptions keeps its historical surface', () => {
     })
   }
 
-  for (const member of FROZEN_MEMBERS) {
-    const [, field, type] = member.match(/^(\w+)\?: (.+)$/)
+  const topLevel = ['a', 'b', 'sub/']
+  for (const [options, expected] of [
+    [{ limit: 0 }, topLevel],
+    [{ limit: 1 }, topLevel],
+    [{ startAfter: 'a' }, ['b', 'sub/']],
+    [{ recursive: false }, topLevel],
+    [{ recursive: true }, ['a', 'b', 'sub/c']],
+    [{ versions: false }, topLevel],
+    [{ deleted: false }, topLevel],
+    [{ glob: 'a' }, ['a']],
+  ]) {
+    test(JSON.stringify(options), async () => {
+      const listed = await op.list('/', options)
+      const listedSync = op.listSync('/', options)
+      assert.sameMembers(
+        listed.map((entry) => entry.path()),
+        expected,
+      )
+      assert.sameMembers(
+        listedSync.map((entry) => entry.path()),
+        expected,
+      )
 
-    test(member, async () => {
-      // Each list method must accept a value of the declared type.
-      const options = { [field]: SAMPLES[type] }
-      await op.list('/', options)
-      op.listSync('/', options)
-      await op.lister('/', options)
-      op.listerSync('/', options)
+      const lister = await op.lister('/', options)
+      const blocking = op.listerSync('/', options)
+      const paths = []
+      const blockingPaths = []
+      for (let i = 0; i < expected.length; i++) {
+        paths.push((await lister.next()).path())
+        blockingPaths.push(blocking.next().path())
+      }
+      assert.sameMembers(paths, expected)
+      assert.sameMembers(blockingPaths, expected)
+      assert.isNull(await lister.next())
+      assert.isNull(blocking.next())
+    })
+  }
+
+  for (const field of ['versions', 'deleted']) {
+    test(`memory rejects ${field} listings`, async () => {
+      const options = { [field]: true }
+      const unsupported = { kind: ErrorKind.Unsupported, message: expect.stringContaining(field) }
+      await expect(op.list('/', options)).rejects.toMatchObject(unsupported)
+      await expect(op.lister('/', options)).rejects.toMatchObject(unsupported)
+      expect(() => op.listSync('/', options)).toThrow(expect.objectContaining(unsupported))
+      expect(() => op.listerSync('/', options)).toThrow(expect.objectContaining(unsupported))
     })
   }
 })

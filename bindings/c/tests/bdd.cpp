@@ -115,8 +115,7 @@ TEST_F(OpendalBddTest, FeatureTest)
     // The blocking file "test" content length must be 13
     EXPECT_EQ(opendal_metadata_content_length(meta), 13);
 
-    // the blocking file "test" last modified time must not be -1
-    EXPECT_FALSE(opendal_metadata_last_modified_ms(meta) != -1);
+    EXPECT_EQ(opendal_metadata_last_modified_ms(meta), -1);
     opendal_metadata_free(meta);
 
     // The blocking file "test" must have content "Hello, World!"

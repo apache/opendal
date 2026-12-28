@@ -21,9 +21,10 @@ use std::future::Future;
 use crate::raw::*;
 use crate::*;
 
-/// BatchDelete is used to implement [`oio::Delete`] based on batch delete operation.
+/// Provides the delete operations used by [`BatchDeleter`].
 ///
-/// OneShotDeleter will perform delete operation while calling `close`.
+/// When flushing buffered deletes, [`BatchDeleter`] calls [`Self::delete_once`]
+/// for one entry and [`Self::delete_batch`] for multiple entries.
 pub trait BatchDelete: Send + Sync + Unpin + 'static {
     /// delete_once delete one path at once.
     ///

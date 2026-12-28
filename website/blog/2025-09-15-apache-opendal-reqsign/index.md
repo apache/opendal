@@ -2,6 +2,7 @@
 title: "reqsign is now Apache OpenDAL Reqsign"
 date: 2025-09-15
 tags: [announcement]
+description: "Reqsign joins Apache OpenDAL as a subproject. Learn what the move means for users and contributors to the request signing library."
 authors: xuanwo
 ---
 

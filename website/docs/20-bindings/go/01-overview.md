@@ -11,15 +11,12 @@ Access S3, GCS, Azure Blob, the local filesystem, and [many more services](/serv
 through one Go API. The binding loads `opendal-c` through
 [purego](https://github.com/ebitengine/purego), with no CGO or `libffi` required.
 
-Use Go 1.26 or newer. This guide uses the API planned for Go binding v0.2.0,
+Use Go 1.26 or newer. This guide uses Go binding v0.2.0,
 which has its own version independent of Rust core.
 
 ## Installation
 
-From a source checkout, build the matching C library and point the Go binding to
-it. The [source build instructions](https://github.com/apache/opendal/blob/main/bindings/go/CONTRIBUTING.md#run-the-guide) run the guide with that library.
-
-Once v0.2.0 and its companions are published, add the binding to your Go module.
+Add the binding to your Go module.
 
 ```shell
 go get github.com/apache/opendal/bindings/go@v0.2.0
@@ -54,6 +51,10 @@ license files. [Measured companion libraries](https://github.com/apache/opendal/
 
 ### Custom native libraries
 
+Go v0.2.0 uses C ABI 2. The current source checkout requires C ABI 3.
+When building from source, use the Go binding and C library from the same
+checkout. The [source build instructions](https://github.com/apache/opendal/blob/main/bindings/go/CONTRIBUTING.md#run-the-guide) run the guide with that library.
+
 Set `OPENDAL_C_LIB_PATH` to a matching shared library to use it ahead of any
 bundle. Build with `-tags opendal_external_lib` to leave the companion payload
 and decompressor out of the executable. When neither a bundle nor an override
@@ -80,7 +81,7 @@ can place the extracted library on a filesystem that allows it to be loaded.
 
 ## Next steps
 
-1. [Getting started](./02-getting-started.md) runs a program against the memory service.
+1. [Getting started](./02-getting-started.md) writes and reads an object in Amazon S3.
 2. [Connecting to your storage](./03-connecting.md) configures an operator for a service.
 3. [Common tasks](./04-tasks.md) shows how to read, write, stream, list, copy, rename, and presign.
 4. [Going to production](./05-production.md) covers retries, timeouts, errors, and capability checks.

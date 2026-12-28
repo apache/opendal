@@ -34,6 +34,8 @@ gloo-timers = { version = "0.4", features = ["futures"] }
 http = { workspace = true }
 opendal = { path = "../../opendal", default-features = false, features = [
   "auto-simulate",
+  "layers-hedge",
+  "layers-tail-cut",
   "layers-timeout",
 ] }
 rand = { workspace = true }

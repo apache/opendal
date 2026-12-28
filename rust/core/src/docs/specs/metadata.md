@@ -98,8 +98,8 @@ boundary that owns an authoritative length:
 
 - stat and read-response parsers construct `FILE` only after obtaining the
   complete object length from the service response.
-- list completion stats unknown entries, resolves their mode, and promotes
-  files with the stat result's length.
+- list completion promotes an `Unknown` entry to `FILE` only when `stat`
+  returns a file with its complete length.
 - write completion uses the number of bytes written for replacements. Append
   adapters use the final object offset instead of the number of appended bytes.
 - copy completion uses an authoritative service result or successful copy
@@ -110,6 +110,25 @@ boundary that owns an authoritative length:
   length.
 
 Delete markers that do not carry an object length use a content length of zero.
+
+## Listing metadata completion
+
+For each non-deleted `Unknown` entry it receives, listing metadata completion
+calls `stat` on the listed path with the listed version, if present. It passes
+through entries with a known mode and delete markers unchanged. If every entry
+needs completion, every entry can incur additional I/O. This cost also applies
+to glob listings. Glob simulation does not issue `stat` requests to decide
+which paths match.
+
+- For a file, completion uses the length from `stat`. For a directory, it sets
+  the mode to `DIR` and appends `/` if missing.
+- If `stat` returns `Unknown` or fails with `NotFound`, completion keeps the
+  entry as listed. A dangling symbolic link can therefore remain `Unknown`.
+  Its zero content length does not indicate an empty file.
+- Completion propagates other errors. It keeps the entry pending if a
+  temporary error occurs or an in-flight completion is cancelled, so a retry
+  on the same internal lister processes that entry again. A non-temporary
+  error other than `NotFound` clears the pending entry.
 
 ## Operation boundary
 

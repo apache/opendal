@@ -21,20 +21,399 @@ use super::capability::{self, CapabilityField};
 use super::checksum::{self, WriteChecksumForm};
 use super::core_options::{self, OptionKind, OptionsStruct};
 use super::metadata::{self, MetadataKind};
-use super::rustdoc::{error_kind_variants, rewrite_code_spans};
-use anyhow::{Result, bail};
+use super::parser::{Config, ConfigType, Services, service_feature, sorted_services};
+use super::rustdoc::{
+    ServiceDocTarget, error_kind_variants, resolve_service_code_span, rewrite_code_spans,
+    rewrite_service_doc,
+};
+use anyhow::{Context, Result, bail};
+use heck::ToLowerCamelCase;
 use minijinja::value::Serde;
 use minijinja::{Environment, context};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 
-pub fn generate(workspace_dir: &Path) -> Result<()> {
+pub fn generate(workspace_dir: &Path, services: Services) -> Result<()> {
     generate_capability(workspace_dir)?;
     generate_checksum(workspace_dir)?;
+    generate_config(workspace_dir, services)?;
     generate_error_kind(workspace_dir)?;
     generate_metadata(workspace_dir)?;
     generate_options(workspace_dir)
+}
+
+/// Feature-gated declarative layers supported by the Node.js binding.
+const LAYER_CONFIGS: &[&str] = &["concurrent_limit", "retry", "throttle", "timeout"];
+
+/// Subset of `cargo metadata --format-version 1` output consumed by config codegen.
+#[derive(Deserialize)]
+struct CargoMetadata {
+    packages: Vec<MetadataPackage>,
+    resolve: MetadataResolve,
+}
+
+#[derive(Deserialize)]
+struct MetadataPackage {
+    name: String,
+    id: String,
+}
+
+#[derive(Deserialize)]
+struct MetadataResolve {
+    nodes: Vec<MetadataResolveNode>,
+}
+
+#[derive(Deserialize)]
+struct MetadataResolveNode {
+    id: String,
+    features: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct TsConfigField {
+    js_name: String,
+    ts_type: &'static str,
+    required: bool,
+    doc: String,
+    deprecated: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct TsServiceConfig {
+    scheme: String,
+    interface_name: String,
+    fields: Vec<TsConfigField>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct TsLayerConfig {
+    name: String,
+    interface_name: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct ServiceFieldList {
+    scheme: String,
+    feature: String,
+    fields: Vec<String>,
+}
+
+fn enabled_facade_features(workspace_dir: &Path) -> Result<Vec<String>> {
+    let output = Command::new("cargo")
+        .arg("metadata")
+        .arg("--format-version")
+        .arg("1")
+        .arg("--manifest-path")
+        .arg(workspace_dir.join("bindings/nodejs/Cargo.toml"))
+        .arg("--features")
+        .arg("services-all")
+        .output()
+        .context("failed to run `cargo metadata` for bindings/nodejs")?;
+    if !output.status.success() {
+        bail!(
+            "`cargo metadata` failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let metadata: CargoMetadata = serde_json::from_slice(&output.stdout)
+        .context("failed to parse `cargo metadata` output")?;
+    let package = metadata
+        .packages
+        .iter()
+        .find(|package| package.name == "opendal")
+        .context("package `opendal` not found in `cargo metadata` output")?;
+    let node = metadata
+        .resolve
+        .nodes
+        .into_iter()
+        .find(|node| node.id == package.id)
+        .context("resolve node for `opendal` not found in `cargo metadata` output")?;
+    Ok(node.features)
+}
+
+fn snake_to_kebab_case(input: &str) -> String {
+    input.replace('_', "-")
+}
+
+fn camel_to_snake(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() + 4);
+    for (i, ch) in input.chars().enumerate() {
+        if ch.is_ascii_uppercase() {
+            if i > 0 {
+                out.push('_');
+            }
+            out.push(ch.to_ascii_lowercase());
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn service_to_pascal(service: &str) -> String {
+    let mut result = String::with_capacity(service.len());
+    let mut capitalize = true;
+
+    for &b in service.as_bytes() {
+        if b == b'_' || b == b'-' {
+            capitalize = true;
+        } else if capitalize {
+            result.push((b as char).to_ascii_uppercase());
+            capitalize = false;
+        } else {
+            result.push(b as char);
+        }
+    }
+
+    result
+}
+
+fn escape_jsdoc(text: &str) -> String {
+    let escaped = text.replace("*/", "*\\/");
+    escaped.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn ts_config_field_type(ty: ConfigType) -> &'static str {
+    match ty {
+        ConfigType::Bool => "boolean",
+        ConfigType::String => "string",
+        ConfigType::Duration => "number",
+        ConfigType::Usize
+        | ConfigType::U64
+        | ConfigType::I64
+        | ConfigType::U32
+        | ConfigType::U16 => "number",
+        ConfigType::Vec => "string[]",
+        ConfigType::HashMap => "Record<string, string>",
+    }
+}
+
+fn rewrite_config_doc(
+    text: &str,
+    error_kinds: &[String],
+    field_names: &HashMap<&str, String>,
+) -> String {
+    let rewritten = rewrite_service_doc(text, str::to_string, |code| {
+        if let Some(target) = resolve_service_code_span(code, error_kinds) {
+            return match target {
+                ServiceDocTarget::Operator => Some("`Operator`".to_string()),
+                ServiceDocTarget::ErrorKind(kind) => Some(format!("`ErrorKind.{kind}`")),
+            };
+        }
+        field_names.get(code).map(|js_name| format!("`{js_name}`"))
+    });
+    escape_jsdoc(&rewritten)
+}
+
+fn make_ts_config_field_doc(
+    field: &Config,
+    error_kinds: &[String],
+    field_names: &HashMap<&str, String>,
+) -> String {
+    let mut parts = Vec::new();
+    let comments = field.comments.trim();
+    if !comments.is_empty() {
+        let normalized = rewrite_config_doc(comments, error_kinds, field_names);
+        if !normalized.is_empty() {
+            parts.push(normalized);
+        }
+    }
+
+    match field.value {
+        ConfigType::Duration => parts.push("Duration in milliseconds.".to_string()),
+        ConfigType::Vec => {
+            parts.push("A list of strings; serialized as a comma-separated value.".to_string())
+        }
+        _ => {}
+    }
+
+    parts.join(" ")
+}
+
+fn format_deprecated(
+    field: &Config,
+    error_kinds: &[String],
+    field_names: &HashMap<&str, String>,
+) -> Option<String> {
+    let deprecated = field.deprecated.as_ref()?;
+    let since = deprecated.since.trim();
+    let note = rewrite_config_doc(&deprecated.note, error_kinds, field_names);
+    match (since.is_empty(), note.is_empty()) {
+        (false, false) => Some(format!("Since {since}: {note}")),
+        (false, true) => Some(format!("Since {since}.")),
+        (true, false) => Some(note),
+        (true, true) => Some("Deprecated.".to_string()),
+    }
+}
+
+fn build_service_configs(
+    services: Services,
+    enabled_services: &HashSet<String>,
+    error_kinds: &[String],
+) -> Result<(
+    Vec<TsServiceConfig>,
+    Vec<ServiceFieldList>,
+    Vec<ServiceFieldList>,
+)> {
+    let filtered = sorted_services(services, |srv| {
+        enabled_services.contains(&srv.replace('-', "_"))
+    });
+    let ordered: BTreeMap<_, _> = filtered
+        .into_iter()
+        .map(|(name, srv)| (snake_to_kebab_case(&name), (name, srv)))
+        .collect();
+
+    let mut out = Vec::with_capacity(ordered.len());
+    let mut map_fields = Vec::new();
+    let mut duration_fields = Vec::new();
+
+    for (scheme, (name, srv)) in ordered {
+        let feature = service_feature(&name);
+        let field_names: HashMap<&str, String> = srv
+            .config
+            .iter()
+            .map(|field| (field.name.as_str(), field.name.to_lower_camel_case()))
+            .collect();
+        let mut seen_js_names = HashSet::with_capacity(srv.config.len());
+        let mut fields = Vec::with_capacity(srv.config.len());
+        let mut svc_maps = Vec::new();
+        let mut svc_durations = Vec::new();
+
+        for field in &srv.config {
+            let js_name = field.name.to_lower_camel_case();
+            if js_name == "scheme" {
+                bail!("service `{scheme}` has a config field that collides with `scheme`");
+            }
+            if !seen_js_names.insert(js_name.clone()) {
+                bail!("service `{scheme}` has duplicate camelCase config field `{js_name}`");
+            }
+            if camel_to_snake(&js_name) != field.name {
+                bail!(
+                    "service `{scheme}` config field `{}` (`{js_name}`) does not round-trip via camel_to_snake",
+                    field.name
+                );
+            }
+            match field.value {
+                ConfigType::HashMap => svc_maps.push(field.name.clone()),
+                ConfigType::Duration => svc_durations.push(field.name.clone()),
+                _ => {}
+            }
+            fields.push(TsConfigField {
+                js_name,
+                ts_type: ts_config_field_type(field.value),
+                // Only require non-Option String fields so defaulted numeric fields
+                // such as `redis.db` remain optional.
+                required: !field.optional && field.value == ConfigType::String,
+                doc: make_ts_config_field_doc(field, error_kinds, &field_names),
+                deprecated: format_deprecated(field, error_kinds, &field_names),
+            });
+        }
+
+        if !svc_maps.is_empty() {
+            map_fields.push(ServiceFieldList {
+                scheme: scheme.clone(),
+                feature: feature.clone(),
+                fields: svc_maps,
+            });
+        }
+        if !svc_durations.is_empty() {
+            duration_fields.push(ServiceFieldList {
+                scheme: scheme.clone(),
+                feature,
+                fields: svc_durations,
+            });
+        }
+
+        out.push(TsServiceConfig {
+            scheme,
+            interface_name: format!("{}Config", service_to_pascal(&name)),
+            fields,
+        });
+    }
+    Ok((out, map_fields, duration_fields))
+}
+
+fn render_config_files(
+    layers: &[TsLayerConfig],
+    services: &[TsServiceConfig],
+    map_fields: &[ServiceFieldList],
+    duration_fields: &[ServiceFieldList],
+) -> Result<(String, String)> {
+    let mut env = Environment::new();
+    env.add_template_owned(
+        "config_d_ts",
+        include_str!("nodejs/config_d_ts.j2").replace("\r\n", "\n"),
+    )?;
+    env.add_template_owned(
+        "config_schema_rs",
+        include_str!("nodejs/config_schema_rs.j2").replace("\r\n", "\n"),
+    )?;
+
+    let mut dts = env.get_template("config_d_ts")?.render(context! {
+        layers => Serde(layers),
+        services => Serde(services),
+    })?;
+    if !dts.ends_with('\n') {
+        dts.push('\n');
+    }
+
+    let mut schema = env.get_template("config_schema_rs")?.render(context! {
+        map_fields => Serde(map_fields),
+        duration_fields => Serde(duration_fields),
+    })?;
+    if !schema.ends_with('\n') {
+        schema.push('\n');
+    }
+
+    Ok((dts, schema))
+}
+
+fn generate_config(workspace_dir: &Path, services: Services) -> Result<()> {
+    let features = enabled_facade_features(workspace_dir)?;
+    let enabled_services: HashSet<String> = features
+        .iter()
+        .filter_map(|name| name.strip_prefix("services-"))
+        .map(|service| service.replace('-', "_"))
+        .collect();
+    if enabled_services.is_empty() {
+        bail!("no `services-*` feature enabled for bindings/nodejs");
+    }
+
+    let error_kinds = error_kind_variants(&workspace_dir.join("rust/core/src/types/error.rs"))?;
+    let (service_configs, map_fields, duration_fields) =
+        build_service_configs(services, &enabled_services, &error_kinds)?;
+
+    let mut layer_names = vec!["capability_override"];
+    layer_names.extend(
+        LAYER_CONFIGS
+            .iter()
+            .copied()
+            .filter(|name| features.contains(&format!("layers-{}", snake_to_kebab_case(name)))),
+    );
+    let layer_configs: Vec<TsLayerConfig> = layer_names
+        .into_iter()
+        .map(|name| TsLayerConfig {
+            name: name.to_string(),
+            interface_name: format!("{}LayerConfig", service_to_pascal(name)),
+        })
+        .collect();
+
+    let (dts, schema) = render_config_files(
+        &layer_configs,
+        &service_configs,
+        &map_fields,
+        &duration_fields,
+    )?;
+    fs::write(workspace_dir.join("bindings/nodejs/config.d.ts"), dts)?;
+    fs::write(
+        workspace_dir.join("bindings/nodejs/src/config_schema.rs"),
+        schema,
+    )?;
+    Ok(())
 }
 
 fn generate_error_kind(workspace_dir: &Path) -> Result<()> {
@@ -310,14 +689,16 @@ fn write_checksum_variant<'a>(
 }
 
 /// The TS type of the `checksum` member of `WriteOptions`: the
-/// [`checksum::WRITE_CHECKSUMS`] names, an algorithm name, or a `Checksum`.
+/// [`checksum::WRITE_CHECKSUMS`] names, an algorithm name, or a digest with raw input bytes.
 fn write_checksum_ts_type() -> String {
     let mut forms = Vec::new();
     for &(_, form) in checksum::WRITE_CHECKSUMS {
         match form {
             WriteChecksumForm::Name(name) => forms.push(format!("'{name}'")),
             WriteChecksumForm::Algorithm => forms.push("Checksum['algorithm']".to_string()),
-            WriteChecksumForm::Digest => forms.push("Checksum".to_string()),
+            WriteChecksumForm::Digest => {
+                forms.push("(Omit<Checksum, 'value'> & { value: Uint8Array })".to_string())
+            }
             WriteChecksumForm::Deferred => {}
         }
     }
@@ -494,7 +875,6 @@ const READ_OPTIONS: JsOptions = JsOptions {
         ("version", Js::String),
         ("concurrent", Js::Count),
         ("chunk", Js::U32),
-        ("gap", Js::UsizeBigInt),
         ("range", Js::OffsetSize),
         ("if_match", Js::String),
         ("if_none_match", Js::String),
@@ -513,8 +893,7 @@ const READ_OPTIONS: JsOptions = JsOptions {
         ("override_cache_control", "cache_control"),
         ("override_content_disposition", "content_disposition"),
     ],
-    // Core documents how `Reader::fetch` merges ranges, which JS does not
-    // expose, and documents `range` in Rust range syntax.
+    // JavaScript exposes the Rust range as `offset` and `size`.
     docs: &[
         (
             "chunk",
@@ -526,12 +905,6 @@ const READ_OPTIONS: JsOptions = JsOptions {
                 "and conditions, and needs their stat capabilities, such as",
                 "`Capability.statWithIfModifiedSince` for `ifModifiedSince`. Missing stat support",
                 "fails the read with an error of kind `Unsupported`.",
-            ],
-        ),
-        (
-            "gap",
-            &[
-                "Each call to `read()` or `readSync()` reads a single byte range, so `gap` has no effect.",
             ],
         ),
         (
@@ -592,7 +965,6 @@ const READER_OPTIONS: JsOptions = JsOptions {
         ("concurrent", Js::Count),
         ("chunk", Js::U32),
         ("prefetch", Js::U32OrZero),
-        ("gap", Js::UsizeBigInt),
         ("if_match", Js::String),
         ("if_none_match", Js::String),
         ("if_modified_since", Js::Timestamp),
@@ -602,29 +974,18 @@ const READER_OPTIONS: JsOptions = JsOptions {
         ("content_length_hint", Js::U64BigInt),
     ],
     renamed: &[],
-    // Core documents how `Reader::fetch` merges ranges, which JS does not
-    // expose.
-    docs: &[
-        (
-            "chunk",
-            &[
-                "Set the chunk size in bytes. An omitted value or `0` reads the file in a single request.",
-                "",
-                "`reader()` and `readerSync()` with a positive `chunk` first stat the file to learn",
-                "its length, unless `contentLengthHint` is set. That stat carries the version and",
-                "conditions. Missing stat support for any of them fails reader creation with an",
-                "error of kind `Unsupported`. For example, `ifModifiedSince`",
-                "requires `Capability.statWithIfModifiedSince`.",
-            ],
-        ),
-        (
-            "gap",
-            &[
-                "Readers returned by `reader()` and `readerSync()` read the whole file as one range, so",
-                "`gap`, which merges nearby ranges, has no effect.",
-            ],
-        ),
-    ],
+    docs: &[(
+        "chunk",
+        &[
+            "Set the chunk size in bytes. An omitted value or `0` reads the file in a single request.",
+            "",
+            "`reader()` and `readerSync()` with a positive `chunk` first stat the file to learn",
+            "its length, unless `contentLengthHint` is set. That stat carries the version and",
+            "conditions. Missing stat support for any of them fails reader creation with an",
+            "error of kind `Unsupported`. For example, `ifModifiedSince`",
+            "requires `Capability.statWithIfModifiedSince`.",
+        ],
+    )],
     // These entry points read the whole file. A positive `chunk` without
     // `contentLengthHint` makes them stat the file before they return.
     rewrites: &[
@@ -844,10 +1205,9 @@ const DELETER_OPTIONS: JsOptions = JsOptions {
     fields: &[("concurrent", Js::Count)],
     renamed: &[],
     docs: &[],
-    // JS has no `Deleter`; `remove()` and `removeSync()` take these options.
     rewrites: &[(
         "Options for creating a `crate::Deleter`.",
-        "Options for `remove()` and `removeSync()`.",
+        "Options for `deleter()`, `deleterSync()`, `remove()` and `removeSync()`.",
     )],
     path: None,
 };
@@ -1647,10 +2007,8 @@ mod tests {
                 OptionKind::OptionString,
                 "WriteOptions::if_not_changed is OptionString",
             ),
-            // The read `concurrent` must stay a checked count, `chunk` and
-            // `gap` must keep their `number` and `bigint` types, `range` must
-            // keep its `offset` and `size`, and the renamed overrides must
-            // stay strings.
+            // Keep `concurrent` a checked count, `chunk` a number, `range`
+            // a pair of `offset` and `size`, and renamed overrides strings.
             (
                 &READ_OPTIONS,
                 "concurrent",
@@ -1662,12 +2020,6 @@ mod tests {
                 "chunk",
                 OptionKind::Usize,
                 "ReadOptions::chunk is Usize",
-            ),
-            (
-                &READ_OPTIONS,
-                "gap",
-                OptionKind::OptionU64,
-                "ReadOptions::gap is OptionU64",
             ),
             (
                 &READ_OPTIONS,
@@ -1700,12 +2052,6 @@ mod tests {
                 "chunk",
                 OptionKind::Usize,
                 "ReaderOptions::chunk is Usize",
-            ),
-            (
-                &READER_OPTIONS,
-                "gap",
-                OptionKind::OptionU64,
-                "ReaderOptions::gap is OptionU64",
             ),
             (
                 &READER_OPTIONS,
@@ -1763,7 +2109,7 @@ mod tests {
         // Core documents `range` in Rust range syntax, so its JS members
         // cannot fall back to the core doc.
         let undocumented = JsOptions {
-            docs: &READ_OPTIONS.docs[..3],
+            docs: &READ_OPTIONS.docs[..2],
             ..READ_OPTIONS
         };
         let err = render(core_options("ReadOptions"), &undocumented)
@@ -2282,16 +2628,16 @@ mod tests {
             "                .transpose()?\n",
             "                .unwrap_or_default(),\n",
         )));
-        // JS has no `Deleter`, so the struct doc names the methods that take
-        // these options.
-        assert!(rendered.contains("/// Options for `remove()` and `removeSync()`.\n"));
+        assert!(rendered.contains(
+            "/// Options for `deleter()`, `deleterSync()`, `remove()` and `removeSync()`.\n"
+        ));
     }
 
     #[test]
     fn test_read_options_conversion() {
         let rendered = render(core_options("ReadOptions"), &READ_OPTIONS).unwrap();
         // `offset` and `size` must fit a `u64`, `concurrent` must be a count,
-        // `chunk` is read as `u32`, `gap` must fit a `usize`, and the overrides
+        // `chunk` is read as `u32`, and the overrides
         // keep their JS names.
         for line in [
             "            range: super::bytes_range(value.offset, value.size)?,\n",
@@ -2306,12 +2652,6 @@ mod tests {
                 "                .unwrap_or_default(),\n",
             ),
             "            chunk: value.chunk.map(|v| v as usize),\n",
-            concat!(
-                "            gap: value\n",
-                "                .gap\n",
-                "                .map(|v| super::bigint_to_usize(&v, \"gap\"))\n",
-                "                .transpose()?,\n",
-            ),
             "            override_content_type: value.content_type,\n",
             "            override_cache_control: value.cache_control,\n",
             "            override_content_disposition: value.content_disposition,\n",
@@ -2339,7 +2679,7 @@ mod tests {
         let rendered = render(core_options("ReaderOptions"), &READER_OPTIONS).unwrap();
         // The timestamps must parse, `concurrent`
         // must be a count, `chunk` and `prefetch` are read as `u32`, an
-        // omitted `prefetch` is `0`, and `gap` must fit a `usize`.
+        // omitted `prefetch` is `0`.
         for line in [
             "            version: value.version,\n",
             "            if_match: value.if_match,\n",
@@ -2364,12 +2704,6 @@ mod tests {
                 "                .unwrap_or_default(),\n",
             ),
             "            chunk: value.chunk.map(|v| v as usize),\n",
-            concat!(
-                "            gap: value\n",
-                "                .gap\n",
-                "                .map(|v| super::bigint_to_usize(&v, \"gap\"))\n",
-                "                .transpose()?,\n",
-            ),
             "            prefetch: value.prefetch.unwrap_or_default() as usize,\n",
             "            if_version_match: value.if_version_match,\n",
             "            if_version_not_match: value.if_version_not_match,\n",
@@ -2430,7 +2764,7 @@ mod tests {
         assert!(!rendered.contains("..Default::default()"));
         // napi-rs cannot derive the TS type of the string or `Checksum`.
         assert!(napi_struct(&rendered).contains(concat!(
-            "    #[napi(ts_type = \"'any' | Checksum['algorithm'] | Checksum\")]\n",
+            "    #[napi(ts_type = \"'any' | Checksum['algorithm'] | (Omit<Checksum, 'value'> & { value: Uint8Array })\")]\n",
             "    /// Request native checksum verification for this write.\n",
         )));
         assert!(napi_struct(&rendered).ends_with(
@@ -2482,7 +2816,7 @@ mod tests {
         assert!(!rendered.contains("use opendal_core"));
         assert_eq!(
             write_checksum_ts_type(),
-            "'any' | Checksum['algorithm'] | Checksum"
+            "'any' | Checksum['algorithm'] | (Omit<Checksum, 'value'> & { value: Uint8Array })"
         );
     }
 
@@ -2649,14 +2983,14 @@ mod tests {
 
         // A renamed field reads its JS name, and `range`, which JS splits
         // into `offset` and `size`, stays as written.
-        let lines = ["Set `override_content_type`, `chunk_size`, `range`, or `gap`.".to_string()];
+        let lines = ["Set `override_content_type`, `chunk_size`, `range`, or `limit`.".to_string()];
         assert_eq!(
             js_doc(&lines, &READ_OPTIONS, &core_capabilities()),
-            ["Set `contentType`, `chunk_size`, `range`, or `gap`."]
+            ["Set `contentType`, `chunk_size`, `range`, or `limit`."]
         );
         assert_eq!(
             js_doc(&lines, &STAT_OPTIONS, &core_capabilities()),
-            ["Set `overrideContentType`, `chunk_size`, `range`, or `gap`."]
+            ["Set `overrideContentType`, `chunk_size`, `range`, or `limit`."]
         );
 
         // A field written with its struct's name reads its JS name, while a
@@ -3001,7 +3335,7 @@ mod tests {
         for (options, summary) in [
             (
                 &DELETER_OPTIONS,
-                "Options for `remove()` and `removeSync()`.",
+                "Options for `deleter()`, `deleterSync()`, `remove()` and `removeSync()`.",
             ),
             (
                 &COMPOSE_SOURCE_OPTIONS,
@@ -3039,24 +3373,6 @@ mod tests {
                     "The path of the source object.",
                     "A string in the sources array is the same as an object with only this \
                      `path`.",
-                ],
-            ),
-            (
-                "ReadOptions",
-                "gap",
-                &[
-                    "Each call to `read()` or `readSync()` reads a single byte range, so `gap` \
-                   has no effect.",
-                    bigint_note,
-                ],
-            ),
-            (
-                "ReaderOptions",
-                "gap",
-                &[
-                    "Readers returned by `reader()` and `readerSync()` read the whole file as one \
-                     range, so `gap`, which merges nearby ranges, has no effect.",
-                    bigint_note,
                 ],
             ),
             (
@@ -3167,5 +3483,164 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn test_render_config_dts_and_schema() {
+        let mut services = Services::new();
+        services.insert(
+            "s3".to_string(),
+            super::super::parser::Service {
+                source_dir: std::path::PathBuf::new(),
+                config: vec![
+                    Config {
+                        name: "bucket".to_string(),
+                        value: ConfigType::String,
+                        optional: false,
+                        deprecated: None,
+                        comments:
+                            "Bucket name. See [`Operator::new`] or [`ErrorKind::ConfigInvalid`]."
+                                .to_string(),
+                        group: None,
+                        default_value: None,
+                        example: None,
+                        minimal: false,
+                    },
+                    Config {
+                        name: "assume_role_session_tags".to_string(),
+                        value: ConfigType::HashMap,
+                        optional: true,
+                        deprecated: None,
+                        comments: "Session tags /* keep */ safe.".to_string(),
+                        group: None,
+                        default_value: None,
+                        example: None,
+                        minimal: false,
+                    },
+                    Config {
+                        name: "enable_versioning".to_string(),
+                        value: ConfigType::Bool,
+                        optional: false,
+                        deprecated: None,
+                        comments: "Enable versioning.".to_string(),
+                        group: None,
+                        default_value: None,
+                        example: None,
+                        minimal: false,
+                    },
+                    Config {
+                        name: "delete_max_size".to_string(),
+                        value: ConfigType::Usize,
+                        optional: true,
+                        deprecated: None,
+                        comments: "Maximum delete batch size.".to_string(),
+                        group: None,
+                        default_value: None,
+                        example: None,
+                        minimal: false,
+                    },
+                    Config {
+                        name: "batch_max_operations".to_string(),
+                        value: ConfigType::Usize,
+                        optional: true,
+                        deprecated: Some(super::super::parser::AttrDeprecated {
+                            since: "0.52.0".to_string(),
+                            note: "Use `delete_max_size` instead.".to_string(),
+                        }),
+                        comments: "Legacy batch limit.".to_string(),
+                        group: None,
+                        default_value: None,
+                        example: None,
+                        minimal: false,
+                    },
+                ],
+            },
+        );
+        services.insert(
+            "mini_moka".to_string(),
+            super::super::parser::Service {
+                source_dir: std::path::PathBuf::new(),
+                config: vec![
+                    Config {
+                        name: "time_to_live".to_string(),
+                        value: ConfigType::Duration,
+                        optional: true,
+                        deprecated: None,
+                        comments: "Entry TTL.".to_string(),
+                        group: None,
+                        default_value: None,
+                        example: None,
+                        minimal: false,
+                    },
+                    Config {
+                        name: "db".to_string(),
+                        value: ConfigType::I64,
+                        optional: false,
+                        deprecated: None,
+                        comments: "Database index, defaults to 0.".to_string(),
+                        group: None,
+                        default_value: None,
+                        example: None,
+                        minimal: false,
+                    },
+                ],
+            },
+        );
+
+        let enabled: HashSet<String> = ["s3", "mini_moka"].into_iter().map(String::from).collect();
+        let error_kinds = vec!["ConfigInvalid".to_string()];
+        let (service_configs, map_fields, duration_fields) =
+            build_service_configs(services, &enabled, &error_kinds).unwrap();
+        let layer_configs: Vec<TsLayerConfig> = [
+            "capability_override",
+            "concurrent_limit",
+            "retry",
+            "throttle",
+            "timeout",
+        ]
+        .into_iter()
+        .map(|name| TsLayerConfig {
+            name: name.to_string(),
+            interface_name: format!("{}LayerConfig", service_to_pascal(name)),
+        })
+        .collect();
+        let (dts, schema) = render_config_files(
+            &layer_configs,
+            &service_configs,
+            &map_fields,
+            &duration_fields,
+        )
+        .unwrap();
+
+        assert!(dts.contains("export interface HttpContextConfig {"));
+        assert!(dts.contains("connectTimeout?: number"));
+        assert!(dts.contains("export interface ThrottleLayerConfig {"));
+        assert!(dts.contains("bandwidth: number"));
+        assert!(dts.contains("burst: number"));
+        assert!(!dts.contains("LoggingLayerConfig"));
+        assert!(dts.contains("export interface S3Config {"));
+        assert!(dts.contains("scheme: 's3'"));
+        assert!(dts.contains("bucket: string"));
+        assert!(dts.contains("enableVersioning?: boolean"));
+        assert!(dts.contains("assumeRoleSessionTags?: Record<string, string>"));
+        assert!(dts.contains("/* keep *\\/ safe."));
+        assert!(dts.contains("@deprecated Since 0.52.0: Use `deleteMaxSize` instead."));
+        assert!(dts.contains("See `Operator` or `ErrorKind.ConfigInvalid`."));
+        assert!(dts.contains("export interface MiniMokaConfig {"));
+        assert!(dts.contains("scheme: 'mini-moka'"));
+        assert!(dts.contains("timeToLive?: number"));
+        assert!(dts.contains("db?: number"));
+        assert!(dts.contains("export type ServiceConfig =\n  | MiniMokaConfig\n  | S3Config\n"));
+        assert!(!dts.contains("[`"));
+        assert!(!dts.contains("crate::"));
+
+        assert!(schema.contains("#[cfg(feature = \"services-s3\")]"));
+        assert!(schema.contains("\"s3\" => &[\"assume_role_session_tags\"]"));
+        assert!(schema.contains("#[cfg(feature = \"services-mini-moka\")]"));
+        assert!(schema.contains("\"mini-moka\" => &[\"time_to_live\"]"));
+        assert!(
+            schema.contains("\"http\" => &[\"connect_timeout\", \"read_timeout\", \"timeout\"]")
+        );
+        assert!(schema.contains("\"retry\" => &[\"min_delay\", \"max_delay\"]"));
     }
 }

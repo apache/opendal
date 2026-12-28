@@ -18,7 +18,37 @@ Bindings share the service model and follow their own language conventions, so a
 
 ## Quickstart
 
-Each quickstart uses the in-memory service, so it runs without credentials. The second snippet in each language shows the same API against S3.
+Use an existing S3 bucket and replace `my-bucket` and `us-west-2` with its
+name and region. OpenDAL automatically loads credentials from
+`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (also set `AWS_SESSION_TOKEN`
+for temporary credentials) or from an IAM role attached to your EC2 instance.
+
+Choose a prefix where you can write and read objects. The example creates or
+overwrites `reports/hello.txt` and prints `Hello from OpenDAL!`.
+
+### Rust
+
+In a Cargo binary project, add OpenDAL and Tokio.
+
+```shell
+cargo add opendal --features services-s3
+cargo add tokio --features full
+```
+
+Save this as `src/main.rs` and run `cargo run`.
+
+```rust
+use opendal::{Operator, Result};
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let op = Operator::from_uri("s3://my-bucket/reports?region=us-west-2")?;
+    op.write("hello.txt", "Hello from OpenDAL!").await?;
+    let data = op.read("hello.txt").await?;
+    println!("{}", String::from_utf8_lossy(&data.to_vec()));
+    Ok(())
+}
+```
 
 ### Python
 
@@ -26,92 +56,52 @@ Each quickstart uses the in-memory service, so it runs without credentials. The 
 pip install opendal
 ```
 
-```python
-import opendal
-
-op = opendal.Operator("memory")
-
-op.write("hello.txt", b"Hello, World!")
-print(op.read("hello.txt").decode())
-print(f"size = {op.stat('hello.txt').content_length} bytes")
-op.delete("hello.txt")
-```
-
-Point the operator at S3, add retries, and read only what you need:
+Save this as `example.py` and run `python example.py`.
 
 ```python
 import opendal
-from opendal.layers import RetryLayer
 
-op = opendal.Operator("s3", bucket="my-bucket", region="us-east-1").layer(
-    RetryLayer(max_times=3)
-)
-
-# Read only the first 64 KiB of an object.
-header = op.read("data/events.parquet", offset=0, size=64 * 1024)
-
-# Stream a large object instead of loading it into memory.
-total = 0
-with op.open("data/events.parquet", "rb") as f:
-    while chunk := f.read(1024 * 1024):
-        total += len(chunk)
+op = opendal.Operator.from_uri("s3://my-bucket/reports?region=us-west-2")
+op.write("hello.txt", b"Hello from OpenDAL!")
+print(op.read("hello.txt").decode("utf-8"))
 ```
 
-See the [Python guide][Python Guide] for async APIs, error handling, and production setup.
-
-### Rust
+### Node.js
 
 ```shell
-cargo add opendal
-cargo add tokio --features full
+npm install opendal
 ```
 
-```rust
-use opendal::services;
-use opendal::Operator;
-use opendal::Result;
+Save this as `example.mjs` and run `node example.mjs`.
 
-#[tokio::main]
-async fn main() -> Result<()> {
-    let op = Operator::new(services::Memory::default())?;
+```javascript
+import { Operator } from "opendal";
 
-    op.write("hello.txt", "Hello, World!").await?;
-    let bytes = op.read("hello.txt").await?;
-    let meta = op.stat("hello.txt").await?;
-    op.delete("hello.txt").await?;
-
-    println!("read {} bytes, stat reports {} bytes", bytes.len(), meta.content_length());
-    Ok(())
-}
+const op = Operator.fromUri("s3://my-bucket/reports?region=us-west-2");
+await op.write("hello.txt", "Hello from OpenDAL!");
+console.log((await op.read("hello.txt")).toString("utf8"));
 ```
 
-Enable a service with its feature, for example `cargo add opendal --features services-s3`. This fragment reads a byte range and uploads a large object in concurrent parts:
+### Other storage
 
-```rust
-use opendal::layers::RetryLayer;
-use opendal::services::S3;
-use opendal::Operator;
+For Cloudflare R2 or MinIO, keep the `s3://` URI and use the provider's S3
+credentials. Set `endpoint` to the service URL without the bucket name.
+For R2, use `https://ACCOUNT_ID.r2.cloudflarestorage.com` with region `auto`.
+When switching from temporary AWS credentials to R2 access keys, unset
+`AWS_SESSION_TOKEN` in your shell.
+For MinIO, use your server's API endpoint and region.
+See the [Rust](https://opendal.apache.org/docs/core/getting-started/),
+[Python](https://opendal.apache.org/docs/bindings/python/getting-started/), and
+[Node.js](https://opendal.apache.org/docs/bindings/nodejs/getting-started/) examples
+for the exact options and [S3 configuration][S3 Service Docs] for details.
 
-let op = Operator::new(S3::default().bucket("my-bucket").region("us-east-1"))?
-    .layer(RetryLayer::new().with_jitter());
+For tests without credentials, use `memory://` and reuse the same operator
+to share data within a test.
 
-// Read only the first 64 KiB of an object.
-let header = op.read_with("data/events.parquet").range(0..64 * 1024).await?;
-
-// Keep up to 4 part uploads in flight. `close` waits for them and commits the object.
-let mut writer = op
-    .writer_with("archive/big.bin")
-    .chunk(8 * 1024 * 1024)
-    .concurrent(4)
-    .await?;
-writer.write(first_part).await?;
-writer.write(second_part).await?;
-writer.close().await?;
-```
-
-See the [Rust core guide][Rust Core Guide] and the [API reference][Rust Core Release Docs] for streaming readers, conditional operations, and layers.
-
-Configure credentials and other options as described in each service's documentation, for example [S3][S3 Service Docs].
+For larger transfers, see how to stream a file in
+[Rust](https://opendal.apache.org/docs/core/tasks/#stream-a-large-file),
+[Python](https://opendal.apache.org/docs/bindings/python/tasks/#stream-a-large-file), or
+[Node.js](https://opendal.apache.org/docs/bindings/nodejs/tasks/#stream-a-large-file).
 
 ## Choose Your Language
 
@@ -122,7 +112,7 @@ Each binding has its own independent version number, which may differ from the R
 | Rust | [opendal][Rust Core Link] | [Guide][Rust Core Guide] | [docs.rs][Rust Core Release Docs] · [dev][Rust Core Dev Docs] |
 | Python | [opendal][Python Binding Link] | [Guide][Python Guide] | [dev][Python Binding Dev Docs] |
 | Node.js | [opendal][Node.js Binding Link] | [Guide][Node.js Guide] | [dev][Node.js Binding Dev Docs] |
-| Java | [opendal-java][Java Binding Link] | [Guide][Java Guide] | [javadoc.io][Java Binding Release Docs] · [dev][Java Binding Dev Docs] |
+| Java | [org.apache.opendal:opendal][Java Binding Link] | [Guide][Java Guide] | [Javadoc JAR (0.51.0)][Java Binding Release Docs] · [dev][Java Binding Dev Docs] |
 | Go | [bindings/go][Go Binding Link] | [Guide][Go Guide] | [pkg.go.dev][Go Binding Link] |
 | Ruby | [opendal][Ruby Binding Link] | [Guide][Ruby Guide] | [dev][Ruby Binding Docs] |
 | C | [Source][C Binding] | [Guide][C Guide] | [dev][C Binding Dev Docs] |
@@ -137,11 +127,11 @@ OpenDAL connects to 50+ services through one `Operator`. A selection by category
 | Category | Services |
 | --- | --- |
 | Object storage | s3, gcs, azblob, oss, cos, obs, tos, b2, swift, vercel-blob, … |
-| File storage | fs, hdfs, hdfs-native, webhdfs, azdls, azfile, lakefs, ipfs, dbfs, … |
+| File storage | fs, hdfs, hdfs-native, webhdfs, azdls, azfile, lakefs, dbfs, … |
 | Cloud SaaS | gdrive, dropbox, onedrive, hf, github, aliyun-drive, koofr, pcloud, … |
 | Standard protocols | http, ftp, webdav, sftp, git, remotestorage |
 | Databases | sqlite, mysql, postgresql, mongodb, surrealdb, d1, … |
-| Key-value and embedded | redis, etcd, tikv, rocksdb, foundationdb, memcached, moka, foyer, … |
+| Key-value and embedded | redis, etcd, rocksdb, foundationdb, memcached, moka, foyer, … |
 
 See the [services documentation][Services Docs] for every service and its configuration keys.
 
@@ -153,7 +143,8 @@ Layers wrap an operator to add cross-cutting behavior: [RetryLayer], [TimeoutLay
 
 - [ScopeDB on OpenDAL][ScopeDB Case Study]: sparse range reads, concurrent multipart writes, cloud authentication, and separate timeout and retry policies for reads and writes.
 - [Who uses OpenDAL](rust/users.md): projects and companies that build on OpenDAL.
-- Examples: [Rust](rust/examples/), [Python](bindings/python/examples/), [Node.js](bindings/nodejs/examples/), and [C++](bindings/cpp/examples/).
+- Share your own story: contribute a technical `use-case` post under [`website/blog/`](website/blog/) (see [more use cases](https://opendal.apache.org/blog/tags/use-case/)) or add your project to [`rust/users.md`](rust/users.md).
+- Examples: [Rust](rust/examples/), Python ([quickstart](bindings/python/examples/), [notebooks](bindings/python/docs/examples/)), [Node.js](bindings/nodejs/examples/), and [C++](bindings/cpp/examples/).
 
 ## Documentation
 
@@ -168,7 +159,8 @@ Layers wrap an operator to add cross-cutting behavior: [RetryLayer], [TimeoutLay
 OpenDAL is an active open-source project. We are always open to people who want to use it or contribute to it. Here are some ways to go.
 
 - Start with [Contributing Guide](CONTRIBUTING.md).
-- Submit [Issues](https://github.com/apache/opendal/issues/new) for bug report or feature requests.
+- Share how you use OpenDAL and what you learned from your workload in [Show and tell](https://github.com/apache/opendal/discussions/new?category=show-and-tell) on GitHub Discussions.
+- File [Issues](https://github.com/apache/opendal/issues/new/choose) for reproducible bugs or concrete feature requests.
 - Start [Discussions](https://github.com/apache/opendal/discussions/new?category=q-a) for questions or ideas.
 - Talk to community directly at [Discord](https://opendal.apache.org/discord).
 - Report security vulnerabilities to [private mailing list](mailto:private@opendal.apache.org)
@@ -203,9 +195,9 @@ Apache OpenDAL, OpenDAL, and Apache are either registered trademarks or trademar
 [Node.js Binding Link]: https://www.npmjs.com/package/opendal
 [Node.js Guide]: https://opendal.apache.org/docs/bindings/nodejs/
 [Node.js Binding Dev Docs]: https://opendal.apache.org/docs/nodejs/
-[Java Binding Link]: https://central.sonatype.com/artifact/org.apache.opendal/opendal-java
+[Java Binding Link]: https://central.sonatype.com/artifact/org.apache.opendal/opendal
 [Java Guide]: https://opendal.apache.org/docs/bindings/java/
-[Java Binding Release Docs]: https://javadoc.io/doc/org.apache.opendal/opendal-java
+[Java Binding Release Docs]: https://repo.maven.apache.org/maven2/org/apache/opendal/opendal/0.51.0/opendal-0.51.0-javadoc.jar
 [Java Binding Dev Docs]: https://opendal.apache.org/docs/java/
 [Go Binding Link]: https://pkg.go.dev/github.com/apache/opendal/bindings/go
 [Go Guide]: https://opendal.apache.org/docs/bindings/go/

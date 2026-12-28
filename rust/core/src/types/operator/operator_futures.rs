@@ -653,40 +653,6 @@ impl<F: Future<Output = Result<Reader>>> FutureReader<F> {
         self
     }
 
-    /// Controls the optimization strategy for range reads in [`Reader::fetch`].
-    ///
-    /// When performing range reads, if the gap between two requested ranges is less than or
-    /// equal to the configured `gap` size, OpenDAL will merge these ranges into a single read request
-    /// and discard the unrequested data in between. This helps reduce the number of API calls
-    /// to remote storage services.
-    ///
-    /// This optimization is particularly useful when performing multiple small range reads
-    /// that are close to each other, as it reduces the overhead of multiple network requests
-    /// at the cost of transferring some additional data.
-    ///
-    /// Set to `0` to disable merging ranges separated by a gap. Overlapping or adjacent ranges
-    /// are still merged.
-    ///
-    /// In this example, if two requested ranges are separated by no more than 1 MiB,
-    /// they will be merged into a single read request:
-    ///
-    /// ```
-    /// # use opendal_core::Result;
-    /// # use opendal_core::Operator;
-    /// # async fn test(op: Operator) -> Result<()> {
-    /// let r = op
-    ///     .reader_with("path/to/file")
-    ///     .chunk(4 * 1024 * 1024)
-    ///     .gap(1024 * 1024) // 1MiB gap
-    ///     .await?;
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn gap(mut self, gap_size: usize) -> Self {
-        self.args.gap = Some(gap_size);
-        self
-    }
-
     /// Read only when the file has this exact ETag.
     ///
     /// Refer to [`options::ReaderOptions::if_match`] for the full contract.

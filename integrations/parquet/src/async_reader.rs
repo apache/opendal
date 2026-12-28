@@ -22,6 +22,7 @@ use std::sync::Arc;
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use opendal::Reader;
+use opendal::options::FetchOptions;
 use parquet::arrow::arrow_reader::ArrowReaderOptions;
 use parquet::arrow::async_reader::AsyncFileReader;
 use parquet::errors::{ParquetError, Result as ParquetResult};
@@ -70,17 +71,16 @@ const PREFETCH_FOOTER_SIZE: usize = 512 * 1024;
 ///     writer.write(&to_write).await.unwrap();
 ///     writer.close().await.unwrap();
 ///
-///     // gap: Allow the underlying reader to merge small IOs
-///     // when the gap between multiple IO ranges is less than the threshold.
 ///     let reader = operator
 ///         .reader_with(path)
-///         .gap(512 * 1024)
 ///         .chunk(16 * 1024 * 1024)
 ///         .concurrent(16)
 ///         .await
 ///         .unwrap();
 ///     let content_len = operator.stat(path).await.unwrap().content_length();
-///     let reader = AsyncReader::new(reader, content_len).with_prefetch_footer_size(512 * 1024);
+///     let reader = AsyncReader::new(reader, content_len)
+///         .with_gap(512 * 1024)
+///         .with_prefetch_footer_size(512 * 1024);
 ///     let mut stream = ParquetRecordBatchStreamBuilder::new(reader)
 ///         .await
 ///         .unwrap()
@@ -93,6 +93,7 @@ const PREFETCH_FOOTER_SIZE: usize = 512 * 1024;
 pub struct AsyncReader {
     inner: Reader,
     content_length: u64,
+    gap: usize,
     // The prefetch size for fetching file footer.
     prefetch_footer_size: usize,
     // Whether to load the column index as part of get_metadata.
@@ -112,10 +113,20 @@ impl AsyncReader {
         Self {
             inner: reader,
             content_length,
+            gap: FetchOptions::default().gap,
             prefetch_footer_size: set_prefetch_footer_size(PREFETCH_FOOTER_SIZE, content_length),
             preload_column_index: false,
             preload_offset_index: false,
         }
+    }
+
+    /// Merge byte ranges separated by at most this many bytes in
+    /// [`AsyncFileReader::get_byte_ranges`]. The default is 1 MiB.
+    /// Zero merges only overlapping or adjacent ranges. This setting does
+    /// not change the footer prefetch size.
+    pub fn with_gap(mut self, gap: usize) -> Self {
+        self.gap = gap;
+        self
     }
 
     /// Set prefetch size for fetching file footer.
@@ -165,7 +176,8 @@ impl AsyncFileReader for AsyncReader {
         async move {
             Ok(self
                 .inner
-                .fetch(ranges)
+                .fetch_with(ranges)
+                .gap(self.gap)
                 .await
                 .map_err(|err| ParquetError::External(Box::new(err)))?
                 .into_iter()
@@ -218,6 +230,43 @@ mod tests {
         file::metadata::{KeyValue, PageIndexPolicy},
         file::properties::WriterProperties,
     };
+
+    #[tokio::test]
+    async fn test_get_byte_ranges_with_gap() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        // With concurrent reads and no chunking, each merged range submits one task.
+        struct CountReads(Arc<AtomicUsize>);
+        impl opendal::Execute for CountReads {
+            fn execute(&self, future: opendal::raw::BoxedStaticFuture<()>) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                tokio::spawn(future);
+            }
+        }
+
+        let operator = Operator::new(services::Memory::default()).unwrap();
+        operator.write("file", "0123456789").await.unwrap();
+        let reads = Arc::new(AtomicUsize::new(0));
+        let executor = opendal::Executor::with(CountReads(reads.clone()));
+        let context = operator.context().with_executor(executor);
+        let inner = operator
+            .with_context(context)
+            .reader_with("file")
+            .concurrent(2)
+            .await
+            .unwrap();
+        let mut reader = AsyncReader::new(inner, 10);
+        let ranges = vec![6..9, 1..3];
+        let expected = reader.get_byte_ranges(ranges.clone()).await.unwrap();
+        assert_eq!(reads.swap(0, Ordering::Relaxed), 1);
+        assert_eq!(expected[0].as_ref(), b"678");
+        assert_eq!(expected[1].as_ref(), b"12");
+
+        let mut reader = reader.with_gap(0).with_prefetch_footer_size(8);
+        assert_eq!(reader.get_byte_ranges(ranges).await.unwrap(), expected);
+        assert_eq!(reads.load(Ordering::Relaxed), 2);
+        assert_eq!(reader.prefetch_footer_size, 8);
+    }
 
     #[tokio::test]
     async fn test_async_reader_with_prefetch_footer_size() {

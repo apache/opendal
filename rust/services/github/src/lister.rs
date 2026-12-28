@@ -45,11 +45,13 @@ impl GithubLister {
 impl oio::PageList for GithubLister {
     async fn next_page(&self, ctx: &mut oio::PageContext) -> Result<()> {
         let resp = self.core.list(&self.ctx, &self.path).await?;
+        ctx.done = true;
+        let Some(resp) = resp else {
+            return Ok(());
+        };
 
         // Record whether there is a dir in the list so that we need recursive later.
         let has_dir = resp.entries.iter().any(|e| e.type_field == "dir");
-
-        ctx.done = true;
 
         if !self.recursive || !has_dir {
             for entry in resp.entries {
@@ -114,6 +116,36 @@ impl oio::PageList for GithubLister {
             ));
         }
 
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use http::{Request, Response, StatusCode};
+    use opendal_core::*;
+
+    use crate::Github;
+
+    struct MissingContents;
+
+    impl HttpTransport for MissingContents {
+        async fn fetch(&self, _: Request<Buffer>) -> Result<Response<HttpBody>> {
+            Ok(Response::builder()
+                .status(StatusCode::NOT_FOUND)
+                .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                .unwrap())
+        }
+    }
+
+    #[tokio::test]
+    async fn missing_path_without_trailing_slash_has_no_directory_entry() -> Result<()> {
+        let op = Operator::new(Github::default().owner("apache").repo("opendal"))?.with_context(
+            OperationContext::new().with_http_transport(HttpTransporter::new(MissingContents)),
+        );
+
+        assert!(op.list("missing").await?.is_empty());
+        assert!(op.list_with("missing").recursive(true).await?.is_empty());
         Ok(())
     }
 }

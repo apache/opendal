@@ -258,12 +258,6 @@ fn init_default_registry_inner(registry: &OperatorRegistry) {
     #[cfg(all(feature = "services-hf3fs", target_os = "linux"))]
     opendal_service_hf3fs::register_hf3fs_service(registry);
 
-    #[cfg(feature = "services-ipfs")]
-    opendal_service_ipfs::register_ipfs_service(registry);
-
-    #[cfg(feature = "services-ipmfs")]
-    opendal_service_ipmfs::register_ipmfs_service(registry);
-
     #[cfg(feature = "services-koofr")]
     opendal_service_koofr::register_koofr_service(registry);
 
@@ -284,9 +278,6 @@ fn init_default_registry_inner(registry: &OperatorRegistry) {
 
     #[cfg(feature = "services-mongodb")]
     opendal_service_mongodb::register_mongodb_service(registry);
-
-    #[cfg(feature = "services-monoiofs")]
-    opendal_service_monoiofs::register_monoiofs_service(registry);
 
     #[cfg(feature = "services-mysql")]
     opendal_service_mysql::register_mysql_service(registry);
@@ -413,9 +404,6 @@ fn init_default_registry_inner(registry: &OperatorRegistry) {
 
     #[cfg(feature = "services-swift-s3api")]
     opendal_service_s3::register_swift_s3api_service(registry);
-
-    #[cfg(feature = "services-tikv")]
-    opendal_service_tikv::register_tikv_service(registry);
 
     #[cfg(feature = "services-tos")]
     opendal_service_tos::register_tos_service(registry);
@@ -570,10 +558,6 @@ pub mod services {
     pub use opendal_service_hf3fs::*;
     #[cfg(feature = "services-http")]
     pub use opendal_service_http::*;
-    #[cfg(feature = "services-ipfs")]
-    pub use opendal_service_ipfs::*;
-    #[cfg(feature = "services-ipmfs")]
-    pub use opendal_service_ipmfs::*;
     #[cfg(feature = "services-koofr")]
     pub use opendal_service_koofr::*;
     #[cfg(feature = "services-lakefs")]
@@ -586,8 +570,6 @@ pub mod services {
     pub use opendal_service_moka::*;
     #[cfg(feature = "services-mongodb")]
     pub use opendal_service_mongodb::*;
-    #[cfg(feature = "services-monoiofs")]
-    pub use opendal_service_monoiofs::*;
     #[cfg(feature = "services-mysql")]
     pub use opendal_service_mysql::*;
     #[cfg(feature = "services-obs")]
@@ -708,8 +690,6 @@ pub mod services {
     pub use opendal_service_surrealdb::*;
     #[cfg(feature = "services-swift")]
     pub use opendal_service_swift::*;
-    #[cfg(feature = "services-tikv")]
-    pub use opendal_service_tikv::*;
     #[cfg(feature = "services-tos")]
     pub use opendal_service_tos::*;
     #[cfg(feature = "services-upyun")]

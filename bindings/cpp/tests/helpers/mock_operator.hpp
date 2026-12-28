@@ -21,8 +21,11 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "layer.hpp"
@@ -33,8 +36,11 @@
 namespace opendal {
 
 struct TestOperatorAccess {
-  static Operator FromRaw(ffi::Operator *pointer) noexcept {
+  static Operator FromRaw(ffi::Operator* pointer) noexcept {
     return Operator(pointer);
+  }
+  static const ffi::Operator* Raw(const Operator& op) noexcept {
+    return op.operator_;
   }
 };
 
@@ -109,5 +115,70 @@ class FlakyDeleterOperator {
   rust::Box<ffi::FlakyDeleterFixture> fixture_;
   Operator op_;
 };
+
+class MockRestoreOperator {
+ public:
+  explicit MockRestoreOperator(bool restore = true,
+                               bool restore_with_version = true,
+                               bool restore_with_if_not_exists = true)
+      : fixture_(ffi::new_test_restore_fixture(restore, restore_with_version,
+                                               restore_with_if_not_exists)),
+        op_(TestOperatorAccess::FromRaw(fixture_->take_operator())) {}
+
+  MockRestoreOperator(const MockRestoreOperator&) = delete;
+  MockRestoreOperator& operator=(const MockRestoreOperator&) = delete;
+
+  Operator& Op() noexcept { return op_; }
+  void SetError(std::string_view kind, std::string_view message) {
+    fixture_->set_error(utils::rust_str(kind), utils::rust_str(message));
+  }
+  void ClearError() { fixture_->clear_error(); }
+  uint64_t CallCount() const { return fixture_->call_count(); }
+  std::string LastPath() const { return std::string(fixture_->last_path()); }
+  std::optional<std::string> LastVersion() const {
+    if (!fixture_->last_has_version()) {
+      return std::nullopt;
+    }
+    return std::string(fixture_->last_version());
+  }
+  bool LastIfNotExists() const { return fixture_->last_if_not_exists(); }
+
+ private:
+  rust::Box<ffi::MockRestoreFixture> fixture_;
+  Operator op_;
+};
+
+inline Operator NewOperatorWithCapabilityOverrides(
+    std::string_view scheme,
+    const std::unordered_map<std::string, std::string>& config,
+    std::vector<std::unique_ptr<OperatorOption>> options,
+    std::string_view capability_overrides) {
+  rust::Vec<ffi::HashMapValue> rust_map;
+  rust_map.reserve(config.size());
+  for (const auto& [k, v] : config) {
+    rust_map.push_back({utils::rust_string(k), utils::rust_string(v)});
+  }
+
+  auto layers = ffi::layer_builder_new();
+  FfiLayerBuilderMutator mutator(*layers);
+  for (const auto& option : options) {
+    if (option != nullptr) {
+      option->ApplyTo(mutator);
+    }
+  }
+
+  return TestOperatorAccess::FromRaw(
+      ffi::new_test_operator_with_capability_overrides(
+          utils::rust_str(scheme), std::move(rust_map), *layers,
+          utils::rust_str(capability_overrides)));
+}
+
+inline void CleanupPathVersions(const Operator& op, std::string_view path) {
+  const auto* raw = TestOperatorAccess::Raw(op);
+  if (raw == nullptr) {
+    return;
+  }
+  ffi::test_cleanup_path_versions(*raw, utils::rust_str(path));
+}
 
 }  // namespace opendal::test

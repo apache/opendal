@@ -62,22 +62,18 @@ impl OneDriveCore {
         "https://graph.microsoft.com/v1.0/me/drive/root";
 
     /// Get a URL to an OneDrive item
-    pub(crate) fn onedrive_item_url(&self, path: &str, build_absolute_path: bool) -> String {
+    pub(crate) fn onedrive_item_url(&self, path: &str) -> String {
         // OneDrive requires the root to be the same as `DRIVE_ROOT_URL`.
         // For files under the root, the URL pattern becomes `https://graph.microsoft.com/v1.0/me/drive/root:<path>:`
         if self.root == "/" && SPECIAL_POSIX_ENTRIES.contains(&path) {
             Self::DRIVE_ROOT_URL.to_string()
         } else {
             // OneDrive returns 400 when try to access a folder with a ending slash
-            let absolute_path = if build_absolute_path {
-                let rooted_path = build_rooted_absolute_path(&self.root, path);
-                rooted_path
-                    .strip_suffix('/')
-                    .unwrap_or(rooted_path.as_str())
-                    .to_string()
-            } else {
-                path.to_string()
-            };
+            let rooted_path = build_rooted_absolute_path(&self.root, path);
+            let absolute_path = rooted_path
+                .strip_suffix('/')
+                .unwrap_or(rooted_path.as_str())
+                .to_string();
             format!(
                 "{}:{}",
                 Self::DRIVE_ROOT_URL,
@@ -94,11 +90,7 @@ impl OneDriveCore {
         ctx: &OperationContext,
         path: &str,
     ) -> Result<Response<Buffer>> {
-        let url: String = format!(
-            "{}?{}",
-            self.onedrive_item_url(path, true),
-            GENERAL_SELECT_PARAM
-        );
+        let url: String = format!("{}?{}", self.onedrive_item_url(path), GENERAL_SELECT_PARAM);
         let request = Request::get(&url);
 
         let request = request
@@ -203,7 +195,7 @@ impl OneDriveCore {
         path: &str,
         args: OpStat,
     ) -> Result<Metadata> {
-        let url: String = self.onedrive_item_url(path, true);
+        let url: String = self.onedrive_item_url(path);
 
         let mut request = Request::get(&url);
         if let Some(etag) = args.if_none_match() {
@@ -262,7 +254,7 @@ impl OneDriveCore {
         // don't `$select` this endpoint to get the download URL.
         let url: String = format!(
             "{}:/versions?{}",
-            self.onedrive_item_url(path, true),
+            self.onedrive_item_url(path),
             VERSION_SELECT_PARAM
         );
 
@@ -291,7 +283,7 @@ impl OneDriveCore {
         path: &str,
         limit: Option<usize>,
     ) -> Result<Request<Buffer>> {
-        let item_url = self.onedrive_item_url(path, true);
+        let item_url = self.onedrive_item_url(path);
         // Root is addressed as `root/children`, not the path form `root:/children`.
         let mut url = if item_url == Self::DRIVE_ROOT_URL {
             format!("{item_url}/children?{GENERAL_SELECT_PARAM}")
@@ -353,7 +345,7 @@ impl OneDriveCore {
         args: &OpRead,
     ) -> Result<Response<HttpBody>> {
         // We can't "select" the OneDrive API response fields when reading because "select" shadows not found error
-        let url: String = format!("{}:/content", self.onedrive_item_url(path, true));
+        let url: String = format!("{}:/content", self.onedrive_item_url(path));
 
         let mut request = Request::get(&url).header(header::RANGE, range.to_header());
         if let Some(etag) = args.if_none_match() {
@@ -390,7 +382,7 @@ impl OneDriveCore {
     ) -> Result<Response<Buffer>> {
         let url = format!(
             "{}:/content?@microsoft.graph.conflictBehavior={}&{}",
-            self.onedrive_item_url(path, true),
+            self.onedrive_item_url(path),
             REPLACE_EXISTING_ITEM_WHEN_CONFLICT,
             GENERAL_SELECT_PARAM
         );
@@ -467,10 +459,7 @@ impl OneDriveCore {
         args: &OpWrite,
     ) -> Result<Response<Buffer>> {
         let file_name = get_basename(path);
-        let url = format!(
-            "{}:/createUploadSession",
-            self.onedrive_item_url(path, true),
-        );
+        let url = format!("{}:/createUploadSession", self.onedrive_item_url(path));
         let mut request = Request::post(url).header(header::CONTENT_TYPE, "application/json");
 
         if let Some(if_match) = args.if_match() {
@@ -507,7 +496,7 @@ impl OneDriveCore {
 
         let url = format!(
             "{}:/children?{}",
-            self.onedrive_item_url(parent_path, true),
+            self.onedrive_item_url(parent_path),
             GENERAL_SELECT_PARAM
         );
 
@@ -534,7 +523,7 @@ impl OneDriveCore {
         ctx: &OperationContext,
         path: &str,
     ) -> Result<Response<Buffer>> {
-        let url = self.onedrive_item_url(path, true);
+        let url = self.onedrive_item_url(path);
 
         let request = Request::delete(&url)
             .extension(Operation::Delete)
@@ -609,7 +598,7 @@ impl OneDriveCore {
             }
         }
 
-        let url: String = format!("{}:/copy", self.onedrive_item_url(source, true));
+        let url: String = format!("{}:/copy", self.onedrive_item_url(source));
 
         let body_bytes = serde_json::to_vec(&body).map_err(new_json_serialize_error)?;
         let buffer = Buffer::from(Bytes::from(body_bytes));
@@ -711,7 +700,7 @@ impl OneDriveCore {
         let buffer = Buffer::from(Bytes::from(body_bytes));
         let url: String = format!(
             "{}?@microsoft.graph.conflictBehavior={}&$select=id",
-            self.onedrive_item_url(source, true),
+            self.onedrive_item_url(source),
             REPLACE_EXISTING_ITEM_WHEN_CONFLICT
         );
         let request = Request::patch(&url)

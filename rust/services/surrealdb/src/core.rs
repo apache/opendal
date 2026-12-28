@@ -46,7 +46,6 @@ pub struct SurrealdbCore {
 impl Debug for SurrealdbCore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SurrealdbCore")
-            .field("connection_string", &self.connection_string)
             .field("username", &self.username)
             .field("namespace", &self.namespace)
             .field("database", &self.database)
@@ -428,5 +427,34 @@ mod tests {
             },
         );
         assert!(!is_table_not_found(&db_err));
+    }
+
+    #[test]
+    fn debug_omits_connection_string_and_password() {
+        let core = SurrealdbCore {
+            db: OnceCell::new(),
+            connection_string: "ws://alice:conn-secret@db.example.com:8000?token=query-secret"
+                .to_string(),
+            username: "alice".to_string(),
+            password: "field-password".to_string(),
+            namespace: "ns".to_string(),
+            database: "db".to_string(),
+            table: "kv".to_string(),
+            key_field: "key".to_string(),
+            value_field: "value".to_string(),
+        };
+
+        let debug = format!("{core:?}");
+        for secret in [
+            "connection_string",
+            "conn-secret",
+            "query-secret",
+            "field-password",
+        ] {
+            assert!(!debug.contains(secret), "{debug}");
+        }
+        assert!(debug.contains("ns"), "{debug}");
+        assert!(debug.contains("db"), "{debug}");
+        assert!(debug.contains("kv"), "{debug}");
     }
 }

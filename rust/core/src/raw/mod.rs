@@ -32,6 +32,9 @@ pub use service::*;
 mod layer;
 pub use layer::*;
 
+mod endpoint;
+pub use endpoint::*;
+
 mod path;
 pub use path::*;
 

@@ -96,7 +96,6 @@ pub mod ffi {
         content_length_hint: OptionalU64,
         concurrent: usize,
         chunk: OptionalUsize,
-        gap: OptionalUsize,
         override_content_type: OptionalString,
         override_cache_control: OptionalString,
         override_content_disposition: OptionalString,
@@ -111,7 +110,6 @@ pub mod ffi {
         content_length_hint: OptionalU64,
         concurrent: usize,
         chunk: OptionalUsize,
-        gap: OptionalUsize,
         prefetch: usize,
     }
 
@@ -145,6 +143,11 @@ pub mod ffi {
 
     struct FfiDeleterOptions {
         concurrent: usize,
+    }
+
+    struct FfiRestoreOptions {
+        version: OptionalString,
+        if_not_exists: bool,
     }
 }
 
@@ -260,7 +263,6 @@ impl TryFrom<ffi::FfiReadOptions> for opendal::options::ReadOptions {
             content_length_hint: optional_u64(opts.content_length_hint),
             concurrent: opts.concurrent,
             chunk: optional_usize(opts.chunk),
-            gap: optional_usize(opts.gap),
             override_content_type: optional_string(opts.override_content_type),
             override_cache_control: optional_string(opts.override_cache_control),
             override_content_disposition: optional_string(opts.override_content_disposition),
@@ -287,7 +289,6 @@ impl TryFrom<ffi::FfiReaderOptions> for opendal::options::ReaderOptions {
             content_length_hint: optional_u64(opts.content_length_hint),
             concurrent: opts.concurrent,
             chunk: optional_usize(opts.chunk),
-            gap: optional_usize(opts.gap),
             prefetch: opts.prefetch,
             // Not exposed in C++ yet:
             // - `if_version_match`
@@ -359,6 +360,15 @@ impl From<ffi::FfiDeleterOptions> for opendal::options::DeleterOptions {
     fn from(opts: ffi::FfiDeleterOptions) -> Self {
         Self {
             concurrent: opts.concurrent,
+        }
+    }
+}
+
+impl From<ffi::FfiRestoreOptions> for opendal::options::RestoreOptions {
+    fn from(opts: ffi::FfiRestoreOptions) -> Self {
+        Self {
+            version: optional_string(opts.version),
+            if_not_exists: opts.if_not_exists,
         }
     }
 }

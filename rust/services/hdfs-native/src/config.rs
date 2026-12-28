@@ -41,6 +41,8 @@ pub struct HdfsNativeConfig {
     ///
     /// - `default`: use `fs.defaultFS` from the Hadoop configuration or `options`.
     /// - `hdfs://mycluster`: use a logical nameservice configured in Hadoop.
+    ///   For a delegation token issued to `ha-hdfs:mycluster`, use this URI
+    ///   or `default` if `fs.defaultFS` points to `hdfs://mycluster`.
     /// - `hdfs://127.0.0.1:9000`: connect to a single NameNode.
     /// - `hdfs://namenode1:9000,namenode2:9000`: connect to an HDFS HA cluster by its addresses.
     /// - `viewfs://mycluster`: use the ViewFS mount table `fs.viewfs.mounttable.mycluster.*` from the Hadoop configuration.
@@ -89,6 +91,11 @@ pub struct HdfsNativeConfig {
     /// settings. When `user` is unset, the client uses `HADOOP_PROXY_USER`;
     /// when that is also unset, it acts as the principal.
     ///
+    /// Without `kerberos_*` options, a token for the NameNode in
+    /// `HADOOP_TOKEN_FILE_LOCATION` takes precedence when the NameNode accepts
+    /// tokens. The NameNode then treats the token's owner as the caller, and
+    /// `user` does not change it.
+    ///
     /// <!-- @group Credentials -->
     /// <!-- @example alice -->
     pub user: Option<String>,
@@ -106,7 +113,8 @@ pub struct HdfsNativeConfig {
     /// Without `kerberos_keytab` or `kerberos_cache`, the client looks up this
     /// principal's tickets in the default credential cache. When no
     /// `kerberos_*` option is set, a client with Kerberos authentication uses
-    /// the default principal of the default credential cache.
+    /// the default principal of the default credential cache, unless a token
+    /// for the NameNode in `HADOOP_TOKEN_FILE_LOCATION` takes precedence.
     ///
     /// <!-- @group Credentials -->
     /// <!-- @example alice@EXAMPLE.COM -->

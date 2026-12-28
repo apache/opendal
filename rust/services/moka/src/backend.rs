@@ -273,8 +273,7 @@ impl Service for MokaBackend {
                 Some(value) => {
                     // Use the stored metadata but override mode if necessary
                     let mut metadata = value.metadata.clone().into_builder();
-                    // If path ends with '/' but we found a file, return DIR
-                    // This is because CompleteLayer's create_dir creates empty files with '/' suffix
+                    // Directory markers are stored as empty files.
                     if p.ends_with('/') && value.metadata.mode() != EntryMode::DIR {
                         metadata.set_dir();
                     }

@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -341,28 +342,62 @@ func TestCopierStaysQuietAfterClose(t *testing.T) {
 }
 
 func TestOperatorCloseSerializesWithInFlightCall(t *testing.T) {
-	opInner := newTestOperatorHandle()
 	inFlight := make(chan struct{})
 	release := make(chan struct{})
+	returned := make(chan struct{})
 	freed := 0
 
 	ffi := &bindings{}
-	ffi.cOperatorCheck = func(op *opendalOperator, _ *opendalCancelToken) *opendalError {
+	ffi.cOperatorCheck = func(*opendalOperator, *opendalCancelToken) *opendalError {
+		defer close(returned)
 		close(inFlight)
 		<-release
 		return nil
 	}
-	ffi.cOperatorFree = func(*opendalOperator) { freed++ }
+	ffi.cOperatorFree = func(*opendalOperator) {
+		select {
+		case <-returned:
+		default:
+			t.Error("operator freed during native Check")
+		}
+		freed++
+	}
 
-	op := &Operator{ffi: ffi, inner: opInner}
-	done := make(chan error, 1)
-	go func() { done <- op.Check(context.Background()) }()
+	op := &Operator{ffi: ffi, inner: newTestOperatorHandle()}
+	checkDone := make(chan error, 1)
+	go func() { checkDone <- op.Check(context.Background()) }()
 	<-inFlight
-	// Close must wait for the in-flight Check before freeing the handle.
-	go op.Close()
+	if op.mu.TryLock() {
+		op.mu.Unlock()
+		t.Error("Check released the operator lock before the native call returned")
+	}
+
+	closeDone := make(chan struct{})
+	go func() {
+		op.Close()
+		close(closeDone)
+	}()
+	// A pending writer blocks new readers. Wait until Close is queued or
+	// has incorrectly returned without waiting for Check.
+waitForClose:
+	for op.mu.TryRLock() {
+		op.mu.RUnlock()
+		select {
+		case <-closeDone:
+			t.Error("Close returned during native Check")
+			break waitForClose
+		default:
+			runtime.Gosched()
+		}
+	}
+
 	close(release)
-	if err := <-done; err != nil {
+	<-closeDone
+	if err := <-checkDone; err != nil {
 		t.Fatalf("Check failed: %v", err)
+	}
+	if freed != 1 {
+		t.Fatalf("concurrent Close freed operator %d times, want 1", freed)
 	}
 	// The second, deferred-style Close is a no-op.
 	op.Close()

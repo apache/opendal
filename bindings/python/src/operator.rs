@@ -328,7 +328,7 @@ fn extract_typed_config(
         .extract::<String>()?;
 
     // Core matches the scheme and option keys case-insensitively.
-    let map_fields = crate::services::map_config_fields(&scheme.to_ascii_lowercase());
+    let map_fields = crate::services::map_config_fields(&normalize_scheme(&scheme));
     let mut map = HashMap::with_capacity(dict.len());
     for (k, v) in dict.iter() {
         let key = k.extract::<String>()?;
@@ -396,27 +396,36 @@ fn extract_typed_config(
 /// Routes through `from_uri`, not the scheme-based `__new__`, whose scheme
 /// normalization would corrupt a URI held in `__scheme`. Bare schemes work too:
 /// the core resolves both through the same path.
-#[pyfunction]
-pub fn _reconstruct_operator(scheme: &str, map: HashMap<String, String>) -> PyResult<Operator> {
-    Ok(Operator {
-        core: build_blocking_operator_from_uri(scheme, map.clone())?,
-        __scheme: scheme.to_string(),
-        __map: map,
-    })
-}
-
-/// Rebuild an [`AsyncOperator`] while unpickling.
-///
-/// See [`_reconstruct_operator`] for why a dedicated reconstructor is used.
-#[pyfunction]
-pub fn _reconstruct_async_operator(
+#[pyfunction(signature = (scheme, map, layers=Vec::new()))]
+pub fn _reconstruct_operator(
+    py: Python,
     scheme: &str,
     map: HashMap<String, String>,
+    layers: Vec<Py<Layer>>,
+) -> PyResult<Operator> {
+    _reconstruct_async_operator(py, scheme, map, layers)?.to_operator(py)
+}
+
+/// Rebuild an `AsyncOperator` from its configuration and dynamic layers.
+///
+/// Older pickles supply only the scheme and map. Apply dynamic layers after
+/// the declared layers, preserving repeated instances and their order.
+#[pyfunction(signature = (scheme, map, layers=Vec::new()))]
+pub fn _reconstruct_async_operator(
+    py: Python,
+    scheme: &str,
+    map: HashMap<String, String>,
+    layers: Vec<Py<Layer>>,
 ) -> PyResult<AsyncOperator> {
+    let mut core = build_operator_from_uri(scheme, map.clone())?;
+    for layer in &layers {
+        core = layer.borrow(py).inner.layer(core);
+    }
     Ok(AsyncOperator {
-        core: build_operator_from_uri(scheme, map.clone())?,
+        core,
         __scheme: scheme.to_string(),
         __map: map,
+        layers,
     })
 }
 
@@ -432,6 +441,9 @@ pub struct Operator {
     core: ocore::blocking::Operator,
     __scheme: String,
     __map: HashMap<String, String>,
+    // Python memoizes these objects across operators in the same pickle or
+    // deepcopy, preserving the identity of shared concurrency limits.
+    layers: Vec<Py<Layer>>,
 }
 #[pymethods]
 impl Operator {
@@ -484,6 +496,7 @@ impl Operator {
             core: build_blocking_operator(&scheme, map.clone())?,
             __scheme: scheme,
             __map: map,
+            layers: Vec::new(),
         })
     }
 
@@ -530,6 +543,7 @@ impl Operator {
             core: build_blocking_operator_from_uri(uri, map.clone())?,
             __scheme: uri.to_string(),
             __map: map,
+            layers: Vec::new(),
         })
     }
 
@@ -545,7 +559,8 @@ impl Operator {
     /// mappings, and nested sequences, raise ``Unsupported``.
     ///
     /// Construction options are stored when pickling the operator and may
-    /// include credentials. Reapply layers added via ``.layer()`` after unpickling.
+    /// include credentials. Pickle and copy restore these options before
+    /// replaying layers added via ``.layer()`` in order.
     ///
     /// Parameters
     /// ----------
@@ -586,10 +601,16 @@ impl Operator {
             core: build_blocking_operator(&scheme, map.clone())?,
             __scheme: scheme,
             __map: map,
+            layers: Vec::new(),
         })
     }
 
     /// Add a new layer to this operator.
+    ///
+    /// Pickle and copy preserve the order of all layers, including repeats.
+    /// A shallow copy shares dynamic concurrency limits with the original.
+    /// Operators pickled or deep-copied together share fresh limits if they
+    /// shared them before. Spawned workers have separate counters.
     ///
     /// Parameters
     /// ----------
@@ -600,8 +621,10 @@ impl Operator {
     /// -------
     /// Operator
     ///     A new operator with the layer added.
-    pub fn layer(&self, layer: &layers::Layer) -> PyResult<Self> {
-        let op = layer.0.layer(self.core.clone().into());
+    pub fn layer(&self, py: Python, layer: Py<Layer>) -> PyResult<Self> {
+        let op = layer.borrow(py).inner.layer(self.core.clone().into());
+        let mut layers: Vec<_> = self.layers.iter().map(|l| l.clone_ref(py)).collect();
+        layers.push(layer);
 
         let runtime = get_runtime()?;
         let _guard = runtime.enter();
@@ -610,6 +633,7 @@ impl Operator {
             core: op,
             __scheme: self.__scheme.clone(),
             __map: self.__map.clone(),
+            layers,
         })
     }
 
@@ -745,8 +769,6 @@ impl Operator {
     ///     `chunk`.
     /// chunk : int, optional
     ///     The size of each chunk.
-    /// gap : int, optional
-    ///     Has no effect, because `read()` reads a single byte range.
     /// offset : int, optional
     ///     The byte offset to start reading from. Defaults to the start of
     ///     the file.
@@ -793,7 +815,6 @@ impl Operator {
         version=None,
         concurrent=None,
         chunk=None,
-        gap=None,
         offset=None,
         prefetch=None,
         size=None,
@@ -815,7 +836,6 @@ impl Operator {
         version: Option<String>,
         concurrent: Option<usize>,
         chunk: Option<usize>,
-        gap: Option<usize>,
         offset: Option<u64>,
         prefetch: Option<usize>,
         size: Option<u64>,
@@ -836,7 +856,6 @@ impl Operator {
             version,
             concurrent,
             chunk,
-            gap,
             offset,
             prefetch,
             size,
@@ -2118,11 +2137,12 @@ impl Operator {
     /// -------
     /// AsyncOperator
     ///     The async operator.
-    pub fn to_async_operator(&self) -> PyResult<AsyncOperator> {
+    pub fn to_async_operator(&self, py: Python) -> PyResult<AsyncOperator> {
         Ok(AsyncOperator {
             core: self.core.clone().into(),
             __scheme: self.__scheme.clone(),
             __map: self.__map.clone(),
+            layers: self.layers.iter().map(|l| l.clone_ref(py)).collect(),
         })
     }
 
@@ -2143,7 +2163,11 @@ impl Operator {
         let reconstructor = py
             .import("opendal._opendal")?
             .getattr("_reconstruct_operator")?;
-        let args = (self.__scheme.clone(), self.__map.clone()).into_py_any(py)?;
+        let args = if self.layers.is_empty() {
+            (&self.__scheme, &self.__map).into_py_any(py)?
+        } else {
+            (&self.__scheme, &self.__map, &self.layers).into_py_any(py)?
+        };
         PyTuple::new(py, [reconstructor.into_py_any(py)?, args])?.into_py_any(py)
     }
 }
@@ -2160,6 +2184,7 @@ pub struct AsyncOperator {
     core: ocore::Operator,
     __scheme: String,
     __map: HashMap<String, String>,
+    layers: Vec<Py<Layer>>,
 }
 #[pymethods]
 impl AsyncOperator {
@@ -2213,6 +2238,7 @@ impl AsyncOperator {
             core: build_operator(&scheme, map.clone())?,
             __scheme: scheme,
             __map: map,
+            layers: Vec::new(),
         })
     }
 
@@ -2259,6 +2285,7 @@ impl AsyncOperator {
             core: build_operator_from_uri(uri, map.clone())?,
             __scheme: uri.to_string(),
             __map: map,
+            layers: Vec::new(),
         })
     }
 
@@ -2274,7 +2301,8 @@ impl AsyncOperator {
     /// mappings, and nested sequences, raise ``Unsupported``.
     ///
     /// Construction options are stored when pickling the operator and may
-    /// include credentials. Reapply layers added via ``.layer()`` after unpickling.
+    /// include credentials. Pickle and copy restore these options before
+    /// replaying layers added via ``.layer()`` in order.
     ///
     /// Parameters
     /// ----------
@@ -2315,10 +2343,16 @@ impl AsyncOperator {
             core: build_operator(&scheme, map.clone())?,
             __scheme: scheme,
             __map: map,
+            layers: Vec::new(),
         })
     }
 
     /// Add a new layer to the operator.
+    ///
+    /// Pickle and copy preserve the order of all layers, including repeats.
+    /// A shallow copy shares dynamic concurrency limits with the original.
+    /// Operators pickled or deep-copied together share fresh limits if they
+    /// shared them before. Spawned workers have separate counters.
     ///
     /// Parameters
     /// ----------
@@ -2329,12 +2363,15 @@ impl AsyncOperator {
     /// -------
     /// AsyncOperator
     ///     A new operator with the layer added.
-    pub fn layer(&self, layer: &layers::Layer) -> PyResult<Self> {
-        let op = layer.0.layer(self.core.clone());
+    pub fn layer(&self, py: Python, layer: Py<Layer>) -> PyResult<Self> {
+        let op = layer.borrow(py).inner.layer(self.core.clone());
+        let mut layers: Vec<_> = self.layers.iter().map(|l| l.clone_ref(py)).collect();
+        layers.push(layer);
         Ok(Self {
             core: op,
             __scheme: self.__scheme.clone(),
             __map: self.__map.clone(),
+            layers,
         })
     }
 
@@ -2471,8 +2508,6 @@ impl AsyncOperator {
     ///     `chunk`.
     /// chunk : int, optional
     ///     The size of each chunk.
-    /// gap : int, optional
-    ///     Has no effect, because `read()` reads a single byte range.
     /// offset : int, optional
     ///     The byte offset to start reading from. Defaults to the start of
     ///     the file.
@@ -2519,7 +2554,6 @@ impl AsyncOperator {
         version=None,
         concurrent=None,
         chunk=None,
-        gap=None,
         offset=None,
         prefetch=None,
         size=None,
@@ -2541,7 +2575,6 @@ impl AsyncOperator {
         version: Option<String>,
         concurrent: Option<usize>,
         chunk: Option<usize>,
-        gap: Option<usize>,
         offset: Option<u64>,
         prefetch: Option<usize>,
         size: Option<u64>,
@@ -2563,7 +2596,6 @@ impl AsyncOperator {
             version,
             concurrent,
             chunk,
-            gap,
             offset,
             prefetch,
             size,
@@ -3847,7 +3879,7 @@ impl AsyncOperator {
     /// -------
     /// Operator
     ///     The blocking operator.
-    pub fn to_operator(&self) -> PyResult<Operator> {
+    pub fn to_operator(&self, py: Python) -> PyResult<Operator> {
         let runtime = get_runtime()?;
         let _guard = runtime.enter();
         let op = ocore::blocking::Operator::new(self.core.clone()).map_err(format_pyerr)?;
@@ -3856,6 +3888,7 @@ impl AsyncOperator {
             core: op,
             __scheme: self.__scheme.clone(),
             __map: self.__map.clone(),
+            layers: self.layers.iter().map(|l| l.clone_ref(py)).collect(),
         })
     }
 
@@ -3880,7 +3913,11 @@ impl AsyncOperator {
         let reconstructor = py
             .import("opendal._opendal")?
             .getattr("_reconstruct_async_operator")?;
-        let args = (self.__scheme.clone(), self.__map.clone()).into_py_any(py)?;
+        let args = if self.layers.is_empty() {
+            (&self.__scheme, &self.__map).into_py_any(py)?
+        } else {
+            (&self.__scheme, &self.__map, &self.layers).into_py_any(py)?
+        };
         PyTuple::new(py, [reconstructor.into_py_any(py)?, args])?.into_py_any(py)
     }
 }

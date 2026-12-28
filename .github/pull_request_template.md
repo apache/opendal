@@ -9,8 +9,7 @@ Closes #.
 # Rationale for this change
 
 <!--
-Why are you proposing this change? If this is already explained clearly in the issue then this section is not needed.
-Explaining clearly why changes are proposed helps reviewers understand your changes and offer better suggestions for fixes.
+Describe the real-world use case and why it needs this change, or link to an issue that already explains both.
 -->
 
 # What changes are included in this PR?

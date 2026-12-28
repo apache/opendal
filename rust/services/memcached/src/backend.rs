@@ -40,6 +40,8 @@ impl MemcachedBuilder {
     /// set the network address of memcached service.
     ///
     /// For example: "tcp://localhost:11211"
+    ///
+    /// Set credentials separately. Endpoints cannot include userinfo, queries, or fragments.
     pub fn endpoint(mut self, endpoint: &str) -> Self {
         if !endpoint.is_empty() {
             self.config.endpoint = Some(endpoint.to_owned());
@@ -158,21 +160,36 @@ impl Builder for MemcachedBuilder {
         let parsed = Url::parse(&url_str).map_err(|err| {
             Error::new(ErrorKind::ConfigInvalid, "endpoint is invalid")
                 .with_context("service", MEMCACHED_SCHEME)
-                .with_context("endpoint", redact_endpoint(&endpoint_raw))
                 .set_source(err)
         })?;
+
+        // Url drops empty userinfo. Inspect the original authority as well.
+        let has_userinfo = if parsed.scheme() == "unix" {
+            url_str.split_once("://").is_some_and(|(_, rest)| {
+                rest.split('/')
+                    .next()
+                    .is_some_and(|host| host.contains('@'))
+            })
+        } else {
+            endpoint_raw.contains('@')
+        };
+        if has_userinfo || parsed.query().is_some() || parsed.fragment().is_some() {
+            return Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "Memcached endpoint must not contain userinfo, a query, or a fragment",
+            )
+            .with_context("service", MEMCACHED_SCHEME));
+        }
 
         let endpoint = match parsed.scheme() {
             "tcp" => {
                 let host = parsed.host_str().ok_or_else(|| {
                     Error::new(ErrorKind::ConfigInvalid, "tcp endpoint doesn't have host")
                         .with_context("service", MEMCACHED_SCHEME)
-                        .with_context("endpoint", redact_endpoint(&endpoint_raw))
                 })?;
                 let port = parsed.port().ok_or_else(|| {
                     Error::new(ErrorKind::ConfigInvalid, "tcp endpoint doesn't have port")
                         .with_context("service", MEMCACHED_SCHEME)
-                        .with_context("endpoint", redact_endpoint(&endpoint_raw))
                 })?;
                 let address = format!("{host}:{port}");
                 if self.config.enable_tls {
@@ -197,8 +214,7 @@ impl Builder for MemcachedBuilder {
                         ErrorKind::ConfigInvalid,
                         "unix endpoint doesn't have path",
                     )
-                    .with_context("service", MEMCACHED_SCHEME)
-                    .with_context("endpoint", redact_endpoint(&endpoint_raw)));
+                    .with_context("service", MEMCACHED_SCHEME));
                 }
                 Endpoint::Unix(path.to_string())
             }
@@ -209,18 +225,15 @@ impl Builder for MemcachedBuilder {
                     ErrorKind::ConfigInvalid,
                     "unix socket is not supported on this platform",
                 )
-                .with_context("service", MEMCACHED_SCHEME)
-                .with_context("endpoint", redact_endpoint(&endpoint_raw)));
+                .with_context("service", MEMCACHED_SCHEME));
             }
 
-            scheme => {
+            _ => {
                 return Err(Error::new(
                     ErrorKind::ConfigInvalid,
                     "endpoint is using invalid scheme, only tcp and unix are supported",
                 )
-                .with_context("service", MEMCACHED_SCHEME)
-                .with_context("endpoint", redact_endpoint(&endpoint_raw))
-                .with_context("scheme", scheme));
+                .with_context("service", MEMCACHED_SCHEME));
             }
         };
 
@@ -235,35 +248,6 @@ impl Builder for MemcachedBuilder {
         ))
         .with_normalized_root(root))
     }
-}
-
-fn redact_endpoint(endpoint: &str) -> String {
-    let mut redacted = endpoint.to_string();
-    let is_unix_path_only = endpoint
-        .strip_prefix("unix:")
-        .is_some_and(|rest| !rest.starts_with("//") || rest.starts_with("///"));
-    if !is_unix_path_only {
-        let authority_start = redacted
-            .split_once("://")
-            // Without a scheme, "://" can only come from a nested value.
-            .filter(|(scheme, _)| {
-                !scheme.is_empty()
-                    && scheme.as_bytes()[0].is_ascii_alphabetic()
-                    && scheme
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
-            })
-            .map(|(scheme, _)| scheme.len() + 3)
-            .or_else(|| redacted.starts_with("//").then_some(2))
-            .unwrap_or(0);
-        let end = redacted[authority_start..]
-            .find(['/', '?', '#'])
-            .map_or(redacted.len(), |offset| authority_start + offset);
-        if let Some(offset) = redacted[authority_start..end].rfind('@') {
-            redacted.replace_range(authority_start..authority_start + offset, "[REDACTED]");
-        }
-    }
-    HttpUri::new(redacted).redacted_uri().to_string()
 }
 
 /// Backend for memcached services.
@@ -528,65 +512,31 @@ mod tests {
     }
 
     #[test]
-    fn invalid_endpoint_errors_redact_credentials() {
-        let cases = [
-            (
-                "tcp://test-user:test-secret@[malformed-ipv6",
-                "tcp://[REDACTED]@[malformed-ipv6",
-            ),
-            (
-                "tcp://test-user:test-secret@:11211",
-                "tcp://[REDACTED]@:11211",
-            ),
-            (
-                "tcp://test-user:p@ssword@127.0.0.1?password=query-secret",
-                "tcp://[REDACTED]@127.0.0.1?password=[REDACTED]",
-            ),
-            (
-                "http://test-user:test-secret@127.0.0.1:11211?password=query-secret",
-                "http://[REDACTED]@127.0.0.1:11211?password=[REDACTED]",
-            ),
-            ("unix://test-user:test-secret@", "unix://[REDACTED]@"),
-            (
-                "test-user:test-secret@[malformed-ipv6",
-                "[REDACTED]@[malformed-ipv6",
-            ),
-            (
-                "test-user:test-secret@[malformed-ipv6?url=https://example.invalid",
-                "[REDACTED]@[malformed-ipv6?url=https://example.invalid",
-            ),
-            (
-                " tcp://test-user:test-secret@127.0.0.1",
-                "tcp://[REDACTED]@127.0.0.1",
-            ),
-            (
-                "\u{1}t\tcp:/\n/test-user:test-\rsecret@127.0.0.1 ",
-                "tcp://[REDACTED]@127.0.0.1",
-            ),
-        ];
-
-        for (endpoint, expected) in cases {
-            let err = MemcachedBuilder::default()
-                .endpoint(endpoint)
-                .build()
-                .expect_err(&format!("invalid endpoint {endpoint:?} must fail"));
+    fn build_rejects_sensitive_endpoints() {
+        for endpoint in [
+            "tcp://user:test-secret@host:11211",
+            "test-secret@host:11211",
+            "tcp://@host:11211",
+            "unix://test-secret@host/tmp/cache.sock",
+            "host:11211?token=test-secret",
+            "tcp://host:11211#test-secret",
+        ] {
+            let builder = MemcachedBuilder::default().endpoint(endpoint);
+            assert!(!format!("{builder:?}").contains("test-secret"));
+            let err = builder.build().expect_err(endpoint);
             assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
-
             for rendered in [err.to_string(), format!("{err:?}")] {
-                assert!(rendered.contains(expected), "{rendered}");
-                for secret in ["test-user", "test-secret", "p@ssword", "query-secret"] {
-                    assert!(!rendered.contains(secret), "{rendered}");
-                }
+                assert!(!rendered.contains("test-secret"), "{rendered}");
             }
         }
+    }
 
-        assert_eq!(
-            redact_endpoint("unix:///tmp/memcached@dir/memcached.sock"),
-            "unix:///tmp/memcached@dir/memcached.sock"
-        );
-        assert_eq!(
-            redact_endpoint("tcp://127.0.0.1:11211"),
-            "tcp://127.0.0.1:11211"
-        );
+    #[cfg(unix)]
+    #[test]
+    fn build_accepts_at_in_unix_path() {
+        MemcachedBuilder::default()
+            .endpoint("unix:///tmp/memcached@dir/memcached.sock")
+            .build()
+            .unwrap();
     }
 }

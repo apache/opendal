@@ -22,6 +22,9 @@ use crate::{Error, ErrorKind, Result};
 
 const BITMAP_SIZE: usize = size_of::<u16>();
 const OFFSET_SIZE: usize = size_of::<u16>();
+// The top two bitmap bits carry flags without consuming offsets or payload bytes.
+const FIELD_COUNT: usize = u16::BITS as usize - 2;
+const FIELD_MASK: u16 = (1 << FIELD_COUNT) - 1;
 
 /// Immutable storage for a closed set of optional byte fields.
 #[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
@@ -74,7 +77,7 @@ impl CompactValues {
 
     #[inline]
     pub(crate) fn fields<const N: usize>(&self) -> [Option<&[u8]>; N] {
-        assert!(N <= u16::BITS as usize);
+        assert!(N <= FIELD_COUNT);
 
         let mut fields = [None; N];
         let Some(encoded) = self.0.as_deref() else {
@@ -111,16 +114,44 @@ impl CompactValues {
             .is_some_and(|total| total <= u16::MAX as usize)
     }
 
+    pub(crate) fn flags(&self) -> u16 {
+        self.0
+            .as_deref()
+            .map_or(0, |bytes| read_bitmap(bytes) >> FIELD_COUNT)
+    }
+
+    pub(crate) fn with_flags(mut self, flags: u16) -> Self {
+        assert!(flags < 4);
+        if self.flags() == flags {
+            return self;
+        }
+        let present = self.0.as_deref().map_or(0, read_present);
+        let bitmap = present | (flags << FIELD_COUNT);
+        if bitmap == 0 {
+            return Self::default();
+        }
+        let bytes = bitmap.to_le_bytes();
+        match &mut self.0 {
+            Some(encoded) => Arc::make_mut(encoded)[..BITMAP_SIZE].copy_from_slice(&bytes),
+            None => self.0 = Some(Arc::from(bytes)),
+        }
+        self
+    }
+
     pub(crate) fn replace(&self, field: usize, value: &[u8]) -> Self {
-        assert!(field < u16::BITS as usize);
-        let mut fields = self.fields::<{ u16::BITS as usize }>();
+        self.try_replace(field, value)
+            .expect("fields fit in compact storage")
+    }
+
+    pub(crate) fn try_replace(&self, field: usize, value: &[u8]) -> Result<Self> {
+        let mut fields = self.fields::<FIELD_COUNT>();
         fields[field] = Some(value);
-        Self::encode(&fields)
+        Ok(Self::try_encode(&fields)?.with_flags(self.flags()))
     }
 
     #[inline]
     pub(crate) fn get(&self, field: usize) -> Option<&[u8]> {
-        assert!(field < u16::BITS as usize);
+        assert!(field < FIELD_COUNT);
         let encoded = self.0.as_deref()?;
         if encoded.is_empty() {
             return None;
@@ -151,7 +182,7 @@ impl CompactValues {
 }
 
 fn encoded_layout(lengths: &[Option<usize>]) -> Option<(u16, usize, usize)> {
-    assert!(lengths.len() <= u16::BITS as usize);
+    assert!(lengths.len() <= FIELD_COUNT);
 
     let mut present = 0_u16;
     let mut payload_len = 0_usize;
@@ -251,6 +282,11 @@ impl<'a> CompactFieldWriter<'a> {
 
 #[inline]
 fn read_present(encoded: &[u8]) -> u16 {
+    read_bitmap(encoded) & FIELD_MASK
+}
+
+#[inline]
+fn read_bitmap(encoded: &[u8]) -> u16 {
     u16::from_le_bytes(
         encoded[..BITMAP_SIZE]
             .try_into()

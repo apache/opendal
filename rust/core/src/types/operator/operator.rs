@@ -2186,6 +2186,11 @@ impl Operator {
     /// - If `path` itself exists (file or dir), it will be returned as an entry in addition to any prefixed children.
     /// - If `path` is absent but deeper objects exist (e.g. `path/child`), the list succeeds and returns those prefixed entries instead of an error.
     ///
+    /// Listing may require an extra `stat` for each non-deleted entry with
+    /// mode [`EntryMode::Unknown`], even with a glob filter. If `stat` returns
+    /// `NotFound` or an unknown mode, the entry stays unchanged. Other errors
+    /// fail the listing. See [`Lister`] for metadata completion details.
+    ///
     /// ## Streaming List
     ///
     /// This function materializes the entire list into memory. For large listings, prefer [`Operator::lister`] to stream entries.
@@ -2224,7 +2229,8 @@ impl Operator {
     ///
     /// Inherits the prefix semantics described in [`Operator::list`]: returns `path` itself if it exists and tolerates missing parents when prefixed objects exist.
     ///
-    /// # Notes
+    /// As with [`Operator::list`], metadata completion can add per-entry I/O
+    /// even when a glob filters the listing.
     ///
     /// ## Streaming List
     ///
@@ -2341,9 +2347,13 @@ impl Operator {
     ///
     /// Shares the same prefix semantics as [`Operator::list`]: the parent directory is not required to exist; the entry for `path` is yielded if present; missing parents with deeper objects are accepted.
     ///
+    /// As it streams entries, [`Lister`] may issue a `stat` for each non-deleted
+    /// entry with mode [`EntryMode::Unknown`]. A completion error other than
+    /// `NotFound` ends the stream.
+    ///
     /// # Options
     ///
-    /// Takes the same [`options::ListOptions`] as [`list_with`](Operator::list_with), including glob filtering, pagination, and versioning.
+    /// Use [`Operator::lister_with`] for glob filtering, pagination, and versioning.
     ///
     /// # Examples
     ///
@@ -2377,7 +2387,8 @@ impl Operator {
     ///
     /// # Options
     ///
-    /// Same as [`lister_with`](Operator::lister_with); see [`options::ListOptions`] for traversal, pagination, and versioning knobs.
+    /// See [`options::ListOptions`] for traversal, pagination, and versioning.
+    /// As with [`Operator::lister`], metadata completion can add per-entry I/O.
     ///
     /// # Examples
     ///

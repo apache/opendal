@@ -17,9 +17,9 @@
 
 //! The generated `ListOptions`, `StatOptions`, `DeleteOptions`,
 //! `ReadOptions`, `ReaderOptions`, `WriteOptions`, `CopyOptions`,
-//! `RenameOptions`, and `DeleterOptions` conversions in `options.rs` carry
-//! every bridge field to the core field of the same name, and absent values
-//! stay absent.
+//! `RenameOptions`, `DeleterOptions`, and `RestoreOptions` conversions in
+//! `options.rs` carry every bridge field to the core field of the same name,
+//! and absent values stay absent.
 
 use std::collections::HashMap;
 
@@ -31,6 +31,7 @@ use opendal::options::ListOptions;
 use opendal::options::ReadOptions;
 use opendal::options::ReaderOptions;
 use opendal::options::RenameOptions;
+use opendal::options::RestoreOptions;
 use opendal::options::StatOptions;
 use opendal::options::WriteOptions;
 use opendal::raw::Timestamp;
@@ -234,7 +235,6 @@ fn absent_read_options() -> ffi::FfiReadOptions {
         content_length_hint: bridge_u64(None),
         concurrent: 0,
         chunk: bridge_usize(None),
-        gap: bridge_usize(None),
         override_content_type: bridge_string(None),
         override_cache_control: bridge_string(None),
         override_content_disposition: bridge_string(None),
@@ -253,7 +253,6 @@ fn test_read_options_carry_every_field() {
         content_length_hint: bridge_u64(Some(u64::MAX)),
         concurrent: 4,
         chunk: bridge_usize(Some(16)),
-        gap: bridge_usize(Some(32)),
         override_content_type: bridge_string(Some("override_content_type")),
         override_cache_control: bridge_string(Some("override_cache_control")),
         override_content_disposition: bridge_string(Some("override_content_disposition")),
@@ -271,7 +270,6 @@ fn test_read_options_carry_every_field() {
         content_length_hint: Some(u64::MAX),
         concurrent: 4,
         chunk: Some(16),
-        gap: Some(32),
         override_content_type: Some("override_content_type".to_string()),
         override_cache_control: Some("override_cache_control".to_string()),
         override_content_disposition: Some("override_content_disposition".to_string()),
@@ -311,14 +309,12 @@ fn test_read_options_keep_explicit_zeros() {
     let opts = ffi::FfiReadOptions {
         content_length_hint: bridge_u64(Some(0)),
         chunk: bridge_usize(Some(0)),
-        gap: bridge_usize(Some(0)),
         ..absent_read_options()
     };
 
     let options = ReadOptions::try_from(opts).unwrap();
     assert_eq!(options.content_length_hint, Some(0));
     assert_eq!(options.chunk, Some(0));
-    assert_eq!(options.gap, Some(0));
 }
 
 #[test]
@@ -363,7 +359,6 @@ fn absent_reader_options() -> ffi::FfiReaderOptions {
         content_length_hint: bridge_u64(None),
         concurrent: 0,
         chunk: bridge_usize(None),
-        gap: bridge_usize(None),
         prefetch: 0,
     }
 }
@@ -379,7 +374,6 @@ fn test_reader_options_carry_every_field() {
         content_length_hint: bridge_u64(Some(u64::MAX)),
         concurrent: 4,
         chunk: bridge_usize(Some(16)),
-        gap: bridge_usize(Some(32)),
         prefetch: 8,
     };
 
@@ -394,7 +388,6 @@ fn test_reader_options_carry_every_field() {
         content_length_hint: Some(u64::MAX),
         concurrent: 4,
         chunk: Some(16),
-        gap: Some(32),
         prefetch: 8,
         ..Default::default()
     };
@@ -406,14 +399,12 @@ fn test_reader_options_keep_explicit_zeros() {
     let opts = ffi::FfiReaderOptions {
         content_length_hint: bridge_u64(Some(0)),
         chunk: bridge_usize(Some(0)),
-        gap: bridge_usize(Some(0)),
         ..absent_reader_options()
     };
 
     let options = ReaderOptions::try_from(opts).unwrap();
     assert_eq!(options.content_length_hint, Some(0));
     assert_eq!(options.chunk, Some(0));
-    assert_eq!(options.gap, Some(0));
 }
 
 #[test]
@@ -623,4 +614,29 @@ fn test_deleter_options_carry_every_field() {
             "concurrent={concurrent}"
         );
     }
+}
+
+#[test]
+fn test_restore_options_carry_every_field() {
+    let opts = ffi::FfiRestoreOptions {
+        version: bridge_string(Some("version")),
+        if_not_exists: true,
+    };
+
+    let expected = RestoreOptions {
+        version: Some("version".to_string()),
+        if_not_exists: true,
+    };
+    assert_eq!(RestoreOptions::from(opts), expected);
+}
+
+#[test]
+fn test_restore_options_keep_absent_values_absent() {
+    // C++ sends a value behind `has_value == false`; it must not reach core.
+    let opts = ffi::FfiRestoreOptions {
+        version: bridge_string(None),
+        if_not_exists: false,
+    };
+
+    assert_eq!(RestoreOptions::from(opts), RestoreOptions::default());
 }

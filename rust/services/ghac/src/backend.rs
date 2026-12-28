@@ -152,6 +152,8 @@ impl Builder for GhacBuilder {
             ));
         }
 
+        validate_http_endpoint(&cache_url)?;
+
         let core = GhacCore {
             info: ServiceInfo::new(GHAC_SCHEME, &root, &version),
             capability: Capability::new()

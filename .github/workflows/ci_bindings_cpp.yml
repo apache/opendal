@@ -73,7 +73,9 @@ jobs:
 
       - name: Run Rust unit tests
         working-directory: "bindings/cpp"
-        run: cargo test
+        run: |
+          cargo test
+          cargo test --features async
 
       - name: Regenerate code from core
         if: github.event_name != 'pull_request' && !inputs.skip_regeneration

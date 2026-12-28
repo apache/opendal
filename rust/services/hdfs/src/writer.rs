@@ -23,25 +23,20 @@ use futures::AsyncWriteExt;
 use opendal_core::raw::*;
 use opendal_core::*;
 
-pub struct HdfsWriter<F> {
+pub struct HdfsWriter {
     target_path: String,
     tmp_path: Option<String>,
-    f: Option<F>,
+    file: hdrs::AsyncFile,
     client: Arc<hdrs::Client>,
     target_path_exists: bool,
     size: u64,
 }
 
-/// # Safety
-///
-/// We will only take `&mut Self` reference for HdfsWriter.
-unsafe impl<F> Sync for HdfsWriter<F> {}
-
-impl<F> HdfsWriter<F> {
+impl HdfsWriter {
     pub fn new(
         target_path: String,
         tmp_path: Option<String>,
-        f: F,
+        file: hdrs::AsyncFile,
         client: Arc<hdrs::Client>,
         target_path_exists: bool,
         initial_size: u64,
@@ -49,7 +44,7 @@ impl<F> HdfsWriter<F> {
         Self {
             target_path,
             tmp_path,
-            f: Some(f),
+            file,
             client,
             target_path_exists,
             size: initial_size,
@@ -57,17 +52,20 @@ impl<F> HdfsWriter<F> {
     }
 }
 
-impl oio::Write for HdfsWriter<hdrs::AsyncFile> {
+impl oio::Write for HdfsWriter {
     async fn write(&mut self, mut bs: Buffer) -> Result<()> {
         let len = bs.len() as u64;
-        let f = self.f.as_mut().expect("HdfsWriter must be initialized");
 
         while bs.has_remaining() {
-            let n = f.write(bs.chunk()).await.map_err(new_std_io_error)?;
+            let n = self
+                .file
+                .write(bs.chunk())
+                .await
+                .map_err(new_std_io_error)?;
             bs.advance(n);
 
             if n == 0 {
-                f.flush().await.map_err(new_std_io_error)?;
+                self.file.flush().await.map_err(new_std_io_error)?;
             }
         }
 
@@ -76,8 +74,7 @@ impl oio::Write for HdfsWriter<hdrs::AsyncFile> {
     }
 
     async fn close(&mut self) -> Result<Metadata> {
-        let f = self.f.as_mut().expect("HdfsWriter must be initialized");
-        f.close().await.map_err(new_std_io_error)?;
+        self.file.close().await.map_err(new_std_io_error)?;
 
         // TODO: we need to make rename async.
         if let Some(tmp_path) = &self.tmp_path {

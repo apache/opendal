@@ -272,7 +272,6 @@ impl From<ReadOptions> for ocore::options::ReaderOptions {
             content_length_hint: opts.content_length_hint,
             concurrent: opts.concurrent.unwrap_or_default(),
             chunk: opts.chunk,
-            gap: opts.gap,
             prefetch: opts.prefetch.unwrap_or_default(),
             ..Default::default()
         }

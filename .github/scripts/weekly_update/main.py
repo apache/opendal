@@ -79,7 +79,9 @@ def is_recent(timestamp_str, days=7):
 
 def fetch_issues(repo, token, days=7):
     """Fetch recent issues from a repository."""
-    since_date = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    since_date = (datetime.now(pytz.utc) - timedelta(days=days)).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
     headers = {"Accept": "application/vnd.github.v3+json"}
     if token:
         headers["Authorization"] = f"token {token}"
@@ -514,7 +516,6 @@ def main():
     print("Initializing openai API for summarization...")
     client, model = init_openai_client()
 
-    # Generate summary with Gemini
     print("Generating summary with OpenAI ...")
     summary = summarize_with_openai(structured_data, client, model)
 

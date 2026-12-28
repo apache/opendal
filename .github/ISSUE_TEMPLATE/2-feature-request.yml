@@ -34,6 +34,15 @@ body:
       required: true
 
   - type: textarea
+    id: real-workload
+    attributes:
+      label: Real-world use case and environment
+      description: "Which binding, service, and project or workload needs this feature? Explain why existing APIs or workarounds fall short."
+      placeholder: "e.g., Using bindings/python with S3 for checkpoint uploads; currently blocked because..."
+    validations:
+      required: true
+
+  - type: textarea
     id: problem-solution
     attributes:
       label: Problem and Solution

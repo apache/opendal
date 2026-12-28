@@ -143,7 +143,6 @@ ffi::options::FfiReadOptions ToFfiOptions(const ReadOptions &options) {
       ToFfiOptionalU64(options.content_length_hint),
       options.concurrent,
       ToFfiOptionalUsize(options.chunk),
-      ToFfiOptionalUsize(options.gap),
       ToFfiOptionalString(options.override_content_type),
       ToFfiOptionalString(options.override_cache_control),
       ToFfiOptionalString(options.override_content_disposition),
@@ -160,7 +159,6 @@ ffi::options::FfiReaderOptions ToFfiOptions(const ReaderOptions &options) {
       ToFfiOptionalU64(options.content_length_hint),
       options.concurrent,
       ToFfiOptionalUsize(options.chunk),
-      ToFfiOptionalUsize(options.gap),
       options.prefetch,
   };
 }
@@ -202,6 +200,13 @@ ffi::options::FfiRenameOptions ToFfiOptions(const RenameOptions &options) {
 ffi::options::FfiDeleterOptions ToFfiOptions(const DeleterOptions &options) {
   return ffi::options::FfiDeleterOptions{
       options.concurrent,
+  };
+}
+
+ffi::options::FfiRestoreOptions ToFfiOptions(const RestoreOptions &options) {
+  return ffi::options::FfiRestoreOptions{
+      ToFfiOptionalString(options.version),
+      options.if_not_exists,
   };
 }
 

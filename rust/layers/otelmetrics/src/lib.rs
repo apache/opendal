@@ -433,7 +433,7 @@ impl observe::MetricsIntercept for OtelMetricsInterceptor {
 
 impl OtelMetricsInterceptor {
     fn create_attributes(&self, attrs: observe::MetricLabels) -> Vec<KeyValue> {
-        let mut attributes = Vec::with_capacity(6);
+        let mut attributes = Vec::with_capacity(7);
 
         attributes.extend([
             KeyValue::new(observe::LABEL_SCHEME, attrs.scheme),
@@ -458,6 +458,10 @@ impl OtelMetricsInterceptor {
                 observe::LABEL_SERVICE_OPERATION,
                 service_operation,
             ));
+        }
+
+        if let Some(http_method) = attrs.http_method {
+            attributes.push(KeyValue::new(observe::LABEL_HTTP_METHOD, http_method));
         }
 
         attributes

@@ -18,8 +18,6 @@
  */
 
 #include "test_framework.h"
-#include <string>
-#include <vector>
 
 // External test suite declarations
 extern opendal_test_suite basic_suite;
@@ -45,7 +43,7 @@ void print_usage(const char* program_name)
     printf("  --list-suites            List all available test suites\n");
     printf("  --suite <name>           Run only the specified test suite\n");
     printf("  --test <suite::test>     Run only the specified test case\n");
-    printf("  --verbose                Enable verbose output\n");
+    printf("  --verbose                Accepted for compatibility (output is always verbose)\n");
     printf("\nEnvironment Variables:\n");
     printf("  OPENDAL_TEST                     Service to test (default: memory)\n");
     printf("  OPENDAL_DISABLE_RANDOM_ROOT      Set to 'true' to disable random root generation\n");
@@ -111,7 +109,6 @@ void run_all_suites(opendal_test_config* config)
 
 int main(int argc, char* argv[])
 {
-    bool verbose = false;
     const char* suite_to_run = nullptr;
     const char* test_to_run = nullptr;
 
@@ -124,7 +121,7 @@ int main(int argc, char* argv[])
             list_suites();
             return 0;
         } else if (strcmp(argv[i], "--verbose") == 0) {
-            verbose = true;
+            continue;
         } else if (strcmp(argv[i], "--suite") == 0) {
             if (i + 1 < argc) {
                 suite_to_run = argv[++i];

@@ -205,9 +205,7 @@ OPENDAL_TEST_F(ReadBehaviorTest, ConcurrentReads) {
     
     EXPECT_EQ(error_count, 0);
     for (const auto& result : results) {
-        if (!result.empty()) {
-            EXPECT_EQ(result, content);
-        }
+        EXPECT_EQ(result, content);
     }
 }
 

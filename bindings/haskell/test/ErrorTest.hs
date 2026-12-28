@@ -29,8 +29,7 @@ errorTests =
     [ testCase "testReadNonExistentFile" testReadNonExistentFile,
       testCase "testStatNonExistentFile" testStatNonExistentFile,
       testCase "testDeleteNonExistentFile" testDeleteNonExistentFile,
-      testCase "testCopyNonExistentFile" testCopyNonExistentFile,
-      testCase "testRenameNonExistentFile" testRenameNonExistentFile,
+      testCase "testUnsupportedMemoryOperations" testUnsupportedMemoryOperations,
       testCase "testListNonExistentDir" testListNonExistentDir,
       testCase "testInvalidOperatorConfig" testInvalidOperatorConfig,
       testCase "testMonadErrorPropagation" testMonadErrorPropagation
@@ -56,34 +55,23 @@ testDeleteNonExistentFile = do
   -- Deleting non-existent file should succeed (idempotent)
   deleteOpRaw op "nonexistent-file.txt" ?= Right ()
 
-testCopyNonExistentFile :: Assertion
-testCopyNonExistentFile = do
+testUnsupportedMemoryOperations :: Assertion
+testUnsupportedMemoryOperations = do
   Right op <- newOperator "memory"
-  copyOpRaw op "nonexistent-source.txt" "destination.txt" >>= \case
-    Left err -> case errorCode err of
-      NotFound -> return () -- Expected behavior
-      Unsupported -> putStrLn "Copy operation not supported by memory backend - this is acceptable"
-      _ -> assertFailure $ "Expected NotFound or Unsupported error, got: " ++ show err
-    Right _ -> assertFailure "Expected error for copying non-existent file"
-
-testRenameNonExistentFile :: Assertion
-testRenameNonExistentFile = do
-  Right op <- newOperator "memory"
-  renameOpRaw op "nonexistent-source.txt" "destination.txt" >>= \case
-    Left err -> case errorCode err of
-      NotFound -> return () -- Expected behavior
-      Unsupported -> putStrLn "Rename operation not supported by memory backend - this is acceptable"
-      _ -> assertFailure $ "Expected NotFound or Unsupported error, got: " ++ show err
-    Right _ -> assertFailure "Expected error for renaming non-existent file"
+  writeOpRaw op "source" "content" ?= Right ()
+  writerOpRaw op "source" appendWriterOption >>= expectUnsupported
+  copyOpRaw op "source" "copy" >>= expectUnsupported
+  renameOpRaw op "source" "renamed" >>= expectUnsupported
+  where
+    expectUnsupported (Left err) = errorCode err @?= Unsupported
+    expectUnsupported (Right _) = assertFailure "Expected Unsupported"
 
 testListNonExistentDir :: Assertion
 testListNonExistentDir = do
   Right op <- newOperator "memory"
-  listOpRaw op "nonexistent-dir/" >>= \case
-    Left err -> case errorCode err of
-      NotFound -> return () -- Expected behavior
-      _ -> assertFailure $ "Expected NotFound error, got: " ++ show err
-    Right _ -> putStrLn "Listing non-existent directory succeeded (empty result) - this is acceptable for memory backend"
+  writeOpRaw op "other/file" "content" ?= Right ()
+  Right lister <- listOpRaw op "nonexistent-dir/"
+  nextLister lister ?= Right Nothing
 
 testInvalidOperatorConfig :: Assertion
 testInvalidOperatorConfig = do

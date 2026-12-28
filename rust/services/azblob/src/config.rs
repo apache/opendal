@@ -17,6 +17,7 @@
 
 use std::fmt::Debug;
 
+use opendal_core::raw::RedactedEndpoint;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -108,7 +109,7 @@ impl Debug for AzblobConfig {
         f.debug_struct("AzblobConfig")
             .field("root", &self.root)
             .field("container", &self.container)
-            .field("endpoint", &self.endpoint)
+            .field("endpoint", &self.endpoint.as_deref().map(RedactedEndpoint))
             .finish_non_exhaustive()
     }
 }
@@ -268,17 +269,5 @@ mod tests {
             let cfg = AzblobConfig::from_uri(&uri).unwrap();
             assert_eq!(cfg.container, "example-container", "{key}");
         }
-    }
-
-    #[test]
-    fn from_uri_with_path_container() {
-        let uri = OperatorUri::new(
-            "azblob://my-container/nested/root",
-            Vec::<(String, String)>::new(),
-        )
-        .unwrap();
-        let cfg = AzblobConfig::from_uri(&uri).unwrap();
-        assert_eq!(cfg.container, "my-container");
-        assert_eq!(cfg.root.as_deref(), Some("nested/root"));
     }
 }

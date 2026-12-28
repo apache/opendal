@@ -20,16 +20,11 @@ use std::collections::HashSet;
 use crate::raw::*;
 use crate::*;
 
-/// ToHierarchyLister will convert a flat list to hierarchy by filter
-/// not needed entries.
+/// Adapts a flat listing to a directory hierarchy.
 ///
-/// # Notes
-///
-/// ToHierarchyLister filter entries after fetch entries. So it's possible
-/// to return an empty vec. It doesn't mean the all pages have been
-/// returned.
-///
-/// Please keep calling next until we returned `Ok(None)`
+/// Recursive listings pass entries through unchanged. Non-recursive listings
+/// collapse descendants into immediate child directories and emit each
+/// directory only once.
 pub struct HierarchyLister<P> {
     lister: P,
     path: String,

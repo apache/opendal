@@ -15,13 +15,26 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::fmt;
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::sync::Arc;
+use std::sync::Mutex;
 use std::time::Duration;
 
+use napi::bindgen_prelude::Either;
 use napi::bindgen_prelude::Env;
 use napi::bindgen_prelude::Error;
 use napi::bindgen_prelude::External;
+use napi::bindgen_prelude::Function;
 use napi::bindgen_prelude::Result;
 use napi::bindgen_prelude::Status;
+use napi::bindgen_prelude::Unknown;
+use napi::threadsafe_function::ThreadsafeFunction;
+use napi::threadsafe_function::ThreadsafeFunctionCallMode;
+use opendal::raw::Operation;
+use opendal::raw::ServiceInfo;
+use url::Url;
 
 use crate::validate::duration_from_millis;
 use tokio::sync::Semaphore;
@@ -311,24 +324,253 @@ impl TimeoutLayer {
     }
 }
 
-impl NodeLayer for opendal::layers::LoggingLayer {
-    fn layer(&self, op: opendal::Operator) -> opendal::Operator {
-        op.layer(opendal::layers::LoggingLayer::default())
+const MAX_LOG_EVENT_QUEUE: usize = 1024;
+
+/// Severity of a logging event.
+#[napi(string_enum = "lowercase")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LogLevel {
+    /// Normal operation lifecycle events.
+    Debug,
+    /// Expected errors.
+    Warn,
+    /// Unexpected errors.
+    Error,
+}
+
+impl LogLevel {
+    fn as_str(self) -> &'static str {
+        match self {
+            LogLevel::Debug => "debug",
+            LogLevel::Warn => "warn",
+            LogLevel::Error => "error",
+        }
+    }
+
+    fn rank(self) -> u8 {
+        match self {
+            LogLevel::Error => 0,
+            LogLevel::Warn => 1,
+            LogLevel::Debug => 2,
+        }
+    }
+
+    /// Whether an event of severity `self` passes a minimum `threshold`.
+    fn passes(self, threshold: LogLevel) -> bool {
+        self.rank() <= threshold.rank()
     }
 }
 
-/// Records storage operations and outbound HTTP requests through Rust's `log` facade.
+/// A structured, redacted operation logging event.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct LogEvent {
+    /// Event severity: `debug`, `warn`, or `error`.
+    #[napi(ts_type = "'debug' | 'warn' | 'error'")]
+    pub level: LogLevel,
+    /// Scheme of the service that handled the operation.
+    pub service: String,
+    /// Name of the service that handled the operation.
+    pub name: String,
+    /// Operation name, such as `read` or `write`.
+    pub operation: String,
+    /// Event message, such as `started`, `finished`, or `failed`.
+    pub message: String,
+    /// Error kind when the event reports a failed operation.
+    pub error_kind: Option<crate::error_kind::ErrorKind>,
+}
+
+/// Options for [`LoggingLayer`].
+#[napi(object, object_to_js = false)]
+pub struct LoggingLayerOptions<'a> {
+    /// Called on the Node.js event loop for each operation event at or above `level`.
+    ///
+    /// Events carry only structured, redacted fields: object paths and raw
+    /// errors or context are never forwarded.
+    #[napi(ts_type = "(event: LogEvent) => void")]
+    pub on_log: Option<Function<'a, LogEvent, Unknown<'static>>>,
+    /// Minimum severity to emit: `debug`, `warn`, or `error`. Defaults to `debug`.
+    #[napi(ts_type = "LogLevel | 'debug' | 'warn' | 'error'")]
+    pub level: Option<LogLevel>,
+    /// Write formatted events to a standalone sink.
+    ///
+    /// `true` or `'stderr'` writes to stderr, which is the default target.
+    /// A `file:///path` URL appends to that file.
+    #[napi(ts_type = "boolean | 'stderr' | `file://${string}`")]
+    pub output: Option<Either<bool, String>>,
+}
+
+type LogCallback = ThreadsafeFunction<
+    LogEvent,
+    Unknown<'static>,
+    LogEvent,
+    Status,
+    false,
+    true,
+    MAX_LOG_EVENT_QUEUE,
+>;
+
+#[derive(Clone)]
+enum LogOutput {
+    Stderr,
+    File(Arc<Mutex<std::fs::File>>),
+}
+
+impl LogOutput {
+    fn parse(output: Option<Either<bool, String>>) -> Result<Option<Self>> {
+        match output {
+            None => Ok(None),
+            Some(Either::A(false)) => Ok(None),
+            Some(Either::A(true)) => Ok(Some(Self::Stderr)),
+            Some(Either::B(target)) if target == "stderr" => Ok(Some(Self::Stderr)),
+            Some(Either::B(target)) => {
+                let path = Url::parse(&target)
+                    .ok()
+                    .filter(|url| url.scheme() == "file")
+                    .and_then(|url| url.to_file_path().ok())
+                    .ok_or_else(|| {
+                        Error::new(
+                            Status::InvalidArg,
+                            format!(
+                                "output must be true, 'stderr', or a file:// URL, got '{target}'"
+                            ),
+                        )
+                    })?;
+                let file = OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(path)
+                    .map_err(|err| {
+                        Error::new(
+                            Status::InvalidArg,
+                            format!("failed to open logging output '{target}': {err}"),
+                        )
+                    })?;
+                Ok(Some(Self::File(Arc::new(Mutex::new(file)))))
+            }
+        }
+    }
+
+    fn write(&self, event: &LogEvent) {
+        let mut line = format!(
+            "[{}] service={} name={}: {} {}",
+            event.level.as_str(),
+            event.service,
+            event.name,
+            event.operation,
+            event.message,
+        );
+        if let Some(kind) = event.error_kind {
+            line.push_str(&format!(" error_kind={kind:?}"));
+        }
+        match self {
+            Self::Stderr => {
+                let _ = writeln!(std::io::stderr().lock(), "{line}");
+            }
+            Self::File(file) => {
+                if let Ok(mut file) = file.lock() {
+                    let _ = writeln!(file, "{line}");
+                    let _ = file.flush();
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
+struct NodeLoggingInterceptor {
+    on_log: Option<Arc<LogCallback>>,
+    level: LogLevel,
+    output: Option<LogOutput>,
+}
+
+impl fmt::Debug for NodeLoggingInterceptor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NodeLoggingInterceptor")
+            .field("has_on_log", &self.on_log.is_some())
+            .field("level", &self.level)
+            .field("has_output", &self.output.is_some())
+            .finish()
+    }
+}
+
+impl opendal::layers::LoggingInterceptor for NodeLoggingInterceptor {
+    fn log(
+        &self,
+        info: &ServiceInfo,
+        operation: Operation,
+        _context: &[(&str, &str)],
+        message: &str,
+        err: Option<&opendal::Error>,
+    ) {
+        let level = match err {
+            Some(err) if err.kind() == opendal::ErrorKind::Unexpected => LogLevel::Error,
+            Some(_) => LogLevel::Warn,
+            None => LogLevel::Debug,
+        };
+        if !level.passes(self.level) {
+            return;
+        }
+        let event = LogEvent {
+            level,
+            service: info.scheme().to_string(),
+            name: info.name().to_string(),
+            operation: operation.into_static().to_string(),
+            message: message.to_string(),
+            error_kind: err.map(|err| err.kind().into()),
+        };
+        if let Some(on_log) = &self.on_log {
+            let _ = on_log.call(event.clone(), ThreadsafeFunctionCallMode::NonBlocking);
+        }
+        if let Some(output) = &self.output {
+            output.write(&event);
+        }
+    }
+}
+
+impl From<opendal::ErrorKind> for crate::error_kind::ErrorKind {
+    fn from(kind: opendal::ErrorKind) -> Self {
+        match kind {
+            opendal::ErrorKind::Unexpected => Self::Unexpected,
+            opendal::ErrorKind::Unsupported => Self::Unsupported,
+            opendal::ErrorKind::ConfigInvalid => Self::ConfigInvalid,
+            opendal::ErrorKind::NotFound => Self::NotFound,
+            opendal::ErrorKind::PermissionDenied => Self::PermissionDenied,
+            opendal::ErrorKind::IsADirectory => Self::IsADirectory,
+            opendal::ErrorKind::NotADirectory => Self::NotADirectory,
+            opendal::ErrorKind::AlreadyExists => Self::AlreadyExists,
+            opendal::ErrorKind::RateLimited => Self::RateLimited,
+            opendal::ErrorKind::IsSameFile => Self::IsSameFile,
+            opendal::ErrorKind::ConditionNotMatch => Self::ConditionNotMatch,
+            opendal::ErrorKind::RangeNotSatisfied => Self::RangeNotSatisfied,
+            opendal::ErrorKind::Conflict => Self::Conflict,
+            opendal::ErrorKind::ChecksumMismatch => Self::ChecksumMismatch,
+            _ => Self::Unexpected,
+        }
+    }
+}
+
+impl NodeLayer for opendal::layers::LoggingLayer<NodeLoggingInterceptor> {
+    fn layer(&self, op: opendal::Operator) -> opendal::Operator {
+        op.layer(self.clone())
+    }
+}
+
+/// Records storage operation events as structured, redacted JavaScript objects.
 ///
-/// The Node.js binding does not install a backend for Rust's `log` facade, so
-/// setting `RUST_LOG` alone does not enable `LoggingLayer` output.
+/// Without options, `new LoggingLayer()` is silent. Pass `onLog` to receive
+/// operation events, `output` to write formatted events to stderr or a file,
+/// and `level` to filter out lower-severity events before they are enqueued.
 ///
-/// # Logging
+/// Events include `level`, `service`, `name`, `operation`, `message`, and
+/// `errorKind` when the operation failed. Object paths, raw errors, and raw
+/// context are never forwarded.
 ///
-/// - OpenDAL emits structured logs through `opendal::services` and `opendal::services::http`.
-/// - Operations log `started` on entry and record lifecycle and outcome events
-///   (such as `finished`, `succeeded`, or `failed`).
-/// - Normal operation events log at `Debug`, expected errors log at `Warn`,
-///   and unexpected errors log at `Error`.
+/// Callback delivery is non-blocking and drops events when its bounded queue
+/// is full. The callback does not keep the Node.js event loop alive.
+///
+/// Only storage operation events are forwarded. Outbound HTTP events remain on
+/// the core Rust logging path until HTTP logging hooks are available.
 ///
 /// # Examples
 ///
@@ -336,32 +578,71 @@ impl NodeLayer for opendal::layers::LoggingLayer {
 /// import { Operator, LoggingLayer } from 'opendal'
 ///
 /// const op = new Operator('memory')
-/// const logging = new LoggingLayer()
+/// const logging = new LoggingLayer({
+///   level: 'debug',
+///   onLog(event) {
+///     console.log(event.level, event.operation, event.message, event.errorKind)
+///   },
+/// })
 ///
 /// const loggedOp = op.layer(logging.build())
 /// await loggedOp.write('hello.txt', 'Hello, World!')
-/// console.log((await loggedOp.read('hello.txt')).toString())
 /// ```
 #[napi]
-pub struct LoggingLayer;
-
-impl Default for LoggingLayer {
-    fn default() -> Self {
-        Self::new()
-    }
+pub struct LoggingLayer {
+    on_log: Option<Arc<LogCallback>>,
+    level: LogLevel,
+    output: Option<LogOutput>,
 }
 
 #[napi]
 impl LoggingLayer {
+    /// Create a new LoggingLayer from optional `{ onLog, level, output }` options.
     #[napi(constructor)]
-    pub fn new() -> Self {
-        Self
+    pub fn new(options: Option<LoggingLayerOptions<'_>>) -> Result<Self> {
+        let options = options.unwrap_or(LoggingLayerOptions {
+            on_log: None,
+            level: None,
+            output: None,
+        });
+        let output = LogOutput::parse(options.output)?;
+        let on_log = options
+            .on_log
+            .map(|on_log| {
+                on_log
+                    .build_threadsafe_function::<LogEvent>()
+                    .weak::<true>()
+                    .max_queue_size::<MAX_LOG_EVENT_QUEUE>()
+                    .build_callback(|ctx| Ok(ctx.value))
+                    .map(Arc::new)
+            })
+            .transpose()?;
+
+        Ok(Self {
+            on_log,
+            level: options.level.unwrap_or(LogLevel::Debug),
+            output,
+        })
     }
 
     #[napi]
     pub fn build(&self) -> External<Layer> {
-        let l = opendal::layers::LoggingLayer::default();
+        let l = opendal::layers::LoggingLayer::new(NodeLoggingInterceptor {
+            on_log: self.on_log.clone(),
+            level: self.level,
+            output: self.output.clone(),
+        });
         External::new(Layer { inner: Box::new(l) })
+    }
+}
+
+impl Default for LoggingLayer {
+    fn default() -> Self {
+        Self {
+            on_log: None,
+            level: LogLevel::Debug,
+            output: None,
+        }
     }
 }
 

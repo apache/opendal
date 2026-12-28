@@ -100,6 +100,64 @@ async fn presign_read(op: &Operator) -> (Url, String) {
 }
 
 #[tokio::test]
+async fn signing_preserves_internationalized_hosts_and_routed_paths() {
+    let endpoint = "https://例子.example:9443/base";
+    let encoded = "https://%E4%BE%8B%E5%AD%90.example:9443/base";
+    let mixed = "https://%E4%BE%8B%E5%AD%90%2E%65xample:9443/base";
+    let minio = |endpoint| {
+        Minio::default()
+            .bucket("bucket")
+            .endpoint(endpoint)
+            .access_key_id("test-access")
+            .secret_access_key("test-secret")
+    };
+    let s3 = |endpoint| {
+        S3::default()
+            .bucket("bucket")
+            .region("us-west-2")
+            .endpoint(endpoint)
+            .access_key_id("test-access")
+            .secret_access_key("test-secret")
+    };
+    for op in [
+        Operator::new(minio(endpoint)),
+        Operator::new(minio(encoded)),
+        Operator::new(minio(mixed)),
+        Operator::new(s3(mixed)),
+        Operator::new(s3(encoded)),
+        Operator::new(s3(endpoint)),
+        Operator::new(s3("例子.example:9443/base")),
+    ] {
+        let request = op
+            .unwrap()
+            .presign_read("file", Duration::from_secs(60))
+            .await
+            .unwrap();
+        assert_eq!(request.uri().scheme_str(), Some("https"));
+        assert_eq!(request.uri().host(), Some("xn--fsqu00a.example"));
+        assert_eq!(request.uri().port_u16(), Some(9443));
+        assert_eq!(request.uri().path(), "/base/bucket/file");
+    }
+
+    let route = "proxy.example:9443/route/https://origin.example";
+    let op = Operator::new(s3(route)).unwrap();
+    let request = op
+        .presign_read("file", Duration::from_secs(60))
+        .await
+        .unwrap();
+    assert_eq!(request.uri().scheme_str(), Some("https"));
+    assert_eq!(request.uri().authority().unwrap(), "proxy.example:9443");
+    assert_eq!(
+        request.uri().path(),
+        "/route/https://origin.example/bucket/file"
+    );
+    assert_eq!(
+        Operator::new(minio(route)).unwrap_err().kind(),
+        ErrorKind::ConfigInvalid
+    );
+}
+
+#[tokio::test]
 async fn minio_builder_presigns_with_selected_addressing() {
     for (virtual_host_style, host, path) in [
         (None, "minio.internal", "/proxy/minio/root/file"),

@@ -246,6 +246,27 @@ fn assert_mismatch(error: Error) {
 }
 
 #[tokio::test]
+async fn full_read_options_still_verify_corruption() -> Result<()> {
+    for required in [false, true] {
+        let op = Fixture::opt_in(CORRUPT)
+            .operator()?
+            .layer(ChecksumLayer::new().with_require_read(required));
+        let err = op
+            .read_options(
+                "object",
+                options::ReadOptions {
+                    override_content_type: Some("x".repeat(65_531)),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_mismatch(err);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn exact_limit_checks_corruption_and_prefix_keeps_its_range() -> Result<()> {
     let exact = Fixture::opt_in(CORRUPT);
     let op = exact.operator()?.layer(ChecksumLayer::new());

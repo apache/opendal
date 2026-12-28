@@ -25,38 +25,66 @@ Apache OpenDAL™ is an Open Data Access Layer that enables seamless interaction
 
 ## Installation
 
+In a Cargo binary project, enable S3 and add Tokio for the async runtime.
+
 ```shell
-cargo add opendal
+cargo add opendal --features services-s3
+cargo add tokio --features full
 ```
 
-Each service is a feature flag. The in-memory service is always available; enable
-any other service with its `services-*` feature, e.g. `features = ["services-s3"]`.
+OpenDAL's default features automatically register enabled services.
+Add the `services-*` feature for each additional service you need.
 
 ## Quickstart
 
-```rust
-use opendal::services;
-use opendal::Operator;
-use opendal::Result;
+Use an existing S3 bucket and replace `my-bucket` and `us-west-2` with its
+name and region. OpenDAL automatically loads credentials from
+`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (also set `AWS_SESSION_TOKEN`
+for temporary credentials) or from an IAM role attached to your EC2 instance.
+
+Choose a prefix where you can write and read objects. The example creates or
+overwrites `reports/hello.txt` and prints `Hello from OpenDAL!`.
+
+Save this as `src/main.rs` and run `cargo run`.
+
+```rust,no_run
+use opendal::{Operator, Result};
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    // Configure a service, then build an operator from it.
-    let op = Operator::new(services::Memory::default())?;
-
-    // The same verbs work on every service.
-    op.write("hello.txt", "Hello, World!").await?;
-    let bytes = op.read("hello.txt").await?;
-    let meta = op.stat("hello.txt").await?;
-    op.delete("hello.txt").await?;
-
-    println!("read {} bytes", meta.content_length());
+    let op = Operator::from_uri("s3://my-bucket/reports?region=us-west-2")?;
+    op.write("hello.txt", "Hello from OpenDAL!").await?;
+    let data = op.read("hello.txt").await?;
+    println!("{}", String::from_utf8_lossy(&data.to_vec()));
     Ok(())
 }
 ```
 
-To use a real backend, swap `Memory` for another service and configure it — the
-operations stay identical. See [Getting started](https://opendal.apache.org/docs/core/getting-started)
+For Cloudflare R2, set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` to
+your R2 access keys. Unset `AWS_SESSION_TOKEN` if you previously used
+temporary AWS credentials in the same shell.
+Use your account ID and bucket name in this example, then call
+`let op = r2_operator()?;` in `main`. For MinIO, use your server's `endpoint`,
+signing region, and access keys.
+
+```rust
+use opendal::{Operator, Result};
+
+fn r2_operator() -> Result<Operator> {
+    Operator::from_uri((
+        "s3://my-bucket/reports",
+        [
+            ("region", "auto"),
+            ("endpoint", "https://ACCOUNT_ID.r2.cloudflarestorage.com"),
+        ],
+    ))
+}
+```
+
+For tests, `Operator::from_uri("memory://")?` needs no extra feature or
+credentials. Reuse the operator to share data within a test.
+
+See [Getting started](https://opendal.apache.org/docs/core/getting-started)
 and [Connecting to your storage](https://opendal.apache.org/docs/core/connecting).
 
 ## Services
@@ -67,9 +95,9 @@ OpenDAL talks to 50+ backends through one API. A selection by category:
 |----------------------------|-----------------------------------------------------------------|
 | Standard Protocols         | ftp, http, sftp, webdav                                         |
 | Object Storage             | s3, gcs, azblob, oss, cos, obs, b2, vercel-blob, …             |
-| File Storage               | fs, hdfs, azdls, azfile, webhdfs, ipfs, …                      |
+| File Storage               | fs, hdfs, azdls, azfile, webhdfs, …                           |
 | Consumer Cloud Storage     | gdrive, onedrive, dropbox, aliyun-drive, koofr, …             |
-| Key-Value & Database       | redis, etcd, tikv, rocksdb, sqlite, postgresql, mongodb, …    |
+| Key-Value & Database       | redis, etcd, rocksdb, sqlite, postgresql, mongodb, …    |
 | Cache                      | memcached, moka, mini-moka, ghac, vercel-artifacts            |
 
 See [Services](https://opendal.apache.org/services) for the full list and each
@@ -83,11 +111,10 @@ timeout, and concurrency limit are built in:
 
 ```rust
 use opendal::layers::RetryLayer;
-use opendal::services::Memory;
 use opendal::{Operator, Result};
 
 fn build_operator() -> Result<Operator> {
-    let op = Operator::new(Memory::default())?;
+    let op = Operator::from_uri("s3://my-bucket/reports?region=us-west-2")?;
     Ok(op.layer(RetryLayer::new()))
 }
 ```

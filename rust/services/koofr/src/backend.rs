@@ -117,11 +117,7 @@ impl Builder for KoofrBuilder {
         let root = normalize_root(&self.config.root.clone().unwrap_or_default());
         debug!("backend use root {}", root);
 
-        if self.config.endpoint.is_empty() {
-            return Err(Error::new(ErrorKind::ConfigInvalid, "endpoint is empty")
-                .with_operation("Builder::build")
-                .with_context("service", KOOFR_SCHEME));
-        }
+        validate_http_endpoint(&self.config.endpoint)?;
 
         debug!("backend use endpoint {}", self.config.endpoint);
 

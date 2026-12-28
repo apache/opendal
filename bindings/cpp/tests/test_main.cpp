@@ -32,16 +32,8 @@ int main(int argc, char **argv) {
     std::cout << "=== OpenDAL C++ Test Suite ===" << std::endl;
     std::cout << "Service: " << config.service_name() << std::endl;
     std::cout << "Config options: " << config.config().size() << std::endl;
-    
-    for (const auto& [key, value] : config.config()) {
-        std::cout << "  " << key << ": " << value << std::endl;
-    }
-    
     std::cout << "Random root disabled: " << (config.disable_random_root() ? "yes" : "no") << std::endl;
     std::cout << "===============================" << std::endl;
-    
-    // Add custom test listener for better output
-    ::testing::TestEventListeners& listeners = ::testing::UnitTest::GetInstance()->listeners();
     
     // Run all tests
     int result = RUN_ALL_TESTS();

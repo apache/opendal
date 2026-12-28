@@ -123,7 +123,7 @@ impl Operator {
     }
 
     /// @yard
-    /// @def read(path)
+    /// @def stat(path)
     /// Gets current path's metadata **without cache** directly.
     /// @param path
     /// @return [Metadata]

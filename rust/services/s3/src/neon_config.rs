@@ -69,7 +69,7 @@ impl NeonConfig {
             .region
             .clone()
             .or_else(|| {
-                let endpoint = url::Url::parse(&self.endpoint).ok()?;
+                let endpoint = opendal_core::raw::parse_http_endpoint_url(&self.endpoint).ok()?;
                 if endpoint.scheme() != "https" {
                     return None;
                 }

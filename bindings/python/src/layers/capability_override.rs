@@ -44,12 +44,16 @@ impl CapabilityOverrideLayer {
     /// CapabilityOverrideLayer
     #[new]
     #[pyo3(signature = (overrides))]
-    fn new(overrides: &str) -> PyResult<PyClassInitializer<Self>> {
+    fn new(py: Python, overrides: &str) -> PyResult<PyClassInitializer<Self>> {
         let layer = Self(
             ocore::layers::CapabilityOverrideLayer::from_overrides(overrides)
                 .map_err(format_pyerr)?,
         );
-        let class = PyClassInitializer::from(Layer(Box::new(layer.clone()))).add_subclass(layer);
+        let class = PyClassInitializer::from(Layer {
+            inner: Box::new(layer.clone()),
+            constructor_args: (overrides,).into_pyobject(py)?.unbind(),
+        })
+        .add_subclass(layer);
 
         Ok(class)
     }

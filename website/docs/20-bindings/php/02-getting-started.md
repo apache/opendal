@@ -1,41 +1,60 @@
 ---
 title: Getting started
 sidebar_label: Getting started
-description: Construct an OpenDAL operator in PHP, then write, read, inspect, and delete a file.
+description: Write, read, and inspect an S3 object with the OpenDAL PHP extension.
 ---
 
 # Getting started
 
-This page assumes the `opendal-php` extension is installed and enabled. If it
-is not, follow the [build and install steps](./01-overview.md#building-and-installing-the-extension) first.
+[Build and enable the PHP extension](./01-overview.md#building-and-installing-the-extension)
+before running this example.
 
-## Your first program
+## Write and read an S3 object
 
-The example below builds an operator against the in-memory service — no
-credentials or configuration needed — then writes a file, reads it back,
-inspects its metadata, and deletes it.
+Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
+where you can write and read objects. This example overwrites
+`opendal-quickstart/hello.txt` if it already exists.
+
+OpenDAL reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the
+environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
+
+For S3-compatible storage such as MinIO, use your provider's keys, region,
+and S3 API URL. For example, add
+`"endpoint" => "https://minio.example.com"` to the options array.
+
+Save this as `quickstart.php` and run `php quickstart.php`.
+
+```php
+<?php
+use OpenDAL\Operator;
+
+$op = Operator::from_uri("s3://my-bucket/opendal-quickstart/", [
+    "region" => "us-east-1",
+]);
+
+$path = "hello.txt";
+$op->write($path, "Hello, OpenDAL!");
+echo $op->read($path) . "\n";
+echo $op->stat($path)->content_length . " bytes\n";
+```
+
+The URI path sets the S3 root. Pass only trusted URIs and configuration to
+`Operator::from_uri`. The optional array of string options overrides matching
+query keys, even with an empty string. Other query options still apply.
+Keys are case-insensitive for ASCII letters. Use only one spelling of each
+key in the array because the binding passes it as an unordered map.
+
+To use a local directory, call `Operator::from_uri("fs:///tmp/opendal/")`.
+You can also pass a scheme and [service options](/services) to the constructor,
+as in `new Operator("fs", ["root" => "/tmp/opendal"])`.
+
+<details>
+<summary>Test without credentials using the built-in <code>memory</code> service</summary>
 
 ```php file=bindings/php/examples/getting-started.php region=quickstart
 ```
 
-## Point it at a real backend
-
-Only the first two arguments to `Operator` change; the operations are identical
-on every service.
-
-```php
-use OpenDAL\Operator;
-
-// Local filesystem rooted at /tmp
-$op = new Operator("fs", ["root" => "/tmp"]);
-
-$op->write("hello.txt", "Hello from the filesystem!");
-echo $op->read("hello.txt");
-```
-
-The first argument is the service scheme (`"fs"`, `"s3"`, `"memory"`, etc.).
-The second argument is an associative array of service-specific configuration
-keys. See [Services](/services) for the full list of schemes and their keys.
+</details>
 
 ## Check existence before reading
 
@@ -45,15 +64,15 @@ in an `if` or ternary works because PHP treats `1` as truthy and `0` as falsy,
 but `=== true` will always be `false`. Prefer `=== 1` for strict checks.
 
 ```php
-if ($op->is_exist("hello.txt")) {
-    $meta = $op->stat("hello.txt");
+if ($op->is_exist($path)) {
+    $meta = $op->stat($path);
     echo $meta->content_length . " bytes\n";
     // is_file returns 1 (int) for files, 0 for directories/other
     echo $meta->mode->is_file ? "file\n" : "directory\n";
 }
 
 // Strict comparison — use === 1, not === true
-if ($op->is_exist("hello.txt") === 1) {
+if ($op->is_exist($path) === 1) {
     // ...
 }
 ```

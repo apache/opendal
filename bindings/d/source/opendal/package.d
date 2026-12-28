@@ -70,12 +70,89 @@ version (unittest)
 		}
 	}
 
+	@("URI construction forwards native errors and explicit query overrides")
+	@safe unittest
+	{
+		import std.algorithm: canFind;
+		import std.exception: collectException;
+
+		auto invalid = collectException(Operator.fromUri("memory://["));
+		assert(invalid !is null && invalid.msg.canFind("OPENDAL_CONFIG_INVALID"));
+		auto truncated = collectException(Operator.fromUri("memory:///\0ignored"));
+		assert(truncated !is null && truncated.msg.canFind("NUL"));
+
+		enum uri = "memory:///?layers=unknown";
+		auto unsupported = collectException(Operator.fromUri(uri));
+		assert(unsupported !is null && unsupported.msg.canFind("OPENDAL_UNSUPPORTED"));
+
+		auto options = new OperatorOptions();
+		options.set("LAYERS", "");
+		auto op = Operator.fromUri(uri, options, true);
+		op.writeParallel("file", [1, 2, 3]);
+		assert(op.readParallel("file") == [1, 2, 3]);
+	}
+
+	@("Copies share the operator and keep parallel operations usable")
+	@safe unittest
+	{
+		import std.exception: collectException;
+		import std.algorithm: canFind;
+
+		foreach (parallel; [false, true])
+		{
+			auto options = new OperatorOptions();
+			auto op = Operator("memory", options);
+			Metadata retained;
+			{
+				auto original = Operator("memory", options, parallel);
+				op = original;
+				auto copy = op;
+				copy.writeParallel("file", [1, 2, 3]);
+				auto meta = original.stat("file");
+				retained = meta;
+			}
+			assert(retained.isFile());
+			assert(retained.contentLength() == 3);
+			assert(op.readParallel("file") == [1, 2, 3]);
+			auto error = collectException(op.readParallel("missing"));
+			assert(error !is null);
+			assert(error.msg.canFind("OPENDAL_NOT_FOUND"));
+			assert(error.msg.canFind("missing"));
+		}
+	}
+
+	@("Listed entries survive value iteration and destruction of other copies")
+	unittest
+	{
+		foreach (parallel; [false, true])
+		{
+			Entry retained;
+			string path, name;
+			{
+				auto op = Operator("memory", new OperatorOptions(), parallel);
+				op.write("dir/file", [42]);
+				auto entries = op.listParallel("dir/");
+				assert(entries.length == 1);
+				foreach (entry; entries)
+				{
+					retained = entry;
+					path = entry.path();
+					name = entry.name();
+				}
+				assert(entries[0].path() == "dir/file");
+				entries[0] = Entry.init;
+			}
+			assert(retained.name() == "file");
+			retained = Entry.init;
+			assert(path == "dir/file");
+			assert(name == "file");
+		}
+	}
+
 	@("Benchmark parallel and normal functions")
 	@safe unittest
 	{
 		import std.exception: assertNotThrown;
-		import std.file: tempDir;
-		import std.path: buildPath;
 		import std.datetime.stopwatch: StopWatch;
 		import std.stdio: writeln;
 		import std.process: environment;

@@ -27,6 +27,7 @@ use opendal_core::{
     Operator, Result,
 };
 use opendal_layer_cache::CacheLayer;
+use opendal_layer_checksum::ChecksumLayer;
 
 struct NullVersionEntry {
     data: Vec<u8>,
@@ -39,6 +40,7 @@ struct NullVersionState {
     objects: HashMap<String, NullVersionEntry>,
     read_versions: Vec<Option<String>>,
     next_etag: u64,
+    last_read_required_checksum: bool,
 }
 
 #[derive(Clone)]
@@ -98,6 +100,7 @@ impl oio::Read for NullVersionReader {
         guard
             .read_versions
             .push(self.args.version().map(str::to_owned));
+        guard.last_read_required_checksum = self.args.requires_checksum_for_zero_offset();
         let entry = guard
             .objects
             .get(&self.path)
@@ -262,6 +265,23 @@ impl Service for NullVersionService {
     ) -> Result<RpPresign> {
         Service::presign(&(), ctx, path, args).await
     }
+}
+
+#[tokio::test]
+async fn backfill_preserves_required_checksum_with_full_identity() -> Result<()> {
+    let source = NullVersionService::new();
+    // The version, quoted ETag and two-field index fill the compact block.
+    let version = "v".repeat(65_535 - 6 - r#""etag-1""#.len());
+    source.put("object", b"abcdefgh".to_vec(), &version);
+    let cache = Operator::new(Memory::default())?;
+    let op = Operator::from_parts(OperationContext::new(), Arc::new(source.clone()))
+        .layer(CacheLayer::new(cache)?.with_chunk_size(4))
+        .layer(ChecksumLayer::new().with_require_read(true));
+    assert_eq!(op.read_with("object").range(4..8).await?.to_bytes(), "efgh");
+    assert_eq!(op.read_with("object").range(0..4).await?.to_bytes(), "abcd");
+    assert_eq!(source.recorded_read_versions(), [None, Some(version)]);
+    assert!(source.state.lock().unwrap().last_read_required_checksum);
+    Ok(())
 }
 
 #[tokio::test]

@@ -34,12 +34,6 @@ impl IoBuf for CompfsBuffer {
     }
 }
 
-impl From<CompfsBuffer> for opendal_core::Buffer {
-    fn from(buf: CompfsBuffer) -> Self {
-        buf.0.into()
-    }
-}
-
 impl From<opendal_core::Buffer> for CompfsBuffer {
     fn from(mut buf: opendal_core::Buffer) -> Self {
         Self(buf.by_ref().collect())

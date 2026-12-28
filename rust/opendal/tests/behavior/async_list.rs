@@ -412,72 +412,33 @@ pub async fn test_list_empty_dir(op: Operator) -> Result<()> {
 
     op.create_dir(&dir).await.expect("write must succeed");
 
-    // List "dir/" should return "dir/".
-    let mut obs = op.lister(&dir).await?;
-    let mut objects = HashMap::new();
-    while let Some(de) = obs.try_next().await? {
-        objects.insert(de.path().to_string(), de);
+    let prefix = dir.trim_end_matches('/');
+    for (path, recursive) in [
+        (&dir[..], false),
+        (prefix, false),
+        (&dir[..], true),
+        (prefix, true),
+    ] {
+        let mut lister = if recursive {
+            op.lister_with(path).recursive(true).await?
+        } else {
+            op.lister(path).await?
+        };
+        let mut objects = HashMap::new();
+        while let Some(entry) = lister.try_next().await? {
+            objects.insert(entry.path().to_string(), entry);
+        }
+        assert_eq!(
+            objects.len(),
+            1,
+            "listing {path:?} (recursive={recursive}) should return only the directory: {objects:?}"
+        );
+        assert_eq!(
+            objects.get(&dir).map(|entry| entry.metadata().mode()),
+            Some(EntryMode::DIR),
+            "listing {path:?} (recursive={recursive}) should include {dir:?} as a directory: {objects:?}"
+        );
     }
-    assert_eq!(
-        objects.len(),
-        1,
-        "only return the dir itself, but found: {objects:?}"
-    );
-    assert_eq!(
-        objects[&dir].metadata().mode(),
-        EntryMode::DIR,
-        "given dir should exist and must be dir, but found: {objects:?}"
-    );
-
-    // List "dir" should return "dir/".
-    let mut obs = op.lister(dir.trim_end_matches('/')).await?;
-    let mut objects = HashMap::new();
-    while let Some(de) = obs.try_next().await? {
-        objects.insert(de.path().to_string(), de);
-    }
-    assert_eq!(
-        objects.len(),
-        1,
-        "only return the dir itself, but found: {objects:?}"
-    );
-    assert_eq!(
-        objects[&dir].metadata().mode(),
-        EntryMode::DIR,
-        "given dir should exist and must be dir, but found: {objects:?}"
-    );
-
-    // List "dir/" recursively should return "dir/".
-    let mut obs = op.lister_with(&dir).recursive(true).await?;
-    let mut objects = HashMap::new();
-    while let Some(de) = obs.try_next().await? {
-        objects.insert(de.path().to_string(), de);
-    }
-    assert_eq!(
-        objects.len(),
-        1,
-        "only return the dir itself, but found: {objects:?}"
-    );
-    assert_eq!(
-        objects[&dir].metadata().mode(),
-        EntryMode::DIR,
-        "given dir should exist and must be dir, but found: {objects:?}"
-    );
-
-    // List "dir" recursively should return "dir/".
-    let mut obs = op
-        .lister_with(dir.trim_end_matches('/'))
-        .recursive(true)
-        .await?;
-    let mut objects = HashMap::new();
-    while let Some(de) = obs.try_next().await? {
-        objects.insert(de.path().to_string(), de);
-    }
-    assert_eq!(objects.len(), 1, "only return the dir itself");
-    assert_eq!(
-        objects[&dir].metadata().mode(),
-        EntryMode::DIR,
-        "given dir should exist and must be dir"
-    );
 
     op.delete(&dir).await.expect("delete must succeed");
     Ok(())

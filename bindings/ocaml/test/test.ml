@@ -52,8 +52,13 @@ let assert_utf8_error label = function
         (Printf.sprintf "%s: expected UTF-8 error, got %S" label err)
         (contains_substring err "UTF-8")
 
-(** Basic operator creation tests *)
-let test_new_block_operator _ = ignore new_test_block_operator
+(** The filesystem operator must resolve paths under the configured root. *)
+let test_new_block_operator test_ctxt =
+  let root = bracket_tmpdir test_ctxt in
+  let bo = test_check_result (Operator.new_operator "fs" [ ("root", root) ]) in
+  ignore (test_check_result (Operator.create_dir bo "child/"));
+  assert_bool "directory under configured root"
+    (Sys.is_directory (Filename.concat root "child"))
 
 (** Test directory creation and recursive removal *)
 let test_create_dir_and_remove_all test_ctxt =
@@ -476,14 +481,30 @@ let test_invalid_utf8_rejected _ =
   assert_equal true (Operator.is_exist bo "keep.txt" |> test_check_result);
   assert_utf8_error "remove_all" (Operator.remove_all bo bad)
 
-(** Test that duplicate config keys keep last-wins behavior *)
+let assert_root expected result =
+  let op = test_check_result result in
+  assert_equal ~printer:Fun.id expected
+    (Operator.OperatorInfo.root (Operator.info op))
+
 let test_config_duplicate_key_last_wins _ =
-  let bo =
-    Operator.new_operator "memory" [ ("root", "/first"); ("root", "/second") ]
-    |> test_check_result
-  in
-  let info = Operator.info bo in
-  assert_equal "/second/" (Operator.OperatorInfo.root info)
+  List.iter
+    (fun (first, last) ->
+      let options = [ (first, "/first"); (last, "/second") ] in
+      assert_root "/second/" (Operator.new_operator "memory" options);
+      assert_root "/second/"
+        (Operator.from_uri ~options "memory:///?root=query"))
+    [ ("root", "root"); ("root", "ROOT"); ("ROOT", "root") ]
+
+let test_from_uri _ =
+  let uri = "memory:///?root=query&layers=unknown" in
+  assert_root "/query/" (Operator.from_uri "memory:///?root=query");
+  assert_root "/query/" (Operator.from_uri ~options:[ ("LAYERS", "") ] uri);
+  (match Operator.from_uri uri with
+  | Error err -> assert_bool err (contains_substring err "Unsupported")
+  | Ok _ -> assert_failure "expected an unsupported layer error");
+  match Operator.from_uri "memory://[" with
+  | Error err -> assert_bool err (contains_substring err "ConfigInvalid")
+  | Ok _ -> assert_failure "expected a malformed URI error"
 
 (* Compile-time check: the [Metadata] accessors that the hand-written module
    exposed before it was generated from core. The signature is a literal copy
@@ -600,6 +621,7 @@ let suite =
          "test_invalid_utf8_rejected" >:: test_invalid_utf8_rejected;
          "test_config_duplicate_key_last_wins"
          >:: test_config_duplicate_key_last_wins;
+         "test_from_uri" >:: test_from_uri;
          "test_capability_wrapper" >:: test_capability_wrapper;
          "test_metadata_wrapper" >:: test_metadata_wrapper;
          "test_storage_hints_and_limits" >:: test_storage_hints_and_limits;

@@ -19,6 +19,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use hdfs_native::HdfsError;
 use log::debug;
 
 use super::HDFS_NATIVE_SCHEME;
@@ -61,6 +62,8 @@ impl HdfsNativeBuilder {
     ///
     /// - `default`: use `fs.defaultFS` from Hadoop configuration or client options.
     /// - `hdfs://mycluster`: use a logical nameservice configured in Hadoop.
+    ///   For a delegation token issued to `ha-hdfs:mycluster`, use this URI
+    ///   or `default` if `fs.defaultFS` points to `hdfs://mycluster`.
     /// - `hdfs://127.0.0.1:9000`: connect to a single NameNode.
     /// - `hdfs://namenode1:9000,namenode2:9000`: connect to an HDFS HA cluster by its addresses.
     /// - `viewfs://mycluster`: use the ViewFS mount table `fs.viewfs.mounttable.mycluster.*` from the Hadoop configuration.
@@ -116,6 +119,11 @@ impl HdfsNativeBuilder {
     /// user. With Kerberos, the authenticated principal impersonates this user,
     /// which the cluster must allow through its `hadoop.proxyuser.*` settings.
     /// When unset, the client uses `HADOOP_PROXY_USER`, if set.
+    ///
+    /// Without `kerberos_*` settings, a token for the NameNode in
+    /// `HADOOP_TOKEN_FILE_LOCATION` takes precedence when the NameNode accepts
+    /// tokens. The NameNode then treats the token's owner as the caller, and
+    /// `user` does not change it.
     ///
     /// An empty value leaves the setting unchanged.
     pub fn user(mut self, user: &str) -> Self {
@@ -276,9 +284,13 @@ impl Builder for HdfsNativeBuilder {
         let client = client_builder
             .with_config(hdfs_config)
             .build()
-            .map_err(parse_hdfs_error)?;
+            .map_err(|err| match &err {
+                HdfsError::InvalidArgument(msg) => Error::new(ErrorKind::ConfigInvalid, msg)
+                    .with_context("service", HDFS_NATIVE_SCHEME)
+                    .set_source(err),
+                _ => parse_hdfs_error(err),
+            })?;
 
-        // need to check if root dir exists, create if not
         Ok(HdfsNativeBackend {
             core: Arc::new(HdfsNativeCore {
                 info: ServiceInfo::new(HDFS_NATIVE_SCHEME, &root, ""),
@@ -302,14 +314,6 @@ impl Builder for HdfsNativeBuilder {
         })
     }
 }
-
-// #[inline]
-// fn tmp_file_of(path: &str) -> String {
-//     let name = get_basename(path);
-//     let uuid = Uuid::new_v4().to_string();
-
-//     format!("{name}.{uuid}")
-// }
 
 /// Backend for hdfs-native services.
 #[derive(Debug, Clone)]
@@ -468,6 +472,21 @@ mod tests {
             builder.config.kerberos_cache.as_deref(),
             Some("FILE:/tmp/krb5cc_alice")
         );
+    }
+
+    #[test]
+    fn build_rejects_unparsable_umask() {
+        let err = build_error(
+            HdfsNativeBuilder::default()
+                .name_node("hdfs://127.0.0.1:9000")
+                .options(HashMap::from([(
+                    "fs.permissions.umask-mode".to_string(),
+                    "abc".to_string(),
+                )])),
+        );
+
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        assert!(err.message().contains("fs.permissions.umask-mode"), "{err}");
     }
 
     #[test]

@@ -19,6 +19,7 @@ use super::backend::HfBuilder;
 use super::core::HfDownloadMode;
 use super::core::HfRepoType;
 use super::core::HfUri;
+use opendal_core::raw::RedactedEndpoint;
 use serde::Deserialize;
 use serde::Serialize;
 use std::fmt::Debug;
@@ -80,6 +81,7 @@ pub struct HfConfig {
 impl Debug for HfConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HfConfig")
+            .field("endpoint", &self.endpoint.as_deref().map(RedactedEndpoint))
             .field(
                 "repo_type",
                 &self.repo_type.as_ref().map(HfRepoType::as_str),

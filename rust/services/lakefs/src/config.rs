@@ -17,6 +17,7 @@
 
 use std::fmt::Debug;
 
+use opendal_core::raw::RedactedEndpoint;
 use opendal_core::*;
 use serde::Deserialize;
 use serde::Serialize;
@@ -59,7 +60,7 @@ pub struct LakefsConfig {
 impl Debug for LakefsConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LakefsConfig")
-            .field("endpoint", &self.endpoint)
+            .field("endpoint", &self.endpoint.as_deref().map(RedactedEndpoint))
             .field("root", &self.root)
             .field("repository", &self.repository)
             .field("branch", &self.branch)

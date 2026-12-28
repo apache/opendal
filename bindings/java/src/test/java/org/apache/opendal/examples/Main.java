@@ -25,15 +25,12 @@
 // ANCHOR: quickstart
 package org.apache.opendal.examples;
 
-import java.util.HashMap;
 import org.apache.opendal.Metadata;
 import org.apache.opendal.Operator;
 
 public class Main {
     public static void main(String[] args) {
-        // Configure a service, then build an operator from it.
-        try (Operator op = Operator.of("memory", new HashMap<>())) {
-            // The same verbs work on every service.
+        try (Operator op = Operator.fromUri("memory://")) {
             op.write("hello.txt", "Hello, World!");
 
             byte[] data = op.read("hello.txt");

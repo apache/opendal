@@ -313,8 +313,20 @@ pub struct OpList {
     ///
     /// This can be used to control the memory consumption of a list operation.
     limit: usize,
-    flags: u8,
-    values: CompactValues,
+    fields: ListFields,
+}
+
+// A simulated prefix is a path, so it must not consume the compact option budget.
+#[derive(Debug, Clone)]
+enum ListFields {
+    Direct(u8, CompactValues),
+    Prefix(u8, std::sync::Arc<(CompactValues, String)>),
+}
+
+impl Default for ListFields {
+    fn default() -> Self {
+        Self::Direct(0, CompactValues::default())
+    }
 }
 
 const OP_LIST_HAS_LIMIT: u8 = 1;
@@ -323,6 +335,40 @@ const OP_LIST_VERSIONS: u8 = 1 << 2;
 const OP_LIST_DELETED: u8 = 1 << 3;
 
 impl OpList {
+    fn flags(&self) -> u8 {
+        match self.fields {
+            ListFields::Direct(flags, _) | ListFields::Prefix(flags, _) => flags,
+        }
+    }
+
+    fn flags_mut(&mut self) -> &mut u8 {
+        match &mut self.fields {
+            ListFields::Direct(flags, _) | ListFields::Prefix(flags, _) => flags,
+        }
+    }
+
+    fn values(&self) -> &CompactValues {
+        match &self.fields {
+            ListFields::Direct(_, values) => values,
+            ListFields::Prefix(_, filter) => &filter.0,
+        }
+    }
+
+    pub(crate) fn with_prefix(mut self, path: &str) -> Self {
+        self.fields = ListFields::Prefix(
+            self.flags(),
+            std::sync::Arc::new((self.values().clone(), path.to_owned())),
+        );
+        self
+    }
+
+    pub(crate) fn prefix(&self) -> Option<&str> {
+        match &self.fields {
+            ListFields::Direct(..) => None,
+            ListFields::Prefix(_, filter) => Some(&filter.1),
+        }
+    }
+
     /// Create a new `OpList`.
     pub fn new() -> Self {
         Self::default()
@@ -378,12 +424,12 @@ impl OpList {
     /// Return the maximum number of results per request.
     #[inline]
     pub fn limit(&self) -> Option<usize> {
-        (self.flags & OP_LIST_HAS_LIMIT != 0).then_some(self.limit)
+        (self.flags() & OP_LIST_HAS_LIMIT != 0).then_some(self.limit)
     }
 
     /// Remove the per-request result limit.
     pub fn without_limit(mut self) -> Self {
-        self.flags &= !OP_LIST_HAS_LIMIT;
+        *self.flags_mut() &= !OP_LIST_HAS_LIMIT;
         self.limit = 0;
         self
     }
@@ -391,7 +437,7 @@ impl OpList {
     /// Return the key after which listing should start.
     #[inline]
     pub fn start_after(&self) -> Option<&str> {
-        string_value(&self.values, 0)
+        string_value(self.values(), 0)
     }
 
     /// Set the glob pattern for this list operation.
@@ -402,31 +448,34 @@ impl OpList {
     ///
     /// Panics when the compact value block, including its index, exceeds `u16::MAX` bytes.
     pub fn with_glob(mut self, glob: &str) -> Self {
-        self.values = self.values.replace(1, glob.as_bytes());
+        self.fields = ListFields::Direct(self.flags(), self.values().replace(1, glob.as_bytes()));
         self
     }
 
     /// Return the glob pattern for this list operation.
     pub fn glob(&self) -> Option<&str> {
-        string_value(&self.values, 1)
+        string_value(self.values(), 1)
     }
 
     pub(crate) fn clear_glob(&mut self) {
-        self.values = CompactValues::encode(&[self.values.get(0), None]);
+        self.fields = ListFields::Direct(
+            self.flags(),
+            CompactValues::encode(&[self.values().get(0), None]),
+        );
     }
 
     pub(crate) fn set_recursive(&mut self, recursive: bool) {
         if recursive {
-            self.flags |= OP_LIST_RECURSIVE;
+            *self.flags_mut() |= OP_LIST_RECURSIVE;
         } else {
-            self.flags &= !OP_LIST_RECURSIVE;
+            *self.flags_mut() &= !OP_LIST_RECURSIVE;
         }
     }
 
     /// Return whether the list operation is recursive.
     #[inline]
     pub fn recursive(&self) -> bool {
-        self.flags & OP_LIST_RECURSIVE != 0
+        self.flags() & OP_LIST_RECURSIVE != 0
     }
 
     /// Get the concurrent of list operation.
@@ -439,13 +488,13 @@ impl OpList {
     /// Return whether the operation includes object versions.
     #[inline]
     pub fn versions(&self) -> bool {
-        self.flags & OP_LIST_VERSIONS != 0
+        self.flags() & OP_LIST_VERSIONS != 0
     }
 
     /// Return whether the operation includes deleted objects.
     #[inline]
     pub fn deleted(&self) -> bool {
-        self.flags & OP_LIST_DELETED != 0
+        self.flags() & OP_LIST_DELETED != 0
     }
 
     fn encode_options(value: options::ListOptions) -> Result<Self> {
@@ -464,11 +513,13 @@ impl OpList {
         }
         Ok(Self {
             limit: value.limit.unwrap_or_default(),
-            flags,
-            values: CompactValues::try_encode(&[
-                value.start_after.as_deref().map(str::as_bytes),
-                value.glob.as_deref().map(str::as_bytes),
-            ])?,
+            fields: ListFields::Direct(
+                flags,
+                CompactValues::try_encode(&[
+                    value.start_after.as_deref().map(str::as_bytes),
+                    value.glob.as_deref().map(str::as_bytes),
+                ])?,
+            ),
         })
     }
 }
@@ -657,8 +708,9 @@ impl From<OpDelete> for PresignOperation {
     }
 }
 
-const READ_CHECKSUM_ZERO_OFFSET: &[u8] = b"\x01";
-const READ_CHECKSUM_REQUIRE_ZERO_OFFSET: &[u8] = b"\x02";
+const READ_CHECKSUM_ZERO_OFFSET: u16 = 1;
+const READ_CHECKSUM_REQUIRE_ZERO_OFFSET: u16 = 2;
+const READ_CHECKSUM_EXPLICIT: u16 = 3;
 
 /// Arguments for `read` operation.
 #[derive(Debug, Clone, Default)]
@@ -679,7 +731,7 @@ enum ReadField {
     OverrideContentDisposition,
     Version,
     ContentLengthHint,
-    Checksum,
+    StatChecksum,
     SuffixLengthLookup,
 }
 
@@ -958,7 +1010,7 @@ impl OpRead {
 
     /// Return whether the caller requested full-file checksum metadata.
     pub fn checksum(&self) -> bool {
-        matches!(self.values.get(ReadField::Checksum as usize), Some([]))
+        self.values.flags() == READ_CHECKSUM_EXPLICIT
     }
 
     /// Return whether to request full-file checksum metadata for this range.
@@ -966,9 +1018,9 @@ impl OpRead {
     /// Services that can supply stored checksums use this method
     /// when opening each range, including when resuming a read.
     pub fn checksum_for_range(&self, range: BytesRange) -> bool {
-        match self.values.get(ReadField::Checksum as usize) {
-            Some([]) => true,
-            Some(READ_CHECKSUM_ZERO_OFFSET | READ_CHECKSUM_REQUIRE_ZERO_OFFSET) => {
+        match self.values.flags() {
+            READ_CHECKSUM_EXPLICIT => true,
+            READ_CHECKSUM_ZERO_OFFSET | READ_CHECKSUM_REQUIRE_ZERO_OFFSET => {
                 matches!(range, BytesRange::Range { offset: 0, size } if size != Some(0))
             }
             _ => false,
@@ -976,40 +1028,34 @@ impl OpRead {
     }
 
     /// Set or clear the hint to request full-file checksum metadata.
-    pub fn with_checksum(self, checksum: bool) -> Self {
-        self.with_checksum_value(checksum.then_some(b""))
+    pub fn with_checksum(mut self, checksum: bool) -> Self {
+        self.values = self
+            .values
+            .with_flags(if checksum { READ_CHECKSUM_EXPLICIT } else { 0 });
+        self
     }
 
     /// Request full-file checksum metadata on nonempty forward reads at offset zero.
     /// An existing caller hint keeps its original scope.
-    pub fn with_checksum_for_zero_offset(self) -> Self {
-        if self.checksum() || self.requires_checksum_for_zero_offset() {
-            return self;
+    pub fn with_checksum_for_zero_offset(mut self) -> Self {
+        if self.values.flags() == 0 {
+            self.values = self.values.with_flags(READ_CHECKSUM_ZERO_OFFSET);
         }
-        self.with_checksum_value(Some(READ_CHECKSUM_ZERO_OFFSET))
+        self
     }
 
     /// Request a checksum at offset zero for a layer that requires verification.
     /// An existing caller hint keeps its range scope.
-    pub fn with_required_checksum_for_zero_offset(self) -> Self {
-        if self.checksum() {
-            return self;
+    pub fn with_required_checksum_for_zero_offset(mut self) -> Self {
+        if !self.checksum() {
+            self.values = self.values.with_flags(READ_CHECKSUM_REQUIRE_ZERO_OFFSET);
         }
-        self.with_checksum_value(Some(READ_CHECKSUM_REQUIRE_ZERO_OFFSET))
+        self
     }
 
     /// Return whether a verifying layer requires a digest on whole-object reads.
     pub fn requires_checksum_for_zero_offset(&self) -> bool {
-        self.values.get(ReadField::Checksum as usize) == Some(READ_CHECKSUM_REQUIRE_ZERO_OFFSET)
-    }
-
-    fn with_checksum_value(mut self, value: Option<&[u8]>) -> Self {
-        if self.values.get(ReadField::Checksum as usize) != value {
-            let mut fields = self.values.fields::<{ u16::BITS as usize }>();
-            fields[ReadField::Checksum as usize] = value;
-            self.values = CompactValues::encode(&fields);
-        }
-        self
+        self.values.flags() == READ_CHECKSUM_REQUIRE_ZERO_OFFSET
     }
 
     pub(crate) fn content_length_hint(&self) -> Option<u64> {
@@ -1023,7 +1069,6 @@ impl OpRead {
         let reader = OpReader {
             concurrent: value.concurrent.max(1),
             chunk: value.chunk.filter(|&chunk| chunk != 0),
-            gap: value.gap,
             prefetch: 0,
         };
         Ok((range, Self::encode_read_values(value)?, reader))
@@ -1033,7 +1078,6 @@ impl OpRead {
         let reader = OpReader {
             concurrent: value.concurrent.max(1),
             chunk: value.chunk.filter(|&chunk| chunk != 0),
-            gap: value.gap,
             prefetch: value.prefetch,
         };
         let read = options::ReadOptions {
@@ -1071,9 +1115,9 @@ impl OpRead {
                     .map(str::as_bytes),
                 value.version.as_deref().map(str::as_bytes),
                 content_length_hint.as_ref().map(|value| value.as_slice()),
-                value.checksum.then_some(b""),
             ])?,
-        })
+        }
+        .with_checksum(value.checksum))
     }
 }
 
@@ -1084,8 +1128,6 @@ pub struct OpReader {
     concurrent: usize,
     /// Request chunk size.
     chunk: Option<usize>,
-    /// The gap size of each request.
-    gap: Option<usize>,
     /// The maximum number of buffers that can be prefetched.
     prefetch: usize,
 }
@@ -1095,7 +1137,6 @@ impl Default for OpReader {
         Self {
             concurrent: 1,
             chunk: None,
-            gap: None,
             prefetch: 0,
         }
     }
@@ -1127,20 +1168,6 @@ impl OpReader {
     /// Return the request chunk size.
     pub fn chunk(&self) -> Option<usize> {
         self.chunk
-    }
-
-    /// Set the gap size.
-    ///
-    /// Set to `0` to disable merging ranges separated by a gap. Overlapping or
-    /// adjacent ranges are still merged.
-    pub fn with_gap(mut self, gap: usize) -> Self {
-        self.gap = Some(gap);
-        self
-    }
-
-    /// Return the gap size.
-    pub fn gap(&self) -> Option<usize> {
-        self.gap
     }
 
     /// Set the number of prefetch requests.
@@ -1257,7 +1284,8 @@ impl OpStat {
 
     /// Return whether to request full-file checksum metadata.
     pub fn checksum(&self) -> bool {
-        matches!(self.values.get(ReadField::Checksum as usize), Some([]))
+        self.values.flags() == READ_CHECKSUM_EXPLICIT
+            || self.values.get(ReadField::StatChecksum as usize).is_some()
     }
 
     pub(crate) fn from_read(value: &OpRead) -> Self {
@@ -1630,12 +1658,8 @@ impl OpWrite {
     /// Set the checksum intent and validate the resulting write arguments.
     ///
     /// Returns [`ErrorKind::ConfigInvalid`] for an expected digest of the wrong
-    /// length and [`ErrorKind::Unsupported`] for an unsupported option, as in
-    /// [`Self::from_options`].
-    ///
-    /// # Panics
-    ///
-    /// Panics when the compact value block, including its index, exceeds `u16::MAX` bytes.
+    /// length or when the resulting compact block exceeds `u16::MAX` bytes,
+    /// and [`ErrorKind::Unsupported`] for an unsupported option.
     pub fn with_checksum(
         mut self,
         checksum: WriteChecksum,
@@ -1644,7 +1668,8 @@ impl OpWrite {
         Self::check_checksum_value(&checksum)?;
         self.values = self
             .values
-            .replace(WriteField::Checksum as usize, &checksum.encode());
+            .try_replace(WriteField::Checksum as usize, &checksum.encode())
+            .map_err(|err| err.with_operation(Operation::Write))?;
         self.check(capability)?;
         Ok(self)
     }
@@ -2630,6 +2655,10 @@ mod tests {
 
         let stat = OpStat::from_read(&args);
         assert!(stat.checksum());
+        let suffix = OpStat::for_suffix_length(&args).unwrap();
+        assert!(suffix.is_suffix_length_lookup());
+        assert!(suffix.checksum());
+        assert_eq!(suffix.version(), Some("version"));
         assert_eq!(stat.if_modified_since(), Some(modified));
         assert_eq!(stat.override_cache_control(), Some("no-cache"));
 
@@ -2637,6 +2666,39 @@ mod tests {
         assert!(!cleared.checksum());
         assert!(!OpStat::from_read(&cleared).checksum());
         assert!(cleared.with_checksum(true).same_read(&args));
+    }
+
+    #[test]
+    fn checksum_hints_fit_a_full_read_block() {
+        let cap = Capability::default();
+        let mut options = options::ReadOptions {
+            override_content_type: Some("x".repeat(65_531)),
+            ..Default::default()
+        };
+        let (_, read, _) = OpRead::from_options(&cap, options.clone()).unwrap();
+        let required = read
+            .clone()
+            .with_required_checksum_for_zero_offset()
+            .with_checksum_for_zero_offset();
+        assert!(required.requires_checksum_for_zero_offset());
+        assert!(required.checksum_for_range(BytesRange::default()));
+        assert!(!required.checksum_for_range(BytesRange::new(1, None)));
+        let explicit = required
+            .with_checksum(true)
+            .with_required_checksum_for_zero_offset();
+        assert!(explicit.checksum_for_range(BytesRange::new(1, None)));
+        assert!(OpStat::from_read(&explicit).checksum());
+        assert_eq!(
+            explicit.override_content_type(),
+            options.override_content_type.as_deref()
+        );
+        assert!(explicit.with_checksum(false).same_read(&read));
+
+        options.override_content_type.as_mut().unwrap().push('x');
+        assert_eq!(
+            OpRead::from_options(&cap, options).unwrap_err().kind(),
+            ErrorKind::ConfigInvalid
+        );
     }
 
     #[test]
@@ -2839,6 +2901,26 @@ mod tests {
             .with_checksum(WriteChecksum::Any, &Capability::default())
             .unwrap_err();
         assert_eq!(error.kind(), ErrorKind::Unsupported);
+    }
+
+    #[test]
+    fn write_checksum_replacement_checks_the_resulting_block_size() {
+        let cap = Capability::default().with_write_with_checksum(true);
+        let (args, _) = OpWrite::from_options(
+            &cap,
+            options::WriteOptions {
+                content_type: Some("x".repeat(65_528)),
+                checksum: Some(WriteChecksum::Fast),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let args = args.with_checksum(WriteChecksum::Any, &cap).unwrap();
+        assert_eq!(args.checksum(), Some(WriteChecksum::Any));
+        let err = args
+            .with_checksum(WriteChecksum::Algo(ChecksumAlgo::Crc32c), &cap)
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
     }
 
     #[test]

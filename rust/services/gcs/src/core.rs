@@ -396,22 +396,17 @@ impl GcsCore {
             .unwrap();
         }
 
-        let mut req = Request::post(&url);
-
-        req = req.header(CONTENT_LENGTH, size.unwrap_or_default());
+        let mut req = Request::post(url)
+            .extension(Operation::Write)
+            .extension(ServiceOperation("InsertObject"));
         if let Some(token) = idempotency_token {
             req = req.header(X_GOOG_GCS_IDEMPOTENCY_TOKEN, token);
         }
 
         if request_metadata.is_empty() {
-            let req = req
-                .extension(Operation::Write)
-                .extension(ServiceOperation("InsertObject"));
-            // If the metadata is empty, we do not set any `Content-Type` header,
-            // since if we had it in the `op.content_type()`, it would be already set in the
-            // `multipart` metadata body and this branch won't be executed.
-            let req = req.body(body).map_err(new_request_build_error)?;
-            Ok(req)
+            req.header(CONTENT_LENGTH, size.unwrap_or_default())
+                .body(body)
+                .map_err(new_request_build_error)
         } else {
             let mut multipart = Multipart::new();
             let metadata_part = RelatedPart::new()
@@ -431,15 +426,7 @@ impl GcsCore {
                 .content(body);
             multipart = multipart.part(media_part);
 
-            let mut req = Request::post(url)
-                .extension(Operation::Write)
-                .extension(ServiceOperation("InsertObject"));
-            if let Some(token) = idempotency_token {
-                req = req.header(X_GOOG_GCS_IDEMPOTENCY_TOKEN, token);
-            }
-            let req = multipart.apply(req)?;
-
-            Ok(req)
+            multipart.apply(req)
         }
     }
 
@@ -533,7 +520,7 @@ impl GcsCore {
         }
         let mut req = Request::put(session_uri)
             .header(CONTENT_LENGTH, body.len())
-            .header(CONTENT_RANGE, content_range.to_header());
+            .header(CONTENT_RANGE, content_range.to_header()?);
         if let Some(crc32c) = crc32c {
             req = req.header(
                 X_GOOG_HASH,
@@ -557,7 +544,7 @@ impl GcsCore {
         let content_range = BytesContentRange::default().with_size(total);
         let req = Request::put(session_uri)
             .header(CONTENT_LENGTH, 0)
-            .header(CONTENT_RANGE, content_range.to_header())
+            .header(CONTENT_RANGE, content_range.to_header()?)
             .extension(Operation::Write)
             .extension(ServiceOperation("QueryResumableUpload"))
             .body(Buffer::new())
@@ -2902,11 +2889,7 @@ mod uri {
     use percent_encoding::NON_ALPHANUMERIC;
     use percent_encoding::utf8_percent_encode;
 
-    /// PATH_ENCODE_SET is the encode set for http url path.
-    ///
-    /// This set follows [encodeURIComponent](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/encodeURIComponent) which will encode all non-ASCII characters except `A-Z a-z 0-9 - _ . ! ~ * ' ( )`
-    ///
-    /// Following characters is allowed in GCS, check "https://cloud.google.com/storage/docs/request-endpoints#encoding" for details
+    /// Characters to escape in [GCS object names](https://cloud.google.com/storage/docs/request-endpoints#encoding).
     static GCS_PATH_ENCODE_SET: AsciiSet = NON_ALPHANUMERIC
         .remove(b'-')
         .remove(b'_')

@@ -1,5 +1,25 @@
 # Unreleased
 
+## Pickling and copying layered operators in 0.49.0
+
+Starting in 0.49.0, `pickle`, `copy.copy` and `copy.deepcopy` preserve layers
+added with `.layer()` on `Operator` and `AsyncOperator`. Remove code that
+reapplies these layers to new payloads. Otherwise you stack the same policies
+twice, which can change retries, timeouts and concurrency limits.
+
+Upgrade consumers before producers. Readers can still load 0.48.x pickles,
+which contain only the base configuration, including any declared layers.
+Reapply dynamic layers only for known old jobs. If you cannot distinguish
+formats, drain or separate the old queue before switching producers. Retire
+the workaround once those jobs finish. Keep new layered payloads away from
+old readers, including during rollback.
+
+## Remove the unused read gap
+
+Remove the `gap` keyword from `read()` and `open()` and from any option
+dictionaries passed to them. It had no effect on single-range reads. This
+applies to both `Operator` and `AsyncOperator`.
+
 ## Capabilities and storage hints
 
 Use `op.hints().shared` in place of `op.capability().shared` on both
@@ -13,6 +33,31 @@ page limits directly through their options. Services can ignore these options,
 and their capability properties have been removed. A write with
 `user_metadata`, including an empty dictionary, requires
 `op.capability().write_with_user_metadata`.
+
+## Native TiKV service removal
+
+Custom builds can no longer enable `services-tikv`. If you enabled it,
+replace operators that use the `tikv` scheme.
+See the [TiKV migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-tikv-service-removal).
+
+## Native monoiofs service removal
+
+Custom builds can no longer enable `services-monoiofs`. Use `fs` for
+ordinary local file I/O.
+See the [monoiofs migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-monoiofs-service-removal).
+
+## Native IPFS and IPMFS service removal
+
+The Python binding removes the `ipfs` and `ipmfs` schemes, `Scheme.Ipfs` and
+`Scheme.Ipmfs` from `opendal.services`, and `IpfsConfig` and `IpmfsConfig`
+from `opendal.config`. Remove `services-ipfs` and `services-ipmfs` from custom
+Cargo builds.
+
+Removing enum members shifts the integer values of later members in builds
+that included them. Before upgrading, use the same version and feature set
+that wrote any stored integers to map `int(member)` to `member.value`. Store
+the scheme strings and compare named members instead of integer literals.
+See the [IPFS and IPMFS migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-ipfs-and-ipmfs-service-removal).
 
 ## Python 3.11 minimum version
 

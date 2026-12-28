@@ -69,10 +69,6 @@ impl Configurator for FoyerConfig {
     fn from_uri(uri: &OperatorUri) -> Result<Self> {
         let mut map = uri.options().clone();
 
-        if let Some(name) = uri.option("name") {
-            map.insert("name".to_string(), name.to_string());
-        }
-
         if let Some(root) = uri.root()
             && !root.is_empty()
         {

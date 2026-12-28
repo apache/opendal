@@ -8,7 +8,7 @@ description: The OpenDAL PHP binding — experimental extension built from Rust 
 # Apache OpenDAL™ PHP Binding
 
 A PHP extension for OpenDAL: access S3, GCS, Azure Blob, the local
-filesystem, and [50+ more services](/services) through one synchronous API,
+filesystem, and [other services](/services) through one synchronous API,
 with the performance of the Rust core underneath.
 
 New to the model behind the API? Read [Concepts](../../03-concepts.mdx) first —
@@ -29,8 +29,8 @@ without notice. It is not ready for production use.
 - **Metadata** — `stat` returns content length, content type, ETag, MD5, and
   entry mode (file or directory).
 - **Directory operations** — `create_dir` creates directories recursively.
-- **All services** that OpenDAL supports are available as long as they are
-  enabled at compile time; see [Services](/services).
+- **Services** depend on the features enabled in the extension
+  [Cargo.toml](https://github.com/apache/opendal/blob/main/bindings/php/Cargo.toml).
 
 ## Building and installing the extension
 
@@ -39,7 +39,11 @@ build it from the repository source.
 
 **Requirements**
 
-- PHP 8.1+
+- PHP 8.1+ and Clang with libclang
+- On Unix, matching PHP development headers and `php-config` on `PATH`
+  (`php-dev` on Debian and Ubuntu)
+- On Windows, [PHP for Windows](https://windows.php.net/) and nightly Rust
+  as required by [ext-php-rs](https://docs.rs/crate/ext-php-rs/0.16.5)
 - Rust and Cargo — see [rust-lang.org/tools/install](https://www.rust-lang.org/tools/install)
 
 **Step 1 — Clone the repository**
@@ -52,42 +56,33 @@ git clone https://github.com/apache/opendal.git
 
 ```bash
 cd opendal/bindings/php
-cargo build
 ```
 
-Add `--release` for production builds.
+On Linux and macOS, run `cargo build`. On Windows with a release PHP
+installation, run `cargo +nightly build --release`.
 
 **Step 3 — Enable the extension**
 
-Copy the compiled library to PHP's extension directory and add the `extension=`
-directive to `php.ini`:
+Copy the library for your platform to PHP's `extension_dir`. Add the matching
+line to the configuration file shown by `php --ini`.
 
-```bash
-# Linux
-cp target/debug/libopendal_php.so $(php -r "echo ini_get('extension_dir');")/libopendal_php.so
-echo "extension=libopendal_php.so" >> $(php -r "echo php_ini_loaded_file();")
-
-# macOS
-cp target/debug/libopendal_php.dylib $(php -r "echo ini_get('extension_dir');")/libopendal_php.dylib
-echo "extension=libopendal_php.dylib" >> $(php -r "echo php_ini_loaded_file();")
-
-# Windows
-cp target/debug/libopendal_php.dll $(php -r "echo ini_get('extension_dir');")/libopendal_php.dll
-echo "extension=libopendal_php.dll" >> $(php -r "echo php_ini_loaded_file();")
-```
+| Platform | Library | `php.ini` entry |
+| --- | --- | --- |
+| Linux | `target/debug/libopendal_php.so` | `extension=libopendal_php.so` |
+| macOS | `target/debug/libopendal_php.dylib` | `extension=libopendal_php.dylib` |
+| Windows | `target/release/opendal_php.dll` | `extension=opendal_php.dll` |
 
 Alternatively, use `cargo-php` to build and install in one step:
 
 ```bash
 cargo install cargo-php
-cd opendal/bindings/php
 cargo php install
 ```
 
 **Verify the installation**
 
 ```bash
-php -m | grep opendal-php
+php --ri opendal-php
 ```
 
 ## Useful Links

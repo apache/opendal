@@ -24,7 +24,7 @@ classifiers = [
   "Programming Language :: Rust",
   "Programming Language :: Python :: Implementation :: CPython",
 ]
-description = "Apache OpenDAL™ Python Binding"
+description = "Read and write S3 objects with Python file-like and async APIs, byte-range reads, and configurable retries."
 license = "Apache-2.0"
 license-files = [
   "LICENSE",

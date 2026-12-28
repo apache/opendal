@@ -3,7 +3,7 @@
 [![status: unreleased](https://img.shields.io/badge/status-unreleased-red)](https://opendal.apache.org/docs/bindings/php)
 
 A PHP extension for OpenDAL: access S3, GCS, Azure Blob, the local filesystem,
-and 50+ more services through one synchronous API, built on the Rust core.
+and other services through one synchronous API, built on the Rust core.
 
 **Status**: experimental / work in progress. Not published to any package
 registry. Expect breaking changes.
@@ -17,8 +17,52 @@ registry. Expect breaking changes.
 
 ## Requirements
 
-- PHP 8.1+
+- PHP 8.1+ and Clang with libclang
+- On Unix, matching PHP development headers and `php-config` on `PATH`
+  (`php-dev` on Debian and Ubuntu)
+- On Windows, [PHP for Windows](https://windows.php.net/) and nightly Rust
+  as required by [ext-php-rs](https://docs.rs/crate/ext-php-rs/0.16.5)
 - Rust and Cargo — [rust-lang.org/tools/install](https://www.rust-lang.org/tools/install)
+
+## Quickstart with S3
+
+[Build and install the extension](#build-and-install-the-extension) first.
+
+Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
+where you can write and read objects. This example overwrites
+`opendal-quickstart/hello.txt` if it already exists.
+
+OpenDAL reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the
+environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
+
+For S3-compatible storage such as MinIO, use your provider's keys, region,
+and S3 API URL. For example, add
+`"endpoint" => "https://minio.example.com"` to the options array.
+
+Save the example as `quickstart.php` and run `php quickstart.php`.
+
+```php
+<?php
+use OpenDAL\Operator;
+
+$op = Operator::from_uri("s3://my-bucket/opendal-quickstart/", [
+    "region" => "us-east-1",
+]);
+
+$path = "hello.txt";
+$op->write($path, "Hello, OpenDAL!");
+echo $op->read($path) . "\n";
+echo $op->stat($path)->content_length . " bytes\n";
+```
+
+The URI path sets the S3 root. Pass only trusted URIs and configuration to
+`Operator::from_uri`. The optional array of string options overrides matching
+query keys, even with an empty string. Other query options still apply.
+Keys are case-insensitive for ASCII letters. Use only one spelling of each
+key in the array because the binding passes it as an unordered map.
+
+For tests without credentials, use `Operator::from_uri("memory:///")` or run
+`php examples/getting-started.php` from `bindings/php`.
 
 ## Build and install the extension
 
@@ -27,24 +71,19 @@ The extension cannot be installed via `pecl` or Composer. Build from source:
 ```bash
 git clone https://github.com/apache/opendal.git
 cd opendal/bindings/php
-cargo build          # add --release for production
 ```
 
-Copy the library to PHP's extension directory, then register it in `php.ini`:
+On Linux and macOS, run `cargo build`. On Windows with a release PHP
+installation, run `cargo +nightly build --release`.
 
-```bash
-# Linux
-cp target/debug/libopendal_php.so $(php -r "echo ini_get('extension_dir');")/libopendal_php.so
-echo "extension=libopendal_php.so" >> $(php -r "echo php_ini_loaded_file();")
+Copy the library for your platform to PHP's `extension_dir`. Add the matching
+line to the configuration file shown by `php --ini`.
 
-# macOS
-cp target/debug/libopendal_php.dylib $(php -r "echo ini_get('extension_dir');")/libopendal_php.dylib
-echo "extension=libopendal_php.dylib" >> $(php -r "echo php_ini_loaded_file();")
-
-# Windows
-cp target/debug/libopendal_php.dll $(php -r "echo ini_get('extension_dir');")/libopendal_php.dll
-echo "extension=libopendal_php.dll" >> $(php -r "echo php_ini_loaded_file();")
-```
+| Platform | Library | `php.ini` entry |
+| --- | --- | --- |
+| Linux | `target/debug/libopendal_php.so` | `extension=libopendal_php.so` |
+| macOS | `target/debug/libopendal_php.dylib` | `extension=libopendal_php.dylib` |
+| Windows | `target/release/opendal_php.dll` | `extension=opendal_php.dll` |
 
 Or use `cargo-php` to build and install in one step:
 
@@ -56,31 +95,8 @@ cargo php install
 Verify with:
 
 ```bash
-php -m | grep opendal-php
+php --ri opendal-php
 ```
-
-## Quickstart
-
-```php
-use OpenDAL\Operator;
-
-$op = new Operator("memory", []);
-
-$op->write("hello.txt", "Hello, World!");
-
-echo $op->read("hello.txt"); // Hello, World!
-
-$meta = $op->stat("hello.txt");
-echo $meta->content_length;  // 13
-
-$op->delete("hello.txt");
-```
-
-Replace `"memory"` with any supported scheme and pass its configuration as the
-second argument — for example, `new Operator("fs", ["root" => "/tmp"])`.
-
-For the full guide including error handling and binary writes, see the
-[user guide](https://opendal.apache.org/docs/bindings/php).
 
 ## Running the tests
 

@@ -273,8 +273,6 @@ opendal-service-goosefs@0.60.0	X
 opendal-service-gridfs@0.60.0	X														
 opendal-service-hf@0.60.0	X														
 opendal-service-http@0.60.0	X														
-opendal-service-ipfs@0.60.0	X														
-opendal-service-ipmfs@0.60.0	X														
 opendal-service-koofr@0.60.0	X														
 opendal-service-memcached@0.60.0	X														
 opendal-service-mini-moka@0.60.0	X														
@@ -333,6 +331,7 @@ prost-types@0.14.6	X
 pulldown-cmark@0.9.6										X					
 quanta@0.12.6										X					
 quick-xml@0.42.0										X					
+quick-xml@0.43.0										X					
 quote@1.0.47	X									X					
 r-efi@5.3.0	X								X	X					
 r-efi@7.2.0	X								X	X					

@@ -22,11 +22,10 @@ use ::opendal as od;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
+static RUNTIME: LazyLock<std::io::Result<tokio::runtime::Runtime>> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
-        .unwrap()
 });
 
 #[frb(opaque)]
@@ -37,59 +36,73 @@ pub struct Operator {
 
 impl Operator {
     #[frb(sync)]
-    pub fn new(scheme: String, map: HashMap<String, String>) -> Operator {
+    pub fn new(scheme: String, map: HashMap<String, String>) -> anyhow::Result<Operator> {
         od::install_default();
-        let async_op = od::Operator::via_iter(scheme, map).unwrap();
-        let handle = RUNTIME.handle();
+        let async_op = od::Operator::via_iter(scheme, map)?;
+        let handle = RUNTIME
+            .as_ref()
+            .map_err(|e| anyhow::anyhow!("failed to create Tokio runtime: {e}"))?
+            .handle();
         let _enter = handle.enter();
-        let blocking_op = opendal::blocking::Operator::new(async_op.clone()).unwrap();
+        let blocking_op = opendal::blocking::Operator::new(async_op.clone())?;
 
-        Self {
+        Ok(Self {
             async_op,
             blocking_op,
-        }
+        })
     }
-    pub async fn stat(&self, path: String) -> Metadata {
-        let meta = self.async_op.stat(&path).await.unwrap();
 
-        Metadata(meta)
-    }
-    #[frb(sync)]
-    pub fn stat_sync(&self, path: String) -> Metadata {
-        let meta = self.blocking_op.stat(&path).unwrap();
+    pub async fn stat(&self, path: String) -> anyhow::Result<Metadata> {
+        let meta = self.async_op.stat(&path).await?;
 
-        Metadata(meta)
+        Ok(Metadata(meta))
     }
-    pub async fn check(&self) {
-        self.async_op.check().await.unwrap()
-    }
-    pub async fn exists(&self, path: String) -> bool {
-        self.async_op.exists(&path).await.unwrap()
-    }
-    pub async fn delete(&self, path: String) {
-        self.async_op.delete(&path).await.unwrap()
-    }
+
     #[frb(sync)]
-    pub fn delete_sync(&self, path: String) -> () {
-        self.blocking_op.delete(&path).unwrap()
+    pub fn stat_sync(&self, path: String) -> anyhow::Result<Metadata> {
+        let meta = self.blocking_op.stat(&path)?;
+
+        Ok(Metadata(meta))
     }
+
+    pub async fn check(&self) -> anyhow::Result<()> {
+        self.async_op.check().await.map_err(Into::into)
+    }
+
+    pub async fn exists(&self, path: String) -> anyhow::Result<bool> {
+        self.async_op.exists(&path).await.map_err(Into::into)
+    }
+
+    pub async fn delete(&self, path: String) -> anyhow::Result<()> {
+        self.async_op.delete(&path).await.map_err(Into::into)
+    }
+
     #[frb(sync)]
-    pub fn exists_sync(&self, path: String) -> bool {
-        self.blocking_op.exists(&path).unwrap()
+    pub fn delete_sync(&self, path: String) -> anyhow::Result<()> {
+        self.blocking_op.delete(&path).map_err(Into::into)
     }
-    pub async fn create_dir(&self, path: String) {
-        self.async_op.create_dir(&path).await.unwrap()
-    }
+
     #[frb(sync)]
-    pub fn create_dir_sync(&self, path: String) -> () {
-        self.blocking_op.create_dir(&path).unwrap()
+    pub fn exists_sync(&self, path: String) -> anyhow::Result<bool> {
+        self.blocking_op.exists(&path).map_err(Into::into)
     }
-    pub async fn rename(&self, from: String, to: String) {
-        self.async_op.rename(&from, &to).await.unwrap()
+
+    pub async fn create_dir(&self, path: String) -> anyhow::Result<()> {
+        self.async_op.create_dir(&path).await.map_err(Into::into)
     }
+
     #[frb(sync)]
-    pub fn rename_sync(&self, from: String, to: String) -> () {
-        self.blocking_op.rename(&from, &to).unwrap()
+    pub fn create_dir_sync(&self, path: String) -> anyhow::Result<()> {
+        self.blocking_op.create_dir(&path).map_err(Into::into)
+    }
+
+    pub async fn rename(&self, from: String, to: String) -> anyhow::Result<()> {
+        self.async_op.rename(&from, &to).await.map_err(Into::into)
+    }
+
+    #[frb(sync)]
+    pub fn rename_sync(&self, from: String, to: String) -> anyhow::Result<()> {
+        self.blocking_op.rename(&from, &to).map_err(Into::into)
     }
 
     pub async fn read(&self, path: String) -> anyhow::Result<Vec<u8>> {

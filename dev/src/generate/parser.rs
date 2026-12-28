@@ -179,7 +179,6 @@ struct DocMarkers {
     required: bool,
 }
 
-/// List and parse given path to a `Services` struct.
 fn collect_custom_type_names(items: &[Item]) -> HashSet<String> {
     fn extract_name(tree: &UseTree) -> Option<String> {
         match tree {
@@ -337,7 +336,6 @@ impl ServiceParser {
         Ok(config)
     }
 
-    /// TODO: Add comment parse support.
     fn parse_field(field: Field, custom_types: &HashSet<String>) -> Result<Config> {
         let name = field
             .ident
@@ -513,20 +511,14 @@ impl ServiceParser {
         let mut result = AttrDeprecated::default();
 
         attr.parse_nested_meta(|meta| {
-            // this parses the `since`
             if meta.path.is_ident("since") {
-                // this parses the `=`
                 let value = meta.value()?;
-                // this parses the value
                 let s: LitStr = value.parse()?;
                 result.since = s.value();
             }
 
-            // this parses the `note`
             if meta.path.is_ident("note") {
-                // this parses the `=`
                 let value = meta.value()?;
-                // this parses the value
                 let s: LitStr = value.parse()?;
                 result.note = s.value();
             }

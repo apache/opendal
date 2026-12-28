@@ -18,10 +18,9 @@
  */
 
 // /community/contributors/<login>: one contributor's card, their
-// contribution wall and release ribbon, and the lists those lead into. The
-// card, the wall, the ribbon and the lists are plain DOM code (lib/page.js),
-// mounted once the page is in the browser; what is here renders on the
-// server, so the page reads without JavaScript too.
+// contribution wall and release ribbon, and the lists those lead into.
+// Card3DStage manages the card. The wall, ribbon and lists use lib/page.js
+// once the page is in the browser.
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Layout from "@theme/Layout";
@@ -88,8 +87,8 @@ export default function ContributorPage({ data, shared }) {
   }, []);
 
   useEffect(() => {
-    return mount(root.current, { card: c, shared, first }, { navigate: (to) => history.push(to), pictures, logo });
-  }, [c, shared, first, history, pictures, logo]);
+    return mount(root.current, { card: c, shared }, { navigate: (to) => history.push(to) });
+  }, [c, shared, history]);
 
   const share = `${c.name}’s layer in Apache OpenDAL · No. ${no4(c.no)} · ${c.role}. Part of OpenDAL since ${month(c.since.t)}.`;
   return (
@@ -125,7 +124,7 @@ export default function ContributorPage({ data, shared }) {
             <div className="sr-only" id="card-text">{cardText(c, first)}</div>
             <div className="acts">
               <button
-                className="btn btn-primary act-save"
+                className="btn btn-primary"
                 type="button"
                 hidden={!canSave}
                 onClick={() => saveFnRef.current?.()}

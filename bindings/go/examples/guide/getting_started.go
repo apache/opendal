@@ -32,34 +32,37 @@ import (
 )
 
 func main() {
-	op, err := opendal.NewOperator("memory", nil)
-	if err != nil {
+	if err := run(); err != nil {
 		log.Fatal(err)
+	}
+}
+
+func run() error {
+	op, err := opendal.NewOperatorFromURI("memory://", nil)
+	if err != nil {
+		return err
 	}
 	defer op.Close() // Always close the operator to release resources.
 
 	ctx := context.Background()
 
-	// The same verbs work on every service.
 	if _, err := op.Write(ctx, "hello.txt", []byte("Hello, World!")); err != nil {
-		log.Fatal(err)
+		return err
 	}
 
 	data, err := op.Read(ctx, "hello.txt")
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	fmt.Printf("read %d bytes: %s\n", len(data), data)
 
 	meta, err := op.Stat(ctx, "hello.txt")
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	fmt.Printf("size = %d bytes\n", meta.ContentLength())
 
-	if err := op.Delete(ctx, "hello.txt"); err != nil {
-		log.Fatal(err)
-	}
+	return op.Delete(ctx, "hello.txt")
 }
 
 // ANCHOR_END: quickstart

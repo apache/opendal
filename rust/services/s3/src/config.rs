@@ -21,6 +21,7 @@ use std::fmt::Debug;
 use opendal_core::Configurator;
 use opendal_core::OperatorUri;
 use opendal_core::Result;
+use opendal_core::raw::RedactedEndpoint;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -49,14 +50,6 @@ pub struct S3Config {
     /// <!-- @example my-bucket -->
     #[serde(alias = "aws_bucket", alias = "aws_bucket_name", alias = "bucket_name")]
     pub bucket: String,
-    /// Deprecated: S3 versioning capability is enabled by default.
-    ///
-    /// <!-- @group Deprecated -->
-    #[deprecated(
-        since = "0.57.0",
-        note = "S3 versioning capability is enabled by default and this option is no longer needed."
-    )]
-    pub enable_versioning: bool,
     /// endpoint of this backend.
     ///
     /// Endpoint must be full uri, e.g.
@@ -321,30 +314,6 @@ pub struct S3Config {
         alias = "virtual_hosted_style_request"
     )]
     pub enable_virtual_host_style: bool,
-    /// Deprecated: S3 delete batch capability is enabled by default.
-    ///
-    /// <!-- @group Deprecated -->
-    #[deprecated(
-        since = "0.57.0",
-        note = "S3 delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints."
-    )]
-    pub batch_max_operations: Option<usize>,
-    /// Deprecated: S3 delete batch capability is enabled by default.
-    ///
-    /// <!-- @group Deprecated -->
-    #[deprecated(
-        since = "0.57.0",
-        note = "S3 delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints."
-    )]
-    pub delete_max_size: Option<usize>,
-    /// Deprecated: S3 stat override capabilities are enabled by default.
-    ///
-    /// <!-- @group Deprecated -->
-    #[deprecated(
-        since = "0.57.0",
-        note = "S3 stat override capabilities are enabled by default. Use CapabilityOverrideLayer to override them for specific endpoints."
-    )]
-    pub disable_stat_with_override: bool,
     /// Checksum Algorithm to use when sending checksums in HTTP headers.
     /// This is necessary when writing to AWS S3 Buckets with Object Lock enabled for example.
     ///
@@ -355,24 +324,6 @@ pub struct S3Config {
     /// <!-- @group Behavior -->
     #[serde(alias = "aws_checksum_algorithm")]
     pub checksum_algorithm: Option<String>,
-    /// Deprecated: S3 write with If-Match capability is enabled by default.
-    ///
-    /// <!-- @group Deprecated -->
-    #[deprecated(
-        since = "0.57.0",
-        note = "S3 write with If-Match capability is enabled by default and this option is no longer needed."
-    )]
-    pub disable_write_with_if_match: bool,
-
-    /// Deprecated: S3 append capability is enabled by default.
-    ///
-    /// <!-- @group Deprecated -->
-    #[deprecated(
-        since = "0.57.0",
-        note = "S3 append capability is enabled by default and this option is no longer needed."
-    )]
-    pub enable_write_with_append: bool,
-
     /// OpenDAL uses List Objects V2 by default to list objects.
     /// However, some legacy services do not yet support V2.
     /// This option allows users to switch back to the older List Objects V1.
@@ -398,7 +349,7 @@ impl Debug for S3Config {
         f.debug_struct("S3Config")
             .field("root", &self.root)
             .field("bucket", &self.bucket)
-            .field("endpoint", &self.endpoint)
+            .field("endpoint", &self.endpoint.as_deref().map(RedactedEndpoint))
             .field("region", &self.region)
             .finish_non_exhaustive()
     }
@@ -440,6 +391,149 @@ mod tests {
     use super::*;
     use opendal_core::Configurator;
     use opendal_core::OperatorUri;
+
+    #[test]
+    fn removed_deprecated_keys_are_ignored_and_replacements_still_apply() {
+        let stale = serde_json::json!({
+            "bucket": "test-bucket",
+            "enable_versioning": true,
+            "batch_max_operations": 7,
+            "delete_max_size": 9,
+            "disable_stat_with_override": true,
+            "disable_write_with_if_match": true,
+            "enable_write_with_append": true,
+            "skip_signature": true
+        });
+        let config: S3Config = serde_json::from_value(stale).unwrap();
+        assert_eq!(config.bucket, "test-bucket");
+        assert!(config.skip_signature);
+        let serialized = serde_json::to_value(&config).unwrap();
+        for key in [
+            "enable_versioning",
+            "batch_max_operations",
+            "delete_max_size",
+            "disable_stat_with_override",
+            "disable_write_with_if_match",
+            "enable_write_with_append",
+        ] {
+            assert!(
+                serialized.get(key).is_none(),
+                "stale key {key} is serialized"
+            );
+        }
+
+        let uri = OperatorUri::new(
+            "s3://test-bucket/path/to/root",
+            vec![("skip_signature".to_string(), "true".to_string())],
+        )
+        .unwrap();
+        let config = S3Config::from_uri(&uri).unwrap();
+        assert_eq!(config.bucket, "test-bucket");
+        assert!(config.skip_signature);
+    }
+
+    #[test]
+    fn removed_deprecated_uri_options_are_ignored() {
+        // Hostile stale-key inputs must still produce a usable config.
+        let uri = OperatorUri::new(
+            "s3://test-bucket/path/to/root",
+            vec![
+                ("enable_versioning".to_string(), "true".to_string()),
+                ("batch_max_operations".to_string(), "7".to_string()),
+                ("delete_max_size".to_string(), "-1".to_string()),
+                ("disable_stat_with_override".to_string(), "true".to_string()),
+                (
+                    "disable_write_with_if_match".to_string(),
+                    "true".to_string(),
+                ),
+                ("enable_write_with_append".to_string(), "true".to_string()),
+                ("skip_signature".to_string(), "true".to_string()),
+            ],
+        )
+        .unwrap();
+        let config = S3Config::from_uri(&uri).unwrap();
+        assert_eq!(config.bucket, "test-bucket");
+        assert!(config.skip_signature);
+        let serialized = serde_json::to_value(&config).unwrap();
+        for key in [
+            "enable_versioning",
+            "batch_max_operations",
+            "delete_max_size",
+            "disable_stat_with_override",
+            "disable_write_with_if_match",
+            "enable_write_with_append",
+        ] {
+            assert!(
+                serialized.get(key).is_none(),
+                "stale key {key} is serialized"
+            );
+        }
+    }
+
+    #[test]
+    fn removed_deprecated_options_are_ignored_by_configurator() {
+        // `Operator::from_iter` delegates to `B::Config::from_iter`; exercise that
+        // entry point with stale keys and hostile values before building anything.
+        let config = S3Config::from_iter(vec![
+            ("bucket".to_string(), "test-bucket".to_string()),
+            ("ENABLE_VERSIONING".to_string(), "true".to_string()),
+            (
+                "batch_max_operations".to_string(),
+                "not-a-number".to_string(),
+            ),
+            ("delete_max_size".to_string(), "-1".to_string()),
+            ("disable_stat_with_override".to_string(), "true".to_string()),
+            (
+                "disable_write_with_if_match".to_string(),
+                "true".to_string(),
+            ),
+            ("enable_write_with_append".to_string(), "true".to_string()),
+            ("skip_signature".to_string(), "true".to_string()),
+        ])
+        .unwrap();
+        assert_eq!(config.bucket, "test-bucket");
+        assert!(config.skip_signature);
+        let serialized = serde_json::to_value(&config).unwrap();
+        for key in [
+            "enable_versioning",
+            "batch_max_operations",
+            "delete_max_size",
+            "disable_stat_with_override",
+            "disable_write_with_if_match",
+            "enable_write_with_append",
+        ] {
+            assert!(
+                serialized.get(key).is_none(),
+                "stale key {key} is serialized"
+            );
+        }
+    }
+
+    #[test]
+    fn removed_options_do_not_change_capabilities() {
+        // `Operator::from_iter` delegates to `B::Config::from_iter`, so this builds
+        // the real backend from a config map that still carries the removed keys.
+        let op = opendal_core::Operator::from_iter::<S3Builder>(vec![
+            ("bucket".to_string(), "test-bucket".to_string()),
+            ("region".to_string(), "us-east-1".to_string()),
+            ("skip_signature".to_string(), "true".to_string()),
+            ("enable_versioning".to_string(), "true".to_string()),
+            ("batch_max_operations".to_string(), "1".to_string()),
+            ("delete_max_size".to_string(), "1".to_string()),
+            ("disable_stat_with_override".to_string(), "true".to_string()),
+            (
+                "disable_write_with_if_match".to_string(),
+                "true".to_string(),
+            ),
+            ("enable_write_with_append".to_string(), "true".to_string()),
+        ])
+        .unwrap();
+        let capability = op.info().capability();
+        assert!(capability.write_can_append());
+        assert!(capability.write_with_if_match());
+        assert!(capability.stat_with_if_match());
+        assert_eq!(capability.delete_max_size(), Some(1000));
+    }
 
     #[test]
     fn test_s3_config_original_field_names() {

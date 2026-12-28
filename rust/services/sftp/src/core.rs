@@ -97,7 +97,15 @@ impl SshEndpoint {
         if url.scheme() != "ssh" {
             return Err(invalid("the scheme must be `ssh`"));
         }
-        if url.password().is_some() {
+        // Url normalizes an empty password away, including its separator.
+        let authority = endpoint
+            .split_once("://")
+            .map_or(endpoint, |(_, rest)| rest);
+        if url.password().is_some()
+            || authority
+                .rsplit_once('@')
+                .is_some_and(|(user, _)| user.contains(':'))
+        {
             return Err(invalid("passwords are not supported"));
         }
         if !matches!(url.path(), "" | "/") || url.query().is_some() || url.fragment().is_some() {
@@ -1336,6 +1344,9 @@ mod tests {
             "host:port",
             "[::1",
             "ssh://user:secret@host",
+            "user:@host",
+            "ssh://host?token=secret",
+            "host#secret",
             "ssh://host/upload",
             "sftp://host",
         ] {

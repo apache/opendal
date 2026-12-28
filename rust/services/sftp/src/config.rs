@@ -22,6 +22,7 @@ use std::time::Duration;
 use opendal_core::Error;
 use opendal_core::ErrorKind;
 use opendal_core::raw::ConfigDeserializer;
+use opendal_core::raw::RedactedEndpoint;
 use opendal_core::raw::serde_option_duration;
 use serde::Deserialize;
 use serde::Serialize;
@@ -68,6 +69,7 @@ pub struct SftpConfig {
 impl Debug for SftpConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SftpConfig")
+            .field("endpoint", &self.endpoint.as_deref().map(RedactedEndpoint))
             .field("root", &self.root)
             .finish_non_exhaustive()
     }
@@ -248,7 +250,7 @@ mod tests {
     }
 
     #[test]
-    fn endpoint_is_omitted_from_debug() {
+    fn endpoint_credentials_are_omitted_from_debug() {
         use opendal_core::Builder;
 
         let marker = "endpoint-test-marker";

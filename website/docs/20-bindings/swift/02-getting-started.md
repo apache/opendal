@@ -7,74 +7,88 @@ description: Create an OpenDAL Swift operator, write data, and read it back.
 # Getting started
 
 :::warning Experimental
-The Swift binding is unreleased and experimental. Build from source before
-following this guide — see [Overview](./01-overview.md) for build steps.
+The Swift binding is unreleased and experimental. Install Swift 5.7 or later,
+Make, and Rust. See [Overview](./01-overview.md) to use the package in your own app.
 :::
 
-## Your first program
+## Build with S3 support {#pointing-at-a-real-backend}
 
-This program creates an in-memory operator, writes bytes to a path, and reads
-them back. No credentials or network access needed.
+From the repository root, run
+
+```shell
+make -C bindings/swift build-c
+```
+
+The C library in this checkout includes `memory`, S3, and Cloudflare R2 by
+default. To add the local filesystem, append `OPENDAL_FEATURES=opendal/services-fs`
+to the command above.
+
+In a fresh checkout, put the S3 example below in `bindings/swift/OpenDAL/Sources/GettingStarted/main.swift`
+in place of the bundled example. From `bindings/swift/`, run
+
+```shell
+cd OpenDAL
+swift run GettingStarted
+```
+
+If you change the staged C library, run `swift package clean` in `OpenDAL/`
+before rebuilding.
+
+## Write and read an S3 object
+
+Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
+where you can write and read objects. This example overwrites
+`opendal-quickstart/hello.txt` if it already exists.
+
+OpenDAL reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the
+environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
+
+Use only trusted URIs and options. Options override matching query keys,
+but other query settings, including endpoints and layers, still apply.
+Keep credentials out of the URI.
+
+For S3-compatible storage such as MinIO, use your provider's keys, region,
+and S3 API URL. For example, add
+`"endpoint": "https://minio.example.com"` to `options`.
+
+```swift
+import Foundation
+import OpenDAL
+
+let op = try Operator(
+    uri: "s3://my-bucket/opendal-quickstart/",
+    options: ["region": "us-east-1"]
+)
+
+let path = "hello.txt"
+var data = Data([1, 2, 3, 4])
+let metadata = try op.blockingWriteWithMetadata(&data, to: path)
+print(metadata.contentLength)
+
+let result = try op.blockingRead(path)
+print(Array(result)) // [1, 2, 3, 4]
+```
+
+Pass [service options](/services) as a `[String: String]` dictionary.
+`blockingWriteWithMetadata` returns metadata from the write itself.
+
+<details>
+<summary>Test without credentials using the built-in <code>memory</code> service</summary>
 
 ```swift file=bindings/swift/OpenDAL/Sources/GettingStarted/main.swift region=quickstart
 ```
 
-`Operator.init(scheme:options:)` throws `OperatorError` on failure. Both
-`blockingWrite` and `blockingRead` also throw `OperatorError`; wrap calls in
-`do/catch` for production code.
+</details>
 
-## Passing options
+## Passing operation options
 
-Service configuration is passed as a `[String: String]` dictionary. For
-example, to pin a root path on the memory service:
+Pass operation options at the call site. For example, read two bytes from
+the start of the four-byte object you just wrote.
 
 ```swift
-import Foundation
-import OpenDAL
-
-let op = try Operator(
-    scheme: "memory",
-    options: ["root": "/myroot"]
-)
-
-var data = Data("hello".utf8)
-try op.blockingWrite(&data, to: "file.txt")
-
-let bytes = try op.blockingRead("file.txt")
-print(String(data: bytes, encoding: .utf8)!) // hello
-```
-
-## Pointing at a real backend
-
-The default build includes only the Memory service. To enable S3, run the
-following command from the repository root.
-
-```shell
-make -C bindings/swift build-c OPENDAL_FEATURES=opendal/services-s3
-```
-
-If you already built your app, run `swift package clean` in the app directory
-before rebuilding to link against the new library. Use the same read and write
-calls with the S3 scheme and options. For configuration keys, see
-[Services](/services).
-
-```swift
-import Foundation
-import OpenDAL
-
-// S3 example — fill in real values.
-let op = try Operator(
-    scheme: "s3",
-    options: [
-        "bucket": "my-bucket",
-        "region": "us-east-1",
-        "access_key_id": "...",
-        "secret_access_key": "...",
-    ]
-)
-
-var payload = Data("hello from S3".utf8)
-try op.blockingWrite(&payload, to: "hello.txt")
+let selection: BytesRange = .suffix(4)
+let part = try op.blockingRead(path, options: .init(range: selection, limit: 2))
+print(Array(part)) // [1, 2]
 ```
 
 ## Error handling
@@ -82,11 +96,8 @@ try op.blockingWrite(&payload, to: "hello.txt")
 Both `Operator.init` and the blocking operations throw `OperatorError`:
 
 ```swift
-import OpenDAL
-
 do {
-    let op = try Operator(scheme: "memory")
-    let _ = try op.blockingRead("/does-not-exist")
+    let _ = try op.blockingRead("does-not-exist")
 } catch let err as OperatorError {
     print("OpenDAL operation failed: \(err)")
 } catch {

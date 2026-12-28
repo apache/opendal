@@ -63,6 +63,8 @@ impl R2Builder {
     }
 
     /// Set the Cloudflare account ID used to derive the endpoint.
+    ///
+    /// The account ID must be a single lowercase DNS label.
     pub fn account_id(mut self, account_id: &str) -> Self {
         self.config.account_id = Some(account_id.to_string());
         self
@@ -143,18 +145,21 @@ impl Builder for R2Builder {
         )?;
 
         let endpoint = match (account_id.as_deref(), endpoint) {
-            (Some(account_id), None) => match jurisdiction.as_deref() {
-                None => format!("https://{account_id}.r2.cloudflarestorage.com"),
-                Some(jurisdiction @ ("eu" | "fedramp" | "us")) => {
-                    format!("https://{account_id}.{jurisdiction}.r2.cloudflarestorage.com")
+            (Some(account_id), None) => {
+                let account_id = preset::dns_label(account_id, R2_SCHEME, "account_id")?;
+                match jurisdiction.as_deref() {
+                    None => format!("https://{account_id}.r2.cloudflarestorage.com"),
+                    Some(jurisdiction @ ("eu" | "fedramp" | "us")) => {
+                        format!("https://{account_id}.{jurisdiction}.r2.cloudflarestorage.com")
+                    }
+                    Some(_) => {
+                        return Err(preset::config_error(
+                            R2_SCHEME,
+                            "jurisdiction must be one of eu, fedramp, or us",
+                        ));
+                    }
                 }
-                Some(_) => {
-                    return Err(preset::config_error(
-                        R2_SCHEME,
-                        "jurisdiction must be one of eu, fedramp, or us",
-                    ));
-                }
-            },
+            }
             (None, Some(endpoint)) if jurisdiction.is_none() => endpoint,
             (None, Some(_)) => {
                 return Err(preset::config_error(
@@ -224,6 +229,45 @@ mod tests {
                 Operator::new(builder).unwrap_err().kind(),
                 ErrorKind::ConfigInvalid
             );
+        }
+    }
+
+    #[test]
+    fn accepts_valid_account_labels() {
+        for account_id in ["example-account", "0", &"a".repeat(63)] {
+            Operator::new(
+                R2Builder::default()
+                    .bucket("bucket")
+                    .account_id(account_id)
+                    .jurisdiction("eu"),
+            )
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_account_labels() {
+        for account_id in [
+            "example.test/path",
+            "account/path",
+            "account@host",
+            "account?query",
+            "account#fragment",
+            "account name",
+            "account.name",
+            "account_name",
+            "Account",
+            "-account",
+            "account-",
+            &"a".repeat(64),
+        ] {
+            let builder = || R2Builder::default().bucket("bucket").account_id(account_id);
+            for builder in [builder(), builder().jurisdiction("eu")] {
+                let err = Operator::new(builder).unwrap_err();
+                assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+                assert!(err.to_string().contains("account_id"));
+                assert!(!err.to_string().contains(account_id));
+            }
         }
     }
 

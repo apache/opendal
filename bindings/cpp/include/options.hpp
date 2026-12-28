@@ -335,9 +335,6 @@ struct ReadOptions {
   /// read cannot obtain a length, OpenDAL streams the requested suffix in a
   /// single request.
   std::optional<std::size_t> chunk;
-  /// Each call to `opendal::Operator::Read` reads a single byte range, so `gap`
-  /// has no effect.
-  std::optional<std::size_t> gap;
   /// Request a `content-type` response header override from services that
   /// support it.
   std::optional<std::string> override_content_type;
@@ -461,9 +458,6 @@ struct ReaderOptions {
   /// `opendal::Reader::Read` and `opendal::Reader::ReadAt` read a range with an
   /// end, so a positive `chunk` does not make them stat the file.
   std::optional<std::size_t> chunk;
-  /// Each call to `opendal::Reader::Read` or `opendal::Reader::ReadAt` reads a
-  /// single byte range, so `gap` has no effect.
-  std::optional<std::size_t> gap;
   /// Controls read-ahead during concurrent range reads.
   ///
   /// Up to `prefetch` finished reads can each free a slot for another range
@@ -838,6 +832,44 @@ struct DeleterOptions {
   /// task handles an individual deletion or one batch when the service supports
   /// batching. A service can use multiple requests to process a single task.
   std::size_t concurrent{0};
+};
+
+/**
+ * @struct RestoreOptions
+ * @brief Options for restore operations.
+ */
+/// The condition checks the file currently stored at the restore path. The
+/// selected version remains the source of the restore, and the restore may
+/// still fail because that version does not exist.
+///
+/// See the conditional operation specification for the complete cross-operation
+/// contract.
+///
+/// When the operation fails with an error kind that these docs name, such as
+/// `ConditionNotMatch`, it throws a `std::exception` whose `what()` starts with
+/// that kind.
+struct RestoreOptions {
+  /// Restore this historical version as the current version.
+  ///
+  /// This selects which stored version the restore promotes; it is not a
+  /// condition on the file at the restore path.
+  ///
+  /// Check `opendal::Capability::restore_with_version` before using this
+  /// option.
+  std::optional<std::string> version;
+  /// Restore the selected version only when no file currently exists at the
+  /// restore path.
+  ///
+  /// The condition succeeds when the restore path is empty. An existing file
+  /// fails the restore with `ConditionNotMatch`, which protects recovery
+  /// workflows from overwriting a file recreated after the version to restore
+  /// was selected.
+  ///
+  /// This option requires `RestoreOptions::version`; setting it without a
+  /// version returns `ConfigInvalid`. The operation returns `Unsupported` when
+  /// the service does not advertise
+  /// `opendal::Capability::restore_with_if_not_exists`.
+  bool if_not_exists{false};
 };
 
 }  // namespace opendal

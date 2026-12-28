@@ -101,6 +101,41 @@ pub struct Reader {
     ctx: Arc<ReadContext>,
 }
 
+/// [`Reader::fetch_with`] returns this future.
+///
+/// Use its methods to configure multi-range fetch options before awaiting it.
+pub struct FutureFetch<F: Future<Output = Result<Vec<Buffer>>>> {
+    reader: Reader,
+    ranges: Vec<Range<u64>>,
+    options: options::FetchOptions,
+    f: fn(Reader, Vec<Range<u64>>, options::FetchOptions) -> F,
+}
+
+impl<F: Future<Output = Result<Vec<Buffer>>>> FutureFetch<F> {
+    /// Merge ranges separated by at most this many bytes before chunking.
+    ///
+    /// See [`options::FetchOptions::gap`] for full semantics.
+    pub fn gap(mut self, gap_size: usize) -> Self {
+        self.options.gap = gap_size;
+        self
+    }
+}
+
+impl<F: Future<Output = Result<Vec<Buffer>>>> IntoFuture for FutureFetch<F> {
+    type Output = Result<Vec<Buffer>>;
+    type IntoFuture = F;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let Self {
+            reader,
+            ranges,
+            options,
+            f,
+        } = self;
+        (f)(reader, ranges, options)
+    }
+}
+
 struct FetchReadInput {
     ctx: Arc<ReadContext>,
     range_idx: usize,
@@ -191,18 +226,52 @@ impl Reader {
         }
     }
 
-    /// Fetch specific ranges from reader.
+    /// Fetch ranges with a 1 MiB merge gap and return buffers in input order.
     ///
-    /// This operation tries to merge given ranges into a list of
-    /// non-overlapping ranges. Users may also specify a `gap` to merge
-    /// close ranges. Merged ranges will be split by `chunk`, then executed
-    /// with `concurrent` and `prefetch`.
-    /// Set `gap` to `0` to avoid merging ranges separated by any bytes.
-    /// Overlapping or adjacent ranges are still merged.
-    ///
-    /// The returning `Buffer` may share the same underlying memory without
-    /// any extra copy.
+    /// See [`Reader::fetch_options`] for range handling and errors.
     pub async fn fetch(&self, ranges: Vec<Range<u64>>) -> Result<Vec<Buffer>> {
+        self.fetch_options(ranges, options::FetchOptions::default())
+            .await
+    }
+
+    /// Fetch ranges with per-call options. The builder owns a clone of the reader.
+    ///
+    /// Defaults and errors match [`Reader::fetch`].
+    ///
+    /// ```
+    /// # use opendal_core::*;
+    /// # async fn example(reader: Reader) -> Result<()> {
+    /// let buffers = reader.fetch_with(vec![0..4, 16..20]).gap(0).await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn fetch_with(
+        &self,
+        ranges: Vec<Range<u64>>,
+    ) -> FutureFetch<impl Future<Output = Result<Vec<Buffer>>> + use<>> {
+        FutureFetch {
+            reader: self.clone(),
+            ranges,
+            options: options::FetchOptions::default(),
+            f: |reader, ranges, options| async move { reader.fetch_options(ranges, options).await },
+        }
+    }
+
+    /// Fetch ranges with an explicit [`options::FetchOptions::gap`] for this call.
+    ///
+    /// Returns one buffer per input range in the original order, including
+    /// duplicates. Empty and reversed ranges yield empty buffers. The reader
+    /// slices merged buffers without copying, so results can share storage.
+    /// It splits merged ranges by `chunk` and schedules reads using the reader's
+    /// `concurrent` and `prefetch` settings.
+    ///
+    /// Propagates storage errors, including [`ErrorKind::RangeNotSatisfied`],
+    /// and returns [`ErrorKind::Unexpected`] if a read returns too few bytes.
+    pub async fn fetch_options(
+        &self,
+        ranges: Vec<Range<u64>>,
+        options: options::FetchOptions,
+    ) -> Result<Vec<Buffer>> {
         if ranges.is_empty() {
             return Ok(vec![]);
         }
@@ -221,7 +290,8 @@ impl Reader {
         // and slicing can advance monotonically through each merged buffer.
         indexed_ranges.sort_unstable_by_key(|(_, range)| range.start);
 
-        let merged_ranges = self.merge_sorted_ranges(indexed_ranges.iter().map(|(_, range)| range));
+        let merged_ranges =
+            Self::merge_sorted_ranges(indexed_ranges.iter().map(|(_, range)| range), options.gap);
         let merged_bufs = self.fetch_merged_ranges(&merged_ranges).await?;
 
         let mut merged_iter = merged_ranges.into_iter().zip(merged_bufs);
@@ -366,10 +436,10 @@ impl Reader {
 
     /// Merge ranges already sorted by `start` into a list of non-overlapping ranges.
     fn merge_sorted_ranges<'a>(
-        &self,
         ranges: impl IntoIterator<Item = &'a Range<u64>>,
+        gap: usize,
     ) -> Vec<Range<u64>> {
-        let gap = self.ctx.options().gap().unwrap_or(1024 * 1024) as u64;
+        let gap = gap as u64;
         let mut iter = ranges.into_iter();
         let Some(first) = iter.next() else {
             return Vec::new();
@@ -393,12 +463,6 @@ impl Reader {
         merged.push(cur);
 
         merged
-    }
-
-    #[cfg(test)]
-    fn merge_ranges(&self, mut ranges: Vec<Range<u64>>) -> Vec<Range<u64>> {
-        ranges.sort_unstable_by_key(|a| a.start);
-        self.merge_sorted_ranges(&ranges)
     }
 
     /// Create a buffer stream to read specific range from given reader.
@@ -1043,27 +1107,65 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_merge_ranges() -> Result<()> {
-        let op = Operator::new(services::Memory::default()).unwrap();
-        let path = "test_file";
-
-        let content = gen_random_bytes();
-        op.write(path, content.clone())
-            .await
-            .expect("write must succeed");
-
-        let reader = op.reader_with(path).gap(1).await.unwrap();
-
+    async fn test_fetch_gap_per_call() -> Result<()> {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let reader = new_mock_reader(Bytes::from_static(&[0; 60]), OpReader::new(), calls.clone());
         let ranges = vec![0..10, 10..20, 21..30, 40..50, 40..60, 45..59];
-        let merged = reader.merge_ranges(ranges);
-        assert_eq!(merged, vec![0..30, 40..60]);
+        let take_calls = || mem::take(&mut *calls.lock().unwrap());
+        let separated = [
+            BytesRange::from(0..20),
+            BytesRange::from(21..30),
+            BytesRange::from(40..60),
+        ];
+        reader.fetch_with(ranges.clone()).gap(0).await?;
+        assert_eq!(take_calls(), separated);
+        reader.fetch_with(ranges.clone()).gap(1).await?;
+        assert_eq!(
+            take_calls(),
+            [BytesRange::from(0..30), BytesRange::from(40..60)]
+        );
+        reader
+            .fetch_options(ranges.clone(), options::FetchOptions { gap: 0 })
+            .await?;
+        assert_eq!(take_calls(), separated);
+        reader.fetch_with(ranges).gap(usize::MAX).await?;
+        assert_eq!(take_calls(), [BytesRange::from(0..60)]);
 
-        let reader = op.reader_with(path).gap(0).await.unwrap();
-        let ranges = vec![0..10, 10..20, 21..30, 40..50, 40..60, 45..59];
-        let merged = reader.merge_ranges(ranges);
-        assert_eq!(merged, vec![0..20, 21..30, 40..60]);
+        let end = u64::MAX;
+        let merged = Reader::merge_sorted_ranges(&[end - 5..end - 3, end - 1..end], 4);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0], end - 5..end);
+        Ok(())
+    }
 
-        assert_eq!(OpReader::new().with_gap(0).gap(), Some(0));
+    #[tokio::test]
+    async fn test_fetch_default_gap() -> Result<()> {
+        const MIB: u64 = 1024 * 1024;
+        assert_eq!(options::FetchOptions::default().gap, MIB as usize);
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let reader = new_mock_reader(
+            Bytes::from(vec![0; (2 * MIB + 4) as usize]),
+            OpReader::new(),
+            calls.clone(),
+        );
+        let ranges = vec![0..1, MIB + 1..MIB + 2, 2 * MIB + 3..2 * MIB + 4];
+        let expected = [
+            BytesRange::from(0..MIB + 2),
+            BytesRange::from(2 * MIB + 3..2 * MIB + 4),
+        ];
+        reader.fetch(ranges.clone()).await?;
+        assert_eq!(mem::take(&mut *calls.lock().unwrap()), expected);
+        let fetch = reader.fetch_with(ranges);
+        drop(reader);
+        #[cfg(not(target_arch = "wasm32"))]
+        fn assert_send_static<T: Send + 'static>(_: &T) {}
+        #[cfg(not(target_arch = "wasm32"))]
+        assert_send_static(&fetch);
+        let future = fetch.into_future();
+        #[cfg(not(target_arch = "wasm32"))]
+        assert_send_static(&future);
+        future.await?;
+        assert_eq!(*calls.lock().unwrap(), expected);
         Ok(())
     }
 
@@ -1077,7 +1179,7 @@ mod tests {
             .await
             .expect("write must succeed");
 
-        let reader = op.reader_with(path).gap(1).await.unwrap();
+        let reader = op.reader(path).await.unwrap();
 
         let ranges = vec![
             0..10,
@@ -1090,7 +1192,8 @@ mod tests {
             45..59,
         ];
         let merged = reader
-            .fetch(ranges.clone())
+            .fetch_with(ranges.clone())
+            .gap(1)
             .await
             .expect("fetch must succeed");
 
@@ -1154,11 +1257,14 @@ mod tests {
             calls.clone(),
         );
 
-        let bufs = reader.fetch(vec![0..0, 1..3, 5..5]).await?;
+        let bufs = reader
+            .fetch(vec![0..0, 1..3, 5..5, Range { start: 5, end: 2 }])
+            .await?;
 
         assert!(bufs[0].is_empty());
         assert_eq!(bufs[1].to_bytes(), b"bc".as_slice());
         assert!(bufs[2].is_empty());
+        assert!(bufs[3].is_empty());
         assert_eq!(*calls.lock().unwrap(), vec![BytesRange::new(1, Some(2))]);
 
         Ok(())
@@ -1170,14 +1276,13 @@ mod tests {
         let reader = new_mock_reader(
             Bytes::from_static(b"abcdef"),
             OpReader::new()
-                .with_gap(1)
                 .with_chunk(4)
                 .with_concurrent(2)
                 .with_prefetch(1),
             calls.clone(),
         );
 
-        let bufs = reader.fetch(vec![0..2, 3..6]).await?;
+        let bufs = reader.fetch_with(vec![0..2, 3..6]).gap(1).await?;
 
         assert_eq!(bufs[0].to_bytes(), b"ab".as_slice());
         assert_eq!(bufs[1].to_bytes(), b"def".as_slice());
@@ -1204,8 +1309,7 @@ mod tests {
         let expected: Vec<u8> = parts.iter().flat_map(|b| b.iter().copied()).collect();
         op.write(path, Buffer::from(parts)).await?;
 
-        // gap(2) forces multiple distinct merged spans across the buffer.
-        let reader = op.reader_with(path).gap(2).await?;
+        let reader = op.reader(path).await?;
         let ranges = vec![
             180..210, // span 3 (out of order)
             5..5,     // empty range
@@ -1223,7 +1327,7 @@ mod tests {
             90..120,  // duplicate in span 2
         ];
 
-        let bufs = reader.fetch(ranges.clone()).await?;
+        let bufs = reader.fetch_with(ranges.clone()).gap(2).await?;
         assert_eq!(bufs.len(), ranges.len());
         for (buf, range) in bufs.iter().zip(ranges.iter()) {
             assert_eq!(
@@ -1248,8 +1352,8 @@ mod tests {
         assert_eq!(single_fetch[0].to_bytes(), &expected[13..77]);
 
         // Chunked fetch over multi-part buffer with out-of-order ranges across spans.
-        let chunked_reader = op.reader_with(path).gap(2).chunk(17).await?;
-        let chunked_bufs = chunked_reader.fetch(ranges.clone()).await?;
+        let chunked_reader = op.reader_with(path).chunk(17).await?;
+        let chunked_bufs = chunked_reader.fetch_with(ranges.clone()).gap(2).await?;
         assert_eq!(chunked_bufs.len(), ranges.len());
         for (buf, range) in chunked_bufs.iter().zip(ranges.iter()) {
             assert_eq!(

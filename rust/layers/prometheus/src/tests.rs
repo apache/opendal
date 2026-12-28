@@ -65,14 +65,15 @@ fn operation_labels_preserve_required_and_optional_fields() {
 
     assert_eq!(
         OperationLabels(base_labels()).http_values(),
-        vec!["s3", "bucket", "/prefix/", "read", "unknown"]
+        vec!["s3", "bucket", "/prefix/", "read", "unknown", "unknown"]
     );
 
     let mut http = base_labels();
     http.service_operation = Some("GetObject");
+    http.http_method = Some("GET");
     assert_eq!(
         OperationLabels(http).http_values(),
-        vec!["s3", "bucket", "/prefix/", "read", "GetObject"]
+        vec!["s3", "bucket", "/prefix/", "read", "GetObject", "GET"]
     );
 }
 
@@ -115,8 +116,17 @@ fn interceptor_records_operation_and_http_metrics() {
     for value in http_values {
         let mut labels = base_labels();
         labels.service_operation = Some("GetObject");
+        labels.http_method = Some("GET");
         layer.interceptor.observe(labels, value);
     }
+
+    let mut status_error = base_labels();
+    status_error.service_operation = Some("HeadObject");
+    status_error.http_method = Some("HEAD");
+    status_error.status_code = Some(404u16.try_into().unwrap());
+    layer
+        .interceptor
+        .observe(status_error, observe::MetricValue::HttpStatusErrorsTotal);
 
     let families = registry.gather();
     let op_expected_labels = vec![
@@ -126,6 +136,7 @@ fn interceptor_records_operation_and_http_metrics() {
         (observe::LABEL_SCHEME, "s3"),
     ];
     let http_expected_labels = vec![
+        (observe::LABEL_HTTP_METHOD, "GET"),
         (observe::LABEL_NAMESPACE, "bucket"),
         (observe::LABEL_OPERATION, "read"),
         (observe::LABEL_ROOT, "/prefix/"),
@@ -186,4 +197,19 @@ fn interceptor_records_operation_and_http_metrics() {
         &find_family(&families, "opendal_http_connection_errors_total").get_metric()[0];
     assert_eq!(metric_labels(http_conn_err), http_expected_labels);
     assert_eq!(http_conn_err.get_counter().value(), 1.0);
+
+    let status = &find_family(&families, "opendal_http_status_errors_total").get_metric()[0];
+    assert_eq!(
+        metric_labels(status),
+        vec![
+            (observe::LABEL_HTTP_METHOD, "HEAD"),
+            (observe::LABEL_NAMESPACE, "bucket"),
+            (observe::LABEL_OPERATION, "read"),
+            (observe::LABEL_ROOT, "/prefix/"),
+            (observe::LABEL_SCHEME, "s3"),
+            (observe::LABEL_SERVICE_OPERATION, "HeadObject"),
+            (observe::LABEL_STATUS_CODE, "404"),
+        ]
+    );
+    assert_eq!(status.get_counter().value(), 1.0);
 }

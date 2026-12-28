@@ -17,6 +17,7 @@
 
 use std::fmt::Debug;
 
+use opendal_core::raw::RedactedEndpoint;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -48,7 +49,7 @@ impl Debug for SeafileConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SeafileConfig")
             .field("root", &self.root)
-            .field("endpoint", &self.endpoint)
+            .field("endpoint", &self.endpoint.as_deref().map(RedactedEndpoint))
             .field("username", &self.username)
             .field("repo_name", &self.repo_name)
             .finish_non_exhaustive()
@@ -113,5 +114,28 @@ mod tests {
         assert_eq!(cfg.endpoint.as_deref(), Some("https://files.example.com"));
         assert_eq!(cfg.repo_name, "myrepo".to_string());
         assert_eq!(cfg.root.as_deref(), Some("projects/app"));
+    }
+
+    #[test]
+    fn debug_redacts_endpoint_credentials_and_password() {
+        let endpoint = "https://alice:endpoint-secret@files.example.com?token=query-secret";
+        let cfg = SeafileConfig {
+            root: Some("/projects".to_string()),
+            endpoint: Some(endpoint.to_string()),
+            username: Some("alice".to_string()),
+            password: Some("field-password".to_string()),
+            repo_name: "myrepo".to_string(),
+        };
+
+        let debug = format!("{cfg:?}");
+        for secret in ["endpoint-secret", "query-secret", "field-password"] {
+            assert!(!debug.contains(secret), "{debug}");
+        }
+        assert!(
+            debug.contains("https://[REDACTED]@files.example.com"),
+            "{debug}"
+        );
+        assert!(debug.contains("myrepo"), "{debug}");
+        assert!(debug.contains("/projects"), "{debug}");
     }
 }

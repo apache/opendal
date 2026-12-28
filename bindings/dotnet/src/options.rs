@@ -143,8 +143,6 @@ pub struct OpendalReadOptions {
     pub concurrent: usize,
     pub chunk_has_value: u8,
     pub chunk: usize,
-    pub gap_has_value: u8,
-    pub gap: usize,
     pub override_content_type: *const c_char,
     pub override_cache_control: *const c_char,
     pub override_content_disposition: *const c_char,
@@ -185,10 +183,6 @@ impl NativeOptions for OpendalReadOptions {
         if self.chunk_has_value != 0 {
             validate_positive_integer(self.chunk, "read chunk")?;
             options.chunk = Some(self.chunk);
-        }
-        if self.gap_has_value != 0 {
-            validate_positive_integer(self.gap, "read gap")?;
-            options.gap = Some(self.gap);
         }
         options.override_content_type =
             borrowed_string(self.override_content_type, "override_content_type")?;
@@ -232,8 +226,6 @@ impl Default for OpendalReadOptions {
             concurrent: 1,
             chunk_has_value: 0,
             chunk: 0,
-            gap_has_value: 0,
-            gap: 0,
             override_content_type: std::ptr::null(),
             override_cache_control: std::ptr::null(),
             override_content_disposition: std::ptr::null(),

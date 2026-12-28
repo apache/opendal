@@ -36,7 +36,7 @@ from opendal.config import (
     RetryLayerConfig,
     S3Config,
 )
-from opendal.exceptions import ConfigInvalid, Unexpected, Unsupported
+from opendal.exceptions import ConfigInvalid, Unsupported
 
 
 @pytest.mark.need_hint("shared")
@@ -258,6 +258,20 @@ def test_from_config_s3_session_tags_from_dict(operator_type):
         assert restored_args[1]["assume_role_session_tags"] == '{"Team":"x"}'
 
 
+@pytest.mark.parametrize("operator_type", [opendal.Operator, opendal.AsyncOperator])
+def test_from_config_map_option_with_unnormalized_scheme(operator_type):
+    op = operator_type.from_config(
+        {
+            "scheme": " S3 ",
+            "bucket": "b",
+            "region": "us-east-1",
+            "assume_role_session_tags": {"Team": "x"},
+        }  # type: ignore[arg-type]
+    )
+    _, args = op.__reduce__()
+    assert args[1]["assume_role_session_tags"] == '{"Team":"x"}'
+
+
 @pytest.mark.skipif(
     not hasattr(opendal.services.Scheme, "HdfsNative"),
     reason="requires the services-hdfs-native feature",
@@ -273,7 +287,7 @@ def test_from_config_hdfs_native_options_keep_key_case():
             options={"fs.defaultFS": "hdfs://127.0.0.1:9000"},
         )
     )
-    with pytest.raises(Unexpected, match="No fs.defaultFS setting found"):
+    with pytest.raises(ConfigInvalid, match="No fs.defaultFS setting found"):
         opendal.Operator.from_config(
             HdfsNativeConfig(
                 scheme="hdfs-native",

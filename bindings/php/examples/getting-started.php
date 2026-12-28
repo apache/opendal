@@ -21,7 +21,7 @@
 // ANCHOR: quickstart
 use OpenDAL\Operator;
 
-$op = new Operator("memory", []);
+$op = Operator::from_uri("memory:///");
 
 // Write a UTF-8 string.
 $op->write("hello.txt", "Hello, World!");

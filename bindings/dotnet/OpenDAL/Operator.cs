@@ -26,7 +26,6 @@ using OpenDAL.Interop.Result;
 using OpenDAL.Interop.Result.Abstractions;
 using OpenDAL.Layer.Abstractions;
 using OpenDAL.Options;
-using OpenDAL.Options.Abstractions;
 using OpenDAL.ServiceConfig.Abstractions;
 
 namespace OpenDAL;
@@ -70,7 +69,6 @@ public partial class Operator : SafeHandle
     /// Gets metadata of this operator.
     /// </summary>
     /// <exception cref="ObjectDisposedException">The operator has been disposed.</exception>
-    /// <exception cref="OpenDALException">Native operator info retrieval fails.</exception>
     public OperatorInfo Info
     {
         get
@@ -323,7 +321,7 @@ public partial class Operator : SafeHandle
     }
 
     /// <summary>
-    /// Writes the specified content to a path asynchronously with optional write options and executor.
+    /// Writes the specified content to a path asynchronously with optional write options.
     /// </summary>
     /// <param name="path">Target path in the configured backend.</param>
     /// <param name="content">Bytes to write.</param>
@@ -508,7 +506,7 @@ public partial class Operator : SafeHandle
     }
 
     /// <summary>
-    /// Reads bytes from a path asynchronously with optional read options and executor.
+    /// Reads bytes from a path asynchronously with optional read options.
     /// </summary>
     /// <param name="path">Source path in the configured backend.</param>
     /// <param name="options">Additional read options, or <see langword="null"/> for default behavior.</param>
@@ -632,7 +630,7 @@ public partial class Operator : SafeHandle
         return consume(buffer.Sequence);
     }
 
-    /// <inheritdoc cref="Read{T}(string, Func{ReadOnlySequence{byte}, T}, ReadOptions?, Executor?)" />
+    /// <inheritdoc cref="Read{T}(string, Func{ReadOnlySequence{byte}, T}, ReadOptions?)" />
     /// <summary>
     /// Reads a path asynchronously and consumes the payload in place as a
     /// <see cref="ReadOnlySequence{T}"/> over native memory, without copying

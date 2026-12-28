@@ -1033,16 +1033,14 @@ mod tests {
             Some("1,000")
         );
 
-        let ipmfs = out.services.iter().find(|s| s.scheme == "ipmfs").unwrap();
+        let fs_srv = out.services.iter().find(|s| s.scheme == "fs").unwrap();
         for flag in ["create_dir", "dir_stat"] {
             assert_eq!(
-                ipmfs.native.get(flag),
+                fs_srv.native.get(flag),
                 Some(&NativeBoolDoc::Supported(true))
             );
         }
-        assert!(!ipmfs.native.contains_key("file_and_dir_coexist"));
-
-        let fs_srv = out.services.iter().find(|s| s.scheme == "fs").unwrap();
+        assert!(!fs_srv.native.contains_key("file_and_dir_coexist"));
         assert_eq!(
             fs_srv.native.get("write_can_append"),
             Some(&NativeBoolDoc::Conditional(

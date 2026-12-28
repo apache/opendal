@@ -1186,12 +1186,6 @@ mod tests {
         fr.read_to_end(&mut bs).await.unwrap();
         assert_eq!(&bs, "oWor".as_bytes());
 
-        // let pos = fr.seek(SeekFrom::Current(-2)).await.unwrap();
-        // assert_eq!(pos, 2);
-        // let mut bs = vec![];
-        // fr.read_to_end(&mut bs).await.unwrap();
-        // assert_eq!(&bs, "or".as_bytes());
-
         Ok(())
     }
 

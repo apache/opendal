@@ -99,6 +99,8 @@ struct CancelState {
     copy_abort_actions: Arc<Mutex<VecDeque<Action>>>,
     copy_aborted: Arc<AtomicBool>,
     copy_abort_attempts: Arc<AtomicUsize>,
+    write_actions: Arc<Mutex<VecDeque<Action>>>,
+    accepted: Arc<Mutex<Vec<u8>>>,
     write_close_actions: Arc<Mutex<VecDeque<Action>>>,
     write_abort_actions: Arc<Mutex<VecDeque<Action>>>,
     write_aborted: Arc<AtomicBool>,
@@ -303,6 +305,23 @@ struct CancelWriter {
 
 impl oio::Write for CancelWriter {
     async fn write(&mut self, bs: Buffer) -> Result<()> {
+        let action = self.state.write_actions.lock().unwrap().pop_front();
+        match action {
+            Some(Action::Pending) => {
+                self.state
+                    .accepted
+                    .lock()
+                    .unwrap()
+                    .extend(bs.to_vec().into_iter().take(2));
+                return pending().await;
+            }
+            Some(Action::TemporaryErr) => {
+                return Err(
+                    Error::new(ErrorKind::Unexpected, "temporary write failure").set_temporary()
+                );
+            }
+            _ => self.state.accepted.lock().unwrap().extend(bs.to_vec()),
+        }
         self.written_bytes += bs.len() as u64;
         Ok(())
     }
@@ -523,6 +542,42 @@ async fn copier_abort_cancel_mid_flight_remains_abortable() -> Result<()> {
     copier.abort().await?;
     assert_eq!(state.copy_abort_attempts.load(Ordering::SeqCst), 2);
     assert!(state.copy_aborted.load(Ordering::SeqCst));
+    Ok(())
+}
+
+#[tokio::test]
+async fn writer_timeout_inside_retry_stops_replay_and_allows_abort() -> Result<()> {
+    let state = CancelState::default();
+    let op = test_operator(CancelBuilder {
+        state: state.clone(),
+    })?
+    .layer(TimeoutLayer::new().with_io_timeout(Duration::from_millis(10)))
+    .layer(RetryLayer::new().with_min_delay(Duration::ZERO));
+
+    *state.write_actions.lock().unwrap() = VecDeque::from([Action::TemporaryErr, Action::Pending]);
+    let mut writer = op.writer("target").await?;
+    let result = writer.write("abcdef").await;
+    assert_eq!(*state.accepted.lock().unwrap(), b"ab");
+    assert_eq!(
+        result.unwrap_err().message(),
+        "io operation timeout reached"
+    );
+    *state.write_abort_actions.lock().unwrap() = VecDeque::from([Action::Pending]);
+    writer.abort().await?;
+    assert!(state.write_aborted.load(Ordering::SeqCst));
+
+    *state.copy_from_actions.lock().unwrap() = VecDeque::from([Action::Pending]);
+    let mut writer = op.writer_with("target").chunk(10).await?;
+    let err = writer.copy_from("source", 0..10).await.unwrap_err();
+    assert_eq!(err.message(), "io operation timeout reached");
+    writer.abort().await?;
+
+    *state.write_close_actions.lock().unwrap() = VecDeque::from([Action::Pending]);
+    let mut writer = op.writer("target").await?;
+    writer.write("data").await?;
+    let err = writer.close().await.unwrap_err();
+    assert_eq!(err.message(), "io operation timeout reached");
+    writer.abort().await?;
     Ok(())
 }
 

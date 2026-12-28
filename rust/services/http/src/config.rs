@@ -17,6 +17,7 @@
 
 use std::fmt::Debug;
 
+use opendal_core::raw::RedactedEndpoint;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -42,7 +43,7 @@ pub struct HttpConfig {
 impl Debug for HttpConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HttpConfig")
-            .field("endpoint", &self.endpoint)
+            .field("endpoint", &self.endpoint.as_deref().map(RedactedEndpoint))
             .field("root", &self.root)
             .finish_non_exhaustive()
     }
@@ -87,15 +88,8 @@ mod tests {
     use super::*;
     use opendal_core::Configurator;
     use opendal_core::Operator;
+    use opendal_core::OperatorRegistry;
     use opendal_core::OperatorUri;
-
-    fn register_http() {
-        let once = std::sync::Once::new();
-        once.call_once(|| {
-            let registry = opendal_core::OperatorRegistry::get();
-            crate::register_http_service(registry);
-        });
-    }
 
     #[test]
     fn from_uri_sets_endpoint_and_root() {
@@ -148,14 +142,14 @@ mod tests {
 
     #[test]
     fn operator_from_uri_http() {
-        register_http();
+        crate::register_http_service(OperatorRegistry::get());
         let op = Operator::from_uri("http://example.com").unwrap();
         assert_eq!(op.info().scheme(), "http");
     }
 
     #[test]
     fn operator_from_uri_https() {
-        register_http();
+        crate::register_http_service(OperatorRegistry::get());
         let op = Operator::from_uri("https://example.com").unwrap();
         assert_eq!(op.info().scheme(), "http");
     }
@@ -226,7 +220,7 @@ mod tests {
 
     #[test]
     fn operator_from_uri_credentials_disable_presign() {
-        register_http();
+        crate::register_http_service(OperatorRegistry::get());
 
         let authed = Operator::from_uri("https://alice:secret@example.com/static").unwrap();
         let authed_cap = authed.info().capability();
@@ -239,5 +233,42 @@ mod tests {
         assert!(unauthed_cap.presign());
         assert!(unauthed_cap.presign_read());
         assert!(unauthed_cap.presign_stat());
+    }
+
+    #[test]
+    fn debug_redacts_endpoint_and_omits_credentials() {
+        let endpoint = "https://alice:uri-secret@example.com/static?token=q-secret";
+        let builder = HttpBuilder::default()
+            .endpoint(endpoint)
+            .username("bob")
+            .password("field-password")
+            .token("field-token")
+            .root("/data");
+
+        for debug in [format!("{builder:?}"), format!("{:?}", builder.config)] {
+            for secret in [
+                "alice",
+                "uri-secret",
+                "q-secret",
+                "bob",
+                "field-password",
+                "field-token",
+            ] {
+                assert!(!debug.contains(secret), "{debug}");
+            }
+            let expected = r#"endpoint: Some("https://[REDACTED]@example.com/static?[REDACTED]")"#;
+            assert!(debug.contains(expected), "{debug}");
+            assert!(debug.contains("/data"), "{debug}");
+        }
+
+        let plain = HttpConfig {
+            endpoint: Some("https://example.com".to_string()),
+            ..Default::default()
+        };
+        let plain_debug = format!("{plain:?}");
+        assert!(
+            plain_debug.contains("endpoint: Some(\"https://example.com\")"),
+            "{plain_debug}"
+        );
     }
 }

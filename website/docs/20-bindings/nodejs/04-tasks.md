@@ -79,14 +79,13 @@ export default {
 };
 ```
 
-The binding returns a Node.js readable stream. Convert it with
-`Readable.toWeb()` before passing it to a Web `Response`.
+Pass the reader's Web Stream directly to `Response`. Cancelling the response
+body stops further reads. A pending read can still advance the reader's cursor.
 
 For example, put a public file at `downloads/report.csv` under your project
 root and create `app/api/report/route.js`.
 
 ```javascript
-import { Readable } from "node:stream";
 import { Operator } from "opendal";
 
 export const runtime = "nodejs";
@@ -94,7 +93,7 @@ export const runtime = "nodejs";
 export async function GET() {
   const op = new Operator("fs", { root: process.cwd() });
   const reader = await op.reader("downloads/report.csv");
-  return new Response(Readable.toWeb(reader.createReadStream()), {
+  return new Response(reader.createReadableStream(), {
     headers: { "Content-Type": "text/csv" },
   });
 }
@@ -138,6 +137,16 @@ await pipeline(createReadStream("/tmp/big.bin"), ws);
 By default, when the stream is destroyed, it waits for pending I/O and tries
 to abort any uncommitted upload. Depending on the service, partial data may
 remain at the destination.
+
+For a Web Stream such as a Fetch response body, use `pipeTo()`. By default,
+it closes the writer and waits for the upload to commit. If the source fails
+or the writer fails to write or close, the stream attempts to abort the upload.
+
+```javascript
+if (!response.ok || !response.body) throw new Error("Download failed");
+const writer = await op.writer("big.bin");
+await response.body.pipeTo(writer.createWritableStream());
+```
 
 ## Upload concurrently
 

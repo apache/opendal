@@ -26,7 +26,7 @@ import { finished, pipeline } from 'node:stream/promises'
 import { setImmediate } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { Worker } from 'node:worker_threads'
-import { onTestFinished, test } from 'vitest'
+import { onTestFinished, test, vi } from 'vitest'
 import { ErrorKind, Operator } from '../../index.mjs'
 import { generateBytes, generateFixedBytes } from '../utils.mjs'
 
@@ -479,6 +479,75 @@ export function run(op) {
       stream.resume()
       await expect(ended).rejects.toThrow('NotFound')
       expect(stream.destroyed).toBe(true)
+    })
+
+    test('ReadableStream reads on demand and discards a chunk that arrives after cancellation', async () => {
+      const memory = new Operator('memory')
+      await memory.write('object', 'abc')
+      const reader = await memory.reader('object')
+      const readChunk = reader.readChunk.bind(reader)
+      let chunk
+      let release
+      const blocked = new Promise((resolve) => {
+        release = resolve
+      })
+      reader.readChunk = vi.fn((size) => {
+        chunk = readChunk(size)
+        return blocked.then(() => chunk)
+      })
+
+      const source = reader.createReadableStream().getReader()
+      await setImmediate()
+      expect(reader.readChunk).not.toHaveBeenCalled()
+      const pending = source.read()
+      await setImmediate()
+      expect(reader.readChunk).toHaveBeenCalledTimes(1)
+      await source.cancel()
+      expect((await pending).done).toBe(true)
+
+      release()
+      expect(await chunk).toEqual(Buffer.from('abc'))
+      await setImmediate()
+      expect((await source.read()).done).toBe(true)
+      expect(reader.readChunk).toHaveBeenCalledTimes(1)
+    })
+
+    test('WritableStream abort waits for a pending write and discards the upload', async () => {
+      const memory = new Operator('memory')
+      const writer = await memory.writer('aborted.bin')
+      const write = writer.write.bind(writer)
+      let release
+      const blocked = new Promise((resolve) => {
+        release = resolve
+      })
+      writer.write = vi.fn((chunk) => blocked.then(() => write(chunk)))
+      writer.abort = vi.fn(writer.abort.bind(writer))
+
+      const sink = writer.createWritableStream().getWriter()
+      const pending = sink.write(Uint8Array.of(1, 2, 3))
+      await setImmediate()
+      expect(writer.write).toHaveBeenCalledTimes(1)
+      const aborted = sink.abort()
+      await setImmediate()
+      expect(writer.abort).not.toHaveBeenCalled()
+      release()
+      await Promise.all([pending, aborted])
+      expect(writer.abort).toHaveBeenCalledTimes(1)
+      expect(await memory.exists('aborted.bin')).toBe(false)
+    })
+
+    test.each(['write', 'close'])('WritableStream preserves the %s error when abort fails', async (method) => {
+      const memory = new Operator('memory')
+      const writer = await memory.writer('failed.bin')
+      const failure = new Error(`${method} failed`)
+      writer[method] = vi.fn().mockRejectedValue(failure)
+      writer.abort = vi.fn().mockRejectedValue(new Error('abort failed'))
+
+      const sink = writer.createWritableStream().getWriter()
+      const pending = method === 'write' ? sink.write(Uint8Array.of(1)) : sink.close()
+      await expect(pending).rejects.toBe(failure)
+      await expect(sink.closed).rejects.toBe(failure)
+      expect(writer.abort).toHaveBeenCalledTimes(1)
     })
 
     test('write stream respects string encodings with decodeStrings: false', async () => {

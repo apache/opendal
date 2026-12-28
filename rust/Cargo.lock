@@ -7820,6 +7820,7 @@ dependencies = [
 name = "opendal-service-gcs"
 version = "0.60.0"
 dependencies = [
+ "anyhow",
  "async-trait",
  "asyncband 0.9.0",
  "base64 0.23.1",
@@ -7827,9 +7828,11 @@ dependencies = [
  "crc-fast",
  "futures",
  "http 1.6.0",
+ "libtest-mimic",
  "log",
  "opendal-core",
  "opendal-executor-tokio",
+ "opendal-http-transport-reqwest",
  "percent-encoding",
  "quick-xml 0.43.0",
  "reqsign-command-execute-tokio",

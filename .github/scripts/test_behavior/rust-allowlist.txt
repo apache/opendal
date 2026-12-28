@@ -19,8 +19,6 @@
 
 async_compose.rs:test_compose_with_content_type scheme()
 async_copy.rs:test_copy_with_if_match_match return Ok(())
-async_delete.rs:tests scheme()
-async_delete.rs:tests OPENDAL_TEST_GCS_VERSION_HISTORY
 async_list.rs:tests scheme()
 async_list.rs:test_list_file_with_recursive scheme()
 async_list.rs:test_list_files_with_deleted scheme()

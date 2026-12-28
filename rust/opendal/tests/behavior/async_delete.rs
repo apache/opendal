@@ -15,7 +15,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use anyhow::{Context, Result, ensure};
+use anyhow::Result;
 use futures::TryStreamExt;
 use opendal::layers::CapabilityOverrideLayer;
 
@@ -63,19 +63,6 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
         case!(
             test_delete_with_recursive_basic,
             delete && cap.delete_with_recursive() && cap.list() && cap.list_with_recursive()
-        ),
-        case!(
-            test_delete_with_recursive_preserves_versions,
-            delete
-                && cap.delete_with_recursive()
-                && op.info().scheme() == "gcs"
-                && cap.list_with_recursive()
-                && cap.list_with_versions()
-                && cap.read_with_version()
-                && cap.delete_with_version()
-                && std::env::var("OPENDAL_TEST_GCS_VERSION_HISTORY").as_deref() == Ok("true")
-                && !std::env::vars_os()
-                    .any(|(key, _)| key.eq_ignore_ascii_case("OPENDAL_GCS_ENDPOINT"))
         ),
         case!(
             test_delete_recursive_preserves_sibling_prefixes,
@@ -560,100 +547,6 @@ pub async fn test_delete_with_recursive_basic(op: Operator, fixture: &mut Fixtur
         assert!(!op.exists(path).await?, "{path} should be removed");
     }
 
-    Ok(())
-}
-
-pub async fn test_delete_with_recursive_preserves_versions(
-    op: Operator,
-    fixture: &mut Fixture,
-) -> Result<()> {
-    let prefix = format!("delete_recursive_versions_{}/", uuid::Uuid::new_v4());
-    let path = format!("{prefix}nested/file.txt");
-    fixture.defer(cleanup_recursive_delete_versions(
-        op.clone(),
-        prefix.clone(),
-        path.clone(),
-    ));
-    let older_bytes = "older version";
-    let live_bytes = "version live before recursive delete";
-    let older_metadata = op.write(&path, older_bytes).await?;
-    let older = older_metadata
-        .version()
-        .context("the older upload must return its generation")?;
-    let live_metadata = op.write(&path, live_bytes).await?;
-    let live = live_metadata
-        .version()
-        .context("the live upload must return its generation")?;
-    ensure!(older != live, "uploads must have distinct generations");
-    ensure!(
-        op.stat(&path).await?.version() == Some(live),
-        "the second upload must be live before deletion"
-    );
-    let older_before = op
-        .read_with(&path)
-        .version(older)
-        .await
-        .context("the GCS fixture must retain older generations after overwrite")?;
-    ensure!(older_before.to_bytes() == older_bytes, "older bytes differ");
-
-    op.delete_with(&prefix).recursive(true).await?;
-    ensure!(
-        op.list_with(&prefix).recursive(true).await?.is_empty(),
-        "ordinary listing must be empty after recursive deletion"
-    );
-    ensure!(!op.exists(&path).await?, "the live path must be absent");
-    for (version, expected) in [(older, older_bytes), (live, live_bytes)] {
-        let body = op
-            .read_with(&path)
-            .version(version)
-            .await
-            .with_context(|| format!("generation {version} must remain readable"))?;
-        ensure!(
-            body.to_bytes() == expected,
-            "generation {version} changed bytes"
-        );
-    }
-    Ok(())
-}
-
-async fn cleanup_recursive_delete_versions(
-    op: Operator,
-    prefix: String,
-    path: String,
-) -> Result<()> {
-    // A failed write or a retried request can leave generations that the writer
-    // did not return. Validate the full owned inventory before deleting any.
-    let entries = op.list_with(&prefix).recursive(true).versions(true).await?;
-    let mut versions = Vec::with_capacity(entries.len());
-    for entry in &entries {
-        ensure!(
-            entry.path() == path,
-            "unexpected path in fixture version inventory"
-        );
-        let version = entry
-            .metadata()
-            .version()
-            .context("fixture entry has no generation")?;
-        versions.push(version);
-    }
-
-    let mut failures = Vec::new();
-    for version in versions {
-        if let Err(err) = op.delete_with(&path).version(version).await {
-            failures.push(format!("deleting generation {version}: {err:#}"));
-        }
-    }
-    match op.list_with(&prefix).recursive(true).versions(true).await {
-        Ok(entries) if entries.is_empty() => {}
-        Ok(entries) => failures.push(format!(
-            "{} entries remain in the fixture version inventory",
-            entries.len()
-        )),
-        Err(err) => failures.push(format!(
-            "checking the final fixture version inventory: {err:#}"
-        )),
-    }
-    ensure!(failures.is_empty(), "{}", failures.join("\n"));
     Ok(())
 }
 

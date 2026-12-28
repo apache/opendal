@@ -55,6 +55,7 @@ const sidebars = {
         'specifications/conditional-operations',
         'specifications/metadata',
         'specifications/operator-configuration',
+        'specifications/paths-and-directories',
       ],
     },
     {

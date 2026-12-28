@@ -32,3 +32,7 @@ pub mod metadata {}
 /// The portable contract for registry-based operator configuration.
 #[doc = include_str!("operator-configuration.md")]
 pub mod operator_configuration {}
+
+/// The portable contract for path normalization and directory semantics.
+#[doc = include_str!("paths-and-directories.md")]
+pub mod paths_and_directories {}

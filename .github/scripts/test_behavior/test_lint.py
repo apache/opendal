@@ -133,6 +133,32 @@ def test_portable(operator):
             ("testStat", "sleep"),
         ])
 
+    def test_go_guards(self):
+        source = '''
+func testPortable(t *testing.T) {
+    // op.Info().GetScheme() == "s3"
+    if !cap.Write() { t.Skip("requires Write") }
+    assert.Equal("scheme", value)
+}
+func testCase() {
+    if op.Info().GetScheme () == "gcs" || isS3(op) { return }
+    switch scheme { case "b2": time.Sleep(delay) }
+    if setupValue(`OPENDAL_TEST_SWITCH`) != "" { require.Eventually(t, condition) }
+    os.LookupEnv("OPENDAL_S3_PROVIDER")
+    waitForServiceName(op)
+    skipIfGcs(t)
+    time.NewTicker(delay)
+    return // skipped
+}
+'''
+        self.assertCountEqual(list(lint.go_sites(source)), [
+            ("testCase", kind) for kind in (
+                "GetScheme", "gcs", "isS3", "return", "scheme", "b2", "Sleep",
+                "setupValue", "OPENDAL_TEST_SWITCH", "Eventually", "LookupEnv",
+                "OPENDAL_S3_PROVIDER", "waitForServiceName", "skipIfGcs", "NewTicker", "return",
+            )
+        ])
+
     def test_multiline_guards(self):
         source = '''
         fn case() {

@@ -1,0 +1,14 @@
+# Explicit local operators for binding-only contracts.
+fs_test.go:TestBehaviorFSReadAtLastModified fs
+local_test.go:TestBehaviorMemoryHeaders memory
+
+# These branches finish after asserting the unsupported or invalid-input result.
+delete_test.go:testDeleteWithIfNotChanged return
+rename_test.go:testRenameIfNotExists return
+write_test.go:testWriteWithUserMetadata return
+
+# The runner names the setup key in the skip reason.
+opendal_test.go:TestBehavior skipKey
+
+# Cleanup needs Delete and never decides whether to run a test.
+opendal_test.go:Cleanup return

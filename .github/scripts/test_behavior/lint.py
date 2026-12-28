@@ -164,6 +164,40 @@ def check_java_suite():
     yield from check_sites(suite, ALLOWLIST.with_name("java-allowlist.txt"), paths, java_sites)
 
 
+GO_SERVICES = {p.parent.name for p in (Path(__file__).resolve().parents[3] / "rust/services").glob("*/Cargo.toml")} | {"memory"}
+GO_TOKEN = re.compile(
+    r'(?P<comment>//[^\n]*|/\*.*?\*/)'
+    r'|(?P<string>"(?:\\.|[^"\\])*"|`[^`]*`|\'(?:\\.|[^\'\\])*\')'
+    r'|\bfunc\s+(?:\([^)]*\)\s*)?(?P<function>\w+)\s*\('
+    r'|\b(?P<selector>\w*(?:Scheme|ServiceName)\w*|scheme|service|serviceName|setupValue|serviceOptions|operatorFactory|skipKey|parsedOverrides)\b'
+    r'|\b(?:is|uses|requires|skipIf|skipUnless|supports)(?i:s3|b2|gcs|fs|memory|service|backend)\w*(?=\s*\()'
+    r'|\b(?P<call>Getenv|LookupEnv|Environ|Sleep|(?<=time\.)After|NewTicker|Tick|Eventually\w*|Poll\w*)\s*\('
+    r'|\b(?P<bare>return)\b(?=[ \t]*(?:[;}]|//|\n|$))',
+    re.S,
+)
+
+
+def go_sites(source):
+    function = "<module>"
+    for match in GO_TOKEN.finditer(source):
+        if match["function"]:
+            function = match["function"]
+        elif match["string"]:
+            value = match["string"][1:-1]
+            for key in re.findall(r"\bOPENDAL_\w*", value):
+                yield function, key
+            if value.lower() in GO_SERVICES:
+                yield function, value
+        elif not match["comment"]:
+            yield function, match[0].split("(")[0].strip()
+
+
+def check_go_suite():
+    suite = Path("bindings/go/tests/behavior_tests")
+    paths = (path for path in suite.rglob("*.go") if path != suite / "setup_test.go")
+    yield from check_sites(suite, ALLOWLIST.with_name("go-allowlist.txt"), paths, go_sites)
+
+
 def check_suite():
     yield from check_sites(SUITE, ALLOWLIST, SUITE.rglob("*.rs"), sites)
 
@@ -223,7 +257,7 @@ def check_setup(lines):
 
 
 def main():
-    errors = [*check_suite(), *check_python_suite(), *check_java_suite()]
+    errors = [*check_suite(), *check_python_suite(), *check_java_suite(), *check_go_suite()]
     for name, harness in sorted(DISPATCHERS.items()):
         for path in (ACTIONS / name).glob("action.y*ml"):
             for error in check_dispatch(path.read_text().splitlines(), harness):

@@ -150,6 +150,7 @@ demonstrated problem or meet a concrete use case.
 - Keep `rust/opendal/tests/behavior/` portable: gate cases on `Capability` / `Hints` (not service schemes), never silently return `Ok(())` to skip, and place service-specific regressions in `rust/services/<service>/tests/`.
 - Keep [Java behavior tests](bindings/java/CONTRIBUTING.md#run-behavior-tests) portable. Use JUnit assumptions, keep service regressions separate, and run `just lint-behavior`.
 - Follow the same portability rules in [Python binding tests](bindings/python/CONTRIBUTING.md#running-tests). Run `just lint-behavior` before submitting changes.
+- Apply the same rules to [Go binding tests](bindings/go/CONTRIBUTING.md#behavior-tests). Report unmet prerequisites with Go test skips and keep local binding checks independent of the selected service.
 - Verify a bug before fixing it, and add tests that demonstrate the failure and
   protect the intended behavior when practical.
 - Explain the user-facing, correctness, or maintenance value of the change.

@@ -28,11 +28,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func testsStat(cap *opendal.Capability) []behaviorTest {
-	if !cap.Write() || !cap.Stat() {
-		return nil
-	}
-	tests := []behaviorTest{
+func (s *suite) testsStat(cap *opendal.Capability) {
+	enabled := cap.Write() && cap.Stat()
+	s.add(enabled,
 		testStatFile,
 		testStatDir,
 		testStatNestedParentDir,
@@ -42,24 +40,13 @@ func testsStat(cap *opendal.Capability) []behaviorTest {
 		testStatRoot,
 		testStatFileMetadata,
 		testStatDirMetadata,
-	}
-	if isCapEnabled(cap.StatWithIfMatch, "stat_with_if_match") {
-		tests = append(tests, testStatWithIfMatch)
-	}
-	if isCapEnabled(cap.StatWithIfNoneMatch, "stat_with_if_none_match") {
-		tests = append(tests, testStatWithIfNoneMatch)
-	}
-	if isCapEnabled(cap.StatWithIfVersionMatch, "stat_with_if_version_match") &&
-		isCapEnabled(cap.StatWithIfVersionNotMatch, "stat_with_if_version_not_match") {
-		tests = append(tests, testStatWithVersionConditions)
-	}
-	if isCapEnabled(cap.StatWithIfModifiedSince, "stat_with_if_modified_since") {
-		tests = append(tests, testStatWithIfModifiedSince)
-	}
-	if isCapEnabled(cap.StatWithIfUnmodifiedSince, "stat_with_if_unmodified_since") {
-		tests = append(tests, testStatWithIfUnmodifiedSince)
-	}
-	return tests
+	)
+	s.add(enabled && isCapEnabled(cap.StatWithIfMatch, "stat_with_if_match"), testStatWithIfMatch)
+	s.add(enabled && isCapEnabled(cap.StatWithIfNoneMatch, "stat_with_if_none_match"), testStatWithIfNoneMatch)
+	s.add(enabled && isCapEnabled(cap.StatWithIfVersionMatch, "stat_with_if_version_match") &&
+		isCapEnabled(cap.StatWithIfVersionNotMatch, "stat_with_if_version_not_match"), testStatWithVersionConditions)
+	s.add(enabled && isCapEnabled(cap.StatWithIfModifiedSince, "stat_with_if_modified_since"), testStatWithIfModifiedSince)
+	s.add(enabled && isCapEnabled(cap.StatWithIfUnmodifiedSince, "stat_with_if_unmodified_since"), testStatWithIfUnmodifiedSince)
 }
 
 func assertOptionalMetaString(assert *require.Assertions, name string, accessor func() (string, bool)) {
@@ -91,7 +78,7 @@ func testStatFile(ctx context.Context, assert *require.Assertions, op *opendal.O
 
 func testStatDir(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
 	if !op.Info().GetCapability().CreateDir() {
-		return
+		fixture.t.Skip("requires CreateDir")
 	}
 
 	path := fixture.NewDirPath()
@@ -111,7 +98,7 @@ func testStatDir(ctx context.Context, assert *require.Assertions, op *opendal.Op
 
 func testStatNestedParentDir(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
 	if !op.Info().GetCapability().CreateDir() {
-		return
+		fixture.t.Skip("requires CreateDir")
 	}
 
 	parent := fixture.NewDirPath()
@@ -225,10 +212,6 @@ func testStatFileMetadata(ctx context.Context, assert *require.Assertions, op *o
 }
 
 func testStatWithIfMatch(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
-	cap := op.Info().GetCapability()
-	if !isCapEnabled(cap.StatWithIfMatch, "stat_with_if_match") {
-		return
-	}
 
 	path, content, _ := fixture.NewFile()
 
@@ -252,10 +235,6 @@ func testStatWithIfMatch(ctx context.Context, assert *require.Assertions, op *op
 }
 
 func testStatWithIfNoneMatch(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
-	cap := op.Info().GetCapability()
-	if !isCapEnabled(cap.StatWithIfNoneMatch, "stat_with_if_none_match") {
-		return
-	}
 
 	path, content, size := fixture.NewFile()
 
@@ -307,10 +286,6 @@ func testStatWithVersionConditions(ctx context.Context, assert *require.Assertio
 }
 
 func testStatWithIfModifiedSince(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
-	cap := op.Info().GetCapability()
-	if !isCapEnabled(cap.StatWithIfModifiedSince, "stat_with_if_modified_since") {
-		return
-	}
 
 	path, content, _ := fixture.NewFile()
 
@@ -335,10 +310,6 @@ func testStatWithIfModifiedSince(ctx context.Context, assert *require.Assertions
 }
 
 func testStatWithIfUnmodifiedSince(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
-	cap := op.Info().GetCapability()
-	if !isCapEnabled(cap.StatWithIfUnmodifiedSince, "stat_with_if_unmodified_since") {
-		return
-	}
 
 	path, content, _ := fixture.NewFile()
 
@@ -364,7 +335,7 @@ func testStatWithIfUnmodifiedSince(ctx context.Context, assert *require.Assertio
 
 func testStatDirMetadata(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
 	if !op.Info().GetCapability().CreateDir() {
-		return
+		fixture.t.Skip("requires CreateDir")
 	}
 
 	path := fixture.NewDirPath()

@@ -38,9 +38,7 @@ export function checkRange(range: BytesRange) {
   }
 }
 
-// An adapter can open a shorter response. Public bounded reads check the
-// requested length at EOF, even when the response reports its actual size.
-function exactStream(stream: ReadableStream<Uint8Array>, size: bigint) {
+function checkedStream(stream: ReadableStream<Uint8Array>, size: bigint, exact: boolean) {
   const source = stream.getReader();
   let remaining = size;
   return new ReadableStream<Uint8Array>(
@@ -52,7 +50,7 @@ function exactStream(stream: ReadableStream<Uint8Array>, size: bigint) {
       async pull(controller) {
         const { done, value } = await source.read();
         if (done) {
-          if (remaining !== 0n) {
+          if (exact && remaining !== 0n) {
             throw new OpenDALError("Unexpected", "read", "reader got too little data");
           }
           controller.close();
@@ -112,11 +110,11 @@ export class Operator implements AsyncDisposable {
     signal?.throwIfAborted();
     range = { ...range };
     checkRange(range);
-    const reader = await this.#service.read(path, undefined, signal);
-    const size = range.kind === "forward" ? range.size : undefined;
-    if (size === 0n || (range.kind === "suffix" && range.length === 0n)) {
-      signal?.throwIfAborted();
-      reader.checkRange(range);
+    const service = this.#service;
+    const reader = await service.read(path, undefined, signal);
+    signal?.throwIfAborted();
+    const size = range.kind === "forward" ? range.size : range.length;
+    if (size === 0n) {
       return {
         size: 0n,
         stream: new ReadableStream({
@@ -126,9 +124,25 @@ export class Operator implements AsyncDisposable {
         }),
       };
     }
+    if (range.kind === "suffix") {
+      if (!service.capability().readWithSuffix) {
+        throw new OpenDALError("Unsupported", "read", "Suffix reads are unsupported");
+      }
+      reader.checkRange(range);
+    }
     const result = await reader.open(range, signal);
     if (size === undefined) return result;
-    return { ...result, stream: exactStream(result.stream, size) };
+
+    // Only this response's file metadata describes the full object. The
+    // response size can refer to a partial range, even for a truncated read.
+    let limit = size;
+    let exact = range.kind === "forward";
+    if (range.kind === "suffix" && result.metadata?.mode === "file") {
+      const length = result.metadata.contentLength;
+      if (length < limit) limit = length;
+      exact = true;
+    }
+    return { ...result, stream: checkedStream(result.stream, limit, exact) };
   }
 
   async write(

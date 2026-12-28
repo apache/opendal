@@ -15,7 +15,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { OperatorRegistry, memory } from "../dist/index.js";
+import { OpenDALError, Operator, OperatorRegistry, memory } from "../dist/index.js";
 
 function check(condition, message) {
   if (!condition) throw new Error(message);
@@ -99,7 +99,10 @@ export async function conformance(registry) {
     await op.write("a/b", new Uint8Array(131072).fill(7), budget);
     const abort = new AbortController();
     const full = { kind: "forward", offset: 0n, size: 131072n };
-    const a = await op.readStream("a/b", { range: full, signal: abort.signal });
+    const a = await op.readStream("a/b", {
+      range: { kind: "suffix", length: 131072n },
+      signal: abort.signal,
+    });
     const b = await op.readStream("a/b", { range: full });
     const reader = a.stream.getReader();
     check((await reader.read()).value[0] === 7, "first chunk");
@@ -122,6 +125,71 @@ export async function conformance(registry) {
     await sibling[Symbol.asyncDispose]();
   }
   await rejects(op.stat("a/b"), "Unexpected");
+}
+
+// Memory always returns complete file metadata. Exercise the public adapter
+// boundary with responses that omit it or end before the requested suffix.
+export async function suffixConformance() {
+  const instance = await memory.instantiate({});
+  const adapter = await instance.createAdapter("memory", [], fetch);
+  const op = new Operator(adapter, instance);
+  const read = async (length) => {
+    const { stream } = await op.readStream("file", { range: { kind: "suffix", length } });
+    // Response body consumers can replace the stream error with a TypeError.
+    const bytes = [];
+    for await (const chunk of stream) bytes.push(...chunk);
+    return new TextDecoder().decode(new Uint8Array(bytes));
+  };
+  try {
+    const capability = adapter.capability();
+    adapter.capability = () => capability;
+    let body = "lo";
+    let metadata = { mode: "file", contentLength: 5n, isDeleted: false };
+    const reader = {
+      checkRange() {},
+      async open() {
+        return { metadata, size: metadata && BigInt(body.length), stream: new Response(body).body };
+      },
+    };
+    adapter.read = async () => reader;
+    await rejects(read(3n), "Unexpected");
+    metadata = undefined;
+    check((await read(3n)) === "lo", "unknown object length permits short suffix");
+    body = "hello!";
+    await rejects(read(3n), "Unexpected");
+    metadata = { mode: "file", contentLength: 5n, isDeleted: false };
+    await rejects(read(10n), "Unexpected");
+
+    let cancelled;
+    reader.open = async () => ({
+      stream: new ReadableStream({
+        cancel(reason) {
+          cancelled = reason;
+        },
+      }),
+    });
+    const suffix = await op.readStream("file", { range: { kind: "suffix", length: 3n } });
+    await suffix.stream.cancel("stop");
+    check(cancelled === "stop", "suffix cancellation reaches the source");
+
+    reader.open = async () => {
+      throw new Error("suffix must not open");
+    };
+    capability.readWithSuffix = false;
+    reader.checkRange = () => {
+      throw new Error("capability must be checked first");
+    };
+    await rejects(read(3n), "Unsupported");
+    check((await read(0n)) === "", "zero suffix requires no suffix capability");
+    capability.readWithSuffix = true;
+    reader.checkRange = () => {
+      throw new OpenDALError("Unsupported", "read", "forward only");
+    };
+    await rejects(read(3n), "Unsupported");
+    check((await read(0n)) === "", "zero suffix skips reader validation");
+  } finally {
+    await op[Symbol.asyncDispose]();
+  }
 }
 
 export function memoryRegistry() {

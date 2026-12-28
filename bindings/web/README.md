@@ -43,8 +43,11 @@ open time and return independent byte chunks. Lengths and offsets use `bigint`.
 A forward range with an explicit size requires exactly that many bytes. An end
 beyond the unsigned 64-bit limit fails with `RangeNotSatisfied` before opening
 the stream. Consume the stream to completion to detect `Unexpected` on early
-EOF. Omit the size to read through EOF. A suffix longer than the file returns
-the entire file.
+EOF. Omit the size to read through EOF. A nonempty suffix requires suffix
+support from both the adapter and its reader. A zero-length suffix opens no
+stream on the service. When the response includes file metadata, the stream
+must deliver the smaller of the suffix length and the full object length.
+Without that metadata, a suffix may end early but cannot exceed the request.
 
 Pass `signal` in the operation options to cancel one operation. Aborting after
 `readStream` resolves errors its active stream with the signal's reason.

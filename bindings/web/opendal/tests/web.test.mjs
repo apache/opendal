@@ -18,11 +18,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { memory, OperatorRegistry } from "@opendal/web";
-import { conformance, memoryRegistry } from "./conformance.mjs";
+import { conformance, memoryRegistry, suffixConformance } from "./conformance.mjs";
 
 const invalid = { kind: "ConfigInvalid" };
 
 test("Memory conformance", () => conformance(memoryRegistry()));
+test("suffix validation and response lengths", suffixConformance);
 
 test("registration validates ABI and all aliases before installing any", async () => {
   const registry = memoryRegistry();

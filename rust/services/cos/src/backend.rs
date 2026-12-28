@@ -440,13 +440,9 @@ impl Service for CosBackend {
         args: OpRestore,
     ) -> Result<RpRestore> {
         if let Some(version) = args.version() {
-            let copy_args = OpCopy::from_options(
-                &self.capability(),
-                options::CopyOptions {
-                    source_version: Some(version.to_owned()),
-                    ..Default::default()
-                },
-            )?;
+            let mut options = options::CopyOptions::default();
+            options.source_version = Some(version.to_owned());
+            let copy_args = OpCopy::from_options(&self.capability(), options)?;
             self.core
                 .cos_copy_object(ctx, path, path, &copy_args)
                 .await?;
@@ -489,13 +485,9 @@ impl Service for CosBackend {
             ));
         };
 
-        let delete_args = OpDelete::from_options(
-            &self.capability(),
-            options::DeleteOptions {
-                version: Some(marker.version_id),
-                ..Default::default()
-            },
-        )?;
+        let mut options = options::DeleteOptions::default();
+        options.version = Some(marker.version_id);
+        let delete_args = OpDelete::from_options(&self.capability(), options)?;
         let resp = self.core.cos_delete_object(ctx, path, &delete_args).await?;
         match resp.status() {
             StatusCode::NO_CONTENT => {
@@ -615,16 +607,13 @@ mod tests {
             (cache_control, disposition, content_type),
         ] {
             let request = op
-                .presign_read_options(
-                    "object.txt",
-                    Duration::from_secs(60),
-                    options::ReadOptions {
-                        override_cache_control: cache_control.map(str::to_owned),
-                        override_content_disposition: disposition.map(str::to_owned),
-                        override_content_type: content_type.map(str::to_owned),
-                        ..Default::default()
-                    },
-                )
+                .presign_read_options("object.txt", Duration::from_secs(60), {
+                    let mut options = options::ReadOptions::default();
+                    options.override_cache_control = cache_control.map(str::to_owned);
+                    options.override_content_disposition = disposition.map(str::to_owned);
+                    options.override_content_type = content_type.map(str::to_owned);
+                    options
+                })
                 .await
                 .unwrap();
             let query = request.uri().query().unwrap();
@@ -668,15 +657,12 @@ mod tests {
 
         for encoding in [Some("gzip"), None] {
             let request = op
-                .presign_write_options(
-                    "object.txt",
-                    Duration::from_secs(60),
-                    options::WriteOptions {
-                        content_type: Some("text/plain".to_owned()),
-                        content_encoding: encoding.map(str::to_owned),
-                        ..Default::default()
-                    },
-                )
+                .presign_write_options("object.txt", Duration::from_secs(60), {
+                    let mut options = options::WriteOptions::default();
+                    options.content_type = Some("text/plain".to_owned());
+                    options.content_encoding = encoding.map(str::to_owned);
+                    options
+                })
                 .await
                 .unwrap();
             let values: Vec<_> = request.header().get_all(CONTENT_ENCODING).iter().collect();

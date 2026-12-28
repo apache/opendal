@@ -1169,42 +1169,33 @@ mod tests {
             (
                 "presign_read",
                 routed
-                    .presign_read_options(
-                        "limited/a",
-                        std::time::Duration::from_secs(60),
-                        options::ReadOptions {
-                            version: Some("v1".to_string()),
-                            ..Default::default()
-                        },
-                    )
+                    .presign_read_options("limited/a", std::time::Duration::from_secs(60), {
+                        let mut options = options::ReadOptions::default();
+                        options.version = Some("v1".to_string());
+                        options
+                    })
                     .await
                     .map(drop),
             ),
             (
                 "presign_write",
                 routed
-                    .presign_write_options(
-                        "limited/a",
-                        std::time::Duration::from_secs(60),
-                        options::WriteOptions {
-                            if_not_exists: true,
-                            ..Default::default()
-                        },
-                    )
+                    .presign_write_options("limited/a", std::time::Duration::from_secs(60), {
+                        let mut options = options::WriteOptions::default();
+                        options.if_not_exists = true;
+                        options
+                    })
                     .await
                     .map(drop),
             ),
             (
                 "presign_delete",
                 routed
-                    .presign_delete_options(
-                        "limited/a",
-                        std::time::Duration::from_secs(60),
-                        options::DeleteOptions {
-                            if_match: Some("etag".to_string()),
-                            ..Default::default()
-                        },
-                    )
+                    .presign_delete_options("limited/a", std::time::Duration::from_secs(60), {
+                        let mut options = options::DeleteOptions::default();
+                        options.if_match = Some("etag".to_string());
+                        options
+                    })
                     .await
                     .map(drop),
             ),
@@ -1221,35 +1212,29 @@ mod tests {
         // options on a routed target while still allowing them on the default route.
         let mut deleter = routed.deleter().await?;
         let err = deleter
-            .delete((
-                "limited/a".to_string(),
-                options::DeleteOptions {
-                    if_match: Some("etag".to_string()),
-                    ..Default::default()
-                },
-            ))
+            .delete(("limited/a".to_string(), {
+                let mut options = options::DeleteOptions::default();
+                options.if_match = Some("etag".to_string());
+                options
+            }))
             .await
             .expect_err("RouteDeleter must reject unsupported target delete option");
         assert_eq!(err.kind(), ErrorKind::Unsupported);
         assert!(err.to_string().contains("service: limited"));
 
         deleter
-            .delete((
-                "default/a".to_string(),
-                options::DeleteOptions {
-                    if_match: Some("etag".to_string()),
-                    ..Default::default()
-                },
-            ))
+            .delete(("default/a".to_string(), {
+                let mut options = options::DeleteOptions::default();
+                options.if_match = Some("etag".to_string());
+                options
+            }))
             .await?;
         deleter
-            .delete((
-                "capable/a".to_string(),
-                options::DeleteOptions {
-                    if_match: Some("etag".to_string()),
-                    ..Default::default()
-                },
-            ))
+            .delete(("capable/a".to_string(), {
+                let mut options = options::DeleteOptions::default();
+                options.if_match = Some("etag".to_string());
+                options
+            }))
             .await?;
         deleter.close().await?;
 
@@ -1292,14 +1277,11 @@ mod tests {
             .start_after("capable/0")
             .await?;
         let err = routed
-            .presign_read_options(
-                "capable/a",
-                std::time::Duration::from_secs(60),
-                options::ReadOptions {
-                    version: Some("v1".to_string()),
-                    ..Default::default()
-                },
-            )
+            .presign_read_options("capable/a", std::time::Duration::from_secs(60), {
+                let mut options = options::ReadOptions::default();
+                options.version = Some("v1".to_string());
+                options
+            })
             .await
             .expect_err("mock presign returns Unexpected when reached");
         assert_eq!(err.kind(), ErrorKind::Unexpected);

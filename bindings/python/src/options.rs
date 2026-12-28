@@ -257,24 +257,23 @@ pub(crate) fn checksum_into_python(checksum: ocore::Checksum) -> Option<(&'stati
 
 impl From<ReadOptions> for ocore::options::ReaderOptions {
     fn from(opts: ReadOptions) -> Self {
-        Self {
-            version: opts.version,
-            if_match: opts.if_match,
-            if_none_match: opts.if_none_match,
-            if_version_match: opts.if_version_match,
-            if_version_not_match: opts.if_version_not_match,
-            if_modified_since: opts
-                .if_modified_since
-                .map(crate::utils::timestamp_from_jiff),
-            if_unmodified_since: opts
-                .if_unmodified_since
-                .map(crate::utils::timestamp_from_jiff),
-            content_length_hint: opts.content_length_hint,
-            concurrent: opts.concurrent.unwrap_or_default(),
-            chunk: opts.chunk,
-            prefetch: opts.prefetch.unwrap_or_default(),
-            ..Default::default()
-        }
+        let mut options = Self::default();
+        options.version = opts.version;
+        options.if_match = opts.if_match;
+        options.if_none_match = opts.if_none_match;
+        options.if_version_match = opts.if_version_match;
+        options.if_version_not_match = opts.if_version_not_match;
+        options.if_modified_since = opts
+            .if_modified_since
+            .map(crate::utils::timestamp_from_jiff);
+        options.if_unmodified_since = opts
+            .if_unmodified_since
+            .map(crate::utils::timestamp_from_jiff);
+        options.content_length_hint = opts.content_length_hint;
+        options.concurrent = opts.concurrent.unwrap_or_default();
+        options.chunk = opts.chunk;
+        options.prefetch = opts.prefetch.unwrap_or_default();
+        options
     }
 }
 

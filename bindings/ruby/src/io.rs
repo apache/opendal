@@ -124,11 +124,12 @@ impl Io {
                     operator
                         .writer_options(
                             &path,
-                            ocore::options::WriteOptions {
-                                append: fmode.contains(FMode::APPEND),
-                                if_not_exists: fmode.contains(FMode::EXCLUSIVE),
-                                ..Default::default()
-                            },
+                            {
+let mut options = ocore::options::WriteOptions::default();
+options.append = fmode.contains(FMode::APPEND);
+options.if_not_exists = fmode.contains(FMode::EXCLUSIVE);
+options
+},
                         )
                         .map_err(|err| format_magnus_error(ruby, err))?
                         .into_std_write(),

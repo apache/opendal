@@ -574,13 +574,11 @@ pub unsafe extern "C" fn blocking_scan(
             }
         };
 
-        let res = match op.lister_options(
-            path_str,
-            options::ListOptions {
-                recursive: true,
-                ..Default::default()
-            },
-        ) {
+        let res = match op.lister_options(path_str, {
+            let mut options = options::ListOptions::default();
+            options.recursive = true;
+            options
+        }) {
             Ok(lister) => FFIResult::ok(lister),
             Err(e) => FFIResult::err_with_source("Failed to scan", e),
         };
@@ -691,13 +689,11 @@ pub unsafe extern "C" fn blocking_remove_all(
 
         let res = {
             use od::options::DeleteOptions;
-            match op.delete_options(
-                path_str,
-                DeleteOptions {
-                    recursive: true,
-                    ..Default::default()
-                },
-            ) {
+            match op.delete_options(path_str, {
+                let mut options = DeleteOptions::default();
+                options.recursive = true;
+                options
+            }) {
                 Ok(()) => FFIResult::ok(()),
                 Err(e) => FFIResult::err_with_source("Failed to remove all", e),
             }
@@ -779,10 +775,8 @@ pub unsafe extern "C" fn blocking_writer_append(
         };
 
         // Create writer with append option
-        let opts = od::options::WriteOptions {
-            append: true,
-            ..Default::default()
-        };
+        let mut opts = od::options::WriteOptions::default();
+        opts.append = true;
 
         let res = match op.writer_options(path_str, opts) {
             Ok(writer) => FFIResult::ok(writer),

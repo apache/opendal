@@ -95,9 +95,8 @@ impl Layer for MetricsLayer {
     }
 }
 
-#[doc(hidden)]
 #[derive(Clone, Debug)]
-pub struct MetricsInterceptor;
+struct MetricsInterceptor;
 
 impl observe::MetricsIntercept for MetricsInterceptor {
     fn observe(&self, labels: observe::MetricLabels, value: observe::MetricValue) {

@@ -3791,19 +3791,26 @@ print(json.dumps(docs))
         let syn::ImplItem::Fn(from) = &conversion.items[0] else {
             panic!("expected `fn from`");
         };
-        let Some(syn::Stmt::Expr(syn::Expr::Struct(init), None)) = from.block.stmts.last() else {
-            panic!("expected a struct literal");
-        };
         // Each core field and the `opts` field its value starts from, as in
         // `opts.concurrent.unwrap_or_default()`.
-        let set: BTreeMap<String, String> = init
-            .fields
+        let set: BTreeMap<String, String> = from
+            .block
+            .stmts
             .iter()
-            .map(|f| {
-                let syn::Member::Named(name) = &f.member else {
-                    panic!("unnamed member");
+            .filter_map(|stmt| {
+                let syn::Stmt::Expr(syn::Expr::Assign(assign), _) = stmt else {
+                    return None;
                 };
-                let mut expr = &f.expr;
+                let syn::Expr::Field(field) = &*assign.left else {
+                    panic!("expected field assignment")
+                };
+                assert!(
+                    matches!(&*field.base, syn::Expr::Path(base) if base.path.is_ident("options"))
+                );
+                let syn::Member::Named(name) = &field.member else {
+                    panic!("unnamed member")
+                };
+                let mut expr = &*assign.right;
                 while let syn::Expr::MethodCall(call) = expr {
                     expr = &call.receiver;
                 }
@@ -3818,7 +3825,7 @@ print(json.dumps(docs))
                     },
                     _ => String::new(),
                 };
-                (name.to_string(), source)
+                Some((name.to_string(), source))
             })
             .collect();
 
@@ -4811,28 +4818,28 @@ print(json.dumps(docs))
         assert_eq!(
             added,
             [
-                "            fake_option: None,",
-                "            fake_flag: false,",
-                "            fake_option: None,",
-                "            fake_flag: false,",
-                "            fake_option: None,",
-                "            fake_flag: false,",
-                "            fake_option: None,",
-                "            fake_flag: false,",
-                "            fake_option: None,",
-                "            fake_flag: false,",
-                "            fake_option: None,",
-                "            fake_flag: false,",
-                "            fake_option: None,",
-                "            fake_flag: false,",
-                "            fake_option: None,",
-                "            fake_flag: false,",
-                "            fake_option: None,",
-                "            fake_flag: false,",
-                "            fake_option: None,",
-                "            fake_flag: false,",
-                "            fake_option: None,",
-                "            fake_flag: false,",
+                "        options.fake_option = None;",
+                "        options.fake_flag = false;",
+                "        options.fake_option = None;",
+                "        options.fake_flag = false;",
+                "        options.fake_option = None;",
+                "        options.fake_flag = false;",
+                "        options.fake_option = None;",
+                "        options.fake_flag = false;",
+                "        options.fake_option = None;",
+                "        options.fake_flag = false;",
+                "        options.fake_option = None;",
+                "        options.fake_flag = false;",
+                "        options.fake_option = None;",
+                "        options.fake_flag = false;",
+                "        options.fake_option = None;",
+                "        options.fake_flag = false;",
+                "        options.fake_option = None;",
+                "        options.fake_flag = false;",
+                "        options.fake_option = None;",
+                "        options.fake_flag = false;",
+                "        options.fake_option = None;",
+                "        options.fake_flag = false;",
             ]
         );
         let kept: Vec<&str> = rs.lines().filter(|l| !l.contains("fake_")).collect();

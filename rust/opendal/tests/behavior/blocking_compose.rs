@@ -67,14 +67,11 @@ pub fn test_blocking_compose_with_stale_version(op: blocking::Operator) -> Resul
     op.write(&target, "replacement")?;
 
     let err = op
-        .compose_options(
-            [source.as_str()],
-            &target,
-            options::ComposeOptions {
-                if_version_match: Some(version.to_string()),
-                ..Default::default()
-            },
-        )
+        .compose_options([source.as_str()], &target, {
+            let mut options = options::ComposeOptions::default();
+            options.if_version_match = Some(version.to_string());
+            options
+        })
         .expect_err("a stale destination version must fail");
     assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
     assert_eq!(op.read(&target)?.to_bytes().as_ref(), b"replacement");

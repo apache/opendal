@@ -507,14 +507,11 @@ mod tests {
             BytesRange::new(0, Some(0)),
         ] {
             let err = op
-                .presign_read_options(
-                    "file.txt",
-                    Duration::from_secs(60),
-                    options::ReadOptions {
-                        range,
-                        ..Default::default()
-                    },
-                )
+                .presign_read_options("file.txt", Duration::from_secs(60), {
+                    let mut options = options::ReadOptions::default();
+                    options.range = range;
+                    options
+                })
                 .await
                 .expect_err(&format!(
                     "presign with unrepresentable range {range:?} must fail"

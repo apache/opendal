@@ -1022,10 +1022,11 @@ mod glob_tests {
                 .with_list(true)
                 .with_list_with_glob(true)
                 .with_list_with_start_after(true),
-            ListOptions {
-                glob: Some("keep*/*.jpg".to_string()),
-                start_after: Some(String::new()),
-                ..Default::default()
+            {
+                let mut options = ListOptions::default();
+                options.glob = Some("keep*/*.jpg".to_string());
+                options.start_after = Some(String::new());
+                options
             },
         )
         .unwrap();

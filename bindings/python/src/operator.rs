@@ -1577,13 +1577,11 @@ impl Operator {
         check_runtime_process()?;
         let this = self.core.clone();
         py.detach(move || {
-            this.delete_options(
-                &path,
-                DeleteOptions {
-                    recursive: true,
-                    ..Default::default()
-                },
-            )
+            this.delete_options(&path, {
+                let mut options = DeleteOptions::default();
+                options.recursive = true;
+                options
+            })
         })
         .map_err(format_pyerr)
     }
@@ -4152,20 +4150,16 @@ invalid_paths = ['earlier', InheritedPath(('unavailable', {}))]
                 extract_delete_entries(&input.getattr("paths")?)?,
                 [
                     ("scoped/item".to_owned(), Default::default()),
-                    (
-                        "old".to_owned(),
-                        ocore::options::DeleteOptions {
-                            version: Some("v1".to_owned()),
-                            ..Default::default()
-                        },
-                    ),
-                    (
-                        "branch/".to_owned(),
-                        ocore::options::DeleteOptions {
-                            recursive: true,
-                            ..Default::default()
-                        },
-                    ),
+                    ("old".to_owned(), {
+                        let mut options = ocore::options::DeleteOptions::default();
+                        options.version = Some("v1".to_owned());
+                        options
+                    },),
+                    ("branch/".to_owned(), {
+                        let mut options = ocore::options::DeleteOptions::default();
+                        options.recursive = true;
+                        options
+                    },),
                 ],
             );
             let error = extract_delete_entries(&input.getattr("invalid_paths")?).unwrap_err();

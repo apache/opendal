@@ -1395,20 +1395,18 @@ fn operator_input_stream_create_inner(
         ));
     }
     let range = options.range;
-    let reader_options = opendal::options::ReaderOptions {
-        version: options.version,
-        if_match: options.if_match,
-        if_none_match: options.if_none_match,
-        if_version_match: options.if_version_match,
-        if_version_not_match: options.if_version_not_match,
-        if_modified_since: options.if_modified_since,
-        if_unmodified_since: options.if_unmodified_since,
-        content_length_hint: options.content_length_hint,
-        checksum: options.checksum,
-        concurrent: options.concurrent,
-        chunk: options.chunk,
-        ..Default::default()
-    };
+    let mut reader_options = opendal::options::ReaderOptions::default();
+    reader_options.version = options.version;
+    reader_options.if_match = options.if_match;
+    reader_options.if_none_match = options.if_none_match;
+    reader_options.if_version_match = options.if_version_match;
+    reader_options.if_version_not_match = options.if_version_not_match;
+    reader_options.if_modified_since = options.if_modified_since;
+    reader_options.if_unmodified_since = options.if_unmodified_since;
+    reader_options.content_length_hint = options.content_length_hint;
+    reader_options.checksum = options.checksum;
+    reader_options.concurrent = options.concurrent;
+    reader_options.chunk = options.chunk;
 
     let stream_op = handle.operator();
     let stream = executor

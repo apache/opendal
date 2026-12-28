@@ -252,13 +252,11 @@ async fn full_read_options_still_verify_corruption() -> Result<()> {
             .operator()?
             .layer(ChecksumLayer::new().with_require_read(required));
         let err = op
-            .read_options(
-                "object",
-                options::ReadOptions {
-                    override_content_type: Some("x".repeat(65_531)),
-                    ..Default::default()
-                },
-            )
+            .read_options("object", {
+                let mut options = options::ReadOptions::default();
+                options.override_content_type = Some("x".repeat(65_531));
+                options
+            })
             .await
             .unwrap_err();
         assert_mismatch(err);

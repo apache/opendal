@@ -233,38 +233,36 @@ fn make_compact(profile: Profile) -> Metadata {
 }
 
 fn make_read_options() -> ReadOptions {
-    ReadOptions {
-        version: Some(VERSION.to_string()),
-        if_match: Some(ETAG.to_string()),
-        if_none_match: Some(UPDATED_ETAG.to_string()),
-        if_version_match: Some("generation-42".to_string()),
-        if_version_not_match: Some("generation-41".to_string()),
-        if_modified_since: Some(timestamp()),
-        if_unmodified_since: Some(timestamp()),
-        content_length_hint: Some(4 * 1024 * 1024),
-        override_content_type: Some(CONTENT_TYPE.to_string()),
-        override_cache_control: Some(CACHE_CONTROL.to_string()),
-        override_content_disposition: Some(CONTENT_DISPOSITION.to_string()),
-        ..Default::default()
-    }
+    let mut options = ReadOptions::default();
+    options.version = Some(VERSION.to_string());
+    options.if_match = Some(ETAG.to_string());
+    options.if_none_match = Some(UPDATED_ETAG.to_string());
+    options.if_version_match = Some("generation-42".to_string());
+    options.if_version_not_match = Some("generation-41".to_string());
+    options.if_modified_since = Some(timestamp());
+    options.if_unmodified_since = Some(timestamp());
+    options.content_length_hint = Some(4 * 1024 * 1024);
+    options.override_content_type = Some(CONTENT_TYPE.to_string());
+    options.override_cache_control = Some(CACHE_CONTROL.to_string());
+    options.override_content_disposition = Some(CONTENT_DISPOSITION.to_string());
+    options
 }
 
 fn make_write_options() -> WriteOptions {
-    WriteOptions {
-        append: true,
-        concurrent: 8,
-        content_type: Some(CONTENT_TYPE.to_string()),
-        content_disposition: Some(CONTENT_DISPOSITION.to_string()),
-        content_encoding: Some(CONTENT_ENCODING.to_string()),
-        cache_control: Some(CACHE_CONTROL.to_string()),
-        if_match: Some(ETAG.to_string()),
-        if_none_match: Some(UPDATED_ETAG.to_string()),
-        if_version_match: Some("generation-42".to_string()),
-        if_version_not_match: Some("generation-41".to_string()),
-        if_not_exists: true,
-        user_metadata: Some(make_user_metadata()),
-        ..Default::default()
-    }
+    let mut options = WriteOptions::default();
+    options.append = true;
+    options.concurrent = 8;
+    options.content_type = Some(CONTENT_TYPE.to_string());
+    options.content_disposition = Some(CONTENT_DISPOSITION.to_string());
+    options.content_encoding = Some(CONTENT_ENCODING.to_string());
+    options.cache_control = Some(CACHE_CONTROL.to_string());
+    options.if_match = Some(ETAG.to_string());
+    options.if_none_match = Some(UPDATED_ETAG.to_string());
+    options.if_version_match = Some("generation-42".to_string());
+    options.if_version_not_match = Some("generation-41".to_string());
+    options.if_not_exists = true;
+    options.user_metadata = Some(make_user_metadata());
+    options
 }
 
 fn make_op_read() -> OpRead {

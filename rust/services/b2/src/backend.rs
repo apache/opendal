@@ -914,14 +914,11 @@ mod tests {
         }
 
         let error = op
-            .presign_stat_options(
-                "file",
-                Duration::from_secs(60),
-                options::StatOptions {
-                    version: Some("old".to_string()),
-                    ..Default::default()
-                },
-            )
+            .presign_stat_options("file", Duration::from_secs(60), {
+                let mut options = options::StatOptions::default();
+                options.version = Some("old".to_string());
+                options
+            })
             .await
             .unwrap_err();
         assert_eq!(error.kind(), ErrorKind::Unsupported);

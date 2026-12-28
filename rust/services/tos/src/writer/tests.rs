@@ -102,13 +102,11 @@ fn context(transport: &ScriptedTransport) -> OperationContext {
 
 fn writer(transport: &ScriptedTransport, checksum: Option<WriteChecksum>) -> impl Write {
     let service = builder().build().unwrap();
-    let (args, _) = OpWrite::from_options(
-        &service.capability(),
-        WriteOptions {
-            checksum,
-            ..Default::default()
-        },
-    )
+    let (args, _) = OpWrite::from_options(&service.capability(), {
+        let mut options = WriteOptions::default();
+        options.checksum = checksum;
+        options
+    })
     .unwrap();
     service
         .write(&context(transport), "test.bin", args)
@@ -324,10 +322,8 @@ async fn unsupported_checksum_options_fail_before_io() {
                 .await,
             ErrorKind::Unsupported,
         );
-        let options = WriteOptions {
-            checksum: Some(checksum),
-            ..Default::default()
-        };
+        let mut options = WriteOptions::default();
+        options.checksum = Some(checksum);
         assert_error(
             op.presign_write_options("test.bin", Duration::from_secs(60), options)
                 .await,

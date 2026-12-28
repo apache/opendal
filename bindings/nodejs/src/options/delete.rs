@@ -134,14 +134,14 @@ pub struct DeleteOptions {
 
 impl From<DeleteOptions> for opendal::options::DeleteOptions {
     fn from(value: DeleteOptions) -> Self {
-        Self {
-            version: value.version,
-            recursive: value.recursive.unwrap_or_default(),
-            if_match: value.if_match,
-            if_none_match: value.if_none_match,
-            if_version_match: value.if_version_match,
-            if_version_not_match: value.if_version_not_match,
-            if_not_changed: value.if_not_changed.map(super::MetadataArg::into_inner),
-        }
+        let mut options = Self::default();
+        options.version = value.version;
+        options.recursive = value.recursive.unwrap_or_default();
+        options.if_match = value.if_match;
+        options.if_none_match = value.if_none_match;
+        options.if_version_match = value.if_version_match;
+        options.if_version_not_match = value.if_version_not_match;
+        options.if_not_changed = value.if_not_changed.map(super::MetadataArg::into_inner);
+        options
     }
 }

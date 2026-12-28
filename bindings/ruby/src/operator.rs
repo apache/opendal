@@ -211,13 +211,11 @@ impl Operator {
         use ocore::options::DeleteOptions;
         rb_self
             .blocking_op
-            .delete_options(
-                &path,
-                DeleteOptions {
-                    recursive: true,
-                    ..Default::default()
-                },
-            )
+            .delete_options(&path, {
+                let mut options = DeleteOptions::default();
+                options.recursive = true;
+                options
+            })
             .map_err(|err| Error::new(ruby.exception_runtime_error(), err.to_string()))
     }
 
@@ -280,15 +278,13 @@ impl Operator {
 
         let lister = rb_self
             .blocking_op
-            .lister_options(
-                &path,
-                ocore::options::ListOptions {
-                    limit: limit.flatten(),
-                    start_after: start_after.flatten(),
-                    recursive: recursive.flatten().unwrap_or(false),
-                    ..Default::default()
-                },
-            )
+            .lister_options(&path, {
+                let mut options = ocore::options::ListOptions::default();
+                options.limit = limit.flatten();
+                options.start_after = start_after.flatten();
+                options.recursive = recursive.flatten().unwrap_or(false);
+                options
+            })
             .map_err(|err| Error::new(ruby.exception_runtime_error(), err.to_string()))?;
 
         Ok(Lister::new(lister))

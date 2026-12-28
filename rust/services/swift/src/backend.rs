@@ -493,11 +493,9 @@ impl Service for SwiftBackend {
             let source_size = match args.source_content_length_hint() {
                 Some(size) => size,
                 None => {
-                    let stat_args: OpStat = options::StatOptions {
-                        version: args.source_version().map(str::to_owned),
-                        ..Default::default()
-                    }
-                    .into();
+                    let mut options = options::StatOptions::default();
+                    options.version = args.source_version().map(str::to_owned);
+                    let stat_args: OpStat = options.into();
                     let resp = core.swift_get_metadata(&ctx, &from, &stat_args).await?;
                     match resp.status() {
                         StatusCode::OK | StatusCode::NO_CONTENT => {

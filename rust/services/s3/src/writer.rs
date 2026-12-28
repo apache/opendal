@@ -858,13 +858,11 @@ mod tests {
             .skip_signature()
             .build()
             .unwrap();
-        let (args, _) = OpWrite::from_options(
-            &service.capability(),
-            options::WriteOptions {
-                checksum: Some(WriteChecksum::Any),
-                ..Default::default()
-            },
-        )
+        let (args, _) = OpWrite::from_options(&service.capability(), {
+            let mut options = options::WriteOptions::default();
+            options.checksum = Some(WriteChecksum::Any);
+            options
+        })
         .unwrap();
         let context = OperationContext::new().with_http_transport(HttpTransporter::new(NoRequests));
         let mut writer = service.write(&context, "destination", args).unwrap();

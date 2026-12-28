@@ -449,13 +449,11 @@ pub async fn test_batch_delete_with_version_keeps_newer_objects(op: Operator) ->
             .await
             .expect("write must succeed");
 
-        deletes.push((
-            path.clone(),
-            options::DeleteOptions {
-                version: Some(old_version),
-                ..Default::default()
-            },
-        ));
+        deletes.push((path.clone(), {
+            let mut options = options::DeleteOptions::default();
+            options.version = Some(old_version);
+            options
+        }));
         files.push((path, new_content));
     }
 
@@ -655,10 +653,8 @@ pub async fn test_batch_delete_with_version(op: Operator) -> Result<()> {
             .expect("write must succeed");
         let meta = op.stat(path.as_str()).await.expect("stat must succeed");
         let version = meta.version().expect("must have version");
-        let op_args = options::DeleteOptions {
-            version: Some(version.to_owned()),
-            ..Default::default()
-        };
+        let mut op_args = options::DeleteOptions::default();
+        op_args.version = Some(version.to_owned());
         files.push((path, op_args));
     }
 
@@ -768,20 +764,16 @@ pub async fn test_batch_delete_with_if_match(op: Operator) -> Result<()> {
 
     let err = op
         .delete_iter([
-            (
-                matching_path.clone(),
-                options::DeleteOptions {
-                    if_match: Some(matching_etag.clone()),
-                    ..Default::default()
-                },
-            ),
-            (
-                stale_path.clone(),
-                options::DeleteOptions {
-                    if_match: Some(stale_etag.clone()),
-                    ..Default::default()
-                },
-            ),
+            (matching_path.clone(), {
+                let mut options = options::DeleteOptions::default();
+                options.if_match = Some(matching_etag.clone());
+                options
+            }),
+            (stale_path.clone(), {
+                let mut options = options::DeleteOptions::default();
+                options.if_match = Some(stale_etag.clone());
+                options
+            }),
         ])
         .await
         .expect_err("batch delete must report the stale ETag");
@@ -851,20 +843,16 @@ pub async fn test_batch_delete_with_if_none_match(op: Operator) -> Result<()> {
     let missing_path = TEST_FIXTURE.new_file_path();
 
     op.delete_iter([
-        (
-            path.clone(),
-            options::DeleteOptions {
-                if_none_match: Some("\"different-etag\"".to_owned()),
-                ..Default::default()
-            },
-        ),
-        (
-            missing_path,
-            options::DeleteOptions {
-                if_none_match: Some("\"different-etag\"".to_owned()),
-                ..Default::default()
-            },
-        ),
+        (path.clone(), {
+            let mut options = options::DeleteOptions::default();
+            options.if_none_match = Some("\"different-etag\"".to_owned());
+            options
+        }),
+        (missing_path, {
+            let mut options = options::DeleteOptions::default();
+            options.if_none_match = Some("\"different-etag\"".to_owned());
+            options
+        }),
     ])
     .await?;
     assert!(!op.exists(&path).await?);
@@ -990,13 +978,11 @@ pub async fn test_deleter_if_not_changed(op: Operator) -> Result<()> {
 
     let mut deleter = op.deleter().await?;
     deleter
-        .delete((
-            path.clone(),
-            options::DeleteOptions {
-                if_not_changed: Some(expected),
-                ..Default::default()
-            },
-        ))
+        .delete((path.clone(), {
+            let mut options = options::DeleteOptions::default();
+            options.if_not_changed = Some(expected);
+            options
+        }))
         .await?;
     deleter.close().await?;
     assert!(!op.exists(&path).await?);

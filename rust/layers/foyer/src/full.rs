@@ -73,11 +73,9 @@ impl FullReader {
     /// Derive the `OpStat` used for cache fill from the reader's `OpRead`, so a
     /// versioned read stats the same version it caches.
     fn stat_args(&self) -> OpStat {
-        options::StatOptions {
-            version: self.args.version().map(str::to_owned),
-            ..Default::default()
-        }
-        .into()
+        let mut options = options::StatOptions::default();
+        options.version = self.args.version().map(str::to_owned);
+        options.into()
     }
 
     async fn fallback_open(

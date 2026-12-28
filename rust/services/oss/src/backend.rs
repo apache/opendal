@@ -1661,13 +1661,11 @@ mod tests {
         );
         let ctx =
             OperationContext::new().with_http_transport(HttpTransporter::new(CheckInitiation));
-        let (args, _) = OpWrite::from_options(
-            &core.capability,
-            options::WriteOptions {
-                user_metadata: Some(HashMap::from([("job-id".to_owned(), "42".to_owned())])),
-                ..Default::default()
-            },
-        )
+        let (args, _) = OpWrite::from_options(&core.capability, {
+            let mut options = options::WriteOptions::default();
+            options.user_metadata = Some(HashMap::from([("job-id".to_owned(), "42".to_owned())]));
+            options
+        })
         .unwrap();
         core.oss_initiate_upload(&ctx, "data", &args, false)
             .await

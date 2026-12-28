@@ -1215,14 +1215,13 @@ mod tests {
             copy_source(sas(), OpCopy::new()).await,
             (format!("{url}?sv=x&sig=y"), true)
         );
-        let versioned = OpCopy::from_options(
-            &Capability::new().with_copy_with_source_version(true),
-            options::CopyOptions {
-                source_version: Some("v1".to_string()),
-                ..Default::default()
-            },
-        )
-        .unwrap();
+        let versioned =
+            OpCopy::from_options(&Capability::new().with_copy_with_source_version(true), {
+                let mut options = options::CopyOptions::default();
+                options.source_version = Some("v1".to_string());
+                options
+            })
+            .unwrap();
         assert_eq!(
             copy_source(sas(), versioned).await,
             (format!("{url}?versionid=v1&sv=x&sig=y"), true)
@@ -1552,15 +1551,14 @@ mod tests {
 
         let mut meta = HashMap::new();
         meta.insert("k".to_string(), "v".to_string());
-        let (args, _) = OpWrite::from_options(
-            &Capability::new().with_write_with_user_metadata(true),
-            options::WriteOptions {
-                content_type: Some("application/json".to_owned()),
-                user_metadata: Some(meta),
-                ..Default::default()
-            },
-        )
-        .unwrap();
+        let (args, _) =
+            OpWrite::from_options(&Capability::new().with_write_with_user_metadata(true), {
+                let mut options = options::WriteOptions::default();
+                options.content_type = Some("application/json".to_owned());
+                options.user_metadata = Some(meta);
+                options
+            })
+            .unwrap();
 
         let req = core
             .azblob_complete_put_block_list_request("a.txt", vec![Uuid::nil()], &args)
@@ -1583,15 +1581,13 @@ mod tests {
     #[test]
     fn test_put_block_list_carries_content_disposition_encoding_and_language() {
         let core = test_core();
-        let (args, _) = OpWrite::from_options(
-            &Capability::new(),
-            options::WriteOptions {
-                content_disposition: Some("attachment".to_owned()),
-                content_encoding: Some("gzip".to_owned()),
-                content_language: Some("en-US".to_owned()),
-                ..Default::default()
-            },
-        )
+        let (args, _) = OpWrite::from_options(&Capability::new(), {
+            let mut options = options::WriteOptions::default();
+            options.content_disposition = Some("attachment".to_owned());
+            options.content_encoding = Some("gzip".to_owned());
+            options.content_language = Some("en-US".to_owned());
+            options
+        })
         .unwrap();
 
         let req = core
@@ -1621,14 +1617,13 @@ mod tests {
     #[test]
     fn init_appendable_blob_carries_if_not_exists() {
         let core = test_core();
-        let (args, _) = OpWrite::from_options(
-            &Capability::new().with_write_with_if_not_exists(true),
-            options::WriteOptions {
-                if_not_exists: true,
-                ..Default::default()
-            },
-        )
-        .expect("options must lower");
+        let (args, _) =
+            OpWrite::from_options(&Capability::new().with_write_with_if_not_exists(true), {
+                let mut options = options::WriteOptions::default();
+                options.if_not_exists = true;
+                options
+            })
+            .expect("options must lower");
 
         let req = core
             .azblob_init_appendable_blob_request("a.txt", &args)
@@ -1649,10 +1644,11 @@ mod tests {
             &Capability::new()
                 .with_write_with_if_none_match(true)
                 .with_write_with_user_metadata(true),
-            options::WriteOptions {
-                if_none_match: Some("\"etag-1\"".to_owned()),
-                user_metadata: Some(meta),
-                ..Default::default()
+            {
+                let mut options = options::WriteOptions::default();
+                options.if_none_match = Some("\"etag-1\"".to_owned());
+                options.user_metadata = Some(meta);
+                options
             },
         )
         .expect("options must lower");
@@ -1678,10 +1674,11 @@ mod tests {
             &Capability::new()
                 .with_write_with_if_match(true)
                 .with_write_with_if_none_match(true),
-            options::WriteOptions {
-                if_match: Some("\"etag-1\"".to_owned()),
-                if_none_match: Some("\"etag-2\"".to_owned()),
-                ..Default::default()
+            {
+                let mut options = options::WriteOptions::default();
+                options.if_match = Some("\"etag-1\"".to_owned());
+                options.if_none_match = Some("\"etag-2\"".to_owned());
+                options
             },
         )
         .expect("options must lower");
@@ -1751,10 +1748,11 @@ mod tests {
             &Capability::new()
                 .with_write_with_if_not_exists(true)
                 .with_write_with_if_none_match(true),
-            options::WriteOptions {
-                if_not_exists: true,
-                if_none_match: Some("\"etag-1\"".to_owned()),
-                ..Default::default()
+            {
+                let mut options = options::WriteOptions::default();
+                options.if_not_exists = true;
+                options.if_none_match = Some("\"etag-1\"".to_owned());
+                options
             },
         )
         .expect("write options must lower");
@@ -1775,10 +1773,11 @@ mod tests {
             &Capability::new()
                 .with_copy_with_if_not_exists(true)
                 .with_copy_with_if_none_match(true),
-            options::CopyOptions {
-                if_not_exists: true,
-                if_none_match: Some("\"etag-1\"".to_owned()),
-                ..Default::default()
+            {
+                let mut options = options::CopyOptions::default();
+                options.if_not_exists = true;
+                options.if_none_match = Some("\"etag-1\"".to_owned());
+                options
             },
         )
         .expect("copy options must lower");

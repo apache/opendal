@@ -253,7 +253,6 @@ struct OptionsClass<'a> {
     properties: Vec<OptionProperty>,
     rs_name: String,
     rs_fields: Vec<OptionRsField<'a>>,
-    has_unmirrored_fields: bool,
 }
 
 #[derive(Serialize)]
@@ -796,7 +795,6 @@ fn options_class<'a>(
                 }
             })
             .collect(),
-        has_unmirrored_fields: options.has_unmirrored_fields,
     }
 }
 
@@ -977,13 +975,7 @@ fn option_rs_expr(options: &str, field: &OptionField) -> String {
         OptionKind::BytesRange => return "convert::read_range_fields(env, options)?".to_owned(),
     };
 
-    let expr = format!("convert::{converter}(env, options, \"{camel}\")?");
-    if 8 + name.len() + 2 + expr.len() + 1 > 100 {
-        return format!(
-            "convert::{converter}(\n            env,\n            options,\n            \"{camel}\",\n        )?"
-        );
-    }
-    expr
+    format!("convert::{converter}(env, options, \"{camel}\")?")
 }
 
 /// Translate inline Rustdoc links and code spans in the first paragraph.
@@ -1920,10 +1912,10 @@ mod tests {
         let expected: &[(&str, &[&str])] = &[
             ("delete", &[]),
             ("list", &[]),
-            ("read", &["checksum: false,"]),
-            ("reader", &["checksum: false,"]),
+            ("read", &["result.checksum = false;"]),
+            ("reader", &["result.checksum = false;"]),
             ("rename", &[]),
-            ("stat", &["checksum: false,"]),
+            ("stat", &["result.checksum = false;"]),
             ("restore", &[]),
             ("write", &[]),
         ];
@@ -1938,13 +1930,14 @@ mod tests {
                     "{name} must initialize {default}"
                 );
             }
-            assert_eq!(class.has_unmirrored_fields, name == "write");
-            assert_eq!(
-                converter.contains("..Default::default()"),
-                class.has_unmirrored_fields
-            );
-            if class.has_unmirrored_fields {
-                assert!(!converter.contains("checksum:"));
+            let core = parsed.iter().find(|o| o.name == class.name).unwrap();
+            assert_eq!(core.has_unmirrored_fields, name == "write");
+            assert!(converter.contains(&format!(
+                "let mut result = opendal::options::{}::default();",
+                class.name
+            )));
+            if core.has_unmirrored_fields {
+                assert!(!converter.contains("result.checksum ="));
             }
             for property in &class.properties {
                 if property.java_type == "boolean" {
@@ -1958,21 +1951,19 @@ mod tests {
                 }
             }
             if name == "restore" {
-                assert!(
-                    converter.contains(
-                        "version: convert::read_string_field(env, options, \"version\")?,"
-                    )
-                );
                 assert!(converter.contains(
-                    "if_not_exists: convert::read_bool_field(env, options, \"ifNotExists\")?,"
+                    "result.version = convert::read_string_field(env, options, \"version\")?;"
+                ));
+                assert!(converter.contains(
+                    "result.if_not_exists = convert::read_bool_field(env, options, \"ifNotExists\")?;"
                 ));
             }
             if name == "read" {
                 assert!(converter.contains(concat!(
                     "let limit = convert::read_non_negative_jlong_to_u64(env, options, \"limit\")?;\n",
-                    "    Ok(opendal::options::ReadOptions {\n",
-                    "        range: convert::read_range_fields(env, options)?,\n",
-                    "        limit,\n"
+                    "    let mut result = opendal::options::ReadOptions::default();\n",
+                    "    result.range = convert::read_range_fields(env, options)?;\n",
+                    "    result.limit = limit;\n"
                 )));
             }
         }

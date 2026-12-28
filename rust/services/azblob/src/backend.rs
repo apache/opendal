@@ -1022,11 +1022,12 @@ mod tests {
                     .presign_write_options(
                         "path/to/file.txt",
                         std::time::Duration::from_secs(120),
-                        options::WriteOptions {
-                            content_disposition: Some(disposition.to_owned()),
-                            content_encoding: encoding.map(str::to_owned),
-                            content_language: language.map(str::to_owned),
-                            ..Default::default()
+                        {
+                            let mut options = options::WriteOptions::default();
+                            options.content_disposition = Some(disposition.to_owned());
+                            options.content_encoding = encoding.map(str::to_owned);
+                            options.content_language = language.map(str::to_owned);
+                            options
                         },
                     )
                     .await

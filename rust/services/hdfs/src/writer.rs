@@ -23,12 +23,24 @@ use futures::AsyncWriteExt;
 use opendal_core::raw::*;
 use opendal_core::*;
 
+struct Staging {
+    path: String,
+    phase: Phase,
+}
+
+enum Phase {
+    Create,
+    Overwrite,
+    Deleting,
+    Renaming,
+    Aborted,
+}
+
 pub struct HdfsWriter {
     target_path: String,
-    tmp_path: Option<String>,
+    staging: Option<Staging>,
     file: hdrs::AsyncFile,
     client: Arc<hdrs::Client>,
-    target_path_exists: bool,
     size: u64,
 }
 
@@ -43,10 +55,16 @@ impl HdfsWriter {
     ) -> Self {
         Self {
             target_path,
-            tmp_path,
+            staging: tmp_path.map(|path| Staging {
+                path,
+                phase: if target_path_exists {
+                    Phase::Overwrite
+                } else {
+                    Phase::Create
+                },
+            }),
             file,
             client,
-            target_path_exists,
             size: initial_size,
         }
     }
@@ -77,15 +95,18 @@ impl oio::Write for HdfsWriter {
         self.file.close().await.map_err(new_std_io_error)?;
 
         // TODO: we need to make rename async.
-        if let Some(tmp_path) = &self.tmp_path {
-            // we must delete the target_path, otherwise the rename_file operation will fail
-            if self.target_path_exists {
+        if let Some(stage) = &mut self.staging {
+            if matches!(stage.phase, Phase::Overwrite | Phase::Deleting) {
+                // Even a failed delete may have left the staged file as the only copy.
+                stage.phase = Phase::Deleting;
                 self.client
                     .remove_file(&self.target_path)
                     .map_err(new_std_io_error)?;
+                // A close retry must not delete a new target created after this point.
+                stage.phase = Phase::Renaming;
             }
             self.client
-                .rename_file(tmp_path, &self.target_path)
+                .rename_file(&stage.path, &self.target_path)
                 .map_err(new_std_io_error)?
         }
 
@@ -97,9 +118,23 @@ impl oio::Write for HdfsWriter {
     }
 
     async fn abort(&mut self) -> Result<()> {
+        if let Some(stage) = &mut self.staging {
+            match stage.phase {
+                Phase::Create | Phase::Overwrite => {
+                    self.file.close().await.map_err(new_std_io_error)?;
+                    self.client
+                        .remove_file(&stage.path)
+                        .map_err(new_std_io_error)?;
+                    stage.phase = Phase::Aborted;
+                    return Ok(());
+                }
+                Phase::Aborted => return Ok(()),
+                Phase::Deleting | Phase::Renaming => {}
+            }
+        }
         Err(Error::new(
             ErrorKind::Unsupported,
-            "HdfsWriter doesn't support abort",
+            "cannot abort a direct HDFS write or an overwrite after deletion starts",
         ))
     }
 }

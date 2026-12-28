@@ -23,7 +23,9 @@ files within a test.
 
 The default `auto-register-services` feature registers enabled services before
 `main`. If you disable it, call `opendal::install_default()` before using
-`Operator::from_uri`.
+`Operator::from_uri`. If you build operators only with typed builders
+(`Operator::new`) and want to avoid pulling `OperatorRegistry` into your binary
+(for example, on `wasm32`), call `opendal::install_default_runtime()` instead.
 
 Only pass trusted URIs and options. Extra options override matching query keys
 but leave other keys active. Keep secrets out of URIs that may appear in logs.

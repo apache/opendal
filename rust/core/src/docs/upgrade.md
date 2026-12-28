@@ -43,6 +43,12 @@ error before setting the header in functions that return `opendal::Result`.
 +request = request.header("Content-Range", range.to_header()?);
 ```
 
+## Check generic bounds on `raw::oio::PrefixLister`
+
+If your generic code requires `PrefixLister<L>: Sync`, add an `L: Sync` bound.
+Code that already requires `L: oio::List` needs no changes because `oio::List`
+requires `Sync`.
+
 ## HTTP metrics include `http_method`
 
 The `metrics`, `prometheus`, `prometheus-client`, `fastmetrics`, and

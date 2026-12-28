@@ -34,11 +34,6 @@ pub struct PrefixLister<L> {
     prefix: String,
 }
 
-/// # Safety
-///
-/// We will only take `&mut Self` reference for PrefixLister.
-unsafe impl<L> Sync for PrefixLister<L> {}
-
 impl<L> PrefixLister<L> {
     /// Create a new prefix lister.
     pub fn new(lister: L, prefix: &str) -> PrefixLister<L> {

@@ -43,7 +43,11 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
             test_batch_delete_with_version_keeps_newer_objects
         ));
         if cap.delete_with_recursive() {
-            tests.extend(async_trials!(op, test_delete_with_recursive_basic));
+            tests.extend(async_trials!(
+                op,
+                test_delete_with_recursive_basic,
+                test_delete_dir_all
+            ));
             if op.info().scheme() == "gcs"
                 && cap.list_with_recursive()
                 && cap.list_with_versions()
@@ -469,6 +473,34 @@ pub async fn test_batch_delete_with_version_keeps_newer_objects(op: Operator) ->
         assert_eq!(bs.to_bytes(), new_content);
     }
 
+    Ok(())
+}
+
+pub async fn test_delete_dir_all(op: Operator) -> Result<()> {
+    let base = uuid::Uuid::new_v4();
+    let directory = format!("{base}/42");
+    let child = format!("{directory}/data");
+    let mut preserved = vec![format!("{base}/420/data"), format!("{base}/42-bak/data")];
+    if op.info().hints().file_and_dir_coexist() {
+        preserved.push(directory.clone());
+    }
+    for path in &preserved {
+        TEST_FIXTURE.add_path(path.clone());
+        op.write(path, "keep").await?;
+    }
+
+    TEST_FIXTURE.add_path(child.clone());
+    for path in [directory.clone(), format!("{directory}/")] {
+        op.write(&child, "delete").await?;
+        op.delete_dir_all(&path).await?;
+        assert!(!op.exists(&child).await?, "{child} should be removed");
+        for file in &preserved {
+            assert!(
+                op.exists(file).await?,
+                "{file} should survive deleting {path}"
+            );
+        }
+    }
     Ok(())
 }
 

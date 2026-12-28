@@ -157,6 +157,8 @@ mod tests {
         op.write("f.txt", "x").await.unwrap();
         let err = op.delete("f.txt/").await.unwrap_err();
         assert_eq!(err.kind(), ErrorKind::NotADirectory);
+        let err = op.delete_dir_all("f.txt").await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::NotADirectory);
         // The file must survive: a directory path must never remove a file.
         assert!(op.stat("f.txt").await.is_ok());
 

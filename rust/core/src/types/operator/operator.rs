@@ -1885,6 +1885,57 @@ impl Operator {
         self.delete_with(path).await
     }
 
+    /// Recursively delete a directory and its descendants.
+    ///
+    /// Both `"batch/42"` and `"batch/42/"` target the directory `"batch/42/"`.
+    /// This preserves siblings such as `"batch/420/"` and, on services that
+    /// allow files and directories to coexist, the file `"batch/42"`.
+    ///
+    /// Paths that normalize to the operator root, including `""`, `"."` and
+    /// `"/"`, return [`ErrorKind::ConfigInvalid`]. To explicitly clear the
+    /// root, use `op.delete_with("/").recursive(true).await`.
+    ///
+    /// This uses the same [`options::DeleteOptions::recursive`] capability
+    /// and error handling as [`Operator::delete_with`]. An error can leave
+    /// the directory partially deleted.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use opendal_core::{Operator, Result};
+    /// # async fn test(op: Operator) -> Result<()> {
+    /// op.delete_dir_all("batch/42").await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub async fn delete_dir_all(&self, path: &str) -> Result<()> {
+        let mut directory = normalize_path(path);
+        if directory == "/" {
+            return Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "delete_dir_all requires a directory below the operator root",
+            )
+            .with_operation(Operation::Delete)
+            .with_context("service", self.srv.info().scheme())
+            .with_context("path", path));
+        }
+        if !directory.ends_with('/') {
+            directory.push('/');
+        }
+
+        let opts = options::DeleteOptions {
+            recursive: true,
+            ..Default::default()
+        };
+        Self::delete_inner(
+            self.context().clone(),
+            self.service().clone(),
+            directory,
+            opts,
+        )
+        .await
+    }
+
     /// Delete the given path with additional options.
     ///
     /// # Notes
@@ -1894,7 +1945,8 @@ impl Operator {
     /// - With `recursive(true)`, use a trailing slash (for example, `"a/"`) to
     ///   scope deletion to a directory across services. Prefix matching for
     ///   paths without a trailing slash is service-specific and can include
-    ///   siblings such as `"ab/"` when deleting `"a"`.
+    ///   siblings such as `"ab/"` when deleting `"a"`. Use
+    ///   [`Operator::delete_dir_all`] to scope deletion to a directory.
     ///
     /// # Options
     ///
@@ -2994,6 +3046,18 @@ impl Operator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn test_delete_dir_all_rejects_root_aliases() -> Result<()> {
+        let op = Operator::new(services::Memory::default())?;
+        op.write("keep", "data").await?;
+        for path in ["", "/", "///", ".", "./", "/.//./"] {
+            let err = op.delete_dir_all(path).await.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ConfigInvalid, "{path:?}");
+        }
+        assert!(op.exists("keep").await?);
+        Ok(())
+    }
 
     #[tokio::test]
     async fn test_read_limit_rejects_chunk_and_concurrency() -> Result<()> {

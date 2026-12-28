@@ -759,6 +759,17 @@ impl Operator {
         self.delete_options(path, options::DeleteOptions::default())
     }
 
+    /// Recursively delete a directory and its descendants, with or without
+    /// a trailing slash. Paths that normalize to the operator root return
+    /// [`ErrorKind::ConfigInvalid`].
+    ///
+    /// See [`crate::Operator::delete_dir_all`] for directory scope and errors.
+    pub fn delete_dir_all(&self, path: &str) -> Result<()> {
+        let op = self.op.clone();
+        let path = path.to_string();
+        self.spawn_block(async move { op.delete_dir_all(&path).await })?
+    }
+
     /// Delete the given path with additional options.
     ///
     /// # Notes
@@ -1082,6 +1093,25 @@ mod tests {
                 .expect("the captured runtime must cancel the presign task");
             assert!(join_error.is_cancelled());
         }
+    }
+
+    #[test]
+    fn test_delete_dir_all() -> Result<()> {
+        let rt = new_runtime();
+        let op = new_blocking_operator(&rt);
+        op.write("a", "file")?;
+        op.create_dir("a/")?;
+        op.write("a/child", "child")?;
+        op.write("ab/child", "sibling")?;
+
+        op.delete_dir_all("a")?;
+        assert!(!op.exists("a/child")?);
+        assert!(!op.exists("a/")?);
+        assert!(op.exists("a")?);
+        assert!(op.exists("ab/child")?);
+        let err = op.delete_dir_all("").unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        Ok(())
     }
 
     #[test]

@@ -1424,6 +1424,8 @@ async fn test_conditional_delete_honors_capability_override() {
         .await
         .expect_err("recursive delete must fail when overridden off");
     assert_eq!(err.kind(), ErrorKind::Unsupported);
+    let err = op.delete_dir_all("dir").await.unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Unsupported);
     assert!(op.exists("dir/file").await.unwrap());
 
     let mut deleter = op.deleter().await.unwrap();

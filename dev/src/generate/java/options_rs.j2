@@ -51,7 +51,13 @@ pub(crate) fn make_{{ class.rs_name }}(
 {%- endif %}
     let mut result = opendal::options::{{ class.name }}::default();
 {%- for f in class.rs_fields %}
-    result.{{ f.name }} = {{ f.expr }};
+{%- set assignment = "    result." ~ f.name ~ " = " ~ f.expr ~ ";" %}
+{%- if assignment|length > 100 %}
+    result.{{ f.name }} =
+        {{ f.expr }};
+{%- else %}
+{{ assignment }}
+{%- endif %}
 {%- endfor %}
     Ok(result)
 }

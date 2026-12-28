@@ -975,13 +975,7 @@ fn option_rs_expr(options: &str, field: &OptionField) -> String {
         OptionKind::BytesRange => return "convert::read_range_fields(env, options)?".to_owned(),
     };
 
-    let expr = format!("convert::{converter}(env, options, \"{camel}\")?");
-    if 8 + name.len() + 2 + expr.len() + 1 > 100 {
-        return format!(
-            "convert::{converter}(\n            env,\n            options,\n            \"{camel}\",\n        )?"
-        );
-    }
-    expr
+    format!("convert::{converter}(env, options, \"{camel}\")?")
 }
 
 /// Translate inline Rustdoc links and code spans in the first paragraph.

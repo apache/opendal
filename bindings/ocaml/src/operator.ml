@@ -13,7 +13,6 @@ type entry
 type operator_info
 type capability
 type hints
-type presigned_request
 
 (* file: capability.rs *)
 

@@ -4,6 +4,16 @@
 
 ### Breaking Changes
 
+#### Removal of unused low-level OCaml types
+
+The binding removes `Opendal_core.Seek_from.seek_from` and
+`Opendal_core.Operator.presigned_request`. No OCaml operation accepts or
+returns either type. Code that only calls existing operations needs no changes.
+
+Remove references to these types from your signatures and annotations. If you
+use `Start`, `End`, or `Current` to represent offsets in your own code, define
+those variants locally with an `int64` payload each.
+
 #### Native IPMFS service removal
 
 The OCaml binding drops the `ipmfs` scheme for Kubo's mutable file system.

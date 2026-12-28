@@ -378,8 +378,13 @@ def test_blocking_lister_releases_gil(service_name):
 
         denied = iter(op.list("denied/"))
         assert next(denied).path == "denied/first"
-        with pytest.raises(opendal.exceptions.PermissionDenied, match="Listing denied"):
+        # Listing errors redact the response body and continuation token.
+        with pytest.raises(
+            opendal.exceptions.PermissionDenied, match="S3 listing failed"
+        ) as caught:
             next(denied)
+        assert "Listing denied" not in str(caught.value)
+        assert "page-two" not in str(caught.value)
         with pytest.raises(StopIteration):
             next(denied)
     finally:

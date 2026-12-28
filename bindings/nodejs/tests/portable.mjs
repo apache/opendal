@@ -22,7 +22,7 @@ import { createRequire } from 'node:module'
 import * as esm from '../index.mjs'
 
 const require = createRequire(import.meta.url)
-for (const { Operator } of [esm, require('../index.cjs')]) {
+for (const { Metadata, Operator } of [esm, require('../index.cjs')]) {
   const op = new Operator('memory')
   const bytes = Uint8Array.of(0, 255, 128, 0)
   const view = bytes.subarray(1, 3)
@@ -34,7 +34,10 @@ for (const { Operator } of [esm, require('../index.cjs')]) {
   const pending = [asyncWriter.write(view), op.write('dir/d', view)]
   bytes.fill(42)
   await Promise.all(pending)
-  await asyncWriter.close()
+  const metadata = await asyncWriter.close()
+  assert.ok(metadata instanceof Metadata)
+  assert.equal(metadata.isFile(), true)
+  assert.equal(metadata.contentLength, 2n)
 
   const paths = []
   for await (const entry of await op.lister('dir/')) paths.push(entry.path())

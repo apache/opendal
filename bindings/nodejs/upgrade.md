@@ -2,6 +2,22 @@
 
 ## Breaking change
 
+### Metadata from `Writer.close()`
+
+The return type of `Writer.close()` changed from `Promise<void>` to `Promise<Metadata>`.
+Use `const metadata = await writer.close()` to access the committed object's
+metadata. Existing calls that only `await writer.close()` still work.
+
+TypeScript wrappers that implement `Writer` must forward the new result.
+To keep a separate `Promise<void>` API, await the close inside the wrapper
+and discard the result.
+
+```ts
+async function finish(writer: Writer): Promise<void> {
+  await writer.close()
+}
+```
+
 ### Remove the unused read gap
 
 Remove `gap` from `ReadOptions` and `ReaderOptions` objects. The option had

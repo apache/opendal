@@ -85,45 +85,8 @@ impl WriteContext {
         &self.options
     }
 
-    /// Freeze the pull-write plan before constructing the service writer.
-    pub(crate) fn plan_source(&mut self, size: u64) -> Result<u64> {
-        let chunk = if self.srv.capability().write_can_multi() {
-            self.calculate_chunk_size()
-                .0
-                .map(|n| n as u64)
-                .unwrap_or(size)
-        } else {
-            size
-        }
-        .max(1);
-        self.args.set_source(size, chunk)?;
-        Ok(chunk)
-    }
-
-    /// Return the effective chunk size and whether to split at exact boundaries.
     fn calculate_chunk_size(&self) -> (Option<usize>, bool) {
-        let cap = self.srv.capability();
-        let min_size = cap
-            .write_multi_min_size()
-            .map(|size| usize::try_from(size).unwrap_or(usize::MAX));
-        let max_size = cap
-            .write_multi_max_size()
-            .map(|size| usize::try_from(size).unwrap_or(usize::MAX));
-        let option_chunk = self.options().chunk();
-
-        let exact = option_chunk.is_some();
-        let chunk_size = option_chunk.or(min_size).map(|mut size| {
-            if let Some(v) = max_size {
-                size = size.min(v);
-            }
-            if let Some(v) = min_size {
-                size = size.max(v);
-            }
-
-            size
-        });
-
-        (chunk_size, exact)
+        self.options.calculate_chunk_size(&self.srv.capability())
     }
 
     fn read_context(&self, path: &str, args: OpRead, options: OpReader) -> Result<ReadContext> {

@@ -1070,12 +1070,11 @@ impl Operator {
                         "streaming writes require a native target without append or write checksum",
                     ));
                 }
-                let (args, options) = OpWrite::from_options(&srv.capability(), opts)?;
-                let mut plan = WriteContext::new(ctx, srv, path, args, options);
-                let chunk = plan.plan_source(size)?;
-                let mut writer =
-                    plan.service()
-                        .write(plan.context(), plan.path(), plan.args().clone())?;
+                let capability = srv.capability();
+                let (mut args, options) = OpWrite::from_options(&capability, opts)?;
+                args.set_source(size, options, capability);
+                let mut writer = srv.write(&ctx, &path, args.clone())?;
+                let chunk = args.source_chunk()?;
                 let result = async {
                     let mut start = range.start;
                     loop {

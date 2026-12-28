@@ -24,6 +24,8 @@ use crate::{Buffer, Reader};
 /// Keep the source stable until the write returns. Parts, retries and redirects
 /// may read the same range independently. Pin a version or strong ETag where possible.
 /// Use independent concurrency limits for source and destination to avoid deadlock.
+/// Dropping the write future can leave a multipart upload pending. It does not
+/// guarantee an abort or roll back data already committed by the destination.
 pub struct WriteInput(pub(crate) WriteInputInner);
 
 #[derive(Clone)]

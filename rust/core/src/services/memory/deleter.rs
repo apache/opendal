@@ -105,8 +105,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[allow(deprecated)]
-    async fn test_remove_all_uses_literal_prefix() -> Result<()> {
+    async fn test_delete_recursive_uses_literal_prefix() -> Result<()> {
         let op = memory_with_directory_markers(services::Memory::default())?;
         op.write("d", "file").await?;
         op.create_dir("d/").await?;
@@ -114,7 +113,7 @@ mod tests {
         op.write("dd/a.txt", "prefix match").await?;
         op.write("other.txt", "unrelated file").await?;
 
-        op.remove_all("d").await?;
+        op.delete_with("d").recursive(true).await?;
 
         assert!(op.list_with("d").recursive(true).await?.is_empty());
         assert!(op.exists("other.txt").await?);

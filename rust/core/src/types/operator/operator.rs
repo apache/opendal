@@ -2105,56 +2105,6 @@ impl Operator {
         Deleter::create_with(ctx, srv, opts.concurrent.max(1))
     }
 
-    /// Recursively delete entries at the given path.
-    ///
-    /// A path ending in `/`, such as `"a/"`, is the only portable way to
-    /// scope deletion to a directory and its descendants. Prefix matching for
-    /// paths without a trailing slash is service-specific. For example, `"a"`
-    /// can also match entries under `"ab/"` on prefix-based services such as
-    /// `memory`.
-    ///
-    /// # Deprecated
-    ///
-    /// This method is deprecated since v0.55.0. Use [`Operator::delete_with`] with
-    /// `recursive(true)` instead.
-    ///
-    /// ## Migration Example
-    ///
-    /// Instead of:
-    /// ```ignore
-    /// op.remove_all("a/").await?;
-    /// ```
-    ///
-    /// Use:
-    /// ```ignore
-    /// op.delete_with("a/").recursive(true).await?;
-    /// ```
-    ///
-    /// # Notes
-    ///
-    /// If underlying services support delete in batch, we will use batch
-    /// delete instead.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use anyhow::Result;
-    /// # use futures::io;
-    /// # use opendal_core::Operator;
-    /// #
-    /// # async fn test(op: Operator) -> Result<()> {
-    /// op.remove_all("a/").await?;
-    /// # Ok(())
-    /// # }
-    /// ```
-    #[deprecated(
-        since = "0.55.0",
-        note = "Use `delete_with` with `recursive(true)` instead"
-    )]
-    pub async fn remove_all(&self, path: &str) -> Result<()> {
-        self.delete_with(path).recursive(true).await
-    }
-
     /// List entries whose paths start with the given prefix `path`.
     ///
     /// # Semantics

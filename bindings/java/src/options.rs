@@ -23,6 +23,35 @@ use jni::Env;
 use jni::objects::JObject;
 use opendal::ErrorKind;
 
+pub(crate) fn make_copy_options(
+    env: &mut Env<'_>,
+    options: &JObject,
+) -> Result<opendal::options::CopyOptions> {
+    let concurrent =
+        convert::read_positive_jint_to_usize(env, options, "concurrent", ErrorKind::ConfigInvalid)?;
+    let chunk =
+        convert::read_jlong_field_to_usize(env, options, "chunk", ErrorKind::ConfigInvalid)?;
+    let source_content_length_hint =
+        convert::read_non_negative_jlong_to_u64(env, options, "sourceContentLengthHint")?;
+    let if_not_changed = convert::read_metadata_condition_field(env, options, "ifNotChanged")?;
+    let mut result = opendal::options::CopyOptions::default();
+    result.if_not_exists = convert::read_bool_field(env, options, "ifNotExists")?;
+    result.if_match = convert::read_string_field(env, options, "ifMatch")?;
+    result.if_none_match = convert::read_string_field(env, options, "ifNoneMatch")?;
+    result.if_version_match = convert::read_string_field(env, options, "ifVersionMatch")?;
+    result.if_version_not_match = convert::read_string_field(env, options, "ifVersionNotMatch")?;
+    result.if_not_changed = if_not_changed;
+    result.source_version = convert::read_string_field(env, options, "sourceVersion")?;
+    result.replace_metadata = convert::read_bool_field(env, options, "replaceMetadata")?;
+    result.user_metadata = convert::read_map_field(env, options, "userMetadata")?;
+    result.content_type = convert::read_string_field(env, options, "contentType")?;
+    result.content_language = convert::read_string_field(env, options, "contentLanguage")?;
+    result.source_content_length_hint = source_content_length_hint;
+    result.concurrent = concurrent;
+    result.chunk = chunk;
+    Ok(result)
+}
+
 pub(crate) fn make_delete_options(
     env: &mut Env<'_>,
     options: &JObject,

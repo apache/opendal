@@ -35,6 +35,14 @@ schemes are unchanged. For S3 access to Swift and lakeFS the URI authority
 names the bucket. The native URIs identify the endpoint there. R2, OCI and
 Supabase retain their own schemes and features.
 
+## Remove `raw::OpList::concurrent`
+
+OpenDAL removes `raw::OpList::concurrent` from `opendal::raw`
+(`opendal_core::raw`). It was deprecated in 0.53.2 as a no-op that always
+returned `0`. Remove any remaining calls and any branch that requires a nonzero
+result, or use `0` if the old constant is needed. Applications that use only
+`Operator` need no code changes.
+
 ## Build operation options from defaults
 
 In Rust 0.61, all operation options in `opendal::options`, including

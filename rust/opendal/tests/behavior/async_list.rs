@@ -203,7 +203,7 @@ pub async fn test_list_with_resume_token_versions(
     fixture: &mut Fixture,
 ) -> Result<()> {
     let path = format!("{}é:key", fixture.new_dir_path());
-    fixture.defer(cleanup_resume_versions(op.clone(), path.clone()));
+    fixture.defer(cleanup_file_versions(op.clone(), path.clone()));
     for value in ["a", "b", "c"] {
         op.write(&path, value).await?;
     }
@@ -226,7 +226,7 @@ pub async fn test_list_with_resume_token_versions(
     Ok(())
 }
 
-async fn cleanup_resume_versions(op: Operator, path: String) -> Result<()> {
+async fn cleanup_file_versions(op: Operator, path: String) -> Result<()> {
     for entry in op.list_with(&path).versions(true).await? {
         if entry.path() == path {
             let version = entry
@@ -933,7 +933,13 @@ pub async fn test_list_files_with_versions(op: Operator, fixture: &mut Fixture) 
 pub async fn test_list_files_with_deleted(op: Operator, fixture: &mut Fixture) -> Result<()> {
     let parent = fixture.new_dir_path();
     let file_name = uuid::Uuid::new_v4().to_string();
-    let file_path = fixture.track(format!("{parent}{file_name}"));
+    let file_path = format!("{parent}{file_name}");
+    let is_gcs = op.info().scheme() == "gcs";
+    if is_gcs {
+        fixture.defer(cleanup_file_versions(op.clone(), file_path.clone()));
+    } else {
+        fixture.track(file_path.clone());
+    }
     op.write(file_path.as_str(), "1").await?;
 
     // List with deleted should include self too.
@@ -945,7 +951,7 @@ pub async fn test_list_files_with_deleted(op: Operator, fixture: &mut Fixture) -
     );
 
     op.write(file_path.as_str(), "2").await?;
-    let gcs_generation = if op.info().scheme() == "gcs" {
+    let gcs_generation = if is_gcs {
         let metadata = op.stat(&file_path).await?;
         Some(metadata.version().expect("GCS generation").to_string())
     } else {
@@ -953,7 +959,6 @@ pub async fn test_list_files_with_deleted(op: Operator, fixture: &mut Fixture) -
     };
     op.delete(file_path.as_str()).await?;
 
-    let mut gcs_archives = Vec::new();
     if let Some(generation) = &gcs_generation {
         // A versioned GCS bucket archives a name-deleted generation. Delete
         // it explicitly only when the ordinary version listing still finds it.
@@ -962,8 +967,6 @@ pub async fn test_list_files_with_deleted(op: Operator, fixture: &mut Fixture) -
                 let version = entry.metadata().version().expect("GCS generation");
                 if version == generation {
                     op.delete_with(&file_path).version(version).await?;
-                } else {
-                    gcs_archives.push(version.to_string());
                 }
             }
         }
@@ -983,9 +986,6 @@ pub async fn test_list_files_with_deleted(op: Operator, fixture: &mut Fixture) -
         1,
         "deleted file should be found and only have one"
     );
-    for version in gcs_archives {
-        op.delete_with(&file_path).version(&version).await?;
-    }
 
     Ok(())
 }

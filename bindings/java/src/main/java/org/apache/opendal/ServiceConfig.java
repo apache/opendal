@@ -4773,14 +4773,10 @@ public interface ServiceConfig {
          */
         public final Boolean disableConfigLoad;
         /**
-         * <p>endpoint of this backend.</p>
-         * <p>Endpoint must be full uri, e.g.</p>
-         * <ul>
-         * <li>TOS: <code>https://tos-cn-beijing.volces.com</code></li>
-         * <li>TOS with region: <code>https://tos-{region}.volces.com</code></li>
-         * </ul>
-         * <p>If user inputs endpoint without scheme like &quot;tos-cn-beijing.volces.com&quot;, we
-         * will prepend &quot;https://&quot; before it.</p>
+         * <p>The TOS endpoint.</p>
+         * <p>Requests and presigned URLs use HTTPS by default, including when the
+         * endpoint omits the scheme. An explicit <code>http://</code> uses plaintext HTTP.
+         * To keep TLS, change <code>http://</code> to <code>https://</code> before upgrading to Rust 0.61.</p>
          */
         public final String endpoint;
         /**

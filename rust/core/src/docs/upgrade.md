@@ -35,6 +35,20 @@ schemes are unchanged. For S3 access to Swift and lakeFS the URI authority
 names the bucket. The native URIs identify the endpoint there. R2, OCI and
 Supabase retain their own schemes and features.
 
+## Keep TLS for TOS requests and presigned URLs
+
+Before upgrading to Rust 0.61 or a binding built on it, replace `http://`
+with `https://` in native `tos` endpoints to keep TLS. Check builder calls,
+configuration maps and the `endpoint` option in `tos://` URIs.
+
+Rust 0.60.x used HTTPS even for `http://` endpoints. Rust 0.61 honors an
+explicit `http://` and sends requests in plaintext. Anyone on the network
+path can read or modify traffic, including object data and authorization
+headers. Newly generated presigned URLs also use HTTP and can expose access
+to the signed operation. Endpoints with `https://`, bare hostnames and
+automatically generated regional endpoints continue to use HTTPS. This
+change does not affect the S3-compatible API.
+
 ## Remove `raw::OpList::concurrent`
 
 OpenDAL removes `raw::OpList::concurrent` from `opendal::raw`

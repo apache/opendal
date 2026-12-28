@@ -74,14 +74,11 @@ impl TosBuilder {
         self
     }
 
-    /// Set endpoint of this backend.
+    /// Set the TOS endpoint.
     ///
-    /// Endpoint must be full uri, e.g.
-    /// - TOS: `https://tos-cn-beijing.volces.com`
-    /// - TOS with region: `https://tos-{region}.volces.com`
-    ///
-    /// If user inputs endpoint without scheme like "tos-cn-beijing.volces.com", we
-    /// will prepend "https://" before it.
+    /// Requests and presigned URLs use HTTPS by default, including when the
+    /// endpoint omits the scheme. An explicit `http://` uses plaintext HTTP.
+    /// To keep TLS, change `http://` to `https://` before upgrading to Rust 0.61.
     pub fn endpoint(mut self, endpoint: &str) -> Self {
         if !endpoint.is_empty() {
             self.config.endpoint = Some(endpoint.trim_end_matches('/').to_string());
@@ -148,19 +145,23 @@ impl Builder for TosBuilder {
     type Config = TosConfig;
 
     fn build(self) -> Result<impl Service> {
-        let mut config = self.config;
+        let config = self.config;
         let region = config
             .region
             .clone()
             .unwrap_or_else(|| "cn-beijing".to_string());
 
-        if config.endpoint.is_none() {
-            config.endpoint = Some(format!("https://tos-{}.volces.com", region));
-        }
-
-        let endpoint = config.endpoint.clone().unwrap();
+        let endpoint = config
+            .endpoint
+            .unwrap_or_else(|| format!("tos-{region}.volces.com"));
         validate_http_endpoint(&endpoint)?;
-        let bucket = config.bucket.clone();
+        let bucket = config.bucket;
+        let (scheme, domain) = match endpoint.split_once("://") {
+            Some((scheme, rest)) if scheme.eq_ignore_ascii_case("http") => ("http", rest),
+            Some((scheme, rest)) if scheme.eq_ignore_ascii_case("https") => ("https", rest),
+            _ => ("https", endpoint.as_str()),
+        };
+        let endpoint = format!("{scheme}://{bucket}.{domain}");
         let root = normalize_root(&config.root.clone().unwrap_or_default());
 
         let ctx = opendal_core::raw::reqsign_context()
@@ -229,21 +230,11 @@ impl Builder for TosBuilder {
             .with_stat_with_if_modified_since(true)
             .with_stat_with_if_unmodified_since(true);
 
-        // Extract domain from endpoint, removing http:// or https:// prefix
-        let endpoint_domain = if let Some(stripped) = endpoint.strip_prefix("http://") {
-            stripped
-        } else if let Some(stripped) = endpoint.strip_prefix("https://") {
-            stripped
-        } else {
-            &endpoint
-        };
-
         let core = TosCore {
             info,
             capability,
             bucket,
-            endpoint: endpoint.clone(),
-            endpoint_domain: endpoint_domain.to_string(),
+            endpoint,
             root,
             skip_signature: config.skip_signature,
             sign_ctx: ctx,
@@ -631,6 +622,46 @@ mod tests {
         parts.headers[http::header::AUTHORIZATION]
             .to_str()
             .expect("authorization must be valid header value")
+    }
+
+    #[test]
+    fn request_and_presign_use_endpoint_scheme() {
+        for (endpoint, scheme, authority) in [
+            ("http://example.com:8080", "http", "bucket.example.com:8080"),
+            ("HtTp://example.com", "http", "bucket.example.com"),
+            ("https://example.com", "https", "bucket.example.com"),
+            ("HTTPS://example.com:443", "https", "bucket.example.com:443"),
+            ("example.com:8443", "https", "bucket.example.com:8443"),
+            ("", "https", "bucket.tos-cn-beijing.volces.com"),
+        ] {
+            let core = build_core(
+                TosBuilder::default()
+                    .bucket("bucket")
+                    .endpoint(endpoint)
+                    .access_key_id("test-ak")
+                    .secret_access_key("test-sk")
+                    .disable_config_load(),
+            );
+            let parts = sign_with_env(&core, HashMap::new()).unwrap();
+            let backend = TosBackend { core };
+            let args = OpPresign::new(OpStat::default(), std::time::Duration::from_secs(60));
+            let presigned = poll_once(backend.presign(&OperationContext::new(), "test", args))
+                .unwrap()
+                .into_presigned_request();
+            assert_eq!(parts.headers[http::header::HOST], authority);
+            for uri in [&parts.uri, presigned.uri()] {
+                assert_eq!(uri.scheme_str(), Some(scheme), "{endpoint}");
+                assert_eq!(uri.authority().unwrap().as_str(), authority);
+                assert_eq!(uri.path(), "/test");
+            }
+            assert!(
+                presigned
+                    .uri()
+                    .query()
+                    .unwrap()
+                    .contains("X-Tos-Signature=")
+            );
+        }
     }
 
     #[test]

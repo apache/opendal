@@ -1127,7 +1127,7 @@ export interface TosConfig {
   bucket: string
   /** Disable config load so that opendal will not load config from environment. For examples: - envs like `VOLCENGINE_ACCESS_KEY_ID` */
   disableConfigLoad?: boolean
-  /** endpoint of this backend. Endpoint must be full uri, e.g. - TOS: `https://tos-cn-beijing.volces.com` - TOS with region: `https://tos-{region}.volces.com` If user inputs endpoint without scheme like "tos-cn-beijing.volces.com", we will prepend "https://" before it. */
+  /** The TOS endpoint. Requests and presigned URLs use HTTPS by default, including when the endpoint omits the scheme. An explicit `http://` uses plaintext HTTP. To keep TLS, change `http://` to `https://` before upgrading to Rust 0.61. */
   endpoint?: string
   /** Region represent the signing region of this endpoint. Required if endpoint is not provided. - If region is set, we will take user's input first. - If not, we will try to load it from environment. - If still not set, default to `cn-beijing`. */
   region?: string

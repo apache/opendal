@@ -7740,12 +7740,16 @@ dependencies = [
 name = "opendal-service-etcd"
 version = "0.60.0"
 dependencies = [
+ "anyhow",
  "asyncband 0.9.0",
  "etcd-client",
+ "futures",
+ "libtest-mimic",
  "opendal-core",
  "serde",
  "tokio",
  "tonic",
+ "uuid",
 ]
 
 [[package]]

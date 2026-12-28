@@ -786,13 +786,9 @@ mod tests {
         // C# sends a count of 1 where core defaults to 0; core reads both as
         // no concurrency.
         let options = read_options(&OpendalReadOptions::default()).unwrap();
-        assert_eq!(
-            options,
-            opendal::options::ReadOptions {
-                concurrent: 1,
-                ..Default::default()
-            }
-        );
+        let mut expected = opendal::options::ReadOptions::default();
+        expected.concurrent = 1;
+        assert_eq!(options, expected);
     }
 
     #[test]

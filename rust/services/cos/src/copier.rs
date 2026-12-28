@@ -99,11 +99,9 @@ impl CosCopier {
             return Ok(source);
         }
 
-        let args = options::StatOptions {
-            version: self.args.source_version().map(str::to_owned),
-            ..Default::default()
-        }
-        .into();
+        let mut options = options::StatOptions::default();
+        options.version = self.args.source_version().map(str::to_owned);
+        let args = options.into();
         let resp = self
             .core
             .cos_head_object(&self.ctx, &self.from, &args)

@@ -127,27 +127,21 @@ mod tests {
             assert!(matches!(result, Err(error) if error.kind() == ErrorKind::Unsupported));
         }
         let result = op
-            .presign_write_options(
-                "test",
-                Duration::from_secs(60),
-                options::WriteOptions {
-                    checksum: Some(crc64nvme.into()),
-                    ..Default::default()
-                },
-            )
+            .presign_write_options("test", Duration::from_secs(60), {
+                let mut options = options::WriteOptions::default();
+                options.checksum = Some(crc64nvme.into());
+                options
+            })
             .await;
         assert!(matches!(result, Err(error) if error.kind() == ErrorKind::Unsupported));
 
         let crc32c = Checksum::new(ChecksumAlgo::Crc32c, [0xe3, 0x06, 0x92, 0x83]);
         let presigned = op
-            .presign_write_options(
-                "test",
-                Duration::from_secs(60),
-                options::WriteOptions {
-                    checksum: Some(crc32c.into()),
-                    ..Default::default()
-                },
-            )
+            .presign_write_options("test", Duration::from_secs(60), {
+                let mut options = options::WriteOptions::default();
+                options.checksum = Some(crc32c.into());
+                options
+            })
             .await?;
         assert_eq!(presigned.header()["x-amz-checksum-crc32c"], "4waSgw==");
         assert_eq!(presigned.header()["x-amz-sdk-checksum-algorithm"], "CRC32C");

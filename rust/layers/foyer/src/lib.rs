@@ -1450,11 +1450,9 @@ mod tests {
             .apply_service(source);
         let ctx = service_context(&service);
 
-        let (_, args, _) = options::ReadOptions {
-            version: Some("v1".to_owned()),
-            ..Default::default()
-        }
-        .into();
+        let mut options = options::ReadOptions::default();
+        options.version = Some("v1".to_owned());
+        let (_, args, _) = options.into();
         let reader = service.read(&ctx, "test", args).unwrap();
         let (_, mut stream) = reader.open(BytesRange::new(0, None)).await.unwrap();
         stream.read_all().await.unwrap();
@@ -1472,11 +1470,9 @@ mod tests {
     }
 
     fn conditional_read_args(if_match: &str) -> OpRead {
-        let (_, args, _) = options::ReadOptions {
-            if_match: Some(if_match.to_owned()),
-            ..Default::default()
-        }
-        .into();
+        let mut options = options::ReadOptions::default();
+        options.if_match = Some(if_match.to_owned());
+        let (_, args, _) = options.into();
         args
     }
 

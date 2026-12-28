@@ -583,25 +583,21 @@ pub async fn test_writer_copy_from_interleaved(op: Operator) -> Result<()> {
     writer.write("header").await?;
     writer.copy_from(&source_path, 1024_u64..2048).await?;
     writer
-        .copy_from_options(
-            &source_path,
-            options::ReadOptions {
-                range: (2048_u64..14 * 1024 * 1024).into(),
-                if_match: source_if_match.clone(),
-                ..Default::default()
-            },
-        )
+        .copy_from_options(&source_path, {
+            let mut options = options::ReadOptions::default();
+            options.range = (2048_u64..14 * 1024 * 1024).into();
+            options.if_match = source_if_match.clone();
+            options
+        })
         .await?;
     writer.write("footer").await?;
     writer
-        .copy_from_options(
-            &source_path,
-            options::ReadOptions {
-                range: (15 * 1024 * 1024_u64..).into(),
-                if_match: source_if_match,
-                ..Default::default()
-            },
-        )
+        .copy_from_options(&source_path, {
+            let mut options = options::ReadOptions::default();
+            options.range = (15 * 1024 * 1024_u64..).into();
+            options.if_match = source_if_match;
+            options
+        })
         .await?;
     writer.close().await?;
 
@@ -648,15 +644,13 @@ pub async fn test_writer_copy_from_mismatched_if_match_preserves_target(
         .concurrent(2)
         .await?;
     let result = writer
-        .copy_from_options(
-            &source_path,
-            options::ReadOptions {
-                range: (0_u64..size as u64).into(),
-                // A well-formed ETag that cannot match the written source object.
-                if_match: Some("\"00000000000000000000000000000000\"".to_string()),
-                ..Default::default()
-            },
-        )
+        .copy_from_options(&source_path, {
+            let mut options = options::ReadOptions::default();
+            options.range = (0_u64..size as u64).into();
+            // A well-formed ETag that cannot match the written source object.
+            options.if_match = Some("\"00000000000000000000000000000000\"".to_string());
+            options
+        })
         .await;
 
     // The copy error can surface at `copy_from` or at the `close` that collects
@@ -1200,10 +1194,8 @@ pub async fn test_write_if_not_changed(op: Operator) -> Result<()> {
     op.write(&path, initial).await?;
     let expected = op.stat(&path).await?;
 
-    let mut conflicting = options::WriteOptions {
-        if_not_changed: Some(expected.clone()),
-        ..Default::default()
-    };
+    let mut conflicting = options::WriteOptions::default();
+    conflicting.if_not_changed = Some(expected.clone());
     let mut matching = conflicting.clone();
     if cap.write_with_if_version_match() {
         let version = expected.version().expect("version must exist");

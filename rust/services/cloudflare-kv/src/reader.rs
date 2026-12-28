@@ -216,10 +216,9 @@ mod tests {
     async fn conditional_read_handles_error_or_missing_metadata_without_panic() {
         tokio::time::timeout(Duration::from_secs(5), async {
             let backend = test_backend();
-            let (_, args, _) = <(BytesRange, OpRead, OpReader)>::from(options::ReadOptions {
-                if_match: Some("etag-1".to_string()),
-                ..Default::default()
-            });
+            let mut options = options::ReadOptions::default();
+            options.if_match = Some("etag-1".to_string());
+            let (_, args, _) = <(BytesRange, OpRead, OpReader)>::from(options);
 
             // success: false with result: null must return Err instead of panicking.
             let ctx = OperationContext::default().with_http_transport(HttpTransporter::new(

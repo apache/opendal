@@ -184,17 +184,16 @@ mod option_tests {
             let glob = CString::new("**/*.txt").unwrap();
             opendal_list_options::opendal_list_options_set_glob(opts, glob.as_ptr());
             drop(glob);
-            assert_eq!(
-                (*opts).to_core(),
-                options::ListOptions {
-                    recursive: true,
-                    limit: Some(2),
-                    start_after: Some("dir/a".to_string()),
-                    versions: true,
-                    deleted: true,
-                    glob: Some("**/*.txt".to_string()),
-                }
-            );
+            assert_eq!((*opts).to_core(), {
+                let mut options = options::ListOptions::default();
+                options.recursive = true;
+                options.limit = Some(2);
+                options.start_after = Some("dir/a".to_string());
+                options.versions = true;
+                options.deleted = true;
+                options.glob = Some("**/*.txt".to_string());
+                options
+            });
 
             opendal_list_options::opendal_list_options_set_glob(opts, std::ptr::null());
             assert_eq!((*opts).to_core().glob, None);
@@ -243,24 +242,22 @@ mod option_tests {
                 content_disposition.as_ptr(),
             );
             opendal_stat_options::opendal_stat_options_set_checksum(opts, true);
-            assert_eq!(
-                (*opts).to_core().unwrap(),
-                options::StatOptions {
-                    version: Some("v1".to_string()),
-                    if_match: Some("\"m\"".to_string()),
-                    if_none_match: Some("\"n\"".to_string()),
-                    if_version_match: Some("v2".to_string()),
-                    if_version_not_match: Some("v3".to_string()),
-                    if_modified_since: Some(
-                        Timestamp::from_millisecond(1_700_000_000_123).unwrap()
-                    ),
-                    if_unmodified_since: Some(Timestamp::from_millisecond(-1).unwrap()),
-                    override_content_type: Some("text/plain".to_string()),
-                    override_cache_control: Some("no-cache".to_string()),
-                    override_content_disposition: Some("attachment".to_string()),
-                    checksum: true,
-                }
-            );
+            assert_eq!((*opts).to_core().unwrap(), {
+                let mut options = options::StatOptions::default();
+                options.version = Some("v1".to_string());
+                options.if_match = Some("\"m\"".to_string());
+                options.if_none_match = Some("\"n\"".to_string());
+                options.if_version_match = Some("v2".to_string());
+                options.if_version_not_match = Some("v3".to_string());
+                options.if_modified_since =
+                    Some(Timestamp::from_millisecond(1_700_000_000_123).unwrap());
+                options.if_unmodified_since = Some(Timestamp::from_millisecond(-1).unwrap());
+                options.override_content_type = Some("text/plain".to_string());
+                options.override_cache_control = Some("no-cache".to_string());
+                options.override_content_disposition = Some("attachment".to_string());
+                options.checksum = true;
+                options
+            });
 
             opendal_stat_options::opendal_stat_options_set_checksum(opts, false);
             assert!(!(*opts).to_core().unwrap().checksum);
@@ -285,7 +282,11 @@ mod option_tests {
             assert_eq!((*opts).to_core(), options::DeleterOptions::default());
             for concurrent in [1, 4, 0] {
                 opendal_deleter_options::opendal_deleter_options_set_concurrent(opts, concurrent);
-                assert_eq!((*opts).to_core(), options::DeleterOptions { concurrent });
+                assert_eq!((*opts).to_core(), {
+                    let mut options = options::DeleterOptions::default();
+                    options.concurrent = concurrent;
+                    options
+                });
                 let mut deleter = std::ptr::null_mut();
                 let err = opendal_operator_deleter_with_options(
                     &*op,
@@ -321,13 +322,12 @@ mod option_tests {
             opendal_restore_options::opendal_restore_options_set_version(opts, version.as_ptr());
             drop(version);
             opendal_restore_options::opendal_restore_options_set_if_not_exists(opts, true);
-            assert_eq!(
-                (*opts).to_core(),
-                options::RestoreOptions {
-                    version: Some("v1".to_owned()),
-                    if_not_exists: true,
-                }
-            );
+            assert_eq!((*opts).to_core(), {
+                let mut options = options::RestoreOptions::default();
+                options.version = Some("v1".to_owned());
+                options.if_not_exists = true;
+                options
+            });
             opendal_restore_options::opendal_restore_options_set_version(opts, c"".as_ptr());
             assert_eq!((*opts).to_core().version.as_deref(), Some(""));
             opendal_restore_options::opendal_restore_options_set_version(opts, std::ptr::null());
@@ -362,18 +362,17 @@ mod option_tests {
                 opts,
                 c"v3".as_ptr(),
             );
-            assert_eq!(
-                (*opts).to_core(),
-                options::DeleteOptions {
-                    version: Some("v1".to_string()),
-                    recursive: true,
-                    if_match: Some("\"a\"".to_string()),
-                    if_none_match: Some("\"b\"".to_string()),
-                    if_version_match: Some("v2".to_string()),
-                    if_version_not_match: Some("v3".to_string()),
-                    if_not_changed: None,
-                }
-            );
+            assert_eq!((*opts).to_core(), {
+                let mut options = options::DeleteOptions::default();
+                options.version = Some("v1".to_string());
+                options.recursive = true;
+                options.if_match = Some("\"a\"".to_string());
+                options.if_none_match = Some("\"b\"".to_string());
+                options.if_version_match = Some("v2".to_string());
+                options.if_version_not_match = Some("v3".to_string());
+                options.if_not_changed = None;
+                options
+            });
 
             opendal_delete_options::opendal_delete_options_set_recursive(opts, false);
             assert!(!(*opts).to_core().recursive);
@@ -429,29 +428,27 @@ mod option_tests {
                 opts,
                 content_disposition.as_ptr(),
             );
-            assert_eq!(
-                (*opts).to_core().unwrap(),
-                options::ReadOptions {
-                    range: BytesRange::new(2, Some(3)),
-                    limit: Some((1 << 32) + 3),
-                    version: Some("v1".to_string()),
-                    if_match: Some("\"m\"".to_string()),
-                    if_none_match: Some("\"n\"".to_string()),
-                    if_version_match: Some("v2".to_string()),
-                    if_version_not_match: Some("v3".to_string()),
-                    if_modified_since: Some(
-                        Timestamp::from_millisecond(1_700_000_000_123).unwrap()
-                    ),
-                    if_unmodified_since: Some(Timestamp::from_millisecond(-1).unwrap()),
-                    content_length_hint: Some(4096),
-                    concurrent: 4,
-                    chunk: Some(1024),
-                    override_content_type: Some("text/plain".to_string()),
-                    override_cache_control: Some("no-cache".to_string()),
-                    override_content_disposition: Some("attachment".to_string()),
-                    checksum: false,
-                }
-            );
+            assert_eq!((*opts).to_core().unwrap(), {
+                let mut options = options::ReadOptions::default();
+                options.range = BytesRange::new(2, Some(3));
+                options.limit = Some((1 << 32) + 3);
+                options.version = Some("v1".to_string());
+                options.if_match = Some("\"m\"".to_string());
+                options.if_none_match = Some("\"n\"".to_string());
+                options.if_version_match = Some("v2".to_string());
+                options.if_version_not_match = Some("v3".to_string());
+                options.if_modified_since =
+                    Some(Timestamp::from_millisecond(1_700_000_000_123).unwrap());
+                options.if_unmodified_since = Some(Timestamp::from_millisecond(-1).unwrap());
+                options.content_length_hint = Some(4096);
+                options.concurrent = 4;
+                options.chunk = Some(1024);
+                options.override_content_type = Some("text/plain".to_string());
+                options.override_cache_control = Some("no-cache".to_string());
+                options.override_content_disposition = Some("attachment".to_string());
+                options.checksum = false;
+                options
+            });
 
             // A range from an offset has no length, and a zero chunk or
             // content length hint is still set.
@@ -515,25 +512,23 @@ mod option_tests {
             opendal_reader_options::opendal_reader_options_set_concurrent(opts, 4);
             opendal_reader_options::opendal_reader_options_set_chunk(opts, 1024);
             opendal_reader_options::opendal_reader_options_set_prefetch(opts, 3);
-            assert_eq!(
-                (*opts).to_core().unwrap(),
-                options::ReaderOptions {
-                    version: Some("v1".to_string()),
-                    if_match: Some("\"m\"".to_string()),
-                    if_none_match: Some("\"n\"".to_string()),
-                    if_version_match: Some("v2".to_string()),
-                    if_version_not_match: Some("v3".to_string()),
-                    if_modified_since: Some(
-                        Timestamp::from_millisecond(1_700_000_000_123).unwrap()
-                    ),
-                    if_unmodified_since: Some(Timestamp::from_millisecond(-1).unwrap()),
-                    content_length_hint: Some(4096),
-                    concurrent: 4,
-                    chunk: Some(1024),
-                    prefetch: 3,
-                    checksum: false,
-                }
-            );
+            assert_eq!((*opts).to_core().unwrap(), {
+                let mut options = options::ReaderOptions::default();
+                options.version = Some("v1".to_string());
+                options.if_match = Some("\"m\"".to_string());
+                options.if_none_match = Some("\"n\"".to_string());
+                options.if_version_match = Some("v2".to_string());
+                options.if_version_not_match = Some("v3".to_string());
+                options.if_modified_since =
+                    Some(Timestamp::from_millisecond(1_700_000_000_123).unwrap());
+                options.if_unmodified_since = Some(Timestamp::from_millisecond(-1).unwrap());
+                options.content_length_hint = Some(4096);
+                options.concurrent = 4;
+                options.chunk = Some(1024);
+                options.prefetch = 3;
+                options.checksum = false;
+                options
+            });
 
             // A zero chunk or content length hint is still set.
             opendal_reader_options::opendal_reader_options_set_chunk(opts, 0);
@@ -608,26 +603,24 @@ mod option_tests {
                 pairs.as_ptr(),
                 pairs.len(),
             );
-            assert_eq!(
-                (*opts).to_core(),
-                options::WriteOptions {
-                    append: true,
-                    cache_control: Some("max-age=60".to_string()),
-                    content_type: Some("text/plain".to_string()),
-                    content_disposition: Some("attachment".to_string()),
-                    content_encoding: Some("gzip".to_string()),
-                    content_language: Some("fr-CA, en".to_string()),
-                    user_metadata: Some(HashMap::from([("a".to_string(), "2".to_string())])),
-                    if_match: Some("\"m\"".to_string()),
-                    if_none_match: Some("\"n\"".to_string()),
-                    if_version_match: Some("v1".to_string()),
-                    if_version_not_match: Some("v2".to_string()),
-                    if_not_exists: true,
-                    concurrent: 4,
-                    chunk: Some(1024),
-                    ..Default::default()
-                }
-            );
+            assert_eq!((*opts).to_core(), {
+                let mut options = options::WriteOptions::default();
+                options.append = true;
+                options.cache_control = Some("max-age=60".to_string());
+                options.content_type = Some("text/plain".to_string());
+                options.content_disposition = Some("attachment".to_string());
+                options.content_encoding = Some("gzip".to_string());
+                options.content_language = Some("fr-CA, en".to_string());
+                options.user_metadata = Some(HashMap::from([("a".to_string(), "2".to_string())]));
+                options.if_match = Some("\"m\"".to_string());
+                options.if_none_match = Some("\"n\"".to_string());
+                options.if_version_match = Some("v1".to_string());
+                options.if_version_not_match = Some("v2".to_string());
+                options.if_not_exists = true;
+                options.concurrent = 4;
+                options.chunk = Some(1024);
+                options
+            });
 
             for nanos in [1, u64::MAX, 0] {
                 opendal_write_options::opendal_write_options_set_expires(opts, nanos);
@@ -704,28 +697,26 @@ mod option_tests {
                 pairs.as_ptr(),
                 pairs.len(),
             );
-            assert_eq!(
-                (*opts).to_core(),
-                options::CopyOptions {
-                    if_not_exists: true,
-                    if_match: Some("\"m\"".to_string()),
-                    source_version: Some("v1".to_string()),
-                    replace_metadata: true,
-                    user_metadata: Some(HashMap::from([(
-                        "channel".to_string(),
-                        "stable".to_string()
-                    )])),
-                    source_content_length_hint: Some(4096),
-                    concurrent: 4,
-                    chunk: Some(1024),
-                    if_none_match: Some("\"b\"".to_string()),
-                    if_version_match: Some("v2".to_string()),
-                    if_version_not_match: Some("v3".to_string()),
-                    content_type: Some("text/html".to_string()),
-                    content_language: Some("fr-CA".to_string()),
-                    ..Default::default()
-                }
-            );
+            assert_eq!((*opts).to_core(), {
+                let mut options = options::CopyOptions::default();
+                options.if_not_exists = true;
+                options.if_match = Some("\"m\"".to_string());
+                options.source_version = Some("v1".to_string());
+                options.replace_metadata = true;
+                options.user_metadata = Some(HashMap::from([(
+                    "channel".to_string(),
+                    "stable".to_string(),
+                )]));
+                options.source_content_length_hint = Some(4096);
+                options.concurrent = 4;
+                options.chunk = Some(1024);
+                options.if_none_match = Some("\"b\"".to_string());
+                options.if_version_match = Some("v2".to_string());
+                options.if_version_not_match = Some("v3".to_string());
+                options.content_type = Some("text/html".to_string());
+                options.content_language = Some("fr-CA".to_string());
+                options
+            });
 
             opendal_copy_options::opendal_copy_options_set_user_metadata(opts, pairs.as_ptr(), 0);
             assert_eq!((*opts).to_core().user_metadata, Some(HashMap::new()));

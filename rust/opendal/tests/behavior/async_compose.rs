@@ -250,13 +250,11 @@ pub async fn test_compose_with_source_if_not_changed(op: Operator) -> Result<()>
     let unrelated = op.stat(&other).await?;
 
     op.compose(
-        [(
-            source.as_str(),
-            options::ComposeSourceOptions {
-                if_not_changed: Some(expected),
-                ..Default::default()
-            },
-        )],
+        [(source.as_str(), {
+            let mut options = options::ComposeSourceOptions::default();
+            options.if_not_changed = Some(expected);
+            options
+        })],
         &target,
     )
     .await?;
@@ -265,13 +263,11 @@ pub async fn test_compose_with_source_if_not_changed(op: Operator) -> Result<()>
     assert_eq!(op.read(&source).await?.to_bytes().as_ref(), b"source");
 
     op.compose(
-        [(
-            source.as_str(),
-            options::ComposeSourceOptions {
-                if_not_changed: Some(unrelated),
-                ..Default::default()
-            },
-        )],
+        [(source.as_str(), {
+            let mut options = options::ComposeSourceOptions::default();
+            options.if_not_changed = Some(unrelated);
+            options
+        })],
         &rejected_target,
     )
     .await

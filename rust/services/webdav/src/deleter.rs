@@ -255,13 +255,11 @@ mod tests {
         for recursive in [false, true] {
             executor.reject_next.store(true, Ordering::Relaxed);
             let error = deleter
-                .delete((
-                    "rejected".to_string(),
-                    options::DeleteOptions {
-                        recursive,
-                        ..Default::default()
-                    },
-                ))
+                .delete(("rejected".to_string(), {
+                    let mut options = options::DeleteOptions::default();
+                    options.recursive = recursive;
+                    options
+                }))
                 .await
                 .unwrap_err();
             assert_eq!(error.message(), "executor rejected submission");

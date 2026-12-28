@@ -178,13 +178,11 @@ pub fn blocking_remove(operator: &mut Operator, path: Vec<&[u8]>) -> Result<(), 
 pub fn blocking_remove_all(operator: &mut Operator, path: &[u8]) -> Result<(), String> {
     use opendal::options::DeleteOptions;
     let path = parse_utf8(path, "path")?;
-    map_res_error(operator.0.delete_options(
-        path,
-        DeleteOptions {
-            recursive: true,
-            ..Default::default()
-        },
-    ))
+    map_res_error(operator.0.delete_options(path, {
+        let mut options = DeleteOptions::default();
+        options.recursive = true;
+        options
+    }))
 }
 
 #[ocaml::func]

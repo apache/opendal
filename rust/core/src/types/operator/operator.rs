@@ -183,14 +183,11 @@ use crate::*;
 ///         .await?;
 ///
 ///     // The same to:
-///     let bs = op
-///         .read_options("hello.txt", options::ReadOptions {
-///             range: (0..8 * 1024 * 1024).into(),
-///             chunk: Some(1024 * 1024),
-///             concurrent: 4,
-///             ..Default::default()
-///         })
-///         .await?;
+///     let mut options = options::ReadOptions::default();
+///     options.range = (0..8 * 1024 * 1024).into();
+///     options.chunk = Some(1024 * 1024);
+///     options.concurrent = 4;
+///     let bs = op.read_options("hello.txt", options).await?;
 ///
 ///     Ok(())
 /// }
@@ -532,12 +529,9 @@ impl Operator {
     /// use opendal_core::ErrorKind;
     /// #
     /// # async fn test(op: Operator) -> Result<()> {
-    /// let res = op
-    ///     .stat_options("test", options::StatOptions {
-    ///         if_match: Some("<etag>".to_string()),
-    ///         ..Default::default()
-    ///     })
-    ///     .await;
+    /// let mut options = options::StatOptions::default();
+    /// options.if_match = Some("<etag>".to_string());
+    /// let res = op.stat_options("test", options).await;
     /// if let Err(e) = res {
     ///     if e.kind() == ErrorKind::ConditionNotMatch {
     ///         println!("file exists, but etag mismatch")
@@ -712,12 +706,9 @@ impl Operator {
     /// # use opendal_core::Operator;
     /// use opendal_core::options;
     /// # async fn test(op: Operator) -> Result<()> {
-    /// let bs = op
-    ///     .read_options("path/to/file", options::ReadOptions {
-    ///         range: (0..10).into(),
-    ///         ..Default::default()
-    ///     })
-    ///     .await?;
+    /// let mut options = options::ReadOptions::default();
+    /// options.range = (0..10).into();
+    /// let bs = op.read_options("path/to/file", options).await?;
     /// # Ok(())
     /// # }
     /// ```
@@ -848,12 +839,9 @@ impl Operator {
     /// # use opendal_core::Operator;
     /// use opendal_core::options;
     /// # async fn test(op: Operator) -> Result<()> {
-    /// let r = op
-    ///     .reader_options("path/to/file", options::ReaderOptions {
-    ///         version: Some("version_id".to_string()),
-    ///         ..Default::default()
-    ///     })
-    ///     .await?;
+    /// let mut options = options::ReaderOptions::default();
+    /// options.version = Some("version_id".to_string());
+    /// let r = op.reader_options("path/to/file", options).await?;
     /// // Read the first 10 bytes of the file
     /// let data = r.read(0..10).await?;
     /// # Ok(())
@@ -1016,12 +1004,9 @@ impl Operator {
     /// use opendal_core::options;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
-    /// let _ = op
-    ///     .write_options("path/to/file", vec![0; 4096], options::WriteOptions {
-    ///         if_not_exists: true,
-    ///         ..Default::default()
-    ///     })
-    ///     .await?;
+    /// let mut options = options::WriteOptions::default();
+    /// options.if_not_exists = true;
+    /// let _ = op.write_options("path/to/file", vec![0; 4096], options).await?;
     /// # Ok(())
     /// # }
     /// ```
@@ -1193,16 +1178,10 @@ impl Operator {
     /// use bytes::Bytes;
     ///
     /// # async fn test(op: Operator) -> Result<()> {
-    /// let mut w = op
-    ///     .writer_options(
-    ///         "path/to/file",
-    ///         options::WriteOptions {
-    ///             chunk: Some(4 * 1024 * 1024),
-    ///             concurrent: 8,
-    ///           ..Default::default()
-    ///         },
-    ///     )
-    ///     .await?;
+    /// let mut options = options::WriteOptions::default();
+    /// options.chunk = Some(4 * 1024 * 1024);
+    /// options.concurrent = 8;
+    /// let mut w = op.writer_options("path/to/file", options).await?;
     /// w.write(vec![0; 4096]).await?;
     /// w.write(vec![1; 4096]).await?;
     /// w.close().await?;
@@ -1959,11 +1938,9 @@ impl Operator {
     /// use opendal_core::options;
     ///
     /// # async fn test(op: Operator, version: &str) -> Result<()> {
-    /// op.delete_options("path/to/file", options::DeleteOptions {
-    ///     version: Some(version.to_string()),
-    ///     ..Default::default()
-    /// })
-    /// .await?;
+    /// let mut options = options::DeleteOptions::default();
+    /// options.version = Some(version.to_string());
+    /// op.delete_options("path/to/file", options).await?;
     /// # Ok(())
     /// # }
     /// ```
@@ -2303,12 +2280,9 @@ impl Operator {
     /// use opendal_core::EntryMode;
     /// use opendal_core::Operator;
     /// # async fn test(op: Operator) -> Result<()> {
-    /// let mut entries = op
-    ///     .list_options("path/to/prefix", options::ListOptions {
-    ///         recursive: true,
-    ///         ..Default::default()
-    ///     })
-    ///     .await?;
+    /// let mut options = options::ListOptions::default();
+    /// options.recursive = true;
+    /// let mut entries = op.list_options("path/to/prefix", options).await?;
     /// for entry in entries {
     ///     match entry.metadata().mode() {
     ///         EntryMode::FILE => {
@@ -2448,12 +2422,9 @@ impl Operator {
     /// use opendal_core::EntryMode;
     /// use opendal_core::Operator;
     /// # async fn test(op: Operator) -> Result<()> {
-    /// let mut lister = op
-    ///     .lister_options("path/to/dir/", options::ListOptions {
-    ///         recursive: true,
-    ///         ..Default::default()
-    ///     })
-    ///     .await?;
+    /// let mut options = options::ListOptions::default();
+    /// options.recursive = true;
+    /// let mut lister = op.lister_options("path/to/dir/", options).await?;
     /// while let Some(mut entry) = lister.try_next().await? {
     ///     match entry.metadata().mode() {
     ///         EntryMode::FILE => {
@@ -2562,14 +2533,11 @@ impl Operator {
     /// use std::time::Duration;
     ///
     /// async fn test(op: Operator) -> Result<()> {
-    ///     let signed_req = op.presign_stat_options(
-    ///         "test",
-    ///         Duration::from_secs(3600),
-    ///         options::StatOptions {
-    ///             if_match: Some("<etag>".to_string()),
-    ///             ..Default::default()
-    ///         }
-    ///     ).await?;
+    ///     let mut options = options::StatOptions::default();
+    ///     options.if_match = Some("<etag>".to_string());
+    ///     let signed_req = op
+    ///         .presign_stat_options("test", Duration::from_secs(3600), options)
+    ///         .await?;
     ///     let req: http::Request<()> = signed_req.into();
     ///
     /// #    Ok(())
@@ -2695,14 +2663,11 @@ impl Operator {
     /// use std::time::Duration;
     ///
     /// async fn test(op: Operator) -> Result<()> {
-    ///     let signed_req = op.presign_read_options(
-    ///         "file",
-    ///         Duration::from_secs(3600),
-    ///         options::ReadOptions {
-    ///             override_content_disposition: Some("attachment; filename=\"othertext.txt\"".to_string()),
-    ///             ..Default::default()
-    ///         }
-    ///     ).await?;
+    ///     let mut options = options::ReadOptions::default();
+    ///     options.override_content_disposition = Some("attachment; filename=\"othertext.txt\"".to_string());
+    ///     let signed_req = op
+    ///         .presign_read_options("file", Duration::from_secs(3600), options)
+    ///         .await?;
     ///     let req: http::Request<()> = signed_req.into();
     ///
     /// #    Ok(())
@@ -2831,16 +2796,13 @@ impl Operator {
     /// use std::time::Duration;
     ///
     /// async fn test(op: Operator) -> Result<()> {
-    ///     let signed_req = op.presign_write_options(
-    ///         "file",
-    ///         Duration::from_secs(3600),
-    ///         options::WriteOptions {
-    ///             content_type: Some("application/json".to_string()),
-    ///             cache_control: Some("max-age=3600".to_string()),
-    ///             if_not_exists: true,
-    ///             ..Default::default()
-    ///         }
-    ///     ).await?;
+    ///     let mut options = options::WriteOptions::default();
+    ///     options.content_type = Some("application/json".to_string());
+    ///     options.cache_control = Some("max-age=3600".to_string());
+    ///     options.if_not_exists = true;
+    ///     let signed_req = op
+    ///         .presign_write_options("file", Duration::from_secs(3600), options)
+    ///         .await?;
     ///     let req: http::Request<()> = signed_req.into();
     ///
     /// #    Ok(())
@@ -2949,13 +2911,9 @@ impl Operator {
     /// use std::time::Duration;
     ///
     /// async fn test(op: Operator) -> Result<()> {
-    ///     let signed_req = op.presign_delete_options(
-    ///         "path/to/file",
-    ///         Duration::from_secs(3600),
-    ///         options::DeleteOptions {
-    ///             ..Default::default()
-    ///         }
-    ///     ).await?;
+    ///     let signed_req = op
+    ///         .presign_delete_options("path/to/file", Duration::from_secs(3600), options::DeleteOptions::default())
+    ///         .await?;
     ///     let req: http::Request<()> = signed_req.into();
     ///
     /// #    Ok(())

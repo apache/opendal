@@ -1276,7 +1276,7 @@ struct OptionsField {
     doc: Vec<String>,
 }
 
-/// One field of the core options literal that the conversion builds.
+/// One assignment to a core options field.
 #[derive(Serialize)]
 struct OptionsConversion {
     name: String,
@@ -1408,9 +1408,7 @@ fn render_options(
         );
     }
 
-    // List every core field instead of ending with `..Default::default()`, so
-    // a new core field fails to compile in the binding until this file is
-    // regenerated, and the regenerated conversion shows it as unexposed.
+    // Keep unexposed fields visible in the generated conversion.
     let exposed = |core: &str| options.fields.iter().find(|&&(name, ..)| name == core);
     let mut conversions = Vec::with_capacity(core.fields.len());
     for field in &core.fields {
@@ -1424,17 +1422,12 @@ fn render_options(
             expr,
         });
     }
-    // The fields that the core options parser skips have no default in this
-    // list, so the conversion ends with `..Default::default()` unless JS
-    // exposes each of them.
-    let mut has_unmirrored_fields = false;
     for field in &core.unmirrored {
-        match exposed(&field.name) {
-            Some(&(name, form)) => conversions.push(OptionsConversion {
+        if let Some(&(name, form)) = exposed(&field.name) {
+            conversions.push(OptionsConversion {
                 name: field.name.clone(),
                 expr: js_type(js_name(options, name), form).expr,
-            }),
-            None => has_unmirrored_fields = true,
+            });
         }
     }
 
@@ -1451,7 +1444,6 @@ fn render_options(
         fields => Serde(&fields),
         conversions => Serde(&conversions),
         fallible => fallible,
-        has_unmirrored_fields => has_unmirrored_fields,
     })?)
 }
 
@@ -1498,9 +1490,6 @@ struct JsType {
 
 /// The napi type of an exposed core option field in its JS form, and the
 /// expression that converts the napi field `name` back.
-///
-/// The expressions are laid out as rustfmt formats them inside the struct
-/// literal.
 fn js_type(name: &str, form: Js) -> JsType {
     let infallible = |rs_type, expr| JsType {
         rs_type,
@@ -1897,7 +1886,7 @@ mod tests {
             );
             assert!(!before.contains("fake_option"), "{}", options.name);
             assert!(
-                after.contains("fake_option: Default::default(),"),
+                after.contains("options.fake_option = Default::default();"),
                 "{}",
                 options.name
             );
@@ -2475,7 +2464,7 @@ mod tests {
         for options in [&READ_OPTIONS, &READER_OPTIONS] {
             let rendered = render(core_options(options.name), options).unwrap();
             assert!(
-                rendered.contains("            checksum: Default::default(),\n"),
+                rendered.contains("        options.checksum = Default::default();\n"),
                 "{}::checksum",
                 options.name
             );
@@ -2520,26 +2509,26 @@ mod tests {
         // The binding tests observe the copy conditions and metadata options.
         // On fs, a valid execution option can be ignored after parsing.
         for line in [
-            "            if_not_exists: value.if_not_exists.unwrap_or_default(),\n",
-            "            replace_metadata: value.replace_metadata.unwrap_or_default(),\n",
+            "        options.if_not_exists = value.if_not_exists.unwrap_or_default();\n",
+            "        options.replace_metadata = value.replace_metadata.unwrap_or_default();\n",
             concat!(
-                "            source_content_length_hint: value\n",
+                "        options.source_content_length_hint = value\n",
                 "                .source_content_length_hint\n",
                 "                .map(|v| super::bigint_to_u64(&v, \"sourceContentLengthHint\"))\n",
-                "                .transpose()?,\n",
+                "                .transpose()?;\n",
             ),
             concat!(
-                "            concurrent: value\n",
+                "        options.concurrent = value\n",
                 "                .concurrent\n",
                 "                .map(|v| crate::validate::parse_count(v, \"concurrent\", 0))\n",
                 "                .transpose()?\n",
-                "                .unwrap_or_default(),\n",
+                "                .unwrap_or_default();\n",
             ),
             concat!(
-                "            chunk: value\n",
+                "        options.chunk = value\n",
                 "                .chunk\n",
                 "                .map(|v| super::bigint_to_usize(&v, \"chunk\"))\n",
-                "                .transpose()?,\n",
+                "                .transpose()?;\n",
             ),
         ] {
             assert!(rendered.contains(line), "{line}");
@@ -2556,23 +2545,23 @@ mod tests {
         // Strings and user metadata pass through, `ifNotExists` defaults to
         // `false`, and `concurrent` is a checked count.
         for line in [
-            "            cache_control: value.cache_control,\n",
-            "            content_type: value.content_type,\n",
-            "            content_disposition: value.content_disposition,\n",
-            "            content_encoding: value.content_encoding,\n",
-            "            user_metadata: value.user_metadata,\n",
-            "            if_match: value.if_match,\n",
-            "            if_none_match: value.if_none_match,\n",
-            "            if_version_match: value.if_version_match,\n",
-            "            if_version_not_match: value.if_version_not_match,\n",
-            "            if_not_exists: value.if_not_exists.unwrap_or_default(),\n",
-            "            if_not_changed: value.if_not_changed.map(super::MetadataArg::into_inner),\n",
+            "        options.cache_control = value.cache_control;\n",
+            "        options.content_type = value.content_type;\n",
+            "        options.content_disposition = value.content_disposition;\n",
+            "        options.content_encoding = value.content_encoding;\n",
+            "        options.user_metadata = value.user_metadata;\n",
+            "        options.if_match = value.if_match;\n",
+            "        options.if_none_match = value.if_none_match;\n",
+            "        options.if_version_match = value.if_version_match;\n",
+            "        options.if_version_not_match = value.if_version_not_match;\n",
+            "        options.if_not_exists = value.if_not_exists.unwrap_or_default();\n",
+            "        options.if_not_changed = value.if_not_changed.map(super::MetadataArg::into_inner);\n",
             concat!(
-                "            concurrent: value\n",
+                "        options.concurrent = value\n",
                 "                .concurrent\n",
                 "                .map(|v| crate::validate::parse_count(v, \"concurrent\", 0))\n",
                 "                .transpose()?\n",
-                "                .unwrap_or_default(),\n",
+                "                .unwrap_or_default();\n",
             ),
         ] {
             assert!(rendered.contains(line), "{line}");
@@ -2592,11 +2581,10 @@ mod tests {
         assert!(rendered.contains(concat!(
             "impl From<ComposeSource> for (String, opendal::options::ComposeSourceOptions) {\n",
             "    fn from(value: ComposeSource) -> Self {\n",
-            "        let options = opendal::options::ComposeSourceOptions {\n",
-            "            version: value.version,\n",
-            "            if_match: value.if_match,\n",
-            "            if_not_changed: value.if_not_changed.map(super::MetadataArg::into_inner),\n",
-            "        };\n",
+            "        let mut options = opendal::options::ComposeSourceOptions::default();\n",
+            "        options.version = value.version;\n",
+            "        options.if_match = value.if_match;\n",
+            "        options.if_not_changed = value.if_not_changed.map(super::MetadataArg::into_inner);\n",
             "        (value.path, options)\n",
             "    }\n",
         )));
@@ -2622,11 +2610,11 @@ mod tests {
                 .contains("impl TryFrom<DeleterOptions> for opendal::options::DeleterOptions {")
         );
         assert!(rendered.contains(concat!(
-            "            concurrent: value\n",
+            "        options.concurrent = value\n",
             "                .concurrent\n",
             "                .map(|v| crate::validate::parse_count(v, \"concurrent\", 0))\n",
             "                .transpose()?\n",
-            "                .unwrap_or_default(),\n",
+            "                .unwrap_or_default();\n",
         )));
         assert!(rendered.contains(
             "/// Options for `deleter()`, `deleterSync()`, `remove()` and `removeSync()`.\n"
@@ -2640,34 +2628,34 @@ mod tests {
         // `chunk` is read as `u32`, and the overrides
         // keep their JS names.
         for line in [
-            "            range: super::bytes_range(value.offset, value.size)?,\n",
-            "            version: value.version,\n",
-            "            if_match: value.if_match,\n",
-            "            if_none_match: value.if_none_match,\n",
+            "        options.range = super::bytes_range(value.offset, value.size)?;\n",
+            "        options.version = value.version;\n",
+            "        options.if_match = value.if_match;\n",
+            "        options.if_none_match = value.if_none_match;\n",
             concat!(
-                "            concurrent: value\n",
+                "        options.concurrent = value\n",
                 "                .concurrent\n",
                 "                .map(|v| crate::validate::parse_count(v, \"concurrent\", 0))\n",
                 "                .transpose()?\n",
-                "                .unwrap_or_default(),\n",
+                "                .unwrap_or_default();\n",
             ),
-            "            chunk: value.chunk.map(|v| v as usize),\n",
-            "            override_content_type: value.content_type,\n",
-            "            override_cache_control: value.cache_control,\n",
-            "            override_content_disposition: value.content_disposition,\n",
-            "            if_version_match: value.if_version_match,\n",
-            "            if_version_not_match: value.if_version_not_match,\n",
+            "        options.chunk = value.chunk.map(|v| v as usize);\n",
+            "        options.override_content_type = value.content_type;\n",
+            "        options.override_cache_control = value.cache_control;\n",
+            "        options.override_content_disposition = value.content_disposition;\n",
+            "        options.if_version_match = value.if_version_match;\n",
+            "        options.if_version_not_match = value.if_version_not_match;\n",
             concat!(
-                "            limit: value\n",
+                "        options.limit = value\n",
                 "                .limit\n",
                 "                .map(|v| super::bigint_to_u64(&v, \"limit\"))\n",
-                "                .transpose()?,\n",
+                "                .transpose()?;\n",
             ),
             concat!(
-                "            content_length_hint: value\n",
+                "        options.content_length_hint = value\n",
                 "                .content_length_hint\n",
                 "                .map(|v| super::bigint_to_u64(&v, \"contentLengthHint\"))\n",
-                "                .transpose()?,\n",
+                "                .transpose()?;\n",
             ),
         ] {
             assert!(rendered.contains(line), "{line}");
@@ -2681,37 +2669,37 @@ mod tests {
         // must be a count, `chunk` and `prefetch` are read as `u32`, an
         // omitted `prefetch` is `0`.
         for line in [
-            "            version: value.version,\n",
-            "            if_match: value.if_match,\n",
-            "            if_none_match: value.if_none_match,\n",
+            "        options.version = value.version;\n",
+            "        options.if_match = value.if_match;\n",
+            "        options.if_none_match = value.if_none_match;\n",
             concat!(
-                "            if_modified_since: value\n",
+                "        options.if_modified_since = value\n",
                 "                .if_modified_since\n",
                 "                .map(|v| super::parse_timestamp(&v, \"ifModifiedSince\"))\n",
-                "                .transpose()?,\n",
+                "                .transpose()?;\n",
             ),
             concat!(
-                "            if_unmodified_since: value\n",
+                "        options.if_unmodified_since = value\n",
                 "                .if_unmodified_since\n",
                 "                .map(|v| super::parse_timestamp(&v, \"ifUnmodifiedSince\"))\n",
-                "                .transpose()?,\n",
+                "                .transpose()?;\n",
             ),
             concat!(
-                "            concurrent: value\n",
+                "        options.concurrent = value\n",
                 "                .concurrent\n",
                 "                .map(|v| crate::validate::parse_count(v, \"concurrent\", 0))\n",
                 "                .transpose()?\n",
-                "                .unwrap_or_default(),\n",
+                "                .unwrap_or_default();\n",
             ),
-            "            chunk: value.chunk.map(|v| v as usize),\n",
-            "            prefetch: value.prefetch.unwrap_or_default() as usize,\n",
-            "            if_version_match: value.if_version_match,\n",
-            "            if_version_not_match: value.if_version_not_match,\n",
+            "        options.chunk = value.chunk.map(|v| v as usize);\n",
+            "        options.prefetch = value.prefetch.unwrap_or_default() as usize;\n",
+            "        options.if_version_match = value.if_version_match;\n",
+            "        options.if_version_not_match = value.if_version_not_match;\n",
             concat!(
-                "            content_length_hint: value\n",
+                "        options.content_length_hint = value\n",
                 "                .content_length_hint\n",
                 "                .map(|v| super::bigint_to_u64(&v, \"contentLengthHint\"))\n",
-                "                .transpose()?,\n",
+                "                .transpose()?;\n",
             ),
         ] {
             assert!(rendered.contains(line), "{line}");
@@ -2725,38 +2713,38 @@ mod tests {
         // `expires` is checked as presign checks it, and `checksum` converts
         // its JS forms.
         for line in [
-            "            append: value.append.unwrap_or_default(),\n",
+            "        options.append = value.append.unwrap_or_default();\n",
             concat!(
-                "            expires: value\n",
+                "        options.expires = value\n",
                 "                .expires\n",
                 "                .map(crate::validate::parse_expires_secs)\n",
-                "                .transpose()?,\n",
+                "                .transpose()?;\n",
             ),
-            "            if_match: value.if_match,\n",
-            "            if_none_match: value.if_none_match,\n",
-            "            if_not_exists: value.if_not_exists.unwrap_or_default(),\n",
+            "        options.if_match = value.if_match;\n",
+            "        options.if_none_match = value.if_none_match;\n",
+            "        options.if_not_exists = value.if_not_exists.unwrap_or_default();\n",
             concat!(
-                "            concurrent: value\n",
+                "        options.concurrent = value\n",
                 "                .concurrent\n",
                 "                .map(|v| crate::validate::parse_count(v, \"concurrent\", 0))\n",
                 "                .transpose()?\n",
-                "                .unwrap_or_default(),\n",
+                "                .unwrap_or_default();\n",
             ),
             concat!(
-                "            chunk: value\n",
+                "        options.chunk = value\n",
                 "                .chunk\n",
                 "                .map(|v| super::bigint_to_usize(&v, \"chunk\"))\n",
-                "                .transpose()?,\n",
+                "                .transpose()?;\n",
             ),
-            "            if_version_match: value.if_version_match,\n",
-            "            if_version_not_match: value.if_version_not_match,\n",
-            "            if_not_changed: value.if_not_changed.map(super::MetadataArg::into_inner),\n",
+            "        options.if_version_match = value.if_version_match;\n",
+            "        options.if_version_not_match = value.if_version_not_match;\n",
+            "        options.if_not_changed = value.if_not_changed.map(super::MetadataArg::into_inner);\n",
             concat!(
-                "            checksum: value\n",
+                "        options.checksum = value\n",
                 "                .checksum\n",
                 "                .map(crate::checksum::write_checksum)\n",
-                "                .transpose()?,\n",
-                "        })\n",
+                "                .transpose()?;\n",
+                "        Ok(options)\n",
             ),
         ] {
             assert!(rendered.contains(line), "{line}");
@@ -2857,7 +2845,9 @@ mod tests {
     fn test_stat_options_pass_checksum() {
         let rendered = render(core_options("StatOptions"), &STAT_OPTIONS).unwrap();
         assert!(rendered.contains("    pub checksum: Option<bool>,\n}"));
-        assert!(rendered.contains("            checksum: value.checksum.unwrap_or_default(),\n"));
+        assert!(
+            rendered.contains("        options.checksum = value.checksum.unwrap_or_default();\n")
+        );
     }
 
     #[test]
@@ -2895,7 +2885,7 @@ mod tests {
             ..STAT_OPTIONS
         };
         let rendered = render(stat, &options).unwrap();
-        assert!(rendered.contains("            ..Default::default()\n        })\n"));
+        assert!(rendered.contains("        let mut options = Self::default();\n"));
         assert!(!rendered.contains("checksum"));
     }
 
@@ -2918,7 +2908,7 @@ mod tests {
             "override_cache_control",
             "override_content_disposition",
         ] {
-            assert!(stat.contains(&format!("            {name}: value.{name},\n")));
+            assert!(stat.contains(&format!("        options.{name} = value.{name};\n")));
         }
         for name in [
             "version",

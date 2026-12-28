@@ -160,10 +160,11 @@ impl oio::AppendWrite for AzblobWriter {
         // changes nothing, so read the blob properties instead of appending.
         if size == 0 {
             let stat_args = if include_conditions {
-                OpStat::from(options::StatOptions {
-                    if_match: self.op.if_match().map(str::to_owned),
-                    if_none_match: self.op.if_none_match().map(str::to_owned),
-                    ..Default::default()
+                OpStat::from({
+                    let mut options = options::StatOptions::default();
+                    options.if_match = self.op.if_match().map(str::to_owned);
+                    options.if_none_match = self.op.if_none_match().map(str::to_owned);
+                    options
                 })
             } else {
                 OpStat::default()
@@ -478,14 +479,11 @@ mod tests {
         }
         for checksum in [WriteChecksum::Any, WriteChecksum::Fast, algorithm, expected] {
             let err = op
-                .presign_write_options(
-                    "file",
-                    Duration::from_secs(60),
-                    options::WriteOptions {
-                        checksum: Some(checksum),
-                        ..Default::default()
-                    },
-                )
+                .presign_write_options("file", Duration::from_secs(60), {
+                    let mut options = options::WriteOptions::default();
+                    options.checksum = Some(checksum);
+                    options
+                })
                 .await
                 .unwrap_err();
             assert_eq!(err.kind(), ErrorKind::Unsupported);

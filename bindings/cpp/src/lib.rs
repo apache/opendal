@@ -513,14 +513,12 @@ impl Operator {
         let content_length = match opts.content_length_hint {
             Some(v) => v,
             None => {
-                let stat_opts = od::options::StatOptions {
-                    version: opts.version.clone(),
-                    if_match: opts.if_match.clone(),
-                    if_none_match: opts.if_none_match.clone(),
-                    if_modified_since: opts.if_modified_since,
-                    if_unmodified_since: opts.if_unmodified_since,
-                    ..Default::default()
-                };
+                let mut stat_opts = od::options::StatOptions::default();
+                stat_opts.version = opts.version.clone();
+                stat_opts.if_match = opts.if_match.clone();
+                stat_opts.if_none_match = opts.if_none_match.clone();
+                stat_opts.if_modified_since = opts.if_modified_since;
+                stat_opts.if_unmodified_since = opts.if_unmodified_since;
                 let meta = self.0.stat_options(path, stat_opts)?;
                 if meta.is_dir() {
                     return Err(self.reader_directory_error(path).into());

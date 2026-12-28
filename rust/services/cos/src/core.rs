@@ -908,13 +908,11 @@ mod tests {
     fn test_get_object_request_encodes_version_id() {
         let core = test_cos_core();
         let capability = Capability::default().with_read_with_version(true);
-        let (range, args, _) = OpRead::from_options(
-            &capability,
-            options::ReadOptions {
-                version: Some("a&b".to_owned()),
-                ..Default::default()
-            },
-        )
+        let (range, args, _) = OpRead::from_options(&capability, {
+            let mut options = options::ReadOptions::default();
+            options.version = Some("a&b".to_owned());
+            options
+        })
         .unwrap();
 
         let req = core.cos_get_object_request("file", range, &args).unwrap();

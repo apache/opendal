@@ -824,13 +824,15 @@ mod tests {
         let cap = service.capability();
 
         for args in [
-            OpList::from(options::ListOptions {
-                versions: true,
-                ..Default::default()
+            OpList::from({
+                let mut options = options::ListOptions::default();
+                options.versions = true;
+                options
             }),
-            OpList::from(options::ListOptions {
-                deleted: true,
-                ..Default::default()
+            OpList::from({
+                let mut options = options::ListOptions::default();
+                options.deleted = true;
+                options
             }),
             OpList::new().with_glob("*.txt"),
         ] {

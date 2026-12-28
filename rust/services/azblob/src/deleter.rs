@@ -306,13 +306,11 @@ mod tests {
     }
 
     fn op_delete_if_match(etag: &str) -> OpDelete {
-        OpDelete::from_options(
-            &Capability::new().with_delete_with_if_match(true),
-            options::DeleteOptions {
-                if_match: Some(etag.to_string()),
-                ..Default::default()
-            },
-        )
+        OpDelete::from_options(&Capability::new().with_delete_with_if_match(true), {
+            let mut options = options::DeleteOptions::default();
+            options.if_match = Some(etag.to_string());
+            options
+        })
         .expect("delete options must lower")
     }
 

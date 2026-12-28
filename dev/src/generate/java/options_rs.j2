@@ -49,13 +49,10 @@ pub(crate) fn make_{{ class.rs_name }}(
     let if_not_changed = convert::read_metadata_condition_field(env, options, "ifNotChanged")?;
 
 {%- endif %}
-    Ok(opendal::options::{{ class.name }} {
+    let mut result = opendal::options::{{ class.name }}::default();
 {%- for f in class.rs_fields %}
-        {{ f.name }}{{ ": " ~ f.expr if f.name != f.expr else "" }},
+    result.{{ f.name }} = {{ f.expr }};
 {%- endfor %}
-{%- if class.has_unmirrored_fields %}
-        ..Default::default()
-{%- endif %}
-    })
+    Ok(result)
 }
 {%- endfor %}

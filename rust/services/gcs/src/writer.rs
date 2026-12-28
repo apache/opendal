@@ -995,13 +995,11 @@ mod tests {
     }
 
     fn test_writer(transport: MockResumableTransport) -> GcsWriters {
-        test_writer_with(
-            transport,
-            options::WriteOptions {
-                if_not_exists: true,
-                ..Default::default()
-            },
-        )
+        test_writer_with(transport, {
+            let mut options = options::WriteOptions::default();
+            options.if_not_exists = true;
+            options
+        })
     }
 
     fn test_writer_with(
@@ -1129,13 +1127,9 @@ mod tests {
             if lose_final_response {
                 transport.fail_final_response();
             }
-            let mut writer = test_writer_with(
-                transport.clone(),
-                options::WriteOptions {
-                    checksum: Some(WriteChecksum::Algo(ChecksumAlgo::Crc32c)),
-                    ..Default::default()
-                },
-            );
+            let mut options = options::WriteOptions::default();
+            options.checksum = Some(WriteChecksum::Algo(ChecksumAlgo::Crc32c));
+            let mut writer = test_writer_with(transport.clone(), options);
             let mut body = Buffer::from(multi_chunk_body());
             writer
                 .write(body.split_to(RESUMABLE_CHUNK_SIZE))
@@ -1179,16 +1173,12 @@ mod tests {
             ),
             ..Default::default()
         };
-        let mut writer = test_writer_with(
-            transport.clone(),
-            options::WriteOptions {
-                checksum: Some(WriteChecksum::Expected(Checksum::new(
-                    ChecksumAlgo::Crc32c,
-                    [0; 4],
-                ))),
-                ..Default::default()
-            },
-        );
+        let mut options = options::WriteOptions::default();
+        options.checksum = Some(WriteChecksum::Expected(Checksum::new(
+            ChecksumAlgo::Crc32c,
+            [0; 4],
+        )));
+        let mut writer = test_writer_with(transport.clone(), options);
         writer
             .write(Buffer::from(multi_chunk_body()))
             .await
@@ -1364,13 +1354,9 @@ mod tests {
     async fn close_if_version_match_sends_one_conditional_insert() {
         let transport = MockResumableTransport::default();
         transport.existing_object(123);
-        let mut writer = test_writer_with(
-            transport.clone(),
-            options::WriteOptions {
-                if_version_match: Some("123".to_string()),
-                ..Default::default()
-            },
-        );
+        let mut options = options::WriteOptions::default();
+        options.if_version_match = Some("123".to_string());
+        let mut writer = test_writer_with(transport.clone(), options);
         writer
             .write(Buffer::from(Bytes::from_static(b"hello")))
             .await
@@ -1390,13 +1376,9 @@ mod tests {
     async fn close_stale_if_version_match_reports_condition_not_match() {
         let transport = MockResumableTransport::default();
         transport.existing_object(5);
-        let mut writer = test_writer_with(
-            transport.clone(),
-            options::WriteOptions {
-                if_version_match: Some("4".to_string()),
-                ..Default::default()
-            },
-        );
+        let mut options = options::WriteOptions::default();
+        options.if_version_match = Some("4".to_string());
+        let mut writer = test_writer_with(transport.clone(), options);
         writer
             .write(Buffer::from(Bytes::from_static(b"hello")))
             .await
@@ -1417,13 +1399,9 @@ mod tests {
     async fn close_if_version_not_match_sends_one_conditional_insert() {
         let transport = MockResumableTransport::default();
         transport.existing_object(5);
-        let mut writer = test_writer_with(
-            transport.clone(),
-            options::WriteOptions {
-                if_version_not_match: Some("7".to_string()),
-                ..Default::default()
-            },
-        );
+        let mut options = options::WriteOptions::default();
+        options.if_version_not_match = Some("7".to_string());
+        let mut writer = test_writer_with(transport.clone(), options);
         writer
             .write(Buffer::from(Bytes::from_static(b"hello")))
             .await
@@ -1442,15 +1420,11 @@ mod tests {
     #[tokio::test]
     async fn close_with_metadata_sends_one_conditional_multipart_insert() {
         let transport = MockResumableTransport::default();
-        let mut writer = test_writer_with(
-            transport.clone(),
-            options::WriteOptions {
-                if_not_exists: true,
-                content_type: Some("text/plain".to_string()),
-                user_metadata: Some(HashMap::from([("owner".to_string(), "alice".to_string())])),
-                ..Default::default()
-            },
-        );
+        let mut options = options::WriteOptions::default();
+        options.if_not_exists = true;
+        options.content_type = Some("text/plain".to_string());
+        options.user_metadata = Some(HashMap::from([("owner".to_string(), "alice".to_string())]));
+        let mut writer = test_writer_with(transport.clone(), options);
         writer
             .write(Buffer::from(Bytes::from_static(b"hello")))
             .await
@@ -1537,13 +1511,9 @@ mod tests {
     #[tokio::test]
     async fn close_if_version_not_match_on_missing_object_reports_condition_not_match() {
         let transport = MockResumableTransport::default();
-        let mut writer = test_writer_with(
-            transport.clone(),
-            options::WriteOptions {
-                if_version_not_match: Some("7".to_string()),
-                ..Default::default()
-            },
-        );
+        let mut options = options::WriteOptions::default();
+        options.if_version_not_match = Some("7".to_string());
+        let mut writer = test_writer_with(transport.clone(), options);
         writer
             .write(Buffer::from(Bytes::from_static(b"hello")))
             .await
@@ -1559,13 +1529,9 @@ mod tests {
     #[tokio::test]
     async fn close_if_version_match_on_missing_object_reports_condition_not_match() {
         let transport = MockResumableTransport::default();
-        let mut writer = test_writer_with(
-            transport.clone(),
-            options::WriteOptions {
-                if_version_match: Some("7".to_string()),
-                ..Default::default()
-            },
-        );
+        let mut options = options::WriteOptions::default();
+        options.if_version_match = Some("7".to_string());
+        let mut writer = test_writer_with(transport.clone(), options);
         writer
             .write(Buffer::from(Bytes::from_static(b"hello")))
             .await
@@ -1582,13 +1548,9 @@ mod tests {
     async fn close_current_if_version_not_match_reports_condition_not_match() {
         let transport = MockResumableTransport::default();
         transport.existing_object(5);
-        let mut writer = test_writer_with(
-            transport.clone(),
-            options::WriteOptions {
-                if_version_not_match: Some("5".to_string()),
-                ..Default::default()
-            },
-        );
+        let mut options = options::WriteOptions::default();
+        options.if_version_not_match = Some("5".to_string());
+        let mut writer = test_writer_with(transport.clone(), options);
         writer
             .write(Buffer::from(Bytes::from_static(b"hello")))
             .await

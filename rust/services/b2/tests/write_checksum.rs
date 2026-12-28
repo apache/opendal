@@ -198,10 +198,8 @@ async fn unsupported_checksum_intents_fail_before_io() -> Result<()> {
                 ErrorKind::Unsupported,
             );
         }
-        let opts = WriteOptions {
-            checksum: Some(intent),
-            ..Default::default()
-        };
+        let mut opts = WriteOptions::default();
+        opts.checksum = Some(intent);
         let err = op
             .presign_write_options("file", expire, opts)
             .await

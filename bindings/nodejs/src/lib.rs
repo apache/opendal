@@ -957,13 +957,11 @@ impl Operator {
     pub fn remove_all_sync(&self, env: &Env, path: String) -> Result<()> {
         use opendal::options::DeleteOptions;
         self.blocking_op
-            .delete_options(
-                &path,
-                DeleteOptions {
-                    recursive: true,
-                    ..Default::default()
-                },
-            )
+            .delete_options(&path, {
+                let mut options = DeleteOptions::default();
+                options.recursive = true;
+                options
+            })
             .map_err(format_napi_error(env))
     }
 

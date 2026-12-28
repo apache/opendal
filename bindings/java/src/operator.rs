@@ -318,13 +318,11 @@ fn intern_remove_all<'local>(
     use opendal::options::DeleteOptions;
     let path = jstring_to_string(env, &path)?;
 
-    Ok(op.delete_options(
-        &path,
-        DeleteOptions {
-            recursive: true,
-            ..Default::default()
-        },
-    )?)
+    Ok(op.delete_options(&path, {
+        let mut options = DeleteOptions::default();
+        options.recursive = true;
+        options
+    })?)
 }
 
 /// # Safety

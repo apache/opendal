@@ -1534,14 +1534,10 @@ impl Service for S3Backend {
         args: OpRestore,
     ) -> Result<RpRestore> {
         if let Some(version) = args.version() {
-            let copy_args = OpCopy::from_options(
-                &self.capability(),
-                options::CopyOptions {
-                    source_version: Some(version.to_owned()),
-                    if_not_exists: args.if_not_exists(),
-                    ..Default::default()
-                },
-            )?;
+            let mut options = options::CopyOptions::default();
+            options.source_version = Some(version.to_owned());
+            options.if_not_exists = args.if_not_exists();
+            let copy_args = OpCopy::from_options(&self.capability(), options)?;
             let mut copier = new_s3_copier(self.core.clone(), ctx, path, path, copy_args)?;
 
             return match copier.close().await {
@@ -1596,13 +1592,9 @@ impl Service for S3Backend {
             ));
         };
 
-        let delete_args = OpDelete::from_options(
-            &self.capability(),
-            options::DeleteOptions {
-                version: Some(marker.version_id.clone()),
-                ..Default::default()
-            },
-        )?;
+        let mut options = options::DeleteOptions::default();
+        options.version = Some(marker.version_id.clone());
+        let delete_args = OpDelete::from_options(&self.capability(), options)?;
         let resp = self.core.s3_delete_object(ctx, path, &delete_args).await?;
         match resp.status() {
             StatusCode::NO_CONTENT | StatusCode::NOT_FOUND => Ok(RpRestore::new()),
@@ -2057,10 +2049,8 @@ mod tests {
             .disable_config_load()
             .disable_ec2_metadata()
             .build()?;
-        let stat = options::StatOptions {
-            checksum: true,
-            ..Default::default()
-        };
+        let mut stat = options::StatOptions::default();
+        stat.checksum = true;
         let stat = OpStat::from_options(&backend.capability(), stat)?;
         let read = OpRead::new().with_checksum(true);
         for operation in [
@@ -2691,14 +2681,11 @@ mod tests {
                 .find(|request| request.uri.query() == Some("uploads"))
                 .expect("CreateMultipartUpload must be captured");
             let presigned = op
-                .presign_write_options(
-                    "presigned",
-                    Duration::from_secs(60),
-                    options::WriteOptions {
-                        content_encoding: Some(encoding.to_owned()),
-                        ..Default::default()
-                    },
-                )
+                .presign_write_options("presigned", Duration::from_secs(60), {
+                    let mut options = options::WriteOptions::default();
+                    options.content_encoding = Some(encoding.to_owned());
+                    options
+                })
                 .await
                 .unwrap();
 
@@ -4380,14 +4367,11 @@ mod tests {
         assert!(op.info().capability().write_can_append());
 
         let result = op
-            .presign_write_options(
-                "test.txt",
-                std::time::Duration::from_secs(60),
-                options::WriteOptions {
-                    append: true,
-                    ..Default::default()
-                },
-            )
+            .presign_write_options("test.txt", std::time::Duration::from_secs(60), {
+                let mut options = options::WriteOptions::default();
+                options.append = true;
+                options
+            })
             .await;
         let Err(err) = result else {
             panic!("S3 presign must reject append");
@@ -4495,14 +4479,12 @@ mod tests {
                 WriteChecksum::Expected(Checksum::new(ChecksumAlgo::Md5, [0; 16])),
             ),
         ] {
-            let (args, _) = OpWrite::from_options(
-                &capability,
-                options::WriteOptions {
-                    append,
-                    checksum: Some(intent),
-                    ..Default::default()
-                },
-            )
+            let (args, _) = OpWrite::from_options(&capability, {
+                let mut options = options::WriteOptions::default();
+                options.append = append;
+                options.checksum = Some(intent);
+                options
+            })
             .expect("core leaves these intents for the service to validate");
             let result = backend.write(&OperationContext::new(), "file", args);
             assert!(matches!(result, Err(error) if error.kind() == ErrorKind::Unsupported));
@@ -4735,14 +4717,11 @@ mod tests {
         }
 
         let error = op
-            .presign_write_options(
-                "target",
-                Duration::from_secs(60),
-                options::WriteOptions {
-                    checksum: Some(Checksum::new(ChecksumAlgo::Crc32c, [0; 4]).into()),
-                    ..Default::default()
-                },
-            )
+            .presign_write_options("target", Duration::from_secs(60), {
+                let mut options = options::WriteOptions::default();
+                options.checksum = Some(Checksum::new(ChecksumAlgo::Crc32c, [0; 4]).into());
+                options
+            })
             .await
             .expect_err("directory bucket presigns must reject checksum intents");
         assert_eq!(error.kind(), ErrorKind::Unsupported);
@@ -5092,14 +5071,12 @@ mod tests {
             .build()
             .expect("build");
 
-        let (op, _) = OpWrite::from_options(
-            &backend.capability(),
-            options::WriteOptions {
-                content_type: Some("application/json".to_owned()),
-                content_language: Some("fr-CA".to_owned()),
-                ..Default::default()
-            },
-        )
+        let (op, _) = OpWrite::from_options(&backend.capability(), {
+            let mut options = options::WriteOptions::default();
+            options.content_type = Some("application/json".to_owned());
+            options.content_language = Some("fr-CA".to_owned());
+            options
+        })
         .unwrap();
         let args = OpPresign::new(op, Duration::from_secs(3600));
         let ctx = OperationContext::new();
@@ -5133,11 +5110,9 @@ mod tests {
             .build()
             .expect("build");
 
-        let op: OpStat = options::StatOptions {
-            version: Some("a+b/c=d%25&e".to_owned()),
-            ..Default::default()
-        }
-        .into();
+        let mut options = options::StatOptions::default();
+        options.version = Some("a+b/c=d%25&e".to_owned());
+        let op: OpStat = options.into();
         let args = OpPresign::new(op, Duration::from_secs(3600));
         let ctx = OperationContext::new();
         let presigned = backend
@@ -5163,11 +5138,9 @@ mod tests {
             .build()
             .expect("build");
 
-        let (_, op, _) = options::ReadOptions {
-            version: Some("a+b/c=d%25&e".to_owned()),
-            ..Default::default()
-        }
-        .into();
+        let mut options = options::ReadOptions::default();
+        options.version = Some("a+b/c=d%25&e".to_owned());
+        let (_, op, _) = options.into();
         let args = OpPresign::new(
             PresignOperation::Read(BytesRange::default(), op),
             Duration::from_secs(3600),

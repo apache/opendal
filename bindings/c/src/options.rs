@@ -604,11 +604,10 @@ impl opendal_stat_options {
     pub(crate) fn to_core(&self) -> opendal::Result<options::StatOptions> {
         let if_modified_since = parse_timestamp(self.if_modified_since, "if_modified_since")?;
         let if_unmodified_since = parse_timestamp(self.if_unmodified_since, "if_unmodified_since")?;
-        Ok(options::StatOptions {
-            if_modified_since,
-            if_unmodified_since,
-            ..self.inner.clone()
-        })
+        let mut options = self.inner.clone();
+        options.if_modified_since = if_modified_since;
+        options.if_unmodified_since = if_unmodified_since;
+        Ok(options)
     }
 }
 
@@ -1492,11 +1491,10 @@ impl opendal_read_options {
     pub(crate) fn to_core(&self) -> opendal::Result<options::ReadOptions> {
         let if_modified_since = parse_timestamp(self.if_modified_since, "if_modified_since")?;
         let if_unmodified_since = parse_timestamp(self.if_unmodified_since, "if_unmodified_since")?;
-        Ok(options::ReadOptions {
-            if_modified_since,
-            if_unmodified_since,
-            ..self.inner.clone()
-        })
+        let mut options = self.inner.clone();
+        options.if_modified_since = if_modified_since;
+        options.if_unmodified_since = if_unmodified_since;
+        Ok(options)
     }
 }
 
@@ -1884,11 +1882,10 @@ impl opendal_reader_options {
     pub(crate) fn to_core(&self) -> opendal::Result<options::ReaderOptions> {
         let if_modified_since = parse_timestamp(self.if_modified_since, "if_modified_since")?;
         let if_unmodified_since = parse_timestamp(self.if_unmodified_since, "if_unmodified_since")?;
-        Ok(options::ReaderOptions {
-            if_modified_since,
-            if_unmodified_since,
-            ..self.inner.clone()
-        })
+        let mut options = self.inner.clone();
+        options.if_modified_since = if_modified_since;
+        options.if_unmodified_since = if_unmodified_since;
+        Ok(options)
     }
 }
 

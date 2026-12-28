@@ -390,12 +390,10 @@ async fn read_hedges_preserve_options_and_return_the_winning_stream_intact() {
     let executor = RecordingExecutor::default();
     let context = op.context().with_executor(Executor::with(executor.clone()));
     let op = op.with_context(context);
-    let (args, _) = ReaderOptions {
-        version: Some("version-1".to_string()),
-        if_match: Some("etag-1".to_string()),
-        ..Default::default()
-    }
-    .into();
+    let mut options = ReaderOptions::default();
+    options.version = Some("version-1".to_string());
+    options.if_match = Some("etag-1".to_string());
+    let (args, _) = options.into();
     let reader = op.service().read(op.context(), "object", args).unwrap();
     drop(op);
     let range = BytesRange::from(7..10);

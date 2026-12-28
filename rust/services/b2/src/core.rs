@@ -1401,11 +1401,11 @@ pub(crate) mod tests {
             ),
             (None, "inline"),
         ] {
-            let (args, _) = OpWrite::from_options(
-                &Capability::new().with_write_with_user_metadata(true),
-                options::WriteOptions {
-                    content_disposition: disposition.map(str::to_owned),
-                    user_metadata: Some(
+            let (args, _) =
+                OpWrite::from_options(&Capability::new().with_write_with_user_metadata(true), {
+                    let mut options = options::WriteOptions::default();
+                    options.content_disposition = disposition.map(str::to_owned);
+                    options.user_metadata = Some(
                         [
                             ("B2-Content-Disposition", "inline"),
                             ("Content-Disposition", "custom"),
@@ -1413,10 +1413,9 @@ pub(crate) mod tests {
                         ]
                         .map(|(key, value)| (key.to_owned(), value.to_owned()))
                         .into(),
-                    ),
-                    ..Default::default()
-                },
-            )?;
+                    );
+                    options
+                })?;
             let ctx = OperationContext::new().with_http_transport(HttpTransporter::new(
                 UploadTransport {
                     expected_disposition,

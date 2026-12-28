@@ -442,14 +442,12 @@ async fn check_conditions(
     options: StatOptions,
     expected: Result<(), ErrorKind>,
 ) {
-    let read_options = ReadOptions {
-        range: (1..4).into(),
-        if_match: options.if_match.clone(),
-        if_none_match: options.if_none_match.clone(),
-        if_modified_since: options.if_modified_since,
-        if_unmodified_since: options.if_unmodified_since,
-        ..Default::default()
-    };
+    let mut read_options = ReadOptions::default();
+    read_options.range = (1..4).into();
+    read_options.if_match = options.if_match.clone();
+    read_options.if_none_match = options.if_none_match.clone();
+    read_options.if_modified_since = options.if_modified_since;
+    read_options.if_unmodified_since = options.if_unmodified_since;
     let stat = op.stat_options(path, options.clone()).await.map(|meta| {
         assert!(meta.is_file());
         assert_eq!(meta.content_length(), 6);
@@ -479,21 +477,25 @@ async fn test_stat_and_read_conditions() -> anyhow::Result<()> {
         let etag = meta.etag().unwrap().to_string();
         let modified = meta.last_modified().unwrap();
         let before = modified - Duration::from_secs(1);
-        let if_match = |tag: &str| StatOptions {
-            if_match: Some(tag.to_string()),
-            ..Default::default()
+        let if_match = |tag: &str| {
+            let mut options = StatOptions::default();
+            options.if_match = Some(tag.to_string());
+            options
         };
-        let if_none_match = |tag: &str| StatOptions {
-            if_none_match: Some(tag.to_string()),
-            ..Default::default()
+        let if_none_match = |tag: &str| {
+            let mut options = StatOptions::default();
+            options.if_none_match = Some(tag.to_string());
+            options
         };
-        let if_modified_since = |time| StatOptions {
-            if_modified_since: Some(time),
-            ..Default::default()
+        let if_modified_since = |time| {
+            let mut options = StatOptions::default();
+            options.if_modified_since = Some(time);
+            options
         };
-        let if_unmodified_since = |time| StatOptions {
-            if_unmodified_since: Some(time),
-            ..Default::default()
+        let if_unmodified_since = |time| {
+            let mut options = StatOptions::default();
+            options.if_unmodified_since = Some(time);
+            options
         };
         let cases = [
             (if_match(&etag), if_match("other")),
@@ -528,15 +530,17 @@ async fn test_stat_and_read_condition_combinations() -> anyhow::Result<()> {
         let before = modified - Duration::from_secs(1);
 
         for options in [
-            StatOptions {
-                if_match: Some(etag.clone()),
-                if_unmodified_since: Some(before),
-                ..Default::default()
+            {
+                let mut options = StatOptions::default();
+                options.if_match = Some(etag.clone());
+                options.if_unmodified_since = Some(before);
+                options
             },
-            StatOptions {
-                if_none_match: Some("other".to_string()),
-                if_modified_since: Some(modified),
-                ..Default::default()
+            {
+                let mut options = StatOptions::default();
+                options.if_none_match = Some("other".to_string());
+                options.if_modified_since = Some(modified);
+                options
             },
         ] {
             check_conditions(&op, "present", options, Err(ErrorKind::Unsupported)).await;
@@ -556,11 +560,9 @@ async fn test_stat_and_read_condition_combinations() -> anyhow::Result<()> {
             ("other", before, Err(ErrorKind::ConditionNotMatch)),
             (etag.as_str(), modified, Err(ErrorKind::ConditionNotMatch)),
         ] {
-            let options = StatOptions {
-                if_match: Some(tag.to_string()),
-                if_modified_since: Some(time),
-                ..Default::default()
-            };
+            let mut options = StatOptions::default();
+            options.if_match = Some(tag.to_string());
+            options.if_modified_since = Some(time);
             check_conditions(&op, "present", options, expected).await;
         }
     }

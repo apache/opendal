@@ -509,14 +509,12 @@ mod tests {
             .disable_config_load()
             .build()
             .unwrap();
-        let args = OpWrite::from_options(
-            &service.capability(),
-            WriteOptions {
-                checksum: Some(WriteChecksum::Fast),
-                content_encoding: Some("gzip".to_owned()),
-                ..Default::default()
-            },
-        )
+        let args = OpWrite::from_options(&service.capability(), {
+            let mut options = WriteOptions::default();
+            options.checksum = Some(WriteChecksum::Fast);
+            options.content_encoding = Some("gzip".to_owned());
+            options
+        })
         .unwrap()
         .0;
         service.write(&ctx, "target.bin", args).unwrap()

@@ -423,23 +423,17 @@ mod tests {
             requests: requests.clone(),
         });
         let expire = Duration::from_secs(60);
-        let options = ReadOptions {
-            range: (1..3).into(),
-            override_content_type: Some("text/plain".into()),
-            ..Default::default()
-        };
-        let selected = ReadOptions {
-            version: Some("old+id".into()),
-            ..options.clone()
-        };
+        let mut options = ReadOptions::default();
+        options.range = (1..3).into();
+        options.override_content_type = Some("text/plain".into());
+        let mut selected = options.clone();
+        selected.version = Some("old+id".into());
         assert_eq!(
             op.read_options("file", selected).await.unwrap_err().kind(),
             ErrorKind::Unsupported
         );
-        let selected = ReadOptions {
-            version: Some("old+id".into()),
-            ..Default::default()
-        };
+        let mut selected = ReadOptions::default();
+        selected.version = Some("old+id".into());
         assert_eq!(
             op.presign_read_options("file", expire, selected)
                 .await

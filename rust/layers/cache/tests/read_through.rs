@@ -1030,10 +1030,8 @@ async fn versions_are_immutable_and_overrides_and_conditions_pass_through() -> R
             .kind(),
         ErrorKind::ConditionNotMatch
     );
-    let options = ReadOptions {
-        override_content_type: Some("application/octet-stream".into()),
-        ..Default::default()
-    };
+    let mut options = ReadOptions::default();
+    options.override_content_type = Some("application/octet-stream".into());
     let (_, args, _) = options.into();
     let reader = op.service().read(op.context(), "object", args)?;
     let (response, _) = reader.open(BytesRange::default()).await?;

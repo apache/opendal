@@ -190,8 +190,8 @@ rustdoc.
   whole. Do not present Rust implementation detail as cross-language behavior,
   and do not claim every binding exposes a feature (layers, builders,
   concurrency controls) unless the bindings demonstrate it.
-- See [Design Proposals](CONTRIBUTING.md#design-proposals) for when to open
-  a proposal. Design proposals live in
+- See [Design Proposals](CONTRIBUTING.md#design-proposals) for the proposal
+  workflow. Design proposals live in
   [GitHub Discussions (Proposals)](https://github.com/apache/opendal/discussions/categories/proposals)
   (mirrored to `dev@opendal.apache.org`), not as immutable files in `main`.
   Update `DESIGN.md` and `rust/core/src/docs/specs/` in the same pull request

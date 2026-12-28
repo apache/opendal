@@ -186,6 +186,8 @@ assistance, release checks, and routine maintenance changes.
 
 OpenDAL keeps only living documentation in `main` (`DESIGN.md`, `rust/core/src/docs/specs/`, API docs, and tests). Substantial design changes go through [GitHub Discussions (Proposals)](https://github.com/apache/opendal/discussions/categories/proposals) rather than committing standalone RFC files to the repository. Every Discussion mirrors automatically to `dev@opendal.apache.org`.
 
+A Proposal Discussion is a decision-making thread for converging on direction before writing code—not a living document or a long-term task tracker. Keep a Proposal **Open** only while its direction is still undecided or awaiting community input, and close it once settled.
+
 - **When to open a proposal:** Open one when the direction itself is still open and needs consensus before anyone writes the implementation: new or changed `DESIGN.md` invariants or `rust/core/src/docs/specs/` portable contracts, new services or core dependencies, concurrency or consistency semantics, security boundaries, or a public API design with real alternatives.
 - **When a pull request is enough:** Changes whose direction is already clear go straight to a pull request, including breaking ones: removing deprecated, unused, or accidentally public items, narrowing visibility, and API or behavior changes a committer has agreed to on the issue. Declare them as described in [Breaking Changes](#breaking-changes); the pull request is where they are reviewed. Routine bug fixes, single-service protocol fixes, and contract-preserving refactors also go through normal Issues and Pull Requests. A committer may ask for a proposal on any pull request whose direction turns out to be contested.
 - **What to include:** Keep proposals concise and contract-first:
@@ -194,7 +196,16 @@ OpenDAL keeps only living documentation in `main` (`DESIGN.md`, `rust/core/src/d
   3. **Alternatives & Trade-offs:** Key rejected options and why.
   4. **Compatibility & Migration:** Impact on Rust callers, services, layers, and language bindings.
   5. **Verification Plan:** How conformance will be proved.
-- **Consensus and landing:** Build consensus under human committer and PMC authority (see [Reviews & Approvals](#reviews--approvals)). Record the decision (`Accepted`, `Declined`, or `Superseded`) on the Discussion thread without adding a static proposal file to `main`. Land the implementation, behavior tests, living documentation updates (`DESIGN.md` and `rust/core/src/docs/specs/`), and `rust/core/src/docs/upgrade.md` entry (when breaking) together in the implementation pull request.
+- **Consensus:** Build consensus under human committer and PMC authority (see [Reviews & Approvals](#reviews--approvals)). Standard proposals follow Apache lazy consensus: allow at least **72 hours** of open discussion; with committer support and no unresolved objections, the proposal is accepted. Leave a longer window (typically **7 days**) for broad architectural, governance, or component retirement proposals, and start a formal `[VOTE]` on `dev@opendal.apache.org` when consensus does not converge. Silence does not imply someone will implement the work—if an open or accepted proposal stalls without an owner, a committer may close it as declined; anyone ready to drive it later can reopen or start a new proposal.
+- **Landing and closing:** Land the implementation, behavior tests, living documentation updates (`DESIGN.md` and `rust/core/src/docs/specs/`), and `rust/core/src/docs/upgrade.md` entry (when breaking) together in the implementation pull request, without adding a static proposal file to `main`.
+  - **Small or single-phase proposals (1–2 PRs):** Close the Proposal Discussion when the implementation PR merges.
+  - **Multi-phase proposals (spanning multiple PRs or bindings):** Once consensus is reached, open or link a GitHub Tracking Issue for the task breakdown and close the Proposal Discussion so ongoing progress lives in Issues rather than an indefinitely open Discussion.
+- **Recording the outcome:** Distinguish outcomes using GitHub Discussions' native close reason plus a one-line closing comment—do not add separate proposal status labels:
+  - **Implemented** — Close as **Resolved**: `Implemented in #<PR>.`
+  - **Accepted for multi-phase work** — Close as **Resolved**: `Accepted; implementation tracked in #<Issue>.`
+  - **Declined or abandoned** — Close as **Outdated**: `Declined: <brief reason>.`
+  - **Superseded** — Close as **Outdated**: `Superseded by #<PR or Discussion>.`
+  - **Duplicate** — Close as **Duplicate**: `Duplicate of #<Discussion>.`
 
 ### Git Branches
 

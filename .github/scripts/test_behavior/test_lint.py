@@ -24,6 +24,60 @@ import lint
 
 
 class BehaviorLintTest(unittest.TestCase):
+    def test_nodejs_guards(self):
+        source = '''
+        // scheme, return and OPENDAL_TEST_SKIP are examples
+        test.runIf(capability.write)('write', async () => {
+          if (service_name || op.scheme() || process.env['OPENDAL_S3_PROVIDER']) return
+          if (process.env.OPENDAL_TEST_MINIO_WITHOUT_CRC64NVME) { return; }
+          await expect.poll(() => op.stat('https://example.com')).toBeDefined()
+          while (pending) await setTimeout(100)
+          new Operator('memory')
+        })
+        test('portable', () => { return checkLayer(op) })
+        '''
+        self.assertEqual(list(lint.nodejs_sites(source)), [("write", kind) for kind in (
+            "service_name", "scheme", "OPENDAL_S3_PROVIDER", "return",
+            "OPENDAL_TEST_MINIO_WITHOUT_CRC64NVME", "return", "poll", "setTimeout", "new Operator",
+        )])
+
+    def test_nodejs_condition_and_body_are_counted_once(self):
+        source = '''
+        test.skipIf(process.env.OPENDAL_TEST === 'memory')('get capability', () => {})
+        test.runIf(
+          capability.write && op.scheme() !== 'fs' && process.env['OPENDAL_S3_PROVIDER']
+        )('write', () => { if (process.env.OPENDAL_TEST_SWITCH) return })
+        describe.skipIf(service_name === 'gcs')('metadata', () => {})
+        it.runIf(process.env.OPENDAL_TEST_FLAG)('stat', () => {})
+        test.skipIf(!capability.read)('read a URL with a scheme', () => {})
+        test.runIf(op.capability().list)('list', () => {})
+        '''
+        self.assertEqual(list(lint.nodejs_sites(source)), [
+            ('get capability', 'OPENDAL_TEST'),
+            ('write', 'scheme'),
+            ('write', 'OPENDAL_S3_PROVIDER'),
+            ('write', 'OPENDAL_TEST_SWITCH'),
+            ('write', 'return'),
+            ('metadata', 'service_name'),
+            ('stat', 'OPENDAL_TEST_FLAG'),
+        ])
+
+    def test_nodejs_setup_selectors_and_template_titles(self):
+        source = '''
+        import { loadTestSchemeFromEnv, loadConfigFromEnv } from '../utils.mjs'
+        test.skipIf(loadTestSchemeFromEnv() === 'memory')('read', () => {})
+        test.runIf(process.env.OPENDAL_MEMORY_ROOT)(`URL with scheme`, () => {
+          if (loadConfigFromEnv('fs').root || process.env['OPENDAL_FS_ROOT']) return
+        })
+        test('root', () => setupValue(key) || checkRandomRootEnabled())
+        test.runIf(capability.read)(`URL with scheme`, () => read(path))
+        test(`read ${process.env.OPENDAL_TEST}`, () => {})
+        '''
+        self.assertEqual([kind for _, kind in lint.nodejs_sites(source)], [
+            'loadTestSchemeFromEnv', 'OPENDAL_MEMORY_ROOT', 'loadConfigFromEnv',
+            'OPENDAL_FS_ROOT', 'return', 'setupValue', 'checkRandomRootEnabled', 'OPENDAL_TEST',
+        ])
+
     def test_allowlist_tracks_each_occurrence_in_its_function(self):
         with TemporaryDirectory() as directory:
             suite = Path(directory)

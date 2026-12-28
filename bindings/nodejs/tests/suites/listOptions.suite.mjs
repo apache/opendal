@@ -22,12 +22,11 @@ import path from 'node:path/posix'
 import { test, describe, expect, assert } from 'vitest'
 import { EntryMode } from '../../index.mjs'
 
-export function run(capability, { mode, bind }, scheme) {
+export function run(capability, { mode, bind }) {
   const createDir = bind('createDir')
   const del = bind('delete')
   const exists = bind('exists')
   const list = bind('list')
-  const stat = bind('stat')
   const write = bind('write')
 
   describe.runIf(capability.write && capability.read && capability.list && capability.createDir)(
@@ -179,42 +178,36 @@ export function run(capability, { mode, bind }, scheme) {
           await del(dirname, { recursive: true })
         },
       )
-
-      test.runIf(capability.listWithDeleted)('list with deleted', async () => {
-        const dirname = `random_dir_${randomUUID()}/`
-        await createDir(dirname)
-        const filePath = path.join(dirname, `random_file_${randomUUID()}`)
-        await write(filePath, '1')
-
-        const lists = await list(filePath, { deleted: true })
-        expect(lists.length).toBe(1)
-
-        await write(filePath, '2')
-        const generation = scheme === 'gcs' ? (await stat(filePath)).version : null
-        if (scheme === 'gcs') expect(generation).toBeTruthy()
-        await del(filePath)
-
-        const archived = generation
-          ? (await list(filePath, { versions: true })).filter((entry) => entry.path() === filePath)
-          : []
-        if (archived.some((entry) => entry.metadata().version === generation)) {
-          await del(filePath, { version: generation })
-        }
-
-        const ds = await list(filePath, { deleted: true })
-        const actual = ds.filter((entry) => {
-          const metadata = entry.metadata()
-          return entry.path() === filePath && metadata.isDeleted() && (!generation || metadata.version === generation)
-        })
-        expect(actual.length).toBe(1)
-
-        for (const entry of archived) {
-          const version = entry.metadata().version
-          expect(version).toBeTruthy()
-          if (version !== generation) await del(filePath, { version })
-        }
-        await del(dirname, { recursive: true })
-      })
     },
   )
+}
+
+export function runDeleteMarker(capability, { mode, bind }) {
+  const createDir = bind('createDir')
+  const del = bind('delete')
+  const list = bind('list')
+  const write = bind('write')
+  test.runIf(
+    capability.write && capability.read && capability.list && capability.createDir && capability.listWithDeleted,
+  )(`${mode} list with deleted`, async () => {
+    const dirname = `random_dir_${randomUUID()}/`
+    await createDir(dirname)
+    const filePath = path.join(dirname, `random_file_${randomUUID()}`)
+    await write(filePath, '1')
+
+    const lists = await list(filePath, { deleted: true })
+    expect(lists.length).toBe(1)
+
+    await write(filePath, '2')
+    await del(filePath)
+
+    const ds = await list(filePath, { deleted: true })
+    const actual = ds.filter((entry) => {
+      const metadata = entry.metadata()
+      return entry.path() === filePath && metadata.isDeleted()
+    })
+    expect(actual.length).toBe(1)
+
+    await del(dirname, { recursive: true })
+  })
 }

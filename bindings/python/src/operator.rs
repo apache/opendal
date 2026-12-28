@@ -656,11 +656,13 @@ impl Operator {
     ///     `"rt"` raise `ValueError`. Wrap the returned file with
     ///     `io.TextIOWrapper` to read or write text.
     /// abort_on_error : bool, optional
-    ///     In write, append, or create mode, set this to `True` to abort an
-    ///     unfinished write if an exception escapes the `with` block. A cleanup
-    ///     failure adds a note to the original exception. Already visible data
-    ///     may remain. By default, the file closes and can commit partial data
-    ///     even on error. A normal exit or explicit `close()` commits the write.
+    ///     In write, append, or create mode, an exception escaping the `with`
+    ///     block closes the handle and discards pending buffers. Set `True`
+    ///     to also ask the service to abort the write.
+    ///     Unsupported cleanup is ignored. Other cleanup errors add a note to
+    ///     the original exception. Already visible data may remain. Normal exit
+    ///     commits an unfinished write. Call `close()` to commit or `abort()`
+    ///     to request cleanup explicitly.
     /// **kwargs
     ///     Additional options for the underlying reader or writer. In write and
     ///     create modes, `checksum` takes a `WriteChecksum`: `"any"`, a
@@ -2401,12 +2403,14 @@ impl AsyncOperator {
     ///     `"rt"` raise `ValueError`. `AsyncFile` writes bytes, so encode text
     ///     with `str.encode()` and decode reads with `bytes.decode()`.
     /// abort_on_error : bool, optional
-    ///     In write, append, or create mode, set this to `True` to abort an
-    ///     unfinished write if an exception, including `asyncio.CancelledError`,
-    ///     escapes the `async with` block. A cleanup failure adds a note to the
-    ///     original exception. Already visible data may remain. By default, the
-    ///     file closes and can commit partial data even on error. A normal exit
-    ///     or explicit `await file.close()` commits the write.
+    ///     In write, append, or create mode, an exception escaping the
+    ///     `async with` block, including `asyncio.CancelledError`, closes the
+    ///     handle and discards pending buffers. Set `True` to also ask the
+    ///     service to abort the write. Unsupported cleanup is ignored.
+    ///     Other cleanup errors add a note to the original exception. Already
+    ///     visible data may remain. Normal exit commits an unfinished write.
+    ///     Use `await file.close()` to commit or `await file.abort()` to request
+    ///     cleanup explicitly.
     /// **kwargs : dict
     ///     Additional options for the underlying reader or writer. In write and
     ///     create modes, `checksum` takes a `WriteChecksum`: `"any"`, a

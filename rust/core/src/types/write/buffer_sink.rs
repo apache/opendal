@@ -97,17 +97,27 @@ impl BufferSink {
 
     /// Discard buffered data and abort the underlying writer.
     ///
-    /// An in-flight write owns the writer and must finish before it can be
-    /// aborted. Its result does not affect the abort attempt. This consumes
-    /// the sink even if [`Writer::abort`] fails. Bytes already visible on the
-    /// service may remain visible.
+    /// The sink becomes terminal before waiting for an in-flight write to
+    /// return the writer. It stays terminal even if [`Writer::abort`] fails
+    /// or this future is cancelled. Bytes already visible on the service
+    /// may remain visible.
     ///
     /// Returns [`ErrorKind::Unexpected`] if the sink is closing or closed.
-    pub async fn abort(self) -> Result<()> {
-        let mut writer = match self.state {
+    pub async fn abort(&mut self) -> Result<()> {
+        self.buf = Buffer::new();
+        let state = std::mem::replace(&mut self.state, State::Closed(None));
+        let mut writer = match state {
             State::Idle(writer) => writer,
-            State::Writing(write) => write.await.0,
+            State::Writing(write) => {
+                let (writer, result) = write.await;
+                // Count any bytes accepted before abort, but try cleanup even on error.
+                if let Ok(n) = result {
+                    self.position += n as u64;
+                }
+                writer
+            }
             State::Closing(_) | State::Closed(_) => {
+                self.state = state;
                 return Err(Error::new(
                     ErrorKind::Unexpected,
                     "cannot abort a closing or closed sink",
@@ -302,10 +312,29 @@ mod tests {
             }
             gates.write_gate.store(true, Ordering::SeqCst);
             sink.abort().await?;
+            assert!(sink.is_closed());
+            assert!(sink.buf.is_empty());
+            assert_eq!(sink.position(), if in_flight { 7 } else { 0 });
+            assert!(sink.send(Buffer::from("more")).await.is_err());
+            assert!(sink.close().await.is_err());
             assert_eq!(gates.writes.load(Ordering::SeqCst), usize::from(in_flight));
             assert!(gates.aborted.load(Ordering::SeqCst));
             assert_eq!(gates.close_attempts.load(Ordering::SeqCst), 0);
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_cancelled_abort_leaves_sink_closed() -> Result<()> {
+        let gates = GatedWriter::default();
+        let mut sink = gates.sink();
+        sink.feed(Buffer::from("pending")).await?;
+        assert!(futures::poll!(sink.flush()).is_pending());
+        assert!(futures::poll!(std::pin::pin!(sink.abort())).is_pending());
+        assert!(sink.is_closed());
+        assert!(sink.buf.is_empty());
+        assert!(sink.close().await.is_err());
+        assert_eq!(gates.close_attempts.load(Ordering::SeqCst), 0);
         Ok(())
     }
 
@@ -321,6 +350,11 @@ mod tests {
                 ErrorKind::Unexpected
             );
             assert!(!gates.aborted.load(Ordering::SeqCst));
+            if !closed {
+                gates.close_gate.store(true, Ordering::SeqCst);
+                sink.close().await.unwrap();
+            }
+            assert!(gates.closed.load(Ordering::SeqCst));
         }
     }
 

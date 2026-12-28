@@ -87,10 +87,8 @@ impl File {
             abort_on_error,
         }
     }
-}
 
-impl Drop for File {
-    fn drop(&mut self) {
+    fn discard(&mut self) {
         if matches!(self.state, FileState::Closed) {
             return;
         }
@@ -106,6 +104,13 @@ impl Drop for File {
         }
     }
 }
+
+impl Drop for File {
+    fn drop(&mut self) {
+        self.discard();
+    }
+}
+
 #[pymethods]
 impl File {
     /// Read at most `size` bytes from this file.
@@ -420,6 +425,34 @@ impl File {
         .map_err(format_pyerr)
     }
 
+    /// Discard pending data and ask the service to abort the write.
+    ///
+    /// The file stays closed even if cleanup fails. Calling `abort()` on a
+    /// closed file does nothing. Already visible data may remain.
+    ///
+    /// Raises
+    /// ------
+    /// OSError
+    ///     If the file is open for reading.
+    /// Unsupported
+    ///     If the service cannot abort this write.
+    fn abort(&mut self, py: Python<'_>) -> PyResult<()> {
+        if matches!(self.state, FileState::Reader(_)) {
+            return Err(PyIOError::new_err("Cannot abort a read-only file."));
+        }
+        let runtime = get_runtime()?;
+        py.detach(|| {
+            let _guard = runtime.enter();
+            if let FileState::Writer(mut writer) =
+                std::mem::replace(&mut self.state, FileState::Closed)
+            {
+                runtime.handle().block_on(writer.abort())?;
+            }
+            Ok(())
+        })
+        .map_err(format_pyerr)
+    }
+
     pub fn __enter__(slf: PyRef<'_, Self>) -> Py<Self> {
         slf.into()
     }
@@ -436,18 +469,14 @@ impl File {
         exc_value: Py<PyAny>,
         traceback: Py<PyAny>,
     ) -> PyResult<()> {
-        if !self.abort_on_error || exc_type.is_none(py) {
+        if exc_type.is_none(py) {
             return self.close(py);
         }
-        let runtime = get_runtime()?;
-        let result = py.detach(|| {
-            let _guard = runtime.enter();
-            match std::mem::replace(&mut self.state, FileState::Closed) {
-                FileState::Writer(writer) => runtime.handle().block_on(writer.abort()),
-                _ => Ok(()),
-            }
-        });
-        note_abort_error(exc_value.bind(py), result);
+        if self.abort_on_error && !runtime_is_inherited() {
+            note_abort_error(exc_value.bind(py), self.abort(py));
+        } else {
+            py.detach(|| self.discard());
+        }
         Ok(())
     }
 
@@ -540,6 +569,20 @@ enum AsyncFileState {
 }
 
 impl AsyncFileState {
+    async fn abort(state: &Mutex<Self>) -> PyResult<()> {
+        let mut guard = state.lock().await;
+        if matches!(*guard, Self::Reader(_)) {
+            return Err(PyIOError::new_err("Cannot abort a read-only file."));
+        }
+        // Release the lock before cleanup so cancellation leaves the handle closed.
+        let previous = std::mem::replace(&mut *guard, Self::Closed);
+        drop(guard);
+        if let Self::Writer(mut writer) = previous {
+            writer.abort().await.map_err(format_pyerr)?;
+        }
+        Ok(())
+    }
+
     fn reader_mut(&mut self) -> PyResult<&mut AsyncFileReader> {
         match self {
             Self::Reader(reader) => Ok(reader),
@@ -708,8 +751,10 @@ impl<'py> IntoPyObject<'py> for AsyncFileWriteResult {
     }
 }
 
-fn note_abort_error(exception: &Bound<'_, PyAny>, result: ocore::Result<()>) {
-    if let Err(error) = result {
+fn note_abort_error(exception: &Bound<'_, PyAny>, result: PyResult<()>) {
+    if let Err(error) = result
+        && !error.is_instance_of::<Unsupported>(exception.py())
+    {
         // A user-defined add_note can itself raise. Keep the original exception.
         let _ = exception.call_method1(
             "add_note",
@@ -719,7 +764,7 @@ fn note_abort_error(exception: &Bound<'_, PyAny>, result: ocore::Result<()>) {
 }
 
 // Attach the note on the blocking pool after releasing the file lock.
-struct AsyncAbortResult(Py<PyAny>, ocore::Result<()>);
+struct AsyncAbortResult(Py<PyAny>, PyResult<()>);
 
 impl<'py> IntoPyObject<'py> for AsyncAbortResult {
     type Target = PyAny;
@@ -1004,6 +1049,26 @@ impl AsyncFile {
         })
     }
 
+    /// Discard pending data and ask the service to abort the write.
+    ///
+    /// The file stays closed even if cleanup fails. Calling `abort()` on a
+    /// closed file does nothing. Already visible data may remain.
+    ///
+    /// Raises
+    /// ------
+    /// OSError
+    ///     If the file is open for reading.
+    /// Unsupported
+    ///     If the service cannot abort this write.
+    #[pyo3(signature = () -> "collections.abc.Awaitable[None]")]
+    fn abort<'p>(&'p self, py: Python<'p>) -> PyResult<Bound<'p, PyAny>> {
+        let state = self.state.clone();
+        future_into_py(py, async move {
+            AsyncFileState::abort(&state).await?;
+            Ok(None::<()>)
+        })
+    }
+
     #[pyo3(signature = () -> "collections.abc.Awaitable[typing.Self]")]
     fn __aenter__<'a>(slf: PyRef<'a, Self>, py: Python<'a>) -> PyResult<Bound<'a, PyAny>> {
         let slf = slf.into_py_any(py)?;
@@ -1022,18 +1087,19 @@ impl AsyncFile {
         exc_value: &Bound<'a, PyAny>,
         traceback: &Bound<'a, PyAny>,
     ) -> PyResult<Bound<'a, PyAny>> {
-        if !self.abort_on_error || exc_type.is_none() {
+        if exc_type.is_none() {
             return self.close(py);
         }
         let state = self.state.clone();
+        if !self.abort_on_error {
+            return future_into_py(py, async move {
+                *state.lock().await = AsyncFileState::Closed;
+                Ok(None::<()>)
+            });
+        }
         let exception = exc_value.clone().unbind();
         future_into_py(py, async move {
-            // Take the writer before awaiting cleanup so even cancellation leaves it closed.
-            let previous = std::mem::replace(&mut *state.lock().await, AsyncFileState::Closed);
-            let result = match previous {
-                AsyncFileState::Writer(writer) => writer.abort().await,
-                _ => Ok(()),
-            };
+            let result = AsyncFileState::abort(&state).await;
             Ok(AsyncAbortResult(exception, result))
         })
     }

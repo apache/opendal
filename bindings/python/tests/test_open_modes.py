@@ -38,10 +38,21 @@ def local_operator(service_name, tmp_path):
 def abortable_operator(local_operator, service_name, tmp_path):
     if service_name == "fs":
         staging = tmp_path / "staging"
-        yield opendal.Operator("fs", root=str(tmp_path), atomic_write_dir=str(staging))
-        assert not list(staging.iterdir())
-    else:
-        yield local_operator
+        return opendal.Operator("fs", root=str(tmp_path), atomic_write_dir=str(staging))
+    return local_operator
+
+
+EXIT_OPTIONS = [
+    pytest.param({}, 1, id="default"),
+    pytest.param({"abort_on_error": True}, 0, id="abort_on_error"),
+]
+
+
+def _check_staged_files(tmp_path, expected_count: int) -> None:
+    staging = tmp_path / "staging"
+    if staging.is_dir():
+        # Dropping the writer leaves the staged file. Aborting removes it.
+        assert len(list(staging.iterdir())) == expected_count
 
 
 def _failed_export(file, *, close=False) -> OSError:
@@ -61,25 +72,32 @@ def _write_then_fail(file, error, *, close: bool) -> None:
     raise error
 
 
-def test_sync_abort_on_error(abortable_operator):
+@pytest.mark.parametrize(("options", "staged_count"), EXIT_OPTIONS)
+def test_sync_exit_on_error(abortable_operator, tmp_path, options, staged_count):
     op = abortable_operator
-    with op.open("data", "wb", abort_on_error=True) as file:
+    with op.open("data", "wb", **options) as file:
         file.write(b"original")
-    _failed_export(op.open("data", "wb", chunk=4, abort_on_error=True))
+    _failed_export(op.open("data", "wb", chunk=4, **options))
     assert op.read("data") == b"original"
+    _check_staged_files(tmp_path, staged_count)
 
 
 @pytest.mark.asyncio
-async def test_async_abort_on_cancellation(abortable_operator):
+@pytest.mark.parametrize(("options", "staged_count"), EXIT_OPTIONS)
+async def test_async_exit_on_cancellation(
+    abortable_operator, tmp_path, options, staged_count
+):
     op = abortable_operator.to_async_operator()
-    async with await op.open("data", "wb", abort_on_error=True) as file:
+    async with await op.open("data", "wb", **options) as file:
         await file.write(b"original")
-    file = await op.open("data", "wb", chunk=4, abort_on_error=True)
+    file = await op.open("data", "wb", chunk=4, **options)
 
     async def export() -> None:
         async with file:
             await file.write(b"partial")
-            asyncio.current_task().cancel()
+            task = asyncio.current_task()
+            assert task is not None
+            task.cancel()
             await asyncio.sleep(0)
 
     with pytest.raises(asyncio.CancelledError):
@@ -87,26 +105,64 @@ async def test_async_abort_on_cancellation(abortable_operator):
     assert await file.closed
     await file.close()
     assert await op.read("data") == b"original"
+    _check_staged_files(tmp_path, staged_count)
 
 
-def test_default_exit_and_explicit_close_commit_on_error(local_operator):
+def test_explicit_close_commits_before_error(local_operator):
     op = local_operator
-    _failed_export(op.open("default", "wb"))
-    assert op.read("default") == b"partial"
     _failed_export(op.open("explicit", "wb", abort_on_error=True), close=True)
     assert op.read("explicit") == b"partial"
 
 
+def test_sync_explicit_abort(abortable_operator, tmp_path):
+    op = abortable_operator
+    op.write("data", b"original")
+    with op.open("data", "wb", chunk=4) as file:
+        file.write(b"partial")
+        file.abort()
+        assert file.closed
+        file.abort()
+    _check_staged_files(tmp_path, 0)
+    with op.open("data", "rb") as reader:
+        with pytest.raises(OSError, match="read-only"):
+            reader.abort()
+        assert reader.read() == b"original"
+
+
 @pytest.mark.asyncio
-async def test_abort_failure_preserves_source_error(local_operator, service_name):
+async def test_async_explicit_abort(abortable_operator, tmp_path):
+    op = abortable_operator.to_async_operator()
+    await op.write("data", b"original")
+    async with await op.open("data", "wb", chunk=4) as file:
+        await file.write(b"partial")
+        await file.abort()
+        assert await file.closed
+        await file.abort()
+    _check_staged_files(tmp_path, 0)
+    async with await op.open("data", "rb") as reader:
+        with pytest.raises(OSError, match="read-only"):
+            await reader.abort()
+        assert await reader.read() == b"original"
+
+
+@pytest.mark.asyncio
+async def test_unsupported_abort(local_operator, service_name):
     if service_name != "fs":
         pytest.skip("requires a filesystem writer without a staging directory")
     op = local_operator
     error = _failed_export(op.open("data", "wb", chunk=4, abort_on_error=True))
-    assert "abort" in error.__notes__[0]
+    assert not getattr(error, "__notes__", None)
+
+    writer = op.open("data", "wb", chunk=4)
+    writer.write(b"partial")
+    with pytest.raises(Unsupported):
+        writer.abort()
+    assert writer.closed
+    writer.close()
 
     error = OSError("async source failed")
-    file = await op.to_async_operator().open("data", "wb", chunk=4, abort_on_error=True)
+    async_op = op.to_async_operator()
+    file = await async_op.open("data", "wb", chunk=4, abort_on_error=True)
 
     async def export() -> None:
         async with file:
@@ -116,8 +172,39 @@ async def test_abort_failure_preserves_source_error(local_operator, service_name
     with pytest.raises(OSError, match="async source failed") as caught:
         await export()
     assert caught.value is error
-    assert "abort" in error.__notes__[0]
+    assert not getattr(error, "__notes__", None)
     assert await file.closed
+
+    file = await async_op.open("data", "wb", chunk=4)
+    await file.write(b"partial")
+    with pytest.raises(Unsupported):
+        await file.abort()
+    assert await file.closed
+    await file.close()
+
+
+def test_abort_failure_preserves_source_error(
+    abortable_operator, service_name, tmp_path
+):
+    if service_name != "fs":
+        pytest.skip("requires a staged filesystem writer")
+    file = abortable_operator.open("data", "wb", chunk=4, abort_on_error=True)
+    error = OSError("source failed")
+
+    def export() -> None:
+        with file:
+            file.write(b"partial")
+            # Force remove_file to fail when abort tries to clean up.
+            staged = next((tmp_path / "staging").iterdir())
+            staged.rename(tmp_path / "moved")
+            staged.mkdir()
+            raise error
+
+    with pytest.raises(OSError, match="source failed") as caught:
+        export()
+    assert caught.value is error
+    assert "abort" in error.__notes__[0]
+    assert file.closed
 
 
 BINARY_MODES = [

@@ -68,12 +68,16 @@ OpenDAL write chunk size, subject to service limits. On services that support
 parallel uploads, lowering `concurrent` reduces the number of chunks in flight
 and can lower peak memory use at the cost of throughput.
 
-By default, leaving the `with` block closes the destination and can commit a
-partial upload if the source fails. With `abort_on_error=True`, an exception
-escaping the block closes the handle and asks the service to abort the upload.
-The same option works with `async with`, including on cancellation. If cleanup
-fails, OpenDAL adds a note to the original exception. Services may retain data
-that was already visible. Normal exit and an explicit `close()` commit the write.
+Normal exit commits the upload. If the source raises or an async task is
+cancelled, OpenDAL closes the handle and discards pending buffers. By default,
+the service may retain unfinished multipart uploads or staged files.
+
+`abort_on_error=True` also requests cleanup on exceptional exit. OpenDAL
+ignores `Unsupported` during this cleanup and adds other cleanup errors as
+notes to the original exception. To handle cleanup errors yourself, call
+`dst.abort()` or `await dst.abort()` explicitly. An aborted handle stays
+closed even if cleanup fails. An explicit `close()` commits the write, and
+bytes already visible on a service can remain visible after an abort.
 
 ## Upload concurrently
 

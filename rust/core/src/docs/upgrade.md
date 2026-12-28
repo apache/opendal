@@ -1,5 +1,108 @@
 # Unreleased
 
+## Stream writes from Rust readers
+
+Operator write methods now accept `impl Into<WriteInput>`. Existing `Into<Buffer>` arguments still work. Code naming the underlying `FutureWrite` argument tuple must replace `(WriteOptions, Buffer)` with `(WriteOptions, WriteInput)`. Incremental writers still accept buffers.
+
+Native WebDAV accepts `(reader, start..end)` as one PUT regardless of chunk settings. Native S3 sends one PUT up to the effective chunk size and schedules larger inputs as independent multipart ranges. Choose a chunk size large enough for at most 10,000 parts. Streamed input rejects append, explicit or required write checksums and S3 `checksum_algorithm` before I/O. Pin the source version or ETag, or keep it unchanged until completion. Use separate source and destination concurrency pools. Replaying an ambiguous write can create another version or fail a condition after an earlier successful commit. Metadata updates can fail after the PUT has committed.
+
+`RouteLayer` uses the selected destination’s part sizes and total upload limit for reader input. Custom routing layers must call `OpWrite::route_source` with the target capability before forwarding the write. Dropping a write future can leave an unfinished multipart upload.
+
+Custom HTTP transports must implement single-hop `fetch_stream` for pull writes. Custom raw writers and wrapping layers must implement or forward `write_source` (`write_source_dyn` for direct dynamic implementations). The defaults return `Unsupported`. Browser streaming and prebuilt reqwest clients with opaque redirect policies are unsupported.
+
+## Forward list checkpoints in custom services and layers
+
+In Rust 0.61, direct implementations of `raw::oio::ListDyn` must implement
+`resume_token_dyn(&self) -> Result<Option<String>>`. Implementations of
+`raw::oio::List` inherit an `Unsupported` default. Transparent wrappers should
+forward `resume_token()` to the inner lister. Clear `list_with_resume_token`
+if a layer replaces listing and cannot restore the position.
+
+Existing `ListOptions::default()` calls need no changes. To resume, pass a
+saved `Lister::resume_token()` value in `ListOptions::resume_token` and omit
+`start_after`. Check the effective capability first. S3 supports this for
+general-purpose buckets with no `provider` set, including version listings.
+
+## Remove remaining no-op service config options
+
+The following deprecated no-op config fields and matching builder methods have
+been removed:
+
+- **WebDAV**: `disable_copy` (config field only), `enable_user_metadata`, and
+  `enable_conditional_read`
+- **SFTP**: `control_directory` and `enable_copy`
+- **Azblob**: `batch_max_operations`
+- **COS**, **OBS**, and **OneDrive**: `enable_versioning`
+- **HDFS** and **HDFS Native**: `enable_append`
+
+None of these options changed runtime behavior. Remove typed field references
+and builder calls in Rust, the removed builder calls in Java, the removed
+`TypedDict` keys in Python, the removed init properties in .NET, and the
+removed TypeScript config properties in Node.js:
+
+```diff
+-opendal::services::Azblob::default().batch_max_operations(100)
++opendal::services::Azblob::default()
+```
+
+Config maps and URIs that still carry these legacy keys remain accepted and
+ignored, with unchanged runtime capabilities. Java `ServiceConfig` constructors
+are private, so Java callers drop only the removed builder calls.
+
+## Consolidate S3 providers in 0.61
+
+Replace the following standalone schemes, `services-<scheme>` features,
+builders, generated configs and registration functions with `s3`,
+`services-s3`, `S3`, `S3Config` and `register_s3_service`. Operators now report
+`s3`. Update scheme checks, URI allowlists and test environment prefixes.
+For example, replace `minio://bucket/path` with
+`s3://bucket/path?provider=minio` and keep the explicit endpoint.
+
+| Previous schemes | New settings |
+| --- | --- |
+| `ceph-rgw`, `garage`, `minio`, `rustfs`, `seaweedfs` | Set `provider` to the previous scheme and keep the endpoint. Garage requires a region. |
+| `swift-s3api` | Use `provider=swift` and the gateway endpoint. |
+| `b2-s3`, `cos-s3`, `obs-s3`, `oss-s3` | Drop `-s3` from the provider name. For example, use `s3://bucket/prefix?provider=oss&region=cn-hangzhou`. |
+| `ionos`, `ovhcloud`, `scaleway`, `wasabi` | Use the previous scheme as `provider` and keep `region`. |
+| `exoscale`, `qingstor`, `hetzner`, `spaces` | Use the previous scheme as `provider`. Rename `zone`, `location` or `datacenter` to `region`. Spaces signs derived endpoints in `us-east-1`. For separate signing and location values, set the complete base endpoint and signing region explicitly. |
+| `gcs-s3`, `tigris` | Use `provider=custom`, `region=auto` and `https://storage.googleapis.com` or `https://t3.storage.dev` respectively. Enable virtual hosts for Tigris. |
+| `neon` | Use `provider=custom` with the branch endpoint and its signing region. |
+| `akamai`, `ibm-cos`, `idrive-e2`, `storj`, `tos-s3`, `lakefs-s3` | Use `provider=custom` and keep the endpoint. Set the previous signing region (default `us-east-1`, IBM `us-standard`, TOS requires a region). Enable virtual hosts for Akamai and TOS. Keep the lakeFS branch as the first root segment. Custom endpoints do not validate service-specific fields such as the branch. |
+
+`S3Config::enable_virtual_host_style` now takes `Option<bool>`. Use `None` for
+the provider default, `Some(false)` for path style or `Some(true)` for virtual
+hosts. The builder accepts `.virtual_host_style(false)` and retains
+`.enable_virtual_host_style()`. Preserve any explicit addressing override.
+
+Keep `provider` set for these migrations. Omitting it enables AWS credential,
+region and endpoint discovery and changes checksum capabilities. Providers
+accept direct keys, environment keys and shared profile keys. Supply both
+keys and disable config loading to exclude ambient credentials.
+
+The native `b2`, `cos`, `gcs`, `lakefs`, `obs`, `oss`, `swift` and `tos`
+schemes are unchanged. For S3 access to Swift and lakeFS the URI authority
+names the bucket. The native URIs identify the endpoint there.
+
+R2, OCI and Supabase retain their own `r2`, `oci` and `supabase` schemes,
+builders, configs and registration functions, but their separate `services-r2`,
+`services-oci` and `services-supabase` Cargo features are removed. Enable
+`services-s3` instead; it always enables and registers `s3`, `r2`, `oci` and
+`supabase` together.
+
+## Keep TLS for TOS requests and presigned URLs
+
+Before upgrading to Rust 0.61 or a binding built on it, replace `http://`
+with `https://` in native `tos` endpoints to keep TLS. Check builder calls,
+configuration maps and the `endpoint` option in `tos://` URIs.
+
+Rust 0.60.x used HTTPS even for `http://` endpoints. Rust 0.61 honors an
+explicit `http://` and sends requests in plaintext. Anyone on the network
+path can read or modify traffic, including object data and authorization
+headers. Newly generated presigned URLs also use HTTP and can expose access
+to the signed operation. Endpoints with `https://`, bare hostnames and
+automatically generated regional endpoints continue to use HTTPS. This
+change does not affect the S3-compatible API.
+
 ## Remove `raw::OpList::concurrent`
 
 OpenDAL removes `raw::OpList::concurrent` from `opendal::raw`
@@ -29,11 +132,58 @@ same. Add `..` to patterns that destructure options.
 You can also use the existing fluent API, for example
 `op.read_with(path).range(0..10).await?`.
 
+## Presentation headers on copy
+
+When replacing metadata, you can now set `content_disposition`,
+`content_encoding` and `cache_control` on `CopyOptions` or the copy and copier
+builders. Set `replace_metadata` to `true` and supply every field you want to
+keep. Copy preserves the bytes. Use `stat` to verify the stored headers.
+
+If you deploy the .NET native library separately, upgrade it together with
+its managed assembly. The native copy options layout has changed.
+
+## Replace Rust `remove_all` with recursive deletion
+
+Both Rust operators have removed the `remove_all` method deprecated in 0.55.0.
+Keep the same path to preserve existing behavior. For directory cleanup, include
+the trailing slash. On prefix-based services such as `memory`, `"a"` can also
+match entries under `"ab/"`.
+
+For `opendal::Operator`, enable recursion on `delete_with`.
+
+```diff
+-op.remove_all("a/").await?;
++op.delete_with("a/").recursive(true).await?;
+```
+
+For `opendal::blocking::Operator`, pass `DeleteOptions` to `delete_options`.
+
+```diff
+-op.remove_all("a/")?;
++let mut options = opendal::options::DeleteOptions::default();
++options.recursive = true;
++op.delete_options("a/", options)?;
+```
+
 ## Python operator pickling and copying
 
 Python 0.49.0 preserves layers added with `.layer()` when copying or
 pickling operators. Upgrade workers first and stop reapplying layers to
 new payloads. See the [Python migration guide](https://github.com/apache/opendal/blob/main/bindings/python/upgrade.md#pickling-and-copying-layered-operators-in-0490).
+
+## Conditional append on Azure Data Lake Storage Gen2
+
+In Rust 0.61, Azdls returns `ConditionNotMatch` when an append with
+`if_not_exists(true)` or `if_none_match("*")` targets an existing file, even
+when it contains data. Use an unconditional append only if appending to an
+existing file is intended.
+
+Azdls rejects append with a concrete ETag in `if_none_match` with
+`Unsupported` before sending a request. Use `if_not_exists(true)` to create a
+new file. If you need to append to a specific revision, coordinate writers
+externally. The create-only condition protects creation alone. A later
+failure can leave an empty file or earlier chunks, and another writer can
+replace the file between creation and append.
 
 ## Remove no-op S3 and OSS config options
 
@@ -310,6 +460,26 @@ users:
 The
 [`HdfsNative` documentation](https://docs.rs/opendal-service-hdfs-native/latest/opendal_service_hdfs_native/struct.HdfsNative.html)
 describes these rules.
+
+## Use Jiff timestamps directly
+
+Rust 0.61 replaces `opendal::raw::Timestamp` with `opendal::Timestamp`, a
+re-export of `jiff::Timestamp` from Jiff 1. Import it from `opendal` or
+`opendal_core` and remove `.into_inner()`. Metadata and time conditions,
+including presigned operations, use the same type. The path to
+`opendal::raw::PresignedRequest` stays unchanged.
+
+Parsing and constructors return `jiff::Error`. Service implementations can
+use `raw::parse_timestamp(s)` for ISO 8601 responses and
+`.map_err(raw::new_timestamp_error)?` for out-of-range timestamps.
+Use `std::time::SystemTime::try_from(timestamp)` instead of `.into()`
+because the platform may have a narrower range. On `wasm32-unknown-unknown`,
+`raw::SystemTime` is a web clock type. Use `web_time::web::SystemTimeExt` to
+bridge it through `std::time::SystemTime` only for times at or after the Unix epoch.
+
+For protocol dates, replace `timestamp.format_http_date()` with
+`opendal::raw::format_http_date(timestamp)` and `Timestamp::parse_rfc2822(s)`
+with `opendal::raw::parse_rfc2822(s)`. HTTP dates still use whole seconds in GMT.
 
 # Upgrade to v0.60
 

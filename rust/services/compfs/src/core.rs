@@ -18,7 +18,7 @@
 use std::future::Future;
 use std::path::{Path, PathBuf};
 
-use compio::buf::{IoBuf, IoVectoredBuf};
+use compio::buf::IoVectoredBuf;
 use compio::dispatcher::Dispatcher;
 
 use opendal_core::raw::*;
@@ -27,12 +27,6 @@ use opendal_core::*;
 // Wrapper type to avoid orphan rules
 #[derive(Debug, Clone)]
 pub struct CompfsBuffer(pub Vec<compio::bytes::Bytes>);
-
-impl IoBuf for CompfsBuffer {
-    fn as_init(&self) -> &[u8] {
-        self.0.first().map_or(&[], |b| b.as_ref())
-    }
-}
 
 impl From<opendal_core::Buffer> for CompfsBuffer {
     fn from(mut buf: opendal_core::Buffer) -> Self {
@@ -204,14 +198,6 @@ mod tests {
         let buf = Buffer::from(bs);
 
         (CompfsBuffer::from(buf), total_size, total_content)
-    }
-
-    #[test]
-    fn test_io_buf() {
-        let (buf, _len, _bytes) = setup_buffer();
-        let slice = IoBuf::as_init(&buf);
-
-        assert_eq!(slice, buf.0.first().unwrap().as_ref())
     }
 
     #[test]

@@ -22,8 +22,10 @@ use std::time::Duration;
 use futures::future::join_all;
 use opendal_core::options::{ReadOptions, StatOptions};
 use opendal_core::raw::oio::{Read, ReadStream, ReadStreamDyn, Reader};
-use opendal_core::raw::{Instant, OpRead, OpStat, RpRead, Service, Servicer, Timestamp};
-use opendal_core::{Buffer, BytesRange, Error, ErrorKind, Metadata, OperationContext, Result};
+use opendal_core::raw::{Instant, OpRead, OpStat, RpRead, Service, Servicer};
+use opendal_core::{
+    Buffer, BytesRange, Error, ErrorKind, Metadata, OperationContext, Result, Timestamp,
+};
 
 use crate::key::{Subject, Tier, data_prefix, is_immutable_version, strong_etag};
 use crate::record::Pointer;

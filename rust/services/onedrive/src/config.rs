@@ -38,12 +38,6 @@ pub struct OnedriveConfig {
     pub client_id: Option<String>,
     /// Microsoft Graph API Application client secret that is in the Azure's app registration portal
     pub client_secret: Option<String>,
-    /// Deprecated: OneDrive supports version listing without this option.
-    #[deprecated(
-        since = "0.57.0",
-        note = "OneDrive supports version listing without this option."
-    )]
-    pub enable_versioning: bool,
 }
 
 impl Debug for OnedriveConfig {
@@ -96,5 +90,32 @@ mod tests {
 
         let cfg = OnedriveConfig::from_uri(&uri).unwrap();
         assert_eq!(cfg.root.as_deref(), Some("documents"));
+    }
+
+    #[test]
+    fn removed_deprecated_options_are_ignored() {
+        let config: OnedriveConfig = serde_json::from_value(serde_json::json!({
+            "root": "documents",
+            "enable_versioning": true
+        }))
+        .unwrap();
+        assert_eq!(config.root.as_deref(), Some("documents"));
+        let serialized = serde_json::to_value(&config).unwrap();
+        assert!(serialized.get("enable_versioning").is_none());
+
+        let uri = OperatorUri::new(
+            "onedrive://drive/root/documents",
+            vec![("enable_versioning".to_string(), "not-a-bool".to_string())],
+        )
+        .unwrap();
+        let cfg = OnedriveConfig::from_uri(&uri).unwrap();
+        assert_eq!(cfg.root.as_deref(), Some("documents"));
+
+        let op = opendal_core::Operator::from_iter::<OnedriveBuilder>(vec![
+            ("access_token".to_string(), "test-token".to_string()),
+            ("ENABLE_VERSIONING".to_string(), "false".to_string()),
+        ])
+        .unwrap();
+        assert!(op.info().capability().list_with_versions());
     }
 }

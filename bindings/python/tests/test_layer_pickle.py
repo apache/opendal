@@ -135,3 +135,131 @@ def test_legacy_pickle_and_unknown_layer(name, factory):
             "memory", {"secret": "sensitive"}, [layers.MimeGuessLayer(), "unknown"]
         )
     assert "sensitive" not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "name", ["_reconstruct_operator", "_reconstruct_async_operator"]
+)
+@pytest.mark.parametrize(
+    ("base", "options", "provider", "region", "host"),
+    [
+        (
+            "minio",
+            {"bucket": "bucket", "endpoint": "https://minio.test"},
+            "minio",
+            "auto",
+            "minio.test",
+        ),
+        (
+            "oss-s3://bucket/prefix?region=cn-hangzhou",
+            {},
+            "oss",
+            "cn-hangzhou",
+            "bucket.s3.oss-cn-hangzhou.aliyuncs.com",
+        ),
+        (
+            "spaces://bucket?datacenter=lon1",
+            {"region": "custom"},
+            "spaces",
+            "custom",
+            "bucket.lon1.digitaloceanspaces.com",
+        ),
+        ("tigris://bucket", {}, "custom", "auto", "bucket.t3.storage.dev"),
+        (
+            "gcs-s3://bucket",
+            {"endpoint": "", "region": ""},
+            "custom",
+            "auto",
+            "storage.googleapis.com",
+        ),
+        (
+            "tigris://bucket?region=override&endpoint=https%3A%2F%2Foverride.test",
+            {"region": "", "endpoint": "", "enable_virtual_host_style": ""},
+            "custom",
+            "auto",
+            "bucket.t3.storage.dev",
+        ),
+        (
+            "tigris://bucket",
+            {
+                "region": "west",
+                "endpoint": "https://gateway.test",
+                "enable_virtual_host_style": "false",
+            },
+            "custom",
+            "west",
+            "gateway.test",
+        ),
+        (
+            "spaces://bucket?datacenter=lon1&endpoint=&region=",
+            {},
+            "spaces",
+            "us-east-1",
+            "bucket.lon1.digitaloceanspaces.com",
+        ),
+        (
+            "spaces://bucket",
+            {"endpoint": "https://gateway.test", "datacenter": "", "region": ""},
+            "spaces",
+            "us-east-1",
+            "bucket.gateway.test",
+        ),
+        (
+            "hetzner://bucket?location=fsn1&region=&endpoint=",
+            {},
+            "hetzner",
+            "fsn1",
+            "bucket.fsn1.your-objectstorage.com",
+        ),
+        (
+            "hetzner://bucket?location=fsn1&region=custom&endpoint=",
+            {},
+            "hetzner",
+            "custom",
+            "bucket.fsn1.your-objectstorage.com",
+        ),
+        (
+            "hetzner://bucket?location=&region=west",
+            {"endpoint": "https://gateway.test"},
+            "hetzner",
+            "west",
+            "bucket.gateway.test",
+        ),
+        (
+            "ibm-cos://bucket?region=",
+            {"endpoint": "https://gateway.test"},
+            "custom",
+            "us-standard",
+            "gateway.test",
+        ),
+        (
+            "akamai://bucket?region=&enable_virtual_host_style=",
+            {"endpoint": "https://gateway.test"},
+            "custom",
+            "us-east-1",
+            "bucket.gateway.test",
+        ),
+        (
+            "neon://bucket?region=",
+            {"endpoint": "HTTPS://br-example.storage.c-6.us-east-2.aws.neon.tech"},
+            "custom",
+            "us-east-2",
+            "br-example.storage.c-6.us-east-2.aws.neon.tech",
+        ),
+    ],
+)
+def test_legacy_s3_presets(name, base, options, provider, region, host):
+    from urllib.parse import parse_qs, urlsplit
+
+    restored = getattr(opendal._opendal, name)(
+        base, options | {"access_key_id": "access", "secret_access_key": "secret"}
+    )
+    restored = round_trip(restored)
+    scheme, config = restored.__reduce__()[1]
+    assert scheme == "s3"
+    assert config["provider"] == provider
+    if isinstance(restored, opendal.AsyncOperator):
+        restored = restored.to_operator()
+    url = urlsplit(restored.presign_read("file", 60).url)
+    assert url.hostname == host
+    assert parse_qs(url.query)["X-Amz-Credential"][0].split("/")[2] == region

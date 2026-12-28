@@ -226,8 +226,9 @@ impl Service for KoofrBackend {
                     MetadataBuilder::dir()
                 };
 
-                md.content_type(&file.content_type)
-                    .last_modified(Timestamp::from_millisecond(file.modified)?);
+                md.content_type(&file.content_type).last_modified(
+                    Timestamp::from_millisecond(file.modified).map_err(new_timestamp_error)?,
+                );
 
                 Ok(RpStat::new(md.build()))
             }

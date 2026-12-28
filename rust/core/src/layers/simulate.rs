@@ -236,6 +236,12 @@ impl SimulateService {
             if !cap.list() || cap.list_with_glob() || !config.list_glob {
                 return srv.list(ctx, path, args).map(SimulateLister::Direct);
             }
+            if args.resume_token().is_some() {
+                return Err(Error::new(
+                    ErrorKind::Unsupported,
+                    "cannot resume simulated glob listing",
+                ));
+            }
             return glob::simulate_list(srv, config, ctx, path, args).map(SimulateLister::Glob);
         }
 
@@ -262,6 +268,12 @@ impl SimulateService {
             }
             // Simulate recursive via flat list when enabled.
             (true, false, true) => {
+                if args.resume_token().is_some() {
+                    return Err(Error::new(
+                        ErrorKind::Unsupported,
+                        "cannot resume simulated recursive listing",
+                    ));
+                }
                 let directory = if path.ends_with('/') {
                     path
                 } else {
@@ -442,6 +454,17 @@ impl SimulateLister {
 }
 
 impl oio::List for SimulateLister {
+    fn resume_token(&self) -> Result<Option<String>> {
+        match self {
+            Self::Direct(lister) => lister.resume_token(),
+            Self::Prefix(lister) => lister.resume_token(),
+            _ => Err(Error::new(
+                ErrorKind::Unsupported,
+                "cannot resume simulated traversal",
+            )),
+        }
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         match self {
             Self::Direct(lister) => lister.next().await,
@@ -1301,6 +1324,44 @@ mod tests {
             assert_eq!(op.stat(path).await?.mode(), EntryMode::DIR);
             let error = op.stat_with(path).version("version").await.unwrap_err();
             assert_eq!(error.kind(), ErrorKind::Unsupported);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn simulated_traversals_cannot_resume() -> Result<()> {
+        let srv = Arc::new(MockService {
+            capability: Capability::new()
+                .with_list(true)
+                .with_list_with_resume_token(true),
+            tree: Some(Arc::new(TreeState::default())),
+        });
+        let op =
+            Operator::from_parts(OperationContext::default(), srv).layer(SimulateLayer::default());
+        for request in [
+            op.lister_with("/").recursive(true),
+            op.lister_with("/").glob("**/*.txt"),
+        ] {
+            let err = request
+                .resume_token("0:")
+                .await
+                .err()
+                .expect("simulation must reject checkpoints");
+            assert_eq!(err.kind(), ErrorKind::Unsupported);
+        }
+        for mut stream in [
+            op.lister_with("/").recursive(true).await?,
+            op.lister_with("/").glob("**/*.txt").await?,
+        ] {
+            assert_eq!(
+                stream.resume_token().unwrap_err().kind(),
+                ErrorKind::Unsupported
+            );
+            assert!(futures::StreamExt::next(&mut stream).await.is_none());
+            assert_eq!(
+                stream.resume_token().unwrap_err().kind(),
+                ErrorKind::Unsupported
+            );
         }
         Ok(())
     }

@@ -29,6 +29,14 @@ import type {
   TimeoutLayer,
 } from './generated'
 
+// Use the consumer's stream types for fetch interoperability. Older Node types
+// only declare the constructors in node:stream/web when the DOM lib is absent.
+declare const webStreams: typeof globalThis extends { ReadableStream: unknown; WritableStream: unknown }
+  ? typeof globalThis
+  : typeof import('node:stream/web')
+type ReadableStream<T> = InstanceType<typeof webStreams.ReadableStream<T>>
+type WritableStream<T> = InstanceType<typeof webStreams.WritableStream<T>>
+
 export type RetryStatus = 'Permanent' | 'Temporary' | 'Persistent'
 
 /** A storage error thrown by OpenDAL or reported by a reader or writer stream. */
@@ -67,8 +75,18 @@ declare module './generated' {
     createReadStream(options?: ReadableOptions): Readable
   }
   interface Reader {
-    /** Create a readable stream from the underlying reader. */
+    /**
+     * Create a readable stream from the underlying reader.
+     * Destroying the stream does not close the reader; call `close()` to cancel
+     * an in-flight read and release resources.
+     */
     createReadStream(options?: ReadableOptions): Readable
+
+    /**
+     * Read bytes on demand from the current cursor as a Web Stream.
+     * Cancelling stops further reads. A pending read can still advance the cursor.
+     */
+    createReadableStream(): ReadableStream<Uint8Array>
   }
 
   interface BlockingWriter {
@@ -89,6 +107,13 @@ declare module './generated' {
      * Cleanup depends on the service. If the stream already has an error, it reports that error.
      */
     createWriteStream(options?: WritableOptions): Writable
+
+    /**
+     * Create a Web Stream that commits on close. Keep each chunk unchanged until its write settles.
+     * Aborting the stream or failing a write or close attempts to abort the underlying writer.
+     * If cleanup also fails, the stream reports the original write or close error.
+     */
+    createWritableStream(): WritableStream<Uint8Array>
   }
 }
 

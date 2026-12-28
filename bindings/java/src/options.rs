@@ -20,8 +20,80 @@
 use crate::Result;
 use crate::convert;
 use jni::Env;
+use jni::jni_sig;
 use jni::objects::JObject;
-use opendal::ErrorKind;
+use jni::strings::JNIString;
+use opendal::{Checksum, ChecksumAlgo, Error, ErrorKind, WriteChecksum};
+
+fn parse_checksum_algorithm(name: &str) -> Result<ChecksumAlgo> {
+    match name {
+        "crc32c" => Ok(ChecksumAlgo::Crc32c),
+        "crc64nvme" => Ok(ChecksumAlgo::Crc64Nvme),
+        "crc64ecma" => Ok(ChecksumAlgo::Crc64Ecma),
+        "md5" => Ok(ChecksumAlgo::Md5),
+        "sha1" => Ok(ChecksumAlgo::Sha1),
+        "sha256" => Ok(ChecksumAlgo::Sha256),
+        _ => Err(Error::new(
+            ErrorKind::ConfigInvalid,
+            format!(
+                "unknown checksum algorithm `{name}`; expected one of crc32c, crc64nvme, crc64ecma, md5, sha1, sha256"
+            ),
+        )
+        .into()),
+    }
+}
+
+fn read_write_checksum(
+    env: &mut Env<'_>,
+    options: &JObject,
+    field: &str,
+) -> Result<Option<WriteChecksum>> {
+    let checksum = env
+        .get_field(
+            options,
+            JNIString::new(field),
+            jni_sig!("Lorg/apache/opendal/WriteChecksum;"),
+        )?
+        .l()?;
+    if checksum.is_null() {
+        return Ok(None);
+    }
+
+    match convert::read_int_field(env, &checksum, "kind")? {
+        0 => Ok(Some(WriteChecksum::Any)),
+        1 => {
+            let algorithm =
+                convert::read_string_field(env, &checksum, "algorithm")?.ok_or_else(|| {
+                    Error::new(
+                        ErrorKind::ConfigInvalid,
+                        "checksum algorithm must not be null",
+                    )
+                })?;
+            Ok(Some(WriteChecksum::Algo(parse_checksum_algorithm(
+                &algorithm,
+            )?)))
+        }
+        2 => {
+            let algorithm =
+                convert::read_string_field(env, &checksum, "algorithm")?.ok_or_else(|| {
+                    Error::new(
+                        ErrorKind::ConfigInvalid,
+                        "checksum algorithm must not be null",
+                    )
+                })?;
+            let algo = parse_checksum_algorithm(&algorithm)?;
+            let digest = convert::read_bytes_field(env, &checksum, "digest")?.ok_or_else(|| {
+                Error::new(ErrorKind::ConfigInvalid, "checksum digest must not be null")
+            })?;
+            Ok(Some(WriteChecksum::Expected(Checksum::new(algo, digest))))
+        }
+        kind => Err(Error::new(
+            ErrorKind::ConfigInvalid,
+            format!("invalid WriteChecksum kind: {kind}"),
+        )
+        .into()),
+    }
+}
 
 pub(crate) fn make_copy_options(
     env: &mut Env<'_>,
@@ -46,6 +118,9 @@ pub(crate) fn make_copy_options(
     result.user_metadata = convert::read_map_field(env, options, "userMetadata")?;
     result.content_type = convert::read_string_field(env, options, "contentType")?;
     result.content_language = convert::read_string_field(env, options, "contentLanguage")?;
+    result.content_disposition = convert::read_string_field(env, options, "contentDisposition")?;
+    result.content_encoding = convert::read_string_field(env, options, "contentEncoding")?;
+    result.cache_control = convert::read_string_field(env, options, "cacheControl")?;
     result.source_content_length_hint = source_content_length_hint;
     result.concurrent = concurrent;
     result.chunk = chunk;
@@ -175,7 +250,7 @@ pub(crate) fn make_stat_options(
         convert::read_string_field(env, options, "overrideCacheControl")?;
     result.override_content_disposition =
         convert::read_string_field(env, options, "overrideContentDisposition")?;
-    result.checksum = false;
+    result.checksum = convert::read_bool_field(env, options, "checksum")?;
     Ok(result)
 }
 
@@ -213,5 +288,6 @@ pub(crate) fn make_write_options(
     result.concurrent = concurrent;
     result.chunk =
         convert::read_jlong_field_to_usize(env, options, "chunk", ErrorKind::ConfigInvalid)?;
+    result.checksum = read_write_checksum(env, options, "checksum")?;
     Ok(result)
 }

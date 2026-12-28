@@ -120,7 +120,7 @@ for entry in op.list("dir/", recursive=True):
 
 ```python
 op.delete("path/to/file")    # single path; succeeds even if missing
-op.remove_all("a/")
+op.delete("a/", recursive=True)
 ```
 
 Pass a trailing slash to limit recursive deletion to the directory. On

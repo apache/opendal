@@ -44,8 +44,8 @@ impl From<od::EntryMode> for metadata_ffi::EntryMode {
 /// `Timestamp::subsec_nanosecond` carries the same sign for instants before
 /// the Unix epoch. Normalize them into a floor second and a non-negative
 /// nanosecond so C++ can rebuild the instant with `seconds + nanoseconds`.
-impl From<Option<od::raw::Timestamp>> for metadata_ffi::OptionalTimestamp {
-    fn from(timestamp: Option<od::raw::Timestamp>) -> Self {
+impl From<Option<od::Timestamp>> for metadata_ffi::OptionalTimestamp {
+    fn from(timestamp: Option<od::Timestamp>) -> Self {
         let Some(timestamp) = timestamp else {
             return Self {
                 has_value: false,
@@ -54,7 +54,6 @@ impl From<Option<od::raw::Timestamp>> for metadata_ffi::OptionalTimestamp {
             };
         };
 
-        let timestamp = timestamp.into_inner();
         let mut seconds = timestamp.as_second();
         let mut nanoseconds = timestamp.subsec_nanosecond();
         if nanoseconds < 0 {
@@ -142,7 +141,7 @@ impl From<Option<od::Entry>> for ffi::OptionalEntry {
 mod tests {
     use super::*;
 
-    fn last_modified_of(timestamp: od::raw::Timestamp) -> metadata_ffi::OptionalTimestamp {
+    fn last_modified_of(timestamp: od::Timestamp) -> metadata_ffi::OptionalTimestamp {
         let mut builder = od::MetadataBuilder::file(0);
         builder.last_modified(timestamp);
         let metadata: metadata_ffi::Metadata = builder.build().into();
@@ -151,7 +150,7 @@ mod tests {
 
     #[test]
     fn test_last_modified_keeps_subsecond_precision() {
-        let timestamp = od::raw::Timestamp::new(1_700_000_000, 123_456_789).unwrap();
+        let timestamp = od::Timestamp::new(1_700_000_000, 123_456_789).unwrap();
 
         let ffi = last_modified_of(timestamp);
 
@@ -165,7 +164,7 @@ mod tests {
         // 1969-12-31T23:59:58.5Z: jiff keeps the negative fraction in
         // `subsec_nanosecond`, while the C++ bridge expects a floor second
         // with a non-negative nanosecond.
-        let timestamp = od::raw::Timestamp::new(-1, -500_000_000).unwrap();
+        let timestamp = od::Timestamp::new(-1, -500_000_000).unwrap();
 
         let ffi = last_modified_of(timestamp);
 
@@ -192,7 +191,7 @@ mod tests {
             .content_type("content_type")
             .content_encoding("content_encoding")
             .content_language("content_language")
-            .last_modified(od::raw::Timestamp::new(7, 8).unwrap())
+            .last_modified(od::Timestamp::new(7, 8).unwrap())
             .etag("etag")
             .content_disposition("content_disposition")
             .version("version")

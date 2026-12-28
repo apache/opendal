@@ -371,6 +371,7 @@ class ImpactTests(unittest.TestCase):
         go_migration = '- Update constructors.\n\n```go\nop, err := NewOperator("memory", nil)\n```'
         ocaml_migration = "Include `Opendal.Operator.Metadata` in wrappers."
         for affected, migration, breaking_args in (
+            ("bindings/haskell", "Use `deleteOpWith` for recursive deletion.", []),
             ("bindings/zig", zig_migration, []),
             ("bindings/ocaml", ocaml_migration, []),
             ("bindings/go", go_migration, ["--breaking", "bindings/go"]),

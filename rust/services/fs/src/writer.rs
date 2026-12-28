@@ -652,9 +652,10 @@ impl FsWriter<Arc<PositionFile>> {
             EntryMode::DIR => MetadataBuilder::dir(),
             EntryMode::Unknown => MetadataBuilder::unknown(),
         };
-        meta.last_modified(Timestamp::try_from(
-            file_meta.modified().map_err(new_std_io_error)?,
-        )?);
+        meta.last_modified(
+            Timestamp::try_from(file_meta.modified().map_err(new_std_io_error)?)
+                .map_err(new_timestamp_error)?,
+        );
         Ok(meta.build())
     }
 }
@@ -778,9 +779,10 @@ impl oio::Write for FsWriter<Option<tokio::fs::File>> {
             // Read metadata before publication so a retry still has a staging file.
             let file_meta = f.metadata().await.map_err(new_std_io_error)?;
             let mut meta = MetadataBuilder::file(file_meta.len());
-            meta.last_modified(Timestamp::try_from(
-                file_meta.modified().map_err(new_std_io_error)?,
-            )?);
+            meta.last_modified(
+                Timestamp::try_from(file_meta.modified().map_err(new_std_io_error)?)
+                    .map_err(new_timestamp_error)?,
+            );
             Ok(meta.build())
         }
         .await;

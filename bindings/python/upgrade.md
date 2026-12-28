@@ -13,6 +13,24 @@ and multipart uploads on exceptional exit. Call `file.abort()` or
 `await file.abort()` to request cleanup explicitly and handle errors.
 Services can retain bytes that were already visible.
 
+## S3 providers in 0.49.0
+
+Use `Scheme.S3` and `S3Config` in place of the removed preset variants and
+config classes. For example, use
+`Operator("s3", provider="minio", bucket="bucket", endpoint="https://minio.example.com")`.
+Custom builds need `services-s3`, which also enables `Scheme.R2`, `Scheme.Oci`,
+and `Scheme.Supabase` without separate `services-r2`, `services-oci`, or
+`services-supabase` Cargo features. See the
+[provider migration table](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#consolidate-s3-providers-in-061)
+for the complete mapping, including explicit endpoint and region settings.
+
+The synchronous and asynchronous operator pickle reconstructors translate
+legacy preset names and URIs when S3 is enabled. They preserve explicit
+options and replay layers. Re-pickle restored operators to store the new
+configuration. Update source code, external configuration and jobs that
+reference removed enum members or config classes directly. The migration
+only applies to operator pickle reconstruction.
+
 ## Pickling and copying layered operators in 0.49.0
 
 Starting in 0.49.0, `pickle`, `copy.copy` and `copy.deepcopy` preserve layers
@@ -26,6 +44,13 @@ Reapply dynamic layers only for known old jobs. If you cannot distinguish
 formats, drain or separate the old queue before switching producers. Retire
 the workaround once those jobs finish. Keep new layered payloads away from
 old readers, including during rollback.
+
+## Recursive deletion
+
+Replace `op.remove_all(path)` with `op.delete(path, recursive=True)`.
+For `AsyncOperator`, use `await op.delete(path, recursive=True)`.
+Keep the original path, including any trailing slash. Deletion remains
+non-recursive by default.
 
 ## Remove the unused read gap
 

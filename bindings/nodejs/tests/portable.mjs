@@ -49,6 +49,27 @@ for (const { Operator } of [esm, require('../index.cjs')]) {
   }
   assert.throws(() => op.writeSync('bad', new Uint16Array(1)))
 
+  const payload = Uint8Array.from({ length: 128 * 1024 + 3 }, (_, i) => i % 251)
+  await op.write('source', payload)
+  const reader = await op.reader('source')
+  assert.equal(await reader.read(view), 2n)
+  const destination = (await op.writer('copy')).createWritableStream()
+  await reader.createReadableStream().pipeTo(destination)
+  assert.deepEqual(new Uint8Array(await op.read('copy')), payload.subarray(view.length))
+  await reader.close()
+  await reader.close()
+  await assert.rejects(reader.readChunk(8), { code: 'Cancelled' })
+
+  const missing = (await op.reader('missing')).createReadableStream()
+  const aborted = await op.writer('aborted')
+  await assert.rejects(missing.pipeTo(aborted.createWritableStream()), { kind: 'NotFound' })
+  await assert.rejects(aborted.close(), { kind: 'Unexpected' })
+  assert.equal(await op.exists('aborted'), false)
+
+  const sink = (await op.writer('bad-chunk')).createWritableStream().getWriter()
+  await assert.rejects(sink.write('text'), TypeError)
+  assert.equal(await op.exists('bad-chunk'), false)
+
   // Concurrent deletion accepts the directory before Memory reports that it is not empty.
   op.createDirSync('dir/')
   const deleter = await op.deleter({ concurrent: 2 })

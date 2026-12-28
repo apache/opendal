@@ -34,6 +34,7 @@ module OpenDAL
     Lister,
     Writer,
     WriterOption (..),
+    DeleteOption (..),
     OpenDALError (..),
     ErrorCode (..),
     EntryMode (..),
@@ -49,6 +50,10 @@ module OpenDAL
     -- * Writer Option Functions
     defaultWriterOption,
     appendWriterOption,
+
+    -- * Delete Option Functions
+    defaultDeleteOption,
+    recursiveDeleteOption,
 
     -- * Lister APIs
     nextLister,
@@ -67,11 +72,11 @@ module OpenDAL
     copyOpRaw,
     renameOpRaw,
     deleteOpRaw,
+    deleteOpWithRaw,
     statOpRaw,
     listOpRaw,
     scanOpRaw,
     operatorInfoRaw,
-    removeAllOpRaw,
   )
 where
 
@@ -145,6 +150,13 @@ newtype Writer = Writer (ForeignPtr RawWriter)
 data WriterOption = WriterOption
   { -- | Whether to append to the file instead of overwriting it.
     woAppend :: Bool
+  }
+  deriving (Eq, Show)
+
+-- | Options for deleting a path.
+newtype DeleteOption = DeleteOption
+  { -- | Also delete descendants of the path. Defaults to 'False'.
+    doRecursive :: Bool
   }
   deriving (Eq, Show)
 
@@ -243,8 +255,12 @@ class (Monad m) => MonadOperation m where
   -- | Rename a file from srcPath to dstPath.
   renameOp :: String -> String -> m ()
 
-  -- | Delete given path.
+  -- | Delete a single path without deleting its descendants.
   deleteOp :: String -> m ()
+  deleteOp path = deleteOpWith path defaultDeleteOption
+
+  -- | Pass 'recursiveDeleteOption' to delete a directory and its contents.
+  deleteOpWith :: String -> DeleteOption -> m ()
 
   -- | Get given path's metadata without cache directly.
   statOp :: String -> m Metadata
@@ -258,9 +274,6 @@ class (Monad m) => MonadOperation m where
   -- Also, this function can be used to list a prefix.
   -- An error will be returned if given path doesn't end with /.
   scanOp :: String -> m Lister
-
-  -- | Remove all files and directories recursively.
-  removeAllOp :: String -> m ()
 
 instance (MonadIO m) => MonadOperation (OperatorT m) where
   readOp path = do
@@ -287,9 +300,9 @@ instance (MonadIO m) => MonadOperation (OperatorT m) where
     op <- ask
     result <- liftIO $ renameOpRaw op src dst
     either throwError return result
-  deleteOp path = do
+  deleteOpWith path option = do
     op <- ask
-    result <- liftIO $ deleteOpRaw op path
+    result <- liftIO $ deleteOpWithRaw op path option
     either throwError return result
   statOp path = do
     op <- ask
@@ -302,10 +315,6 @@ instance (MonadIO m) => MonadOperation (OperatorT m) where
   scanOp path = do
     op <- ask
     result <- liftIO $ scanOpRaw op path
-    either throwError return result
-  removeAllOp path = do
-    op <- ask
-    result <- liftIO $ removeAllOpRaw op path
     either throwError return result
 
 -- helper functions
@@ -393,6 +402,14 @@ parseFFIMetadata (FFIMetadata mode cacheControl contentDisposition contentLength
       }
 
 -- Exported functions
+
+-- | Delete only the given path.
+defaultDeleteOption :: DeleteOption
+defaultDeleteOption = DeleteOption {doRecursive = False}
+
+-- | Delete the given path and its descendants.
+recursiveDeleteOption :: DeleteOption
+recursiveDeleteOption = DeleteOption {doRecursive = True}
 
 -- | Default WriterOption for writing (overwriting).
 defaultWriterOption :: WriterOption
@@ -554,12 +571,16 @@ renameOpRaw (Operator op) srcPath dstPath = withForeignPtr op $ \opptr ->
           then return $ Right ()
           else Left <$> parseError ffiResult
 
--- | Delete given path.
+-- | Delete a single path without deleting its descendants.
 deleteOpRaw :: Operator -> String -> IO (Either OpenDALError ())
-deleteOpRaw (Operator op) path = withForeignPtr op $ \opptr ->
+deleteOpRaw op path = deleteOpWithRaw op path defaultDeleteOption
+
+-- | Pass 'recursiveDeleteOption' to delete a directory and its contents.
+deleteOpWithRaw :: Operator -> String -> DeleteOption -> IO (Either OpenDALError ())
+deleteOpWithRaw (Operator op) path option = withForeignPtr op $ \opptr ->
   withUtf8CString path $ \cPath ->
     alloca $ \ffiResultPtr -> mask_ $ do
-      c_blocking_delete opptr cPath ffiResultPtr
+      c_blocking_delete opptr cPath (fromBool $ doRecursive option) ffiResultPtr
       ffiResult <- peek ffiResultPtr
       if ffiCode ffiResult == 0
         then return $ Right ()
@@ -678,17 +699,4 @@ writerOpRaw (Operator op) path writerOption = withForeignPtr op $ \opptr ->
               <$> newForeignPtr c_free_writer (dataPtr ffiResult)
               `onException` freeWriter (dataPtr ffiResult)
           return $ Right writer
-        else Left <$> parseError ffiResult
-
-
-
--- | Remove all files and directories recursively.
-removeAllOpRaw :: Operator -> String -> IO (Either OpenDALError ())
-removeAllOpRaw (Operator op) path = withForeignPtr op $ \opptr ->
-  withUtf8CString path $ \cPath ->
-    alloca $ \ffiResultPtr -> mask_ $ do
-      c_blocking_remove_all opptr cPath ffiResultPtr
-      ffiResult <- peek ffiResultPtr
-      if ffiCode ffiResult == 0
-        then return $ Right ()
         else Left <$> parseError ffiResult

@@ -6,6 +6,18 @@ This service will visit the [ABFS](https://learn.microsoft.com/en-us/azure/stora
 
 `azdls` is different from `azfile` service which used to visit [Azure File Storage](https://azure.microsoft.com/en-us/services/storage/files/).
 
+## Conditional append
+
+With `append(true)`, use `if_not_exists(true)` or `if_none_match("*")` to
+create a new file atomically before appending data. If the file already
+exists, even if it is empty, Azdls returns `ConditionNotMatch` without
+changing it. Azdls returns `Unsupported` for ETag-conditional append before
+sending any request. Non-append writes still support `if_none_match(etag)`.
+
+Only creation is conditional. A failed append can leave an empty file or
+previously appended chunks. Creation does not protect later appends from
+concurrent replacement of the file.
+
 ## Capabilities
 
 Depending on its configuration and the backing system, this service can expose:

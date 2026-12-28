@@ -193,7 +193,8 @@ impl Service for CompfsBackend {
         } else {
             EntryMode::Unknown
         };
-        let last_mod = Timestamp::try_from(meta.modified().map_err(new_std_io_error)?)?;
+        let last_mod = Timestamp::try_from(meta.modified().map_err(new_std_io_error)?)
+            .map_err(new_timestamp_error)?;
         let mut ret = match mode {
             EntryMode::FILE => MetadataBuilder::file(meta.len()),
             EntryMode::DIR => MetadataBuilder::dir(),

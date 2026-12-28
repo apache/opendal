@@ -21,8 +21,9 @@
 //! need. These structs are non-exhaustive so new options can be added over time.
 
 use crate::Metadata;
+use crate::Timestamp;
 use crate::WriteChecksum;
-use crate::raw::{Duration, Timestamp};
+use crate::raw::Duration;
 use crate::types::BytesRange;
 use std::collections::HashMap;
 
@@ -156,7 +157,7 @@ pub struct DeleterOptions {
 ///
 /// The operation fails with [`crate::ErrorKind::Unsupported`] when an option
 /// requires a capability that the operator lacks.
-#[derive(Debug, Clone, Default, Eq, PartialEq)]
+#[derive(Clone, Default, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct ListOptions {
     /// Maximum results per request (backend hint) to control memory and throttling.
@@ -167,6 +168,13 @@ pub struct ListOptions {
     ///
     /// Setting this requires [`Capability::list_with_start_after`](crate::Capability::list_with_start_after).
     pub start_after: Option<String>,
+    /// Opaque checkpoint returned by [`crate::Lister::resume_token`].
+    ///
+    /// Reuse the same service, path and listing options, omitting `start_after`.
+    /// Combining both returns [`crate::ErrorKind::ConfigInvalid`]. Requires
+    /// [`crate::Capability::list_with_resume_token`]. Unsupported modes such
+    /// as simulated glob or recursive traversal return [`crate::ErrorKind::Unsupported`].
+    pub resume_token: Option<String>,
     /// Whether to list recursively under the prefix; default `false`.
     ///
     /// Setting this option to `true` requires the operator's effective
@@ -209,6 +217,23 @@ pub struct ListOptions {
     /// implied directory once, omit the marker and consume the same listing to
     /// the end.
     pub glob: Option<String>,
+}
+
+impl std::fmt::Debug for ListOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ListOptions")
+            .field("limit", &self.limit)
+            .field("start_after", &self.start_after)
+            .field(
+                "resume_token",
+                &self.resume_token.as_ref().map(|_| "<redacted>"),
+            )
+            .field("recursive", &self.recursive)
+            .field("versions", &self.versions)
+            .field("deleted", &self.deleted)
+            .field("glob", &self.glob)
+            .finish()
+    }
 }
 
 /// Options for read operations.
@@ -1198,6 +1223,28 @@ pub struct CopyOptions {
     /// Requires [`Self::replace_metadata`]. The service applies this field on
     /// a best-effort basis. Stat the destination to verify the stored value.
     pub content_language: Option<String>,
+
+    /// Request the destination's Content-Disposition when replacing metadata.
+    ///
+    /// Use a value such as `inline` or `attachment; filename="report.pdf"`.
+    /// Requires [`Self::replace_metadata`]. The service applies this field on
+    /// a best-effort basis. Stat the destination to verify the stored value.
+    pub content_disposition: Option<String>,
+
+    /// Request the destination's Content-Encoding when replacing metadata.
+    ///
+    /// Use a value such as `gzip` or `br`. OpenDAL does not encode the copied
+    /// bytes; the value describes the encoding the source content already has.
+    /// Requires [`Self::replace_metadata`]. The service applies this field on
+    /// a best-effort basis. Stat the destination to verify the stored value.
+    pub content_encoding: Option<String>,
+
+    /// Request the destination's Cache-Control when replacing metadata.
+    ///
+    /// Use a value such as `max-age=3600` or `no-store`.
+    /// Requires [`Self::replace_metadata`]. The service applies this field on
+    /// a best-effort basis. Stat the destination to verify the stored value.
+    pub cache_control: Option<String>,
 
     /// Asserted complete content length of the source object.
     ///

@@ -1,10 +1,50 @@
 # Unreleased
 
+## Consolidate S3 providers
+
+Use the `s3` scheme and `S3ServiceConfig` with `Provider` in place of the
+removed preset schemes and config classes (for example, `Provider = "minio"`
+with `Endpoint`). `r2`, `oci`, and `supabase` retain their own schemes and
+config classes (`R2ServiceConfig`, `OciServiceConfig`, `SupabaseServiceConfig`)
+and are enabled automatically with `services-s3`. See the
+[provider migration table](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#consolidate-s3-providers-in-061)
+for the complete mapping.
+
 ## Remove the unused read gap
 
 Remove `ReadOptions.Gap` from object initializers. It had no effect on reads.
 Deploy the managed assembly and native library together because the native
 read options layout changed.
+
+## Native panics
+
+A native panic that reaches the binding now throws `OpenDALPanicException`.
+Release builds previously terminated the process. The exception derives from
+`Exception`, not from `OpenDALException`, and has no `Code`.
+
+Handlers for `OpenDALException` do not receive this exception, so code that
+retries storage errors does not repeat an operation that panicked. That operation
+may have already taken effect.
+Do not retry `OpenDALPanicException` in handlers that catch every exception.
+
+Cleanup that catches only `OpenDALException` does not run after a panic. For
+example, if reading the source of a copy panics, disposing the write stream commits
+a partial object unless you abort the stream first. Run such cleanup for
+`OpenDALPanicException` too. See
+[Native panics](https://opendal.apache.org/docs/bindings/dotnet/production#native-panics)
+for an example, for how to continue after a panic, and for the panics that do not
+throw this exception.
+
+Rebuild and deploy the managed assembly and native library together: the native
+functions that read a buffer now return a result that carries an error.
+
+## Recursive deletion
+
+Replace `op.RemoveAll(path)` with `op.Delete(path, new DeleteOptions { Recursive = true })`.
+Replace `op.RemoveAllAsync(path, token)` with
+`op.DeleteAsync(path, new DeleteOptions { Recursive = true }, token)`.
+Keep the original path, including any trailing slash. Deletion remains
+non-recursive by default.
 
 ## Full-file checksum metadata
 
@@ -52,8 +92,12 @@ write with `UserMetadata`, including an empty dictionary, requires
 Use `CopyOptions.ReplaceMetadata = true` with `Copy` or `CopyAsync` to replace
 the entire metadata set. Leave the metadata options unset to clear the copied
 metadata. Check `Capability.CopyWithReplaceMetadata` and, when supplying a
-user metadata map, `Capability.CopyWithUserMetadata`. `ContentType` and
-`ContentLanguage` are best effort. Stat the destination to verify their values.
+user metadata map, `Capability.CopyWithUserMetadata`.
+
+`ContentType`, `ContentLanguage`, `ContentDisposition`, `ContentEncoding` and
+`CacheControl` are best effort. Stat the destination to verify their values.
+The native copy options layout has changed. Upgrade the managed assembly and
+native library together.
 
 ## Operation options
 

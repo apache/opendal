@@ -176,6 +176,22 @@ struct LoggingHttpTransport {
 
 impl HttpTransport for LoggingHttpTransport {
     async fn fetch(&self, request: http::Request<Buffer>) -> Result<http::Response<HttpBody>> {
+        self.observe(request, |req| self.inner.fetch(req)).await
+    }
+    async fn fetch_stream(
+        &self,
+        request: http::Request<HttpBody>,
+    ) -> Result<http::Response<HttpBody>> {
+        self.observe(request, |req| self.inner.fetch_stream(req))
+            .await
+    }
+}
+impl LoggingHttpTransport {
+    async fn observe<B, F: std::future::Future<Output = Result<http::Response<HttpBody>>>>(
+        &self,
+        request: http::Request<B>,
+        send: impl FnOnce(http::Request<B>) -> F,
+    ) -> Result<http::Response<HttpBody>> {
         let method = request.method().clone();
         log!(
             target: HTTP_LOGGING_TARGET,
@@ -185,7 +201,7 @@ impl HttpTransport for LoggingHttpTransport {
             self.info.name(),
         );
 
-        let response = self.inner.fetch(request).await.inspect_err(|err| {
+        let response = send(request).await.inspect_err(|err| {
             log_http_error(&self.info, &method, "failed", err.kind());
         })?;
         log!(
@@ -760,6 +776,35 @@ impl<I: LoggingInterceptor> oio::Write for LoggingWriter<I> {
         }
     }
 
+    async fn write_source(
+        &mut self,
+        reader: opendal_core::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        let size = range.end - range.start;
+
+        match self.inner.write_source(reader, range).await {
+            Ok(_) => {
+                self.written += size;
+                Ok(())
+            }
+            Err(err) => {
+                self.logger.log(
+                    &self.info,
+                    Operation::Write,
+                    &[
+                        ("path", &self.path),
+                        ("written", &self.written.to_string()),
+                        ("size", &size.to_string()),
+                    ],
+                    "failed",
+                    Some(&err),
+                );
+                Err(err)
+            }
+        }
+    }
+
     async fn copy_from(&mut self, path: &str, args: OpRead, range: BytesRange) -> Result<()> {
         let size = range
             .size()
@@ -862,6 +907,10 @@ impl<I: LoggingInterceptor> LoggingLister<I> {
 }
 
 impl<I: LoggingInterceptor> oio::List for LoggingLister<I> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         let res = self.inner.next().await;
 

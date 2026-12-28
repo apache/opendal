@@ -36,6 +36,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::ffi;
 use pyo3::types::PyBytes;
 use pyo3::types::PyInt;
+use pyo3::types::PyMemoryView;
 
 use crate::runtime::{check_runtime_process, future_into_py, get_runtime, runtime_is_inherited};
 use crate::*;
@@ -292,8 +293,9 @@ impl File {
     ///
     /// Parameters
     /// ----------
-    /// bs : bytes
-    ///     The bytes to write to the file.
+    /// bs : Buffer
+    ///     The writer retains `bytes` directly and copies other buffers,
+    ///     including strided views, in logical C order before starting I/O.
     ///
     /// Returns
     /// -------
@@ -302,11 +304,13 @@ impl File {
     ///
     /// Raises
     /// ------
+    /// TypeError
+    ///     If `bs` does not support the buffer protocol.
     /// ChecksumMismatch
     ///     If checksum verification fails during the write. This error also
     ///     inherits from `OSError`.
-    #[pyo3(signature = (bs: "bytes"))]
-    pub fn write(&mut self, py: Python<'_>, bs: &Bound<PyBytes>) -> PyResult<usize> {
+    #[pyo3(signature = (bs: "Buffer"))]
+    pub fn write(&mut self, py: Python<'_>, bs: &Bound<PyAny>) -> PyResult<usize> {
         let writer = match &mut self.0 {
             FileState::Reader(_) => {
                 return Err(PyIOError::new_err(
@@ -321,7 +325,14 @@ impl File {
             }
         };
 
-        let bs = py_bytes_like_into_buffer(bs.as_any())?;
+        let bs = if bs.is_instance_of::<PyBytes>() {
+            py_bytes_like_into_buffer(bs)?
+        } else {
+            // Protocol 5 can pass a typed PickleBuffer. Snapshot its raw bytes
+            // because the writer may retain them after write() returns.
+            let view = PyMemoryView::from(bs)?;
+            py_bytes_like_into_buffer(&view.call_method0("tobytes")?)?
+        };
         let len = bs.len();
         if len == 0 {
             return Ok(0);

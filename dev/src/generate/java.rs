@@ -27,7 +27,8 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use super::capability;
-use super::core_options::{self, OptionField, OptionKind, OptionsStruct};
+use super::checksum::{self, WriteChecksumForm};
+use super::core_options::{self, OptionKind, OptionsStruct};
 use super::metadata::{self, MetadataKind};
 use super::rustdoc::{
     ServiceDocTarget, error_kind_variants, resolve_service_code_span, rewrite_service_doc,
@@ -127,15 +128,63 @@ struct MetadataField {
     jni_argument: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum JavaOptionKind {
+    Bool,
+    Usize,
+    OptionUsize,
+    OptionU64,
+    OptionString,
+    OptionTimestamp,
+    OptionDuration,
+    OptionStringMap,
+    OptionMetadata,
+    BytesRange,
+    WriteChecksum,
+}
+
+impl JavaOptionKind {
+    const fn core_kind(self) -> Option<OptionKind> {
+        Some(match self {
+            Self::Bool => OptionKind::Bool,
+            Self::Usize => OptionKind::Usize,
+            Self::OptionUsize => OptionKind::OptionUsize,
+            Self::OptionU64 => OptionKind::OptionU64,
+            Self::OptionString => OptionKind::OptionString,
+            Self::OptionTimestamp => OptionKind::OptionTimestamp,
+            Self::OptionDuration => OptionKind::OptionDuration,
+            Self::OptionStringMap => OptionKind::OptionStringMap,
+            Self::OptionMetadata => OptionKind::OptionMetadata,
+            Self::BytesRange => OptionKind::BytesRange,
+            Self::WriteChecksum => return None,
+        })
+    }
+}
+
 struct OptionsSpec {
     name: &'static str,
-    fields: &'static [(&'static str, OptionKind)],
+    fields: &'static [(&'static str, JavaOptionKind)],
+}
+
+#[derive(Debug)]
+struct SelectedOptionField<'a> {
+    name: &'a str,
+    kind: JavaOptionKind,
+    doc: &'a [String],
+}
+
+struct WriteChecksumSpec {
+    write_names: Vec<(&'static str, &'static str, usize)>,
+    algorithm_variant: &'static str,
+    algorithm_tag: usize,
+    digest_variant: &'static str,
+    digest_tag: usize,
+    algorithm_list: String,
 }
 
 /// Field order and kinds used by the Java constructors and builders.
-/// Checksum support requires Java checksum metadata.
 const JAVA_OPTIONS_FIELDS: &[OptionsSpec] = {
-    use OptionKind::*;
+    use JavaOptionKind::*;
 
     &[
         OptionsSpec {
@@ -152,6 +201,9 @@ const JAVA_OPTIONS_FIELDS: &[OptionsSpec] = {
                 ("user_metadata", OptionStringMap),
                 ("content_type", OptionString),
                 ("content_language", OptionString),
+                ("content_disposition", OptionString),
+                ("content_encoding", OptionString),
+                ("cache_control", OptionString),
                 ("source_content_length_hint", OptionU64),
                 ("concurrent", Usize),
                 ("chunk", OptionUsize),
@@ -233,6 +285,7 @@ const JAVA_OPTIONS_FIELDS: &[OptionsSpec] = {
                 ("override_content_type", OptionString),
                 ("override_cache_control", OptionString),
                 ("override_content_disposition", OptionString),
+                ("checksum", Bool),
             ],
         },
         OptionsSpec {
@@ -258,6 +311,7 @@ const JAVA_OPTIONS_FIELDS: &[OptionsSpec] = {
                 ("if_version_match", OptionString),
                 ("if_version_not_match", OptionString),
                 ("if_not_changed", OptionMetadata),
+                ("checksum", WriteChecksum),
             ],
         },
     ]
@@ -302,6 +356,7 @@ pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
     generate_service_config(&workspace_dir, services)?;
     generate_capability(&workspace_dir)?;
     let metadata_fields = generate_metadata(&workspace_dir)?;
+    generate_write_checksum(&workspace_dir)?;
     generate_options(&workspace_dir, &metadata_fields)
 }
 
@@ -379,28 +434,45 @@ fn generate_capability(workspace_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn build_metadata_fields(parsed: Vec<metadata::MetadataField>) -> Result<Vec<MetadataField>> {
-    let mut kinds = HashMap::new();
+fn build_metadata_fields(parsed: Vec<metadata::MetadataAccessor>) -> Result<Vec<MetadataField>> {
+    let mut names = BTreeSet::new();
     for field in &parsed {
-        if kinds.insert(field.name.as_str(), field.kind).is_some() {
+        if !names.insert(field.name.as_str()) {
             bail!(
                 "core Metadata contains duplicate Java field `{}`",
                 field.name
             );
         }
     }
-    for &(name, expected) in LEGACY_10_METADATA_FIELDS {
-        let Some(&kind) = kinds.get(name) else {
+    for &(name, _) in LEGACY_10_METADATA_FIELDS {
+        if !names.contains(name) {
             bail!("core Metadata is missing Java field `{name}`");
-        };
-        if kind != expected {
-            bail!("core Metadata field `{name}` has kind {kind:?}; Java requires {expected:?}");
         }
     }
 
-    Ok(parsed
+    parsed
         .into_iter()
-        .map(|field| {
+        .map(|accessor| {
+            if accessor.name == "checksum" {
+                if accessor.output != syn::parse_quote!(-> Option<Checksum>) {
+                    bail!("Java requires Metadata::checksum to return Option<Checksum>");
+                }
+                return Ok(MetadataField {
+                    rust_name: accessor.name,
+                    camel: "checksum".to_owned(),
+                    doc: "Full-file checksum reported by the service, or {@code null} if unavailable."
+                        .to_owned(),
+                    java_type: "Checksum",
+                    constructor_type: "Checksum",
+                    constructor_value: "checksum".to_owned(),
+                    legacy_expr: "null".to_owned(),
+                    jni_type: "Lorg/apache/opendal/Metadata$Checksum;",
+                    rust_binding: "let checksum = make_checksum(env, metadata.checksum())?;"
+                        .to_owned(),
+                    jni_argument: "JValue::Object(&checksum)".to_owned(),
+                });
+            }
+            let field = accessor.into_field()?;
             let name = field.name.as_str();
             let accessor = format!("metadata.{name}()");
             let (java_type, jni_type, rust_binding, jni_argument, default_expr) = match field.kind {
@@ -466,7 +538,12 @@ fn build_metadata_fields(parsed: Vec<metadata::MetadataField>) -> Result<Vec<Met
             } else {
                 (java_type, camel.clone())
             };
-            let legacy_expr = if LEGACY_10_METADATA_FIELDS.contains(&(name, field.kind)) {
+            let legacy = LEGACY_10_METADATA_FIELDS.iter().find(|&&(key, _)| key == name);
+            let legacy_expr = if let Some(&(_, expected)) = legacy {
+                let kind = field.kind;
+                if kind != expected {
+                    bail!("core Metadata field `{name}` has kind {kind:?}; Java requires {expected:?}");
+                }
                 constructor_value.clone()
             } else {
                 default_expr.to_owned()
@@ -486,7 +563,7 @@ fn build_metadata_fields(parsed: Vec<metadata::MetadataField>) -> Result<Vec<Met
                 }
             };
 
-            MetadataField {
+            Ok(MetadataField {
                 rust_name: field.name,
                 camel,
                 doc,
@@ -497,14 +574,17 @@ fn build_metadata_fields(parsed: Vec<metadata::MetadataField>) -> Result<Vec<Met
                 jni_type,
                 rust_binding,
                 jni_argument,
-            }
+            })
         })
-        .collect())
+        .collect()
 }
 
 fn generate_metadata(workspace_dir: &Path) -> Result<Vec<MetadataField>> {
     let source = workspace_dir.join("rust/core/src/types/metadata.rs");
-    let fields = build_metadata_fields(metadata::parse(&source)?)?;
+    let fields = build_metadata_fields(metadata::parse_accessors(&source)?)?;
+    checksum::check_checksum_variants(&fs::read_to_string(
+        workspace_dir.join("rust/core/src/types/checksum.rs"),
+    )?)?;
 
     let mut env = Environment::new();
     env.add_template_owned(
@@ -525,16 +605,88 @@ fn generate_metadata(workspace_dir: &Path) -> Result<Vec<MetadataField>> {
     ];
     for (template, relative) in outputs {
         let tmpl = env.get_template(template)?;
-        let rendered = tmpl.render(context! { fields => Serde(&fields) })?;
+        let rendered = tmpl.render(context! {
+            fields => Serde(&fields),
+            algorithms => Serde(checksum::CHECKSUM_ALGORITHMS),
+        })?;
         fs::write(workspace_dir.join(relative), format!("{rendered}\n"))?;
     }
 
     Ok(fields)
 }
 
+fn write_checksum_variant<'a>(
+    table: &[(&'a str, WriteChecksumForm)],
+    wanted: WriteChecksumForm,
+) -> Result<&'a str> {
+    let variants: Vec<&str> = table
+        .iter()
+        .filter(|&&(_, form)| form == wanted)
+        .map(|&(variant, _)| variant)
+        .collect();
+    match variants[..] {
+        [variant] => Ok(variant),
+        _ => bail!("Java needs one `WriteChecksum` variant of form {wanted:?}, not {variants:?}"),
+    }
+}
+
+fn write_checksum_spec() -> Result<WriteChecksumSpec> {
+    let write_names: Vec<(&'static str, &'static str, usize)> = checksum::WRITE_CHECKSUMS
+        .iter()
+        .filter_map(|&(variant, form)| match form {
+            WriteChecksumForm::Name(name) => Some((name, variant)),
+            _ => None,
+        })
+        .enumerate()
+        .map(|(tag, (name, variant))| (name, variant, tag))
+        .collect();
+    let algorithm_tag = write_names.len();
+    let digest_tag = algorithm_tag + 1;
+    let algorithm_variant =
+        write_checksum_variant(checksum::WRITE_CHECKSUMS, WriteChecksumForm::Algorithm)?;
+    let digest_variant =
+        write_checksum_variant(checksum::WRITE_CHECKSUMS, WriteChecksumForm::Digest)?;
+    let algorithm_list = checksum::CHECKSUM_ALGORITHMS
+        .iter()
+        .map(|&(name, _)| name)
+        .collect::<Vec<_>>()
+        .join(", ");
+    Ok(WriteChecksumSpec {
+        write_names,
+        algorithm_variant,
+        algorithm_tag,
+        digest_variant,
+        digest_tag,
+        algorithm_list,
+    })
+}
+
+fn generate_write_checksum(workspace_dir: &Path) -> Result<()> {
+    checksum::check_checksum_variants(&fs::read_to_string(
+        workspace_dir.join("rust/core/src/types/checksum.rs"),
+    )?)?;
+    let spec = write_checksum_spec()?;
+    let env = Environment::new();
+    let rendered = env.render_str(
+        &include_str!("java/write_checksum_java.j2").replace("\r\n", "\n"),
+        context! {
+            algorithms => Serde(checksum::CHECKSUM_ALGORITHMS),
+            write_names => Serde(&spec.write_names),
+            algorithm_tag => spec.algorithm_tag,
+            digest_tag => spec.digest_tag,
+        },
+    )?;
+    fs::write(
+        workspace_dir.join("bindings/java/src/main/java/org/apache/opendal/WriteChecksum.java"),
+        format!("{rendered}\n"),
+    )?;
+    Ok(())
+}
+
 fn generate_options(workspace_dir: &Path, metadata_fields: &[MetadataField]) -> Result<()> {
     let source = workspace_dir.join("rust/core/src/types/options.rs");
     let parsed = core_options::parse(&source)?;
+    let checksum_spec = write_checksum_spec()?;
     let env = Environment::new();
     let template_src = include_str!("java/options_java.j2").replace("\r\n", "\n");
     let template = env.template_from_str(&template_src)?;
@@ -551,7 +703,16 @@ fn generate_options(workspace_dir: &Path, metadata_fields: &[MetadataField]) -> 
 
     let rendered = env.render_str(
         &include_str!("java/options_rs.j2").replace("\r\n", "\n"),
-        context! { classes => Serde(&classes) },
+        context! {
+            classes => Serde(&classes),
+            algorithms => Serde(checksum::CHECKSUM_ALGORITHMS),
+            algorithm_list => &checksum_spec.algorithm_list,
+            write_names => Serde(&checksum_spec.write_names),
+            algorithm_variant => checksum_spec.algorithm_variant,
+            algorithm_tag => checksum_spec.algorithm_tag,
+            digest_variant => checksum_spec.digest_variant,
+            digest_tag => checksum_spec.digest_tag,
+        },
     )?;
     fs::write(
         workspace_dir.join("bindings/java/src/options.rs"),
@@ -578,7 +739,7 @@ fn options_classes<'a>(
 fn select_options_fields<'a>(
     options: &'a OptionsStruct,
     spec: &OptionsSpec,
-) -> Result<Vec<&'a OptionField>> {
+) -> Result<Vec<SelectedOptionField<'a>>> {
     let mut by_name = HashMap::new();
     for field in &options.fields {
         if by_name.insert(field.name.as_str(), field).is_some() {
@@ -589,21 +750,53 @@ fn select_options_fields<'a>(
             );
         }
     }
+    let mut unmirrored_by_name = HashMap::new();
+    for field in &options.unmirrored {
+        if unmirrored_by_name
+            .insert(field.name.as_str(), field)
+            .is_some()
+        {
+            bail!(
+                "core {} contains duplicate unmirrored field `{}`",
+                options.name,
+                field.name
+            );
+        }
+    }
 
     spec.fields
         .iter()
-        .map(|&(name, expected)| {
-            let Some(&field) = by_name.get(name) else {
-                bail!("core {} is missing Java field `{name}`", options.name);
-            };
-            if field.kind != expected {
-                bail!(
-                    "core {} field `{name}` has kind {:?}; Java requires {expected:?}",
-                    options.name,
-                    field.kind
-                );
+        .map(|&(name, expected)| match expected.core_kind() {
+            Some(core_expected) => {
+                let Some(&field) = by_name.get(name) else {
+                    bail!("core {} is missing Java field `{name}`", options.name);
+                };
+                if field.kind != core_expected {
+                    bail!(
+                        "core {} field `{name}` has kind {:?}; Java requires {core_expected:?}",
+                        options.name,
+                        field.kind
+                    );
+                }
+                Ok(SelectedOptionField {
+                    name: field.name.as_str(),
+                    kind: expected,
+                    doc: field.doc.as_slice(),
+                })
             }
-            Ok(field)
+            None => {
+                let Some(&field) = unmirrored_by_name.get(name) else {
+                    bail!(
+                        "core {} is missing Java unmirrored field `{name}`",
+                        options.name
+                    );
+                };
+                Ok(SelectedOptionField {
+                    name: field.name.as_str(),
+                    kind: expected,
+                    doc: field.doc.as_slice(),
+                })
+            }
         })
         .collect()
 }
@@ -687,10 +880,10 @@ fn option_class_details(name: &str) -> Vec<String> {
         ],
         "WriteOptions" => vec![concat!(
             "All supplied conditions must hold for the write to commit. ",
-            "Unsupported conditions, {@link #append}, {@link #expires}, or {@link #userMetadata} fail with {@link OpenDALException.Code#Unsupported}. ",
+            "Unsupported conditions, {@link #append}, {@link #expires}, {@link #checksum}, or {@link #userMetadata} fail with {@link OpenDALException.Code#Unsupported}. ",
             "Services can ignore presentation headers. ",
             "Failed conditions fail with {@link OpenDALException.Code#ConditionNotMatch}. ",
-            "Invalid {@link #expires} or {@link #ifNotChanged} values fail with ",
+            "Invalid {@link #expires}, {@link #checksum}, or {@link #ifNotChanged} values fail with ",
             "{@link OpenDALException.Code#ConfigInvalid}. ",
             "Presigned write requests validate options and capabilities without executing against storage."
         )],
@@ -703,33 +896,34 @@ fn option_class_details(name: &str) -> Vec<String> {
 fn options_class<'a>(
     options: &'a OptionsStruct,
     spec: &OptionsSpec,
-    fields: &[&OptionField],
+    fields: &[SelectedOptionField<'a>],
     metadata_fields: &[MetadataField],
 ) -> OptionsClass<'a> {
     let mut imports = BTreeSet::new();
     let mut properties = Vec::new();
     for field in fields {
-        let name = field.name.as_str();
+        let name = field.name;
         let (java_type, default_value) = match field.kind {
-            OptionKind::Bool => ("boolean", None),
-            OptionKind::Usize if name == "prefetch" => ("int", Some("0")),
-            OptionKind::Usize => ("int", Some("1")),
-            OptionKind::OptionUsize | OptionKind::OptionU64 => ("long", Some("-1L")),
-            OptionKind::OptionString => ("String", None),
-            OptionKind::OptionTimestamp => {
+            JavaOptionKind::Bool => ("boolean", None),
+            JavaOptionKind::Usize if name == "prefetch" => ("int", Some("0")),
+            JavaOptionKind::Usize => ("int", Some("1")),
+            JavaOptionKind::OptionUsize | JavaOptionKind::OptionU64 => ("long", Some("-1L")),
+            JavaOptionKind::OptionString => ("String", None),
+            JavaOptionKind::OptionTimestamp => {
                 imports.insert("java.time.Instant");
                 ("Instant", None)
             }
-            OptionKind::OptionDuration => {
+            JavaOptionKind::OptionDuration => {
                 imports.insert("java.time.Duration");
                 ("Duration", None)
             }
-            OptionKind::OptionStringMap => {
+            JavaOptionKind::OptionStringMap => {
                 imports.insert("java.util.Map");
                 ("Map<String, String>", None)
             }
-            OptionKind::OptionMetadata => ("Metadata", None),
-            OptionKind::BytesRange => {
+            JavaOptionKind::OptionMetadata => ("Metadata", None),
+            JavaOptionKind::WriteChecksum => ("WriteChecksum", None),
+            JavaOptionKind::BytesRange => {
                 properties.extend([
                     OptionProperty {
                         camel: "offset".to_owned(),
@@ -776,8 +970,45 @@ fn options_class<'a>(
             default_value,
             summary,
             details,
-            see_also: option_capability_refs(&field.doc),
+            see_also: option_capability_refs(field.doc),
         });
+    }
+
+    let mut rs_fields: Vec<OptionRsField<'a>> = options
+        .fields
+        .iter()
+        .map(|field| {
+            let expr =
+                if let Some(exposed) = fields.iter().find(|exposed| exposed.name == field.name) {
+                    option_rs_expr(&options.name, exposed)
+                } else {
+                    match field.kind {
+                        OptionKind::Bool => "false",
+                        OptionKind::Usize => "0",
+                        OptionKind::BytesRange => "Default::default()",
+                        OptionKind::OptionUsize
+                        | OptionKind::OptionU64
+                        | OptionKind::OptionString
+                        | OptionKind::OptionTimestamp
+                        | OptionKind::OptionDuration
+                        | OptionKind::OptionStringMap
+                        | OptionKind::OptionMetadata => "None",
+                    }
+                    .to_owned()
+                };
+            OptionRsField {
+                name: &field.name,
+                expr,
+            }
+        })
+        .collect();
+    for field in &options.unmirrored {
+        if let Some(exposed) = fields.iter().find(|exposed| exposed.name == field.name) {
+            rs_fields.push(OptionRsField {
+                name: &field.name,
+                expr: option_rs_expr(&options.name, exposed),
+            });
+        }
     }
 
     OptionsClass {
@@ -798,55 +1029,31 @@ fn options_class<'a>(
         imports,
         properties,
         rs_name: heck::AsSnakeCase(options.name.as_str()).to_string(),
-        rs_fields: options
-            .fields
-            .iter()
-            .map(|field| {
-                let expr = if fields.iter().any(|exposed| exposed.name == field.name) {
-                    option_rs_expr(&options.name, field)
-                } else {
-                    match field.kind {
-                        OptionKind::Bool => "false",
-                        OptionKind::Usize => "0",
-                        OptionKind::BytesRange => "Default::default()",
-                        OptionKind::OptionUsize
-                        | OptionKind::OptionU64
-                        | OptionKind::OptionString
-                        | OptionKind::OptionTimestamp
-                        | OptionKind::OptionDuration
-                        | OptionKind::OptionStringMap
-                        | OptionKind::OptionMetadata => "None",
-                    }
-                    .to_owned()
-                };
-                OptionRsField {
-                    name: &field.name,
-                    expr,
-                }
-            })
-            .collect(),
+        rs_fields,
     }
 }
 
 fn option_field_javadoc(
     spec: &OptionsSpec,
-    field: &OptionField,
+    field: &SelectedOptionField<'_>,
     metadata_fields: &[MetadataField],
 ) -> (String, Vec<String>) {
-    let name = field.name.as_str();
+    let name = field.name;
     let render = |lines: &[String]| option_javadoc(lines, spec, Some(name), metadata_fields);
     let paragraphs = || field.doc.split(|line| line.is_empty());
-    let mut summary = render(&field.doc);
+    let mut summary = render(field.doc);
     let mut details = Vec::new();
     match (spec.name, name) {
         ("RenameOptions", "if_not_exists")
         | ("RestoreOptions", _)
-        | ("CopyOptions", "replace_metadata" | "user_metadata" | "content_type" | "content_language")
+        | ("CopyOptions", "replace_metadata" | "user_metadata" | "content_type" | "content_language"
+            | "content_disposition" | "content_encoding" | "cache_control")
         | ("CopyOptions" | "DeleteOptions" | "WriteOptions", "if_not_changed") => details.extend(paragraphs()
             .skip(1)
             .filter(|paragraph| !paragraph.is_empty())
             .map(render)),
         ("CopyOptions", "source_version")
+        | ("StatOptions", "checksum")
         | ("DeleteOptions", "recursive")
         | ("WriteOptions", "content_language")
         | (_, "version" | "if_match" | "if_none_match" | "if_version_match" | "if_version_not_match"
@@ -935,6 +1142,39 @@ fn option_field_javadoc(
                 "{@link Capability#writeWithExpires}."
             ).to_owned());
         }
+        ("WriteOptions", "checksum") => details.extend([
+            concat!(
+                "{@link WriteChecksum#any()} allows verification at the part or block level. ",
+                "{@link WriteChecksum#algorithm(String)} and {@link WriteChecksum#expected(String, byte[])} ",
+                "require full-file verification before commit."
+            )
+            .to_owned(),
+            concat!(
+                "Returns {@link OpenDALException.Code#Unsupported} before I/O if the service lacks ",
+                "{@link Capability#writeWithChecksum} or cannot fulfill the requested intent, algorithm, ",
+                "or write mode. Append always rejects {@link WriteChecksum#algorithm(String)} and ",
+                "{@link WriteChecksum#expected(String, byte[])}. An unrecognized algorithm name or an ",
+                "expected digest of the wrong length fails with {@link OpenDALException.Code#ConfigInvalid}."
+            )
+            .to_owned(),
+            concat!(
+                "A checksum rejection before commit leaves previously committed data intact, including ",
+                "earlier successful append blocks. A rejected whole-file creation leaves the key absent. ",
+                "OpenDAL returns {@link OpenDALException.Code#ChecksumMismatch} for a recognized ",
+                "pre-commit checksum rejection. If OpenDAL cannot identify the rejection in the service ",
+                "response, it propagates the service error, which may be a non-temporary ",
+                "{@link OpenDALException.Code#Unexpected}."
+            )
+            .to_owned(),
+            concat!(
+                "Failure to confirm a required checksum after commit returns a non-temporary ",
+                "{@link OpenDALException.Code#Unexpected} and new data may already be visible. ",
+                "{@link OpenDALException.Code#Unexpected} alone leaves the commit status unknown."
+            )
+            .to_owned(),
+            r#"See the <a href="https://opendal.apache.org/docs/specifications/checksum/">checksum specification</a>."#
+                .to_owned(),
+        ]),
         ("ReadOptions" | "ReaderOptions", "chunk") => {
             summary = "Target size of each internal range request in bytes.".to_owned();
             details.push(concat!(
@@ -1000,7 +1240,7 @@ fn option_field_javadoc(
         ).to_owned()),
         _ => {}
     }
-    if field.kind == OptionKind::OptionTimestamp {
+    if field.kind == JavaOptionKind::OptionTimestamp {
         details.push(INSTANT_RANGE_JAVADOC.to_owned());
     }
     if name == "if_version_match"
@@ -1018,29 +1258,36 @@ fn option_field_javadoc(
     (summary, details)
 }
 
-fn option_rs_expr(options: &str, field: &OptionField) -> String {
-    let name = field.name.as_str();
+fn option_rs_expr(options: &str, field: &SelectedOptionField<'_>) -> String {
+    let name = field.name;
     let camel = case_java_field_name(name);
     let converter = match field.kind {
-        OptionKind::Bool => "read_bool_field",
-        OptionKind::OptionUsize if matches!(options, "ListOptions" | "WriteOptions") => {
+        JavaOptionKind::Bool => "read_bool_field",
+        JavaOptionKind::OptionUsize if matches!(options, "ListOptions" | "WriteOptions") => {
             return format!(
                 "convert::read_jlong_field_to_usize(env, options, \"{camel}\", ErrorKind::ConfigInvalid)?"
             );
         }
-        OptionKind::OptionMetadata if options == "WriteOptions" => "read_metadata_condition_field",
-        OptionKind::Usize
-        | OptionKind::OptionUsize
-        | OptionKind::OptionU64
-        | OptionKind::OptionMetadata => {
+        JavaOptionKind::OptionMetadata if options == "WriteOptions" => {
+            "read_metadata_condition_field"
+        }
+        JavaOptionKind::Usize
+        | JavaOptionKind::OptionUsize
+        | JavaOptionKind::OptionU64
+        | JavaOptionKind::OptionMetadata => {
             // These fields are read before building the struct to keep validation precedence.
             return name.to_owned();
         }
-        OptionKind::OptionString => "read_string_field",
-        OptionKind::OptionTimestamp => "read_instant_field_to_timestamp",
-        OptionKind::OptionDuration => "read_duration_field",
-        OptionKind::OptionStringMap => "read_map_field",
-        OptionKind::BytesRange => return "convert::read_range_fields(env, options)?".to_owned(),
+        JavaOptionKind::OptionString => "read_string_field",
+        JavaOptionKind::OptionTimestamp => "read_instant_field_to_timestamp",
+        JavaOptionKind::OptionDuration => "read_duration_field",
+        JavaOptionKind::OptionStringMap => "read_map_field",
+        JavaOptionKind::BytesRange => {
+            return "convert::read_range_fields(env, options)?".to_owned();
+        }
+        JavaOptionKind::WriteChecksum => {
+            return format!("read_write_checksum(env, options, \"{camel}\")?");
+        }
     };
 
     format!("convert::{converter}(env, options, \"{camel}\")?")
@@ -1109,7 +1356,7 @@ fn option_javadoc_token(
         && spec
             .fields
             .iter()
-            .any(|&(name, kind)| name == sibling && kind != OptionKind::BytesRange)
+            .any(|&(name, kind)| name == sibling && kind != JavaOptionKind::BytesRange)
     {
         return format!("{{@link #{}}}", case_java_field_name(sibling));
     }
@@ -1125,6 +1372,9 @@ fn option_javadoc_token(
                 || format!("{{@code {path}}}"),
                 |metadata_field| format!("{{@link Metadata#{}}}", metadata_field.camel),
             ),
+        ("docs", "specs::checksum") => {
+            r#"<a href="https://opendal.apache.org/docs/specifications/checksum/">checksum specification</a>"#.to_owned()
+        }
         ("docs", "specs::conditional_operations") => {
             r#"<a href="https://opendal.apache.org/docs/specifications/conditional-operations/">conditional operation specification</a>"#.to_owned()
         }
@@ -1139,7 +1389,7 @@ fn option_javadoc_token(
                     && spec
                         .fields
                         .iter()
-                        .any(|&(name, kind)| name == field && kind != OptionKind::BytesRange)
+                        .any(|&(name, kind)| name == field && kind != JavaOptionKind::BytesRange)
             }) =>
         {
             format!("{{@link {ty}#{}}}", case_java_field_name(field))
@@ -1296,7 +1546,7 @@ mod tests {
         let expected = [
             (
                 "CopyOptions",
-                "ifNotExists ifMatch ifNoneMatch ifVersionMatch ifVersionNotMatch ifNotChanged sourceVersion replaceMetadata userMetadata contentType contentLanguage sourceContentLengthHint concurrent chunk",
+                "ifNotExists ifMatch ifNoneMatch ifVersionMatch ifVersionNotMatch ifNotChanged sourceVersion replaceMetadata userMetadata contentType contentLanguage contentDisposition contentEncoding cacheControl sourceContentLengthHint concurrent chunk",
             ),
             (
                 "DeleteOptions",
@@ -1317,12 +1567,12 @@ mod tests {
             ("RenameOptions", "ifNotExists"),
             (
                 "StatOptions",
-                "ifMatch ifNoneMatch ifVersionMatch ifVersionNotMatch ifModifiedSince ifUnmodifiedSince version overrideContentType overrideCacheControl overrideContentDisposition",
+                "ifMatch ifNoneMatch ifVersionMatch ifVersionNotMatch ifModifiedSince ifUnmodifiedSince version overrideContentType overrideCacheControl overrideContentDisposition checksum",
             ),
             ("RestoreOptions", "version ifNotExists"),
             (
                 "WriteOptions",
-                "contentType contentDisposition cacheControl contentEncoding ifMatch ifNoneMatch userMetadata append ifNotExists concurrent chunk contentLanguage expires ifVersionMatch ifVersionNotMatch ifNotChanged",
+                "contentType contentDisposition cacheControl contentEncoding ifMatch ifNoneMatch userMetadata append ifNotExists concurrent chunk contentLanguage expires ifVersionMatch ifVersionNotMatch ifNotChanged checksum",
             ),
         ];
         let mut structs = core_options_structs();
@@ -1577,10 +1827,17 @@ mod tests {
                             "@see Capability#copyWithUserMetadata",
                         ],
                     );
-                    assert_field(
+                    for field in [
                         "contentType",
-                        &["Requires {@link #replaceMetadata}.", "best-effort basis"],
-                    );
+                        "contentDisposition",
+                        "contentEncoding",
+                        "cacheControl",
+                    ] {
+                        assert_field(
+                            field,
+                            &["Requires {@link #replaceMetadata}.", "best-effort basis"],
+                        );
+                    }
                     assert_field(
                         "contentLanguage",
                         &[
@@ -1837,11 +2094,11 @@ mod tests {
                         class_doc,
                         &[
                             "for the write to commit",
-                            "Unsupported conditions, {@link #append}, {@link #expires}, or {@link #userMetadata} fail with {@link OpenDALException.Code#Unsupported}.",
+                            "Unsupported conditions, {@link #append}, {@link #expires}, {@link #checksum}, or {@link #userMetadata} fail with {@link OpenDALException.Code#Unsupported}.",
                             "Services can ignore presentation headers.",
                             concat!(
                                 "Failed conditions fail with {@link OpenDALException.Code#ConditionNotMatch}. ",
-                                "Invalid {@link #expires} or {@link #ifNotChanged} values fail with {@link OpenDALException.Code#ConfigInvalid}. ",
+                                "Invalid {@link #expires}, {@link #checksum}, or {@link #ifNotChanged} values fail with {@link OpenDALException.Code#ConfigInvalid}. ",
                                 "Presigned write requests validate options and capabilities without executing against storage."
                             ),
                         ],
@@ -1914,6 +2171,20 @@ mod tests {
                             "A changed or missing file fails the write with {@link OpenDALException.Code#ConditionNotMatch}, as does combining this option with a conflicting {@link #ifMatch} or {@link #ifVersionMatch} value.",
                             "{@link OpenDALException.Code#Unsupported} when the service does not support the derived primitive condition",
                             "{@link OpenDALException.Code#ConfigInvalid} when the metadata contains neither a version nor a non-weak ETag.",
+                        ],
+                    );
+                    assert!(rendered.contains("public final WriteChecksum checksum;"));
+                    assert_field(
+                        "checksum",
+                        &[
+                            "Request native checksum verification for this write.",
+                            "{@link WriteChecksum#any()} allows verification at the part or block level.",
+                            "{@link WriteChecksum#algorithm(String)} and {@link WriteChecksum#expected(String, byte[])} require full-file verification before commit.",
+                            "{@link OpenDALException.Code#Unsupported} before I/O if the service lacks {@link Capability#writeWithChecksum}",
+                            "An unrecognized algorithm name or an expected digest of the wrong length fails with {@link OpenDALException.Code#ConfigInvalid}.",
+                            "{@link OpenDALException.Code#ChecksumMismatch}",
+                            "https://opendal.apache.org/docs/specifications/checksum/",
+                            "@see Capability#writeWithChecksum",
                         ],
                     );
                 }
@@ -2070,7 +2341,7 @@ mod tests {
                 "Use {@link #startAfter} &amp; {@link Capability#listWithRecursive} ",
                 "or <a href=\"https://example.com/list?a=b&amp;c=d\">the guide</a>. ",
                 "See {@link #glob}, {@link ReadOptions#chunk}, {@code ReadOptions::checksum}, ",
-                "{@link CopyOptions}, {@code ComposeOptions}, {@code Reader::fetch}, and {@code Metadata::checksum}."
+                "{@link CopyOptions}, {@code ComposeOptions}, {@code Reader::fetch}, and {@link Metadata#checksum}."
             )
         );
         assert_eq!(
@@ -2098,12 +2369,32 @@ mod tests {
         let parsed = core_options_structs();
         let metadata_fields = build_metadata_fields(core_metadata_fields()).unwrap();
         let classes = options_classes(&parsed, &metadata_fields).unwrap();
+        let checksum_spec = write_checksum_spec().unwrap();
         let rendered = Environment::new()
             .render_str(
                 &include_str!("java/options_rs.j2").replace("\r\n", "\n"),
-                context! { classes => Serde(&classes) },
+                context! {
+                    classes => Serde(&classes),
+                    algorithms => Serde(checksum::CHECKSUM_ALGORITHMS),
+                    algorithm_list => &checksum_spec.algorithm_list,
+                    write_names => Serde(&checksum_spec.write_names),
+                    algorithm_variant => checksum_spec.algorithm_variant,
+                    algorithm_tag => checksum_spec.algorithm_tag,
+                    digest_variant => checksum_spec.digest_variant,
+                    digest_tag => checksum_spec.digest_tag,
+                },
             )
             .unwrap();
+
+        for &(name, variant) in checksum::CHECKSUM_ALGORITHMS {
+            assert!(
+                rendered.contains(&format!("\"{name}\" => Ok(ChecksumAlgo::{variant}),")),
+                "options.rs must map checksum algorithm `{name}`"
+            );
+        }
+        assert!(rendered.contains("0 => Ok(Some(WriteChecksum::Any)),"));
+        assert!(rendered.contains("Ok(Some(WriteChecksum::Algo("));
+        assert!(rendered.contains("Ok(Some(WriteChecksum::Expected(Checksum::new("));
 
         let expected: &[(&str, &[&str])] = &[
             ("copy", &[]),
@@ -2112,9 +2403,15 @@ mod tests {
             ("read", &["result.checksum = false;"]),
             ("reader", &["result.checksum = false;"]),
             ("rename", &[]),
-            ("stat", &["result.checksum = false;"]),
+            (
+                "stat",
+                &["result.checksum = convert::read_bool_field(env, options, \"checksum\")?;"],
+            ),
             ("restore", &[]),
-            ("write", &[]),
+            (
+                "write",
+                &["result.checksum = read_write_checksum(env, options, \"checksum\")?;"],
+            ),
         ];
         let converters: Vec<_> = rendered.split("pub(crate) fn make_").skip(1).collect();
         assert_eq!(converters.len(), expected.len());
@@ -2133,9 +2430,6 @@ mod tests {
                 "let mut result = opendal::options::{}::default();",
                 class.name
             )));
-            if core.has_unmirrored_fields {
-                assert!(!converter.contains("result.checksum ="));
-            }
             for property in &class.properties {
                 if property.java_type == "boolean" {
                     let field = &property.camel;
@@ -2186,9 +2480,67 @@ mod tests {
         }
     }
 
-    fn core_metadata_fields() -> Vec<metadata::MetadataField> {
+    #[test]
+    fn test_options_fields_reject_missing_unmirrored_field() {
+        let mut options = core_options_structs()
+            .into_iter()
+            .find(|options| options.name == "WriteOptions")
+            .unwrap();
+        let spec = JAVA_OPTIONS_FIELDS
+            .iter()
+            .find(|spec| spec.name == options.name)
+            .unwrap();
+        options.unmirrored.clear();
+        let err = select_options_fields(&options, spec).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "core WriteOptions is missing Java unmirrored field `checksum`"
+        );
+    }
+
+    #[test]
+    fn test_write_checksum_java_generation() {
+        let spec = write_checksum_spec().unwrap();
+        let rendered = Environment::new()
+            .render_str(
+                &include_str!("java/write_checksum_java.j2").replace("\r\n", "\n"),
+                context! {
+                    algorithms => Serde(checksum::CHECKSUM_ALGORITHMS),
+                    write_names => Serde(&spec.write_names),
+                    algorithm_tag => spec.algorithm_tag,
+                    digest_tag => spec.digest_tag,
+                },
+            )
+            .unwrap();
+        assert!(rendered.contains("public final class WriteChecksum {"));
+        assert!(rendered.contains("public static WriteChecksum any()"));
+        assert!(rendered.contains("public static WriteChecksum algorithm(String algorithm)"));
+        assert!(
+            rendered
+                .contains("public static WriteChecksum expected(String algorithm, byte[] digest)")
+        );
+        assert!(
+            rendered.contains("public static WriteChecksum expected(Metadata.Checksum checksum)")
+        );
+        for &(name, _) in checksum::CHECKSUM_ALGORITHMS {
+            assert!(rendered.contains(&format!("{{@code {name}}}")));
+        }
+
+        let duplicate = &[
+            ("Algo", WriteChecksumForm::Algorithm),
+            ("Other", WriteChecksumForm::Algorithm),
+        ];
+        assert!(
+            write_checksum_variant(duplicate, WriteChecksumForm::Algorithm)
+                .unwrap_err()
+                .to_string()
+                .contains("Java needs one `WriteChecksum` variant of form Algorithm")
+        );
+    }
+
+    fn core_metadata_fields() -> Vec<metadata::MetadataAccessor> {
         let source = crate::workspace_dir().join("rust/core/src/types/metadata.rs");
-        metadata::parse(&source).expect("core metadata must parse")
+        metadata::parse_accessors(&source).expect("core metadata must parse")
     }
 
     #[test]
@@ -2212,6 +2564,7 @@ mod tests {
                 "contentDisposition",
                 "version",
                 "userMetadata",
+                "checksum",
             ]
         );
     }
@@ -2230,9 +2583,9 @@ mod tests {
     #[test]
     fn test_metadata_fields_reject_duplicate_field() {
         let mut parsed = core_metadata_fields();
-        parsed.push(metadata::MetadataField {
+        parsed.push(metadata::MetadataAccessor {
             name: "is_deleted".to_owned(),
-            kind: MetadataKind::Bool,
+            output: syn::parse_quote!(-> bool),
             doc: String::new(),
         });
         let err = build_metadata_fields(parsed).unwrap_err();
@@ -2249,7 +2602,7 @@ mod tests {
             .iter_mut()
             .find(|field| field.name == "mode")
             .unwrap()
-            .kind = MetadataKind::U64;
+            .output = syn::parse_quote!(-> u64);
         let err = build_metadata_fields(parsed).unwrap_err();
         assert_eq!(
             err.to_string(),
@@ -2263,11 +2616,14 @@ mod tests {
         let rendered = Environment::new()
             .render_str(
                 &include_str!("java/metadata_rs.j2").replace("\r\n", "\n"),
-                context! { fields => Serde(&fields) },
+                context! {
+                    fields => Serde(&fields),
+                    algorithms => Serde(checksum::CHECKSUM_ALGORITHMS),
+                },
             )
             .unwrap();
         assert!(rendered.contains(
-            "\"(ILjava/lang/Boolean;ZLjava/lang/String;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/time/Instant;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;)V\""
+            "\"(ILjava/lang/Boolean;ZLjava/lang/String;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/time/Instant;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Lorg/apache/opendal/Metadata$Checksum;)V\""
         ));
     }
 

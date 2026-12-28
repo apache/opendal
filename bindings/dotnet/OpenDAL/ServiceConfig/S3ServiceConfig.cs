@@ -102,11 +102,11 @@ namespace OpenDAL.ServiceConfig
         /// </summary>
         public bool? EnableRequestPayer { get; init; }
         /// <summary>
-        /// Enable virtual host style so that opendal will send API requests in virtual host style instead of path style. - By default, opendal will send API to `https://s3.us-east-1.amazonaws.com/bucket_name` - Enabled, opendal will send API to `https://bucket_name.s3.us-east-1.amazonaws.com`
+        /// Use virtual-hosted addressing when true and path-style addressing when false. Omit to use the provider default or path style for generic S3.
         /// </summary>
         public bool? EnableVirtualHostStyle { get; init; }
         /// <summary>
-        /// endpoint of this backend. Endpoint must be full uri, e.g. - AWS S3: `https://s3.amazonaws.com` or `https://s3.{region}.amazonaws.com` - Cloudflare R2: `https://&lt;ACCOUNT_ID&gt;.r2.cloudflarestorage.com` - Aliyun OSS: `https://{region}.aliyuncs.com` - Tencent COS: `https://cos.{region}.myqcloud.com` - Minio: `http://127.0.0.1:9000` If user inputs endpoint without scheme like "s3.amazonaws.com", we will prepend "https://" before it. - If endpoint is set, we will take user's input first. - If not, we will try to load it from environment. - If still not set, default to `https://s3.amazonaws.com`.
+        /// HTTP(S) base URL without a bucket, query, credentials or fragment. A provider uses this URL or its regional endpoint and ignores AWS endpoint variables. Without a provider, a bare host implies HTTPS and AWS endpoint discovery applies.
         /// </summary>
         public string? Endpoint { get; init; }
         /// <summary>
@@ -118,7 +118,11 @@ namespace OpenDAL.ServiceConfig
         /// </summary>
         public string? Profile { get; init; }
         /// <summary>
-        /// Region represent the signing region of this endpoint. This is required if you are using the default AWS S3 endpoint. If using a custom endpoint, - If region is set, we will take user's input first. - If not, we will try to load it from environment.
+        /// S3-compatible provider. Omit for AWS, or use `custom` with an explicit endpoint and region. Regional providers: `b2`, `cos`, `exoscale`, `hetzner`, `ionos`, `obs`, `oss`, `ovhcloud`, `qingstor`, `scaleway`, `spaces`, `wasabi`. Protocol-specific providers (explicit endpoint required): `minio`, `ceph-rgw`, `garage`, `rustfs`, `seaweedfs`, `swift`. Provider credentials use direct keys, environment keys and shared profile keys only. For Cloudflare R2, Oracle Cloud Infrastructure, and Supabase Storage, use the `r2`, `oci`, and `supabase` schemes (included in `services-s3`).
+        /// </summary>
+        public string? Provider { get; init; }
+        /// <summary>
+        /// Signing region. Providers ignore AWS region variables. For Spaces without an explicit endpoint, this selects the datacenter and requests sign in us-east-1.
         /// </summary>
         public string? Region { get; init; }
         /// <summary>
@@ -264,6 +268,10 @@ namespace OpenDAL.ServiceConfig
             if (Profile is not null)
             {
                 map["profile"] = Utilities.ToOptionString(Profile);
+            }
+            if (Provider is not null)
+            {
+                map["provider"] = Utilities.ToOptionString(Provider);
             }
             if (Region is not null)
             {

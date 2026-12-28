@@ -32,6 +32,10 @@ use percent_encoding::percent_decode_str;
 /// `X-Amz-Credential`, `X-Goog-Signature`, and `sig`. Names are matched
 /// case-insensitively after percent-decoding. Arbitrary application parameters
 /// are not classified.
+///
+/// The access token in the path of a Seafile link published under `/seafhttp`,
+/// as `/seafhttp/upload-api/<token>` or `/seafhttp/files/<token>/<name>`, is
+/// also masked. Other path segments remain intact.
 #[derive(Clone)]
 pub struct HttpUri {
     original: Arc<str>,
@@ -139,6 +143,18 @@ fn redact_uri(value: &str) -> String {
         }
     }
 
+    // The token alone authorizes a Seafile transfer, without an account.
+    let path_end = value.find(['?', '#']).unwrap_or(value.len());
+    if let Some(start) = ["/seafhttp/upload-api/", "/seafhttp/files/"]
+        .into_iter()
+        .find_map(|prefix| Some(value[..path_end].find(prefix)? + prefix.len()))
+    {
+        let end = value[start..path_end]
+            .find('/')
+            .map_or(path_end, |offset| start + offset);
+        value.replace_range(start..end, "[REDACTED]");
+    }
+
     let end = value.find('#').unwrap_or(value.len());
     if let Some(start) = value[..end].find('?') {
         let query = value[start + 1..end]
@@ -154,6 +170,11 @@ fn redact_uri(value: &str) -> String {
                     | "authorization"
                     | "awsaccesskeyid"
                     | "client_secret"
+                    | "continuation-token"
+                    | "marker"
+                    | "key-marker"
+                    | "version-id-marker"
+                    | "start-after"
                     | "delegation"
                     | "googleaccessid"
                     | "id_token"
@@ -208,6 +229,11 @@ mod tests {
         for key in [
             "access_token",
             "client_secret",
+            "continuation-token",
+            "marker",
+            "key-marker",
+            "version-id-marker",
+            "start-after",
             "delegation",
             "id_token",
             "Policy",
@@ -285,5 +311,40 @@ mod tests {
             "/container?temp_url_sig=[REDACTED]&temp_url_expires=1234567890&temp_url_prefix=images%2F"
         );
         assert!(!format!("{uri:?}").contains("sha256%3Afixture"));
+    }
+
+    #[test]
+    fn redacts_seafile_link_token_and_preserves_operation_and_name() {
+        for (original, redacted) in [
+            (
+                "https://example.com/seafhttp/upload-api/fixture-value",
+                "https://example.com/seafhttp/upload-api/[REDACTED]",
+            ),
+            (
+                "https://example.com/seafhttp/upload-api/fixture-value?replace=1",
+                "https://example.com/seafhttp/upload-api/[REDACTED]?replace=1",
+            ),
+            (
+                "https://user@example.com:8443/drive/seafhttp/files/fixture-value/a%2Fb.txt?token=other#part",
+                "https://[REDACTED]@example.com:8443/drive/seafhttp/files/[REDACTED]/a%2Fb.txt?token=[REDACTED]#part",
+            ),
+            (
+                "/seafhttp/files/fixture-value/file.txt",
+                "/seafhttp/files/[REDACTED]/file.txt",
+            ),
+        ] {
+            let uri = HttpUri::new(original);
+            assert_eq!(uri.original_uri(), original);
+            assert_eq!(uri.redacted_uri(), redacted);
+            assert!(!format!("{uri:?}").contains("fixture-value"));
+        }
+
+        for original in [
+            "https://example.com/bucket/files/object-id/file.txt",
+            "https://example.com/bucket/upload-api/object-id",
+            "https://example.com/object?prefix=/seafhttp/files/object-id/file.txt",
+        ] {
+            assert_eq!(HttpUri::new(original).redacted_uri(), original);
+        }
     }
 }

@@ -26,6 +26,24 @@
 mod types;
 pub use types::*;
 
+/// An instant with nanosecond precision, used for metadata and time-based conditions.
+///
+/// This is Jiff's timestamp type. Parsing and conversion to and from
+/// [`std::time::SystemTime`] are fallible. The precision available in
+/// [`Metadata::last_modified`] depends on the service. HTTP date headers
+/// carry only whole seconds.
+///
+/// ```
+/// use opendal_core::{MetadataBuilder, Timestamp};
+///
+/// let time: Timestamp = "1969-12-31T23:59:59.123456789Z".parse()?;
+/// let mut builder = MetadataBuilder::file(0);
+/// builder.last_modified(time);
+/// assert_eq!(builder.build().last_modified(), Some(time));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub use jiff::Timestamp;
+
 // Public modules, they will be accessed like `opendal::layers::Xxxx`
 #[cfg(feature = "blocking")]
 pub mod blocking;

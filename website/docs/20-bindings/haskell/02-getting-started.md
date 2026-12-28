@@ -34,9 +34,12 @@ environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
 cabal run exe:getting-started -- 's3://my-bucket/opendal-quickstart/?region=us-east-1'
 ```
 
-For S3-compatible storage, use your provider's keys and region and append
-`&endpoint=https://minio.example.com` with your S3 API endpoint inside the
-quotes. Run `cabal run exe:getting-started` without arguments to try it offline
+For MinIO, use your server's keys and signing region and append
+`&endpoint=https://minio.example.com` inside the quotes.
+Bindings built with the upcoming Rust 0.61 also support the `provider` option.
+See [Compatible providers](/services/s3/#compatible-providers).
+
+Run `cabal run exe:getting-started` without arguments to try it offline
 with the memory service.
 
 With `OverloadedStrings`, pass a URI literal to `newOperatorFromUri`. It uses

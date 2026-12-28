@@ -481,6 +481,12 @@ impl Service for AzdlsBackend {
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
         if args.append() {
+            if args.if_match().is_some() || args.if_none_match().is_some_and(|v| v != "*") {
+                return Err(Error::new(
+                    ErrorKind::Unsupported,
+                    "Azdls does not support ETag conditions on append",
+                ));
+            }
             let w = AzdlsWriter::new(
                 self.core.clone(),
                 ctx.clone(),

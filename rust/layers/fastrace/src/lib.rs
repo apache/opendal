@@ -149,8 +149,20 @@ struct FastraceHttpTransport {
 
 impl HttpTransport for FastraceHttpTransport {
     async fn fetch(&self, req: http::Request<Buffer>) -> Result<http::Response<HttpBody>> {
+        self.observe(req, |req| self.inner.fetch(req)).await
+    }
+    async fn fetch_stream(&self, req: http::Request<HttpBody>) -> Result<http::Response<HttpBody>> {
+        self.observe(req, |req| self.inner.fetch_stream(req)).await
+    }
+}
+impl FastraceHttpTransport {
+    async fn observe<B, F: std::future::Future<Output = Result<http::Response<HttpBody>>>>(
+        &self,
+        req: http::Request<B>,
+        send: impl FnOnce(http::Request<B>) -> F,
+    ) -> Result<http::Response<HttpBody>> {
         let span = Span::enter_with_local_parent("http::fetch");
-        let mut fetch = pin!(self.inner.fetch(req));
+        let mut fetch = pin!(send(req));
         // Enter the span for each poll so the response body can take ownership of it.
         let response = poll_fn(|cx| {
             let _guard = span.set_local_parent();
@@ -419,6 +431,16 @@ impl<R: oio::Write> oio::Write for FastraceWrapper<R> {
         self.inner.write(bs).in_span(span)
     }
 
+    fn write_source(
+        &mut self,
+        reader: opendal_core::Reader,
+        range: std::ops::Range<u64>,
+    ) -> impl Future<Output = Result<()>> + MaybeSend {
+        let span = Span::enter_with_parent(Operation::Write.into_static(), &self.span);
+        let _guard = span.set_local_parent();
+        self.inner.write_source(reader, range).in_span(span)
+    }
+
     fn copy_from(
         &mut self,
         path: &str,
@@ -443,6 +465,10 @@ impl<R: oio::Write> oio::Write for FastraceWrapper<R> {
 }
 
 impl<R: oio::List> oio::List for FastraceWrapper<R> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     fn next(&mut self) -> impl Future<Output = Result<Option<oio::Entry>>> + MaybeSend {
         let span = Span::enter_with_parent(Operation::List.into_static(), &self.span);
         let _guard = span.set_local_parent();

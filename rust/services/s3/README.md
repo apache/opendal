@@ -6,21 +6,21 @@ signing regions, and bucket addressing through the same implementation.
 
 ## Use through `opendal`
 
-Applications should enable the service or provider they use through its
-matching `opendal` facade feature:
+Applications should enable `services-s3` on the `opendal` facade crate:
 
 ```shell
-# Generic S3
 cargo add opendal --features services-s3
-# Cloudflare R2
-cargo add opendal --features services-r2
-# MinIO
-cargo add opendal --features services-minio
 ```
 
 Configure the matching builder from `opendal::services` and pass it to
-`opendal::Operator::new`. Each provider has its own `services-<scheme>`
-feature. See the links below for provider configuration and examples.
+`opendal::Operator::new`. On Rust 0.60, set the endpoint and signing region
+explicitly for S3-compatible stores. Use `services-r2`, `services-oci`, or
+`services-supabase` for the corresponding dedicated builder.
+
+In the upcoming Rust 0.61, select a provider with `S3::default().provider("minio")`
+or `s3://bucket/prefix?provider=oss&region=cn-hangzhou`. The `services-s3`
+feature also enables the `R2`, `Oci`, and `Supabase` builders and registers
+their `r2`, `oci`, and `supabase` URI schemes.
 
 ## Use with `opendal-core`
 
@@ -52,7 +52,7 @@ fn register_for_uri() {
 ```
 
 `register_for_uri` registers only the `s3` scheme. Call the corresponding
-`register_<scheme>_service` function to register a provider preset.
+`register_<scheme>_service` function for R2, OCI or Supabase.
 Registration is only needed for scheme-driven construction through
 `Operator::from_uri` or `Operator::via_iter`.
 
@@ -64,35 +64,8 @@ Services that send HTTP requests also require an HTTP transport in
 
 - [Service configuration and examples](https://opendal.apache.org/services/s3)
 - [Cloudflare R2 preset](https://opendal.apache.org/services/r2)
-- [MinIO preset](https://opendal.apache.org/services/minio)
-- [Akamai Cloud Object Storage preset](https://opendal.apache.org/services/akamai)
-- [Ceph RADOS Gateway preset](https://opendal.apache.org/services/ceph-rgw)
-- [DigitalOcean Spaces preset](https://opendal.apache.org/services/spaces)
-- [Exoscale Simple Object Storage preset](https://opendal.apache.org/services/exoscale)
-- [Garage preset](https://opendal.apache.org/services/garage)
-- [Hetzner Object Storage preset](https://opendal.apache.org/services/hetzner)
-- [IBM Cloud Object Storage preset](https://opendal.apache.org/services/ibm-cos)
-- [IDrive e2 preset](https://opendal.apache.org/services/idrive-e2)
-- [IONOS Cloud Object Storage preset](https://opendal.apache.org/services/ionos)
-- [Neon Object Storage preset](https://opendal.apache.org/services/neon)
-- [OVHcloud Object Storage preset](https://opendal.apache.org/services/ovhcloud)
 - [Oracle Cloud Infrastructure Object Storage preset](https://opendal.apache.org/services/oci)
-- [QingStor Object Storage preset](https://opendal.apache.org/services/qingstor)
-- [RustFS preset](https://opendal.apache.org/services/rustfs)
-- [Scaleway Object Storage preset](https://opendal.apache.org/services/scaleway)
-- [SeaweedFS preset](https://opendal.apache.org/services/seaweedfs)
-- [Storj-hosted S3 Gateway preset](https://opendal.apache.org/services/storj)
 - [Supabase Storage preset](https://opendal.apache.org/services/supabase)
-- [Tigris preset](https://opendal.apache.org/services/tigris)
-- [Wasabi Object Storage preset](https://opendal.apache.org/services/wasabi)
-- [Backblaze B2 S3 preset](https://opendal.apache.org/services/b2-s3)
-- [Google Cloud Storage S3 preset](https://opendal.apache.org/services/gcs-s3)
-- [Alibaba Cloud OSS S3 preset](https://opendal.apache.org/services/oss-s3)
-- [Tencent Cloud COS S3 preset](https://opendal.apache.org/services/cos-s3)
-- [Volcengine and BytePlus TOS S3 preset](https://opendal.apache.org/services/tos-s3)
-- [OpenStack Swift s3api preset](https://opendal.apache.org/services/swift-s3api)
-- [lakeFS S3 Gateway preset](https://opendal.apache.org/services/lakefs-s3)
-- [Huawei Cloud OBS S3 preset](https://opendal.apache.org/services/obs-s3)
 - [Rust API documentation](https://docs.rs/opendal-service-s3)
 - [Apache OpenDAL documentation](https://opendal.apache.org/docs/)
 

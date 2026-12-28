@@ -206,14 +206,14 @@ impl WebdavCore {
         {
             req = req.header(
                 header::IF_MODIFIED_SINCE,
-                if_modified_since.format_http_date(),
+                format_http_date(if_modified_since),
             );
         }
 
         if let Some(if_unmodified_since) = args.if_unmodified_since() {
             req = req.header(
                 header::IF_UNMODIFIED_SINCE,
-                if_unmodified_since.format_http_date(),
+                format_http_date(if_unmodified_since),
             );
         }
 
@@ -246,23 +246,29 @@ impl WebdavCore {
         ctx.http_transport().fetch(req).await
     }
 
-    pub async fn webdav_put(
-        &self,
-        ctx: &OperationContext,
-        path: &str,
-        args: &OpWrite,
-        body: Buffer,
-    ) -> Result<Response<Buffer>> {
+    pub fn put_uri(&self, path: &str) -> Result<http::Uri> {
         let path = build_rooted_absolute_path(&self.root, path);
-        let url = format!("{}{}", self.endpoint, percent_encode_path(&path));
+        format!("{}{}", self.endpoint, percent_encode_path(&path))
+            .parse()
+            .map_err(|err| {
+                Error::new(ErrorKind::ConfigInvalid, "invalid WebDAV PUT URI").set_source(err)
+            })
+    }
 
+    pub fn put_request(
+        &self,
+        url: http::Uri,
+        credentials: bool,
+        args: &OpWrite,
+        size: u64,
+        body: Buffer,
+    ) -> Result<Request<Buffer>> {
         let mut req = Request::put(&url);
-
-        if let Some(v) = &self.authorization {
+        if credentials && let Some(v) = &self.authorization {
             req = req.header(header::AUTHORIZATION, v)
         }
 
-        req = req.header(header::CONTENT_LENGTH, body.len());
+        req = req.header(header::CONTENT_LENGTH, size);
 
         if let Some(v) = args.content_type() {
             req = req.header(header::CONTENT_TYPE, v)
@@ -274,7 +280,7 @@ impl WebdavCore {
 
         req = apply_etag_preconditions(
             req,
-            &url,
+            &url.to_string(),
             args.if_not_exists(),
             args.if_match(),
             args.if_none_match(),
@@ -286,7 +292,7 @@ impl WebdavCore {
             .body(body)
             .map_err(new_request_build_error)?;
 
-        ctx.http_transport().send(req).await
+        Ok(req)
     }
 
     /// Set user-defined metadata using WebDAV PROPPATCH method.
@@ -1053,7 +1059,7 @@ pub fn parse_propstat(propstat: &Propstat) -> Result<Metadata> {
     // GET returns `Last-Modified`, so servers may omit it, e.g. for
     // collections or backends without modification times.
     if let Some(getlastmodified) = getlastmodified {
-        m.last_modified(Timestamp::parse_rfc2822(getlastmodified)?);
+        m.last_modified(parse_rfc2822(getlastmodified)?);
     }
 
     // the storage services have returned all the properties

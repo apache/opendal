@@ -256,7 +256,7 @@ impl opendal_metadata {
     pub extern "C" fn opendal_metadata_last_modified_ms(&self) -> i64 {
         match self.deref().last_modified() {
             None => -1,
-            Some(time) => time.into_inner().as_millisecond(),
+            Some(time) => time.as_millisecond(),
         }
     }
 

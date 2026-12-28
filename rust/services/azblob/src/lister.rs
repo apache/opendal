@@ -123,9 +123,7 @@ impl oio::PageList for AzblobLister {
             }
             meta.content_md5(object.properties.content_md5)
                 .content_type(object.properties.content_type)
-                .last_modified(Timestamp::parse_rfc2822(
-                    object.properties.last_modified.as_str(),
-                )?)
+                .last_modified(parse_rfc2822(object.properties.last_modified.as_str())?)
                 .is_deleted(object.deleted);
 
             let de = oio::Entry::with(path, meta.build());

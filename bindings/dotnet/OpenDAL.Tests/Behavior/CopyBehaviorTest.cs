@@ -117,6 +117,28 @@ public sealed class CopyBehaviorTest : BehaviorTestBase
     }
 
     [Fact]
+    public void CopyBehavior_PresentationHeadersRequireReplaceMetadata()
+    {
+        if (!Supports(c => c.Copy))
+        {
+            return;
+        }
+
+        var path = NewPath("copy-presentation-headers");
+        foreach (var options in new[]
+        {
+            new CopyOptions { ContentDisposition = "attachment" },
+            new CopyOptions { ContentEncoding = "gzip" },
+            new CopyOptions { CacheControl = "no-store" },
+        })
+        {
+            var ex = Assert.Throws<OpenDALException>(() => Op.Copy(path, path, options));
+            Assert.Equal(ErrorCode.ConfigInvalid, ex.Code);
+            Assert.Contains("replace_metadata", ex.Message);
+        }
+    }
+
+    [Fact]
     public async Task CopyBehavior_ReplacesMetadataInPlaceWithOptIn()
     {
         if (!Supports(c => c.CopyWithReplaceMetadata && c.WriteWithUserMetadata && c.Read && c.Stat))

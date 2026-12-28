@@ -1,81 +1,86 @@
-## Compatible Services
+## Compatible services
 
-OpenDAL provides provider presets for services with a maintained, narrow
-configuration contract:
+The `provider` option requires Rust 0.61 (upcoming) or a binding built with it.
+On earlier versions, set `endpoint` and `region` explicitly. An unrecognized
+`provider` option can be ignored, sending requests to AWS instead.
 
-- Use [`crate::R2`] or the `r2` scheme for Cloudflare R2.
-- Use [`crate::Minio`] or the `minio` scheme for MinIO deployments.
-- Use [`crate::Akamai`] or the `akamai` scheme for Akamai Cloud Object Storage.
-- Use [`crate::CephRgw`] or the `ceph-rgw` scheme for Ceph RADOS Gateway.
-- Use [`crate::Exoscale`] or the `exoscale` scheme for Exoscale Simple Object Storage.
-- Use [`crate::Garage`] or the `garage` scheme for Garage deployments.
-- Use [`crate::Hetzner`] or the `hetzner` scheme for Hetzner Object Storage.
-- Use [`crate::IbmCos`] or the `ibm-cos` scheme for IBM Cloud Object Storage.
-- Use [`crate::IdriveE2`] or the `idrive-e2` scheme for IDrive e2.
-- Use [`crate::Ionos`] or the `ionos` scheme for IONOS Cloud Object Storage.
-- Use [`crate::Neon`] or the `neon` scheme for Neon Object Storage.
-- Use [`crate::Oci`] or the `oci` scheme for Oracle Cloud Infrastructure Object Storage.
-- Use [`crate::Ovhcloud`] or the `ovhcloud` scheme for OVHcloud Object Storage.
-- Use [`crate::Qingstor`] or the `qingstor` scheme for QingStor Object Storage.
-- Use [`crate::Rustfs`] or the `rustfs` scheme for RustFS deployments.
-- Use [`crate::Scaleway`] or the `scaleway` scheme for Scaleway Object Storage.
-- Use [`crate::Seaweedfs`] or the `seaweedfs` scheme for SeaweedFS S3 gateways.
-- Use [`crate::Spaces`] or the `spaces` scheme for DigitalOcean Spaces.
-- Use [`crate::Storj`] or the `storj` scheme for the Storj-hosted S3 Gateway.
-- Use [`crate::Supabase`] or the `supabase` scheme for Supabase Storage.
-- Use [`crate::Tigris`] or the `tigris` scheme for Tigris.
-- Use [`crate::Wasabi`] or the `wasabi` scheme for Wasabi Object Storage.
+Use the `s3` scheme and the `services-s3` feature. For example,
+`s3://bucket/prefix?provider=oss&region=cn-hangzhou` selects the Alibaba Cloud
+OSS S3 endpoint. The native `oss` service still uses its own API and credentials.
 
-The presets own provider defaults and validation. Their capabilities describe the
-shared S3 implementation. Check the provider guides for endpoint-specific limits.
-Presets built on the shared credential chain accept a provider's key pair
-explicitly or load it from the standard AWS environment variables or shared
-credentials file. Explicit credentials take precedence.
-If a preset points to a third-party endpoint and your process also holds AWS
-credentials, set `disable_config_load = true` to use only explicitly configured keys.
-Use the generic [`crate::S3`] builder for AWS S3, for compatible services without
-a built-in preset, or when an application requires S3 options outside a preset's
-contract.
+```rust
+use opendal_core::{Operator, Result};
+use opendal_service_s3::S3;
 
-### AWS S3
-
-[AWS S3](https://aws.amazon.com/s3/) is the default implementations of s3 services. Only `bucket` is required.
-
-```rust,ignore
-builder.bucket("<bucket_name>");
+fn minio() -> Result<Operator> {
+    Operator::new(S3::default().provider("minio").bucket("bucket")
+        .endpoint("https://minio.example.com"))
+}
 ```
 
-### Native services and S3 presets
+Omit `provider` for AWS S3. A provider uses direct keys, then environment keys,
+then shared profile keys. Set `disable_config_load=true` and supply both keys
+to prevent ambient AWS keys from reaching a third-party service. Providers do
+not discover AWS endpoints or regions, call metadata services, run credential
+processes, or use SSO or web identity. A custom credential provider replaces
+this chain. Unknown provider names return `ConfigInvalid`.
 
-The facade registers the native services under their existing schemes. The
-S3 presets use separate schemes and their own Cargo features. Enable the
-corresponding preset feature to select an S3 API explicitly.
+### Regional endpoints
 
-- Use [`crate::B2S3`] or the `b2-s3` scheme for Backblaze B2.
-- Use [`crate::CosS3`] or the `cos-s3` scheme for Tencent Cloud COS.
-- Use [`crate::GcsS3`] or the `gcs-s3` scheme for Google Cloud Storage.
-- Use [`crate::LakefsS3`] or the `lakefs-s3` scheme for the lakeFS S3 Gateway.
-- Use [`crate::ObsS3`] or the `obs-s3` scheme for Huawei Cloud OBS in the China public cloud.
-- Use [`crate::OssS3`] or the `oss-s3` scheme for Alibaba Cloud OSS.
-- Use [`crate::SwiftS3api`] or the `swift-s3api` scheme for OpenStack Swift s3api.
-- Use [`crate::TosS3`] or the `tos-s3` scheme for Volcengine and BytePlus TOS.
+Set `region` to select the endpoint and signing region. An explicit HTTP(S)
+`endpoint` overrides derivation. Supply the base URL without the bucket.
+Set `enable_virtual_host_style` or call [`Self::virtual_host_style`] to override
+the default. The server must support the chosen addressing style.
 
-Applications can override a scheme in the process-wide operator registry.
-For example, enable `services-gcs-s3` in the facade and register `GcsS3`
-for `gcs` after initializing the default registry.
+| Provider | Default host | Addressing |
+| --- | --- | --- |
+| `b2` | `s3.{region}.backblazeb2.com` | Path |
+| `cos` | `cos.{region}.myqcloud.com` | Virtual host, bucket includes numeric APPID |
+| `exoscale` | `sos-{region}.exo.io` | Path |
+| `hetzner` | `{region}.your-objectstorage.com` | Virtual host |
+| `ionos` | `s3.{location}.ionoscloud.com` | Path, `de` signs for `eu-central-1` host |
+| `obs` | `obs.{region}.myhuaweicloud.com` | Virtual host |
+| `oss` | `s3.oss-{region}.aliyuncs.com` | Virtual host |
+| `ovhcloud` | `s3.{region}.io.cloud.ovh.net` | Virtual host |
+| `qingstor` | `s3.{region}.qsstor.com` | Path |
+| `scaleway` | `s3.{region}.scw.cloud` | Path |
+| `spaces` | `{region}.digitaloceanspaces.com` | Virtual host, signs in `us-east-1` |
+| `wasabi` | `s3.{region}.wasabisys.com` | Path |
 
-```rust,ignore
-use opendal::{Operator, OperatorRegistry, services::GcsS3};
+For Spaces with an explicit endpoint, set `region` to the signing region.
+For unsupported IONOS or Wasabi locations, specify the endpoint explicitly.
 
-opendal::init_default_registry();
-OperatorRegistry::get().register::<GcsS3>("gcs");
-let op = Operator::from_uri("gcs://example-bucket/prefix")?;
-```
+### Providers with protocol differences
 
-After an override, URIs use the selected preset's fields and URI syntax.
-In particular, the Swift and lakeFS presets use the URI authority for the
-bucket and take the gateway URL in the `endpoint` option. The native Swift
-and lakeFS schemes use the authority for the endpoint.
+These providers require an explicit endpoint and default to path addressing.
+They support write checksum intents. Check the server version for algorithm
+support. MinIO and SeaweedFS do not advertise file and directory coexistence.
+
+| Provider | Signing region | Write verification |
+| --- | --- | --- |
+| `minio` | `auto` | Older versions can omit the CRC64NVME receipt. |
+| `ceph-rgw` | `us-east-1` | Uses CRC32C and rejects CRC64NVME. |
+| `garage` | Required | CRC64NVME multipart verification requires Garage 2.5.0 or later. |
+| `rustfs` | `us-east-1` | Any and Fast require a matching part checksum. |
+| `seaweedfs` | `us-east-1` | Any and Fast select CRC64NVME. Disable append on the S3 gateway. |
+| `swift` | `us-east-1` | Swift s3api accepts Any and Fast. |
+
+RustFS and Swift accept only Any and Fast on ordinary signed writes and reject
+checksum intents on presigned writes. Both verify CRC32C per part and omit the
+full-object checksum on multipart completion. Swift can also omit the checksum
+on a single PUT. For MinIO, SeaweedFS and Ceph RGW, a missing or invalid
+checksum receipt can cause an error after the server stores the object.
+
+### Other endpoints
+
+Use `provider=custom` with an explicit endpoint and signing region for other
+S3 gateways. This keeps the provider credential policy without advertising
+write checksum verification. For example, use
+`s3://bucket?provider=custom&endpoint=https%3A%2F%2Fstorage.googleapis.com&region=auto`
+for the Google Cloud Storage XML API. Cloudflare R2, Oracle Cloud Infrastructure
+and Supabase retain their [`crate::R2`], [`crate::Oci`] and [`crate::Supabase`]
+builders and `r2`, `oci` and `supabase` schemes for account, namespace and
+project settings; all three are enabled automatically with `services-s3`.
 
 ### Destination conditions on copy
 
@@ -108,8 +113,10 @@ The S3 service advertises `copy_with_replace_metadata` and
 enabled, single-request copy sends `x-amz-metadata-directive: REPLACE` and
 multipart copy sets the destination metadata on `CreateMultipartUpload`.
 Omit the metadata options to reset the copied metadata to service defaults.
-Content-Type and Content-Language are best effort. Stat the destination to
-verify their stored values.
+Content-Type, Content-Language, Content-Disposition, Content-Encoding,
+and Cache-Control are best effort. Stat the destination to verify their stored
+values. For both copy paths, OpenDAL omits Content-Encoding on S3 Express
+directory buckets unless the value is `aws-chunked`.
 
 Ordinary `CopyObject` uses S3's default metadata directive. Ordinary multipart
 copy creates a new upload with the service defaults.

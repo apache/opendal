@@ -51,7 +51,7 @@ struct GdrivePathIndexState {
 /// The index keeps canonical directory paths (`dir/`) internally, supports exact upserts,
 /// can invalidate subtrees, and can refresh ancestor chains before re-resolving stale paths.
 pub struct GdrivePathIndex<Q: GdrivePathQueryer> {
-    query: Q,
+    pub(super) query: Q,
     state: Mutex<GdrivePathIndexState>,
     ensure_dirs: Group<(String, String), String>,
 }

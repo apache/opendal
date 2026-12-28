@@ -442,6 +442,7 @@ pub unsafe extern "C" fn blocking_rename(
 pub unsafe extern "C" fn blocking_delete(
     op: *const od::blocking::Operator,
     path: *const c_char,
+    recursive: bool,
     result: *mut FFIResult<()>,
 ) {
     unsafe {
@@ -460,7 +461,9 @@ pub unsafe extern "C" fn blocking_delete(
             }
         };
 
-        let res = match op.delete(path_str) {
+        let mut options = options::DeleteOptions::default();
+        options.recursive = recursive;
+        let res = match op.delete_options(path_str, options) {
             Ok(()) => FFIResult::ok(()),
             Err(e) => FFIResult::err_with_source("Failed to delete", e),
         };
@@ -655,51 +658,6 @@ pub unsafe extern "C" fn operator_info(
         let scheme_str = info.scheme().to_string();
 
         *result = FFIResult::ok_with_ptr(into_raw_c_string(&scheme_str));
-    }
-}
-
-/// Remove all files and directories recursively
-///
-/// # Safety
-///
-/// * `op` is a valid pointer to a `blocking::Operator`.
-/// * `path` points to a nul-terminated string, or is null.
-/// * `result` is a valid pointer with space for one `FFIResult`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn blocking_remove_all(
-    op: *const od::blocking::Operator,
-    path: *const c_char,
-    result: *mut FFIResult<()>,
-) {
-    unsafe {
-        let op = if op.is_null() {
-            *result = FFIResult::err("Operator is null");
-            return;
-        } else {
-            &*op
-        };
-
-        let path_str = match c_str_arg(path) {
-            Some(s) => s,
-            None => {
-                *result = FFIResult::err("Failed to convert path to string");
-                return;
-            }
-        };
-
-        let res = {
-            use od::options::DeleteOptions;
-            match op.delete_options(path_str, {
-                let mut options = DeleteOptions::default();
-                options.recursive = true;
-                options
-            }) {
-                Ok(()) => FFIResult::ok(()),
-                Err(e) => FFIResult::err_with_source("Failed to remove all", e),
-            }
-        };
-
-        *result = res;
     }
 }
 
@@ -1215,7 +1173,7 @@ mod tests {
                         free_string(info_result.data_ptr);
 
                         let mut delete_result = FFIResult::<()>::default();
-                        blocking_delete(shared.0, path.as_ptr(), &mut delete_result);
+                        blocking_delete(shared.0, path.as_ptr(), false, &mut delete_result);
                         assert_eq!(delete_result.code, result::FFIErrorCode::Ok);
                     });
                 }

@@ -394,6 +394,140 @@ fn extract_typed_config(
     Ok((scheme, map))
 }
 
+// Only pickle reconstruction accepts the pre-0.49 schemes. Store the migrated
+// options so a subsequent pickle no longer depends on the legacy spelling.
+fn migrate_pickled_s3_preset(
+    base: &str,
+    map: HashMap<String, String>,
+) -> PyResult<(String, HashMap<String, String>)> {
+    let scheme = base
+        .split_once("://")
+        .map_or(base, |(scheme, _)| scheme)
+        .to_ascii_lowercase();
+    let provider = match scheme.as_str() {
+        "b2-s3" | "cos-s3" | "obs-s3" | "oss-s3" => scheme.trim_end_matches("-s3"),
+        "swift-s3api" => "swift",
+        "ceph-rgw" | "garage" | "minio" | "rustfs" | "seaweedfs" | "exoscale" | "hetzner"
+        | "ionos" | "ovhcloud" | "qingstor" | "scaleway" | "spaces" | "wasabi" => &scheme,
+        "akamai" | "gcs-s3" | "ibm-cos" | "idrive-e2" | "lakefs-s3" | "neon" | "storj"
+        | "tigris" | "tos-s3" => "custom",
+        _ => return Ok((base.to_owned(), map)),
+    };
+    let uri = ocore::OperatorUri::new(base, map).map_err(format_pyerr)?;
+    let mut options = uri.options().clone();
+    // The old configs decoded empty optional values as None. Apply that rule
+    // after keyword arguments override the URI and before choosing defaults.
+    for key in [
+        "endpoint",
+        "region",
+        "location",
+        "datacenter",
+        "enable_virtual_host_style",
+    ] {
+        if options.get(key).is_some_and(String::is_empty) {
+            options.remove(key);
+        }
+    }
+    if let Some(bucket) = uri.name() {
+        options.insert("bucket".into(), bucket.into());
+    }
+    if let Some(root) = uri.root() {
+        options.insert("root".into(), root.into());
+    }
+    options.insert("provider".into(), provider.into());
+    match scheme.as_str() {
+        "exoscale" | "qingstor" => {
+            if let Some(zone) = options.remove("zone") {
+                options.insert("region".into(), zone);
+            }
+        }
+        "hetzner" | "spaces" => {
+            let (field, suffix) = if scheme == "hetzner" {
+                ("location", "your-objectstorage.com")
+            } else {
+                ("datacenter", "digitaloceanspaces.com")
+            };
+            if let Some(location) = options.remove(field) {
+                if !options.contains_key("endpoint") && !options.contains_key("region") {
+                    options.insert("region".into(), location);
+                    return Ok(("s3".into(), options));
+                }
+                if !options.contains_key("endpoint") {
+                    if !location
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                        || location.is_empty()
+                        || location.len() > 63
+                        || location.starts_with('-')
+                        || location.ends_with('-')
+                    {
+                        return Err(PyValueError::new_err("invalid storage location"));
+                    }
+                    options.insert("endpoint".into(), format!("https://{location}.{suffix}"));
+                }
+                options.entry("region".into()).or_insert_with(|| {
+                    if scheme == "spaces" {
+                        "us-east-1".into()
+                    } else {
+                        location
+                    }
+                });
+            } else if scheme == "spaces" {
+                options
+                    .entry("region".into())
+                    .or_insert_with(|| "us-east-1".into());
+            }
+        }
+        _ if provider == "custom" => {
+            if matches!(scheme.as_str(), "akamai" | "tos-s3" | "tigris") {
+                options
+                    .entry("enable_virtual_host_style".into())
+                    .or_insert_with(|| "true".into());
+            }
+            let region = match scheme.as_str() {
+                "gcs-s3" | "tigris" => {
+                    let endpoint = if scheme == "gcs-s3" {
+                        "https://storage.googleapis.com"
+                    } else {
+                        "https://t3.storage.dev"
+                    };
+                    options
+                        .entry("endpoint".into())
+                        .or_insert_with(|| endpoint.into());
+                    "auto"
+                }
+                "ibm-cos" => "us-standard",
+                "neon" | "tos-s3" => {
+                    if scheme == "neon"
+                        && !options.contains_key("region")
+                        && let Some(endpoint) = options.get("endpoint")
+                    {
+                        let endpoint =
+                            ocore::raw::parse_http_endpoint_url(endpoint).map_err(format_pyerr)?;
+                        if endpoint.scheme() == "https"
+                            && let Some(region) = endpoint
+                                .host_str()
+                                .and_then(|host| host.strip_suffix(".aws.neon.tech"))
+                                .and_then(|host| host.split_once(".storage."))
+                                .and_then(|(_, suffix)| suffix.split_once('.'))
+                                .map(|(_, region)| region)
+                        {
+                            options.insert("region".into(), region.into());
+                        }
+                    }
+                    return Ok(("s3".into(), options));
+                }
+                _ => "us-east-1",
+            };
+            options
+                .entry("region".into())
+                .or_insert_with(|| region.into());
+        }
+        _ => {}
+    }
+    Ok(("s3".into(), options))
+}
+
 /// Rebuild a blocking [`Operator`] while unpickling.
 ///
 /// Routes through `from_uri`, not the scheme-based `__new__`, whose scheme
@@ -420,13 +554,14 @@ pub fn _reconstruct_async_operator(
     map: HashMap<String, String>,
     layers: Vec<Py<Layer>>,
 ) -> PyResult<AsyncOperator> {
-    let mut core = build_operator_from_uri(scheme, map.clone())?;
+    let (scheme, map) = migrate_pickled_s3_preset(scheme, map)?;
+    let mut core = build_operator_from_uri(&scheme, map.clone())?;
     for layer in &layers {
         core = layer.borrow(py).inner.layer(core);
     }
     Ok(AsyncOperator {
         core,
-        __scheme: scheme.to_string(),
+        __scheme: scheme,
         __map: map,
         layers,
     })
@@ -1165,6 +1300,13 @@ impl Operator {
     ///     The requested Content-Type when replacing metadata (best effort).
     /// content_language : str, optional
     ///     The requested Content-Language when replacing metadata (best effort).
+    /// content_disposition : str, optional
+    ///     The requested Content-Disposition when replacing metadata (best effort).
+    /// content_encoding : str, optional
+    ///     The requested Content-Encoding when replacing metadata (best effort).
+    ///     Copy does not re-encode the bytes.
+    /// cache_control : str, optional
+    ///     The requested Cache-Control when replacing metadata (best effort).
     /// source_content_length_hint : int, optional
     ///     The known size of the source file. Set it only when the source
     ///     cannot change, for example with `source_version`.
@@ -1185,6 +1327,9 @@ impl Operator {
         user_metadata=None,
         content_type=None,
         content_language=None,
+        content_disposition=None,
+        content_encoding=None,
+        cache_control=None,
         source_content_length_hint=None,
         concurrent=None,
         chunk=None))]
@@ -1204,6 +1349,9 @@ impl Operator {
         user_metadata: Option<HashMap<String, String>>,
         content_type: Option<String>,
         content_language: Option<String>,
+        content_disposition: Option<String>,
+        content_encoding: Option<String>,
+        cache_control: Option<String>,
         source_content_length_hint: Option<u64>,
         concurrent: Option<usize>,
         chunk: Option<usize>,
@@ -1222,6 +1370,9 @@ impl Operator {
             user_metadata,
             content_type,
             content_language,
+            content_disposition,
+            content_encoding,
+            cache_control,
             source_content_length_hint,
             concurrent,
             chunk,
@@ -1442,27 +1593,6 @@ impl Operator {
             .map_err(format_pyerr)
     }
 
-    /// Recursively remove all files and directories at the given path.
-    ///
-    /// Parameters
-    /// ----------
-    /// path : str
-    ///     The path to remove.
-    pub fn remove_all(&self, py: Python<'_>, path: PathBuf) -> PyResult<()> {
-        use ocore::options::DeleteOptions;
-        let path = path.to_string_lossy().to_string();
-        check_runtime_process()?;
-        let this = self.core.clone();
-        py.detach(move || {
-            this.delete_options(&path, {
-                let mut options = DeleteOptions::default();
-                options.recursive = true;
-                options
-            })
-        })
-        .map_err(format_pyerr)
-    }
-
     /// Create a directory at the given path.
     ///
     /// Notes
@@ -1556,7 +1686,7 @@ impl Operator {
     /// Empty collections do nothing. Paths that do not exist are ignored.
     /// Storage or path-validation errors can leave some paths deleted; this
     /// operation is not atomic and does not guarantee a single remote request.
-    /// Use `remove_all` to recursively delete a path prefix.
+    /// Use `delete(path, recursive=True)` to recursively delete a path prefix.
     ///
     /// Parameters
     /// ----------
@@ -2924,6 +3054,13 @@ impl AsyncOperator {
     ///     The requested Content-Type when replacing metadata (best effort).
     /// content_language : str, optional
     ///     The requested Content-Language when replacing metadata (best effort).
+    /// content_disposition : str, optional
+    ///     The requested Content-Disposition when replacing metadata (best effort).
+    /// content_encoding : str, optional
+    ///     The requested Content-Encoding when replacing metadata (best effort).
+    ///     Copy does not re-encode the bytes.
+    /// cache_control : str, optional
+    ///     The requested Cache-Control when replacing metadata (best effort).
     /// source_content_length_hint : int, optional
     ///     The known size of the source file. Set it only when the source
     ///     cannot change, for example with `source_version`.
@@ -2949,6 +3086,9 @@ impl AsyncOperator {
         user_metadata=None,
         content_type=None,
         content_language=None,
+        content_disposition=None,
+        content_encoding=None,
+        cache_control=None,
         source_content_length_hint=None,
         concurrent=None,
         chunk=None) -> "collections.abc.Awaitable[None]")]
@@ -2968,6 +3108,9 @@ impl AsyncOperator {
         user_metadata: Option<HashMap<String, String>>,
         content_type: Option<String>,
         content_language: Option<String>,
+        content_disposition: Option<String>,
+        content_encoding: Option<String>,
+        cache_control: Option<String>,
         source_content_length_hint: Option<u64>,
         concurrent: Option<usize>,
         chunk: Option<usize>,
@@ -2987,6 +3130,9 @@ impl AsyncOperator {
             user_metadata,
             content_type,
             content_language,
+            content_disposition,
+            content_encoding,
+            cache_control,
             source_content_length_hint,
             concurrent,
             chunk,
@@ -3160,30 +3306,6 @@ impl AsyncOperator {
         })
     }
 
-    /// Recursively remove all files and directories at the given path.
-    ///
-    /// Parameters
-    /// ----------
-    /// path : str
-    ///     The path to remove.
-    ///
-    /// Returns
-    /// -------
-    /// coroutine
-    ///     An awaitable that completes when the removal is finished.
-    #[pyo3(signature = (path) -> "collections.abc.Awaitable[None]")]
-    pub fn remove_all<'p>(&'p self, py: Python<'p>, path: PathBuf) -> PyResult<Bound<'p, PyAny>> {
-        let this = self.core.clone();
-        let path = path.to_string_lossy().to_string();
-        future_into_py(py, async move {
-            this.delete_with(&path)
-                .recursive(true)
-                .await
-                .map_err(format_pyerr)?;
-            Ok(None::<()>)
-        })
-    }
-
     /// Check if the operator is able to work correctly.
     ///
     /// Returns
@@ -3312,7 +3434,7 @@ impl AsyncOperator {
     /// Empty collections do nothing. Paths that do not exist are ignored.
     /// Storage or path-validation errors can leave some paths deleted; this
     /// operation is not atomic and does not guarantee a single remote request.
-    /// Use `remove_all` to recursively delete a path prefix.
+    /// Use `delete(path, recursive=True)` to recursively delete a path prefix.
     ///
     /// Parameters
     /// ----------

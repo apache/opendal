@@ -467,7 +467,10 @@ impl Operator {
     ///
     /// # Notes
     ///
-    /// - Write will make sure all bytes has been written, or an error will be returned.
+    /// Accepts a buffer or a stable `(reader, start..end)` from a blocking or async operator.
+    /// Empty ranges write zero bytes. Inverted ranges return `ConfigInvalid`. Reader inputs
+    /// require native streaming support and independent concurrency limits. Unsupported
+    /// services, transports, append or write checksums return `Unsupported`.
     ///
     /// # Examples
     ///
@@ -484,7 +487,7 @@ impl Operator {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn write(&self, path: &str, bs: impl Into<Buffer>) -> Result<Metadata> {
+    pub fn write(&self, path: &str, bs: impl Into<crate::WriteInput>) -> Result<Metadata> {
         self.write_options(path, bs, options::WriteOptions::default())
     }
 
@@ -492,11 +495,14 @@ impl Operator {
     ///
     /// # Notes
     ///
-    /// - Write will make sure all bytes has been written, or an error will be returned.
+    /// Accepts a buffer or a stable `(reader, start..end)` from a blocking or async operator.
+    /// Empty ranges write zero bytes. Inverted ranges return `ConfigInvalid`. Reader inputs
+    /// require native streaming support and independent concurrency limits. Unsupported
+    /// services, transports, append or write checksums return `Unsupported`.
     pub fn write_options(
         &self,
         path: &str,
-        bs: impl Into<Buffer>,
+        bs: impl Into<crate::WriteInput>,
         opts: options::WriteOptions,
     ) -> Result<Metadata> {
         let op = self.op.clone();
@@ -768,6 +774,19 @@ impl Operator {
     /// - With [`options::DeleteOptions::recursive`] enabled, include the trailing
     ///   slash in directory paths (for example, `"a/"`). On prefix-based
     ///   services, `"a"` can also match entries under `"ab/"`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # fn example(op: &opendal_core::blocking::Operator) -> opendal_core::Result<()> {
+    /// use opendal_core::options::DeleteOptions;
+    ///
+    /// let mut options = DeleteOptions::default();
+    /// options.recursive = true;
+    /// op.delete_options("a/", options)?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn delete_options(&self, path: &str, opts: options::DeleteOptions) -> Result<()> {
         let op = self.op.clone();
         let path = path.to_string();
@@ -822,66 +841,6 @@ impl Operator {
         blocking::Deleter::create(
             self.handle.clone(),
             self.handle.block_on(self.op.deleter_options(opts))?,
-        )
-    }
-
-    /// Recursively delete entries at the given path.
-    ///
-    /// A path ending in `/`, such as `"a/"`, is the only portable way to
-    /// scope deletion to a directory and its descendants. Prefix matching for
-    /// paths without a trailing slash is service-specific. For example, `"a"`
-    /// can also match entries under `"ab/"` on prefix-based services such as
-    /// `memory`.
-    ///
-    /// # Deprecated
-    ///
-    /// This method is deprecated since v0.55.0. Use [`blocking::Operator::delete_options`] with
-    /// `recursive: true` instead.
-    ///
-    /// ## Migration Example
-    ///
-    /// Instead of:
-    /// ```ignore
-    /// op.remove_all("a/")?;
-    /// ```
-    ///
-    /// Use:
-    /// ```ignore
-    /// use opendal_core::options::DeleteOptions;
-    /// let mut options = DeleteOptions::default();
-    /// options.recursive = true;
-    /// op.delete_options("a/", options)?;
-    /// ```
-    ///
-    /// # Notes
-    ///
-    /// If underlying services support delete in batch, we will use batch
-    /// delete instead.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use anyhow::Result;
-    /// # use futures::io;
-    /// use opendal_core::blocking;
-    /// # use opendal_core::blocking::Operator;
-    /// # fn test(op: blocking::Operator) -> Result<()> {
-    /// op.remove_all("a/")?;
-    /// # Ok(())
-    /// # }
-    /// ```
-    #[deprecated(
-        since = "0.55.0",
-        note = "Use `delete_options` with `recursive: true` instead"
-    )]
-    #[allow(deprecated)]
-    pub fn remove_all(&self, path: &str) -> Result<()> {
-        self.delete_options(
-            path,
-            options::DeleteOptions {
-                recursive: true,
-                ..Default::default()
-            },
         )
     }
 

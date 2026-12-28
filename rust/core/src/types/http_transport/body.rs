@@ -54,6 +54,17 @@ unsafe impl Send for HttpBody {}
 unsafe impl Sync for HttpBody {}
 
 impl HttpBody {
+    /// Declared length in bytes, when known.
+    pub fn size(&self) -> Option<u64> {
+        self.size
+    }
+
+    /// Extract the raw stream for a native transport. The consumer owns length validation.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn into_stream(self) -> impl Stream<Item = Result<Buffer>> + Send + Sync + Unpin {
+        self.stream
+    }
+
     /// Create a new `HttpBody` with given stream and optional size.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn new<S>(stream: S, size: Option<u64>) -> Self

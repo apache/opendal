@@ -27,7 +27,8 @@ use jni::objects::JValue;
 use jni::strings::JNIString;
 use jni::sys::jint;
 use jni::sys::jlong;
-use opendal::raw::{Duration, Timestamp};
+use opendal::Timestamp;
+use opendal::raw::Duration;
 use opendal::{BytesRange, EntryMode, Error, ErrorKind, Metadata, MetadataBuilder};
 use std::collections::HashMap;
 use std::ops::Bound;
@@ -142,7 +143,7 @@ pub(crate) fn timestamp_to_jinstant<'a>(
     let Some(timestamp) = timestamp else {
         return Ok(JObject::null());
     };
-    let timestamp = timestamp.into_inner();
+
     Ok(env
         .call_static_method(
             jni_str!("java/time/Instant"),
@@ -187,6 +188,22 @@ pub(crate) fn read_string_field(
     } else {
         let result = env.cast_local::<JString>(result)?;
         Ok(Some(jstring_to_string(env, &result)?))
+    }
+}
+
+pub(crate) fn read_bytes_field(
+    env: &mut Env<'_>,
+    obj: &JObject,
+    field: &str,
+) -> Result<Option<Vec<u8>>> {
+    let result = env
+        .get_field(obj, JNIString::new(field), jni_sig!("[B"))?
+        .l()?;
+    if result.is_null() {
+        Ok(None)
+    } else {
+        let result = env.cast_local::<JByteArray>(result)?;
+        Ok(Some(env.convert_byte_array(result)?))
     }
 }
 
@@ -310,7 +327,7 @@ pub(crate) fn read_instant_field_to_timestamp(
     env: &mut Env<'_>,
     obj: &JObject,
     field: &str,
-) -> Result<Option<opendal::raw::Timestamp>> {
+) -> Result<Option<opendal::Timestamp>> {
     let result = env
         .get_field(obj, JNIString::new(field), jni_sig!("Ljava/time/Instant;"))?
         .l()?;
@@ -324,7 +341,7 @@ pub(crate) fn read_instant_field_to_timestamp(
     let nano = env
         .call_method(&result, jni_str!("getNano"), jni_sig!("()I"), &[])?
         .i()?;
-    match opendal::raw::Timestamp::new(epoch_second, nano) {
+    match opendal::Timestamp::new(epoch_second, nano) {
         Ok(ts) => Ok(Some(ts)),
         Err(err) => Err(Error::new(
             ErrorKind::Unexpected,

@@ -92,7 +92,8 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
     }
 
     let scheme = op.info().scheme();
-    let test_s3_checksums = matches!(scheme, "s3" | "seaweedfs");
+    let minio = scheme == "s3" && std::env::var("OPENDAL_S3_PROVIDER").as_deref() == Ok("minio");
+    let test_s3_checksums = scheme == "s3" && !minio;
     if cap.write() && cap.stat() && (!cap.write_with_checksum() || test_s3_checksums) {
         tests.extend(async_trials!(op, test_write_with_unsupported_checksum));
     }
@@ -100,8 +101,8 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
         tests.extend(async_trials!(op, test_s3_writer_rejects_sha256_checksum));
     }
 
-    let minio_without_crc64nvme = scheme == "minio"
-        && std::env::var("OPENDAL_TEST_MINIO_WITHOUT_CRC64NVME").as_deref() == Ok("true");
+    let minio_without_crc64nvme =
+        minio && std::env::var("OPENDAL_TEST_MINIO_WITHOUT_CRC64NVME").as_deref() == Ok("true");
     if minio_without_crc64nvme && cap.read() && cap.write() {
         tests.extend(async_trials!(
             op,

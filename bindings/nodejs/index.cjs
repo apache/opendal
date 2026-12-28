@@ -206,12 +206,75 @@ Reader.prototype.createReadStream = function (options) {
   return new ReadStream(this, options)
 }
 
+Reader.prototype.createReadableStream = function () {
+  const { ReadableStream } = require('node:stream/web')
+  let reader = this
+  return new ReadableStream(
+    {
+      async pull(controller) {
+        const chunk = await reader.readChunk(64 * 1024)
+        // Cancellation can finish while the native read is still in flight.
+        if (!reader) return
+        if (chunk === null) {
+          controller.close()
+        } else {
+          controller.enqueue(chunk)
+        }
+      },
+      cancel() {
+        reader = null
+      },
+    },
+    { highWaterMark: 0 },
+  )
+}
+
 BlockingWriter.prototype.createWriteStream = function (options) {
   return new BlockingWriteStream(this, options)
 }
 
 Writer.prototype.createWriteStream = function (options) {
   return new WriteStream(this, options)
+}
+
+Writer.prototype.createWritableStream = function () {
+  const { WritableStream } = require('node:stream/web')
+  const { isUint8Array } = require('node:util').types
+  const writer = this
+  let aborting
+
+  // An explicit abort can race with cleanup after a failed write.
+  function abort() {
+    if (!aborting) aborting = writer.abort()
+    return aborting
+  }
+
+  async function abortOnError(operation) {
+    try {
+      await operation()
+    } catch (error) {
+      // Web Streams do not invoke the sink's abort hook on write or close failure.
+      try {
+        await abort()
+      } catch {
+        // Preserve the original failure, including any OpenDAL error metadata.
+      }
+      throw error
+    }
+  }
+
+  return new WritableStream({
+    write(chunk) {
+      return abortOnError(() => {
+        if (!isUint8Array(chunk)) throw new TypeError('Expected a Uint8Array')
+        return writer.write(chunk)
+      })
+    },
+    close() {
+      return abortOnError(() => writer.close())
+    },
+    abort,
+  })
 }
 
 module.exports = { ...generated, isOpenDALError: require('./errors.cjs') }

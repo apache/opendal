@@ -1219,6 +1219,20 @@ impl<R: oio::Write, I: RetryInterceptor> oio::Write for RetryWrapper<R, I> {
         }
     }
 
+    async fn write_source(
+        &mut self,
+        reader: opendal_core::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        let mut retry = self.policy.retry_loop(RetryOperation::Write);
+        loop {
+            match self.inner.write_source(reader.clone(), range.clone()).await {
+                Ok(()) => return Ok(()),
+                Err(err) => retry.sleep_or_fail(&self.executor, err).await?,
+            }
+        }
+    }
+
     async fn copy_from(&mut self, path: &str, args: OpRead, range: BytesRange) -> Result<()> {
         let mut retry = self.policy.retry_loop(RetryOperation::Write);
         loop {
@@ -1254,6 +1268,10 @@ impl<R: oio::Write, I: RetryInterceptor> oio::Write for RetryWrapper<R, I> {
 }
 
 impl<P: oio::List, I: RetryInterceptor> oio::List for RetryWrapper<P, I> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         let mut retry = self.policy.retry_loop(RetryOperation::List);
         loop {

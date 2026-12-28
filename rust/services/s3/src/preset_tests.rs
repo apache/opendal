@@ -32,36 +32,10 @@ type Options<'a> = &'a [(&'a str, &'a str)];
 fn registry() -> &'static OperatorRegistry {
     let registry = OperatorRegistry::get();
     for register in [
-        register_akamai_service as fn(&OperatorRegistry),
-        register_b2_s3_service,
-        register_cos_s3_service,
-        register_gcs_s3_service,
-        register_lakefs_s3_service,
-        register_minio_service,
-        register_obs_s3_service,
-        register_oss_s3_service,
-        register_swift_s3api_service,
-        register_tos_s3_service,
-        register_ceph_rgw_service,
-        register_exoscale_service,
-        register_garage_service,
-        register_hetzner_service,
-        register_ibm_cos_service,
-        register_idrive_e2_service,
-        register_ionos_service,
-        register_neon_service,
+        register_s3_service as fn(&OperatorRegistry),
         register_oci_service,
-        register_ovhcloud_service,
-        register_qingstor_service,
         register_r2_service,
-        register_rustfs_service,
-        register_scaleway_service,
-        register_seaweedfs_service,
-        register_spaces_service,
-        register_storj_service,
         register_supabase_service,
-        register_tigris_service,
-        register_wasabi_service,
     ] {
         register(registry);
     }
@@ -105,7 +79,8 @@ async fn signing_preserves_internationalized_hosts_and_routed_paths() {
     let encoded = "https://%E4%BE%8B%E5%AD%90.example:9443/base";
     let mixed = "https://%E4%BE%8B%E5%AD%90%2E%65xample:9443/base";
     let minio = |endpoint| {
-        Minio::default()
+        S3::default()
+            .provider("minio")
             .bucket("bucket")
             .endpoint(endpoint)
             .access_key_id("test-access")
@@ -164,7 +139,8 @@ async fn minio_builder_presigns_with_selected_addressing() {
         (Some(true), "minio.minio.internal", "/proxy/root/file"),
         (Some(false), "minio.internal", "/proxy/minio/root/file"),
     ] {
-        let builder = Minio::default()
+        let builder = S3::default()
+            .provider("minio")
             .bucket("minio")
             .root("root")
             .endpoint("http://minio.internal:9000/proxy/")
@@ -174,9 +150,7 @@ async fn minio_builder_presigns_with_selected_addressing() {
         let (builder, expected_region) = match virtual_host_style {
             None => (builder, "auto"),
             Some(value) => (
-                builder
-                    .enable_virtual_host_style(value)
-                    .region("minio-local"),
+                builder.virtual_host_style(value).region("minio-local"),
                 "minio-local",
             ),
         };
@@ -225,21 +199,21 @@ async fn r2_endpoints_use_path_style_and_sign_in_auto_region() {
 async fn provider_uris_use_documented_endpoints_and_signing_regions() {
     let cases: &[(&str, Options<'_>, &str, &str, &str)] = &[
         (
-            "akamai://bucket/root",
+            "s3://bucket/root?provider=custom&region=us-east-1&enable_virtual_host_style=true",
             &[("endpoint", "https://us-sea-9.linodeobjects.com")],
             "bucket.us-sea-9.linodeobjects.com",
             "/root/file",
             "us-east-1",
         ),
         (
-            "ceph-rgw://bucket/root",
+            "s3://bucket/root?provider=ceph-rgw",
             &[("endpoint", "https://rgw.example.com/stores/")],
             "rgw.example.com",
             "/stores/bucket/root/file",
             "us-east-1",
         ),
         (
-            "garage://bucket/root",
+            "s3://bucket/root?provider=garage",
             &[
                 ("endpoint", "http://localhost:3900"),
                 ("region", "my-garage"),
@@ -249,7 +223,7 @@ async fn provider_uris_use_documented_endpoints_and_signing_regions() {
             "my-garage",
         ),
         (
-            "ibm-cos://bucket/root",
+            "s3://bucket/root?provider=custom&region=us-standard",
             &[(
                 "endpoint",
                 "https://s3.private.us.cloud-object-storage.appdomain.cloud",
@@ -259,21 +233,21 @@ async fn provider_uris_use_documented_endpoints_and_signing_regions() {
             "us-standard",
         ),
         (
-            "idrive-e2://bucket/root",
+            "s3://bucket/root?provider=custom&region=us-east-1",
             &[("endpoint", "https://e2.example.com")],
             "e2.example.com",
             "/bucket/root/file",
             "us-east-1",
         ),
         (
-            "ionos://bucket/root",
+            "s3://bucket/root?provider=ionos",
             &[("region", "de")],
             "s3.eu-central-1.ionoscloud.com",
             "/bucket/root/file",
             "de",
         ),
         (
-            "neon://bucket/root",
+            "s3://bucket/root?provider=custom&region=us-east-2",
             &[(
                 "endpoint",
                 "https://br-example.storage.c-6.us-east-2.aws.neon.tech/",
@@ -290,36 +264,36 @@ async fn provider_uris_use_documented_endpoints_and_signing_regions() {
             "auto",
         ),
         (
-            "rustfs://bucket/root",
+            "s3://bucket/root?provider=rustfs",
             &[("endpoint", "http://localhost:9000")],
             "localhost",
             "/bucket/root/file",
             "us-east-1",
         ),
         (
-            "seaweedfs://bucket/root",
+            "s3://bucket/root?provider=seaweedfs",
             &[("endpoint", "http://localhost:8333")],
             "localhost",
             "/bucket/root/file",
             "us-east-1",
         ),
         (
-            "storj://bucket/root",
+            "s3://bucket/root?provider=custom&region=us-east-1",
             &[("endpoint", "https://gateway.storjshare.io")],
             "gateway.storjshare.io",
             "/bucket/root/file",
             "us-east-1",
         ),
         (
-            "exoscale://bucket/root",
-            &[("zone", "ch-dk-2")],
+            "s3://bucket/root?provider=exoscale",
+            &[("region", "ch-dk-2")],
             "sos-ch-dk-2.exo.io",
             "/bucket/root/file",
             "ch-dk-2",
         ),
         (
-            "hetzner://bucket/root",
-            &[("location", "fsn1")],
+            "s3://bucket/root?provider=hetzner",
+            &[("region", "fsn1")],
             "bucket.fsn1.your-objectstorage.com",
             "/root/file",
             "fsn1",
@@ -332,29 +306,29 @@ async fn provider_uris_use_documented_endpoints_and_signing_regions() {
             "us-ashburn-1",
         ),
         (
-            "ovhcloud://bucket/root",
+            "s3://bucket/root?provider=ovhcloud",
             &[("region", "gra")],
             "bucket.s3.gra.io.cloud.ovh.net",
             "/root/file",
             "gra",
         ),
         (
-            "qingstor://bucket/root",
-            &[("zone", "pek3a")],
+            "s3://bucket/root?provider=qingstor",
+            &[("region", "pek3a")],
             "s3.pek3a.qsstor.com",
             "/bucket/root/file",
             "pek3a",
         ),
         (
-            "scaleway://bucket/root",
+            "s3://bucket/root?provider=scaleway",
             &[("region", "nl-ams")],
             "s3.nl-ams.scw.cloud",
             "/bucket/root/file",
             "nl-ams",
         ),
         (
-            "spaces://lon1/root",
-            &[("datacenter", "lon1")],
+            "s3://lon1/root?provider=spaces",
+            &[("region", "lon1")],
             concat!("lon1", ".lon1.digitaloceanspaces.com"),
             "/root/file",
             "us-east-1",
@@ -367,63 +341,63 @@ async fn provider_uris_use_documented_endpoints_and_signing_regions() {
             "us-west-1",
         ),
         (
-            "tigris://bucket/root",
+            "s3://bucket/root?provider=custom&region=auto&endpoint=https%3A%2F%2Ft3.storage.dev&enable_virtual_host_style=true",
             &[],
             "bucket.t3.storage.dev",
             "/root/file",
             "auto",
         ),
         (
-            "wasabi://bucket/root",
+            "s3://bucket/root?provider=wasabi",
             &[("region", "eu-west-2")],
             "s3.eu-west-2.wasabisys.com",
             "/bucket/root/file",
             "eu-west-2",
         ),
         (
-            "b2-s3://bucket/root",
+            "s3://bucket/root?provider=b2",
             &[("region", "us-west-004")],
             "s3.us-west-004.backblazeb2.com",
             "/bucket/root/file",
             "us-west-004",
         ),
         (
-            "gcs-s3://bucket.example.com/root",
+            "s3://bucket.example.com/root?provider=custom&region=auto&endpoint=https%3A%2F%2Fstorage.googleapis.com",
             &[],
             "storage.googleapis.com",
             "/bucket.example.com/root/file",
             "auto",
         ),
         (
-            "obs-s3://bucket/root?region=cn-north-1",
+            "s3://bucket/root?provider=obs&region=cn-north-1",
             &[],
             "bucket.obs.cn-north-1.myhuaweicloud.com",
             "/root/file",
             "cn-north-1",
         ),
         (
-            "obs-s3://bucket/root",
+            "s3://bucket/root?provider=obs",
             &[("region", "cn-north-4")],
             "bucket.obs.cn-north-4.myhuaweicloud.com",
             "/root/file",
             "cn-north-4",
         ),
         (
-            "oss-s3://bucket/root",
+            "s3://bucket/root?provider=oss",
             &[("region", "cn-hangzhou")],
             "bucket.s3.oss-cn-hangzhou.aliyuncs.com",
             "/root/file",
             "cn-hangzhou",
         ),
         (
-            "cos-s3://bucket-name-1250000000/root",
+            "s3://bucket-name-1250000000/root?provider=cos",
             &[("region", "ap-guangzhou")],
             "bucket-name-1250000000.cos.ap-guangzhou.myqcloud.com",
             "/root/file",
             "ap-guangzhou",
         ),
         (
-            "tos-s3://bucket/root",
+            "s3://bucket/root?provider=custom&enable_virtual_host_style=true",
             &[
                 ("endpoint", "https://tos-s3-cn-beijing.volces.com"),
                 ("region", "cn-beijing"),
@@ -433,7 +407,7 @@ async fn provider_uris_use_documented_endpoints_and_signing_regions() {
             "cn-beijing",
         ),
         (
-            "tos-s3://bucket/root",
+            "s3://bucket/root?provider=custom&enable_virtual_host_style=true",
             &[
                 ("endpoint", "https://tos-s3-cn-beijing.bytepluses.com.cn"),
                 ("region", "cn-beijing"),
@@ -443,7 +417,7 @@ async fn provider_uris_use_documented_endpoints_and_signing_regions() {
             "cn-beijing",
         ),
         (
-            "tos-s3://bucket/root",
+            "s3://bucket/root?provider=custom&enable_virtual_host_style=true",
             &[
                 ("endpoint", "https://tos-s3-ap-southeast-1.bytepluses.com"),
                 ("region", "ap-southeast-1"),
@@ -453,14 +427,14 @@ async fn provider_uris_use_documented_endpoints_and_signing_regions() {
             "ap-southeast-1",
         ),
         (
-            "swift-s3api://container/root",
+            "s3://container/root?provider=swift",
             &[("endpoint", "https://swift.example.com")],
             "swift.example.com",
             "/container/root/file",
             "us-east-1",
         ),
         (
-            "lakefs-s3://example-repo/dev/data",
+            "s3://example-repo/dev/data?provider=custom&region=us-east-1",
             &[("endpoint", "https://lakefs.example.com")],
             "lakefs.example.com",
             "/example-repo/dev/data/file",
@@ -478,8 +452,16 @@ async fn provider_uris_use_documented_endpoints_and_signing_regions() {
 
 #[tokio::test]
 async fn explicit_endpoint_addressing_and_signing_options_take_precedence() {
+    let (url, _) = presign(
+        "s3://bucket/root?provider=oss&region=cn-hangzhou&enable_virtual_host_style=false",
+        &[],
+    )
+    .await;
+    assert_eq!(url.host_str(), Some("s3.oss-cn-hangzhou.aliyuncs.com"));
+    assert_eq!(url.path(), "/bucket/root/file");
+
     let (url, region) = presign(
-        "spaces://bucket/root?datacenter=nyc3",
+        "s3://bucket/root?provider=spaces",
         &[
             ("endpoint", "http://127.0.0.1:9000/proxy/"),
             ("region", "custom-region"),
@@ -488,13 +470,13 @@ async fn explicit_endpoint_addressing_and_signing_options_take_precedence() {
     )
     .await;
     let spaces = Operator::new(
-        Spaces::default()
+        S3::default()
+            .provider("spaces")
             .bucket("bucket")
             .root("root")
-            .datacenter("nyc3")
             .endpoint("http://127.0.0.1:9000/proxy/")
             .region("custom-region")
-            .enable_virtual_host_style(false)
+            .virtual_host_style(false)
             .access_key_id("test-access")
             .secret_access_key("test-secret"),
     )
@@ -507,7 +489,7 @@ async fn explicit_endpoint_addressing_and_signing_options_take_precedence() {
     }
 
     let (url, region) = presign(
-        "wasabi://bucket/root",
+        "s3://bucket/root?provider=wasabi",
         &[
             ("region", "custom-region"),
             ("endpoint", "https://s3.example.test"),
@@ -518,7 +500,7 @@ async fn explicit_endpoint_addressing_and_signing_options_take_precedence() {
     assert_eq!(region, "custom-region");
 
     let (url, region) = presign(
-        "obs-s3://bucket/root?region=cn-north-4",
+        "s3://bucket/root?provider=obs&region=cn-north-4",
         &[("endpoint", "https://obs.example.test:8443")],
     )
     .await;
@@ -531,7 +513,7 @@ async fn explicit_endpoint_addressing_and_signing_options_take_precedence() {
 #[tokio::test]
 async fn deployment_options_override_signing_region_and_addressing() {
     let (url, region) = presign(
-        "ceph-rgw://bucket/root",
+        "s3://bucket/root?provider=ceph-rgw",
         &[
             ("endpoint", "https://rgw.example.com:8443"),
             ("region", "my-zonegroup"),
@@ -545,7 +527,7 @@ async fn deployment_options_override_signing_region_and_addressing() {
     assert_eq!(region, "my-zonegroup");
 
     let (url, region) = presign(
-        "ibm-cos://bucket/root",
+        "s3://bucket/root?provider=custom",
         &[
             (
                 "endpoint",
@@ -564,7 +546,7 @@ async fn deployment_options_override_signing_region_and_addressing() {
     assert_eq!(region, "eu-de");
 
     let (url, region) = presign(
-        "neon://bucket/root",
+        "s3://bucket/root?provider=custom",
         &[
             ("endpoint", "https://proxy.example.com/neon"),
             ("region", "eu-west-1"),
@@ -576,7 +558,7 @@ async fn deployment_options_override_signing_region_and_addressing() {
     assert_eq!(region, "eu-west-1");
 
     let (url, region) = presign(
-        "ionos://bucket/root",
+        "s3://bucket/root?provider=ionos",
         &[
             ("endpoint", "https://s3.example.test"),
             ("region", "custom-region"),
@@ -586,13 +568,17 @@ async fn deployment_options_override_signing_region_and_addressing() {
     assert_eq!(url.host_str(), Some("s3.example.test"));
     assert_eq!(region, "custom-region");
 
-    let (url, region) = presign("ionos://bucket/root", &[("region", "eu-central-4")]).await;
+    let (url, region) = presign(
+        "s3://bucket/root?provider=ionos",
+        &[("region", "eu-central-4")],
+    )
+    .await;
     assert_eq!(url.host_str(), Some("s3.eu-central-4.ionoscloud.com"));
     assert_eq!(url.path(), "/bucket/root/file");
     assert_eq!(region, "eu-central-4");
 
     let (url, region) = presign(
-        "oss-s3://bucket/root",
+        "s3://bucket/root?provider=oss",
         &[
             (
                 "endpoint",
@@ -610,7 +596,7 @@ async fn deployment_options_override_signing_region_and_addressing() {
     assert_eq!(region, "cn-hangzhou");
 
     let (url, region) = presign(
-        "swift-s3api://container/root",
+        "s3://container/root?provider=swift",
         &[
             ("endpoint", "https://s3.swift.example.com"),
             ("region", "swift-local"),
@@ -623,7 +609,7 @@ async fn deployment_options_override_signing_region_and_addressing() {
     assert_eq!(region, "swift-local");
 
     let (url, region) = presign(
-        "lakefs-s3://team-a--example-repo/dev",
+        "s3://team-a--example-repo/dev?provider=custom",
         &[
             ("endpoint", "https://s3.lakefs.example.com"),
             ("region", "lakefs-local"),
@@ -650,39 +636,43 @@ async fn presets_presign_with_the_supplied_session_token() {
             ][..],
             "local",
         ),
-        ("tigris://bucket/root", &[][..], "auto"),
+        (
+            "s3://bucket/root?provider=custom&region=auto&endpoint=https%3A%2F%2Ft3.storage.dev&enable_virtual_host_style=true",
+            &[][..],
+            "auto",
+        ),
         (
             "r2://bucket/root",
             &[("account_id", "example-account")][..],
             "auto",
         ),
         (
-            "minio://bucket/root",
+            "s3://bucket/root?provider=minio",
             &[("endpoint", "https://minio.example.test")][..],
             "auto",
         ),
         (
-            "wasabi://bucket/root",
+            "s3://bucket/root?provider=wasabi",
             &[("region", "us-east-1")][..],
             "us-east-1",
         ),
         (
-            "cos-s3://bucket-1250000000/root",
+            "s3://bucket-1250000000/root?provider=cos",
             &[("region", "ap-guangzhou")][..],
             "ap-guangzhou",
         ),
         (
-            "obs-s3://bucket/root",
+            "s3://bucket/root?provider=obs",
             &[("region", "cn-north-1")][..],
             "cn-north-1",
         ),
         (
-            "oss-s3://bucket/root",
+            "s3://bucket/root?provider=oss",
             &[("region", "cn-hangzhou")][..],
             "cn-hangzhou",
         ),
         (
-            "lakefs-s3://example-repo/root",
+            "s3://example-repo/root?provider=custom&region=us-east-1",
             &[("endpoint", "https://lakefs.example.com")][..],
             "us-east-1",
         ),
@@ -751,7 +741,7 @@ async fn obs_s3_put_uses_sigv4_with_unsigned_payload() -> Result<()> {
 
     let op = registry()
         .load((
-            "obs-s3://example-bucket/prefix?region=cn-north-1",
+            "s3://example-bucket/prefix?provider=obs&region=cn-north-1",
             [
                 ("access_key_id", "test-access"),
                 ("secret_access_key", "test-secret"),
@@ -768,9 +758,9 @@ async fn obs_s3_put_uses_sigv4_with_unsigned_payload() -> Result<()> {
 #[test]
 fn provider_uris_require_explicit_credentials_when_config_loading_is_disabled() {
     for uri in [
-        "tigris://bucket/root?disable_config_load=true",
+        "s3://bucket/root?provider=custom&region=auto&endpoint=https%3A%2F%2Ft3.storage.dev&enable_virtual_host_style=true&disable_config_load=true",
         "r2://bucket/root?account_id=example-account&disable_config_load=true",
-        "minio://bucket/root?endpoint=https%3A%2F%2Fminio.example.test&disable_config_load=true",
+        "s3://bucket/root?provider=minio&endpoint=https%3A%2F%2Fminio.example.test&disable_config_load=true",
     ] {
         let error = registry().load(uri).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::ConfigInvalid, "{uri}");
@@ -807,7 +797,14 @@ fn provider_builders_require_explicit_credentials_when_config_loading_is_disable
     for (scheme, result) in [
         (
             "tigris",
-            Operator::new(Tigris::default().bucket("bucket").disable_config_load()),
+            Operator::new(
+                S3::default()
+                    .provider("custom")
+                    .endpoint("https://t3.storage.dev")
+                    .region("auto")
+                    .bucket("bucket")
+                    .disable_config_load(),
+            ),
         ),
         (
             "r2",
@@ -821,7 +818,8 @@ fn provider_builders_require_explicit_credentials_when_config_loading_is_disable
         (
             "minio",
             Operator::new(
-                Minio::default()
+                S3::default()
+                    .provider("minio")
                     .bucket("bucket")
                     .endpoint("https://minio.example.test")
                     .disable_config_load(),
@@ -842,14 +840,14 @@ fn provider_builders_require_explicit_credentials_when_config_loading_is_disable
 #[test]
 fn minio_uri_can_disable_config_loading_in_anonymous_mode() {
     registry()
-        .load("minio://bucket/root?endpoint=https%3A%2F%2Fminio.example.test&skip_signature=true&disable_config_load=true")
+        .load("s3://bucket/root?provider=minio&endpoint=https%3A%2F%2Fminio.example.test&skip_signature=true&disable_config_load=true")
         .unwrap();
 }
 
 #[test]
 fn invalid_provider_connection_options_fail_during_construction() {
     let cases: &[(&str, Options<'_>, &str)] = &[
-        ("akamai", &[], "endpoint must be an HTTP(S) base URL"),
+        ("custom", &[("region", "us-east-1")], "endpoint is required"),
         (
             "minio",
             &[("endpoint", "127.0.0.1:9000")],
@@ -871,12 +869,12 @@ fn invalid_provider_connection_options_fail_during_construction() {
             "region has no documented default endpoint",
         ),
         (
-            "neon",
+            "custom",
             &[(
                 "endpoint",
                 "https://proxy.example.com/br-example.storage.c-6.us-east-2.aws.neon.tech",
             )],
-            "region is required for a custom endpoint",
+            "region must not be empty",
         ),
         (
             "rustfs",
@@ -889,14 +887,14 @@ fn invalid_provider_connection_options_fail_during_construction() {
         (
             "hetzner",
             &[("endpoint", "https://example.test")],
-            "region or location is required",
+            "region must not be empty",
         ),
         (
             "oci",
             &[("region", "us-ashburn-1")],
             "namespace is required",
         ),
-        ("spaces", &[], "datacenter is required"),
+        ("spaces", &[], "region must not be empty"),
         (
             "supabase",
             &[("region", "local")],
@@ -909,23 +907,36 @@ fn invalid_provider_connection_options_fail_during_construction() {
         ),
         (
             "exoscale",
-            &[("zone", "invalid.zone")],
+            &[("region", "invalid.zone")],
             "expected a lowercase DNS label",
         ),
         (
-            "tigris",
-            &[("endpoint", "https://example.test?query=1")],
+            "custom",
+            &[
+                ("region", "auto"),
+                ("endpoint", "https://example.test?query=1"),
+            ],
             "endpoint must be an HTTP(S) base URL",
         ),
         (
-            "tigris",
-            &[("access_key_id", "test-access")],
+            "custom",
+            &[
+                ("region", "auto"),
+                ("endpoint", "https://t3.storage.dev"),
+                ("access_key_id", "test-access"),
+            ],
             "must be provided together",
         ),
     ];
     for &(scheme, options, message) in cases {
         let error = registry()
-            .load((format!("{scheme}://bucket/root"), options.iter().copied()))
+            .load((
+                match scheme {
+                    "r2" | "oci" | "supabase" => format!("{scheme}://bucket/root"),
+                    _ => format!("s3://bucket/root?provider={scheme}"),
+                },
+                options.iter().copied(),
+            ))
             .unwrap_err();
         assert_eq!(error.kind(), ErrorKind::ConfigInvalid, "{scheme}");
         assert!(error.to_string().contains(message), "{error}");
@@ -936,69 +947,40 @@ fn invalid_provider_connection_options_fail_during_construction() {
 fn native_coexisting_presets_reject_incomplete_or_incompatible_options() {
     let cases: &[(&str, Options<'_>, &str)] = &[
         (
-            "tos-s3://bucket/root",
+            "s3://bucket/root?provider=custom&enable_virtual_host_style=true",
             &[("region", "cn-beijing")],
-            "endpoint must be an HTTP(S) base URL",
+            "endpoint is required",
         ),
         (
-            "tos-s3://bucket/root",
+            "s3://bucket/root?provider=custom&enable_virtual_host_style=true",
             &[("endpoint", "https://tos-s3-cn-beijing.volces.com")],
             "region must not be empty",
         ),
         (
-            "cos-s3://bucket/root",
+            "s3://bucket/root?provider=cos",
             &[("region", "ap-guangzhou")],
             "numeric APPID suffix",
         ),
         (
-            "swift-s3api://container/root",
+            "s3://container/root?provider=swift",
             &[
                 ("endpoint", "https://swift.example.com"),
-                ("token", "swift-token"),
+                ("role_arn", "aws-role"),
             ],
-            "unknown field `token`",
+            "role_arn",
         ),
         (
-            "lakefs-s3://example-repo",
-            &[("endpoint", "https://lakefs.example.com")],
-            "root must start with a lakeFS branch or reference",
-        ),
-        (
-            "lakefs-s3://example-repo",
-            &[
-                ("endpoint", "https://lakefs.example.com"),
-                ("root", "/./../"),
-            ],
-            "root must start with a lakeFS branch or reference",
-        ),
-        (
-            "lakefs-s3://example-repo/dev",
-            &[
-                ("endpoint", "https://lakefs.example.com"),
-                ("branch", "main"),
-            ],
-            "unknown field `branch`",
-        ),
-        (
-            "oss-s3://bucket/root",
-            &[
-                ("region", "cn-hangzhou"),
-                ("enable_virtual_host_style", "false"),
-            ],
-            "unknown field `enable_virtual_host_style`",
-        ),
-        (
-            "obs-s3://bucket/root",
+            "s3://bucket/root?provider=obs",
             &[("endpoint", "https://obs.example.test")],
             "region must not be empty",
         ),
         (
-            "obs-s3://bucket/root",
+            "s3://bucket/root?provider=obs",
             &[("region", "cn-north-1.example.test")],
             "expected a lowercase DNS label",
         ),
         (
-            "obs-s3://bucket/root",
+            "s3://bucket/root?provider=obs",
             &[("region", "cn-north-1"), ("session_token", "test-token")],
             "session_token requires both",
         ),
@@ -1012,16 +994,19 @@ fn native_coexisting_presets_reject_incomplete_or_incompatible_options() {
 
 #[test]
 fn explicit_endpoint_configs_reject_unsupported_options_and_redact_credentials() {
-    for field in ["role_arn", "enable_virtual_host_style"] {
-        let options = [("bucket", "bucket"), (field, "true")];
-        let error =
-            NeonConfig::from_iter(options.map(|(key, value)| (key.to_owned(), value.to_owned())))
-                .unwrap_err();
+    for field in ["role_arn", "profile", "container_credentials_endpoint"] {
+        let error = registry()
+            .load((
+                "s3://bucket?provider=custom&region=auto&endpoint=https%3A%2F%2Fexample.test",
+                [(field, "true")],
+            ))
+            .unwrap_err();
         assert_eq!(error.kind(), ErrorKind::ConfigInvalid);
-        assert!(error.to_string().contains(field));
+        assert!(error.to_string().contains("AWS"));
     }
 
-    let builder = Neon::default()
+    let builder = S3::default()
+        .provider("custom")
         .bucket("bucket")
         .access_key_id("test-access")
         .secret_access_key("test-secret");
@@ -1046,5 +1031,88 @@ fn preset_configs_reject_aws_only_fields_and_redact_credentials() {
     let debug = format!("{builder:?}");
     for secret in ["test-access", "test-secret", "test-user-jwt"] {
         assert!(!debug.contains(secret));
+    }
+}
+
+#[test]
+fn requires_endpoint() {
+    let err = Operator::new(S3::default().provider("minio").bucket("bucket")).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    assert!(err.to_string().contains("endpoint is required"));
+}
+
+#[test]
+fn rejects_incomplete_credentials() {
+    let err = Operator::new(
+        S3::default()
+            .provider("minio")
+            .bucket("bucket")
+            .endpoint("http://127.0.0.1:9000")
+            .session_token("token"),
+    )
+    .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    assert!(err.to_string().contains("session_token requires both"));
+}
+
+#[test]
+fn rejects_credentials_in_anonymous_mode() {
+    let err = Operator::new(
+        S3::default()
+            .provider("minio")
+            .bucket("bucket")
+            .endpoint("http://127.0.0.1:9000")
+            .access_key_id("access")
+            .secret_access_key("secret")
+            .skip_signature(),
+    )
+    .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    assert!(
+        err.to_string()
+            .contains("skip_signature cannot be combined with direct credentials")
+    );
+}
+
+#[test]
+fn minio_reports_s3_scheme() {
+    let operator = Operator::new(
+        S3::default()
+            .provider("minio")
+            .bucket("bucket")
+            .endpoint("http://127.0.0.1:9000")
+            .access_key_id("access")
+            .secret_access_key("secret"),
+    )
+    .unwrap();
+    assert_eq!(operator.info().scheme(), S3_SCHEME);
+}
+
+#[test]
+fn provider_capabilities_and_identity() {
+    for (provider, checksum, coexist) in [
+        ("oss", false, true),
+        ("custom", false, true),
+        ("minio", true, false),
+        ("seaweedfs", true, false),
+        ("ceph-rgw", true, true),
+    ] {
+        let op = Operator::new(
+            S3::default()
+                .provider(provider)
+                .bucket("bucket")
+                .region("region")
+                .endpoint("https://example.test"),
+        )
+        .unwrap();
+        assert_eq!(op.info().scheme(), "s3");
+        assert_eq!(op.info().capability().write_with_checksum(), checksum);
+        assert_eq!(op.info().hints().file_and_dir_coexist(), coexist);
+    }
+    for value in ["typo", "", "akamai", "r2"] {
+        let err = registry()
+            .load(format!("s3://bucket?provider={value}&region=us-east-1"))
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
     }
 }

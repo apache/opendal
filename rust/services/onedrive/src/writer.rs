@@ -86,7 +86,7 @@ impl OneDriveWriter {
                 meta.etag(item.e_tag);
 
                 let last_modified = item.last_modified_date_time;
-                let date_utc_last_modified = last_modified.parse::<Timestamp>()?;
+                let date_utc_last_modified = parse_timestamp(&last_modified)?;
                 meta.last_modified(date_utc_last_modified);
 
                 Ok(meta.build())
@@ -145,7 +145,7 @@ impl OneDriveWriter {
                     meta.etag(item.e_tag);
 
                     let last_modified = item.last_modified_date_time;
-                    let date_utc_last_modified = last_modified.parse::<Timestamp>()?;
+                    let date_utc_last_modified = parse_timestamp(&last_modified)?;
                     meta.last_modified(date_utc_last_modified);
                     return Ok(meta.build());
                 }

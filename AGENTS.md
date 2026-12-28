@@ -31,6 +31,7 @@ policy.
   explicit authorization from an accountable human contributor or maintainer.
   Do not take unsolicited public actions or claim to speak on behalf of the
   OpenDAL PMC.
+- Do not open Proposals on your own. A proposal starts from a human contributor or maintainer who wants community input on an open question. Implement a direction that is already decided as a pull request, with a breaking-change declaration when needed, instead of opening a Discussion to announce it or seek approval.
 - Clearly identify AI-authored comments, triage notes, and reviews as
   AI-generated, including when posting under a contributor's or committer's
   personal GitHub account.
@@ -189,7 +190,8 @@ rustdoc.
   whole. Do not present Rust implementation detail as cross-language behavior,
   and do not claim every binding exposes a feature (layers, builders,
   concurrency controls) unless the bindings demonstrate it.
-- Design proposals live in
+- See [Design Proposals](CONTRIBUTING.md#design-proposals) for the proposal
+  workflow. Design proposals live in
   [GitHub Discussions (Proposals)](https://github.com/apache/opendal/discussions/categories/proposals)
   (mirrored to `dev@opendal.apache.org`), not as immutable files in `main`.
   Update `DESIGN.md` and `rust/core/src/docs/specs/` in the same pull request
@@ -332,6 +334,12 @@ When adding or changing a public optional layer:
 Operation wrappers implement `raw::Service`, store the inner `Servicer`, forward unchanged operations with their context, and report the wrapped stack's capabilities. Construct the internal `*Service` wrapper directly inside `Layer::apply_service` and keep it private unless external callers need to name it; avoid leftover `layer()` trampolines and `#[doc(hidden)] pub` service structs. Context hooks receive the final service stack. Resource wrappers should forward through the previous transport or executor when earlier layers must remain effective.
 
 ## Testing Expectations
+
+- Behavior tests in `rust/opendal/tests/behavior/` verify only portable contracts defined in `rust/core/src/docs/specs/`, gated strictly by `Capability` and `Hints`.
+- Never branch on `op.info().scheme()`, service constants, or test-only env switches in the shared behavior suite, and never silently skip a test by returning `Ok(())`.
+- Put service-specific protocol quirks, wire-header checks, and backend-only regressions in `rust/services/<service>/tests/`.
+- Only use conditional assertions when the spec explicitly allows multiple outcomes, and assert the invariant shared by all allowed outcomes.
+- For unavoidable setup exceptions, follow the [`OPENDAL_TEST_SKIP` workflow](rust/opendal/tests/behavior/README.md#setup-specific-skips).
 
 - Put portable storage guarantees in `rust/opendal/tests/behavior/`. Keep focused tests for contracts that suite cannot isolate, such as service request encoding, retries after a partial transfer, and native error conversion in a language binding.
 - Before adding another fixture, check whether an existing test can exercise the new input or assertion through the same entry point and capability gates. When merging tests, preserve distinct inputs, error kinds, and platform or feature coverage.

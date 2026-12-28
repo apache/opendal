@@ -61,7 +61,7 @@ let test_new_block_operator test_ctxt =
     (Sys.is_directory (Filename.concat root "child"))
 
 (** Test directory creation and recursive removal *)
-let test_create_dir_and_remove_all test_ctxt =
+let test_create_dir_and_delete_recursively test_ctxt =
   let bo = new_test_block_operator test_ctxt in
   assert_equal true (test_check_result (Operator.create_dir bo "/testdir/"));
   ignore
@@ -70,7 +70,8 @@ let test_create_dir_and_remove_all test_ctxt =
   ignore
     (test_check_result
        (Operator.write bo "/testdir/bar" (Bytes.of_string "foo")));
-  ignore (test_check_result (Operator.remove_all bo "/testdir/"))
+  test_check_result (Operator.delete ~recursive:true bo "/testdir/");
+  assert_equal false (test_check_result (Operator.is_exist bo "/testdir/"))
 
 (** Test basic write and read operations *)
 let test_block_write_and_read test_ctxt =
@@ -328,6 +329,20 @@ let test_rename test_ctxt =
   let new_str = new_data |> Array.to_seq |> Bytes.of_seq |> Bytes.to_string in
   assert_equal content new_str
 
+let test_delete_recursive _ =
+  let bo = new_test_memory_operator () in
+  let write path =
+    test_check_result (Operator.write bo path (Bytes.of_string "keep"))
+  in
+  write "dir/child";
+  write "dir2/child";
+  assert_bool "non-recursive delete rejects a non-empty directory"
+    (Result.is_error (Operator.delete bo "dir/"));
+  assert_equal "keep" (read_string bo "dir/child");
+  test_check_result (Operator.delete ~recursive:true bo "dir/");
+  assert_equal false (test_check_result (Operator.is_exist bo "dir/child"));
+  assert_equal "keep" (read_string bo "dir2/child")
+
 (** Test delete operation *)
 let test_delete test_ctxt =
   let bo = new_test_block_operator test_ctxt in
@@ -445,7 +460,7 @@ let test_complex_workflow test_ctxt =
   assert_equal true (Operator.Capability.copy cap);
 
   (* Clean up *)
-  ignore (test_check_result (Operator.remove_all bo "project/"))
+  ignore (test_check_result (Operator.delete ~recursive:true bo "project/"))
 
 (** Test that text arguments with invalid UTF-8 return [Error]. *)
 let test_invalid_utf8_rejected _ =
@@ -479,7 +494,7 @@ let test_invalid_utf8_rejected _ =
   assert_utf8_error "delete" (Operator.delete bo bad);
   assert_utf8_error "remove" (Operator.remove bo [| "keep.txt"; bad |]);
   assert_equal true (Operator.is_exist bo "keep.txt" |> test_check_result);
-  assert_utf8_error "remove_all" (Operator.remove_all bo bad)
+  assert_utf8_error "recursive delete" (Operator.delete ~recursive:true bo bad)
 
 let assert_root expected result =
   let op = test_check_result result in
@@ -597,7 +612,8 @@ let suite =
   "OCaml OpenDAL Test Suite"
   >::: [
          "test_new_block_operator" >:: test_new_block_operator;
-         "test_create_dir_and_remove_all" >:: test_create_dir_and_remove_all;
+         "test_create_dir_and_delete_recursively"
+         >:: test_create_dir_and_delete_recursively;
          "test_block_write_and_read" >:: test_block_write_and_read;
          "test_operator_reader" >:: test_operator_reader;
          "test_reader_pread_short_read" >:: test_reader_pread_short_read;
@@ -615,6 +631,7 @@ let suite =
          "test_copy" >:: test_copy;
          "test_rename" >:: test_rename;
          "test_delete" >:: test_delete;
+         "test_delete_recursive" >:: test_delete_recursive;
          "test_remove" >:: test_remove;
          "test_check" >:: test_check;
          "test_complex_workflow" >:: test_complex_workflow;

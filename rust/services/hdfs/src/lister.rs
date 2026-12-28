@@ -17,6 +17,7 @@
 
 use opendal_core::MetadataBuilder;
 use opendal_core::Result;
+use opendal_core::Timestamp;
 use opendal_core::raw::*;
 
 pub struct HdfsLister {
@@ -64,7 +65,7 @@ impl oio::List for HdfsLister {
 
         let entry = if de.is_file() {
             let mut meta = MetadataBuilder::file(de.len());
-            meta.last_modified(Timestamp::try_from(de.modified())?);
+            meta.last_modified(Timestamp::try_from(de.modified()).map_err(new_timestamp_error)?);
             oio::Entry::new(&path, meta.build())
         } else if de.is_dir() {
             // Make sure we are returning the correct path.

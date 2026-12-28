@@ -19,9 +19,9 @@ From the repository root, run
 make -C bindings/swift build-c
 ```
 
-The C library in this checkout includes `memory`, S3, and Cloudflare R2 by
-default. To add the local filesystem, append `OPENDAL_FEATURES=opendal/services-fs`
-to the command above.
+The C library in this checkout includes `memory` and `services-s3` (covering S3,
+Cloudflare R2, OCI, and Supabase) by default. To add the local filesystem,
+append `OPENDAL_FEATURES=opendal/services-fs` to the command above.
 
 In a fresh checkout, put the S3 example below in `bindings/swift/OpenDAL/Sources/GettingStarted/main.swift`
 in place of the bundled example. From `bindings/swift/`, run
@@ -47,9 +47,11 @@ Use only trusted URIs and options. Options override matching query keys,
 but other query settings, including endpoints and layers, still apply.
 Keep credentials out of the URI.
 
-For S3-compatible storage such as MinIO, use your provider's keys, region,
-and S3 API URL. For example, add
-`"endpoint": "https://minio.example.com"` to `options`.
+For MinIO, use your server's keys and signing region and add its S3 API
+endpoint. For example, add `"endpoint": "https://minio.example.com"` to `options`.
+
+Bindings built with the upcoming Rust 0.61 also support the `provider` option.
+See [Compatible providers](/services/s3/#compatible-providers).
 
 ```swift
 import Foundation

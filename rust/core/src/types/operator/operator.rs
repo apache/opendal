@@ -892,8 +892,12 @@ impl Operator {
     ///
     /// ## Streaming Write
     ///
-    /// This method executes a single bulk write operation. For more precise memory management
-    /// or to write data in a streaming fashion, use [`Operator::writer`] instead.
+    /// Pass a buffer or `(reader, start..end)`. Native services that support pull writes
+    /// read this exact range on demand. Keep the source stable across retries and
+    /// use independent concurrency limits on the two operators. Empty ranges write
+    /// zero bytes. Inverted ranges return [`ErrorKind::ConfigInvalid`]. Unsupported
+    /// services, transports, append and write checksums return [`ErrorKind::Unsupported`]
+    /// for reader inputs. Use [`Operator::writer`] to push incremental buffers.
     ///
     /// ## Multipart Uploads
     ///
@@ -912,10 +916,12 @@ impl Operator {
     ///
     /// # async fn test(op: Operator) -> Result<()> {
     /// op.write("path/to/file", vec![0; 4096]).await?;
+    /// let source = op.reader("path/to/file").await?;
+    /// op.write("path/to/slice", (source, 1024..4096)).await?;
     /// # Ok(())
     /// # }
     /// ```
-    pub async fn write(&self, path: &str, bs: impl Into<Buffer>) -> Result<Metadata> {
+    pub async fn write(&self, path: &str, bs: impl Into<WriteInput>) -> Result<Metadata> {
         let bs = bs.into();
         self.write_with(path, bs).await
     }
@@ -929,8 +935,12 @@ impl Operator {
     ///
     /// ## Streaming Write
     ///
-    /// This method executes a single bulk write operation. For more precise memory management
-    /// or to write data in a streaming fashion, use [`Operator::writer`] instead.
+    /// Pass a buffer or `(reader, start..end)`. Native services that support pull writes
+    /// read this exact range on demand. Keep the source stable across retries and
+    /// use independent concurrency limits on the two operators. Empty ranges write
+    /// zero bytes. Inverted ranges return [`ErrorKind::ConfigInvalid`]. Unsupported
+    /// services, transports, append and write checksums return [`ErrorKind::Unsupported`]
+    /// for reader inputs. Use [`Operator::writer`] to push incremental buffers.
     ///
     /// ## Multipart Uploads
     ///
@@ -962,7 +972,7 @@ impl Operator {
     pub fn write_with(
         &self,
         path: &str,
-        bs: impl Into<Buffer>,
+        bs: impl Into<WriteInput>,
     ) -> FutureWrite<impl Future<Output = Result<Metadata>>> {
         let path = normalize_path(path);
         let bs = bs.into();
@@ -985,8 +995,12 @@ impl Operator {
     ///
     /// ## Streaming Write
     ///
-    /// This method executes a single bulk write operation. For more precise memory management
-    /// or to write data in a streaming fashion, use [`Operator::writer`] instead.
+    /// Pass a buffer or `(reader, start..end)`. Native services that support pull writes
+    /// read this exact range on demand. Keep the source stable across retries and
+    /// use independent concurrency limits on the two operators. Empty ranges write
+    /// zero bytes. Inverted ranges return [`ErrorKind::ConfigInvalid`]. Unsupported
+    /// services, transports, append and write checksums return [`ErrorKind::Unsupported`]
+    /// for reader inputs. Use [`Operator::writer`] to push incremental buffers.
     ///
     /// ## Multipart Uploads
     ///
@@ -1013,7 +1027,7 @@ impl Operator {
     pub async fn write_options(
         &self,
         path: &str,
-        bs: impl Into<Buffer>,
+        bs: impl Into<WriteInput>,
         opts: options::WriteOptions,
     ) -> Result<Metadata> {
         let path = normalize_path(path);
@@ -1032,7 +1046,7 @@ impl Operator {
         ctx: OperationContext,
         srv: Servicer,
         path: String,
-        bs: Buffer,
+        bs: WriteInput,
         opts: options::WriteOptions,
     ) -> Result<Metadata> {
         if !validate_path(&path, EntryMode::FILE) {
@@ -1044,6 +1058,42 @@ impl Operator {
             );
         }
 
+        let bs = match bs.0 {
+            WriteInputInner::Buffer(bs) => bs,
+            WriteInputInner::Source(reader, range) => {
+                let size = range.end.checked_sub(range.start).ok_or_else(|| {
+                    Error::new(ErrorKind::ConfigInvalid, "inverted write source range")
+                })?;
+                if opts.append || opts.checksum.is_some() || cfg!(target_arch = "wasm32") {
+                    return Err(Error::new(
+                        ErrorKind::Unsupported,
+                        "streaming writes require a native target without append or write checksum",
+                    ));
+                }
+                let capability = srv.capability();
+                let (mut args, options) = OpWrite::from_options(&capability, opts)?;
+                args.set_source(size, options, capability);
+                let mut writer = srv.write(&ctx, &path, args.clone())?;
+                let chunk = args.source_chunk()?;
+                let result = async {
+                    let mut start = range.start;
+                    loop {
+                        let end = start + chunk.min(range.end - start);
+                        oio::Write::write_source(&mut writer, reader.clone(), start..end).await?;
+                        if end == range.end {
+                            break;
+                        }
+                        start = end;
+                    }
+                    oio::Write::close(&mut writer).await
+                }
+                .await;
+                if result.is_err() {
+                    let _ = oio::Write::abort(&mut writer).await;
+                }
+                return result;
+            }
+        };
         let mut w = Self::writer_inner(ctx, srv, path, opts).await?;
         if let Err(err) = w.write(bs).await {
             let _ = w.abort().await;
@@ -2105,56 +2155,6 @@ impl Operator {
         Deleter::create_with(ctx, srv, opts.concurrent.max(1))
     }
 
-    /// Recursively delete entries at the given path.
-    ///
-    /// A path ending in `/`, such as `"a/"`, is the only portable way to
-    /// scope deletion to a directory and its descendants. Prefix matching for
-    /// paths without a trailing slash is service-specific. For example, `"a"`
-    /// can also match entries under `"ab/"` on prefix-based services such as
-    /// `memory`.
-    ///
-    /// # Deprecated
-    ///
-    /// This method is deprecated since v0.55.0. Use [`Operator::delete_with`] with
-    /// `recursive(true)` instead.
-    ///
-    /// ## Migration Example
-    ///
-    /// Instead of:
-    /// ```ignore
-    /// op.remove_all("a/").await?;
-    /// ```
-    ///
-    /// Use:
-    /// ```ignore
-    /// op.delete_with("a/").recursive(true).await?;
-    /// ```
-    ///
-    /// # Notes
-    ///
-    /// If underlying services support delete in batch, we will use batch
-    /// delete instead.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use anyhow::Result;
-    /// # use futures::io;
-    /// # use opendal_core::Operator;
-    /// #
-    /// # async fn test(op: Operator) -> Result<()> {
-    /// op.remove_all("a/").await?;
-    /// # Ok(())
-    /// # }
-    /// ```
-    #[deprecated(
-        since = "0.55.0",
-        note = "Use `delete_with` with `recursive(true)` instead"
-    )]
-    pub async fn remove_all(&self, path: &str) -> Result<()> {
-        self.delete_with(path).recursive(true).await
-    }
-
     /// List entries whose paths start with the given prefix `path`.
     ///
     /// # Semantics
@@ -2217,7 +2217,7 @@ impl Operator {
     ///
     /// See [`options::ListOptions`] for the full set. Common knobs:
     /// - Traversal: `recursive` toggles recursive listing under the prefix. A `glob` pattern filters entries and determines how deeply to traverse.
-    /// - Pagination: `limit` and `start_after` tune page size and resume positions (backend dependent).
+    /// - Pagination: `limit` hints at page size. Use `start_after` for a key or `resume_token` for a saved checkpoint.
     /// - Versioning: `versions` / `deleted` ask versioned backends to return extra entries.
     ///
     /// # Examples
@@ -2362,6 +2362,9 @@ impl Operator {
     /// # Options
     ///
     /// See [`options::ListOptions`] for traversal, pagination, and versioning.
+    /// A supporting lister can save its position with [`Lister::resume_token`].
+    /// Resume with the same path and options, replacing any `start_after` with
+    /// the saved token.
     /// As with [`Operator::lister`], metadata completion can add per-entry I/O.
     ///
     /// # Examples
@@ -2453,9 +2456,11 @@ impl Operator {
         path: String,
         opts: options::ListOptions,
     ) -> Result<Lister> {
-        let args = OpList::from_options(&srv.capability(), opts)
+        let capability = srv.capability();
+        let args = OpList::from_options(&capability, opts)
             .map_err(|err| err.with_context("service", srv.info().scheme()))?;
-        Lister::create(ctx, srv, &path, args)
+        let lister = srv.list(&ctx, &path, args)?;
+        Ok(Lister::new(lister, capability.list_with_resume_token()))
     }
 }
 

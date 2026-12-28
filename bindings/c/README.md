@@ -25,8 +25,9 @@ cmake -S . -B build
 cmake --build build --target cargo_build
 ```
 
-In this checkout, Cargo enables S3 and Cloudflare R2 alongside built-in
-`memory`. CMake also enables the local filesystem (`fs`).
+In this checkout, Cargo enables `services-s3` (covering S3, Cloudflare R2, OCI,
+and Supabase) alongside built-in `memory`. CMake also enables the local
+filesystem (`fs`).
 
 An explicit or cached `FEATURES` list replaces the CMake defaults. Use
 comma-separated [Cargo features](https://github.com/apache/opendal/blob/main/rust/opendal/Cargo.toml).
@@ -51,10 +52,12 @@ where you can write and read objects. This example overwrites
 OpenDAL reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the
 environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
 
-For S3-compatible storage such as MinIO, use your provider's keys, region,
-and S3 API URL. For example, add
-`opendal_operator_options_set(opts, "endpoint", "https://minio.example.com");`
+For MinIO, use your server's keys and signing region and add its S3 API
+endpoint. For example, add `opendal_operator_options_set(opts, "endpoint", "https://minio.example.com");`
 before `opendal_operator_from_uri`.
+
+Bindings built with the upcoming Rust 0.61 also support the `provider` option.
+See [Compatible providers](https://opendal.apache.org/services/s3#compatible-providers).
 
 Save the example as `quickstart.c` in `bindings/c/`. On Linux, compile and run it with
 

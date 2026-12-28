@@ -318,38 +318,6 @@ fn intern_rename<'local>(
 ///
 /// This function should not be called before the Operator is ready.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn Java_org_apache_opendal_Operator_removeAll<'local>(
-    mut env: EnvUnowned<'local>,
-    _: JClass<'local>,
-    op: *const blocking::Operator,
-    path: JString<'local>,
-) {
-    env.with_env(|env| {
-        let op_ref = unsafe { &*op };
-        intern_remove_all(env, op_ref, path)
-    })
-    .resolve::<ThrowException>()
-}
-
-fn intern_remove_all<'local>(
-    env: &mut Env<'local>,
-    op: &blocking::Operator,
-    path: JString<'local>,
-) -> Result<()> {
-    use opendal::options::DeleteOptions;
-    let path = jstring_to_string(env, &path)?;
-
-    Ok(op.delete_options(&path, {
-        let mut options = DeleteOptions::default();
-        options.recursive = true;
-        options
-    })?)
-}
-
-/// # Safety
-///
-/// This function should not be called before the Operator is ready.
-#[unsafe(no_mangle)]
 pub unsafe extern "system" fn Java_org_apache_opendal_Operator_restore<'local>(
     mut env: EnvUnowned<'local>,
     _: JClass<'local>,

@@ -266,6 +266,10 @@ impl CompleteLister {
 }
 
 impl oio::List for CompleteLister {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         let entry = match self.pending.as_ref() {
             Some(entry) => entry,
@@ -559,6 +563,39 @@ impl oio::Write for CompleteWriter {
         let result = match &mut self.state {
             State::Open(writer) | State::Written(writer) | State::Failed(writer) => {
                 writer.write(bs).await
+            }
+            State::Closed => {
+                return Err(Error::new(
+                    ErrorKind::Unexpected,
+                    "writer has been closed or aborted",
+                ));
+            }
+        };
+
+        let state = self.take_state();
+        self.state = if result.is_ok() {
+            state.written()
+        } else {
+            state.failed()
+        };
+        result?;
+        self.size += len;
+
+        Ok(())
+    }
+
+    async fn write_source(
+        &mut self,
+        reader: crate::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        let len = range.end - range.start;
+
+        // The writer stays in the state while the write runs, so a canceled
+        // write never loses it.
+        let result = match &mut self.state {
+            State::Open(writer) | State::Written(writer) | State::Failed(writer) => {
+                writer.write_source(reader, range).await
             }
             State::Closed => {
                 return Err(Error::new(

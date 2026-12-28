@@ -326,10 +326,25 @@ where
     S::Permit: Unpin,
 {
     async fn fetch(&self, req: http::Request<Buffer>) -> Result<http::Response<HttpBody>> {
+        self.observe(req, |req| self.inner.fetch(req)).await
+    }
+    async fn fetch_stream(&self, req: http::Request<HttpBody>) -> Result<http::Response<HttpBody>> {
+        self.observe(req, |req| self.inner.fetch_stream(req)).await
+    }
+}
+impl<S: ConcurrentLimitSemaphore> ConcurrentLimitHttpTransport<S>
+where
+    S::Permit: Unpin,
+{
+    async fn observe<B, F: std::future::Future<Output = Result<http::Response<HttpBody>>>>(
+        &self,
+        req: http::Request<B>,
+        send: impl FnOnce(http::Request<B>) -> F,
+    ) -> Result<http::Response<HttpBody>> {
         let semaphore = self.http_semaphore.clone();
         let permit = semaphore.acquire().await;
 
-        let resp = self.inner.fetch(req).await?;
+        let resp = send(req).await?;
         let (parts, body) = resp.into_parts();
         let body = body.map_inner(|s| {
             Box::new(ConcurrentLimitStream::<_, S::Permit> {
@@ -598,6 +613,15 @@ where
         self.inner.write(bs).await
     }
 
+    async fn write_source(
+        &mut self,
+        reader: opendal_core::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        self.acquire().await;
+        self.inner.write_source(reader, range).await
+    }
+
     async fn copy_from(&mut self, path: &str, args: OpRead, range: BytesRange) -> Result<()> {
         self.acquire().await;
         self.inner.copy_from(path, args, range).await
@@ -620,6 +644,10 @@ impl<R: oio::List, S: ConcurrentLimitSemaphore> oio::List for ConcurrentLimitWra
 where
     S::Permit: Send + Sync + 'static + Unpin,
 {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         self.acquire().await;
         self.inner.next().await

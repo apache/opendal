@@ -140,30 +140,6 @@ export interface FromConfigOptions {
 }
 
 /**
- * Configuration for the `akamai` service.
- */
-export interface AkamaiConfig {
-  /** The service scheme; fixed to `'akamai'`. */
-  scheme: 'akamai'
-  /** Access key ID. Set this field together with `secretAccessKey`. */
-  accessKeyId?: string
-  /** Bucket name. */
-  bucket: string
-  /** Disable loading credentials from AWS environment variables and shared profile files. Set both `accessKeyId` and `secretAccessKey` when enabled. */
-  disableConfigLoad?: boolean
-  /** Use virtual-hosted-style bucket addressing. */
-  enableVirtualHostStyle?: boolean
-  /** HTTPS S3 base URL for the bucket’s region and endpoint type. */
-  endpoint: string
-  /** Signing region. Defaults to `us-east-1`. */
-  region?: string
-  /** Root within the bucket. The default is `/`. */
-  root?: string
-  /** Secret access key. Set this field together with `accessKeyId`. */
-  secretAccessKey?: string
-}
-
-/**
  * Configuration for the `aliyun-drive` service.
  */
 export interface AliyunDriveConfig {
@@ -195,12 +171,6 @@ export interface AzblobConfig {
   accountName?: string
   /** The authority host of the service principal for Microsoft Entra ID authentication. Defaults to `https://login.microsoftonline.com`. */
   authorityHost?: string
-  /**
-   * Deprecated: Azblob delete batch capability is enabled by default with Azure Blob's 256-operation batch limit.
-   *
-   * @deprecated Since 0.57.0: Azblob delete batch capability is enabled by default with Azure Blob's 256-operation batch limit. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints.
-   */
-  batchMaxOperations?: number
   /** The client id of the service principal for Microsoft Entra ID authentication. */
   clientId?: string
   /** The client secret of the service principal for Microsoft Entra ID authentication. */
@@ -304,30 +274,6 @@ export interface B2Config {
 }
 
 /**
- * Configuration for the `b2-s3` service.
- */
-export interface B2S3Config {
-  /** The service scheme; fixed to `'b2-s3'`. */
-  scheme: 'b2-s3'
-  /** Backblaze application key ID (`keyID`). */
-  accessKeyId?: string
-  /** Bucket name. */
-  bucket: string
-  /** Disable loading credentials from AWS environment variables and shared profile files. Set both `accessKeyId` and `secretAccessKey` when enabled. */
-  disableConfigLoad?: boolean
-  /** Use virtual-hosted-style addressing. */
-  enableVirtualHostStyle?: boolean
-  /** HTTP(S) base endpoint override. */
-  endpoint?: string
-  /** Bucket region from the S3 endpoint. Also used to sign requests. */
-  region: string
-  /** Root within the bucket. The default is `/`. */
-  root?: string
-  /** Backblaze application key (`applicationKey`). */
-  secretAccessKey?: string
-}
-
-/**
  * Configuration for the `cacache` service.
  */
 export interface CacacheConfig {
@@ -335,30 +281,6 @@ export interface CacacheConfig {
   scheme: 'cacache'
   /** That path to the cacache data directory. */
   datadir?: string
-}
-
-/**
- * Configuration for the `ceph-rgw` service.
- */
-export interface CephRgwConfig {
-  /** The service scheme; fixed to `'ceph-rgw'`. */
-  scheme: 'ceph-rgw'
-  /** Access key ID. Set this field together with `secretAccessKey`. */
-  accessKeyId?: string
-  /** Bucket name. */
-  bucket: string
-  /** Disable loading credentials from AWS environment variables and shared profile files. Set both `accessKeyId` and `secretAccessKey` when enabled. */
-  disableConfigLoad?: boolean
-  /** Use virtual-hosted-style addressing when the gateway has a matching `rgw_dns_name` or zonegroup hostname. */
-  enableVirtualHostStyle?: boolean
-  /** HTTP(S) base URL of the RADOS Gateway S3 API. */
-  endpoint: string
-  /** Signing region. Defaults to `us-east-1`. */
-  region?: string
-  /** Root within the bucket. The default is `/`. */
-  root?: string
-  /** Secret access key. Set this field together with `accessKeyId`. */
-  secretAccessKey?: string
 }
 
 /**
@@ -371,12 +293,6 @@ export interface CosConfig {
   bucket?: string
   /** Disable config load so that opendal will not load config from */
   disableConfigLoad?: boolean
-  /**
-   * Deprecated: COS versioning capability is enabled by default.
-   *
-   * @deprecated Since 0.57.0: COS versioning capability is enabled by default and this option is no longer needed.
-   */
-  enableVersioning?: boolean
   /** Endpoint of this backend. */
   endpoint?: string
   /** Root of this backend. */
@@ -387,30 +303,6 @@ export interface CosConfig {
   secretKey?: string
   /** Security token (a.k.a. session token) of this backend. This is used for temporary credentials issued by Tencent Cloud STS (e.g. `GetFederationToken` / `AssumeRole`). When `securityToken` is provided, it will be used together with `secretId` and `secretKey` to sign requests, and the `x-cos-security-token` header will be attached automatically by the signer. If this field is not set, OpenDAL will also fall back to reading the token from environment variables `TENCENTCLOUD_TOKEN`, `TENCENTCLOUD_SECURITY_TOKEN` or `QCLOUD_SECRET_TOKEN` (unless `disableConfigLoad` is enabled). */
   securityToken?: string
-}
-
-/**
- * Configuration for the `cos-s3` service.
- */
-export interface CosS3Config {
-  /** The service scheme; fixed to `'cos-s3'`. */
-  scheme: 'cos-s3'
-  /** Tencent Cloud `SecretId`. */
-  accessKeyId?: string
-  /** Full COS bucket name including the numeric `APPID` suffix. */
-  bucket: string
-  /** Disable loading credentials from AWS environment variables and shared profile files. Set both `accessKeyId` and `secretAccessKey` when enabled. */
-  disableConfigLoad?: boolean
-  /** HTTP(S) base endpoint override. */
-  endpoint?: string
-  /** COS bucket region. Also used to sign requests. */
-  region: string
-  /** Root within the bucket. The default is `/`. */
-  root?: string
-  /** Tencent Cloud `SecretKey`. */
-  secretAccessKey?: string
-  /** Session token for temporary credentials. Requires both keys. */
-  sessionToken?: string
 }
 
 /**
@@ -442,30 +334,6 @@ export interface DropboxConfig {
 }
 
 /**
- * Configuration for the `exoscale` service.
- */
-export interface ExoscaleConfig {
-  /** The service scheme; fixed to `'exoscale'`. */
-  scheme: 'exoscale'
-  /** Access key ID. Set this field together with `secretAccessKey`. */
-  accessKeyId?: string
-  /** Bucket name. */
-  bucket: string
-  /** Disable loading credentials from AWS environment variables and shared profile files. Set both `accessKeyId` and `secretAccessKey` when enabled. */
-  disableConfigLoad?: boolean
-  /** Use virtual-hosted-style bucket addressing. */
-  enableVirtualHostStyle?: boolean
-  /** Explicit HTTP(S) base endpoint. The default is `https://sos-<zone>.exo.io`. */
-  endpoint?: string
-  /** Root within the bucket. The default is `/`. */
-  root?: string
-  /** Secret access key. Set this field together with `accessKeyId`. */
-  secretAccessKey?: string
-  /** Bucket zone, used as the signing region. */
-  zone: string
-}
-
-/**
  * Configuration for the `fs` service.
  */
 export interface FsConfig {
@@ -477,30 +345,6 @@ export interface FsConfig {
   directIo?: boolean
   /** root dir for backend */
   root?: string
-}
-
-/**
- * Configuration for the `garage` service.
- */
-export interface GarageConfig {
-  /** The service scheme; fixed to `'garage'`. */
-  scheme: 'garage'
-  /** Access key ID. Set this field together with `secretAccessKey`. */
-  accessKeyId?: string
-  /** Bucket name. */
-  bucket: string
-  /** Disable loading credentials from AWS environment variables and shared profile files. Set both `accessKeyId` and `secretAccessKey` when enabled. */
-  disableConfigLoad?: boolean
-  /** Use virtual-hosted-style addressing when the cluster has a matching `root_domain`. */
-  enableVirtualHostStyle?: boolean
-  /** HTTP(S) base URL of the cluster’s S3 API. */
-  endpoint: string
-  /** Signing region from `s3_region` in the cluster’s `[s3_api]` configuration. */
-  region: string
-  /** Root within the bucket. The default is `/`. */
-  root?: string
-  /** Secret access key. Set this field together with `accessKeyId`. */
-  secretAccessKey?: string
 }
 
 /**
@@ -573,30 +417,6 @@ export interface GcsGrpcConfig {
   skipSignature?: boolean
   /** OAuth 2.0 access token. */
   token?: string
-}
-
-/**
- * Configuration for the `gcs-s3` service.
- */
-export interface GcsS3Config {
-  /** The service scheme; fixed to `'gcs-s3'`. */
-  scheme: 'gcs-s3'
-  /** Cloud Storage HMAC access ID. */
-  accessKeyId?: string
-  /** Bucket name. */
-  bucket: string
-  /** Disable loading credentials from AWS environment variables and shared profile files. Set both `accessKeyId` and `secretAccessKey` when enabled. */
-  disableConfigLoad?: boolean
-  /** Use virtual-hosted-style addressing for DNS-compatible buckets without dots. */
-  enableVirtualHostStyle?: boolean
-  /** HTTP(S) XML API base endpoint. Defaults to `https://storage.googleapis.com`. */
-  endpoint?: string
-  /** Signing region. Defaults to `auto`. */
-  region?: string
-  /** Root within the bucket. The default is `/`. */
-  root?: string
-  /** Cloud Storage HMAC secret. */
-  secretAccessKey?: string
 }
 
 /**
@@ -682,32 +502,6 @@ export interface GridfsConfig {
 }
 
 /**
- * Configuration for the `hetzner` service.
- */
-export interface HetznerConfig {
-  /** The service scheme; fixed to `'hetzner'`. */
-  scheme: 'hetzner'
-  /** Access key ID. Set this field together with `secretAccessKey`. */
-  accessKeyId?: string
-  /** Bucket name. */
-  bucket: string
-  /** Disable loading credentials from AWS environment variables and shared profile files. Set both `accessKeyId` and `secretAccessKey` when enabled. */
-  disableConfigLoad?: boolean
-  /** Use virtual-hosted-style bucket addressing. */
-  enableVirtualHostStyle?: boolean
-  /** Explicit HTTP(S) base endpoint. The default is `https://<location>.your-objectstorage.com`. */
-  endpoint?: string
-  /** Bucket location. Required unless `endpoint` is set. */
-  location?: string
-  /** Signing region. Defaults to `location`. */
-  region?: string
-  /** Root within the bucket. The default is `/`. */
-  root?: string
-  /** Secret access key. Set this field together with `accessKeyId`. */
-  secretAccessKey?: string
-}
-
-/**
  * Configuration for the `hf` service.
  */
 export interface HfConfig {
@@ -752,74 +546,6 @@ export interface HttpConfig {
 }
 
 /**
- * Configuration for the `ibm-cos` service.
- */
-export interface IbmCosConfig {
-  /** The service scheme; fixed to `'ibm-cos'`. */
-  scheme: 'ibm-cos'
-  /** Access key ID. Set this field together with `secretAccessKey`. */
-  accessKeyId?: string
-  /** Bucket name. */
-  bucket: string
-  /** Disable loading credentials from AWS environment variables and shared profile files. Set both `accessKeyId` and `secretAccessKey` when enabled. */
-  disableConfigLoad?: boolean
-  /** Use virtual-hosted-style bucket addressing. */
-  enableVirtualHostStyle?: boolean
-  /** HTTPS S3 base URL for the bucket’s storage location and network access type. */
-  endpoint: string
-  /** Signing region. Defaults to `us-standard`. */
-  region?: string
-  /** Root within the bucket. The default is `/`. */
-  root?: string
-  /** Secret access key. Set this field together with `accessKeyId`. */
-  secretAccessKey?: string
-}
-
-/**
- * Configuration for the `idrive-e2` service.
- */
-export interface IdriveE2Config {
-  /** The service scheme; fixed to `'idrive-e2'`. */
-  scheme: 'idrive-e2'
-  /** Access key ID. Set this field together with `secretAccessKey`. */
-  accessKeyId?: string
-  /** Bucket name. */
-  bucket: string
-  /** Disable loading credentials from AWS environment variables and shared profile files. Set both `accessKeyId` and `secretAccessKey` when enabled. */
-  disableConfigLoad?: boolean
-  /** Endpoint Access URL associated with the IDrive e2 access key. */
-  endpoint: string
-  /** Signing region. Defaults to `us-east-1`. */
-  region?: string
-  /** Root within the bucket. The default is `/`. */
-  root?: string
-  /** Secret access key. Set this field together with `accessKeyId`. */
-  secretAccessKey?: string
-}
-
-/**
- * Configuration for the `ionos` service.
- */
-export interface IonosConfig {
-  /** The service scheme; fixed to `'ionos'`. */
-  scheme: 'ionos'
-  /** Access key ID. Set this field together with `secretAccessKey`. */
-  accessKeyId?: string
-  /** Bucket name. */
-  bucket: string
-  /** Disable loading credentials from AWS environment variables and shared profile files. Set both `accessKeyId` and `secretAccessKey` when enabled. */
-  disableConfigLoad?: boolean
-  /** Explicit HTTP(S) S3 base endpoint. By default, OpenDAL selects the endpoint from the bucket’s region. */
-  endpoint?: string
-  /** Bucket region from the IONOS endpoint table, also used for signing. */
-  region: string
-  /** Root within the bucket. The default is `/`. */
-  root?: string
-  /** Secret access key. Set this field together with `accessKeyId`. */
-  secretAccessKey?: string
-}
-
-/**
  * Configuration for the `koofr` service.
  */
 export interface KoofrConfig {
@@ -833,32 +559,6 @@ export interface KoofrConfig {
   password?: string
   /** root of this backend. All operations will happen under this root. */
   root?: string
-}
-
-/**
- * Configuration for the `lakefs-s3` service.
- */
-export interface LakefsS3Config {
-  /** The service scheme; fixed to `'lakefs-s3'`. */
-  scheme: 'lakefs-s3'
-  /** lakeFS access key ID. */
-  accessKeyId?: string
-  /** lakeFS repository name as exposed by the S3 Gateway. */
-  bucket: string
-  /** Disable loading credentials from AWS environment variables and shared profile files. Set both `accessKeyId` and `secretAccessKey` when enabled. */
-  disableConfigLoad?: boolean
-  /** Use virtual-hosted-style addressing when the gateway is configured for it. */
-  enableVirtualHostStyle?: boolean
-  /** HTTP(S) base URL of the lakeFS S3 Gateway. */
-  endpoint: string
-  /** Signing region. Defaults to `us-east-1`. */
-  region?: string
-  /** S3 key prefix starting with a branch or other lakeFS reference. */
-  root: string
-  /** lakeFS secret access key. */
-  secretAccessKey?: string
-  /** Session token from issued lakeFS Enterprise temporary credentials. Requires both keys. */
-  sessionToken?: string
 }
 
 /**
@@ -907,34 +607,6 @@ export interface MiniMokaConfig {
   timeToIdle?: number
   /** Sets the time to live of the cache. Refer to [`mini-moka::sync::CacheBuilder::time_to_live`](https://docs.rs/mini-moka/latest/mini_moka/sync/struct.CacheBuilder.html#method.time_to_live) Duration in milliseconds. */
   timeToLive?: number
-}
-
-/**
- * Configuration for the `minio` service.
- */
-export interface MinioConfig {
-  /** The service scheme; fixed to `'minio'`. */
-  scheme: 'minio'
-  /** Access key ID. Set this field together with `secretAccessKey`. */
-  accessKeyId?: string
-  /** Bucket name. This field is required. */
-  bucket: string
-  /** Disable loading credentials from AWS environment variables and shared profile files. When enabled, signing requires both `accessKeyId` and `secretAccessKey`. */
-  disableConfigLoad?: boolean
-  /** Use virtual-hosted-style addressing with a DNS endpoint configured in `MINIO_DOMAIN`. */
-  enableVirtualHostStyle?: boolean
-  /** HTTP(S) base URL of the MinIO server. This field is required because MinIO deployments do not share a universal endpoint. */
-  endpoint: string
-  /** Signing region. The default is `auto`. Set this field when the deployment requires a configured region. */
-  region?: string
-  /** Root within the bucket. All operations happen under this root. The default is `/`. */
-  root?: string
-  /** Secret access key. Set this field together with `accessKeyId`. */
-  secretAccessKey?: string
-  /** Session token for temporary credentials. This field requires `accessKeyId` and `secretAccessKey`. */
-  sessionToken?: string
-  /** Send requests without signing them. This option cannot be combined with direct credentials. */
-  skipSignature?: boolean
 }
 
 /**
@@ -994,28 +666,6 @@ export interface MysqlConfig {
 }
 
 /**
- * Configuration for the `neon` service.
- */
-export interface NeonConfig {
-  /** The service scheme; fixed to `'neon'`. */
-  scheme: 'neon'
-  /** Access key ID. Set this field together with `secretAccessKey`. */
-  accessKeyId?: string
-  /** Bucket name. */
-  bucket: string
-  /** Disable loading credentials from AWS environment variables and shared profile files. Set both `accessKeyId` and `secretAccessKey` when enabled. */
-  disableConfigLoad?: boolean
-  /** HTTPS S3 endpoint of the Neon branch, or an HTTP(S) custom endpoint. */
-  endpoint: string
-  /** Signing region. Defaults to the project region in a standard Neon branch URL. Required with a custom endpoint. */
-  region?: string
-  /** Root within the bucket. The default is `/`. */
-  root?: string
-  /** Secret access key. Set this field together with `accessKeyId`. */
-  secretAccessKey?: string
-}
-
-/**
  * Configuration for the `obs` service.
  */
 export interface ObsConfig {
@@ -1027,12 +677,6 @@ export interface ObsConfig {
   bucket?: string
   /** Disable config load so that opendal will not load config from environment. For examples: - envs like `HUAWEI_CLOUD_ACCESS_KEY_ID` */
   disableConfigLoad?: boolean
-  /**
-   * Deprecated: OBS versioning capability is not controlled by service config.
-   *
-   * @deprecated Since 0.57.0: OBS versioning capability is not controlled by this option and this option is no longer needed.
-   */
-  enableVersioning?: boolean
   /** Enable virtual host style so that OpenDAL addresses the bucket as `{bucket}.{endpoint}` and signs with `/bucket/object` as CanonicalizedResource. By default, only Huawei public OBS hostnames (`obs.*.myhuaweicloud.com` / `obs.*.huawei.com`) use that mode. Every other endpoint is treated as a bucket-bound custom domain (CNAME), which signs with the endpoint host as the bucket name. Set this to `true` for an ordinary internal or third-party OBS service endpoint where the bucket is configured separately (see #8321). The endpoint host must resolve in DNS as `{bucket}.{endpoint host}`. Virtual host style therefore cannot address a literal IP endpoint, which Huawei's SDKs keep on path-style addressing, and the endpoint's port and path are not part of the signed host. */
   enableVirtualHostStyle?: boolean
   /** Endpoint for obs. */
@@ -1045,30 +689,6 @@ export interface ObsConfig {
   securityToken?: string
   /** Skip signature will skip loading credentials and signing requests. */
   skipSignature?: boolean
-}
-
-/**
- * Configuration for the `obs-s3` service.
- */
-export interface ObsS3Config {
-  /** The service scheme; fixed to `'obs-s3'`. */
-  scheme: 'obs-s3'
-  /** Huawei Cloud access key ID (AK). */
-  accessKeyId?: string
-  /** OBS bucket name as a single lowercase DNS label. */
-  bucket: string
-  /** Disable loading credentials from AWS environment variables and shared profile files. Set both `accessKeyId` and `secretAccessKey` when enabled. */
-  disableConfigLoad?: boolean
-  /** HTTP(S) base endpoint override. OpenDAL prepends the bucket to the host. */
-  endpoint?: string
-  /** OBS bucket region. Also used to sign requests. */
-  region: string
-  /** Root within the bucket. The default is `/`. */
-  root?: string
-  /** Huawei Cloud secret access key (SK). */
-  secretAccessKey?: string
-  /** Session token for temporary Huawei Cloud credentials. Requires both keys. */
-  sessionToken?: string
 }
 
 /**
@@ -1107,12 +727,6 @@ export interface OnedriveConfig {
   clientId?: string
   /** Microsoft Graph API Application client secret that is in the Azure's app registration portal */
   clientSecret?: string
-  /**
-   * Deprecated: OneDrive supports version listing without this option.
-   *
-   * @deprecated Since 0.57.0: OneDrive supports version listing without this option.
-   */
-  enableVersioning?: boolean
   /** Microsoft Graph API (also OneDrive API) refresh token */
   refreshToken?: string
   /** The root path for the OneDrive service for the file access */
@@ -1172,54 +786,6 @@ export interface OssConfig {
 }
 
 /**
- * Configuration for the `oss-s3` service.
- */
-export interface OssS3Config {
-  /** The service scheme; fixed to `'oss-s3'`. */
-  scheme: 'oss-s3'
-  /** Alibaba Cloud RAM AccessKey ID. */
-  accessKeyId?: string
-  /** Bucket name. */
-  bucket: string
-  /** Disable loading credentials from AWS environment variables and shared profile files. Set both `accessKeyId` and `secretAccessKey` when enabled. */
-  disableConfigLoad?: boolean
-  /** HTTP(S) base endpoint override. */
-  endpoint?: string
-  /** OSS bucket region. Also used to sign requests. */
-  region: string
-  /** Root within the bucket. The default is `/`. */
-  root?: string
-  /** Alibaba Cloud RAM AccessKey secret. */
-  secretAccessKey?: string
-  /** Session token for temporary credentials. Requires both keys. */
-  sessionToken?: string
-}
-
-/**
- * Configuration for the `ovhcloud` service.
- */
-export interface OvhcloudConfig {
-  /** The service scheme; fixed to `'ovhcloud'`. */
-  scheme: 'ovhcloud'
-  /** Access key ID. Set this field together with `secretAccessKey`. */
-  accessKeyId?: string
-  /** Bucket name. */
-  bucket: string
-  /** Disable loading credentials from AWS environment variables and shared profile files. Set both `accessKeyId` and `secretAccessKey` when enabled. */
-  disableConfigLoad?: boolean
-  /** Use virtual-hosted-style bucket addressing. */
-  enableVirtualHostStyle?: boolean
-  /** Explicit HTTP(S) base endpoint. The default is `https://s3.<region>.io.cloud.ovh.net`. */
-  endpoint?: string
-  /** Bucket region, used as the signing region. */
-  region: string
-  /** Root within the bucket. The default is `/`. */
-  root?: string
-  /** Secret access key. Set this field together with `accessKeyId`. */
-  secretAccessKey?: string
-}
-
-/**
  * Configuration for the `persy` service.
  */
 export interface PersyConfig {
@@ -1249,30 +815,6 @@ export interface PostgresqlConfig {
   table?: string
   /** the value field of postgresql */
   valueField?: string
-}
-
-/**
- * Configuration for the `qingstor` service.
- */
-export interface QingstorConfig {
-  /** The service scheme; fixed to `'qingstor'`. */
-  scheme: 'qingstor'
-  /** Access key ID. Set this field together with `secretAccessKey`. */
-  accessKeyId?: string
-  /** Bucket name. */
-  bucket: string
-  /** Disable loading credentials from AWS environment variables and shared profile files. Set both `accessKeyId` and `secretAccessKey` when enabled. */
-  disableConfigLoad?: boolean
-  /** Use virtual-hosted-style bucket addressing. */
-  enableVirtualHostStyle?: boolean
-  /** Explicit HTTP(S) base endpoint. The default is `https://s3.<zone>.qsstor.com`. */
-  endpoint?: string
-  /** Root within the bucket. The default is `/`. */
-  root?: string
-  /** Secret access key. Set this field together with `accessKeyId`. */
-  secretAccessKey?: string
-  /** Bucket zone, used as the signing region. */
-  zone: string
 }
 
 /**
@@ -1358,30 +900,6 @@ export interface RemotestorageConfig {
 }
 
 /**
- * Configuration for the `rustfs` service.
- */
-export interface RustfsConfig {
-  /** The service scheme; fixed to `'rustfs'`. */
-  scheme: 'rustfs'
-  /** Access key ID. Set this field together with `secretAccessKey`. */
-  accessKeyId?: string
-  /** Bucket name. */
-  bucket: string
-  /** Disable loading credentials from AWS environment variables and shared profile files. Set both `accessKeyId` and `secretAccessKey` when enabled. */
-  disableConfigLoad?: boolean
-  /** Use virtual-hosted-style addressing when the deployment has a matching `RUSTFS_SERVER_DOMAINS`. */
-  enableVirtualHostStyle?: boolean
-  /** HTTP(S) base URL of the deployment’s S3 API. */
-  endpoint: string
-  /** Signing region. Defaults to `us-east-1`. */
-  region?: string
-  /** Root within the bucket. The default is `/`. */
-  root?: string
-  /** Secret access key. Set this field together with `accessKeyId`. */
-  secretAccessKey?: string
-}
-
-/**
  * Configuration for the `s3` service.
  */
 export interface S3Config {
@@ -1427,15 +945,17 @@ export interface S3Config {
   disableListObjectsV2?: boolean
   /** Indicates whether the client agrees to pay for the requests made to the S3 bucket. */
   enableRequestPayer?: boolean
-  /** Enable virtual host style so that opendal will send API requests in virtual host style instead of path style. - By default, opendal will send API to `https://s3.us-east-1.amazonaws.com/bucket_name` - Enabled, opendal will send API to `https://bucket_name.s3.us-east-1.amazonaws.com` */
+  /** Use virtual-hosted addressing when true and path-style addressing when false. Omit to use the provider default or path style for generic S3. */
   enableVirtualHostStyle?: boolean
-  /** endpoint of this backend. Endpoint must be full uri, e.g. - AWS S3: `https://s3.amazonaws.com` or `https://s3.{region}.amazonaws.com` - Cloudflare R2: `https://<ACCOUNT_ID>.r2.cloudflarestorage.com` - Aliyun OSS: `https://{region}.aliyuncs.com` - Tencent COS: `https://cos.{region}.myqcloud.com` - Minio: `http://127.0.0.1:9000` If user inputs endpoint without scheme like "s3.amazonaws.com", we will prepend "https://" before it. - If endpoint is set, we will take user's input first. - If not, we will try to load it from environment. - If still not set, default to `https://s3.amazonaws.com`. */
+  /** HTTP(S) base URL without a bucket, query, credentials or fragment. A provider uses this URL or its regional endpoint and ignores AWS endpoint variables. Without a provider, a bare host implies HTTPS and AWS endpoint discovery applies. */
   endpoint?: string
   /** external_id for this backend. */
   externalId?: string
   /** AWS profile. By default, reqsign which is the default credential provider, supplies profile in order: - explicit option - `AWS_PROFILE` environment variable, from which reqsign reads profile from: - `~/.aws/credentials` (or the path specified by `AWS_SHARED_CREDENTIALS_FILE`) - `~/.aws/config` (or the path specified by `AWS_CONFIG_FILE`) */
   profile?: string
-  /** Region represent the signing region of this endpoint. This is required if you are using the default AWS S3 endpoint. If using a custom endpoint, - If region is set, we will take user's input first. - If not, we will try to load it from environment. */
+  /** S3-compatible provider. Omit for AWS, or use `custom` with an explicit endpoint and region. Regional providers: `b2`, `cos`, `exoscale`, `hetzner`, `ionos`, `obs`, `oss`, `ovhcloud`, `qingstor`, `scaleway`, `spaces`, `wasabi`. Protocol-specific providers (explicit endpoint required): `minio`, `ceph-rgw`, `garage`, `rustfs`, `seaweedfs`, `swift`. Provider credentials use direct keys, environment keys and shared profile keys only. For Cloudflare R2, Oracle Cloud Infrastructure, and Supabase Storage, use the `r2`, `oci`, and `supabase` schemes (included in `services-s3`). */
+  provider?: string
+  /** Signing region. Providers ignore AWS region variables. For Spaces without an explicit endpoint, this selects the datacenter and requests sign in us-east-1. */
   region?: string
   /** role_arn for this backend. If `roleArn` is set, we will use already known config as source credential to assume role with `roleArn`. */
   roleArn?: string
@@ -1464,30 +984,6 @@ export interface S3Config {
 }
 
 /**
- * Configuration for the `scaleway` service.
- */
-export interface ScalewayConfig {
-  /** The service scheme; fixed to `'scaleway'`. */
-  scheme: 'scaleway'
-  /** Access key ID. Set this field together with `secretAccessKey`. */
-  accessKeyId?: string
-  /** Bucket name. */
-  bucket: string
-  /** Disable loading credentials from AWS environment variables and shared profile files. Set both `accessKeyId` and `secretAccessKey` when enabled. */
-  disableConfigLoad?: boolean
-  /** Use virtual-hosted-style bucket addressing. */
-  enableVirtualHostStyle?: boolean
-  /** Explicit HTTP(S) base endpoint. The default is `https://s3.<region>.scw.cloud`. */
-  endpoint?: string
-  /** Bucket region, used as the signing region. */
-  region: string
-  /** Root within the bucket. The default is `/`. */
-  root?: string
-  /** Secret access key. Set this field together with `accessKeyId`. */
-  secretAccessKey?: string
-}
-
-/**
  * Configuration for the `seafile` service.
  */
 export interface SeafileConfig {
@@ -1506,30 +1002,6 @@ export interface SeafileConfig {
 }
 
 /**
- * Configuration for the `seaweedfs` service.
- */
-export interface SeaweedfsConfig {
-  /** The service scheme; fixed to `'seaweedfs'`. */
-  scheme: 'seaweedfs'
-  /** Access key ID. Set this field together with `secretAccessKey`. */
-  accessKeyId?: string
-  /** Bucket name. */
-  bucket: string
-  /** Disable loading credentials from AWS environment variables and shared profile files. Set both `accessKeyId` and `secretAccessKey` when enabled. */
-  disableConfigLoad?: boolean
-  /** Use virtual-hosted-style addressing when the gateway has a matching `domainName`. */
-  enableVirtualHostStyle?: boolean
-  /** HTTP(S) base URL of the deployment’s S3 gateway. */
-  endpoint: string
-  /** Signing region. Defaults to `us-east-1`. */
-  region?: string
-  /** Root within the bucket. The default is `/`. */
-  root?: string
-  /** Secret access key. Set this field together with `accessKeyId`. */
-  secretAccessKey?: string
-}
-
-/**
  * Configuration for the `sled` service.
  */
 export interface SledConfig {
@@ -1541,32 +1013,6 @@ export interface SledConfig {
   root?: string
   /** The tree for sled. */
   tree?: string
-}
-
-/**
- * Configuration for the `spaces` service.
- */
-export interface SpacesConfig {
-  /** The service scheme; fixed to `'spaces'`. */
-  scheme: 'spaces'
-  /** Access key ID. Set this field together with `secretAccessKey`. */
-  accessKeyId?: string
-  /** Bucket name. */
-  bucket: string
-  /** Spaces datacenter slug. Required unless `endpoint` is set. */
-  datacenter?: string
-  /** Disable loading credentials from AWS environment variables and shared profile files. Set both `accessKeyId` and `secretAccessKey` when enabled. */
-  disableConfigLoad?: boolean
-  /** Use virtual-hosted-style bucket addressing. */
-  enableVirtualHostStyle?: boolean
-  /** Explicit HTTP(S) base endpoint. The default is `https://<datacenter>.digitaloceanspaces.com`. */
-  endpoint?: string
-  /** Signing region, independent of the Spaces datacenter. */
-  region?: string
-  /** Root within the bucket. The default is `/`. */
-  root?: string
-  /** Secret access key. Set this field together with `accessKeyId`. */
-  secretAccessKey?: string
 }
 
 /**
@@ -1585,28 +1031,6 @@ export interface SqliteConfig {
   table?: string
   /** Set the value field name of the sqlite service to read/write. Default to `value` if not specified. */
   valueField?: string
-}
-
-/**
- * Configuration for the `storj` service.
- */
-export interface StorjConfig {
-  /** The service scheme; fixed to `'storj'`. */
-  scheme: 'storj'
-  /** Access key ID. Set this field together with `secretAccessKey`. */
-  accessKeyId?: string
-  /** Bucket name. */
-  bucket: string
-  /** Disable loading credentials from AWS environment variables and shared profile files. Set both `accessKeyId` and `secretAccessKey` when enabled. */
-  disableConfigLoad?: boolean
-  /** HTTPS gateway URL issued with the S3 key pair for the access grant. */
-  endpoint: string
-  /** Signing region. Defaults to `us-east-1`. */
-  region?: string
-  /** Root within the bucket. The default is `/`. */
-  root?: string
-  /** Secret access key. Set this field together with `accessKeyId`. */
-  secretAccessKey?: string
 }
 
 /**
@@ -1668,56 +1092,6 @@ export interface SwiftConfig {
 }
 
 /**
- * Configuration for the `swift-s3api` service.
- */
-export interface SwiftS3apiConfig {
-  /** The service scheme; fixed to `'swift-s3api'`. */
-  scheme: 'swift-s3api'
-  /** S3 access key ID, such as the access key from a Keystone EC2 credential. */
-  accessKeyId?: string
-  /** Swift container name as exposed by `s3api`. */
-  bucket: string
-  /** Disable loading credentials from AWS environment variables and shared profile files. Set both `accessKeyId` and `secretAccessKey` when enabled. */
-  disableConfigLoad?: boolean
-  /** Use virtual-hosted-style addressing when the proxy defines a matching `storage_domain`. */
-  enableVirtualHostStyle?: boolean
-  /** HTTP(S) base URL of the Swift proxy with `s3api` enabled. */
-  endpoint: string
-  /** Signing region configured as `location` in `s3api`. Defaults to `us-east-1`. */
-  region?: string
-  /** Root within the bucket. The default is `/`. */
-  root?: string
-  /** S3 secret access key, such as the secret from a Keystone EC2 credential. */
-  secretAccessKey?: string
-}
-
-/**
- * Configuration for the `tigris` service.
- */
-export interface TigrisConfig {
-  /** The service scheme; fixed to `'tigris'`. */
-  scheme: 'tigris'
-  /** Access key ID. Set this field together with `secretAccessKey`. */
-  accessKeyId?: string
-  /** Bucket name. */
-  bucket: string
-  /** Disable loading credentials from AWS environment variables and shared profile files. Set both `accessKeyId` and `secretAccessKey` when enabled. */
-  disableConfigLoad?: boolean
-  /** Use virtual-hosted-style bucket addressing. */
-  enableVirtualHostStyle?: boolean
-  /** Explicit HTTP(S) base endpoint. The default is `https://t3.storage.dev`. */
-  endpoint?: string
-  /** Signing region. */
-  region?: string
-  /** Root within the bucket. The default is `/`. */
-  root?: string
-  /** Secret access key. Set this field together with `accessKeyId`. */
-  secretAccessKey?: string
-  /** Session token for temporary credentials. Requires both access keys. */
-  sessionToken?: string
-}
-
-/**
  * Configuration for the `tos` service.
  */
 export interface TosConfig {
@@ -1729,7 +1103,7 @@ export interface TosConfig {
   bucket: string
   /** Disable config load so that opendal will not load config from environment. For examples: - envs like `VOLCENGINE_ACCESS_KEY_ID` */
   disableConfigLoad?: boolean
-  /** endpoint of this backend. Endpoint must be full uri, e.g. - TOS: `https://tos-cn-beijing.volces.com` - TOS with region: `https://tos-{region}.volces.com` If user inputs endpoint without scheme like "tos-cn-beijing.volces.com", we will prepend "https://" before it. */
+  /** The TOS endpoint. Requests and presigned URLs use HTTPS by default, including when the endpoint omits the scheme. An explicit `http://` uses plaintext HTTP. To keep TLS, change `http://` to `https://` before upgrading to Rust 0.61. */
   endpoint?: string
   /** Region represent the signing region of this endpoint. Required if endpoint is not provided. - If region is set, we will take user's input first. - If not, we will try to load it from environment. - If still not set, default to `cn-beijing`. */
   region?: string
@@ -1741,28 +1115,6 @@ export interface TosConfig {
   securityToken?: string
   /** Skip signature will skip loading credentials and signing requests. */
   skipSignature?: boolean
-}
-
-/**
- * Configuration for the `tos-s3` service.
- */
-export interface TosS3Config {
-  /** The service scheme; fixed to `'tos-s3'`. */
-  scheme: 'tos-s3'
-  /** TOS access key ID. */
-  accessKeyId?: string
-  /** Bucket name. */
-  bucket: string
-  /** Disable loading credentials from AWS environment variables and shared profile files. Set both `accessKeyId` and `secretAccessKey` when enabled. */
-  disableConfigLoad?: boolean
-  /** HTTP(S) S3-compatible base endpoint for the selected TOS product and region. */
-  endpoint: string
-  /** Signing region for the selected TOS S3 endpoint. */
-  region: string
-  /** Root within the bucket. The default is `/`. */
-  root?: string
-  /** TOS secret access key. */
-  secretAccessKey?: string
 }
 
 /**
@@ -1798,59 +1150,15 @@ export interface VercelArtifactsConfig {
 }
 
 /**
- * Configuration for the `wasabi` service.
- */
-export interface WasabiConfig {
-  /** The service scheme; fixed to `'wasabi'`. */
-  scheme: 'wasabi'
-  /** Access key ID. Set this field together with `secretAccessKey`. */
-  accessKeyId?: string
-  /** Bucket name. */
-  bucket: string
-  /** Disable loading credentials from AWS environment variables and shared profile files. Set both `accessKeyId` and `secretAccessKey` when enabled. */
-  disableConfigLoad?: boolean
-  /** Use virtual-hosted-style bucket addressing. */
-  enableVirtualHostStyle?: boolean
-  /** Explicit HTTP(S) base endpoint. The default is the published service URL for the bucket region. */
-  endpoint?: string
-  /** Bucket region, used as the signing region. */
-  region: string
-  /** Root within the bucket. The default is `/`. */
-  root?: string
-  /** Secret access key. Set this field together with `accessKeyId`. */
-  secretAccessKey?: string
-  /** Session token for temporary credentials. Requires both access keys. */
-  sessionToken?: string
-}
-
-/**
  * Configuration for the `webdav` service.
  */
 export interface WebdavConfig {
   /** The service scheme; fixed to `'webdav'`. */
   scheme: 'webdav'
-  /**
-   * Deprecated: WebDAV copy capability is enabled by default.
-   *
-   * @deprecated Since 0.57.0: WebDAV copy capability is enabled by default and this option is no longer needed.
-   */
-  disableCopy?: boolean
   /** Disable automatic parent directory creation before writing files. By default, OpenDAL checks for parent directories using `PROPFIND` and creates missing directories using `MKCOL` before writing files. Enable this option to skip those checks and `MKCOL` calls for servers such as `bazel-remote`. Explicit `create_dir` calls are unaffected. Default: `false` */
   disableCreateDir?: boolean
   /** Disable native recursive listing with WebDAV's `Depth: infinity`. Set this to `true` for servers that reject or ignore infinity depth. With capability simulation enabled, OpenDAL walks the directory tree using `Depth: 1` requests instead. The default is `false`. */
   disableDepthInfinity?: boolean
-  /**
-   * Deprecated: WebDAV conditional read capabilities are enabled by default.
-   *
-   * @deprecated Since 0.60.0: WebDAV conditional read capabilities are enabled by default. Use CapabilityOverrideLayer to override read_with_if_match, read_with_if_none_match, read_with_if_modified_since and read_with_if_unmodified_since for endpoints without ETag support.
-   */
-  enableConditionalRead?: boolean
-  /**
-   * Deprecated: WebDAV user metadata capability is enabled by default.
-   *
-   * @deprecated Since 0.57.0: WebDAV user metadata capability is enabled by default. Use CapabilityOverrideLayer to override write_with_user_metadata for endpoints without PROPPATCH support.
-   */
-  enableUserMetadata?: boolean
   /** endpoint of this backend */
   endpoint?: string
   /** password of this backend */
@@ -1908,77 +1216,50 @@ export interface YandexDiskConfig {
  * configuration source, throwing `ErrorKind.ConfigInvalid` when missing.
  */
 export type ServiceConfig =
-  | AkamaiConfig
   | AliyunDriveConfig
   | AzblobConfig
   | AzdlsConfig
   | AzfileConfig
   | B2Config
-  | B2S3Config
   | CacacheConfig
-  | CephRgwConfig
   | CosConfig
-  | CosS3Config
   | DashmapConfig
   | DropboxConfig
-  | ExoscaleConfig
   | FsConfig
-  | GarageConfig
   | GcsConfig
   | GcsGrpcConfig
-  | GcsS3Config
   | GdriveConfig
   | GhacConfig
   | GoosefsConfig
   | GridfsConfig
-  | HetznerConfig
   | HfConfig
   | HttpConfig
-  | IbmCosConfig
-  | IdriveE2Config
-  | IonosConfig
   | KoofrConfig
-  | LakefsS3Config
   | MemcachedConfig
   | MemoryConfig
   | MiniMokaConfig
-  | MinioConfig
   | MokaConfig
   | MongodbConfig
   | MysqlConfig
-  | NeonConfig
   | ObsConfig
-  | ObsS3Config
   | OciConfig
   | OnedriveConfig
   | OssConfig
-  | OssS3Config
-  | OvhcloudConfig
   | PersyConfig
   | PostgresqlConfig
-  | QingstorConfig
   | R2Config
   | RedbConfig
   | RedisConfig
   | RemotestorageConfig
-  | RustfsConfig
   | S3Config
-  | ScalewayConfig
   | SeafileConfig
-  | SeaweedfsConfig
   | SledConfig
-  | SpacesConfig
   | SqliteConfig
-  | StorjConfig
   | SupabaseConfig
   | SwiftConfig
-  | SwiftS3apiConfig
-  | TigrisConfig
   | TosConfig
-  | TosS3Config
   | UpyunConfig
   | VercelArtifactsConfig
-  | WasabiConfig
   | WebdavConfig
   | WebhdfsConfig
   | YandexDiskConfig

@@ -103,6 +103,19 @@ impl ConcurrentLimitSemaphore for Arc<Semaphore> {
 /// semaphores. The HTTP request limit is independent of the storage operation
 /// limits.
 ///
+/// # Seeking from the end of a stream
+///
+/// With `ConcurrentLimitLayer::new(1)`, an active read stream holds the only
+/// shared permit. When a [`FuturesAsyncReader`] seeks from the end of an
+/// unbounded range and the object length is unknown, it can call `stat`
+/// while the stream is still open. The seek then deadlocks because `stat`
+/// waits for the permit held by the stream.
+///
+/// Use `ConcurrentLimitLayer::new(1).with_read_concurrent_limit(1)` to give
+/// reads a separate permit and leave the default permit available for `stat`.
+/// If you know the exact length in bytes of the object version being read,
+/// `op.reader_with(path).content_length_hint(length)` avoids this `stat` call.
+///
 /// # Examples
 ///
 /// The following example adds a concurrent limit layer to an operator:

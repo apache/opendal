@@ -36,9 +36,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.apache.opendal.AsyncExecutor;
 import org.apache.opendal.AsyncOperator;
+import org.apache.opendal.Metadata;
 import org.apache.opendal.OpenDALException;
 import org.apache.opendal.Operator;
 import org.apache.opendal.ServiceConfig;
+import org.apache.opendal.StatOptions;
 import org.apache.opendal.layer.RetryLayer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -155,6 +157,41 @@ public class HttpTransportTest {
             assertThat(async.read("context-replay.txt").get(10, TimeUnit.SECONDS))
                     .isEqualTo(content);
             assertThat(requestTarget.get()).isEqualTo(URI.create(endpoint + "/context-replay.txt"));
+        }
+    }
+
+    @ParameterizedTest(name = "checksum={0}")
+    @ValueSource(booleans = {true, false})
+    @Timeout(10)
+    void testStatExposesChecksumReturnedByService(boolean hint) throws Exception {
+        final byte[] response = "{\"size\":\"9\",\"crc32c\":\"4waSgw==\",\"md5Hash\":\"JfnnlDI7RTiF9RgfG2JNCw==\"}"
+                .getBytes(StandardCharsets.UTF_8);
+        server.createContext("/storage/v1/b/bucket/o/file", exchange -> {
+            try {
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, response.length);
+                exchange.getResponseBody().write(response);
+            } finally {
+                exchange.close();
+            }
+        });
+        final ServiceConfig.Gcs config = ServiceConfig.Gcs.builder()
+                .endpoint("http://127.0.0.1:" + server.getAddress().getPort())
+                .bucket("bucket")
+                .skipSignature(true)
+                .build();
+        try (final AsyncOperator async = AsyncOperator.of(config);
+                final Operator op = async.blocking()) {
+            final StatOptions options = StatOptions.builder().checksum(hint).build();
+            final Metadata metadata = op.stat("file", options);
+            assertThat(metadata.getContentMd5()).isEqualTo("JfnnlDI7RTiF9RgfG2JNCw==");
+            final Metadata.Checksum checksum = metadata.getChecksum();
+            assertThat(checksum.getAlgorithm()).isEqualTo("crc32c");
+            checksum.getDigest()[0] = 0;
+            assertThat(checksum.getDigest()).containsExactly((byte) 0xe3, (byte) 0x06, (byte) 0x92, (byte) 0x83);
+            assertThat(metadata.toBuilder().build().checksum).isEqualTo(checksum);
+            assertThat(async.stat("file", options).get(5, TimeUnit.SECONDS).getChecksum())
+                    .isEqualTo(checksum);
         }
     }
 

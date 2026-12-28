@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use super::capability;
+use super::checksum;
 use super::core_options::{self, OptionField, OptionKind, OptionsStruct};
 use super::metadata::{self, MetadataKind};
 use super::rustdoc::{
@@ -133,7 +134,6 @@ struct OptionsSpec {
 }
 
 /// Field order and kinds used by the Java constructors and builders.
-/// Checksum support requires Java checksum metadata.
 const JAVA_OPTIONS_FIELDS: &[OptionsSpec] = {
     use OptionKind::*;
 
@@ -233,6 +233,7 @@ const JAVA_OPTIONS_FIELDS: &[OptionsSpec] = {
                 ("override_content_type", OptionString),
                 ("override_cache_control", OptionString),
                 ("override_content_disposition", OptionString),
+                ("checksum", Bool),
             ],
         },
         OptionsSpec {
@@ -379,28 +380,45 @@ fn generate_capability(workspace_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn build_metadata_fields(parsed: Vec<metadata::MetadataField>) -> Result<Vec<MetadataField>> {
-    let mut kinds = HashMap::new();
+fn build_metadata_fields(parsed: Vec<metadata::MetadataAccessor>) -> Result<Vec<MetadataField>> {
+    let mut names = BTreeSet::new();
     for field in &parsed {
-        if kinds.insert(field.name.as_str(), field.kind).is_some() {
+        if !names.insert(field.name.as_str()) {
             bail!(
                 "core Metadata contains duplicate Java field `{}`",
                 field.name
             );
         }
     }
-    for &(name, expected) in LEGACY_10_METADATA_FIELDS {
-        let Some(&kind) = kinds.get(name) else {
+    for &(name, _) in LEGACY_10_METADATA_FIELDS {
+        if !names.contains(name) {
             bail!("core Metadata is missing Java field `{name}`");
-        };
-        if kind != expected {
-            bail!("core Metadata field `{name}` has kind {kind:?}; Java requires {expected:?}");
         }
     }
 
-    Ok(parsed
+    parsed
         .into_iter()
-        .map(|field| {
+        .map(|accessor| {
+            if accessor.name == "checksum" {
+                if accessor.output != syn::parse_quote!(-> Option<Checksum>) {
+                    bail!("Java requires Metadata::checksum to return Option<Checksum>");
+                }
+                return Ok(MetadataField {
+                    rust_name: accessor.name,
+                    camel: "checksum".to_owned(),
+                    doc: "Full-file checksum reported by the service, or {@code null} if unavailable."
+                        .to_owned(),
+                    java_type: "Checksum",
+                    constructor_type: "Checksum",
+                    constructor_value: "checksum".to_owned(),
+                    legacy_expr: "null".to_owned(),
+                    jni_type: "Lorg/apache/opendal/Metadata$Checksum;",
+                    rust_binding: "let checksum = make_checksum(env, metadata.checksum())?;"
+                        .to_owned(),
+                    jni_argument: "JValue::Object(&checksum)".to_owned(),
+                });
+            }
+            let field = accessor.into_field()?;
             let name = field.name.as_str();
             let accessor = format!("metadata.{name}()");
             let (java_type, jni_type, rust_binding, jni_argument, default_expr) = match field.kind {
@@ -466,7 +484,12 @@ fn build_metadata_fields(parsed: Vec<metadata::MetadataField>) -> Result<Vec<Met
             } else {
                 (java_type, camel.clone())
             };
-            let legacy_expr = if LEGACY_10_METADATA_FIELDS.contains(&(name, field.kind)) {
+            let legacy = LEGACY_10_METADATA_FIELDS.iter().find(|&&(key, _)| key == name);
+            let legacy_expr = if let Some(&(_, expected)) = legacy {
+                let kind = field.kind;
+                if kind != expected {
+                    bail!("core Metadata field `{name}` has kind {kind:?}; Java requires {expected:?}");
+                }
                 constructor_value.clone()
             } else {
                 default_expr.to_owned()
@@ -486,7 +509,7 @@ fn build_metadata_fields(parsed: Vec<metadata::MetadataField>) -> Result<Vec<Met
                 }
             };
 
-            MetadataField {
+            Ok(MetadataField {
                 rust_name: field.name,
                 camel,
                 doc,
@@ -497,14 +520,17 @@ fn build_metadata_fields(parsed: Vec<metadata::MetadataField>) -> Result<Vec<Met
                 jni_type,
                 rust_binding,
                 jni_argument,
-            }
+            })
         })
-        .collect())
+        .collect()
 }
 
 fn generate_metadata(workspace_dir: &Path) -> Result<Vec<MetadataField>> {
     let source = workspace_dir.join("rust/core/src/types/metadata.rs");
-    let fields = build_metadata_fields(metadata::parse(&source)?)?;
+    let fields = build_metadata_fields(metadata::parse_accessors(&source)?)?;
+    checksum::check_checksum_variants(&fs::read_to_string(
+        workspace_dir.join("rust/core/src/types/checksum.rs"),
+    )?)?;
 
     let mut env = Environment::new();
     env.add_template_owned(
@@ -525,7 +551,10 @@ fn generate_metadata(workspace_dir: &Path) -> Result<Vec<MetadataField>> {
     ];
     for (template, relative) in outputs {
         let tmpl = env.get_template(template)?;
-        let rendered = tmpl.render(context! { fields => Serde(&fields) })?;
+        let rendered = tmpl.render(context! {
+            fields => Serde(&fields),
+            algorithms => Serde(checksum::CHECKSUM_ALGORITHMS),
+        })?;
         fs::write(workspace_dir.join(relative), format!("{rendered}\n"))?;
     }
 
@@ -847,6 +876,7 @@ fn option_field_javadoc(
             .filter(|paragraph| !paragraph.is_empty())
             .map(render)),
         ("CopyOptions", "source_version")
+        | ("StatOptions", "checksum")
         | ("DeleteOptions", "recursive")
         | ("WriteOptions", "content_language")
         | (_, "version" | "if_match" | "if_none_match" | "if_version_match" | "if_version_not_match"
@@ -1317,7 +1347,7 @@ mod tests {
             ("RenameOptions", "ifNotExists"),
             (
                 "StatOptions",
-                "ifMatch ifNoneMatch ifVersionMatch ifVersionNotMatch ifModifiedSince ifUnmodifiedSince version overrideContentType overrideCacheControl overrideContentDisposition",
+                "ifMatch ifNoneMatch ifVersionMatch ifVersionNotMatch ifModifiedSince ifUnmodifiedSince version overrideContentType overrideCacheControl overrideContentDisposition checksum",
             ),
             ("RestoreOptions", "version ifNotExists"),
             (
@@ -2070,7 +2100,7 @@ mod tests {
                 "Use {@link #startAfter} &amp; {@link Capability#listWithRecursive} ",
                 "or <a href=\"https://example.com/list?a=b&amp;c=d\">the guide</a>. ",
                 "See {@link #glob}, {@link ReadOptions#chunk}, {@code ReadOptions::checksum}, ",
-                "{@link CopyOptions}, {@code ComposeOptions}, {@code Reader::fetch}, and {@code Metadata::checksum}."
+                "{@link CopyOptions}, {@code ComposeOptions}, {@code Reader::fetch}, and {@link Metadata#checksum}."
             )
         );
         assert_eq!(
@@ -2112,7 +2142,10 @@ mod tests {
             ("read", &["result.checksum = false;"]),
             ("reader", &["result.checksum = false;"]),
             ("rename", &[]),
-            ("stat", &["result.checksum = false;"]),
+            (
+                "stat",
+                &["result.checksum = convert::read_bool_field(env, options, \"checksum\")?;"],
+            ),
             ("restore", &[]),
             ("write", &[]),
         ];
@@ -2186,9 +2219,9 @@ mod tests {
         }
     }
 
-    fn core_metadata_fields() -> Vec<metadata::MetadataField> {
+    fn core_metadata_fields() -> Vec<metadata::MetadataAccessor> {
         let source = crate::workspace_dir().join("rust/core/src/types/metadata.rs");
-        metadata::parse(&source).expect("core metadata must parse")
+        metadata::parse_accessors(&source).expect("core metadata must parse")
     }
 
     #[test]
@@ -2212,6 +2245,7 @@ mod tests {
                 "contentDisposition",
                 "version",
                 "userMetadata",
+                "checksum",
             ]
         );
     }
@@ -2230,9 +2264,9 @@ mod tests {
     #[test]
     fn test_metadata_fields_reject_duplicate_field() {
         let mut parsed = core_metadata_fields();
-        parsed.push(metadata::MetadataField {
+        parsed.push(metadata::MetadataAccessor {
             name: "is_deleted".to_owned(),
-            kind: MetadataKind::Bool,
+            output: syn::parse_quote!(-> bool),
             doc: String::new(),
         });
         let err = build_metadata_fields(parsed).unwrap_err();
@@ -2249,7 +2283,7 @@ mod tests {
             .iter_mut()
             .find(|field| field.name == "mode")
             .unwrap()
-            .kind = MetadataKind::U64;
+            .output = syn::parse_quote!(-> u64);
         let err = build_metadata_fields(parsed).unwrap_err();
         assert_eq!(
             err.to_string(),
@@ -2263,11 +2297,14 @@ mod tests {
         let rendered = Environment::new()
             .render_str(
                 &include_str!("java/metadata_rs.j2").replace("\r\n", "\n"),
-                context! { fields => Serde(&fields) },
+                context! {
+                    fields => Serde(&fields),
+                    algorithms => Serde(checksum::CHECKSUM_ALGORITHMS),
+                },
             )
             .unwrap();
         assert!(rendered.contains(
-            "\"(ILjava/lang/Boolean;ZLjava/lang/String;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/time/Instant;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;)V\""
+            "\"(ILjava/lang/Boolean;ZLjava/lang/String;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/time/Instant;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Lorg/apache/opendal/Metadata$Checksum;)V\""
         ));
     }
 

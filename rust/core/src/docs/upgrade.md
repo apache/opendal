@@ -93,6 +93,20 @@ Python 0.49.0 preserves layers added with `.layer()` when copying or
 pickling operators. Upgrade workers first and stop reapplying layers to
 new payloads. See the [Python migration guide](https://github.com/apache/opendal/blob/main/bindings/python/upgrade.md#pickling-and-copying-layered-operators-in-0490).
 
+## Conditional append on Azure Data Lake Storage Gen2
+
+In Rust 0.61, Azdls returns `ConditionNotMatch` when an append with
+`if_not_exists(true)` or `if_none_match("*")` targets an existing file, even
+when it contains data. Use an unconditional append only if appending to an
+existing file is intended.
+
+Azdls rejects append with a concrete ETag in `if_none_match` with
+`Unsupported` before sending a request. Use `if_not_exists(true)` to create a
+new file. If you need to append to a specific revision, coordinate writers
+externally. The create-only condition protects creation alone. A later
+failure can leave an empty file or earlier chunks, and another writer can
+replace the file between creation and append.
+
 ## Remove no-op S3 and OSS config options
 
 The S3 and OSS builders no longer accept `enable_versioning`,

@@ -407,6 +407,26 @@ The
 [`HdfsNative` documentation](https://docs.rs/opendal-service-hdfs-native/latest/opendal_service_hdfs_native/struct.HdfsNative.html)
 describes these rules.
 
+## Use Jiff timestamps directly
+
+Rust 0.61 replaces `opendal::raw::Timestamp` with `opendal::Timestamp`, a
+re-export of `jiff::Timestamp` from Jiff 1. Import it from `opendal` or
+`opendal_core` and remove `.into_inner()`. Metadata and time conditions,
+including presigned operations, use the same type. The path to
+`opendal::raw::PresignedRequest` stays unchanged.
+
+Parsing and constructors return `jiff::Error`. Service implementations can
+use `raw::parse_timestamp(s)` for ISO 8601 responses and
+`.map_err(raw::new_timestamp_error)?` for out-of-range timestamps.
+Use `std::time::SystemTime::try_from(timestamp)` instead of `.into()`
+because the platform may have a narrower range. On `wasm32-unknown-unknown`,
+`raw::SystemTime` is a web clock type. Use `web_time::web::SystemTimeExt` to
+bridge it through `std::time::SystemTime` only for times at or after the Unix epoch.
+
+For protocol dates, replace `timestamp.format_http_date()` with
+`opendal::raw::format_http_date(timestamp)` and `Timestamp::parse_rfc2822(s)`
+with `opendal::raw::parse_rfc2822(s)`. HTTP dates still use whole seconds in GMT.
+
 # Upgrade to v0.60
 
 This guide covers the upgrade from OpenDAL core 0.59.5 to 0.60.0. Bindings and

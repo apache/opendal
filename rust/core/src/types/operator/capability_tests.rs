@@ -288,7 +288,7 @@ async fn test_stat_honors_capability_override() -> Result<()> {
     )
     .await?;
 
-    let timestamp = Timestamp::from_second(1)?;
+    let timestamp = Timestamp::from_second(1).unwrap();
     assert_override_rejects(
         Capability::new()
             .with_stat(true)

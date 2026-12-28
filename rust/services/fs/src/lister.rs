@@ -24,6 +24,7 @@ use opendal_core::EntryMode;
 use opendal_core::ErrorKind;
 use opendal_core::MetadataBuilder;
 use opendal_core::Result;
+use opendal_core::Timestamp;
 use opendal_core::raw::*;
 use tokio::fs::{DirEntry, ReadDir};
 
@@ -439,7 +440,7 @@ impl RawDirEntry {
             EntryMode::DIR => MetadataBuilder::dir(),
             EntryMode::Unknown => MetadataBuilder::unknown(),
         };
-        metadata.last_modified(Timestamp::try_from(last_modified)?);
+        metadata.last_modified(Timestamp::try_from(last_modified).map_err(new_timestamp_error)?);
         Ok(Some(oio::Entry::new(&self.path, metadata.build())))
     }
 }

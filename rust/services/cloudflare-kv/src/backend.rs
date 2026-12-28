@@ -368,7 +368,7 @@ impl Service for CloudflareKvBackend {
             MetadataBuilder::file(metadata.content_length as u64)
         };
         meta.etag(metadata.etag)
-            .last_modified(metadata.last_modified.parse::<Timestamp>()?);
+            .last_modified(parse_timestamp(&metadata.last_modified)?);
 
         Ok(RpStat::new(meta.build()))
     }

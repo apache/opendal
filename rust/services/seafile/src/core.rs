@@ -470,14 +470,14 @@ pub struct DirDetail {
 pub fn parse_dir_detail(dir_detail: DirDetail) -> Result<Metadata> {
     let mut md = MetadataBuilder::dir();
 
-    md.last_modified(dir_detail.mtime.parse::<Timestamp>()?);
+    md.last_modified(parse_timestamp(&dir_detail.mtime)?);
 
     Ok(md.build())
 }
 
 pub fn parse_file_detail(file_detail: FileDetail) -> Result<Metadata> {
     let mut md = MetadataBuilder::file(file_detail.size);
-    md.last_modified(file_detail.last_modified.parse::<Timestamp>()?);
+    md.last_modified(parse_timestamp(&file_detail.last_modified)?);
 
     Ok(md.build())
 }

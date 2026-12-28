@@ -96,7 +96,7 @@ impl oio::PositionRead for FsReader {
 
             if if_modified_since.is_some() || if_unmodified_since.is_some() {
                 let modified = metadata.modified().map_err(new_std_io_error)?;
-                let modified = Timestamp::try_from(modified)?;
+                let modified = Timestamp::try_from(modified).map_err(new_timestamp_error)?;
                 if if_modified_since.is_some_and(|since| modified <= since) {
                     return Err(Error::new(
                         ErrorKind::ConditionNotMatch,

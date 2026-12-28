@@ -578,7 +578,7 @@ mod tests {
     #[tokio::test]
     async fn conditional_stat_enforces_conjunction_on_200_ok() -> Result<()> {
         const LM: &str = "Thu, 01 Jan 1970 00:00:00 GMT";
-        let epoch = Timestamp::from_second(0)?;
+        let epoch = Timestamp::UNIX_EPOCH;
         let with_hdrs =
             |lm, etag| op_with_status(StatusCode::OK, lm, etag, Arc::new(Mutex::new(0)));
 
@@ -609,7 +609,7 @@ mod tests {
             let res = with_hdrs(lm, Some("\"e1\""))
                 .stat_with("f")
                 .if_match("\"e1\"")
-                .if_unmodified_since(Timestamp::from_millisecond(cutoff_ms)?)
+                .if_unmodified_since(Timestamp::from_millisecond(cutoff_ms).unwrap())
                 .await;
             assert_eq!(res.as_ref().err().map(Error::kind), expected);
         }
@@ -662,7 +662,7 @@ mod tests {
             let op = with_hdrs(lm, etag);
             let mut fut = op
                 .stat_with("f")
-                .if_modified_since(Timestamp::from_millisecond(cutoff_ms)?);
+                .if_modified_since(Timestamp::from_millisecond(cutoff_ms).unwrap());
             if let Some(inm) = inm {
                 fut = fut.if_none_match(inm);
             }

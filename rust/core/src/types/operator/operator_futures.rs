@@ -618,7 +618,7 @@ impl<F: Future<Output = Result<Buffer>>> FutureRead<F> {
     ///
     /// ```
     /// # use opendal_core::Result;
-    /// use jiff::Timestamp;
+    /// use opendal_core::Timestamp;
     /// use opendal_core::Operator;
     /// # async fn test(op: Operator, time: Timestamp) -> Result<()> {
     /// let mut metadata = op.read_with("path/to/file").if_modified_since(time).await?;
@@ -636,7 +636,7 @@ impl<F: Future<Output = Result<Buffer>>> FutureRead<F> {
     ///
     /// ```
     /// # use opendal_core::Result;
-    /// use jiff::Timestamp;
+    /// use opendal_core::Timestamp;
     /// use opendal_core::Operator;
     /// # async fn test(op: Operator, time: Timestamp) -> Result<()> {
     /// let mut metadata = op
@@ -810,7 +810,7 @@ impl<F: Future<Output = Result<Reader>>> FutureReader<F> {
     ///
     /// ```
     /// # use opendal_core::Result;
-    /// use jiff::Timestamp;
+    /// use opendal_core::Timestamp;
     /// use opendal_core::Operator;
     /// # async fn test(op: Operator, time: Timestamp) -> Result<()> {
     /// let mut r = op
@@ -831,7 +831,7 @@ impl<F: Future<Output = Result<Reader>>> FutureReader<F> {
     ///
     /// ```
     /// # use opendal_core::Result;
-    /// use jiff::Timestamp;
+    /// use opendal_core::Timestamp;
     /// use opendal_core::Operator;
     /// # async fn test(op: Operator, time: Timestamp) -> Result<()> {
     /// let mut r = op

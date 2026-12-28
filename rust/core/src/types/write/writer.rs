@@ -515,6 +515,7 @@ mod tests {
     use crate::OperationContext;
     use crate::Operator;
     use crate::Result;
+    use crate::Timestamp;
     use crate::options;
     use crate::raw::*;
     use crate::services;

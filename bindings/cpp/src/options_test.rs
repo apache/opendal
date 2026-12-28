@@ -26,6 +26,7 @@ use std::collections::HashMap;
 
 use opendal::BytesRange;
 use opendal::MetadataBuilder;
+use opendal::Timestamp;
 use opendal::options::ComposeOptions;
 use opendal::options::ComposeSourceOptions;
 use opendal::options::CopyOptions;
@@ -38,7 +39,6 @@ use opendal::options::RenameOptions;
 use opendal::options::RestoreOptions;
 use opendal::options::StatOptions;
 use opendal::options::WriteOptions;
-use opendal::raw::Timestamp;
 
 use crate::options::ffi;
 

@@ -261,7 +261,7 @@ impl Service for DropboxBackend {
                 // FYI: https://www.dropbox.com/developers/documentation/http/documentation#files-get_metadata
                 if entry_mode == EntryMode::FILE {
                     let date_utc_last_modified =
-                        decoded_response.client_modified.parse::<Timestamp>()?;
+                        parse_timestamp(&decoded_response.client_modified)?;
                     metadata.last_modified(date_utc_last_modified);
                 }
                 Ok(RpStat::new(metadata.build()))

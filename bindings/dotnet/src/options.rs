@@ -775,7 +775,7 @@ mod tests {
     use std::ffi::{CStr, CString};
     use std::ptr;
 
-    use opendal::raw::Timestamp;
+    use opendal::Timestamp;
 
     use super::*;
 

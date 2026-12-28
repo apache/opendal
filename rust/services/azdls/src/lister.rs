@@ -124,7 +124,7 @@ impl oio::PageList for AzdlsLister {
                     meta.etag(format!("\"{etag}\""));
                 }
             }
-            meta.last_modified(Timestamp::parse_rfc2822(&object.last_modified)?);
+            meta.last_modified(parse_rfc2822(&object.last_modified)?);
 
             let mut path = build_relative_path(&self.core.root, &object.name);
             if mode.is_dir() {

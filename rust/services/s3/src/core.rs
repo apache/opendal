@@ -664,10 +664,10 @@ impl S3Core {
         }
 
         if let Some(if_modified_since) = args.if_modified_since() {
-            req = req.header(IF_MODIFIED_SINCE, if_modified_since.format_http_date());
+            req = req.header(IF_MODIFIED_SINCE, format_http_date(if_modified_since));
         }
         if let Some(if_unmodified_since) = args.if_unmodified_since() {
-            req = req.header(IF_UNMODIFIED_SINCE, if_unmodified_since.format_http_date());
+            req = req.header(IF_UNMODIFIED_SINCE, format_http_date(if_unmodified_since));
         }
 
         // Set request payer header if enabled.
@@ -743,11 +743,11 @@ impl S3Core {
         }
 
         if let Some(if_modified_since) = args.if_modified_since() {
-            req = req.header(IF_MODIFIED_SINCE, if_modified_since.format_http_date());
+            req = req.header(IF_MODIFIED_SINCE, format_http_date(if_modified_since));
         }
 
         if let Some(if_unmodified_since) = args.if_unmodified_since() {
-            req = req.header(IF_UNMODIFIED_SINCE, if_unmodified_since.format_http_date());
+            req = req.header(IF_UNMODIFIED_SINCE, format_http_date(if_unmodified_since));
         }
 
         // Set request payer header if enabled.
@@ -1401,13 +1401,13 @@ impl S3Core {
         if let Some(v) = input.if_modified_since {
             req = req.header(
                 constants::X_AMZ_COPY_SOURCE_IF_MODIFIED_SINCE,
-                v.format_http_date(),
+                format_http_date(v),
             );
         }
         if let Some(v) = input.if_unmodified_since {
             req = req.header(
                 constants::X_AMZ_COPY_SOURCE_IF_UNMODIFIED_SINCE,
-                v.format_http_date(),
+                format_http_date(v),
             );
         }
 

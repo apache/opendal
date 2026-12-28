@@ -100,7 +100,7 @@ impl Identity {
                 Tier::Modified,
                 digest([
                     b"modified",
-                    &modified.into_inner().as_nanosecond().to_be_bytes()[..],
+                    &modified.as_nanosecond().to_be_bytes()[..],
                     &metadata.content_length().to_be_bytes()[..],
                 ]),
             )

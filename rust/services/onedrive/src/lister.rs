@@ -147,7 +147,7 @@ impl oio::PageList for OneDriveLister {
                 MetadataBuilder::dir()
             };
             meta.etag(drive_item.e_tag);
-            let last_modified = drive_item.last_modified_date_time.parse::<Timestamp>()?;
+            let last_modified = parse_timestamp(&drive_item.last_modified_date_time)?;
             meta.last_modified(last_modified);
             let meta = meta.build();
 
@@ -167,8 +167,7 @@ impl oio::PageList for OneDriveLister {
 
                 for (index, version) in versions.into_iter().enumerate() {
                     let mut version_meta = MetadataBuilder::file(version.size.max(0) as u64);
-                    version_meta
-                        .last_modified(version.last_modified_date_time.parse::<Timestamp>()?);
+                    version_meta.last_modified(parse_timestamp(&version.last_modified_date_time)?);
                     version_meta.version(&version.id);
                     version_meta.is_current(Some(index == 0));
 

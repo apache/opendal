@@ -111,7 +111,7 @@ fn item_metadata(path: &str, item: FolderItem) -> Result<Metadata> {
         meta.content_type(v);
     }
     if let Some(v) = item.last_modified {
-        meta.last_modified(Timestamp::parse_rfc2822(&v)?);
+        meta.last_modified(parse_rfc2822(&v)?);
     }
 
     Ok(meta.build())

@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use tokio::sync::Mutex;
 
-use opendal_core::raw::Timestamp;
+use opendal_core::Timestamp;
 use opendal_core::{Metadata, Operator};
 
 use crate::flight::Flights;

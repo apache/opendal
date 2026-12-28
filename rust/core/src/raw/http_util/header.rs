@@ -45,6 +45,7 @@ use crate::ErrorKind;
 use crate::Metadata;
 use crate::MetadataBuilder;
 use crate::Result;
+use crate::Timestamp;
 use crate::raw::*;
 
 /// Parse redirect location from header map
@@ -111,7 +112,7 @@ pub fn parse_last_modified(headers: &HeaderMap) -> Result<Option<Timestamp>> {
 /// RFC 9110 Section 5.6.7 requires recipients to accept the IMF-fixdate
 /// format as well as the obsolete RFC 850 and asctime formats.
 fn parse_http_date(s: &str) -> Result<Timestamp> {
-    let err = match Timestamp::parse_rfc2822(s) {
+    let err = match parse_rfc2822(s) {
         Ok(ts) => return Ok(ts),
         Err(err) => err,
     };
@@ -123,7 +124,7 @@ fn parse_http_date(s: &str) -> Result<Timestamp> {
             .and_then(|tm| tm.to_datetime())
             .and_then(|dt| jiff::tz::Offset::UTC.to_timestamp(dt))
         {
-            return Ok(ts.into());
+            return Ok(ts);
         }
     }
 
@@ -147,7 +148,6 @@ pub fn parse_retry_after(headers: &HeaderMap, now: Timestamp) -> Option<Duration
     let delay = if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
         Duration::from_secs(value.parse().ok()?)
     } else {
-        let now = now.into_inner();
         let (retry_at, retry_leap_second) = parse_retry_after_date(value, now)?;
         let (response_date, response_leap_second) = single_value(DATE)
             .and_then(|value| parse_retry_after_date(value, now))
@@ -162,7 +162,7 @@ pub fn parse_retry_after(headers: &HeaderMap, now: Timestamp) -> Option<Duration
     (!delay.is_zero()).then_some(delay)
 }
 
-fn parse_retry_after_date(value: &str, now: jiff::Timestamp) -> Option<(jiff::Timestamp, bool)> {
+fn parse_retry_after_date(value: &str, now: Timestamp) -> Option<(Timestamp, bool)> {
     const RFC850: &str = "%A, %d-%b-%y %T GMT";
     let format = match value.find(',') {
         Some(3) => "%a, %d %b %Y %T GMT",

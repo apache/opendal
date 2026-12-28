@@ -112,7 +112,9 @@ impl LakefsListResponse {
             };
 
             if status.mtime != 0 {
-                meta.last_modified(Timestamp::from_second(status.mtime)?);
+                meta.last_modified(
+                    Timestamp::from_second(status.mtime).map_err(new_timestamp_error)?,
+                );
             }
 
             ctx.entries.push_back(oio::Entry::new(

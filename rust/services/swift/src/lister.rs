@@ -129,7 +129,7 @@ impl oio::PageList for SwiftLister {
                     if !last_modified.ends_with('Z') {
                         last_modified.push('Z');
                     }
-                    meta.last_modified(last_modified.parse::<Timestamp>()?);
+                    meta.last_modified(parse_timestamp(&last_modified)?);
 
                     if let Some(content_type) = content_type {
                         meta.content_type(content_type.as_str());

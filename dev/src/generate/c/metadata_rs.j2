@@ -225,7 +225,7 @@ impl opendal_metadata {
     pub extern "C" fn {{ a.c_function }}(&self) -> i64 {
         match self.deref().{{ a.name }}() {
             None => -1,
-            Some(time) => time.into_inner().as_millisecond(),
+            Some(time) => time.as_millisecond(),
         }
     }
 {%- elif a.kind == "option_user_metadata" %}

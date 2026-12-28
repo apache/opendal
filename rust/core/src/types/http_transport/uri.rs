@@ -154,6 +154,11 @@ fn redact_uri(value: &str) -> String {
                     | "authorization"
                     | "awsaccesskeyid"
                     | "client_secret"
+                    | "continuation-token"
+                    | "marker"
+                    | "key-marker"
+                    | "version-id-marker"
+                    | "start-after"
                     | "delegation"
                     | "googleaccessid"
                     | "id_token"
@@ -208,6 +213,11 @@ mod tests {
         for key in [
             "access_token",
             "client_secret",
+            "continuation-token",
+            "marker",
+            "key-marker",
+            "version-id-marker",
+            "start-after",
             "delegation",
             "id_token",
             "Policy",

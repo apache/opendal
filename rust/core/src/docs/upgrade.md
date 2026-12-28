@@ -1,5 +1,18 @@
 # Unreleased
 
+## Forward list checkpoints in custom services and layers
+
+In Rust 0.61, direct implementations of `raw::oio::ListDyn` must implement
+`resume_token_dyn(&self) -> Result<Option<String>>`. Implementations of
+`raw::oio::List` inherit an `Unsupported` default. Transparent wrappers should
+forward `resume_token()` to the inner lister. Clear `list_with_resume_token`
+if a layer replaces listing and cannot restore the position.
+
+Existing `ListOptions::default()` calls need no changes. To resume, pass a
+saved `Lister::resume_token()` value in `ListOptions::resume_token` and omit
+`start_after`. Check the effective capability first. S3 supports this for
+general-purpose buckets with no `provider` set, including version listings.
+
 ## Consolidate S3 providers in 0.61
 
 Replace the following standalone schemes, `services-<scheme>` features,

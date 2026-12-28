@@ -266,6 +266,10 @@ impl CompleteLister {
 }
 
 impl oio::List for CompleteLister {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         let entry = match self.pending.as_ref() {
             Some(entry) => entry,

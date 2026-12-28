@@ -53,7 +53,7 @@ internal struct OpenDALReadBuffer
     /// The number of bytes copied; 0 when the offset is at or past the end of the
     /// payload or when there is no payload.
     /// </returns>
-    /// <exception cref="OpenDALException">The native copy fails.</exception>
+    /// <exception cref="OpenDALPanicException">The native copy panics.</exception>
     public readonly unsafe int CopyTo(nuint sourceOffset, Span<byte> destination)
     {
         if (Handle == IntPtr.Zero || destination.Length == 0)

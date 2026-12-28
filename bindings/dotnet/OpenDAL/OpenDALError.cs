@@ -47,6 +47,16 @@ public struct OpenDALError
     /// Gets whether this payload represents an error.
     /// </summary>
     public readonly bool IsError => HasError != 0;
+
+    /// <summary>
+    /// Creates the exception that reports this error.
+    /// </summary>
+    internal readonly Exception ToException()
+    {
+        return Code == OpenDALPanicException.NativeCode
+            ? new OpenDALPanicException(Utilities.ReadUtf8(Message))
+            : new OpenDALException(this);
+    }
 }
 
 /// <summary>

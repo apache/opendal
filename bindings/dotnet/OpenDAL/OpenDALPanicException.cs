@@ -24,20 +24,21 @@ namespace OpenDAL;
 /// indicates a bug instead of a storage error.
 /// </summary>
 /// <remarks>
-/// <see cref="OpenDALException.Code"/> is <see cref="ErrorCode.Unexpected"/>.
-/// Create a new operator with its constructor before continuing, since a layered
-/// or duplicated operator shares the service that panicked. Check the state of
-/// storage, since the failed operation may have already made changes. The native
-/// library writes the location of the panic to standard error.
+/// This type does not derive from <see cref="OpenDALException"/>, so that code that
+/// retries storage errors does not retry a panic. The failed operation may have
+/// already made changes, so check the state of storage. Create a new operator with
+/// its constructor before continuing, since a layered or duplicated operator shares
+/// the service that panicked. The native library writes the location of the panic to
+/// standard error.
 /// </remarks>
-public sealed class OpenDALPanicException : OpenDALException
+public sealed class OpenDALPanicException : Exception
 {
     /// <summary>
     /// Native error code for a panic. It is not part of <see cref="ErrorCode"/>.
     /// </summary>
     internal const int NativeCode = -1;
 
-    internal OpenDALPanicException(OpenDALError error) : base(error)
+    internal OpenDALPanicException(string message) : base(message)
     {
     }
 }

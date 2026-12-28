@@ -44,8 +44,10 @@ public sealed class OpenDALExceptionTest
             Operator.ToValueOrThrowAndRelease<OpenDALWriteBuffer, OpenDALWriteResult>(
                 NativeMethods.write_buffer_create(nuint.MaxValue)));
 
-        Assert.Equal(ErrorCode.Unexpected, error.Code);
         Assert.StartsWith("native code panicked: ", error.Message);
+
+        // Code that catches and retries storage errors must not catch a panic.
+        Assert.IsNotAssignableFrom<OpenDALException>(error);
     }
 
     [Fact]

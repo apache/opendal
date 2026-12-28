@@ -329,6 +329,37 @@ public sealed class NativePanicTest
         }
     }
 
+    [Fact(Timeout = 30_000)]
+    public async Task PanickedCopy_LeavesNoPartialObjectAfterAbort()
+    {
+        using var op = CreatePanickingOperator(out var inner);
+        using var _ = inner;
+        inner.Write("panic", [1, 2, 3]);
+
+        await Assert.ThrowsAsync<OpenDALPanicException>(Copy);
+
+        Assert.False(inner.Exists("copy"));
+
+        // The upgrade guide recommends this cleanup. Disposing the open write
+        // stream without it would commit the header.
+        async Task Copy()
+        {
+            await using var reader = op.OpenReadStream("panic");
+            await using var writer = op.OpenWriteStream("copy");
+            try
+            {
+                await writer.WriteAsync("header"u8.ToArray(), CT);
+                await reader.CopyToAsync(writer, CT);
+                await writer.CompleteAsync(CT);
+            }
+            catch
+            {
+                await writer.AbortAsync();
+                throw;
+            }
+        }
+    }
+
     [Fact]
     public async Task PanickedChunk_FailsTheWholeConcurrentRead()
     {
@@ -390,7 +421,6 @@ public sealed class NativePanicTest
 
     private static void AssertPanic(OpenDALPanicException error, string operation)
     {
-        Assert.Equal(ErrorCode.Unexpected, error.Code);
         Assert.Equal($"native code panicked: panic during {operation}", error.Message);
     }
 

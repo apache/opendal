@@ -22,6 +22,10 @@ namespace OpenDAL;
 /// <summary>
 /// Exception thrown when an OpenDAL native call returns an error.
 /// </summary>
+/// <remarks>
+/// A native call that panics throws <see cref="OpenDALPanicException"/> instead. A
+/// handler for this type does not catch it.
+/// </remarks>
 public class OpenDALException : Exception
 {
     /// <summary>
@@ -45,16 +49,6 @@ public class OpenDALException : Exception
         }
 
         Code = parsed;
-    }
-
-    /// <summary>
-    /// Creates the exception that matches a native error payload.
-    /// </summary>
-    internal static OpenDALException FromError(OpenDALError error)
-    {
-        return error.Code == OpenDALPanicException.NativeCode
-            ? new OpenDALPanicException(error)
-            : new OpenDALException(error);
     }
 
     private static bool TryParse(int value, out ErrorCode result)

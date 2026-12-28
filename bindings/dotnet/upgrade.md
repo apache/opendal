@@ -8,15 +8,22 @@ read options layout changed.
 
 ## Native panics
 
-A native panic that reaches the binding now throws `OpenDALPanicException`, a
-subclass of `OpenDALException` whose `Code` is `ErrorCode.Unexpected`. Release
-builds previously terminated the process.
+A native panic that reaches the binding now throws `OpenDALPanicException`.
+Release builds previously terminated the process. The exception derives from
+`Exception`, not from `OpenDALException`, and has no `Code`.
 
-Existing handlers for `OpenDALException` now also receive panics. Exclude
-`OpenDALPanicException` from your own retries. See
+Handlers for `OpenDALException` do not receive this exception, so code that
+retries storage errors does not repeat an operation that panicked. That operation
+may have already taken effect.
+Do not retry `OpenDALPanicException` in handlers that catch every exception.
+
+Cleanup that catches only `OpenDALException` does not run after a panic. For
+example, if reading the source of a copy panics, disposing the write stream commits
+a partial object unless you abort the stream first. Run such cleanup for
+`OpenDALPanicException` too. See
 [Native panics](https://opendal.apache.org/docs/bindings/dotnet/production#native-panics)
-for how to continue after a panic and for the panics that do not throw this
-exception.
+for an example, for how to continue after a panic, and for the panics that do not
+throw this exception.
 
 Rebuild and deploy the managed assembly and native library together: the native
 functions that read a buffer now return a result that carries an error.

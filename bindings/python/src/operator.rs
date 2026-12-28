@@ -412,6 +412,19 @@ fn migrate_pickled_s3_preset(
     };
     let uri = ocore::OperatorUri::new(base, map).map_err(format_pyerr)?;
     let mut options = uri.options().clone();
+    // The old configs decoded empty optional values as None. Apply that rule
+    // after keyword arguments override the URI and before choosing defaults.
+    for key in [
+        "endpoint",
+        "region",
+        "location",
+        "datacenter",
+        "enable_virtual_host_style",
+    ] {
+        if options.get(key).is_some_and(String::is_empty) {
+            options.remove(key);
+        }
+    }
     if let Some(bucket) = uri.name() {
         options.insert("bucket".into(), bucket.into());
     }
@@ -484,18 +497,17 @@ fn migrate_pickled_s3_preset(
                 "neon" | "tos-s3" => {
                     if scheme == "neon"
                         && !options.contains_key("region")
-                        && let Some(endpoint) = options
-                            .get("endpoint")
-                            .filter(|v| v.starts_with("https://"))
+                        && let Some(endpoint) = options.get("endpoint")
                     {
                         let endpoint =
-                            ocore::OperatorUri::new(endpoint, []).map_err(format_pyerr)?;
-                        if let Some(region) = endpoint
-                            .name()
-                            .and_then(|host| host.strip_suffix(".aws.neon.tech"))
-                            .and_then(|host| host.split_once(".storage."))
-                            .and_then(|(_, suffix)| suffix.split_once('.'))
-                            .map(|(_, region)| region)
+                            ocore::raw::parse_http_endpoint_url(endpoint).map_err(format_pyerr)?;
+                        if endpoint.scheme() == "https"
+                            && let Some(region) = endpoint
+                                .host_str()
+                                .and_then(|host| host.strip_suffix(".aws.neon.tech"))
+                                .and_then(|host| host.split_once(".storage."))
+                                .and_then(|(_, suffix)| suffix.split_once('.'))
+                                .map(|(_, region)| region)
                         {
                             options.insert("region".into(), region.into());
                         }

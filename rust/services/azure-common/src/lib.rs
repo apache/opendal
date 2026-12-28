@@ -172,7 +172,7 @@ fn parse_connection_string(conn_str: &str) -> Result<HashMap<String, String>> {
                 ErrorKind::ConfigInvalid,
                 "Invalid connection string, expected '=' in field",
             ))?;
-            Ok((key.to_string(), value.to_string()))
+            Ok((key.trim().to_string(), value.trim().to_string()))
         })
         .collect()
 }
@@ -211,7 +211,11 @@ fn collect_blob_development_config(
         .unwrap_or(AZURITE_DEFAULT_BLOB_URI.to_string());
 
     Some(DevelopmentStorageConfig {
-        endpoint: format!("{development_proxy_uri}/{account_name}"),
+        endpoint: format!(
+            "{}/{}",
+            development_proxy_uri.trim_end_matches('/'),
+            account_name
+        ),
         account_name,
         account_key,
     })
@@ -489,6 +493,15 @@ mod tests {
                     ..Default::default()
                 }),
             ),
+            ("development storage with custom uri trailing slash",
+                (AzureStorageService::Blob, "UseDevelopmentStorage=true;DevelopmentStorageProxyUri=http://127.0.0.1:12345/"),
+                Some(AzureStorageConfig {
+                    endpoint: Some("http://127.0.0.1:12345/devstoreaccount1".to_string()),
+                    account_name: Some("devstoreaccount1".to_string()),
+                    account_key: Some("Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==".to_string()),
+                    ..Default::default()
+                }),
+            ),
             ("unknown key is ignored",
                 (AzureStorageService::Blob, "SomeUnknownKey=123;BlobEndpoint=https://testaccount.blob.core.windows.net/"),
                 Some(AzureStorageConfig{
@@ -513,6 +526,14 @@ mod tests {
                     account_name: Some("testaccount".to_string()),
                     account_key: Some("testkey".to_string()),
                     endpoint: Some("https://testaccount.blob.core.windows.net".to_string()),
+                    ..Default::default()
+                }),
+            ),
+            ("spaces around equals",
+                (AzureStorageService::Blob, "AccountName = testaccount; AccountKey = testkey"),
+                Some(AzureStorageConfig {
+                    account_name: Some("testaccount".to_string()),
+                    account_key: Some("testkey".to_string()),
                     ..Default::default()
                 }),
             ),

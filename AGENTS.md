@@ -31,6 +31,7 @@ policy.
   explicit authorization from an accountable human contributor or maintainer.
   Do not take unsolicited public actions or claim to speak on behalf of the
   OpenDAL PMC.
+- Do not open Proposals on your own. A proposal starts from a human contributor or maintainer who wants community input on an open question. Implement a direction that is already decided as a pull request, with a breaking-change declaration when needed, instead of opening a Discussion to announce it or seek approval.
 - Clearly identify AI-authored comments, triage notes, and reviews as
   AI-generated, including when posting under a contributor's or committer's
   personal GitHub account.
@@ -189,7 +190,8 @@ rustdoc.
   whole. Do not present Rust implementation detail as cross-language behavior,
   and do not claim every binding exposes a feature (layers, builders,
   concurrency controls) unless the bindings demonstrate it.
-- Design proposals live in
+- See [Design Proposals](CONTRIBUTING.md#design-proposals) for when to open
+  a proposal. Design proposals live in
   [GitHub Discussions (Proposals)](https://github.com/apache/opendal/discussions/categories/proposals)
   (mirrored to `dev@opendal.apache.org`), not as immutable files in `main`.
   Update `DESIGN.md` and `rust/core/src/docs/specs/` in the same pull request

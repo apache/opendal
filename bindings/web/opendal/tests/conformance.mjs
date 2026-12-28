@@ -1,0 +1,105 @@
+// Licensed to the Apache Software Foundation (ASF) under one
+// or more contributor license agreements.  See the NOTICE file
+// distributed with this work for additional information
+// regarding copyright ownership.  The ASF licenses this file
+// to you under the Apache License, Version 2.0 (the
+// "License"); you may not use this file except in compliance
+// with the License.  You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+import { OperatorRegistry, memory } from "../dist/index.js";
+
+function check(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+async function rejects(promise, kind) {
+  try {
+    await promise;
+  } catch (error) {
+    if (kind === "AbortError" ? error.name === kind : error.kind === kind) return;
+    throw error;
+  }
+  throw new Error("Expected " + kind);
+}
+
+const budget = { maxSingleWriteBytes: 131072n };
+
+export async function conformance(registry) {
+  const op = await registry.load("memory://");
+  const sibling = await registry.load("MEMORY");
+  try {
+    const data = new Uint8Array([0, 255, 2, 3]);
+    const written = await op.write("/a//./b", data, budget);
+    data.fill(42);
+    check(written.contentLength === 4n && !op.capability().writeCanMulti, "single write");
+    check((await op.stat("a/b")).contentLength === 4n, "normalized path");
+    await rejects(sibling.stat("a/b"), "NotFound");
+    await rejects(op.write("a/b", data, { maxSingleWriteBytes: 3n }), "ConfigInvalid");
+    const range = await op.readStream("a/b", { range: { kind: "forward", offset: 1n, size: 9n } });
+    check(
+      range.rangeOffset === 1n && range.size === 3n && range.metadata.contentLength === 4n,
+      "range metadata",
+    );
+    const first = await range.stream.getReader().read();
+    check(String(first.value) === "255,2,3", "bounded read through EOF");
+    first.value.fill(0);
+    const suffix = await op.readStream("a/b", { range: { kind: "suffix", length: 2n ** 60n } });
+    check(
+      String(new Uint8Array(await new Response(suffix.stream).arrayBuffer())) === "0,255,2,3",
+      "short suffix and snapshot",
+    );
+    await rejects(
+      op.readStream("a/b", { range: { kind: "forward", offset: 4n, size: 1n } }),
+      "RangeNotSatisfied",
+    );
+
+    const controller = new AbortController();
+    const signal = controller.signal;
+    const pending = op.write("a/b", data, { ...budget, signal });
+    controller.abort();
+    await rejects(pending, "AbortError");
+    const unchanged = await op.readStream("a/b");
+    check(
+      String(new Uint8Array(await new Response(unchanged.stream).arrayBuffer())) === "0,255,2,3",
+      "aborted overwrite",
+    );
+    await op.write("a/b", new Uint8Array(131072).fill(7), budget);
+    const abort = new AbortController();
+    const a = await op.readStream("a/b", { signal: abort.signal });
+    const b = await op.readStream("a/b");
+    const reader = a.stream.getReader();
+    check((await reader.read()).value[0] === 7, "first chunk");
+    abort.abort();
+    await rejects(reader.read(), "AbortError");
+    const cancelled = await op.readStream("a/b");
+    await cancelled.stream.cancel();
+    check((await cancelled.stream.getReader().read()).done, "cancelled stream closed");
+    await op.delete("a/b");
+    await op.delete("a/b");
+    await rejects(op.stat("a/b"), "NotFound");
+    const bytes = new Uint8Array(await new Response(b.stream).arrayBuffer());
+    check(
+      bytes.length === 131072 && bytes.every((byte) => byte === 7),
+      "independent sibling snapshot",
+    );
+  } finally {
+    await op[Symbol.asyncDispose]();
+    await sibling[Symbol.asyncDispose]();
+  }
+  await rejects(op.stat("a/b"), "Unexpected");
+}
+
+export function memoryRegistry() {
+  const registry = new OperatorRegistry();
+  registry.register(memory);
+  return registry;
+}

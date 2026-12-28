@@ -6,6 +6,10 @@ configuration to the operator registry. Each build and binding determines
 which entry points it exposes and which services, context providers, and layers
 it registers.
 
+When a registry accepts several scheme aliases in one registration, it
+installs them atomically. If registration fails, all previous mappings remain
+unchanged and none of the new aliases take effect.
+
 ## Keys and precedence
 
 OpenDAL lowercases ASCII letters in option keys. It decodes URI query keys and

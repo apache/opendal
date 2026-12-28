@@ -12,13 +12,18 @@ OpenDAL separates storage access into explicit layers of ownership so each conce
 | `opendal` facade | Re-exporting core, feature-gated wiring of services and layers, and opt-in process defaults | Core storage semantics and backend protocol logic |
 | Services (`rust/services/*`) | Provider protocols, request construction, response and error parsing, native limits, and typed builders and configs | Shared path normalization, capability gating, credential chains, and request-signing algorithms |
 | Layers (`rust/layers/*`) | Independently composable cross-cutting policy over operations and runtime resources | Provider-specific protocol quirks |
-| Transports & Executors | Concrete HTTP client and task-spawning adapters behind core transport and executor traits | Storage semantics |
+| Transports & Executors | Concrete HTTP client and task-spawning adapters behind core transport and executor traits, including `rust/http-transports/web/` and `rust/executors/web/` | Storage semantics |
+| Web binding (`bindings/web/`) | Package registration, request-scoped adapters, Web Streams and the standalone JavaScript memory service | Provider protocols and Rust service configuration parsing |
 | Bindings (`bindings/*`) | Target-language idiomatic APIs, native types, and resource lifecycles over the Rust core | Divergent storage contracts |
 
 - Authentication, credential chains, profile and environment loading, and request signing belong to `reqsign`. Services only wire in what `reqsign` provides and never re-implement credential discovery, token exchange, or signing locally.
 - `opendal::*` is the public API surface; `opendal::raw::*` is the internal extension seam for service and layer authors. Public APIs must never expose `raw` types directly.
 - Object storage workloads guide core representations and optimizations, while leaving room for file systems, key-value stores, and databases to execute the same operations cleanly.
 - Assign behavior to the narrowest boundary that owns it: shared storage semantics to core, provider protocols and limits to the service, reusable policy to a layer, and language conventions to the binding.
+
+The Web registry shares package loading across aliases. Each load creates a new service instance and adapter so request state stays local. The Web transport keeps an abort guard with each request and its response body until EOF. Dropping either early aborts that request alone.
+
+The target packaging model for known Web backends is a single trimmed Wasm module with unmodified wasm-bindgen glue. A panic can leave asynchronous calls unsettled. Applications that need fault isolation must discard the affected Worker or isolate.
 
 ## Core Primitives and Composition Topology
 

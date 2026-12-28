@@ -60,9 +60,15 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
             }
         }
         if cap.list_with_recursive() {
-            tests.extend(async_trials!(op, test_remove_all_basic));
+            tests.extend(async_trials!(
+                op,
+                test_delete_recursive_preserves_sibling_prefixes
+            ));
             if op.info().hints().file_and_dir_coexist() {
-                tests.extend(async_trials!(op, test_remove_all_with_prefix_exists));
+                tests.extend(async_trials!(
+                    op,
+                    test_delete_recursive_with_existing_prefix_object
+                ));
             }
         }
         if cap.delete_with_if_match() {
@@ -215,8 +221,7 @@ pub async fn test_delete_stream(op: Operator) -> Result<()> {
 }
 
 /// Remove a directory and its descendants without deleting sibling prefixes.
-#[allow(deprecated)]
-pub async fn test_remove_all_basic(op: Operator) -> Result<()> {
+pub async fn test_delete_recursive_preserves_sibling_prefixes(op: Operator) -> Result<()> {
     #[cfg(feature = "services-hf")]
     {
         if op.info().scheme() == services::HF_SCHEME {
@@ -237,7 +242,7 @@ pub async fn test_remove_all_basic(op: Operator) -> Result<()> {
     }
 
     assert!(op.exists(&directory).await?, "{directory} should exist");
-    op.remove_all(&directory).await?;
+    op.delete_with(&directory).recursive(true).await?;
 
     // COS ListObjects is eventually consistent after deletes, so the removed
     // directory can stay visible to existence checks that list its prefix.
@@ -258,13 +263,13 @@ pub async fn test_remove_all_basic(op: Operator) -> Result<()> {
     Ok(())
 }
 
-/// Remove all under a prefix, while the prefix itself is also an object.
+/// Recursively delete descendants when the prefix itself is also an object.
 ///
 /// This test requires flat key storage where a path can be both a file
 /// and a directory prefix simultaneously (e.g., S3). Services with real
 /// directory semantics (e.g., git-based repos) cannot support this
 /// because a path cannot be both a file and a directory.
-pub async fn test_remove_all_with_prefix_exists(op: Operator) -> Result<()> {
+pub async fn test_delete_recursive_with_existing_prefix_object(op: Operator) -> Result<()> {
     #[cfg(feature = "services-hf")]
     {
         if op.info().scheme() == services::HF_SCHEME {

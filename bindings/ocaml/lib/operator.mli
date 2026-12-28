@@ -322,22 +322,15 @@ val rename :
     | Error err -> printf "Error: %s\n" err
     ]} *)
 
-val delete : Opendal_core.Operator.operator -> string -> (unit, string) result
-(** [delete operator path] deletes the file at the given path.
-
-    @param operator The blocking operator
-    @param path File path to delete
-
-    Notes:
-    - Succeeds even if file doesn't exist (idempotent)
-    - Cannot be used to delete directories (use {!remove_all} instead)
-
-    Example:
-    {[
-    match delete op "unwanted.txt" with
-    | Ok () -> print_endline "File deleted"
-    | Error err -> printf "Error: %s\n" err
-    ]} *)
+val delete :
+  ?recursive:bool ->
+  Opendal_core.Operator.operator ->
+  string ->
+  (unit, string) result
+(** [delete operator path] deletes a single path and succeeds if it is missing.
+    [delete ~recursive:true operator "temp_data/"] also deletes the contents of
+    the directory. Keep the trailing slash to avoid matching other paths on
+    prefix-based services. *)
 
 val remove :
   Opendal_core.Operator.operator -> string array -> (unit, string) result
@@ -354,24 +347,6 @@ val remove :
     let files = [| "file1.txt"; "file2.txt"; "file3.txt" |] in
     match remove op files with
     | Ok () -> print_endline "Files deleted"
-    | Error err -> printf "Error: %s\n" err
-    ]} *)
-
-val remove_all :
-  Opendal_core.Operator.operator -> string -> (unit, string) result
-(** [remove_all operator path] recursively deletes the directory and all its
-    contents.
-
-    @param operator The blocking operator
-    @param path Directory path to delete (should end with "/")
-
-    ⚠️ WARNING: This operation permanently deletes all files and subdirectories.
-    Use with extreme caution!
-
-    Example:
-    {[
-    match remove_all op "temp_data/" with
-    | Ok () -> print_endline "Directory deleted"
     | Error err -> printf "Error: %s\n" err
     ]} *)
 

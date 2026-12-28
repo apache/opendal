@@ -65,7 +65,9 @@ impl oio::PageList for SeafileLister {
                                 )
                             })?;
                             let mut meta = MetadataBuilder::file(size);
-                            meta.last_modified(Timestamp::from_second(info.mtime)?);
+                            meta.last_modified(
+                                Timestamp::from_second(info.mtime).map_err(new_timestamp_error)?,
+                            );
                             Entry::new(&rel_path, meta.build())
                         } else {
                             let path = format!("{rel_path}/");

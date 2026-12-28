@@ -51,6 +51,9 @@ const FROZEN_MEMBERS = [
   ['userMetadata?: Record<string, string>', null, 'user_metadata', 'copyWithUserMetadata'],
   ['contentType?: string', null, 'content_type', null],
   ['contentLanguage?: string', null, 'content_language', null],
+  ['contentDisposition?: string', null, 'content_disposition', null],
+  ['contentEncoding?: string', null, 'content_encoding', null],
+  ['cacheControl?: string', null, 'cache_control', null],
   ['sourceContentLengthHint?: bigint', 16n, 'source_content_length_hint', null],
   ['concurrent?: number', 4, 'concurrent', null],
   ['chunk?: bigint', 4n, 'chunk', null],
@@ -113,7 +116,14 @@ describe('CopyOptions keeps its surface', () => {
 
   for (const [method, copy] of COPIES) {
     test(`${method} requires opting in before checking for the same path`, async () => {
-      for (const options of [{ userMetadata: {} }, { contentType: '' }, { contentLanguage: 'en' }]) {
+      for (const options of [
+        { userMetadata: {} },
+        { contentType: '' },
+        { contentLanguage: 'en' },
+        { contentDisposition: 'attachment' },
+        { contentEncoding: 'gzip' },
+        { cacheControl: 'no-store' },
+      ]) {
         await expect(copy(op, source, source, options)).rejects.toThrowError(
           /^ConfigInvalid .*copy metadata options require replace_metadata=true/,
         )

@@ -27,7 +27,7 @@
 
 namespace opendal::utils {
 {% for s in options %}
-ffi::options::{{ s.bridge_name }} ToFfiOptions(const {{ s.name }} &options);
+{{ s.converter_decl }}
 {%- endfor %}
 
 }  // namespace opendal::utils

@@ -111,13 +111,13 @@ module Service
       assert @op.exist?("new_name"), "expect file exist after renaming"
     end
 
-    test "remove_all removes files" do
+    test "recursive delete removes files" do
       skip("Not supported") if !(@op.capability.delete && @op.capability.create_dir)
 
       @op.create_dir("nested/directory/")
       @op.write("nested/directory/text", "content")
 
-      @op.remove_all("nested")
+      @op.delete("nested", recursive: true)
       assert !@op.exist?("nested/directory/"), "expect file not to exist after removal"
     end
 

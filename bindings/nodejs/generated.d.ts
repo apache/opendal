@@ -934,30 +934,6 @@ export declare class Operator {
    */
   removeSync(paths: Array<string>, options?: DeleterOptions | undefined | null): void
   /**
-   * Remove the path and all nested dirs and files recursively.
-   *
-   * ### Notes
-   * If underlying services support delete in batch, we will use batch delete instead.
-   *
-   * ### Examples
-   * ```javascript
-   * await op.removeAll("path/to/dir/");
-   * ```
-   */
-  removeAll(path: string): Promise<void>
-  /**
-   * Remove the path and all nested dirs and files recursively.
-   *
-   * ### Notes
-   * If underlying services support delete in batch, we will use batch delete instead.
-   *
-   * ### Examples
-   * ```javascript
-   * op.removeAllSync("path/to/dir/");
-   * ```
-   */
-  removeAllSync(path: string): void
-  /**
    * List the given path.
    *
    * This function will return an array of entries.
@@ -1600,6 +1576,31 @@ export interface CopyOptions {
    * a best-effort basis. Stat the destination to verify the stored value.
    */
   contentLanguage?: string
+  /**
+   * Request the destination's Content-Disposition when replacing metadata.
+   *
+   * Use a value such as `inline` or `attachment; filename="report.pdf"`.
+   * Requires `replaceMetadata`. The service applies this field on
+   * a best-effort basis. Stat the destination to verify the stored value.
+   */
+  contentDisposition?: string
+  /**
+   * Request the destination's Content-Encoding when replacing metadata.
+   *
+   * Use a value such as `gzip` or `br`. OpenDAL does not encode the copied
+   * bytes; the value describes the encoding the source content already has.
+   * Requires `replaceMetadata`. The service applies this field on
+   * a best-effort basis. Stat the destination to verify the stored value.
+   */
+  contentEncoding?: string
+  /**
+   * Request the destination's Cache-Control when replacing metadata.
+   *
+   * Use a value such as `max-age=3600` or `no-store`.
+   * Requires `replaceMetadata`. The service applies this field on
+   * a best-effort basis. Stat the destination to verify the stored value.
+   */
+  cacheControl?: string
   /**
    * Asserted complete content length of the source object.
    *

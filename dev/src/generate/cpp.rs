@@ -860,6 +860,39 @@ const OPTIONS: &[OptionsSpec] = {
             cpp_member_docs: &[],
             cpp_rewrites: &[],
         },
+        OptionsSpec {
+            name: "ComposeSourceOptions",
+            brief: "Options for one complete source object in a composition.",
+            fields: &[
+                ("version", OptionString),
+                ("if_match", OptionString),
+                ("if_not_changed", OptionMetadata),
+            ],
+            cpp_doc: &[],
+            cpp_member_docs: &[],
+            cpp_rewrites: &[],
+        },
+        OptionsSpec {
+            name: "ComposeOptions",
+            brief: "Options for compose operations.",
+            fields: &[
+                ("cache_control", OptionString),
+                ("content_type", OptionString),
+                ("content_disposition", OptionString),
+                ("content_encoding", OptionString),
+                ("user_metadata", OptionStringMap),
+                ("if_match", OptionString),
+                ("if_none_match", OptionString),
+                ("if_version_match", OptionString),
+                ("if_version_not_match", OptionString),
+                ("if_not_exists", Bool),
+                ("if_not_changed", OptionMetadata),
+                ("concurrent", Usize),
+            ],
+            cpp_doc: &[],
+            cpp_member_docs: &[],
+            cpp_rewrites: &[],
+        },
     ]
 };
 
@@ -883,6 +916,20 @@ struct OptionsModel {
     /// Struct doc after the `@brief` block, as `struct_doc_lines` renders it
     /// for `///` comments. An empty line separates paragraphs.
     hpp_doc_lines: Vec<String>,
+    /// Declaration of `ToFfiOptions` in `options_converter.hpp`.
+    converter_decl: String,
+    /// Function header of `ToFfiOptions` in `options_converter.cpp`.
+    converter_def: String,
+}
+
+fn to_ffi_options_signature(bridge_name: &str, name: &str, suffix: &str) -> String {
+    let one_line =
+        format!("ffi::options::{bridge_name} ToFfiOptions(const {name} &options){suffix}");
+    if one_line.len() <= HPP_COLUMN_LIMIT {
+        one_line
+    } else {
+        format!("ffi::options::{bridge_name} ToFfiOptions(\n    const {name} &options){suffix}")
+    }
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -1006,6 +1053,15 @@ fn option_member(
             "OptionalStringMap",
             format!("ToFfiOptionalStringMap({member})"),
             format!("optional_string_map({bridge_field})"),
+        ),
+        // Conditional operations only inspect `version` and `etag` from the
+        // metadata snapshot.
+        OptionKind::OptionMetadata => (
+            "std::optional<Metadata>",
+            "",
+            "OptionalMetadataCondition",
+            format!("ToFfiOptionalMetadataCondition({member})"),
+            format!("optional_metadata_condition({bridge_field})"),
         ),
         _ => bail!("the C++ bridge cannot carry `{options}::{name}` of kind {kind:?} yet"),
     };
@@ -1402,12 +1458,17 @@ fn options_models(
                     .map(|(_, name)| name.to_string()),
             )
             .collect();
+        let bridge_name = format!("Ffi{}", spec.name);
+        let converter_decl = to_ffi_options_signature(&bridge_name, spec.name, ";");
+        let converter_def = to_ffi_options_signature(&bridge_name, spec.name, " {");
         models.push(OptionsModel {
             name: spec.name,
-            bridge_name: format!("Ffi{}", spec.name),
+            bridge_name,
             brief: spec.brief,
             fallible: members.iter().any(|m| m.fallible),
             hpp_doc_lines: struct_doc_lines(spec.cpp_doc, &core_doc, &member_docs, names),
+            converter_decl,
+            converter_def,
             members,
             unexposed,
         });
@@ -1670,6 +1731,7 @@ mod tests {
                 ][..],
             ),
             ("DeleterOptions", &["std::size_t concurrent{0};"][..]),
+            ("ComposeOptions", &["std::size_t concurrent{0};"][..]),
         ] {
             let body = header.split_once(&format!("struct {name} {{")).unwrap().1;
             let body = body.split_once("\n};").unwrap().0;
@@ -1683,7 +1745,7 @@ mod tests {
                 .lines()
                 .filter(|line| line.trim_start().starts_with("struct "))
                 .count(),
-            11
+            13
         );
     }
 
@@ -2004,6 +2066,75 @@ mod tests {
         assert!(converter_cpp.contains(
             "ffi::options::FfiRestoreOptions ToFfiOptions(const RestoreOptions &options) {\n  return ffi::options::FfiRestoreOptions{\n      ToFfiOptionalString(options.version),\n      options.if_not_exists,\n  };\n}"
         ));
+        assert!(header.contains("#include \"metadata.hpp\"\n"));
+        let compose_source_body = header
+            .split_once("\nstruct ComposeSourceOptions {\n")
+            .unwrap()
+            .1;
+        let compose_source_body = compose_source_body.split_once("\n};\n").unwrap().0;
+        let compose_source_members: Vec<&str> = compose_source_body
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with("///"))
+            .collect();
+        assert_eq!(
+            compose_source_members,
+            [
+                "std::optional<std::string> version;",
+                "std::optional<std::string> if_match;",
+                "std::optional<Metadata> if_not_changed;",
+            ]
+        );
+        let compose_body = header.split_once("\nstruct ComposeOptions {\n").unwrap().1;
+        let compose_body = compose_body.split_once("\n};\n").unwrap().0;
+        let compose_members: Vec<&str> = compose_body
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with("///"))
+            .collect();
+        assert_eq!(
+            compose_members,
+            [
+                "std::optional<std::string> cache_control;",
+                "std::optional<std::string> content_type;",
+                "std::optional<std::string> content_disposition;",
+                "std::optional<std::string> content_encoding;",
+                "std::optional<std::unordered_map<std::string, std::string>> user_metadata;",
+                "std::optional<std::string> if_match;",
+                "std::optional<std::string> if_none_match;",
+                "std::optional<std::string> if_version_match;",
+                "std::optional<std::string> if_version_not_match;",
+                "bool if_not_exists{false};",
+                "std::optional<Metadata> if_not_changed;",
+                "std::size_t concurrent{0};",
+            ]
+        );
+        assert!(bridge.contains(
+            "    struct OptionalMetadataCondition {\n        has_value: bool,\n        version: OptionalString,\n        etag: OptionalString,\n    }\n"
+        ));
+        assert!(bridge.contains(
+            "    struct FfiComposeSourceOptions {\n        version: OptionalString,\n        if_match: OptionalString,\n        if_not_changed: OptionalMetadataCondition,\n    }\n"
+        ));
+        assert!(bridge.contains(
+            "impl From<ffi::FfiComposeSourceOptions> for opendal::options::ComposeSourceOptions {\n    fn from(opts: ffi::FfiComposeSourceOptions) -> Self {\n        let mut options = Self::default();\n        options.version = optional_string(opts.version);\n        options.if_match = optional_string(opts.if_match);\n        options.if_not_changed = optional_metadata_condition(opts.if_not_changed);\n        options\n    }\n}"
+        ));
+        assert!(
+            bridge.contains(
+                "impl From<ffi::FfiComposeOptions> for opendal::options::ComposeOptions {"
+            )
+        );
+        assert!(converter_hpp.contains(
+            "ffi::options::FfiComposeSourceOptions ToFfiOptions(\n    const ComposeSourceOptions &options);"
+        ));
+        assert!(converter_hpp.contains(
+            "ffi::options::FfiComposeOptions ToFfiOptions(const ComposeOptions &options);"
+        ));
+        assert!(converter_cpp.contains(
+            "ffi::options::FfiComposeSourceOptions ToFfiOptions(\n    const ComposeSourceOptions &options) {\n  return ffi::options::FfiComposeSourceOptions{\n      ToFfiOptionalString(options.version),\n      ToFfiOptionalString(options.if_match),\n      ToFfiOptionalMetadataCondition(options.if_not_changed),\n  };\n}"
+        ));
+        assert!(converter_cpp.contains(
+            "ffi::options::FfiComposeOptions ToFfiOptions(const ComposeOptions &options) {"
+        ));
         // C++ has no presign API, so the `ReadOptions` docs do not mention it.
         let read = &header[header.find(" * @struct ReadOptions\n").unwrap()..];
         let read = &read[..read.find("\n};\n").unwrap()];
@@ -2077,6 +2208,10 @@ mod tests {
             "  void Write(std::string_view path, std::string_view data,\n             const WriteOptions &options);\n",
             "  Writer GetWriter(std::string_view path, const WriteOptions &options);\n",
             "  void Copy(std::string_view src, std::string_view dst,\n            const CopyOptions &options);\n",
+            "  Metadata Compose(const std::vector<std::string> &sources,\n                   std::string_view target);\n",
+            "  Metadata Compose(const std::vector<std::string> &sources,\n                   std::string_view target, const ComposeOptions &options);\n",
+            "  Metadata ComposeSources(const std::vector<ComposeSource> &sources,\n                          std::string_view target);\n",
+            "  Metadata ComposeSources(const std::vector<ComposeSource> &sources,\n                          std::string_view target,\n                          const ComposeOptions &options);\n",
             "  void Rename(std::string_view src, std::string_view dst,\n              const RenameOptions &options);\n",
             "  Deleter GetDeleter(const DeleterOptions &options);\n",
             "  void Restore(std::string_view path);\n",
@@ -2526,6 +2661,9 @@ class Operator {
                 "user_metadata",
                 "content_type",
                 "content_language",
+                "content_disposition",
+                "content_encoding",
+                "cache_control",
             ]
         );
         let deleter = models.iter().find(|m| m.name == "DeleterOptions").unwrap();
@@ -2547,6 +2685,54 @@ class Operator {
             !parsed
                 .iter()
                 .find(|s| s.name == restore.name)
+                .unwrap()
+                .has_unmirrored_fields
+        );
+        let compose_source = models
+            .iter()
+            .find(|m| m.name == "ComposeSourceOptions")
+            .unwrap();
+        let compose_source_fields: Vec<&str> = compose_source
+            .members
+            .iter()
+            .map(|m| m.name.as_str())
+            .collect();
+        assert_eq!(
+            compose_source_fields,
+            ["version", "if_match", "if_not_changed"]
+        );
+        assert!(compose_source.unexposed.is_empty());
+        assert!(
+            !parsed
+                .iter()
+                .find(|s| s.name == compose_source.name)
+                .unwrap()
+                .has_unmirrored_fields
+        );
+        let compose = models.iter().find(|m| m.name == "ComposeOptions").unwrap();
+        let compose_fields: Vec<&str> = compose.members.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(
+            compose_fields,
+            [
+                "cache_control",
+                "content_type",
+                "content_disposition",
+                "content_encoding",
+                "user_metadata",
+                "if_match",
+                "if_none_match",
+                "if_version_match",
+                "if_version_not_match",
+                "if_not_exists",
+                "if_not_changed",
+                "concurrent",
+            ]
+        );
+        assert!(compose.unexposed.is_empty());
+        assert!(
+            !parsed
+                .iter()
+                .find(|s| s.name == compose.name)
                 .unwrap()
                 .has_unmirrored_fields
         );
@@ -2755,6 +2941,30 @@ class Operator {
                 OptionString,
                 "core `RestoreOptions::if_not_exists` has kind OptionString, but OPTIONS lists Bool",
             ),
+            (
+                "ComposeSourceOptions",
+                "if_not_changed",
+                OptionString,
+                "core `ComposeSourceOptions::if_not_changed` has kind OptionString, but OPTIONS lists OptionMetadata",
+            ),
+            (
+                "ComposeOptions",
+                "user_metadata",
+                OptionString,
+                "core `ComposeOptions::user_metadata` has kind OptionString, but OPTIONS lists OptionStringMap",
+            ),
+            (
+                "ComposeOptions",
+                "if_not_changed",
+                OptionString,
+                "core `ComposeOptions::if_not_changed` has kind OptionString, but OPTIONS lists OptionMetadata",
+            ),
+            (
+                "ComposeOptions",
+                "concurrent",
+                OptionUsize,
+                "core `ComposeOptions::concurrent` has kind OptionUsize, but OPTIONS lists Usize",
+            ),
         ] {
             let mut changed = parsed.clone();
             changed
@@ -2784,6 +2994,8 @@ class Operator {
             ("DeleterOptions", "concurrent"),
             ("RestoreOptions", "version"),
             ("RestoreOptions", "if_not_exists"),
+            ("ComposeSourceOptions", "if_not_changed"),
+            ("ComposeOptions", "if_not_changed"),
         ] {
             let mut changed = parsed.clone();
             let core = changed.iter_mut().find(|s| s.name == name).unwrap();

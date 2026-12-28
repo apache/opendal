@@ -179,6 +179,13 @@ impl oio::PositionWrite for AzdlsLazyPositionWriter {
 
 impl oio::AppendWrite for AzdlsWriter {
     async fn offset(&self) -> Result<u64> {
+        // AppendWriter caches the initial offset. Claim the path once, even if
+        // the first append fails or leaves the offset at zero.
+        if self.op.is_conditional() {
+            self.create_if_needed().await?;
+            return Ok(0);
+        }
+
         let resp = self
             .core
             .azdls_get_properties(&self.ctx, &self.path, &OpStat::default())
@@ -198,8 +205,7 @@ impl oio::AppendWrite for AzdlsWriter {
     }
 
     async fn append(&self, offset: u64, size: u64, body: Buffer) -> Result<Metadata> {
-        if offset == 0 {
-            // Only create when starting a new file; avoid 404 when appending to a non-existent path.
+        if offset == 0 && !self.op.is_conditional() {
             self.create_if_needed().await?;
         }
 
@@ -410,10 +416,6 @@ mod tests {
 
         let transport = ScriptedTransport::new(vec![
             Response::builder()
-                .status(StatusCode::NOT_FOUND)
-                .body(Bytes::new())
-                .unwrap(),
-            Response::builder()
                 .status(StatusCode::CONFLICT)
                 .header("x-ms-error-code", "PathAlreadyExists")
                 .body(Bytes::from_static(
@@ -430,31 +432,67 @@ mod tests {
             .await
             .expect_err("conditional append must not swallow 409 PathAlreadyExists");
         assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
-        assert_eq!(transport.requests().len(), 2);
+        let requests = transport.requests();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].method, Method::PUT);
+        assert_eq!(requests[0].headers[IF_NONE_MATCH], "*");
+    }
 
-        let transport = ScriptedTransport::new(vec![
-            Response::builder()
-                .status(StatusCode::NOT_FOUND)
-                .body(Bytes::new())
-                .unwrap(),
-            Response::builder()
-                .status(StatusCode::CONFLICT)
-                .header("x-ms-error-code", "PathAlreadyExists")
-                .body(Bytes::from_static(
-                    br#"{"error":{"code":"PathAlreadyExists","message":"exists"}}"#,
-                ))
-                .unwrap(),
-        ]);
+    #[tokio::test]
+    async fn append_rejects_etag_before_sending_requests() {
+        let transport = ScriptedTransport::new(vec![]);
         let op = test_operator(transport.clone());
-
         let err = op
             .write_with("log.txt", "hello")
             .append(true)
             .if_none_match("\"etag-1\"")
             .await
-            .expect_err("append with if_none_match('<etag>') must fail on 409 PathAlreadyExists");
-        assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
-        assert_eq!(transport.requests().len(), 2);
+            .expect_err("append cannot enforce an ETag condition");
+        assert_eq!(err.kind(), ErrorKind::Unsupported);
+        assert!(transport.requests().is_empty());
+    }
+
+    #[tokio::test]
+    async fn append_if_not_exists_claims_the_path_once_for_all_chunks() {
+        let transport = ScriptedTransport::new(
+            [
+                StatusCode::CREATED,
+                StatusCode::ACCEPTED,
+                StatusCode::ACCEPTED,
+            ]
+            .map(|status| {
+                Response::builder()
+                    .status(status)
+                    .body(Bytes::new())
+                    .unwrap()
+            })
+            .into(),
+        );
+        let op = test_operator(transport.clone());
+        let mut writer = op
+            .writer_with("log.txt")
+            .append(true)
+            .if_not_exists(true)
+            .await
+            .unwrap();
+        writer.write("ab").await.unwrap();
+        writer.write("c").await.unwrap();
+        assert_eq!(writer.close().await.unwrap().content_length(), 3);
+
+        let requests = transport.requests();
+        assert_eq!(requests.len(), 3);
+        assert_eq!(requests[0].method, Method::PUT);
+        assert_eq!(requests[0].headers[IF_NONE_MATCH], "*");
+        assert!(
+            requests[1]
+                .uri
+                .contains("action=append&position=0&flush=true")
+        );
+        assert!(
+            requests[2]
+                .uri
+                .contains("action=append&position=2&flush=true")
+        );
     }
 
     #[tokio::test]

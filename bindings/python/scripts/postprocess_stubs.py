@@ -64,7 +64,12 @@ IMPORTS = {
         "from .types import Entry, PresignedRequest\n"
         "from typing_extensions import Unpack\n"
     ),
-    "file": "import collections.abc\nimport types\nimport typing\n",
+    "file": (
+        "import collections.abc\n"
+        "import types\n"
+        "import typing\n"
+        "from typing_extensions import Buffer\n"
+    ),
     "types": "from .options import ChecksumAlgorithm\n",
 }
 

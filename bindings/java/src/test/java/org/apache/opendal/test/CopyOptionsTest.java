@@ -69,6 +69,9 @@ public class CopyOptionsTest {
         assertThat(defaults.userMetadata).isNull();
         assertThat(defaults.contentType).isNull();
         assertThat(defaults.contentLanguage).isNull();
+        assertThat(defaults.contentDisposition).isNull();
+        assertThat(defaults.contentEncoding).isNull();
+        assertThat(defaults.cacheControl).isNull();
         assertThat(defaults.sourceContentLengthHint).isEqualTo(-1L);
         assertThat(defaults.concurrent).isEqualTo(1);
         assertThat(defaults.chunk).isEqualTo(-1L);
@@ -87,6 +90,9 @@ public class CopyOptionsTest {
                 .userMetadata(userMetadata)
                 .contentType("text/csv")
                 .contentLanguage("fr-CA, en")
+                .contentDisposition("attachment")
+                .contentEncoding("gzip")
+                .cacheControl("no-store")
                 .sourceContentLengthHint(128L)
                 .concurrent(4)
                 .chunk(8192L)
@@ -103,6 +109,9 @@ public class CopyOptionsTest {
         assertThat(copy.userMetadata).isEqualTo(userMetadata);
         assertThat(copy.contentType).isEqualTo("text/csv");
         assertThat(copy.contentLanguage).isEqualTo("fr-CA, en");
+        assertThat(copy.contentDisposition).isEqualTo("attachment");
+        assertThat(copy.contentEncoding).isEqualTo("gzip");
+        assertThat(copy.cacheControl).isEqualTo("no-store");
         assertThat(copy.sourceContentLengthHint).isEqualTo(128L);
         assertThat(copy.concurrent).isEqualTo(4);
         assertThat(copy.chunk).isEqualTo(8192L);
@@ -222,6 +231,15 @@ public class CopyOptionsTest {
                         "contentLanguage without replaceMetadata",
                         CopyOptions.builder().contentLanguage("en").build()),
                 Arguments.of(
+                        "contentDisposition without replaceMetadata",
+                        CopyOptions.builder().contentDisposition("attachment").build()),
+                Arguments.of(
+                        "contentEncoding without replaceMetadata",
+                        CopyOptions.builder().contentEncoding("gzip").build()),
+                Arguments.of(
+                        "cacheControl without replaceMetadata",
+                        CopyOptions.builder().cacheControl("no-store").build()),
+                Arguments.of(
                         "ifNotChanged without identity",
                         CopyOptions.builder()
                                 .ifNotChanged(Metadata.builder().build())
@@ -326,6 +344,9 @@ public class CopyOptionsTest {
                     "x-amz-metadata-directive",
                     "Content-Type",
                     "Content-Language",
+                    "Content-Disposition",
+                    "Content-Encoding",
+                    "Cache-Control",
                     "x-amz-meta-owner"
                 }) {
                     String value = exchange.getRequestHeaders().getFirst(name);
@@ -361,10 +382,14 @@ public class CopyOptionsTest {
                     .replaceMetadata(true)
                     .contentType("text/csv")
                     .contentLanguage("fr-CA, en")
+                    .contentDisposition("attachment")
+                    .contentEncoding("gzip")
+                    .cacheControl("no-store")
                     .userMetadata(Collections.singletonMap("owner", "analytics"))
                     .sourceContentLengthHint(7L)
                     .build();
             op.copy("source", "target", full);
+            async.copy("source", "target", full).join();
 
             CopyOptions snapshotMatch = CopyOptions.builder()
                     .ifNotChanged(Metadata.builder()
@@ -388,20 +413,25 @@ public class CopyOptionsTest {
         }
 
         assertThat(headCount.get()).isZero();
-        assertThat(capturedHeaders).hasSize(4);
-        assertThat(capturedHeaders.get(0))
-                .containsEntry("x-amz-copy-source", "bucket/source?versionId=v1")
-                .containsEntry("If-Match", "\"dest-etag\"")
-                .containsEntry("x-amz-metadata-directive", "REPLACE")
-                .containsEntry("Content-Type", "text/csv")
-                .containsEntry("Content-Language", "fr-CA, en")
-                .containsEntry("x-amz-meta-owner", "analytics");
-        assertThat(capturedHeaders.get(1))
+        assertThat(capturedHeaders).hasSize(5);
+        for (Map<String, String> headers : capturedHeaders.subList(0, 2)) {
+            assertThat(headers)
+                    .containsEntry("x-amz-copy-source", "bucket/source?versionId=v1")
+                    .containsEntry("If-Match", "\"dest-etag\"")
+                    .containsEntry("x-amz-metadata-directive", "REPLACE")
+                    .containsEntry("Content-Type", "text/csv")
+                    .containsEntry("Content-Language", "fr-CA, en")
+                    .containsEntry("Content-Disposition", "attachment")
+                    .containsEntry("Content-Encoding", "gzip")
+                    .containsEntry("Cache-Control", "no-store")
+                    .containsEntry("x-amz-meta-owner", "analytics");
+        }
+        assertThat(capturedHeaders.get(2))
                 .containsEntry("x-amz-copy-source", "bucket/source")
                 .containsEntry("If-Match", "\"snap-etag\"")
                 .doesNotContainKey("x-amz-metadata-directive");
-        assertThat(capturedHeaders.get(2)).containsEntry("If-None-Match", "*");
         assertThat(capturedHeaders.get(3)).containsEntry("If-None-Match", "*");
+        assertThat(capturedHeaders.get(4)).containsEntry("If-None-Match", "*");
     }
 
     @Test

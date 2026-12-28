@@ -254,8 +254,7 @@ A failed condition returns `ConditionNotMatch` and an unsupported option returns
 `Unsupported`.
 
 Pass a trailing slash to limit recursive deletion to the directory. On
-prefix-based services, `"a"` can also match entries under `"ab/"`. You can also
-use `op.removeAll("a/")` for recursive deletion.
+prefix-based services, `"a"` can also match entries under `"ab/"`.
 
 ## Restore a file
 
@@ -306,6 +305,8 @@ CopyOptions options = CopyOptions.builder()
         .ifNotExists(true)
         .replaceMetadata(true)
         .contentType("text/csv")
+        .contentDisposition("attachment")
+        .cacheControl("no-store")
         .userMetadata(Collections.singletonMap("owner", "analytics"))
         .build();
 op.copy("staging/report.csv", "published/report.csv", options);
@@ -313,9 +314,13 @@ op.copy("staging/report.csv", "published/report.csv", options);
 
 Conditions check the destination file, never the source. An existing destination
 with `ifNotExists(true)` fails with `ConditionNotMatch`, and unsupported options
-fail with `Unsupported`. Metadata fields such as `contentType`, `contentLanguage`,
-and `userMetadata` require `replaceMetadata(true)`; supplying them without it
-fails with `ConfigInvalid`.
+fail with `Unsupported`. Supplying `userMetadata` or any presentation header without
+`replaceMetadata(true)` fails with `ConfigInvalid`. Replacement resets omitted
+fields, so include all metadata you want to keep. The service applies
+`contentType`, `contentLanguage`, `contentDisposition`, `contentEncoding` and
+`cacheControl` on a best-effort basis. Copy preserves the bytes. Set
+`contentEncoding` only to describe the existing encoding and use `stat` to
+verify the stored headers.
 
 To publish a staged file only if the destination is free, pass `RenameOptions`
 to `Operator.rename` or `AsyncOperator.rename`.

@@ -106,7 +106,7 @@ impl oio::List for FtpLister {
         } else {
             MetadataBuilder::unknown()
         };
-        meta.last_modified(Timestamp::try_from(de.modified())?);
+        meta.last_modified(Timestamp::try_from(de.modified()).map_err(new_timestamp_error)?);
 
         let entry = if de.is_file() {
             oio::Entry::new(&path, meta.build())

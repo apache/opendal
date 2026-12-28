@@ -46,7 +46,7 @@ use reader::Reader;
 use writer::Writer;
 
 #[cfg(feature = "testing")]
-use test_support::{FlakyDeleterFixture, MockRestoreFixture};
+use test_support::{FlakyDeleterFixture, MockComposeFixture, MockRestoreFixture};
 
 static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
@@ -76,6 +76,11 @@ mod ffi {
 
     struct Entry {
         path: String,
+    }
+
+    struct ComposeSource {
+        path: String,
+        options: FfiComposeSourceOptions,
     }
 
     // Generated from core by `dev/src/generate/cpp.rs`; see src/capability.rs.
@@ -115,6 +120,10 @@ mod ffi {
         type FfiDeleterOptions = crate::options::ffi::FfiDeleterOptions;
         #[namespace = "opendal::ffi::options"]
         type FfiRestoreOptions = crate::options::ffi::FfiRestoreOptions;
+        #[namespace = "opendal::ffi::options"]
+        type FfiComposeSourceOptions = crate::options::ffi::FfiComposeSourceOptions;
+        #[namespace = "opendal::ffi::options"]
+        type FfiComposeOptions = crate::options::ffi::FfiComposeOptions;
     }
 
     extern "Rust" {
@@ -157,6 +166,24 @@ mod ffi {
         fn create_dir(self: &Operator, path: &str) -> Result<()>;
         fn copy(self: &Operator, src: &str, dst: &str) -> Result<()>;
         fn copy_options(self: &Operator, src: &str, dst: &str, opts: FfiCopyOptions) -> Result<()>;
+        fn compose(self: &Operator, sources: Vec<String>, target: &str) -> Result<Metadata>;
+        fn compose_options(
+            self: &Operator,
+            sources: Vec<String>,
+            target: &str,
+            opts: FfiComposeOptions,
+        ) -> Result<Metadata>;
+        fn compose_sources(
+            self: &Operator,
+            sources: Vec<ComposeSource>,
+            target: &str,
+        ) -> Result<Metadata>;
+        fn compose_sources_options(
+            self: &Operator,
+            sources: Vec<ComposeSource>,
+            target: &str,
+            opts: FfiComposeOptions,
+        ) -> Result<Metadata>;
         fn rename(self: &Operator, src: &str, dst: &str) -> Result<()>;
         fn rename_options(
             self: &Operator,
@@ -168,7 +195,6 @@ mod ffi {
         fn restore_options(self: &Operator, path: &str, opts: FfiRestoreOptions) -> Result<()>;
         fn remove(self: &Operator, path: &str) -> Result<()>;
         fn remove_options(self: &Operator, path: &str, opts: FfiDeleteOptions) -> Result<()>;
-        fn remove_all(self: &Operator, paths: Vec<String>) -> Result<()>;
         fn stat(self: &Operator, path: &str) -> Result<Metadata>;
         fn stat_options(self: &Operator, path: &str, opts: FfiStatOptions) -> Result<Metadata>;
         fn list(self: &Operator, path: &str) -> Result<Vec<Entry>>;
@@ -270,6 +296,60 @@ mod ffi {
         fn last_version(self: &MockRestoreFixture) -> String;
         #[cfg(feature = "testing")]
         fn last_if_not_exists(self: &MockRestoreFixture) -> bool;
+        #[cfg(feature = "testing")]
+        type MockComposeFixture;
+        #[cfg(feature = "testing")]
+        #[allow(clippy::too_many_arguments)]
+        fn new_test_compose_fixture(
+            cap_compose: bool,
+            cap_user_metadata: bool,
+            cap_if_match: bool,
+            cap_if_none_match: bool,
+            cap_if_version_match: bool,
+            cap_if_version_not_match: bool,
+            cap_if_not_exists: bool,
+            cap_source_version: bool,
+            cap_source_if_match: bool,
+        ) -> Result<Box<MockComposeFixture>>;
+        #[cfg(feature = "testing")]
+        fn take_operator(self: &mut MockComposeFixture) -> Result<*mut Operator>;
+        #[cfg(feature = "testing")]
+        fn set_error(self: &MockComposeFixture, kind: &str, message: &str) -> Result<()>;
+        #[cfg(feature = "testing")]
+        fn clear_error(self: &MockComposeFixture);
+        #[cfg(feature = "testing")]
+        fn set_response_metadata(
+            self: &MockComposeFixture,
+            content_length: u64,
+            etag: &str,
+            version: &str,
+        );
+        #[cfg(feature = "testing")]
+        fn call_count(self: &MockComposeFixture) -> u64;
+        #[cfg(feature = "testing")]
+        fn last_target(self: &MockComposeFixture) -> String;
+        #[cfg(feature = "testing")]
+        fn last_has_option(self: &MockComposeFixture, field: &str) -> bool;
+        #[cfg(feature = "testing")]
+        fn last_option(self: &MockComposeFixture, field: &str) -> String;
+        #[cfg(feature = "testing")]
+        fn last_user_metadata(self: &MockComposeFixture) -> Vec<HashMapValue>;
+        #[cfg(feature = "testing")]
+        fn last_if_not_exists(self: &MockComposeFixture) -> bool;
+        #[cfg(feature = "testing")]
+        fn last_concurrent(self: &MockComposeFixture) -> usize;
+        #[cfg(feature = "testing")]
+        fn last_source_count(self: &MockComposeFixture) -> usize;
+        #[cfg(feature = "testing")]
+        fn last_source_path(self: &MockComposeFixture, index: usize) -> String;
+        #[cfg(feature = "testing")]
+        fn last_source_has_version(self: &MockComposeFixture, index: usize) -> bool;
+        #[cfg(feature = "testing")]
+        fn last_source_version(self: &MockComposeFixture, index: usize) -> String;
+        #[cfg(feature = "testing")]
+        fn last_source_has_if_match(self: &MockComposeFixture, index: usize) -> bool;
+        #[cfg(feature = "testing")]
+        fn last_source_if_match(self: &MockComposeFixture, index: usize) -> String;
     }
 }
 
@@ -368,6 +448,32 @@ fn new_test_restore_fixture(
     )
 }
 
+#[cfg(feature = "testing")]
+#[allow(clippy::too_many_arguments)]
+fn new_test_compose_fixture(
+    cap_compose: bool,
+    cap_user_metadata: bool,
+    cap_if_match: bool,
+    cap_if_none_match: bool,
+    cap_if_version_match: bool,
+    cap_if_version_not_match: bool,
+    cap_if_not_exists: bool,
+    cap_source_version: bool,
+    cap_source_if_match: bool,
+) -> Result<Box<MockComposeFixture>> {
+    test_support::new_compose_fixture(
+        cap_compose,
+        cap_user_metadata,
+        cap_if_match,
+        cap_if_none_match,
+        cap_if_version_match,
+        cap_if_version_not_match,
+        cap_if_not_exists,
+        cap_source_version,
+        cap_source_if_match,
+    )
+}
+
 unsafe fn delete_operator(op: *mut Operator) {
     if !op.is_null() {
         unsafe {
@@ -446,6 +552,48 @@ impl Operator {
         Ok(())
     }
 
+    fn compose(&self, sources: Vec<String>, target: &str) -> Result<ffi::Metadata> {
+        Ok(self.0.compose(sources, target)?.into())
+    }
+
+    fn compose_options(
+        &self,
+        sources: Vec<String>,
+        target: &str,
+        opts: ffi::FfiComposeOptions,
+    ) -> Result<ffi::Metadata> {
+        Ok(self.0.compose_options(sources, target, opts.into())?.into())
+    }
+
+    fn compose_sources(
+        &self,
+        sources: Vec<ffi::ComposeSource>,
+        target: &str,
+    ) -> Result<ffi::Metadata> {
+        let inputs = sources.into_iter().map(|source| {
+            (
+                source.path,
+                od::options::ComposeSourceOptions::from(source.options),
+            )
+        });
+        Ok(self.0.compose(inputs, target)?.into())
+    }
+
+    fn compose_sources_options(
+        &self,
+        sources: Vec<ffi::ComposeSource>,
+        target: &str,
+        opts: ffi::FfiComposeOptions,
+    ) -> Result<ffi::Metadata> {
+        let inputs = sources.into_iter().map(|source| {
+            (
+                source.path,
+                od::options::ComposeSourceOptions::from(source.options),
+            )
+        });
+        Ok(self.0.compose_options(inputs, target, opts.into())?.into())
+    }
+
     fn rename(&self, src: &str, dst: &str) -> Result<()> {
         Ok(self.0.rename(src, dst)?)
     }
@@ -469,10 +617,6 @@ impl Operator {
 
     fn remove_options(&self, path: &str, opts: ffi::FfiDeleteOptions) -> Result<()> {
         Ok(self.0.delete_options(path, opts.into())?)
-    }
-
-    fn remove_all(&self, paths: Vec<String>) -> Result<()> {
-        Ok(self.0.delete_iter(paths)?)
     }
 
     fn stat(&self, path: &str) -> Result<ffi::Metadata> {

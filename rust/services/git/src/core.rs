@@ -777,7 +777,9 @@ fn compute_reuse_until(
     if let Some(expires_at) = expires_at
         && let Ok(timestamp) = expires_at.parse::<Timestamp>()
     {
-        let expires_at: SystemTime = timestamp.into();
+        let Ok(expires_at) = SystemTime::try_from(timestamp) else {
+            return now;
+        };
         let duration = expires_at
             .duration_since(now_system)
             .unwrap_or(Duration::ZERO);
@@ -1091,7 +1093,10 @@ mod tests {
     #[test]
     fn advertised_expires_at_can_be_shorter() {
         let now = Instant::now();
-        let now_system: SystemTime = Timestamp::from_str("2030-01-01T00:00:00Z").unwrap().into();
+        let now_system: SystemTime = Timestamp::from_str("2030-01-01T00:00:00Z")
+            .unwrap()
+            .try_into()
+            .unwrap();
         let reuse_until =
             compute_reuse_until(Some(120), Some("2030-01-01T00:00:20Z"), now, now_system);
         assert_eq!(reuse_until.duration_since(now), Duration::from_secs(15));

@@ -147,7 +147,7 @@ fn verify_committed_checksum(
 
 impl S3Writer {
     pub fn new(core: Arc<S3Core>, ctx: OperationContext, path: &str, op: OpWrite) -> Result<Self> {
-        let scheme = core.info.scheme();
+        let provider = core.provider.as_deref().unwrap_or_default();
         let verification = match op.checksum() {
             None => None,
             Some(_) if !core.capability.write_with_checksum() || op.append() => {
@@ -156,19 +156,19 @@ impl S3Writer {
                     "S3 write cannot fulfill the checksum intent",
                 ));
             }
-            Some(intent) if matches!(scheme, crate::RUSTFS_SCHEME | crate::SWIFT_S3API_SCHEME) => {
+            Some(intent) if matches!(provider, "rustfs" | "swift") => {
                 match intent {
                     WriteChecksum::Any | WriteChecksum::Fast => {
                         Some(WriteVerification::PerRequest {
                             algorithm: ChecksumAlgorithm::Crc32c,
                             // Swift confirms a matching CRC through the upload status.
-                            require_receipt: scheme == crate::RUSTFS_SCHEME,
+                            require_receipt: provider == "rustfs",
                         })
                     }
                     _ => {
                         return Err(Error::new(
                             ErrorKind::Unsupported,
-                            format!("{scheme} supports only Any and Fast write checksum intents"),
+                            format!("{provider} supports only Any and Fast write checksum intents"),
                         ));
                     }
                 }
@@ -813,7 +813,8 @@ mod tests {
             (Some("AQIDBA=="), ErrorKind::ChecksumMismatch),
         ] {
             let op = Operator::new(
-                crate::Rustfs::default()
+                crate::S3::default()
+                    .provider("rustfs")
                     .bucket("example")
                     .endpoint("http://127.0.0.1:9000")
                     .access_key_id("test-key")

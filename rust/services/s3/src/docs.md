@@ -71,9 +71,7 @@ single PUT and multipart upload. Directory buckets reject other requested
 algorithms with [`opendal_core::ErrorKind::Unsupported`].
 
 OpenDAL returns `Unsupported` for checksum intents on append writes and on
-S3 Express presigned writes. The MinIO, SeaweedFS, and Ceph RADOS Gateway
-presets also accept write checksum intents. See each preset's documentation
-for its supported algorithms and server behavior.
+S3 Express presigned writes. See the compatible services section for provider-specific checksum support.
 
 A per-write intent takes precedence over [`crate::S3Config::checksum_algorithm`]
 for HTTP checksum headers. The configured algorithm still disables native writer

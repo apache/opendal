@@ -201,7 +201,7 @@ fn metadata_accessor(name: String, kind: MetadataKind, doc: String) -> MetadataA
         MetadataKind::OptionTimestamp => (
             "int64 option",
             "Option<i64>",
-            format!("{call}.map(|t| t.into_inner().as_second())"),
+            format!("{call}.map(|t| t.as_second())"),
             "The value is in seconds since the Unix epoch.",
         ),
         MetadataKind::OptionUserMetadata => (

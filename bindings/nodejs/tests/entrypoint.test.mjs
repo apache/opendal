@@ -173,6 +173,7 @@ describe('entrypoint exports parity', () => {
   test.each(['mts', 'cts'])('public handle types work in .%s consumers', (extension) => {
     const source = `
       import { Entry, Operator } from 'opendal'
+      import type { ReadableStream, WritableStream } from 'node:stream/web'
 
       async function consume(op: Operator) {
         const lister = await op.lister('dir/')
@@ -203,11 +204,31 @@ describe('entrypoint exports parity', () => {
         op.writerSync('file').write(bytes)
         await (await op.reader('file')).read(bytes)
         op.readerSync('file').read(bytes)
+        const source: ReadableStream<Uint8Array> = (await op.reader('file')).createReadableStream()
+        const sink: WritableStream<Uint8Array> = (await op.writer('copy')).createWritableStream()
+        await source.pipeTo(sink)
+        const writer = (await op.writer('bytes')).createWritableStream().getWriter()
+        // @ts-expect-error Web Streams accept byte chunks
+        await writer.write('text')
         // @ts-expect-error only byte views are accepted
         await op.write('file', new Uint16Array(1))
       }
     `
     const diagnostics = typeCheckModule(`__handles__.${extension}`, source, { lib: ['lib.es2022.d.ts'] })
+    expect(diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'))).toEqual([])
+  })
+
+  test('Web Streams work with fetch when DOM types are enabled', () => {
+    const diagnostics = typeCheckModule(
+      '__web_streams__.mts',
+      `
+      import { Operator } from 'opendal'
+      const op = new Operator('memory')
+      const body = (await op.reader('file')).createReadableStream()
+      const response = new Response(body)
+      await response.body!.pipeTo((await op.writer('copy')).createWritableStream())
+    `,
+    )
     expect(diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'))).toEqual([])
   })
 

@@ -23,7 +23,7 @@ import pytest
 
 @pytest.mark.asyncio
 @pytest.mark.need_capability("read", "write", "delete", "list", "create_dir")
-async def test_async_remove_all(service_name, operator, async_operator):
+async def test_async_exists(service_name, operator, async_operator):
     content = os.urandom(1024)
     target = f"random_{str(uuid4())}"
     await async_operator.write(target, content)

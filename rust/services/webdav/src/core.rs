@@ -206,14 +206,14 @@ impl WebdavCore {
         {
             req = req.header(
                 header::IF_MODIFIED_SINCE,
-                if_modified_since.format_http_date(),
+                format_http_date(if_modified_since),
             );
         }
 
         if let Some(if_unmodified_since) = args.if_unmodified_since() {
             req = req.header(
                 header::IF_UNMODIFIED_SINCE,
-                if_unmodified_since.format_http_date(),
+                format_http_date(if_unmodified_since),
             );
         }
 
@@ -1053,7 +1053,7 @@ pub fn parse_propstat(propstat: &Propstat) -> Result<Metadata> {
     // GET returns `Last-Modified`, so servers may omit it, e.g. for
     // collections or backends without modification times.
     if let Some(getlastmodified) = getlastmodified {
-        m.last_modified(Timestamp::parse_rfc2822(getlastmodified)?);
+        m.last_modified(parse_rfc2822(getlastmodified)?);
     }
 
     // the storage services have returned all the properties

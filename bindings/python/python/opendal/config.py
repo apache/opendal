@@ -156,29 +156,6 @@ LayerConfig = (
 """Discriminated union of supported declarative layer configs, keyed on `name`."""
 
 
-class AkamaiConfig(TypedDict):
-    """Configuration for the `akamai` service."""
-
-    scheme: Required[Literal["akamai"]]
-    """The service scheme; fixed to `"akamai"`."""
-    access_key_id: NotRequired[str]
-    """Access key ID. Set this field together with `secret_access_key`."""
-    bucket: Required[str]
-    """Bucket name."""
-    disable_config_load: NotRequired[bool]
-    """Disable loading credentials from AWS environment variables and shared profile files.  Set both `access_key_id` and `secret_access_key` when enabled."""
-    enable_virtual_host_style: NotRequired[bool]
-    """Use virtual-hosted-style bucket addressing."""
-    endpoint: Required[str]
-    """HTTPS S3 base URL for the bucket’s region and endpoint type."""
-    region: NotRequired[str]
-    """Signing region. Defaults to `us-east-1`."""
-    root: NotRequired[str | os.PathLike[str]]
-    """Root within the bucket. The default is `/`."""
-    secret_access_key: NotRequired[str]
-    """Secret access key. Set this field together with `access_key_id`."""
-
-
 class AliyunDriveConfig(TypedDict):
     """Configuration for the `aliyun-drive` service."""
 
@@ -310,29 +287,6 @@ class B2Config(TypedDict):
     """root of this backend.  All operations will happen under this root."""
 
 
-class B2S3Config(TypedDict):
-    """Configuration for the `b2-s3` service."""
-
-    scheme: Required[Literal["b2-s3"]]
-    """The service scheme; fixed to `"b2-s3"`."""
-    access_key_id: NotRequired[str]
-    """Backblaze application key ID (`keyID`)."""
-    bucket: Required[str]
-    """Bucket name."""
-    disable_config_load: NotRequired[bool]
-    """Disable loading credentials from AWS environment variables and shared profile files.  Set both `access_key_id` and `secret_access_key` when enabled."""
-    enable_virtual_host_style: NotRequired[bool]
-    """Use virtual-hosted-style addressing."""
-    endpoint: NotRequired[str]
-    """HTTP(S) base endpoint override."""
-    region: Required[str]
-    """Bucket region from the S3 endpoint. Also used to sign requests."""
-    root: NotRequired[str | os.PathLike[str]]
-    """Root within the bucket. The default is `/`."""
-    secret_access_key: NotRequired[str]
-    """Backblaze application key (`applicationKey`)."""
-
-
 class BaiduNetdiskConfig(TypedDict):
     """Configuration for the `baidu-netdisk` service."""
 
@@ -351,29 +305,6 @@ class CacacheConfig(TypedDict):
     """The service scheme; fixed to `"cacache"`."""
     datadir: NotRequired[str]
     """That path to the cacache data directory."""
-
-
-class CephRgwConfig(TypedDict):
-    """Configuration for the `ceph-rgw` service."""
-
-    scheme: Required[Literal["ceph-rgw"]]
-    """The service scheme; fixed to `"ceph-rgw"`."""
-    access_key_id: NotRequired[str]
-    """Access key ID. Set this field together with `secret_access_key`."""
-    bucket: Required[str]
-    """Bucket name."""
-    disable_config_load: NotRequired[bool]
-    """Disable loading credentials from AWS environment variables and shared profile files.  Set both `access_key_id` and `secret_access_key` when enabled."""
-    enable_virtual_host_style: NotRequired[bool]
-    """Use virtual-hosted-style addressing when the gateway has a matching `rgw_dns_name` or zonegroup hostname."""
-    endpoint: Required[str]
-    """HTTP(S) base URL of the RADOS Gateway S3 API."""
-    region: NotRequired[str]
-    """Signing region. Defaults to `us-east-1`."""
-    root: NotRequired[str | os.PathLike[str]]
-    """Root within the bucket. The default is `/`."""
-    secret_access_key: NotRequired[str]
-    """Secret access key. Set this field together with `access_key_id`."""
 
 
 class CosConfig(TypedDict):
@@ -397,29 +328,6 @@ class CosConfig(TypedDict):
     """Secret key of this backend."""
     security_token: NotRequired[str]
     """Security token (a.k.a. session token) of this backend.  This is used for temporary credentials issued by Tencent Cloud STS (e.g. `GetFederationToken` / `AssumeRole`). When `security_token` is provided, it will be used together with `secret_id` and `secret_key` to sign requests, and the `x-cos-security-token` header will be attached automatically by the signer.  If this field is not set, OpenDAL will also fall back to reading the token from environment variables `TENCENTCLOUD_TOKEN`, `TENCENTCLOUD_SECURITY_TOKEN` or `QCLOUD_SECRET_TOKEN` (unless `disable_config_load` is enabled)."""
-
-
-class CosS3Config(TypedDict):
-    """Configuration for the `cos-s3` service."""
-
-    scheme: Required[Literal["cos-s3"]]
-    """The service scheme; fixed to `"cos-s3"`."""
-    access_key_id: NotRequired[str]
-    """Tencent Cloud `SecretId`."""
-    bucket: Required[str]
-    """Full COS bucket name including the numeric `APPID` suffix."""
-    disable_config_load: NotRequired[bool]
-    """Disable loading credentials from AWS environment variables and shared profile files.  Set both `access_key_id` and `secret_access_key` when enabled."""
-    endpoint: NotRequired[str]
-    """HTTP(S) base endpoint override."""
-    region: Required[str]
-    """COS bucket region. Also used to sign requests."""
-    root: NotRequired[str | os.PathLike[str]]
-    """Root within the bucket. The default is `/`."""
-    secret_access_key: NotRequired[str]
-    """Tencent Cloud `SecretKey`."""
-    session_token: NotRequired[str]
-    """Session token for temporary credentials. Requires both keys."""
 
 
 class DashmapConfig(TypedDict):
@@ -446,29 +354,6 @@ class DropboxConfig(TypedDict):
     """refresh_token for dropbox."""
     root: NotRequired[str | os.PathLike[str]]
     """root path for dropbox."""
-
-
-class ExoscaleConfig(TypedDict):
-    """Configuration for the `exoscale` service."""
-
-    scheme: Required[Literal["exoscale"]]
-    """The service scheme; fixed to `"exoscale"`."""
-    access_key_id: NotRequired[str]
-    """Access key ID. Set this field together with `secret_access_key`."""
-    bucket: Required[str]
-    """Bucket name."""
-    disable_config_load: NotRequired[bool]
-    """Disable loading credentials from AWS environment variables and shared profile files.  Set both `access_key_id` and `secret_access_key` when enabled."""
-    enable_virtual_host_style: NotRequired[bool]
-    """Use virtual-hosted-style bucket addressing."""
-    endpoint: NotRequired[str]
-    """Explicit HTTP(S) base endpoint. The default is `https://sos-<zone>.exo.io`."""
-    root: NotRequired[str | os.PathLike[str]]
-    """Root within the bucket. The default is `/`."""
-    secret_access_key: NotRequired[str]
-    """Secret access key. Set this field together with `access_key_id`."""
-    zone: Required[str]
-    """Bucket zone, used as the signing region."""
 
 
 class FoyerConfig(TypedDict):
@@ -520,29 +405,6 @@ class FtpConfig(TypedDict):
     """root of this backend"""
     user: NotRequired[str]
     """user of this backend"""
-
-
-class GarageConfig(TypedDict):
-    """Configuration for the `garage` service."""
-
-    scheme: Required[Literal["garage"]]
-    """The service scheme; fixed to `"garage"`."""
-    access_key_id: NotRequired[str]
-    """Access key ID. Set this field together with `secret_access_key`."""
-    bucket: Required[str]
-    """Bucket name."""
-    disable_config_load: NotRequired[bool]
-    """Disable loading credentials from AWS environment variables and shared profile files.  Set both `access_key_id` and `secret_access_key` when enabled."""
-    enable_virtual_host_style: NotRequired[bool]
-    """Use virtual-hosted-style addressing when the cluster has a matching `root_domain`."""
-    endpoint: Required[str]
-    """HTTP(S) base URL of the cluster’s S3 API."""
-    region: Required[str]
-    """Signing region from `s3_region` in the cluster’s `[s3_api]` configuration."""
-    root: NotRequired[str | os.PathLike[str]]
-    """Root within the bucket. The default is `/`."""
-    secret_access_key: NotRequired[str]
-    """Secret access key. Set this field together with `access_key_id`."""
 
 
 class GcsConfig(TypedDict):
@@ -609,29 +471,6 @@ class GcsGrpcConfig(TypedDict):
     """Send requests without authentication."""
     token: NotRequired[str]
     """OAuth 2.0 access token."""
-
-
-class GcsS3Config(TypedDict):
-    """Configuration for the `gcs-s3` service."""
-
-    scheme: Required[Literal["gcs-s3"]]
-    """The service scheme; fixed to `"gcs-s3"`."""
-    access_key_id: NotRequired[str]
-    """Cloud Storage HMAC access ID."""
-    bucket: Required[str]
-    """Bucket name."""
-    disable_config_load: NotRequired[bool]
-    """Disable loading credentials from AWS environment variables and shared profile files.  Set both `access_key_id` and `secret_access_key` when enabled."""
-    enable_virtual_host_style: NotRequired[bool]
-    """Use virtual-hosted-style addressing for DNS-compatible buckets without dots."""
-    endpoint: NotRequired[str]
-    """HTTP(S) XML API base endpoint. Defaults to `https://storage.googleapis.com`."""
-    region: NotRequired[str]
-    """Signing region. Defaults to `auto`."""
-    root: NotRequired[str | os.PathLike[str]]
-    """Root within the bucket. The default is `/`."""
-    secret_access_key: NotRequired[str]
-    """Cloud Storage HMAC secret."""
 
 
 class GdriveConfig(TypedDict):
@@ -731,31 +570,6 @@ class HdfsNativeConfig(TypedDict):
     """HDFS user that the client acts as.  Without Kerberos, the NameNode accepts this name as the caller. When `user` is unset, the client uses `HADOOP_USER_NAME`, then the operating system user.  With Kerberos, the authenticated principal impersonates this user. The cluster must allow the impersonation through its `hadoop.proxyuser.*` settings. When `user` is unset, the client uses `HADOOP_PROXY_USER`; when that is also unset, it acts as the principal.  Without `kerberos_*` options, a token for the NameNode in `HADOOP_TOKEN_FILE_LOCATION` takes precedence when the NameNode accepts tokens. The NameNode then treats the token's owner as the caller, and `user` does not change it."""
 
 
-class HetznerConfig(TypedDict):
-    """Configuration for the `hetzner` service."""
-
-    scheme: Required[Literal["hetzner"]]
-    """The service scheme; fixed to `"hetzner"`."""
-    access_key_id: NotRequired[str]
-    """Access key ID. Set this field together with `secret_access_key`."""
-    bucket: Required[str]
-    """Bucket name."""
-    disable_config_load: NotRequired[bool]
-    """Disable loading credentials from AWS environment variables and shared profile files.  Set both `access_key_id` and `secret_access_key` when enabled."""
-    enable_virtual_host_style: NotRequired[bool]
-    """Use virtual-hosted-style bucket addressing."""
-    endpoint: NotRequired[str]
-    """Explicit HTTP(S) base endpoint. The default is `https://<location>.your-objectstorage.com`."""
-    location: NotRequired[str]
-    """Bucket location. Required unless `endpoint` is set."""
-    region: NotRequired[str]
-    """Signing region. Defaults to `location`."""
-    root: NotRequired[str | os.PathLike[str]]
-    """Root within the bucket. The default is `/`."""
-    secret_access_key: NotRequired[str]
-    """Secret access key. Set this field together with `access_key_id`."""
-
-
 class HfConfig(TypedDict):
     """Configuration for the `hf` service."""
 
@@ -798,71 +612,6 @@ class HttpConfig(TypedDict):
     """username of this backend"""
 
 
-class IbmCosConfig(TypedDict):
-    """Configuration for the `ibm-cos` service."""
-
-    scheme: Required[Literal["ibm-cos"]]
-    """The service scheme; fixed to `"ibm-cos"`."""
-    access_key_id: NotRequired[str]
-    """Access key ID. Set this field together with `secret_access_key`."""
-    bucket: Required[str]
-    """Bucket name."""
-    disable_config_load: NotRequired[bool]
-    """Disable loading credentials from AWS environment variables and shared profile files.  Set both `access_key_id` and `secret_access_key` when enabled."""
-    enable_virtual_host_style: NotRequired[bool]
-    """Use virtual-hosted-style bucket addressing."""
-    endpoint: Required[str]
-    """HTTPS S3 base URL for the bucket’s storage location and network access type."""
-    region: NotRequired[str]
-    """Signing region. Defaults to `us-standard`."""
-    root: NotRequired[str | os.PathLike[str]]
-    """Root within the bucket. The default is `/`."""
-    secret_access_key: NotRequired[str]
-    """Secret access key. Set this field together with `access_key_id`."""
-
-
-class IdriveE2Config(TypedDict):
-    """Configuration for the `idrive-e2` service."""
-
-    scheme: Required[Literal["idrive-e2"]]
-    """The service scheme; fixed to `"idrive-e2"`."""
-    access_key_id: NotRequired[str]
-    """Access key ID. Set this field together with `secret_access_key`."""
-    bucket: Required[str]
-    """Bucket name."""
-    disable_config_load: NotRequired[bool]
-    """Disable loading credentials from AWS environment variables and shared profile files.  Set both `access_key_id` and `secret_access_key` when enabled."""
-    endpoint: Required[str]
-    """Endpoint Access URL associated with the IDrive e2 access key."""
-    region: NotRequired[str]
-    """Signing region. Defaults to `us-east-1`."""
-    root: NotRequired[str | os.PathLike[str]]
-    """Root within the bucket. The default is `/`."""
-    secret_access_key: NotRequired[str]
-    """Secret access key. Set this field together with `access_key_id`."""
-
-
-class IonosConfig(TypedDict):
-    """Configuration for the `ionos` service."""
-
-    scheme: Required[Literal["ionos"]]
-    """The service scheme; fixed to `"ionos"`."""
-    access_key_id: NotRequired[str]
-    """Access key ID. Set this field together with `secret_access_key`."""
-    bucket: Required[str]
-    """Bucket name."""
-    disable_config_load: NotRequired[bool]
-    """Disable loading credentials from AWS environment variables and shared profile files.  Set both `access_key_id` and `secret_access_key` when enabled."""
-    endpoint: NotRequired[str]
-    """Explicit HTTP(S) S3 base endpoint. By default, OpenDAL selects the endpoint from the bucket’s region."""
-    region: Required[str]
-    """Bucket region from the IONOS endpoint table, also used for signing."""
-    root: NotRequired[str | os.PathLike[str]]
-    """Root within the bucket. The default is `/`."""
-    secret_access_key: NotRequired[str]
-    """Secret access key. Set this field together with `access_key_id`."""
-
-
 class KoofrConfig(TypedDict):
     """Configuration for the `koofr` service."""
 
@@ -876,31 +625,6 @@ class KoofrConfig(TypedDict):
     """password of this backend. (Must be the application password)"""
     root: NotRequired[str | os.PathLike[str]]
     """root of this backend.  All operations will happen under this root."""
-
-
-class LakefsS3Config(TypedDict):
-    """Configuration for the `lakefs-s3` service."""
-
-    scheme: Required[Literal["lakefs-s3"]]
-    """The service scheme; fixed to `"lakefs-s3"`."""
-    access_key_id: NotRequired[str]
-    """lakeFS access key ID."""
-    bucket: Required[str]
-    """lakeFS repository name as exposed by the S3 Gateway."""
-    disable_config_load: NotRequired[bool]
-    """Disable loading credentials from AWS environment variables and shared profile files.  Set both `access_key_id` and `secret_access_key` when enabled."""
-    enable_virtual_host_style: NotRequired[bool]
-    """Use virtual-hosted-style addressing when the gateway is configured for it."""
-    endpoint: Required[str]
-    """HTTP(S) base URL of the lakeFS S3 Gateway."""
-    region: NotRequired[str]
-    """Signing region. Defaults to `us-east-1`."""
-    root: Required[str | os.PathLike[str]]
-    """S3 key prefix starting with a branch or other lakeFS reference."""
-    secret_access_key: NotRequired[str]
-    """lakeFS secret access key."""
-    session_token: NotRequired[str]
-    """Session token from issued lakeFS Enterprise temporary credentials. Requires both keys."""
 
 
 class MemcachedConfig(TypedDict):
@@ -946,33 +670,6 @@ class MiniMokaConfig(TypedDict):
     """Sets the time to idle of the cache.  Refer to [`mini-moka::sync::CacheBuilder::time_to_idle`](https://docs.rs/mini-moka/latest/mini_moka/sync/struct.CacheBuilder.html#method.time_to_idle) A datetime.timedelta or human readable duration string, e.g. "5s" (see https://docs.rs/humantime/latest/humantime/fn.parse_duration.html)."""
     time_to_live: NotRequired[str | timedelta]
     """Sets the time to live of the cache.  Refer to [`mini-moka::sync::CacheBuilder::time_to_live`](https://docs.rs/mini-moka/latest/mini_moka/sync/struct.CacheBuilder.html#method.time_to_live) A datetime.timedelta or human readable duration string, e.g. "5s" (see https://docs.rs/humantime/latest/humantime/fn.parse_duration.html)."""
-
-
-class MinioConfig(TypedDict):
-    """Configuration for the `minio` service."""
-
-    scheme: Required[Literal["minio"]]
-    """The service scheme; fixed to `"minio"`."""
-    access_key_id: NotRequired[str]
-    """Access key ID.  Set this field together with `secret_access_key`."""
-    bucket: Required[str]
-    """Bucket name.  This field is required."""
-    disable_config_load: NotRequired[bool]
-    """Disable loading credentials from AWS environment variables and shared profile files.  When enabled, signing requires both `access_key_id` and `secret_access_key`."""
-    enable_virtual_host_style: NotRequired[bool]
-    """Use virtual-hosted-style addressing with a DNS endpoint configured in `MINIO_DOMAIN`."""
-    endpoint: Required[str]
-    """HTTP(S) base URL of the MinIO server.  This field is required because MinIO deployments do not share a universal endpoint."""
-    region: NotRequired[str]
-    """Signing region.  The default is `auto`. Set this field when the deployment requires a configured region."""
-    root: NotRequired[str | os.PathLike[str]]
-    """Root within the bucket.  All operations happen under this root. The default is `/`."""
-    secret_access_key: NotRequired[str]
-    """Secret access key.  Set this field together with `access_key_id`."""
-    session_token: NotRequired[str]
-    """Session token for temporary credentials.  This field requires `access_key_id` and `secret_access_key`."""
-    skip_signature: NotRequired[bool]
-    """Send requests without signing them.  This option cannot be combined with direct credentials."""
 
 
 class MokaConfig(TypedDict):
@@ -1028,27 +725,6 @@ class MysqlConfig(TypedDict):
     """The value field name for mysql."""
 
 
-class NeonConfig(TypedDict):
-    """Configuration for the `neon` service."""
-
-    scheme: Required[Literal["neon"]]
-    """The service scheme; fixed to `"neon"`."""
-    access_key_id: NotRequired[str]
-    """Access key ID. Set this field together with `secret_access_key`."""
-    bucket: Required[str]
-    """Bucket name."""
-    disable_config_load: NotRequired[bool]
-    """Disable loading credentials from AWS environment variables and shared profile files.  Set both `access_key_id` and `secret_access_key` when enabled."""
-    endpoint: Required[str]
-    """HTTPS S3 endpoint of the Neon branch, or an HTTP(S) custom endpoint."""
-    region: NotRequired[str]
-    """Signing region. Defaults to the project region in a standard Neon branch URL. Required with a custom endpoint."""
-    root: NotRequired[str | os.PathLike[str]]
-    """Root within the bucket. The default is `/`."""
-    secret_access_key: NotRequired[str]
-    """Secret access key. Set this field together with `access_key_id`."""
-
-
 class ObsConfig(TypedDict):
     """Configuration for the `obs` service."""
 
@@ -1074,29 +750,6 @@ class ObsConfig(TypedDict):
     """Security token (a.k.a. session token) for obs.  Temporary credentials sign with `access_key_id`, `secret_access_key` and this token, and the signer attaches the token as the `x-obs-security-token` header.  If this field is not set, OpenDAL reads the token from the environment variable `HUAWEI_CLOUD_SECURITY_TOKEN` (unless `disable_config_load` is enabled)."""
     skip_signature: NotRequired[bool]
     """Skip signature will skip loading credentials and signing requests."""
-
-
-class ObsS3Config(TypedDict):
-    """Configuration for the `obs-s3` service."""
-
-    scheme: Required[Literal["obs-s3"]]
-    """The service scheme; fixed to `"obs-s3"`."""
-    access_key_id: NotRequired[str]
-    """Huawei Cloud access key ID (AK)."""
-    bucket: Required[str]
-    """OBS bucket name as a single lowercase DNS label."""
-    disable_config_load: NotRequired[bool]
-    """Disable loading credentials from AWS environment variables and shared profile files.  Set both `access_key_id` and `secret_access_key` when enabled."""
-    endpoint: NotRequired[str]
-    """HTTP(S) base endpoint override. OpenDAL prepends the bucket to the host."""
-    region: Required[str]
-    """OBS bucket region. Also used to sign requests."""
-    root: NotRequired[str | os.PathLike[str]]
-    """Root within the bucket. The default is `/`."""
-    secret_access_key: NotRequired[str]
-    """Huawei Cloud secret access key (SK)."""
-    session_token: NotRequired[str]
-    """Session token for temporary Huawei Cloud credentials. Requires both keys."""
 
 
 class OciConfig(TypedDict):
@@ -1188,52 +841,6 @@ class OssConfig(TypedDict):
     """`sts_endpoint` will be loaded from  - this field if it's `is_some` - env value: `ALIBABA_CLOUD_STS_ENDPOINT`"""
 
 
-class OssS3Config(TypedDict):
-    """Configuration for the `oss-s3` service."""
-
-    scheme: Required[Literal["oss-s3"]]
-    """The service scheme; fixed to `"oss-s3"`."""
-    access_key_id: NotRequired[str]
-    """Alibaba Cloud RAM AccessKey ID."""
-    bucket: Required[str]
-    """Bucket name."""
-    disable_config_load: NotRequired[bool]
-    """Disable loading credentials from AWS environment variables and shared profile files.  Set both `access_key_id` and `secret_access_key` when enabled."""
-    endpoint: NotRequired[str]
-    """HTTP(S) base endpoint override."""
-    region: Required[str]
-    """OSS bucket region. Also used to sign requests."""
-    root: NotRequired[str | os.PathLike[str]]
-    """Root within the bucket. The default is `/`."""
-    secret_access_key: NotRequired[str]
-    """Alibaba Cloud RAM AccessKey secret."""
-    session_token: NotRequired[str]
-    """Session token for temporary credentials. Requires both keys."""
-
-
-class OvhcloudConfig(TypedDict):
-    """Configuration for the `ovhcloud` service."""
-
-    scheme: Required[Literal["ovhcloud"]]
-    """The service scheme; fixed to `"ovhcloud"`."""
-    access_key_id: NotRequired[str]
-    """Access key ID. Set this field together with `secret_access_key`."""
-    bucket: Required[str]
-    """Bucket name."""
-    disable_config_load: NotRequired[bool]
-    """Disable loading credentials from AWS environment variables and shared profile files.  Set both `access_key_id` and `secret_access_key` when enabled."""
-    enable_virtual_host_style: NotRequired[bool]
-    """Use virtual-hosted-style bucket addressing."""
-    endpoint: NotRequired[str]
-    """Explicit HTTP(S) base endpoint. The default is `https://s3.<region>.io.cloud.ovh.net`."""
-    region: Required[str]
-    """Bucket region, used as the signing region."""
-    root: NotRequired[str | os.PathLike[str]]
-    """Root within the bucket. The default is `/`."""
-    secret_access_key: NotRequired[str]
-    """Secret access key. Set this field together with `access_key_id`."""
-
-
 class PersyConfig(TypedDict):
     """Configuration for the `persy` service."""
 
@@ -1262,29 +869,6 @@ class PostgresqlConfig(TypedDict):
     """the table of postgresql"""
     value_field: NotRequired[str]
     """the value field of postgresql"""
-
-
-class QingstorConfig(TypedDict):
-    """Configuration for the `qingstor` service."""
-
-    scheme: Required[Literal["qingstor"]]
-    """The service scheme; fixed to `"qingstor"`."""
-    access_key_id: NotRequired[str]
-    """Access key ID. Set this field together with `secret_access_key`."""
-    bucket: Required[str]
-    """Bucket name."""
-    disable_config_load: NotRequired[bool]
-    """Disable loading credentials from AWS environment variables and shared profile files.  Set both `access_key_id` and `secret_access_key` when enabled."""
-    enable_virtual_host_style: NotRequired[bool]
-    """Use virtual-hosted-style bucket addressing."""
-    endpoint: NotRequired[str]
-    """Explicit HTTP(S) base endpoint. The default is `https://s3.<zone>.qsstor.com`."""
-    root: NotRequired[str | os.PathLike[str]]
-    """Root within the bucket. The default is `/`."""
-    secret_access_key: NotRequired[str]
-    """Secret access key. Set this field together with `access_key_id`."""
-    zone: Required[str]
-    """Bucket zone, used as the signing region."""
 
 
 class R2Config(TypedDict):
@@ -1365,29 +949,6 @@ class RemotestorageConfig(TypedDict):
     """OAuth bearer token granted by the user's storage server."""
 
 
-class RustfsConfig(TypedDict):
-    """Configuration for the `rustfs` service."""
-
-    scheme: Required[Literal["rustfs"]]
-    """The service scheme; fixed to `"rustfs"`."""
-    access_key_id: NotRequired[str]
-    """Access key ID. Set this field together with `secret_access_key`."""
-    bucket: Required[str]
-    """Bucket name."""
-    disable_config_load: NotRequired[bool]
-    """Disable loading credentials from AWS environment variables and shared profile files.  Set both `access_key_id` and `secret_access_key` when enabled."""
-    enable_virtual_host_style: NotRequired[bool]
-    """Use virtual-hosted-style addressing when the deployment has a matching `RUSTFS_SERVER_DOMAINS`."""
-    endpoint: Required[str]
-    """HTTP(S) base URL of the deployment’s S3 API."""
-    region: NotRequired[str]
-    """Signing region. Defaults to `us-east-1`."""
-    root: NotRequired[str | os.PathLike[str]]
-    """Root within the bucket. The default is `/`."""
-    secret_access_key: NotRequired[str]
-    """Secret access key. Set this field together with `access_key_id`."""
-
-
 class S3Config(TypedDict):
     """Configuration for the `s3` service."""
 
@@ -1430,15 +991,17 @@ class S3Config(TypedDict):
     enable_request_payer: NotRequired[bool]
     """Indicates whether the client agrees to pay for the requests made to the S3 bucket."""
     enable_virtual_host_style: NotRequired[bool]
-    """Enable virtual host style so that opendal will send API requests in virtual host style instead of path style.  - By default, opendal will send API to `https://s3.us-east-1.amazonaws.com/bucket_name` - Enabled, opendal will send API to `https://bucket_name.s3.us-east-1.amazonaws.com`"""
+    """Use virtual-hosted addressing when true and path-style addressing when false. Omit to use the provider default or path style for generic S3."""
     endpoint: NotRequired[str]
-    """endpoint of this backend.  Endpoint must be full uri, e.g.  - AWS S3: `https://s3.amazonaws.com` or `https://s3.{region}.amazonaws.com` - Cloudflare R2: `https://<ACCOUNT_ID>.r2.cloudflarestorage.com` - Aliyun OSS: `https://{region}.aliyuncs.com` - Tencent COS: `https://cos.{region}.myqcloud.com` - Minio: `http://127.0.0.1:9000`  If user inputs endpoint without scheme like "s3.amazonaws.com", we will prepend "https://" before it.  - If endpoint is set, we will take user's input first. - If not, we will try to load it from environment. - If still not set, default to `https://s3.amazonaws.com`."""
+    """HTTP(S) base URL without a bucket, query, credentials or fragment. A provider uses this URL or its regional endpoint and ignores AWS endpoint variables. Without a provider, a bare host implies HTTPS and AWS endpoint discovery applies."""
     external_id: NotRequired[str]
     """external_id for this backend."""
     profile: NotRequired[str]
     """AWS profile.  By default, reqsign which is the default credential provider, supplies profile in order: - explicit option - `AWS_PROFILE` environment variable, from which reqsign reads profile from: - `~/.aws/credentials` (or the path specified by `AWS_SHARED_CREDENTIALS_FILE`) - `~/.aws/config` (or the path specified by `AWS_CONFIG_FILE`)"""
+    provider: NotRequired[str]
+    """S3-compatible provider. Omit for AWS, or use `custom` with an explicit endpoint and region. Named providers derive regional endpoints or select verified protocol behavior. Provider credentials use direct keys, environment keys and shared profile keys only."""
     region: NotRequired[str]
-    """Region represent the signing region of this endpoint. This is required if you are using the default AWS S3 endpoint.  If using a custom endpoint, - If region is set, we will take user's input first. - If not, we will try to load it from environment."""
+    """Signing region. Providers ignore AWS region variables. For Spaces without an explicit endpoint, this selects the datacenter and requests sign in us-east-1."""
     role_arn: NotRequired[str]
     """role_arn for this backend.  If `role_arn` is set, we will use already known config as source credential to assume role with `role_arn`."""
     role_session_name: NotRequired[str]
@@ -1465,29 +1028,6 @@ class S3Config(TypedDict):
     """Skip signature will skip loading credentials and signing requests."""
 
 
-class ScalewayConfig(TypedDict):
-    """Configuration for the `scaleway` service."""
-
-    scheme: Required[Literal["scaleway"]]
-    """The service scheme; fixed to `"scaleway"`."""
-    access_key_id: NotRequired[str]
-    """Access key ID. Set this field together with `secret_access_key`."""
-    bucket: Required[str]
-    """Bucket name."""
-    disable_config_load: NotRequired[bool]
-    """Disable loading credentials from AWS environment variables and shared profile files.  Set both `access_key_id` and `secret_access_key` when enabled."""
-    enable_virtual_host_style: NotRequired[bool]
-    """Use virtual-hosted-style bucket addressing."""
-    endpoint: NotRequired[str]
-    """Explicit HTTP(S) base endpoint. The default is `https://s3.<region>.scw.cloud`."""
-    region: Required[str]
-    """Bucket region, used as the signing region."""
-    root: NotRequired[str | os.PathLike[str]]
-    """Root within the bucket. The default is `/`."""
-    secret_access_key: NotRequired[str]
-    """Secret access key. Set this field together with `access_key_id`."""
-
-
 class SeafileConfig(TypedDict):
     """Configuration for the `seafile` service."""
 
@@ -1503,29 +1043,6 @@ class SeafileConfig(TypedDict):
     """root of this backend.  All operations will happen under this root."""
     username: NotRequired[str]
     """username of this backend."""
-
-
-class SeaweedfsConfig(TypedDict):
-    """Configuration for the `seaweedfs` service."""
-
-    scheme: Required[Literal["seaweedfs"]]
-    """The service scheme; fixed to `"seaweedfs"`."""
-    access_key_id: NotRequired[str]
-    """Access key ID. Set this field together with `secret_access_key`."""
-    bucket: Required[str]
-    """Bucket name."""
-    disable_config_load: NotRequired[bool]
-    """Disable loading credentials from AWS environment variables and shared profile files.  Set both `access_key_id` and `secret_access_key` when enabled."""
-    enable_virtual_host_style: NotRequired[bool]
-    """Use virtual-hosted-style addressing when the gateway has a matching `domainName`."""
-    endpoint: Required[str]
-    """HTTP(S) base URL of the deployment’s S3 gateway."""
-    region: NotRequired[str]
-    """Signing region. Defaults to `us-east-1`."""
-    root: NotRequired[str | os.PathLike[str]]
-    """Root within the bucket. The default is `/`."""
-    secret_access_key: NotRequired[str]
-    """Secret access key. Set this field together with `access_key_id`."""
 
 
 class SftpConfig(TypedDict):
@@ -1568,31 +1085,6 @@ class SledConfig(TypedDict):
     """The tree for sled."""
 
 
-class SpacesConfig(TypedDict):
-    """Configuration for the `spaces` service."""
-
-    scheme: Required[Literal["spaces"]]
-    """The service scheme; fixed to `"spaces"`."""
-    access_key_id: NotRequired[str]
-    """Access key ID. Set this field together with `secret_access_key`."""
-    bucket: Required[str]
-    """Bucket name."""
-    datacenter: NotRequired[str]
-    """Spaces datacenter slug. Required unless `endpoint` is set."""
-    disable_config_load: NotRequired[bool]
-    """Disable loading credentials from AWS environment variables and shared profile files.  Set both `access_key_id` and `secret_access_key` when enabled."""
-    enable_virtual_host_style: NotRequired[bool]
-    """Use virtual-hosted-style bucket addressing."""
-    endpoint: NotRequired[str]
-    """Explicit HTTP(S) base endpoint. The default is `https://<datacenter>.digitaloceanspaces.com`."""
-    region: NotRequired[str]
-    """Signing region, independent of the Spaces datacenter."""
-    root: NotRequired[str | os.PathLike[str]]
-    """Root within the bucket. The default is `/`."""
-    secret_access_key: NotRequired[str]
-    """Secret access key. Set this field together with `access_key_id`."""
-
-
 class SqliteConfig(TypedDict):
     """Configuration for the `sqlite` service."""
 
@@ -1608,27 +1100,6 @@ class SqliteConfig(TypedDict):
     """Set the table name of the sqlite service to read/write."""
     value_field: NotRequired[str]
     """Set the value field name of the sqlite service to read/write.  Default to `value` if not specified."""
-
-
-class StorjConfig(TypedDict):
-    """Configuration for the `storj` service."""
-
-    scheme: Required[Literal["storj"]]
-    """The service scheme; fixed to `"storj"`."""
-    access_key_id: NotRequired[str]
-    """Access key ID. Set this field together with `secret_access_key`."""
-    bucket: Required[str]
-    """Bucket name."""
-    disable_config_load: NotRequired[bool]
-    """Disable loading credentials from AWS environment variables and shared profile files.  Set both `access_key_id` and `secret_access_key` when enabled."""
-    endpoint: Required[str]
-    """HTTPS gateway URL issued with the S3 key pair for the access grant."""
-    region: NotRequired[str]
-    """Signing region. Defaults to `us-east-1`."""
-    root: NotRequired[str | os.PathLike[str]]
-    """Root within the bucket. The default is `/`."""
-    secret_access_key: NotRequired[str]
-    """Secret access key. Set this field together with `access_key_id`."""
 
 
 class SupabaseConfig(TypedDict):
@@ -1687,54 +1158,6 @@ class SwiftConfig(TypedDict):
     """The Keystone v3 username."""
 
 
-class SwiftS3apiConfig(TypedDict):
-    """Configuration for the `swift-s3api` service."""
-
-    scheme: Required[Literal["swift-s3api"]]
-    """The service scheme; fixed to `"swift-s3api"`."""
-    access_key_id: NotRequired[str]
-    """S3 access key ID, such as the access key from a Keystone EC2 credential."""
-    bucket: Required[str]
-    """Swift container name as exposed by `s3api`."""
-    disable_config_load: NotRequired[bool]
-    """Disable loading credentials from AWS environment variables and shared profile files.  Set both `access_key_id` and `secret_access_key` when enabled."""
-    enable_virtual_host_style: NotRequired[bool]
-    """Use virtual-hosted-style addressing when the proxy defines a matching `storage_domain`."""
-    endpoint: Required[str]
-    """HTTP(S) base URL of the Swift proxy with `s3api` enabled."""
-    region: NotRequired[str]
-    """Signing region configured as `location` in `s3api`. Defaults to `us-east-1`."""
-    root: NotRequired[str | os.PathLike[str]]
-    """Root within the bucket. The default is `/`."""
-    secret_access_key: NotRequired[str]
-    """S3 secret access key, such as the secret from a Keystone EC2 credential."""
-
-
-class TigrisConfig(TypedDict):
-    """Configuration for the `tigris` service."""
-
-    scheme: Required[Literal["tigris"]]
-    """The service scheme; fixed to `"tigris"`."""
-    access_key_id: NotRequired[str]
-    """Access key ID. Set this field together with `secret_access_key`."""
-    bucket: Required[str]
-    """Bucket name."""
-    disable_config_load: NotRequired[bool]
-    """Disable loading credentials from AWS environment variables and shared profile files.  Set both `access_key_id` and `secret_access_key` when enabled."""
-    enable_virtual_host_style: NotRequired[bool]
-    """Use virtual-hosted-style bucket addressing."""
-    endpoint: NotRequired[str]
-    """Explicit HTTP(S) base endpoint. The default is `https://t3.storage.dev`."""
-    region: NotRequired[str]
-    """Signing region."""
-    root: NotRequired[str | os.PathLike[str]]
-    """Root within the bucket. The default is `/`."""
-    secret_access_key: NotRequired[str]
-    """Secret access key. Set this field together with `access_key_id`."""
-    session_token: NotRequired[str]
-    """Session token for temporary credentials. Requires both access keys."""
-
-
 class TosConfig(TypedDict):
     """Configuration for the `tos` service."""
 
@@ -1747,7 +1170,7 @@ class TosConfig(TypedDict):
     disable_config_load: NotRequired[bool]
     """Disable config load so that opendal will not load config from environment.  For examples:  - envs like `VOLCENGINE_ACCESS_KEY_ID`"""
     endpoint: NotRequired[str]
-    """endpoint of this backend.  Endpoint must be full uri, e.g. - TOS: `https://tos-cn-beijing.volces.com` - TOS with region: `https://tos-{region}.volces.com`  If user inputs endpoint without scheme like "tos-cn-beijing.volces.com", we will prepend "https://" before it."""
+    """The TOS endpoint.  Requests and presigned URLs use HTTPS by default, including when the endpoint omits the scheme. An explicit `http://` uses plaintext HTTP. To keep TLS, change `http://` to `https://` before upgrading to Rust 0.61."""
     region: NotRequired[str]
     """Region represent the signing region of this endpoint.  Required if endpoint is not provided.  - If region is set, we will take user's input first. - If not, we will try to load it from environment. - If still not set, default to `cn-beijing`."""
     root: NotRequired[str | os.PathLike[str]]
@@ -1758,27 +1181,6 @@ class TosConfig(TypedDict):
     """security_token of this backend.  This token will expire after sometime, it's recommended to set security_token by hand."""
     skip_signature: NotRequired[bool]
     """Skip signature will skip loading credentials and signing requests."""
-
-
-class TosS3Config(TypedDict):
-    """Configuration for the `tos-s3` service."""
-
-    scheme: Required[Literal["tos-s3"]]
-    """The service scheme; fixed to `"tos-s3"`."""
-    access_key_id: NotRequired[str]
-    """TOS access key ID."""
-    bucket: Required[str]
-    """Bucket name."""
-    disable_config_load: NotRequired[bool]
-    """Disable loading credentials from AWS environment variables and shared profile files.  Set both `access_key_id` and `secret_access_key` when enabled."""
-    endpoint: Required[str]
-    """HTTP(S) S3-compatible base endpoint for the selected TOS product and region."""
-    region: Required[str]
-    """Signing region for the selected TOS S3 endpoint."""
-    root: NotRequired[str | os.PathLike[str]]
-    """Root within the bucket. The default is `/`."""
-    secret_access_key: NotRequired[str]
-    """TOS secret access key."""
 
 
 class UpyunConfig(TypedDict):
@@ -1809,31 +1211,6 @@ class VercelArtifactsConfig(TypedDict):
     """The Vercel team ID. When set, the `teamId` query parameter is appended to all API requests."""
     team_slug: NotRequired[str]
     """The Vercel team slug. When set, the `slug` query parameter is appended to all API requests."""
-
-
-class WasabiConfig(TypedDict):
-    """Configuration for the `wasabi` service."""
-
-    scheme: Required[Literal["wasabi"]]
-    """The service scheme; fixed to `"wasabi"`."""
-    access_key_id: NotRequired[str]
-    """Access key ID. Set this field together with `secret_access_key`."""
-    bucket: Required[str]
-    """Bucket name."""
-    disable_config_load: NotRequired[bool]
-    """Disable loading credentials from AWS environment variables and shared profile files.  Set both `access_key_id` and `secret_access_key` when enabled."""
-    enable_virtual_host_style: NotRequired[bool]
-    """Use virtual-hosted-style bucket addressing."""
-    endpoint: NotRequired[str]
-    """Explicit HTTP(S) base endpoint. The default is the published service URL for the bucket region."""
-    region: Required[str]
-    """Bucket region, used as the signing region."""
-    root: NotRequired[str | os.PathLike[str]]
-    """Root within the bucket. The default is `/`."""
-    secret_access_key: NotRequired[str]
-    """Secret access key. Set this field together with `access_key_id`."""
-    session_token: NotRequired[str]
-    """Session token for temporary credentials. Requires both access keys."""
 
 
 class WebdavConfig(TypedDict):
@@ -1898,82 +1275,55 @@ class YandexDiskConfig(TypedDict):
 
 
 ServiceConfig = (
-    AkamaiConfig
-    | AliyunDriveConfig
+    AliyunDriveConfig
     | AzblobConfig
     | AzdlsConfig
     | AzfileConfig
     | B2Config
-    | B2S3Config
     | BaiduNetdiskConfig
     | CacacheConfig
-    | CephRgwConfig
     | CosConfig
-    | CosS3Config
     | DashmapConfig
     | DropboxConfig
-    | ExoscaleConfig
     | FoyerConfig
     | FsConfig
     | FtpConfig
-    | GarageConfig
     | GcsConfig
     | GcsGrpcConfig
-    | GcsS3Config
     | GdriveConfig
     | GhacConfig
     | GithubConfig
     | GridfsConfig
     | HdfsNativeConfig
-    | HetznerConfig
     | HfConfig
     | HttpConfig
-    | IbmCosConfig
-    | IdriveE2Config
-    | IonosConfig
     | KoofrConfig
-    | LakefsS3Config
     | MemcachedConfig
     | MemoryConfig
     | MiniMokaConfig
-    | MinioConfig
     | MokaConfig
     | MongodbConfig
     | MysqlConfig
-    | NeonConfig
     | ObsConfig
-    | ObsS3Config
     | OciConfig
     | OnedriveConfig
     | OssConfig
-    | OssS3Config
-    | OvhcloudConfig
     | PersyConfig
     | PostgresqlConfig
-    | QingstorConfig
     | R2Config
     | RedbConfig
     | RedisConfig
     | RemotestorageConfig
-    | RustfsConfig
     | S3Config
-    | ScalewayConfig
     | SeafileConfig
-    | SeaweedfsConfig
     | SftpConfig
     | SledConfig
-    | SpacesConfig
     | SqliteConfig
-    | StorjConfig
     | SupabaseConfig
     | SwiftConfig
-    | SwiftS3apiConfig
-    | TigrisConfig
     | TosConfig
-    | TosS3Config
     | UpyunConfig
     | VercelArtifactsConfig
-    | WasabiConfig
     | WebdavConfig
     | WebhdfsConfig
     | YandexDiskConfig
@@ -1991,82 +1341,55 @@ __all__ = [
     "RetryLayerConfig",
     "TimeoutLayerConfig",
     "ServiceConfig",
-    "AkamaiConfig",
     "AliyunDriveConfig",
     "AzblobConfig",
     "AzdlsConfig",
     "AzfileConfig",
     "B2Config",
-    "B2S3Config",
     "BaiduNetdiskConfig",
     "CacacheConfig",
-    "CephRgwConfig",
     "CosConfig",
-    "CosS3Config",
     "DashmapConfig",
     "DropboxConfig",
-    "ExoscaleConfig",
     "FoyerConfig",
     "FsConfig",
     "FtpConfig",
-    "GarageConfig",
     "GcsConfig",
     "GcsGrpcConfig",
-    "GcsS3Config",
     "GdriveConfig",
     "GhacConfig",
     "GithubConfig",
     "GridfsConfig",
     "HdfsNativeConfig",
-    "HetznerConfig",
     "HfConfig",
     "HttpConfig",
-    "IbmCosConfig",
-    "IdriveE2Config",
-    "IonosConfig",
     "KoofrConfig",
-    "LakefsS3Config",
     "MemcachedConfig",
     "MemoryConfig",
     "MiniMokaConfig",
-    "MinioConfig",
     "MokaConfig",
     "MongodbConfig",
     "MysqlConfig",
-    "NeonConfig",
     "ObsConfig",
-    "ObsS3Config",
     "OciConfig",
     "OnedriveConfig",
     "OssConfig",
-    "OssS3Config",
-    "OvhcloudConfig",
     "PersyConfig",
     "PostgresqlConfig",
-    "QingstorConfig",
     "R2Config",
     "RedbConfig",
     "RedisConfig",
     "RemotestorageConfig",
-    "RustfsConfig",
     "S3Config",
-    "ScalewayConfig",
     "SeafileConfig",
-    "SeaweedfsConfig",
     "SftpConfig",
     "SledConfig",
-    "SpacesConfig",
     "SqliteConfig",
-    "StorjConfig",
     "SupabaseConfig",
     "SwiftConfig",
-    "SwiftS3apiConfig",
-    "TigrisConfig",
     "TosConfig",
-    "TosS3Config",
     "UpyunConfig",
     "VercelArtifactsConfig",
-    "WasabiConfig",
     "WebdavConfig",
     "WebhdfsConfig",
     "YandexDiskConfig",

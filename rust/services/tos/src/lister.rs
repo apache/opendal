@@ -114,7 +114,7 @@ impl oio::PageList for TosLister {
                 meta.etag(etag);
                 meta.content_md5(etag.trim_matches('"'));
             }
-            meta.last_modified(object.last_modified.parse::<Timestamp>()?);
+            meta.last_modified(parse_timestamp(&object.last_modified)?);
 
             let de = oio::Entry::with(path, meta.build());
             ctx.entries.push_back(de);
@@ -224,7 +224,7 @@ impl oio::PageList for TosObjectVersionsLister {
             };
             meta.version(&version_object.version_id);
             meta.is_current(Some(version_object.is_latest));
-            meta.last_modified(version_object.last_modified.parse::<Timestamp>()?);
+            meta.last_modified(parse_timestamp(&version_object.last_modified)?);
 
             if let Some(etag) = version_object.etag {
                 meta.etag(&etag);
@@ -250,7 +250,7 @@ impl oio::PageList for TosObjectVersionsLister {
                 meta.version(&delete_marker.version_id);
                 meta.is_deleted(true);
                 meta.is_current(Some(delete_marker.is_latest));
-                meta.last_modified(delete_marker.last_modified.parse::<Timestamp>()?);
+                meta.last_modified(parse_timestamp(&delete_marker.last_modified)?);
 
                 let de = oio::Entry::with(path, meta.build());
                 ctx.entries.push_back(de);

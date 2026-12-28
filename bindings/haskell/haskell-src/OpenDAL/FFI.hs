@@ -191,7 +191,7 @@ foreign import ccall "blocking_copy" c_blocking_copy :: Ptr RawOperator -> CStri
 
 foreign import ccall "blocking_rename" c_blocking_rename :: Ptr RawOperator -> CString -> CString -> Ptr (FFIResult ()) -> IO ()
 
-foreign import ccall "blocking_delete" c_blocking_delete :: Ptr RawOperator -> CString -> Ptr (FFIResult ()) -> IO ()
+foreign import ccall "blocking_delete" c_blocking_delete :: Ptr RawOperator -> CString -> CBool -> Ptr (FFIResult ()) -> IO ()
 
 foreign import ccall "blocking_stat" c_blocking_stat :: Ptr RawOperator -> CString -> Ptr (FFIResult FFIMetadata) -> IO ()
 
@@ -218,5 +218,3 @@ foreign import ccall "writer_close" c_writer_close :: Ptr RawWriter -> Ptr (FFIR
 foreign import ccall "&free_writer" c_free_writer :: FunPtr (Ptr RawWriter -> IO ())
 
 foreign import ccall "free_writer" freeWriter :: Ptr RawWriter -> IO ()
-
-foreign import ccall "blocking_remove_all" c_blocking_remove_all :: Ptr RawOperator -> CString -> Ptr (FFIResult ()) -> IO ()

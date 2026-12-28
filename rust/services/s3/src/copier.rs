@@ -215,7 +215,7 @@ impl oio::MultipartCopy for S3Copier {
                 };
                 meta.etag(&result.etag);
                 if !result.last_modified.is_empty() {
-                    meta.last_modified(result.last_modified.parse()?);
+                    meta.last_modified(parse_timestamp(&result.last_modified)?);
                 }
                 if let Some(version) = version {
                     meta.version(&version);

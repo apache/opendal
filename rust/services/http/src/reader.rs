@@ -628,10 +628,10 @@ mod tests {
                     fut = fut.if_none_match(inm);
                 }
                 if let Some(ms) = ims_ms {
-                    fut = fut.if_modified_since(Timestamp::from_millisecond(ms)?);
+                    fut = fut.if_modified_since(Timestamp::from_millisecond(ms).unwrap());
                 }
                 if let Some(ms) = ius_ms {
-                    fut = fut.if_unmodified_since(Timestamp::from_millisecond(ms)?);
+                    fut = fut.if_unmodified_since(Timestamp::from_millisecond(ms).unwrap());
                 }
                 assert_eq!(fut.await.unwrap_err().kind(), ErrorKind::ConditionNotMatch);
                 assert!(!polled.load(Ordering::Relaxed));
@@ -642,8 +642,8 @@ mod tests {
                 .range(range)
                 .if_match("\"e1\"")
                 .if_none_match("\"other\"")
-                .if_modified_since(Timestamp::from_millisecond(-1)?)
-                .if_unmodified_since(Timestamp::from_millisecond(999)?)
+                .if_modified_since(Timestamp::from_millisecond(-1).unwrap())
+                .if_unmodified_since(Timestamp::from_millisecond(999).unwrap())
                 .await?;
             assert_eq!(ok.to_bytes(), expected);
         }
@@ -655,7 +655,7 @@ mod tests {
             None,
             Arc::new(AtomicBool::new(false)),
         );
-        let epoch = Timestamp::from_second(0)?;
+        let epoch = Timestamp::UNIX_EPOCH;
         assert_eq!(
             op_no_lm
                 .read_with("f")

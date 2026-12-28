@@ -95,6 +95,38 @@ impl BufferSink {
         self.position
     }
 
+    /// Discard buffered data and abort the underlying writer.
+    ///
+    /// The sink becomes terminal before waiting for an in-flight write to
+    /// return the writer. It stays terminal even if [`Writer::abort`] fails
+    /// or this future is cancelled. Bytes already visible on the service
+    /// may remain visible.
+    ///
+    /// Returns [`ErrorKind::Unexpected`] if the sink is closing or closed.
+    pub async fn abort(&mut self) -> Result<()> {
+        self.buf = Buffer::new();
+        let state = std::mem::replace(&mut self.state, State::Closed(None));
+        let mut writer = match state {
+            State::Idle(writer) => writer,
+            State::Writing(write) => {
+                let (writer, result) = write.await;
+                // Count any bytes accepted before abort, but try cleanup even on error.
+                if let Ok(n) = result {
+                    self.position += n as u64;
+                }
+                writer
+            }
+            State::Closing(_) | State::Closed(_) => {
+                self.state = state;
+                return Err(Error::new(
+                    ErrorKind::Unexpected,
+                    "cannot abort a closing or closed sink",
+                ));
+            }
+        };
+        writer.abort().await
+    }
+
     /// Return whether the sink has been closed.
     pub(crate) fn is_closed(&self) -> bool {
         matches!(self.state, State::Closed(_))
@@ -218,8 +250,12 @@ mod tests {
     use crate::raw::*;
     use crate::*;
 
-    /// A writer whose close stays pending until the test opens the gate.
+    /// A writer whose writes and close can be held pending by the test.
+    #[derive(Clone, Default)]
     struct GatedWriter {
+        write_gate: Arc<AtomicBool>,
+        writes: Arc<AtomicUsize>,
+        aborted: Arc<AtomicBool>,
         closed: Arc<AtomicBool>,
         close_gate: Arc<AtomicBool>,
         fail_next_close: Arc<AtomicBool>,
@@ -238,6 +274,8 @@ mod tests {
 
     impl oio::Write for GatedWriter {
         async fn write(&mut self, _: Buffer) -> Result<()> {
+            wait_for(&self.write_gate).await;
+            self.writes.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }
 
@@ -252,29 +290,71 @@ mod tests {
         }
 
         async fn abort(&mut self) -> Result<()> {
+            self.aborted.store(true, Ordering::SeqCst);
             Ok(())
         }
     }
 
-    /// Handles shared with a [`GatedWriter`] so tests can observe and drive it.
-    #[derive(Default)]
-    struct Gates {
-        closed: Arc<AtomicBool>,
-        close_gate: Arc<AtomicBool>,
-        fail_next_close: Arc<AtomicBool>,
-        close_attempts: Arc<AtomicUsize>,
+    impl GatedWriter {
+        fn sink(&self) -> BufferSink {
+            BufferSink::new(WriteState::new(Box::new(self.clone()), None, false))
+        }
     }
 
-    impl Gates {
-        fn sink(&self) -> BufferSink {
-            let writer = GatedWriter {
-                closed: self.closed.clone(),
-                close_gate: self.close_gate.clone(),
-                fail_next_close: self.fail_next_close.clone(),
-                close_attempts: self.close_attempts.clone(),
-            };
+    #[tokio::test]
+    async fn test_abort_discards_pending_data_and_recovers_in_flight_writer() -> Result<()> {
+        for in_flight in [false, true] {
+            let gates = GatedWriter::default();
+            let mut sink = gates.sink();
+            sink.feed(Buffer::from("partial")).await?;
+            if in_flight {
+                assert!(futures::poll!(sink.flush()).is_pending());
+            }
+            gates.write_gate.store(true, Ordering::SeqCst);
+            sink.abort().await?;
+            assert!(sink.is_closed());
+            assert!(sink.buf.is_empty());
+            assert_eq!(sink.position(), if in_flight { 7 } else { 0 });
+            assert!(sink.send(Buffer::from("more")).await.is_err());
+            assert!(sink.close().await.is_err());
+            assert_eq!(gates.writes.load(Ordering::SeqCst), usize::from(in_flight));
+            assert!(gates.aborted.load(Ordering::SeqCst));
+            assert_eq!(gates.close_attempts.load(Ordering::SeqCst), 0);
+        }
+        Ok(())
+    }
 
-            BufferSink::new(WriteState::new(Box::new(writer), None, false))
+    #[tokio::test]
+    async fn test_cancelled_abort_leaves_sink_closed() -> Result<()> {
+        let gates = GatedWriter::default();
+        let mut sink = gates.sink();
+        sink.feed(Buffer::from("pending")).await?;
+        assert!(futures::poll!(sink.flush()).is_pending());
+        assert!(futures::poll!(std::pin::pin!(sink.abort())).is_pending());
+        assert!(sink.is_closed());
+        assert!(sink.buf.is_empty());
+        assert!(sink.close().await.is_err());
+        assert_eq!(gates.close_attempts.load(Ordering::SeqCst), 0);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_abort_rejects_closing_and_closed_sinks() {
+        for closed in [false, true] {
+            let gates = GatedWriter::default();
+            gates.close_gate.store(closed, Ordering::SeqCst);
+            let mut sink = gates.sink();
+            assert_eq!(futures::poll!(sink.close()).is_ready(), closed);
+            assert_eq!(
+                sink.abort().await.unwrap_err().kind(),
+                ErrorKind::Unexpected
+            );
+            assert!(!gates.aborted.load(Ordering::SeqCst));
+            if !closed {
+                gates.close_gate.store(true, Ordering::SeqCst);
+                sink.close().await.unwrap();
+            }
+            assert!(gates.closed.load(Ordering::SeqCst));
         }
     }
 
@@ -314,7 +394,7 @@ mod tests {
 
     #[test]
     fn test_poll_close_retries_after_failure_then_closes() {
-        let gates = Gates::default();
+        let gates = GatedWriter::default();
         gates.close_gate.store(true, Ordering::SeqCst);
         gates.fail_next_close.store(true, Ordering::SeqCst);
         let mut sink = gates.sink();
@@ -354,7 +434,7 @@ mod tests {
 
     #[test]
     fn test_poll_flush_rejects_while_closing() {
-        let gates = Gates::default();
+        let gates = GatedWriter::default();
         let mut sink = gates.sink();
         let waker = futures::task::noop_waker();
         let mut cx = Context::from_waker(&waker);

@@ -77,7 +77,7 @@ impl HdfsCore {
             EntryMode::DIR => MetadataBuilder::dir(),
             EntryMode::Unknown => MetadataBuilder::unknown(),
         };
-        m.last_modified(Timestamp::try_from(meta.modified())?);
+        m.last_modified(Timestamp::try_from(meta.modified()).map_err(new_timestamp_error)?);
 
         Ok(m.build())
     }

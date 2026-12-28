@@ -157,10 +157,17 @@ pub fn blocking_rename(operator: &mut Operator, from: &[u8], to: &[u8]) -> Resul
 }
 
 #[ocaml::func]
-#[ocaml::sig("operator -> string -> (unit, string) Result.t ")]
-pub fn blocking_delete(operator: &mut Operator, path: &[u8]) -> Result<(), String> {
+#[ocaml::sig("operator -> string -> bool -> (unit, string) Result.t ")]
+pub fn blocking_delete(
+    operator: &mut Operator,
+    path: &[u8],
+    recursive: bool,
+) -> Result<(), String> {
+    use opendal::options::DeleteOptions;
     let path = parse_utf8(path, "path")?;
-    map_res_error(operator.0.delete(path))
+    let mut options = DeleteOptions::default();
+    options.recursive = recursive;
+    map_res_error(operator.0.delete_options(path, options))
 }
 
 #[ocaml::func]
@@ -171,18 +178,6 @@ pub fn blocking_remove(operator: &mut Operator, path: Vec<&[u8]>) -> Result<(), 
         .map(|p| parse_utf8(p, "path"))
         .collect::<Result<Vec<_>, _>>()?;
     map_res_error(operator.0.delete_iter(paths))
-}
-
-#[ocaml::func]
-#[ocaml::sig("operator -> string -> (unit, string) Result.t ")]
-pub fn blocking_remove_all(operator: &mut Operator, path: &[u8]) -> Result<(), String> {
-    use opendal::options::DeleteOptions;
-    let path = parse_utf8(path, "path")?;
-    map_res_error(operator.0.delete_options(path, {
-        let mut options = DeleteOptions::default();
-        options.recursive = true;
-        options
-    }))
 }
 
 #[ocaml::func]

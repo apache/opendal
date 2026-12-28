@@ -149,9 +149,10 @@ impl FsCore {
             EntryMode::DIR => MetadataBuilder::dir(),
             EntryMode::Unknown => MetadataBuilder::unknown(),
         };
-        m.last_modified(Timestamp::try_from(
-            meta.modified().map_err(new_std_io_error)?,
-        )?);
+        m.last_modified(
+            Timestamp::try_from(meta.modified().map_err(new_std_io_error)?)
+                .map_err(new_timestamp_error)?,
+        );
 
         // Read user metadata from xattr on Unix systems
         #[cfg(unix)]

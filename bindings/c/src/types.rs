@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::os::raw::c_char;
 
-use opendal::raw::Timestamp;
+use opendal::Timestamp;
 use opendal::{Error, ErrorKind};
 
 /// \brief A key-value pair for write and copy user metadata.

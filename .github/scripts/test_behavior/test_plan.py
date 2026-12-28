@@ -109,12 +109,14 @@ class BehaviorTestPlan(unittest.TestCase):
         }
         self.assertEqual(
             core_cases,
-            {("s3", "services-s3"), ("minio", "services-minio")},
+            {("s3", "services-s3")},
         )
+        setups = {setup for target in result["core"] for case in target["cases"] for setup in case["setups"]}
+        self.assertTrue({"minio_s3", "minio_s3_with_anonymous", "0_silo_s3"} <= setups)
         for language in LANGUAGE_BINDING:
             self.assertFalse(result["components"][f"binding_{language}"], language)
 
-    def test_nightly_presets_keep_independent_features_and_binding_support(self):
+    def test_nightly_presets_keep_binding_support(self):
         provider_cases = set()
         ruby_services = set()
         go_services = set()
@@ -124,11 +126,11 @@ class BehaviorTestPlan(unittest.TestCase):
                 (case["service"], case["feature"])
                 for target in result["core"]
                 for case in target["cases"]
-                if case["service"] in {"s3", "minio", "r2"}
+                if case["service"] in {"s3", "r2"}
             )
             for language, services in (("ruby", ruby_services), ("go", go_services)):
                 services.update(
-                    case["service"]
+                    case["setup"] if case["service"] == "s3" else case["service"]
                     for target in result[f"binding_{language}"]
                     for case in target["cases"]
                 )
@@ -136,12 +138,11 @@ class BehaviorTestPlan(unittest.TestCase):
             provider_cases,
             {
                 ("s3", "services-s3"),
-                ("minio", "services-minio"),
             },
         )
-        self.assertTrue({"minio", "tos"}.issubset(go_services))
+        self.assertTrue({"minio_s3", "0_silo_s3", "tos"}.issubset(go_services))
         self.assertNotIn("r2", go_services)
-        self.assertIn("minio", ruby_services)
+        self.assertIn("minio_s3", ruby_services)
         self.assertNotIn("r2", ruby_services)
 
     def test_hf3fs_uses_ubuntu_22(self):

@@ -52,7 +52,9 @@ impl KoofrWriter {
             MetadataBuilder::dir()
         };
         meta.content_type(&file.content_type);
-        meta.last_modified(Timestamp::from_millisecond(file.modified)?);
+        meta.last_modified(
+            Timestamp::from_millisecond(file.modified).map_err(new_timestamp_error)?,
+        );
 
         Ok(meta.build())
     }

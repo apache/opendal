@@ -410,7 +410,7 @@ pub fn parse_blob(blob: &Blob) -> Result<Metadata> {
     if let Some(content_type) = blob.content_type.clone() {
         md.content_type(&content_type);
     }
-    md.last_modified(blob.uploaded_at.parse::<Timestamp>()?);
+    md.last_modified(parse_timestamp(&blob.uploaded_at)?);
     md.content_disposition(&blob.content_disposition);
     Ok(md.build())
 }

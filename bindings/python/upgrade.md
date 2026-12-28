@@ -1,5 +1,34 @@
 # Unreleased
 
+## File writes on exceptional exit
+
+Previously, leaving `with` or `async with` after an exception could commit
+a partial write. OpenDAL now drops the unfinished writer and closes the
+handle when an exception escapes, including on task cancellation. To keep
+a partial result intentionally, call `close()` or `await file.close()`
+before the exception leaves the block.
+
+Use `open(..., abort_on_error=True)` to request cleanup of staged files
+and multipart uploads on exceptional exit. Call `file.abort()` or
+`await file.abort()` to request cleanup explicitly and handle errors.
+Services can retain bytes that were already visible.
+
+## S3 providers in 0.49.0
+
+Use `Scheme.S3` and `S3Config` in place of the removed preset variants and
+config classes. For example, use
+`Operator("s3", provider="minio", bucket="bucket", endpoint="https://minio.example.com")`.
+Custom builds need `services-s3`. See the
+[provider migration table](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#consolidate-s3-providers-in-061)
+for the complete mapping, including explicit endpoint and region settings.
+
+The synchronous and asynchronous operator pickle reconstructors translate
+legacy preset names and URIs when S3 is enabled. They preserve explicit
+options and replay layers. Re-pickle restored operators to store the new
+configuration. Update source code, external configuration and jobs that
+reference removed enum members or config classes directly. The migration
+only applies to operator pickle reconstruction.
+
 ## Pickling and copying layered operators in 0.49.0
 
 Starting in 0.49.0, `pickle`, `copy.copy` and `copy.deepcopy` preserve layers
@@ -13,6 +42,13 @@ Reapply dynamic layers only for known old jobs. If you cannot distinguish
 formats, drain or separate the old queue before switching producers. Retire
 the workaround once those jobs finish. Keep new layered payloads away from
 old readers, including during rollback.
+
+## Recursive deletion
+
+Replace `op.remove_all(path)` with `op.delete(path, recursive=True)`.
+For `AsyncOperator`, use `await op.delete(path, recursive=True)`.
+Keep the original path, including any trailing slash. Deletion remains
+non-recursive by default.
 
 ## Remove the unused read gap
 

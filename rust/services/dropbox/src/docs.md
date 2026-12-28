@@ -14,6 +14,16 @@ Depending on its configuration and the backing system, this service can expose:
 Inspect the effective capability set with [`opendal_core::Operator::info`] and
 [`opendal_core::OperatorInfo::capability`] after building an operator.
 
+## Deleting files and folders
+
+Dropbox removes a folder and its contents in one `delete_v2` request.
+Both `delete("dir")` and `delete("dir/")` delete the entire tree, even
+without `recursive(true)`. OpenDAL strips the trailing slash before sending
+the request, so `delete("file/")` deletes the file.
+
+Deleting `/` targets the configured root folder. If the root is the Dropbox
+account root, the operation returns `Unsupported` without sending a request.
+
 ## Configuration
 
 Use [`crate::DropboxConfig`] for serializable configuration and this builder's

@@ -7,6 +7,13 @@
 Remove `gap` from `ReadOptions` and `ReaderOptions` objects. The option had
 no effect on single-range reads in either the sync or async API.
 
+### Recursive deletion
+
+Replace `await op.removeAll(path)` with `await op.delete(path, { recursive: true })`
+and `op.removeAllSync(path)` with `op.deleteSync(path, { recursive: true })`.
+Keep the original path, including any trailing slash. Deletion remains
+non-recursive by default.
+
 ### Capabilities and storage hints
 
 Read `op.hints().shared` in place of `op.capability().shared`. The `Hints`

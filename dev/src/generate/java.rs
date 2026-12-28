@@ -152,6 +152,9 @@ const JAVA_OPTIONS_FIELDS: &[OptionsSpec] = {
                 ("user_metadata", OptionStringMap),
                 ("content_type", OptionString),
                 ("content_language", OptionString),
+                ("content_disposition", OptionString),
+                ("content_encoding", OptionString),
+                ("cache_control", OptionString),
                 ("source_content_length_hint", OptionU64),
                 ("concurrent", Usize),
                 ("chunk", OptionUsize),
@@ -841,7 +844,8 @@ fn option_field_javadoc(
     match (spec.name, name) {
         ("RenameOptions", "if_not_exists")
         | ("RestoreOptions", _)
-        | ("CopyOptions", "replace_metadata" | "user_metadata" | "content_type" | "content_language")
+        | ("CopyOptions", "replace_metadata" | "user_metadata" | "content_type" | "content_language"
+            | "content_disposition" | "content_encoding" | "cache_control")
         | ("CopyOptions" | "DeleteOptions" | "WriteOptions", "if_not_changed") => details.extend(paragraphs()
             .skip(1)
             .filter(|paragraph| !paragraph.is_empty())
@@ -1296,7 +1300,7 @@ mod tests {
         let expected = [
             (
                 "CopyOptions",
-                "ifNotExists ifMatch ifNoneMatch ifVersionMatch ifVersionNotMatch ifNotChanged sourceVersion replaceMetadata userMetadata contentType contentLanguage sourceContentLengthHint concurrent chunk",
+                "ifNotExists ifMatch ifNoneMatch ifVersionMatch ifVersionNotMatch ifNotChanged sourceVersion replaceMetadata userMetadata contentType contentLanguage contentDisposition contentEncoding cacheControl sourceContentLengthHint concurrent chunk",
             ),
             (
                 "DeleteOptions",
@@ -1577,10 +1581,17 @@ mod tests {
                             "@see Capability#copyWithUserMetadata",
                         ],
                     );
-                    assert_field(
+                    for field in [
                         "contentType",
-                        &["Requires {@link #replaceMetadata}.", "best-effort basis"],
-                    );
+                        "contentDisposition",
+                        "contentEncoding",
+                        "cacheControl",
+                    ] {
+                        assert_field(
+                            field,
+                            &["Requires {@link #replaceMetadata}.", "best-effort basis"],
+                        );
+                    }
                     assert_field(
                         "contentLanguage",
                         &[

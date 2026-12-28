@@ -449,7 +449,9 @@ public class AsyncOperator extends NativeObject {
      * @param targetPath the path of the destination file
      * @param options the copy options
      * @return a future that completes exceptionally with an {@link OpenDALException}
-     *     if options are invalid, an option is unsupported, a condition fails, or the copy fails
+     *     if core validation or the copy fails, including unsupported options and failed conditions
+     * @throws OpenDALException synchronously if JNI cannot convert an invalid numeric option
+     *     or a user metadata entry with a null or non-string key or value
      * @see CopyOptions
      */
     public CompletableFuture<Void> copy(String sourcePath, String targetPath, CopyOptions options) {

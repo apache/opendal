@@ -1694,6 +1694,13 @@ impl<F: Future<Output = Result<Vec<Entry>>>> FutureList<F> {
         self
     }
 
+    /// Continue from a checkpoint. See [`options::ListOptions::resume_token`]
+    /// for matching options, capability requirements and errors.
+    pub fn resume_token(mut self, v: impl Into<String>) -> Self {
+        self.args.resume_token = Some(v.into());
+        self
+    }
+
     /// Start listing after this key, excluding the key itself.
     ///
     /// For glob listings, see [`options::ListOptions::glob`] for how resuming
@@ -1757,6 +1764,13 @@ impl<F: Future<Output = Result<Lister>>> FutureLister<F> {
     /// Users could use this to control the memory usage of list operation.
     pub fn limit(mut self, v: usize) -> Self {
         self.args.limit = Some(v);
+        self
+    }
+
+    /// Continue from a checkpoint. See [`options::ListOptions::resume_token`]
+    /// for matching options, capability requirements and errors.
+    pub fn resume_token(mut self, v: impl Into<String>) -> Self {
+        self.args.resume_token = Some(v.into());
         self
     }
 

@@ -2605,6 +2605,7 @@ pub struct ErrorContext {
     service_operation: ServiceOperation,
     caller_condition: bool,
     source_if_match: bool,
+    redact_message: bool,
 }
 
 impl ErrorContext {
@@ -2613,6 +2614,14 @@ impl ErrorContext {
             service_operation,
             caller_condition: false,
             source_if_match: false,
+            redact_message: false,
+        }
+    }
+
+    pub fn for_list(operation: ServiceOperation, cursor: &str) -> Self {
+        Self {
+            redact_message: !cursor.is_empty(),
+            ..Self::new(operation)
         }
     }
 
@@ -2659,6 +2668,12 @@ pub fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
         }
     }
 
+    // Listing errors may echo cursor values in XML or in a non-XML body.
+    let message = if ctx.redact_message {
+        "S3 listing failed".to_owned()
+    } else {
+        message
+    };
     let mut err =
         Error::new(kind, message).with_context("service_operation", ctx.service_operation.0);
 

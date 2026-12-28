@@ -261,6 +261,10 @@ impl<R: oio::Write> oio::Write for HotpathWrapper<R> {
 }
 
 impl<R: oio::List> oio::List for HotpathWrapper<R> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         hotpath::measure_async(LABEL_LISTER_NEXT, self.inner.next()).await
     }

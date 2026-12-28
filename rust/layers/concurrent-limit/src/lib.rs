@@ -644,6 +644,10 @@ impl<R: oio::List, S: ConcurrentLimitSemaphore> oio::List for ConcurrentLimitWra
 where
     S::Permit: Send + Sync + 'static + Unpin,
 {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         self.acquire().await;
         self.inner.next().await

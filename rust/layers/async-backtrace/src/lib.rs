@@ -298,6 +298,10 @@ impl<R: oio::Write> oio::Write for AsyncBacktraceWrapper<R> {
 }
 
 impl<R: oio::List> oio::List for AsyncBacktraceWrapper<R> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     #[async_backtrace::framed]
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         self.inner.next().await

@@ -47,5 +47,5 @@ cxx-build = { version = "1.0.186" }
 
 [features]
 async = ["cxx-async", "cxx/c++20"]
-default = ["opendal/services-r2", "opendal/services-s3"]
+default = ["opendal/services-s3"]
 testing = ["dep:bytes"]

@@ -2217,7 +2217,7 @@ impl Operator {
     ///
     /// See [`options::ListOptions`] for the full set. Common knobs:
     /// - Traversal: `recursive` toggles recursive listing under the prefix. A `glob` pattern filters entries and determines how deeply to traverse.
-    /// - Pagination: `limit` and `start_after` tune page size and resume positions (backend dependent).
+    /// - Pagination: `limit` hints at page size. Use `start_after` for a key or `resume_token` for a saved checkpoint.
     /// - Versioning: `versions` / `deleted` ask versioned backends to return extra entries.
     ///
     /// # Examples
@@ -2362,6 +2362,9 @@ impl Operator {
     /// # Options
     ///
     /// See [`options::ListOptions`] for traversal, pagination, and versioning.
+    /// A supporting lister can save its position with [`Lister::resume_token`].
+    /// Resume with the same path and options, replacing any `start_after` with
+    /// the saved token.
     /// As with [`Operator::lister`], metadata completion can add per-entry I/O.
     ///
     /// # Examples
@@ -2453,9 +2456,11 @@ impl Operator {
         path: String,
         opts: options::ListOptions,
     ) -> Result<Lister> {
-        let args = OpList::from_options(&srv.capability(), opts)
+        let capability = srv.capability();
+        let args = OpList::from_options(&capability, opts)
             .map_err(|err| err.with_context("service", srv.info().scheme()))?;
-        Lister::create(ctx, srv, &path, args)
+        let lister = srv.list(&ctx, &path, args)?;
+        Ok(Lister::new(lister, capability.list_with_resume_token()))
     }
 }
 

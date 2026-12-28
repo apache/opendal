@@ -556,6 +556,10 @@ impl<R: oio::Write> oio::Write for DtraceWrapper<R> {
 }
 
 impl<R: oio::List> oio::List for DtraceWrapper<R> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         let c_path = LazyCell::new(|| probe_cstring(self.path.as_str()));
         operation_probe!(lister_next_start, c_path.as_ptr());

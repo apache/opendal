@@ -308,13 +308,30 @@ impl OpDelete {
 }
 
 /// Arguments for `list` operation.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct OpList {
     /// The maximum number of results that the service should return per request.
     ///
     /// This can be used to control the memory consumption of a list operation.
     limit: usize,
     fields: ListFields,
+}
+
+impl std::fmt::Debug for OpList {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OpList")
+            .field("limit", &self.limit())
+            .field("start_after", &self.start_after())
+            .field(
+                "resume_token",
+                &self.resume_token().as_ref().map(|_| "<redacted>"),
+            )
+            .field("recursive", &self.recursive())
+            .field("versions", &self.versions())
+            .field("deleted", &self.deleted())
+            .field("glob", &self.glob())
+            .finish()
+    }
 }
 
 // A simulated prefix is a path, so it must not consume the compact option budget.
@@ -379,9 +396,9 @@ impl OpList {
     ///
     /// # Errors
     ///
-    /// Returns [`ErrorKind::ConfigInvalid`] when the encoded options exceed
-    /// `u16::MAX` bytes, and [`ErrorKind::Unsupported`] when `capability` does
-    /// not support an enabled list option.
+    /// Returns [`ErrorKind::ConfigInvalid`] if both markers are set or the encoded
+    /// options exceed `u16::MAX` bytes, and [`ErrorKind::Unsupported`] when
+    /// `capability` does not support an enabled list option.
     pub fn from_options(capability: &Capability, value: options::ListOptions) -> Result<Self> {
         let args =
             Self::encode_options(value).map_err(|err| err.with_operation(Operation::List))?;
@@ -399,10 +416,23 @@ impl OpList {
     ///
     /// # Errors
     ///
-    /// Returns [`ErrorKind::Unsupported`] if `recursive`, `start_after`,
+    /// Returns [`ErrorKind::ConfigInvalid`] for conflicting markers, or
+    /// [`ErrorKind::Unsupported`] if `resume_token`, `recursive`, `start_after`,
     /// `versions`, `deleted`, or `glob` is set without the matching capability
     /// flag.
     pub fn check(&self, capability: &Capability) -> Result<()> {
+        if self.resume_token().is_some() {
+            if self.start_after().is_some() {
+                return Err(Error::new(
+                    ErrorKind::ConfigInvalid,
+                    "start_after and resume_token are mutually exclusive",
+                )
+                .with_operation(Operation::List));
+            }
+            if !capability.list_with_resume_token() {
+                return Err(new_unsupported_error(Operation::List, "resume_token"));
+            }
+        }
         if self.recursive() && !capability.list_with_recursive() {
             return Err(new_unsupported_error(Operation::List, "recursive"));
         }
@@ -441,6 +471,11 @@ impl OpList {
         string_value(self.values(), 0)
     }
 
+    /// Return the opaque checkpoint supplied by the caller.
+    pub fn resume_token(&self) -> Option<&str> {
+        string_value(self.values(), 2)
+    }
+
     /// Set the glob pattern for this list operation.
     ///
     /// See [`options::ListOptions::glob`] for the pattern contract.
@@ -461,7 +496,7 @@ impl OpList {
     pub(crate) fn clear_glob(&mut self) {
         self.fields = ListFields::Direct(
             self.flags(),
-            CompactValues::encode(&[self.values().get(0), None]),
+            CompactValues::encode(&[self.values().get(0), None, self.values().get(2)]),
         );
     }
 
@@ -512,6 +547,7 @@ impl OpList {
                 CompactValues::try_encode(&[
                     value.start_after.as_deref().map(str::as_bytes),
                     value.glob.as_deref().map(str::as_bytes),
+                    value.resume_token.as_deref().map(str::as_bytes),
                 ])?,
             ),
         })
@@ -3377,6 +3413,7 @@ mod tests {
         let list: OpList = options::ListOptions {
             limit: Some(100),
             start_after: Some("marker".to_owned()),
+            resume_token: None,
             recursive: true,
             versions: true,
             deleted: true,
@@ -3580,6 +3617,20 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
+    }
+
+    #[test]
+    fn list_checkpoints_are_redacted() {
+        let options = options::ListOptions {
+            resume_token: Some("0:private".to_owned()),
+            ..Default::default()
+        };
+        let args = OpList::from(options.clone());
+        assert_eq!(args.resume_token(), Some("0:private"));
+        for debug in [format!("{options:?}"), format!("{args:?}")] {
+            assert!(debug.contains("<redacted>"));
+            assert!(!debug.contains("private"));
+        }
     }
 
     #[test]

@@ -1440,6 +1440,10 @@ impl<R: oio::Write, I: MetricsIntercept> oio::Write for MetricsWrapper<R, I> {
 }
 
 impl<R: oio::List, I: MetricsIntercept> oio::List for MetricsWrapper<R, I> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         self.inner
             .next()

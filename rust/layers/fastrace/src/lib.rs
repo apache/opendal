@@ -465,6 +465,10 @@ impl<R: oio::Write> oio::Write for FastraceWrapper<R> {
 }
 
 impl<R: oio::List> oio::List for FastraceWrapper<R> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     fn next(&mut self) -> impl Future<Output = Result<Option<oio::Entry>>> + MaybeSend {
         let span = Span::enter_with_parent(Operation::List.into_static(), &self.span);
         let _guard = span.set_local_parent();

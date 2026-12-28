@@ -723,6 +723,10 @@ impl<R: oio::Write> oio::Write for TimeoutWrapper<R> {
 }
 
 impl<R: oio::List> oio::List for TimeoutWrapper<R> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         let fut = self.inner.next();
         Self::io_timeout(&self.executor, self.timeout, Operation::List, fut).await

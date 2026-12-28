@@ -1268,6 +1268,10 @@ impl<R: oio::Write, I: RetryInterceptor> oio::Write for RetryWrapper<R, I> {
 }
 
 impl<P: oio::List, I: RetryInterceptor> oio::List for RetryWrapper<P, I> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         let mut retry = self.policy.retry_loop(RetryOperation::List);
         loop {

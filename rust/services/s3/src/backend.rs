@@ -1236,6 +1236,7 @@ impl S3Builder {
         // S3 CreateMultipartUpload does not support MD5 checksum_algorithm;
         // only single-shot PutObject supports Content-MD5.
         let s3_write_can_multi = !matches!(checksum_algorithm, Some(ChecksumAlgorithm::Md5));
+        let s3_can_resume_list = scheme == S3_SCHEME && config.provider.is_none() && !is_s3_express;
         let s3_can_checksum = if is_s3_express {
             scheme == S3_SCHEME && !config.skip_signature
         } else {
@@ -1306,6 +1307,7 @@ impl S3Builder {
             .with_restore_with_if_not_exists(!is_s3_express)
             .with_list(true)
             .with_list_with_start_after(!is_s3_express)
+            .with_list_with_resume_token(s3_can_resume_list)
             .with_list_with_recursive(!is_s3_express)
             .with_list_with_versions(!is_s3_express)
             .with_list_with_deleted(!is_s3_express)
@@ -1455,30 +1457,41 @@ impl Service for S3Backend {
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        let l = if args.versions() || args.deleted() {
-            ThreeWays::Three(oio::PageLister::new(S3ObjectVersionsLister::new(
-                self.core.clone(),
-                ctx.clone(),
-                path,
-                args,
-            )))
+        let start = args
+            .start_after()
+            .map(|key| build_absolute_path(&self.core.root, key));
+        let capability = self.core.capability;
+        if args.versions() || args.deleted() {
+            let initial = start
+                .map(|key| format!("{}:{key}", key.len()))
+                .unwrap_or_default();
+            let inner = S3ObjectVersionsLister::new(self.core.clone(), ctx.clone(), path, &args);
+            Ok(ThreeWays::Three(oio::PageLister::from_options(
+                inner,
+                initial,
+                &capability,
+                &args,
+            )?))
         } else if self.core.disable_list_objects_v2 {
-            ThreeWays::One(oio::PageLister::new(S3ListerV1::new(
-                self.core.clone(),
-                ctx.clone(),
-                path,
-                args,
-            )))
+            let inner = S3ListerV1::new(self.core.clone(), ctx.clone(), path, &args);
+            Ok(ThreeWays::One(oio::PageLister::from_options(
+                inner,
+                start.unwrap_or_default(),
+                &capability,
+                &args,
+            )?))
         } else {
-            ThreeWays::Two(oio::PageLister::new(S3ListerV2::new(
-                self.core.clone(),
-                ctx.clone(),
-                path,
-                args,
-            )))
-        };
-
-        Ok(l)
+            // First-page checkpoints must distinguish start-after from the
+            // opaque continuation tokens returned by ListObjectsV2.
+            let initial = start.map(|key| format!("start:{key}")).unwrap_or_default();
+            let inner = S3ListerV2::new(self.core.clone(), ctx.clone(), path, &args);
+            Ok(ThreeWays::Two(oio::PageLister::from_options(
+                inner,
+                initial,
+                &capability,
+                &args,
+            )?))
+        }
     }
 
     fn copy(
@@ -4875,6 +4888,7 @@ mod tests {
         assert!(!capability.restore_with_version());
         assert!(!capability.restore_with_if_not_exists());
         assert!(!capability.list_with_start_after());
+        assert!(!capability.list_with_resume_token());
         assert!(!capability.list_with_recursive());
         assert!(!capability.list_with_versions());
         assert!(!capability.list_with_deleted());

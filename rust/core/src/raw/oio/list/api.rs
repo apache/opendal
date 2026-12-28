@@ -27,6 +27,14 @@ pub type Lister = Box<dyn ListDyn>;
 
 /// List is returned by [`Service`] to stream entries for a `list` operation.
 pub trait List: Unpin + Send + Sync {
+    /// Return a checkpoint until EOF, or Unsupported for non-resumable listers.
+    fn resume_token(&self) -> Result<Option<String>> {
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            "lister does not support resume_token",
+        ))
+    }
+
     /// Fetch the next [`Entry`].
     ///
     /// `Ok(Some(entry))` means one entry is available.
@@ -42,6 +50,13 @@ impl List for () {
 }
 
 impl<P: List> List for Option<P> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        match self {
+            Some(p) => p.resume_token(),
+            None => ().resume_token(),
+        }
+    }
+
     async fn next(&mut self) -> Result<Option<Entry>> {
         match self {
             Some(p) => p.next().await,
@@ -52,17 +67,28 @@ impl<P: List> List for Option<P> {
 
 /// ListDyn is the dyn version of [`List`].
 pub trait ListDyn: Unpin + Send + Sync {
+    /// The dyn version of [`List::resume_token`].
+    fn resume_token_dyn(&self) -> Result<Option<String>>;
+
     /// The dyn version of [`List::next`].
     fn next_dyn(&mut self) -> BoxedFuture<'_, Result<Option<Entry>>>;
 }
 
 impl<T: List + ?Sized> ListDyn for T {
+    fn resume_token_dyn(&self) -> Result<Option<String>> {
+        self.resume_token()
+    }
+
     fn next_dyn(&mut self) -> BoxedFuture<'_, Result<Option<Entry>>> {
         Box::pin(self.next())
     }
 }
 
 impl<T: ListDyn + ?Sized> List for Box<T> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        (**self).resume_token_dyn()
+    }
+
     async fn next(&mut self) -> Result<Option<Entry>> {
         self.deref_mut().next_dyn().await
     }

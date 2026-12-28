@@ -55,9 +55,10 @@ def write_key_trace(raw_trace: Path, root: str, output: Path) -> None:
                 + "\n"
             )
 
-    # test_delete_stream looks up all 100 numeric keys in one UUID directory,
+    # test_delete_stream looks up all 11 numeric keys in one UUID directory,
     # even when a missing lookup skips unlink or the verification stops early.
-    candidates = [directory for directory, keys in lookups.items() if len(keys) == 100]
+    expected = {str(i) for i in range(11)}
+    candidates = [directory for directory, keys in lookups.items() if keys == expected]
     if len(candidates) != 1:
         print("::warning::No unique HF3FS delete-stream trace", file=sys.stderr)
         return

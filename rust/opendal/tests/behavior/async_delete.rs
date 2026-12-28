@@ -216,36 +216,31 @@ pub async fn test_remove_one_file(op: Operator, fixture: &mut Fixture) -> Result
 
 /// Delete via stream.
 pub async fn test_delete_stream(op: Operator, fixture: &mut Fixture) -> Result<()> {
-    // Gdrive think that this test is an abuse of their service and redirect us
-    // to an infinite loop. Let's ignore this test for gdrive.
-    #[cfg(feature = "services-gdrive")]
-    if op.info().scheme() == services::GDRIVE_SCHEME {
-        return Ok(());
+    let dir = fixture.new_dir_path();
+    op.create_dir(&dir).await.expect("create must succeed");
+
+    let mut paths = Vec::new();
+    for i in 0..11 {
+        let path = fixture.track(format!("{dir}{i}"));
+        op.write(&path, "delete_stream").await?;
+        paths.push(path);
     }
 
-    let dir = uuid::Uuid::new_v4().to_string();
-    op.create_dir(&fixture.track(format!("{dir}/")))
-        .await
-        .expect("create must succeed");
-
-    let expected: Vec<_> = (0..100).collect();
-    for path in expected.iter() {
-        op.write(&fixture.track(format!("{dir}/{path}")), "delete_stream")
-            .await?;
-    }
-
-    let mut deleter = op.deleter().await?;
-    deleter
-        .delete_iter(expected.iter().map(|v| format!("{dir}/{v}")))
-        .await?;
+    // Only the concurrent deleter uses the advertised limit to split batches.
+    let mut deleter = match op.info().capability().delete_max_size() {
+        Some(limit) if limit > 1 => {
+            let op = op.clone().layer(CapabilityOverrideLayer::new(move |cap| {
+                cap.with_delete_max_size(Some(limit.min(4)))
+            }));
+            op.deleter_with().concurrent(2).await?
+        }
+        _ => op.deleter().await?,
+    };
+    deleter.delete_iter(paths.iter().cloned()).await?;
     deleter.close().await?;
 
-    // Stat it again to check.
-    for path in expected.iter() {
-        assert!(
-            !op.exists(&format!("{dir}/{path}")).await?,
-            "{path} should be removed"
-        )
+    for path in paths {
+        assert!(!op.exists(&path).await?, "{path} should be removed");
     }
 
     Ok(())

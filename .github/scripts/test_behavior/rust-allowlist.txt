@@ -29,9 +29,6 @@ async_copy.rs:test_copy_file_with_non_ascii_name return Ok(())
 async_copy.rs:test_copy_with_if_match_match return Ok(())
 async_delete.rs:tests scheme()
 async_delete.rs:tests OPENDAL_TEST_GCS_VERSION_HISTORY
-async_delete.rs:test_delete_stream scheme()
-async_delete.rs:test_delete_stream GDRIVE_SCHEME
-async_delete.rs:test_delete_stream return Ok(())
 async_list.rs:tests scheme()
 async_list.rs:tests scheme()
 async_list.rs:tests scheme()

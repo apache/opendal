@@ -77,6 +77,8 @@
 
 mod async_reader;
 mod async_writer;
+mod buffer_chunk_reader;
 
 pub use async_reader::AsyncReader;
 pub use async_writer::AsyncWriter;
+pub use buffer_chunk_reader::BufferChunkReader;

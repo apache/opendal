@@ -1,5 +1,16 @@
 # Unreleased
 
+## Full-file checksums on stat
+
+Use `StatOptions.builder().checksum(true).build()` with `Operator.stat` or
+`AsyncOperator.stat` to request a stored full-file checksum. The hint defaults
+to `false`. Services can ignore it or return a checksum by default.
+
+`Metadata.getChecksum()` returns `null` when the service omits the checksum.
+Otherwise, `getAlgorithm()` returns the algorithm name and `getDigest()`
+returns a copy of the raw digest bytes. OpenDAL retrieves this metadata
+without downloading the file.
+
 ## Native TiKV service removal
 
 The default Java build no longer accepts the `tikv` scheme. Replace

@@ -175,7 +175,7 @@ pub(crate) fn make_stat_options(
         convert::read_string_field(env, options, "overrideCacheControl")?;
     result.override_content_disposition =
         convert::read_string_field(env, options, "overrideContentDisposition")?;
-    result.checksum = false;
+    result.checksum = convert::read_bool_field(env, options, "checksum")?;
     Ok(result)
 }
 

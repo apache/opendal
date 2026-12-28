@@ -29,6 +29,7 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NonNull;
+import lombok.Value;
 
 /**
  * Metadata carries all metadata associated with a path.
@@ -108,6 +109,11 @@ public class Metadata {
      */
     public final Map<String, String> userMetadata;
 
+    /**
+     * Full-file checksum reported by the service, or {@code null} if unavailable.
+     */
+    public final Checksum checksum;
+
     /** Builder for {@link Metadata}. */
     public static class MetadataBuilder {
         private EntryMode mode = EntryMode.UNKNOWN;
@@ -128,7 +134,8 @@ public class Metadata {
             String etag,
             String contentDisposition,
             String version,
-            Map<String, String> userMetadata) {
+            Map<String, String> userMetadata,
+            Checksum checksum) {
         this(
                 EntryMode.of(mode),
                 current,
@@ -143,7 +150,8 @@ public class Metadata {
                 etag,
                 contentDisposition,
                 version,
-                userMetadata);
+                userMetadata,
+                checksum);
     }
 
     /**
@@ -206,6 +214,7 @@ public class Metadata {
         this.contentDisposition = contentDisposition;
         this.version = version;
         this.userMetadata = userMetadata;
+        this.checksum = null;
     }
 
     public boolean isFile() {
@@ -214,6 +223,21 @@ public class Metadata {
 
     public boolean isDir() {
         return mode == EntryMode.DIR;
+    }
+
+    /** A full-file checksum reported by the storage service. */
+    @Value
+    @AllArgsConstructor(access = AccessLevel.PRIVATE)
+    public static class Checksum {
+        /** Algorithm name, one of {@code crc32c}, {@code crc64nvme}, {@code crc64ecma}, {@code md5}, {@code sha1}, {@code sha256}. */
+        String algorithm;
+
+        byte[] digest;
+
+        /** @return a copy of the raw digest bytes */
+        public byte[] getDigest() {
+            return digest.clone();
+        }
     }
 
     public enum EntryMode {

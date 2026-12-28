@@ -23,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.time.Instant;
 import java.util.UUID;
+import org.apache.opendal.AsyncOperator;
 import org.apache.opendal.OpenDALException;
 import org.apache.opendal.Operator;
 import org.apache.opendal.ServiceConfig;
@@ -35,6 +36,8 @@ public class StatOptionsTest {
     @Test
     void testSettersAndToBuilder() {
         StatOptions options = StatOptions.builder().build();
+        assertThat(options.isChecksum()).isFalse();
+        options.setChecksum(true);
         options.setIfMatch("\"etag\"");
         options.setIfNoneMatch("\"other\"");
         options.setIfVersionMatch("v1");
@@ -48,6 +51,7 @@ public class StatOptionsTest {
 
         assertThat(options.toBuilder().build()).isEqualTo(options);
         StatOptions updated = options.toBuilder().version("v3").build();
+        assertThat(updated.isChecksum()).isTrue();
         assertThat(updated.getIfMatch()).isEqualTo("\"etag\"");
         assertThat(updated.getIfNoneMatch()).isEqualTo("\"other\"");
         assertThat(updated.getIfVersionMatch()).isEqualTo("v1");
@@ -59,6 +63,18 @@ public class StatOptionsTest {
         assertThat(updated.getOverrideCacheControl()).isEqualTo("no-cache");
         assertThat(updated.getOverrideContentDisposition()).isEqualTo("inline");
         assertThat(options.getVersion()).isEqualTo("v1");
+    }
+
+    @Test
+    void testChecksumHintWithoutStoredChecksum() {
+        try (AsyncOperator async =
+                        AsyncOperator.of(ServiceConfig.Memory.builder().build());
+                Operator op = async.blocking()) {
+            op.write("file", "content");
+            StatOptions options = StatOptions.builder().checksum(true).build();
+            assertThat(op.stat("file", options).getChecksum()).isNull();
+            assertThat(async.stat("file", options).join().getChecksum()).isNull();
+        }
     }
 
     /**

@@ -372,6 +372,46 @@ impl S3Core {
         Ok(Request::from_parts(parts, body))
     }
 
+    pub(crate) async fn send_source(
+        &self,
+        ctx: &OperationContext,
+        req: Request<Buffer>,
+        reader: Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<Response<Buffer>> {
+        let uri = req.uri().clone();
+        send_write_source(
+            ctx.http_transport(),
+            reader,
+            range,
+            uri,
+            |uri, credentials| {
+                let (mut parts, body) = req.clone().into_parts();
+                async move {
+                    parts.uri = uri;
+                    if !credentials {
+                        // Do not forward a customer key or silently change encryption policy.
+                        if parts.headers.values().any(http::HeaderValue::is_sensitive) {
+                            return Err(Error::new(
+                                ErrorKind::Unsupported,
+                                "cannot redirect sensitive S3 headers across origins",
+                            ));
+                        }
+                    } else if !self.skip_signature {
+                        self.signers(ctx)
+                            .default()
+                            .sign(&mut parts, None)
+                            .await
+                            .map_err(|err| self.sign_error(err))?;
+                        parts.headers.remove(HOST);
+                    }
+                    Ok(Request::from_parts(parts, body))
+                }
+            },
+        )
+        .await
+    }
+
     async fn send_with_signer(
         &self,
         ctx: &OperationContext,

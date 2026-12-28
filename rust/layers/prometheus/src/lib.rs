@@ -540,9 +540,8 @@ fn parse_prometheus_error(err: prometheus::Error) -> Error {
     Error::new(ErrorKind::Unexpected, err.to_string()).set_source(err)
 }
 
-#[doc(hidden)]
 #[derive(Clone, Debug)]
-pub struct PrometheusInterceptor {
+struct PrometheusInterceptor {
     operation_bytes: HistogramVec,
     operation_bytes_rate: HistogramVec,
     operation_entries: HistogramVec,

@@ -348,9 +348,8 @@ impl Layer for OtelMetricsLayer {
     }
 }
 
-#[doc(hidden)]
 #[derive(Clone, Debug)]
-pub struct OtelMetricsInterceptor {
+struct OtelMetricsInterceptor {
     operation_bytes: Histogram<u64>,
     operation_bytes_rate: Histogram<f64>,
     operation_entries: Histogram<u64>,

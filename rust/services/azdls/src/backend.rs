@@ -563,15 +563,32 @@ impl Service for AzdlsBackend {
 
         let resp = self.core.azdls_rename(ctx, from, to).await?;
 
-        let status = resp.status();
-
-        match status {
-            StatusCode::CREATED => Ok(RpRename::default()),
-            _ => Err(parse_error(
-                ErrorContext::new(ServiceOperation("RenamePath")),
-                resp,
-            )),
+        if resp.status() == StatusCode::CREATED {
+            return Ok(RpRename::default());
         }
+
+        // Azure reports different collisions for empty and non-empty directories.
+        let collision = resp.status() == StatusCode::CONFLICT
+            && matches!(
+                resp.headers()
+                    .get("x-ms-error-code")
+                    .and_then(|v| v.to_str().ok()),
+                Some("PathAlreadyExists" | "InvalidSourceOrDestinationResourceType")
+            );
+        let err = parse_error(ErrorContext::new(ServiceOperation("RenamePath")), resp);
+        if collision
+            && self
+                .core
+                .azdls_stat_metadata(ctx, to, &OpStat::default())
+                .await
+                .is_ok_and(|meta| meta.is_dir())
+        {
+            return Err(
+                Error::new(ErrorKind::IsADirectory, "rename destination is a directory")
+                    .set_source(err),
+            );
+        }
+        Err(err)
     }
 
     async fn presign(
@@ -675,6 +692,25 @@ pub(crate) mod test_util {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn rename_preserves_collision_when_destination_lookup_fails() {
+        use super::test_util::{ScriptedTransport, test_operator};
+
+        let op = test_operator(ScriptedTransport::new(vec![
+            http::Response::builder()
+                .status(StatusCode::CONFLICT)
+                .header("x-ms-error-code", "PathAlreadyExists")
+                .body(bytes::Bytes::new())
+                .unwrap(),
+            http::Response::builder()
+                .status(StatusCode::FORBIDDEN)
+                .body(bytes::Bytes::new())
+                .unwrap(),
+        ]));
+        let err = op.rename("src", "p").await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::AlreadyExists);
+    }
 
     #[test]
     fn rejects_credentials_before_building_the_core() {

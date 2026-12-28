@@ -90,12 +90,15 @@ impl HdfsBuilder {
         self
     }
 
-    /// Set temp dir for atomic write.
+    /// Stage writes in this directory before renaming them to the destination.
     ///
-    /// # Notes
+    /// Aborting a staged write removes its temporary file until the writer starts
+    /// deleting an existing destination. After that point, abort returns
+    /// `Unsupported` and preserves the staged data for recovery. Overwrites are
+    /// not atomic. A failed close or dropping the writer does not remove the file.
+    /// `Operator::write` automatically attempts to abort a failed write.
     ///
-    /// - When append is enabled, we will not use atomic write
-    ///   to avoid data loss and performance issue.
+    /// Appends to existing files bypass staging and do not support abort.
     pub fn atomic_write_dir(mut self, dir: &str) -> Self {
         self.config.atomic_write_dir = if dir.is_empty() {
             None

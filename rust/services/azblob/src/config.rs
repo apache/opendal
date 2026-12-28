@@ -25,6 +25,7 @@ use super::backend::AzblobBuilder;
 
 /// Azure Storage Blob services support.
 #[derive(Default, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct AzblobConfig {
     /// The root of Azblob service backend.
     ///

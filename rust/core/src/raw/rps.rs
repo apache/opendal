@@ -26,14 +26,6 @@ use crate::*;
 #[derive(Debug, Clone, Default)]
 pub struct RpCreateDir {}
 
-/// Reply for `delete` operation
-#[derive(Debug, Clone, Default)]
-pub struct RpDelete {}
-
-/// Reply for `list` operation.
-#[derive(Debug, Clone, Default)]
-pub struct RpList {}
-
 /// Reply for `presign` operation.
 #[derive(Debug, Clone)]
 pub struct RpPresign {
@@ -169,28 +161,6 @@ impl RpStat {
     /// Consume RpStat to get the inner metadata.
     pub fn into_metadata(self) -> Metadata {
         self.meta
-    }
-}
-
-/// Reply for `write` operation.
-#[derive(Debug, Clone, Default)]
-pub struct RpWrite {}
-
-impl RpWrite {
-    /// Create a new reply for `write`.
-    pub fn new() -> Self {
-        Self {}
-    }
-}
-
-/// Reply for `copy` operation.
-#[derive(Debug, Clone, Default)]
-pub struct RpCopy {}
-
-impl RpCopy {
-    /// Create a new reply for `copy`.
-    pub fn new() -> Self {
-        Self {}
     }
 }
 

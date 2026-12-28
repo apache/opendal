@@ -2511,19 +2511,24 @@ impl Operator {
         self.presign_stat_with(path, expire).await
     }
 
-    /// Presign an operation for stat(head).
+    /// Presign a stat request with [`options::StatOptions`].
+    ///
+    /// Returns [`ErrorKind::Unsupported`] if the service lacks [`Capability::presign_stat`]
+    /// or cannot presign the requested version or conditions. Send the returned
+    /// headers with the request so the service can evaluate the conditions.
     ///
     /// # Example
     ///
     /// ```
-    /// use anyhow::Result;
-    /// use futures::io;
-    /// use opendal_core::Operator;
-    /// use std::time::Duration;
-    ///
-    /// async fn test(op: Operator) -> Result<()> {
-    ///     let signed_req = op.presign_stat_with("test",Duration::from_secs(3600)).override_content_disposition("attachment; filename=\"othertext.txt\"").await?;
-    /// #    Ok(())
+    /// # use opendal_core::{Operator, Result};
+    /// # use std::time::Duration;
+    /// # async fn test(op: Operator) -> Result<()> {
+    /// let request = op
+    ///     .presign_stat_with("file", Duration::from_secs(60))
+    ///     .version("v1")
+    ///     .checksum(true)
+    ///     .await?;
+    /// # Ok(())
     /// # }
     /// ```
     pub fn presign_stat_with(
@@ -2907,7 +2912,11 @@ impl Operator {
         self.presign_delete_with(path, expire).await
     }
 
-    /// Presign an operation for delete without extra options.
+    /// Presign a single-file delete with version or conditional options.
+    ///
+    /// Returns [`ErrorKind::Unsupported`] if the service lacks [`Capability::presign_delete`]
+    /// or cannot presign the requested version or conditions. Send the returned
+    /// headers with the request so the service can evaluate the conditions.
     pub fn presign_delete_with(
         &self,
         path: &str,
@@ -2928,7 +2937,8 @@ impl Operator {
     ///
     /// # Options
     ///
-    /// Visit [`options::DeleteOptions`] for all available options.
+    /// See [`options::DeleteOptions`] for version and conditional options.
+    /// Presigning a recursive delete returns [`ErrorKind::Unsupported`].
     ///
     /// # Example
     ///

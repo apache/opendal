@@ -26,6 +26,12 @@ ignored, with unchanged runtime capabilities. Java callers drop builder
 calls on `ServiceConfig.S3` and `ServiceConfig.Oss` (their constructors
 are private, so there are no positional constructor arguments to update).
 
+## Unused raw types removed
+
+`opendal::raw` no longer exports `RpDelete`, `RpList`, `RpWrite`, `RpCopy`, and
+`FourWays`. No OpenDAL API uses them. Remove any imports of these types. If you
+use `FourWays`, copy the enum into your crate or nest `TwoWays`.
+
 ## Handle errors from `raw::BytesContentRange::to_header`
 
 `to_header()` now returns `opendal::Result<String>`. Invalid outgoing ranges
@@ -36,6 +42,20 @@ error before setting the header in functions that return `opendal::Result`.
 -request = request.header("Content-Range", range.to_header());
 +request = request.header("Content-Range", range.to_header()?);
 ```
+
+## Check generic bounds on `raw::oio::PrefixLister`
+
+If your generic code requires `PrefixLister<L>: Sync`, add an `L: Sync` bound.
+Code that already requires `L: oio::List` needs no changes because `oio::List`
+requires `Sync`.
+
+## Metrics interceptors are private
+
+Rust 0.61.0 removes five exports hidden from rustdoc. Remove imports of
+`MetricsInterceptor`, `FastmetricsInterceptor`, `OtelMetricsInterceptor`,
+`PrometheusInterceptor`, and `PrometheusClientInterceptor`. If you constructed
+`MetricsInterceptor` directly, attach `opendal_layer_metrics::MetricsLayer::new()`
+to your operator with `.layer()` instead.
 
 ## HTTP metrics include `http_method`
 
@@ -57,6 +77,24 @@ returns an error.
 A struct literal or pattern that names every field and has no
 `..` no longer compiles. In a literal, add `http_method: None` or end it with
 `..Default::default()`. In a pattern, add `http_method` or end it with `..`.
+
+## Build service configs from `Default`
+
+`AzblobConfig`, `AzdlsConfig`, `AzfileConfig`, `CacacheConfig`,
+`CloudflareKvConfig`, `CompfsConfig`, `CosConfig`, and `DbfsConfig` are now
+`#[non_exhaustive]`, like the other service configs. So is
+`opendal_service_azure_common::AzureStorageConfig`. Struct literals outside the
+defining crate no longer compile, even with `..Default::default()`. Start from
+the default value and set the fields. End patterns with `..`.
+
+```diff
+-let config = CosConfig {
+-    bucket: Some("bucket".to_string()),
+-    ..Default::default()
+-};
++let mut config = CosConfig::default();
++config.bucket = Some("bucket".to_string());
+```
 
 ## Use `BufferCursor` to seek within a `Buffer`
 

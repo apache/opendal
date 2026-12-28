@@ -344,9 +344,8 @@ impl FastmetricsLayerBuilder {
     }
 }
 
-#[doc(hidden)]
 #[derive(Clone, Debug)]
-pub struct FastmetricsInterceptor {
+struct FastmetricsInterceptor {
     operation_bytes: Family<OperationLabels, Histogram>,
     operation_bytes_rate: Family<OperationLabels, Histogram>,
     operation_entries: Family<OperationLabels, Histogram>,

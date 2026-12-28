@@ -384,9 +384,8 @@ impl MetricConstructor<Histogram> for HistogramConstructor {
     }
 }
 
-#[doc(hidden)]
 #[derive(Clone, Debug)]
-pub struct PrometheusClientInterceptor {
+struct PrometheusClientInterceptor {
     operation_bytes: Family<OperationLabels, Histogram, HistogramConstructor>,
     operation_bytes_rate: Family<OperationLabels, Histogram, HistogramConstructor>,
     operation_entries: Family<OperationLabels, Histogram, HistogramConstructor>,

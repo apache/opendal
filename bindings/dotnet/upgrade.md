@@ -76,6 +76,14 @@ the token as the third argument.
 `BuildNativeOptionsHandle()` have been removed. Pass the public classes in
 `OpenDAL.Options` directly to operator methods without building native handles.
 
+## Native operation results
+
+`OpenDAL.Interop.Result.OpenDALResult` is now internal. If you reference
+this struct directly, remove those references and rebuild. Use public
+`Operator` methods such as `Check` or `DeleteAsync` and catch
+`OpenDALException` for storage errors. The binding releases native results
+for you.
+
 ## Throttled reads
 
 With `ThrottleLayer`, exact range requests from a chunked `Read` or

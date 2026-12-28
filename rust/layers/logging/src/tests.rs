@@ -901,3 +901,37 @@ fn log_http_reports_dropped_body_with_partial_bytes() {
     assert_eq!(event.outcome, HttpOutcome::Dropped);
     let _ = take_http_records();
 }
+
+struct PendingTransport;
+
+impl HttpTransport for PendingTransport {
+    async fn fetch(&self, _: Request<Buffer>) -> Result<Response<HttpBody>> {
+        std::future::pending().await
+    }
+}
+
+#[test]
+fn log_http_reports_fetch_dropped_before_response() {
+    use futures::FutureExt;
+
+    let interceptor = RecordingHttpInterceptor::default();
+    let operator = Operator::new(services::Memory::default())
+        .unwrap()
+        .layer(LoggingLayer::new(interceptor.clone()))
+        .with_context(
+            OperationContext::default().with_http_transport(HttpTransporter::new(PendingTransport)),
+        );
+
+    // `now_or_never` polls the future once, then drops it.
+    let transport = operator.context().http_transport();
+    assert!(transport.fetch(signed_request()).now_or_never().is_none());
+
+    let events = interceptor.http_events();
+    let [(_, event)] = events.as_slice() else {
+        panic!("expected one http event, got {events:?}");
+    };
+    assert_eq!(event.status, None);
+    assert_eq!(event.bytes_sent, b"request payload".len() as u64);
+    assert_eq!(event.outcome, HttpOutcome::Dropped);
+    let _ = take_http_records();
+}

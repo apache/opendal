@@ -199,11 +199,12 @@ pub struct HttpEvent {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum HttpOutcome {
-    /// The response body stream reached EOF without error.
+    /// The response body stream reached EOF without error. `HttpBody` checks the
+    /// expected size after this event, so the read can still fail.
     Finished,
     /// The transport or response body stream returned an error.
     Failed(ErrorKind),
-    /// The response body stream was dropped before reaching EOF.
+    /// The request was dropped before a response arrived, or the response body before EOF.
     Dropped,
 }
 
@@ -227,77 +228,71 @@ impl<I: LoggingInterceptor> HttpTransport for LoggingHttpTransport<I> {
             self.info.name(),
         );
 
-        let response = self.inner.fetch(request).await.inspect_err(|err| {
-            log_http_error(&self.info, &method, "failed", err.kind());
-            self.logger.log_http(
-                &self.info,
-                &HttpEvent {
-                    method: method.clone(),
-                    uri: uri.clone(),
-                    status: None,
-                    duration: start.elapsed(),
-                    bytes_sent,
-                    bytes_received: 0,
-                    outcome: HttpOutcome::Failed(err.kind()),
-                },
-            );
-        })?;
+        let mut event = PendingHttpEvent {
+            info: self.info.clone(),
+            logger: self.logger.clone(),
+            method,
+            uri,
+            status: None,
+            start,
+            bytes_sent,
+            bytes_received: 0,
+            emitted: false,
+        };
+        let response = match self.inner.fetch(request).await {
+            Ok(response) => response,
+            Err(err) => {
+                log_http_error(&event.info, &event.method, "failed", err.kind());
+                event.emit(HttpOutcome::Failed(err.kind()));
+                return Err(err);
+            }
+        };
         let status = response.status();
+        event.status = Some(status);
         log!(
             target: HTTP_LOGGING_TARGET,
             Level::Debug,
-            "service={} name={} method={method} status={}: http::fetch finished",
+            "service={} name={} method={} status={}: http::fetch finished",
             self.info.scheme(),
             self.info.name(),
+            event.method,
             status.as_u16(),
         );
-
-        let info = self.info.clone();
-        let logger = self.logger.clone();
         Ok(response.map(|body| {
             body.map_inner(|stream| {
                 Box::new(LoggingHttpStream {
                     inner: stream,
-                    info,
-                    logger,
-                    method,
-                    uri,
-                    status,
-                    start,
-                    bytes_sent,
-                    bytes_received: 0,
-                    finished: false,
+                    event,
                 })
             })
         }))
     }
 }
 
-struct LoggingHttpStream<S, I: LoggingInterceptor> {
-    inner: S,
+/// Emits one event for each request, also when the fetch future or the body is dropped.
+struct PendingHttpEvent<I: LoggingInterceptor> {
     info: ServiceInfo,
     logger: I,
     method: http::Method,
     uri: HttpUri,
-    status: http::StatusCode,
+    status: Option<http::StatusCode>,
     start: Instant,
     bytes_sent: u64,
     bytes_received: u64,
-    finished: bool,
+    emitted: bool,
 }
 
-impl<S, I: LoggingInterceptor> LoggingHttpStream<S, I> {
+impl<I: LoggingInterceptor> PendingHttpEvent<I> {
     fn emit(&mut self, outcome: HttpOutcome) {
-        if self.finished {
+        if std::mem::replace(&mut self.emitted, true) {
             return;
         }
-        self.finished = true;
         self.logger.log_http(
             &self.info,
             &HttpEvent {
                 method: self.method.clone(),
                 uri: self.uri.clone(),
-                status: Some(self.status),
+                status: self.status,
                 duration: self.start.elapsed(),
                 bytes_sent: self.bytes_sent,
                 bytes_received: self.bytes_received,
@@ -305,6 +300,17 @@ impl<S, I: LoggingInterceptor> LoggingHttpStream<S, I> {
             },
         );
     }
+}
+
+impl<I: LoggingInterceptor> Drop for PendingHttpEvent<I> {
+    fn drop(&mut self) {
+        self.emit(HttpOutcome::Dropped);
+    }
+}
+
+struct LoggingHttpStream<S, I: LoggingInterceptor> {
+    inner: S,
+    event: PendingHttpEvent<I>,
 }
 
 impl<S, I> Stream for LoggingHttpStream<S, I>
@@ -316,28 +322,21 @@ where
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let this = self.get_mut();
-        match Pin::new(&mut this.inner).poll_next(cx) {
-            Poll::Ready(Some(Ok(buf))) => {
-                this.bytes_received += buf.len() as u64;
-                Poll::Ready(Some(Ok(buf)))
+        let item = std::task::ready!(Pin::new(&mut this.inner).poll_next(cx));
+        match &item {
+            Some(Ok(buf)) => this.event.bytes_received += buf.len() as u64,
+            Some(Err(err)) => {
+                log_http_error(
+                    &this.event.info,
+                    &this.event.method,
+                    "body failed",
+                    err.kind(),
+                );
+                this.event.emit(HttpOutcome::Failed(err.kind()));
             }
-            Poll::Ready(Some(Err(err))) => {
-                log_http_error(&this.info, &this.method, "body failed", err.kind());
-                this.emit(HttpOutcome::Failed(err.kind()));
-                Poll::Ready(Some(Err(err)))
-            }
-            Poll::Ready(None) => {
-                this.emit(HttpOutcome::Finished);
-                Poll::Ready(None)
-            }
-            Poll::Pending => Poll::Pending,
+            None => this.event.emit(HttpOutcome::Finished),
         }
-    }
-}
-
-impl<S, I: LoggingInterceptor> Drop for LoggingHttpStream<S, I> {
-    fn drop(&mut self) {
-        self.emit(HttpOutcome::Dropped);
+        Poll::Ready(item)
     }
 }
 

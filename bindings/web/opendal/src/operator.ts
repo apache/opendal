@@ -111,6 +111,9 @@ export class Operator implements AsyncDisposable {
     range = { ...range };
     checkRange(range);
     const service = this.#service;
+    if (range.kind === "suffix" && range.length > 0n && !service.capability().readWithSuffix) {
+      throw new OpenDALError("Unsupported", "read", "Suffix reads are unsupported");
+    }
     const reader = await service.read(path, undefined, signal);
     signal?.throwIfAborted();
     const size = range.kind === "forward" ? range.size : range.length;
@@ -124,12 +127,7 @@ export class Operator implements AsyncDisposable {
         }),
       };
     }
-    if (range.kind === "suffix") {
-      if (!service.capability().readWithSuffix) {
-        throw new OpenDALError("Unsupported", "read", "Suffix reads are unsupported");
-      }
-      reader.checkRange(range);
-    }
+    if (range.kind === "suffix") reader.checkRange(range);
     const result = await reader.open(range, signal);
     if (size === undefined) return result;
 

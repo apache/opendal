@@ -176,10 +176,18 @@ export async function suffixConformance() {
       throw new Error("suffix must not open");
     };
     capability.readWithSuffix = false;
-    reader.checkRange = () => {
-      throw new Error("capability must be checked first");
+    let factories = 0;
+    adapter.read = async () => {
+      factories++;
+      throw new OpenDALError("NotFound", "read", "file missing");
     };
     await rejects(read(3n), "Unsupported");
+    check(factories === 0, "unsupported suffix must not dispatch a read");
+    await rejects(read(0n), "NotFound");
+    adapter.read = async () => reader;
+    reader.checkRange = () => {
+      throw new Error("zero suffix must not check the reader");
+    };
     check((await read(0n)) === "", "zero suffix requires no suffix capability");
     capability.readWithSuffix = true;
     reader.checkRange = () => {

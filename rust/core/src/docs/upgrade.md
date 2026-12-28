@@ -64,6 +64,29 @@ same. Add `..` to patterns that destructure options.
 You can also use the existing fluent API, for example
 `op.read_with(path).range(0..10).await?`.
 
+## Replace Rust `remove_all` with recursive deletion
+
+Both Rust operators have removed the `remove_all` method deprecated in 0.55.0.
+Keep the same path to preserve existing behavior. For directory cleanup, include
+the trailing slash. On prefix-based services such as `memory`, `"a"` can also
+match entries under `"ab/"`.
+
+For `opendal::Operator`, enable recursion on `delete_with`.
+
+```diff
+-op.remove_all("a/").await?;
++op.delete_with("a/").recursive(true).await?;
+```
+
+For `opendal::blocking::Operator`, pass `DeleteOptions` to `delete_options`.
+
+```diff
+-op.remove_all("a/")?;
++let mut options = opendal::options::DeleteOptions::default();
++options.recursive = true;
++op.delete_options("a/", options)?;
+```
+
 ## Python operator pickling and copying
 
 Python 0.49.0 preserves layers added with `.layer()` when copying or

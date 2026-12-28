@@ -35,6 +35,8 @@ runs:
           using: composite
           steps:
           - uses: ./.github/services/${{ inputs.service }}/${{ inputs.setup }}
+            env:
+              TEST_HARNESS: go
         EOF
     - name: Set up the service fixture
       uses: ./dynamic_test_binding_go

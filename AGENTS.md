@@ -336,6 +336,7 @@ Operation wrappers implement `raw::Service`, store the inner `Servicer`, forward
 ## Testing Expectations
 
 - Behavior tests in `rust/opendal/tests/behavior/` verify only portable contracts defined in `rust/core/src/docs/specs/`, gated strictly by `Capability` and `Hints`.
+- Apply the same rules to [shared Python binding tests](bindings/python/CONTRIBUTING.md#running-tests). Use explicit local operators for binding-only contracts and keep backend polling out of shared cases. Run `just lint-behavior` and shrink the allowlists as cases migrate.
 - Never branch on `op.info().scheme()`, service constants, or test-only env switches in the shared behavior suite, and never silently skip a test by returning `Ok(())`.
 - Put service-specific protocol quirks, wire-header checks, and backend-only regressions in `rust/services/<service>/tests/`.
 - Only use conditional assertions when the spec explicitly allows multiple outcomes, and assert the invariant shared by all allowed outcomes.

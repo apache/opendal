@@ -21,14 +21,24 @@ The shared suite assumes strong consistency. Eventually consistent backends decl
 
 Use `OPENDAL_TEST_CAPABILITY_OVERRIDES` when a setup lacks a capability.
 For an unavoidable exception to an otherwise supported contract, set
-`OPENDAL_TEST_SKIP` in `.github/services/<svc>/<setup>/action.yml`. On the line
-immediately above the assignment, explain why and link the upstream or OpenDAL
-GitHub issue. Remove the skip when the issue is fixed.
+`OPENDAL_TEST_SKIP` in `.github/services/<svc>/<setup>/action.yml`. Shared
+setups serve multiple test harnesses, which can use the same name for different
+cases. In a Bash step, use a separate block for each affected harness. Explain
+why and link the upstream or OpenDAL GitHub issue immediately above the
+assignment. Remove the skip when the issue is fixed.
 
 ```bash
-# COS listings can lag behind deletes https://github.com/apache/opendal/issues/7502
-echo "OPENDAL_TEST_SKIP=test_delete_recursive_preserves_sibling_prefixes" >> "$GITHUB_ENV"
+if [ "${TEST_HARNESS:-rust}" = rust ]; then
+  # COS listings can lag behind deletes https://github.com/apache/opendal/issues/7502
+  echo "OPENDAL_TEST_SKIP=test_delete_recursive_preserves_sibling_prefixes" >> "$GITHUB_ENV"
+fi
 ```
+
+The Rust core job uses the default `rust`. Other CI callers set `TEST_HARNESS`
+on the step that invokes the setup, using the binding or integration name
+(e.g. `python`, `nodejs`, `object_store`) or `fuzz`. For a Python exception,
+replace `= rust` with `= python` and use the Python case names. Local runs set
+`OPENDAL_TEST_SKIP` directly for the harness under test.
 
 Use comma-separated exact case names, optionally prefixed with `behavior::`.
 List registered names with `cargo test --test behavior --features tests,services-fs -- --list`

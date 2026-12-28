@@ -309,9 +309,7 @@ def test_sync_writer_tell(operator):
 
 
 @pytest.mark.asyncio
-async def test_async_writer_tell_after_first_flush_fails(service_name, tmp_path):
-    if service_name != "fs":
-        pytest.skip("requires the fs service")
+async def test_async_writer_tell_after_first_flush_fails(tmp_path):
     (tmp_path / "directory").mkdir()
     operator = opendal.AsyncOperator("fs", root=str(tmp_path))
     file = await operator.open("directory", "wb", chunk=4)
@@ -322,9 +320,7 @@ async def test_async_writer_tell_after_first_flush_fails(service_name, tmp_path)
     assert await file.tell() == 0
 
 
-def test_sync_writer_tell_after_first_flush_fails(service_name, tmp_path):
-    if service_name != "fs":
-        pytest.skip("requires the fs service")
+def test_sync_writer_tell_after_first_flush_fails(tmp_path):
     (tmp_path / "directory").mkdir()
     operator = opendal.Operator("fs", root=str(tmp_path))
     file = operator.open("directory", "wb", chunk=4)
@@ -390,9 +386,7 @@ def test_sync_writer_owned_buffers(operator, sizes, flush, chunk):
 
 @pytest.mark.skipif(not hasattr(sys, "getrefcount"), reason="requires reference counts")
 @pytest.mark.parametrize("size", [17, 256 * 1024, 8 * 1024 * 1024 + 7])
-def test_sync_writer_retains_bytes(service_name, size):
-    if service_name != "memory":
-        pytest.skip("inspect ownership with the memory service")
+def test_sync_writer_retains_bytes(size):
     op = opendal.Operator("memory")
     content = os.urandom(size)
     references = sys.getrefcount(content)
@@ -405,9 +399,7 @@ def test_sync_writer_retains_bytes(service_name, size):
 
 
 @pytest.mark.skipif(not hasattr(sys, "getrefcount"), reason="requires reference counts")
-def test_sync_writer_drop_releases_pending_owner(service_name):
-    if service_name != "memory":
-        pytest.skip("inspect ownership with the memory service")
+def test_sync_writer_drop_releases_pending_owner():
     op = opendal.Operator("memory")
     content = os.urandom(17)
     references = sys.getrefcount(content)
@@ -457,8 +449,31 @@ def test_sync_writer_snapshots_mutable_buffer(operator):
         operator.delete(filename)
 
 
+def test_sync_memory_presentation_headers():
+    op = opendal.Operator("memory")
+    op.write("direct", b"bonjour", cache_control="no-cache", content_language=LANGUAGE)
+    with op.open("streamed", "wb", content_language=LANGUAGE) as file:
+        file.write(b"bonjour")
+    assert op.stat("direct").cache_control == "no-cache"
+    for path in ("direct", "streamed"):
+        assert op.stat(path).content_language == LANGUAGE
+
+
+@pytest.mark.asyncio
+async def test_async_memory_presentation_headers():
+    op = opendal.AsyncOperator("memory")
+    await op.write(
+        "direct", b"bonjour", cache_control="no-cache", content_language=LANGUAGE
+    )
+    async with await op.open("streamed", "wb", content_language=LANGUAGE) as file:
+        await file.write(b"bonjour")
+    assert (await op.stat("direct")).cache_control == "no-cache"
+    for path in ("direct", "streamed"):
+        assert (await op.stat(path)).content_language == LANGUAGE
+
+
 @pytest.mark.need_capability("write", "read", "stat", "delete")
-def test_sync_write_with_content_language(service_name, operator):
+def test_sync_write_with_content_language(operator):
     path = f"test_file_{uuid4()}"
     opened = f"test_file_{uuid4()}"
     operator.write(path, b"bonjour", content_language=LANGUAGE)
@@ -469,15 +484,16 @@ def test_sync_write_with_content_language(service_name, operator):
         assert metadata.is_file
         assert operator.read(name) == b"bonjour"
         assert metadata.content_length == len(b"bonjour")
-        if service_name == "memory":
-            assert metadata.content_language == LANGUAGE
+        assert metadata.content_language is None or isinstance(
+            metadata.content_language, str
+        )
     operator.delete(path)
     operator.delete(opened)
 
 
 @pytest.mark.asyncio
 @pytest.mark.need_capability("write", "read", "stat", "delete")
-async def test_async_write_with_content_language(service_name, async_operator):
+async def test_async_write_with_content_language(async_operator):
     path = f"test_file_{uuid4()}"
     opened = f"test_file_{uuid4()}"
     await async_operator.write(path, b"bonjour", content_language=LANGUAGE)
@@ -490,8 +506,9 @@ async def test_async_write_with_content_language(service_name, async_operator):
         assert metadata.is_file
         assert await async_operator.read(name) == b"bonjour"
         assert metadata.content_length == len(b"bonjour")
-        if service_name == "memory":
-            assert metadata.content_language == LANGUAGE
+        assert metadata.content_language is None or isinstance(
+            metadata.content_language, str
+        )
     await async_operator.delete(path)
     await async_operator.delete(opened)
 

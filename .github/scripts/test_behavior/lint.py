@@ -16,8 +16,9 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""Keep service-specific exceptions out of the shared Rust behavior suite."""
+"""Keep service-specific exceptions out of shared behavior tests."""
 
+import ast
 import re
 import sys
 from collections import Counter
@@ -35,7 +36,13 @@ SITE = re.compile(
 )
 ISSUE = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/issues/[1-9]\d*(?=\s|$)")
 CASE = r"(?:behavior::)?[a-zA-Z_]\w*"
-SKIP = re.compile(rf"OPENDAL_TEST_SKIP={CASE}(?:,{CASE})*")
+SKIP = re.compile(rf'echo "OPENDAL_TEST_SKIP={CASE}(?:,{CASE})*" >> "\$GITHUB_ENV"')
+HARNESS_GUARD = re.compile(r'if \[ "\$\{TEST_HARNESS:-rust\}" = (\w+) \]; then')
+ACTIONS = Path(__file__).resolve().parents[2] / "actions"
+DISPATCHERS = {"fuzz_test": "fuzz"}
+for action in ACTIONS.glob("test_behavior_*"):
+    if match := re.fullmatch(r"test_behavior_(?:binding|integration)_(\w+)", action.name):
+        DISPATCHERS[action.name] = match[1]
 
 
 def sites(source):
@@ -55,19 +62,69 @@ def sites(source):
             yield function, "return Ok(())" if kind == "returnOk(())" else kind
 
 
+def python_sites(source):
+    def visit(node, function):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            function = node.name
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            if node.id in {"scheme", "service_name"} or node.id.endswith("_SCHEME"):
+                yield function, node.id
+        if isinstance(node, ast.Attribute) and node.attr in {"scheme", "service_name"}:
+            yield function, node.attr
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            for key in re.findall(r"\bOPENDAL_(?:S3_PROVIDER|TEST(?:_\w*)?)\b", node.value):
+                yield function, key
+        if isinstance(node, ast.Call):
+            name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
+            if name == "sleep":
+                yield function, "sleep"
+            if name in {"getattr", "getfixturevalue", "getenv"}:
+                for arg in node.args:
+                    if isinstance(arg, ast.Constant) and arg.value in {"service_name", "scheme"}:
+                        yield function, arg.value
+        if isinstance(node, ast.Return) and function.startswith("test_"):
+            yield function, "return"
+        for child in ast.iter_child_nodes(node):
+            yield from visit(child, function)
+
+    yield from visit(ast.parse(source), "<module>")
+
+
 def check_suite():
-    allowed = Counter(
-        line for line in ALLOWLIST.read_text().splitlines() if line and not line.startswith("#")
+    yield from check_sites(SUITE, ALLOWLIST, SUITE.rglob("*.rs"), sites)
+
+
+def check_python_suite():
+    suite = Path("bindings/python/tests")
+    paths = (
+        path for path in suite.rglob("*.py")
+        if path.name != "conftest.py" and suite / "live" not in path.parents
     )
-    for path in sorted(SUITE.rglob("*.rs")):
-        for function, kind in sites(path.read_text()):
-            site = f"{path.relative_to(SUITE)}:{function} {kind}"
+    yield from check_sites(suite, ALLOWLIST.with_name("python-allowlist.txt"), paths, python_sites)
+
+
+def check_sites(suite, allowlist, paths, scan):
+    allowed = Counter(
+        line for line in allowlist.read_text().splitlines() if line and not line.startswith("#")
+    )
+    for path in sorted(paths):
+        for function, kind in scan(path.read_text()):
+            site = f"{path.relative_to(suite)}:{function} {kind}"
             if allowed[site]:
                 allowed[site] -= 1
             else:
                 yield f"{path}: new non-portable occurrence in {function}: {kind}"
     for site in allowed.elements():
-        yield f"{ALLOWLIST}: remove stale entry: {site}"
+        yield f"{allowlist}: remove stale entry: {site}"
+
+
+def check_dispatch(lines, harness):
+    for index, line in enumerate(lines):
+        if "uses: ./.github/services/" not in line:
+            continue
+        selector = f"TEST_HARNESS: {harness}"
+        if [s.strip() for s in lines[index + 1:index + 3]] != ["env:", selector]:
+            yield f"{index + 1}: set {selector} on the service setup step"
 
 
 def check_setup(lines):
@@ -75,6 +132,11 @@ def check_setup(lines):
         line = line.strip()
         if "OPENDAL_TEST_SKIP" not in line or line.startswith("#"):
             continue
+        guard = HARNESS_GUARD.fullmatch(lines[index - 2].strip()) if index >= 2 else None
+        if not guard or index + 1 == len(lines) or lines[index + 1].strip() != "fi":
+            yield f"{index + 1}: scope OPENDAL_TEST_SKIP to a TEST_HARNESS block as in rust/opendal/tests/behavior/README.md"
+        elif guard[1] != "rust" and guard[1] not in DISPATCHERS.values():
+            yield f"{index + 1}: unknown TEST_HARNESS: {guard[1]}"
         comment = lines[index - 1].strip() if index else ""
         if not (
             comment.startswith("#")
@@ -82,14 +144,16 @@ def check_setup(lines):
             and re.search(r"[a-zA-Z]", ISSUE.sub("", comment))
         ):
             yield f"{index + 1}: explain OPENDAL_TEST_SKIP and link a GitHub issue on the preceding comment line"
-        if line.startswith("echo "):
-            line = line[5:].split(">>", 1)[0].strip().strip("\"'")
-        if not SKIP.fullmatch(line) or lines[index].count("OPENDAL_TEST_SKIP") != 1:
+        if not SKIP.fullmatch(line):
             yield f"{index + 1}: expected OPENDAL_TEST_SKIP with comma-separated exact case names"
 
 
 def main():
-    errors = list(check_suite())
+    errors = [*check_suite(), *check_python_suite()]
+    for name, harness in sorted(DISPATCHERS.items()):
+        for path in (ACTIONS / name).glob("action.y*ml"):
+            for error in check_dispatch(path.read_text().splitlines(), harness):
+                errors.append(f"{path}:{error}")
     for path in sorted(Path(".github/services").glob("*/*/action.yml")):
         for error in check_setup(path.read_text().splitlines()):
             errors.append(f"{path}:{error}")

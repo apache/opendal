@@ -40,11 +40,29 @@ for (const { Operator } of [esm, require('../index.cjs')]) {
   for await (const entry of await op.lister('dir/')) paths.push(entry.path())
   assert.deepEqual(paths.sort(), ['dir/a', 'dir/b', 'dir/c', 'dir/d'])
   assert.deepEqual([...op.listerSync('dir/')].map((entry) => entry.path()).sort(), paths)
+
+  if (Symbol.dispose) {
+    writer[Symbol.dispose]()
+    const lister = op.listerSync('dir/')
+    lister[Symbol.dispose]()
+    assert.equal(lister.next(), null)
+  }
+  if (Symbol.asyncDispose) {
+    await asyncWriter[Symbol.asyncDispose]()
+    const lister = await op.lister('dir/')
+    await lister[Symbol.asyncDispose]()
+    assert.equal(await lister.next(), null)
+  }
+
   for (const path of paths) {
-    for (const reader of [op.readerSync(path), await op.reader(path)]) {
+    for (const [reader, dispose] of [
+      [op.readerSync(path), Symbol.dispose],
+      [await op.reader(path), Symbol.asyncDispose],
+    ]) {
       bytes.fill(42)
       assert.equal(await reader.read(view), 2n)
       assert.deepEqual([...bytes], [42, 255, 128, 42])
+      if (dispose) await reader[dispose]()
     }
   }
   assert.throws(() => op.writeSync('bad', new Uint16Array(1)))

@@ -118,6 +118,31 @@ Both loops share the cursor with `next()`. After a `break`, resume with another
 loop or call `next()` to get the next entry. At the end, `next()` still returns
 `null` (a promise resolving to `null` for the asynchronous lister).
 
+## Explicit resource management
+
+On runtimes with explicit resource management, use `await using` for readers,
+writers and listers, or `using` for their blocking counterparts.
+
+```javascript
+async function upload(op, path, source) {
+  await using writer = await op.writer(path);
+  for await (const chunk of source) {
+    await writer.write(chunk);
+  }
+  await writer.close();
+}
+```
+
+Call `close()` to commit. Leaving the scope with an unfinished write calls
+`abort()`, even on a normal return or after a failed `close()`. A service that
+writes directly to the destination may leave partial data. Cleanup errors
+propagate, and you can retry a failed abort.
+
+Disposing a reader releases it and makes later reads fail with code `Cancelled`.
+Disposing a lister releases its cursor and makes `next()` return `null`.
+Repeated disposal after success is safe. Async disposal waits for active I/O.
+Await each operation before leaving the scope.
+
 ## Incremental deletion
 
 Use `op.deleter()` when paths arrive over time or need different

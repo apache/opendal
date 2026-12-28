@@ -55,20 +55,28 @@ declare module './generated' {
   interface BlockingLister {
     /** Iterate from the current position. Breaking leaves the remaining entries available to next(). */
     [Symbol.iterator](): IterableIterator<Entry>
+    /** Release the cursor. Subsequent next() calls return null. */
+    [Symbol.dispose](): void
   }
 
   interface Lister {
     /** Iterate from the current position. Breaking leaves the remaining entries available to next(). */
     [Symbol.asyncIterator](): AsyncIterableIterator<Entry>
+    /** Release the cursor after active I/O. Subsequent next() calls resolve to null. */
+    [Symbol.asyncDispose](): Promise<void>
   }
 
   interface BlockingReader {
     /** Create a readable stream from the underlying reader. */
     createReadStream(options?: ReadableOptions): Readable
+    /** Release the reader. Subsequent reads throw with code `Cancelled`. */
+    [Symbol.dispose](): void
   }
   interface Reader {
     /** Create a readable stream from the underlying reader. */
     createReadStream(options?: ReadableOptions): Readable
+    /** Release the reader after active I/O. Subsequent reads reject with code `Cancelled`. */
+    [Symbol.asyncDispose](): Promise<void>
   }
 
   interface BlockingWriter {
@@ -80,6 +88,8 @@ declare module './generated' {
      * call `destroy()` on the failed stream to trigger the abort attempt.
      */
     createWriteStream(options?: WritableOptions): Writable
+    /** Abort an unfinished write. Call close() to commit before leaving the scope. */
+    [Symbol.dispose](): void
   }
 
   interface Writer {
@@ -89,6 +99,8 @@ declare module './generated' {
      * Cleanup depends on the service. If the stream already has an error, it reports that error.
      */
     createWriteStream(options?: WritableOptions): Writable
+    /** Abort an unfinished write. Await close() to commit before leaving the scope. */
+    [Symbol.asyncDispose](): Promise<void>
   }
 }
 

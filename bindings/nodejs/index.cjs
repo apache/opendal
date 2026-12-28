@@ -121,7 +121,8 @@ class WriteStream extends Writable {
 
     if (!this.committed) {
       try {
-        await this.writer.abort()
+        // The enclosing scope may already have disposed the writer.
+        await this.writer[Symbol.asyncDispose || 'abort']()
       } catch (abortError) {
         error = error || abortError
       }
@@ -159,7 +160,7 @@ class BlockingWriteStream extends Writable {
   _destroy(error, callback) {
     if (this.closeFailed) {
       try {
-        this.writer.abort()
+        this.writer[Symbol.dispose || 'abort']()
       } catch (abortError) {
         error = error || abortError
       }
@@ -183,6 +184,24 @@ const {
   BlockingWriter,
   Writer,
 } = generated
+
+// Registering a missing well-known symbol in napi-rs would fail module loading
+// on older runtimes. Expose the native method only under the supported symbol.
+function installDisposer(prototype, symbol) {
+  const descriptor = Object.getOwnPropertyDescriptor(prototype, 'dispose')
+  if (!descriptor) return
+  if (typeof symbol === 'symbol') {
+    Object.defineProperty(prototype, symbol, descriptor)
+  }
+  delete prototype.dispose
+}
+
+for (const handle of [BlockingReader, BlockingWriter, BlockingLister]) {
+  installDisposer(handle.prototype, Symbol.dispose)
+}
+for (const handle of [Reader, Writer, Lister]) {
+  installDisposer(handle.prototype, Symbol.asyncDispose)
+}
 
 BlockingLister.prototype[Symbol.iterator] = function* () {
   let entry

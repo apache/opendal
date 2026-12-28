@@ -29,11 +29,6 @@ namespace OpenDAL.ServiceConfig
     public sealed class WebdavServiceConfig : IServiceConfig
     {
         /// <summary>
-        /// Deprecated: WebDAV copy capability is enabled by default.
-        /// </summary>
-        [System.Obsolete("WebDAV copy capability is enabled by default and this option is no longer needed.")]
-        public bool? DisableCopy { get; init; }
-        /// <summary>
         /// Disable automatic parent directory creation before writing files. By default, OpenDAL checks for parent directories using `PROPFIND` and creates missing directories using `MKCOL` before writing files. Enable this option to skip those checks and `MKCOL` calls for servers such as `bazel-remote`. Explicit `create_dir` calls are unaffected. Default: `false`
         /// </summary>
         public bool? DisableCreateDir { get; init; }
@@ -41,16 +36,6 @@ namespace OpenDAL.ServiceConfig
         /// Disable native recursive listing with WebDAV's `Depth: infinity`. Set this to `true` for servers that reject or ignore infinity depth. With capability simulation enabled, OpenDAL walks the directory tree using `Depth: 1` requests instead. The default is `false`.
         /// </summary>
         public bool? DisableDepthInfinity { get; init; }
-        /// <summary>
-        /// Deprecated: WebDAV conditional read capabilities are enabled by default.
-        /// </summary>
-        [System.Obsolete("WebDAV conditional read capabilities are enabled by default. Use CapabilityOverrideLayer to override read_with_if_match, read_with_if_none_match, read_with_if_modified_since and read_with_if_unmodified_since for endpoints without ETag support.")]
-        public bool? EnableConditionalRead { get; init; }
-        /// <summary>
-        /// Deprecated: WebDAV user metadata capability is enabled by default.
-        /// </summary>
-        [System.Obsolete("WebDAV user metadata capability is enabled by default. Use CapabilityOverrideLayer to override write_with_user_metadata for endpoints without PROPPATCH support.")]
-        public bool? EnableUserMetadata { get; init; }
         /// <summary>
         /// endpoint of this backend
         /// </summary>
@@ -85,12 +70,6 @@ namespace OpenDAL.ServiceConfig
         public IReadOnlyDictionary<string, string> ToOptions()
         {
             var map = new Dictionary<string, string>();
-#pragma warning disable CS0618
-            if (DisableCopy is not null)
-            {
-                map["disable_copy"] = Utilities.ToOptionString(DisableCopy);
-            }
-#pragma warning restore CS0618
             if (DisableCreateDir is not null)
             {
                 map["disable_create_dir"] = Utilities.ToOptionString(DisableCreateDir);
@@ -99,18 +78,6 @@ namespace OpenDAL.ServiceConfig
             {
                 map["disable_depth_infinity"] = Utilities.ToOptionString(DisableDepthInfinity);
             }
-#pragma warning disable CS0618
-            if (EnableConditionalRead is not null)
-            {
-                map["enable_conditional_read"] = Utilities.ToOptionString(EnableConditionalRead);
-            }
-#pragma warning restore CS0618
-#pragma warning disable CS0618
-            if (EnableUserMetadata is not null)
-            {
-                map["enable_user_metadata"] = Utilities.ToOptionString(EnableUserMetadata);
-            }
-#pragma warning restore CS0618
             if (Endpoint is not null)
             {
                 map["endpoint"] = Utilities.ToOptionString(Endpoint);

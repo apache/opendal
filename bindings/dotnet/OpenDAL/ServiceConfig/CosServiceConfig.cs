@@ -37,11 +37,6 @@ namespace OpenDAL.ServiceConfig
         /// </summary>
         public bool? DisableConfigLoad { get; init; }
         /// <summary>
-        /// Deprecated: COS versioning capability is enabled by default.
-        /// </summary>
-        [System.Obsolete("COS versioning capability is enabled by default and this option is no longer needed.")]
-        public bool? EnableVersioning { get; init; }
-        /// <summary>
         /// Endpoint of this backend.
         /// </summary>
         public string? Endpoint { get; init; }
@@ -75,12 +70,6 @@ namespace OpenDAL.ServiceConfig
             {
                 map["disable_config_load"] = Utilities.ToOptionString(DisableConfigLoad);
             }
-#pragma warning disable CS0618
-            if (EnableVersioning is not null)
-            {
-                map["enable_versioning"] = Utilities.ToOptionString(EnableVersioning);
-            }
-#pragma warning restore CS0618
             if (Endpoint is not null)
             {
                 map["endpoint"] = Utilities.ToOptionString(Endpoint);

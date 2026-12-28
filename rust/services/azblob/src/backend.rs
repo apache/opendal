@@ -319,15 +319,6 @@ impl AzblobBuilder {
         self
     }
 
-    /// Deprecated: Azblob delete batch capability is enabled by default with Azure Blob's 256-operation batch limit.
-    #[deprecated(
-        since = "0.57.0",
-        note = "Azblob delete batch capability is enabled by default with Azure Blob's 256-operation batch limit and this option is no longer needed."
-    )]
-    pub fn batch_max_operations(self, _batch_max_operations: usize) -> Self {
-        self
-    }
-
     /// Skip signature will skip loading credentials and signing requests.
     pub fn skip_signature(mut self) -> Self {
         self.config.skip_signature = true;

@@ -24,7 +24,7 @@ use serde::Serialize;
 use super::backend::WebdavBuilder;
 
 /// Config for [WebDAV](https://datatracker.ietf.org/doc/html/rfc4918) backend support.
-#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[derive(Default, Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(default)]
 #[non_exhaustive]
 pub struct WebdavConfig {
@@ -38,12 +38,6 @@ pub struct WebdavConfig {
     pub token: Option<String>,
     /// root of this backend
     pub root: Option<String>,
-    /// Deprecated: WebDAV copy capability is enabled by default.
-    #[deprecated(
-        since = "0.57.0",
-        note = "WebDAV copy capability is enabled by default and this option is no longer needed."
-    )]
-    pub disable_copy: bool,
     /// Disable automatic parent directory creation before writing files.
     ///
     /// By default, OpenDAL checks for parent directories using `PROPFIND` and creates
@@ -62,12 +56,6 @@ pub struct WebdavConfig {
     ///
     /// The default is `false`.
     pub disable_depth_infinity: bool,
-    /// Deprecated: WebDAV user metadata capability is enabled by default.
-    #[deprecated(
-        since = "0.57.0",
-        note = "WebDAV user metadata capability is enabled by default. Use CapabilityOverrideLayer to override write_with_user_metadata for endpoints without PROPPATCH support."
-    )]
-    pub enable_user_metadata: bool,
     /// The XML namespace prefix for user metadata properties.
     ///
     /// This prefix is used in PROPPATCH/PROPFIND XML requests.
@@ -83,32 +71,6 @@ pub struct WebdavConfig {
     ///
     /// Default: `https://opendal.apache.org/ns`
     pub user_metadata_uri: Option<String>,
-    /// Deprecated: WebDAV conditional read capabilities are enabled by default.
-    #[deprecated(
-        since = "0.60.0",
-        note = "WebDAV conditional read capabilities are enabled by default. Use CapabilityOverrideLayer to override read_with_if_match, read_with_if_none_match, read_with_if_modified_since and read_with_if_unmodified_since for endpoints without ETag support."
-    )]
-    pub enable_conditional_read: bool,
-}
-
-#[allow(deprecated)]
-impl Default for WebdavConfig {
-    fn default() -> Self {
-        Self {
-            endpoint: None,
-            username: None,
-            password: None,
-            token: None,
-            root: None,
-            disable_copy: false,
-            disable_create_dir: false,
-            disable_depth_infinity: false,
-            enable_user_metadata: false,
-            user_metadata_prefix: None,
-            user_metadata_uri: None,
-            enable_conditional_read: true,
-        }
-    }
 }
 
 impl Debug for WebdavConfig {
@@ -204,16 +166,38 @@ mod tests {
     }
 
     #[test]
-    #[allow(deprecated)]
-    fn from_uri_accepts_deprecated_disable_copy() {
+    fn removed_deprecated_options_are_ignored() {
         let uri = OperatorUri::new(
-            "webdav://dav.example.com",
-            vec![("disable_copy".to_string(), "true".to_string())],
+            "webdav://dav.example.com/remote",
+            vec![
+                ("disable_copy".to_string(), "not-a-bool".to_string()),
+                ("enable_user_metadata".to_string(), "false".to_string()),
+                ("enable_conditional_read".to_string(), "false".to_string()),
+            ],
         )
         .unwrap();
 
         let cfg = WebdavConfig::from_uri(&uri).unwrap();
-        assert!(cfg.disable_copy);
+        assert_eq!(cfg.endpoint.as_deref(), Some("https://dav.example.com"));
+        assert_eq!(cfg.root.as_deref(), Some("remote"));
+
+        let op = opendal_core::Operator::from_iter::<WebdavBuilder>(vec![
+            (
+                "endpoint".to_string(),
+                "https://dav.example.com".to_string(),
+            ),
+            ("DISABLE_COPY".to_string(), "not-a-bool".to_string()),
+            ("enable_user_metadata".to_string(), "false".to_string()),
+            ("enable_conditional_read".to_string(), "false".to_string()),
+        ])
+        .unwrap();
+        let cap = op.info().capability();
+        assert!(cap.copy());
+        assert!(cap.write_with_user_metadata());
+        assert!(cap.read_with_if_match());
+        assert!(cap.read_with_if_none_match());
+        assert!(cap.read_with_if_modified_since());
+        assert!(cap.read_with_if_unmodified_since());
     }
 
     #[test]

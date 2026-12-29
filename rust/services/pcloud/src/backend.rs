@@ -245,12 +245,11 @@ impl Service for PcloudBackend {
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, _args: OpList) -> Result<Self::Lister> {
-        let output: oio::PageLister<PcloudLister> = {
-            let l = PcloudLister::new(self.core.clone(), ctx.clone(), path);
-            Ok(oio::PageLister::new(l))
-        }?;
-
-        Ok(output)
+        Ok(oio::PageLister::new(PcloudLister::new(
+            self.core.clone(),
+            ctx.clone(),
+            path,
+        )))
     }
 
     fn copy(

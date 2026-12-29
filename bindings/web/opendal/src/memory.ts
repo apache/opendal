@@ -43,25 +43,30 @@ function metadata(bytes: Uint8Array): Metadata {
 
 // Keep the immutable snapshot until EOF. Copy only the chunk returned to the caller.
 function stream(bytes: Uint8Array, signal?: AbortSignal) {
+  // A caller's listener can stop propagation on its own signal.
+  const readSignal = signal && AbortSignal.any([signal]);
   let offset = 0;
   let abort: () => void;
   return new ReadableStream<Uint8Array>(
     {
       start(controller) {
-        abort = () => controller.error(signal!.reason);
-        signal?.addEventListener("abort", abort, { once: true });
+        if (readSignal) {
+          abort = () => controller.error(readSignal.reason);
+          readSignal.addEventListener("abort", abort, { once: true });
+        }
       },
       pull(controller) {
+        readSignal?.throwIfAborted();
         const end = Math.min(offset + 64 * 1024, bytes.length);
         if (end > offset) controller.enqueue(bytes.slice(offset, end));
         offset = end;
         if (offset === bytes.length) {
-          signal?.removeEventListener("abort", abort);
+          readSignal?.removeEventListener("abort", abort);
           controller.close();
         }
       },
       cancel() {
-        signal?.removeEventListener("abort", abort);
+        readSignal?.removeEventListener("abort", abort);
       },
     },
     { highWaterMark: 0 },

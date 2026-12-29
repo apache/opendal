@@ -23,9 +23,10 @@ use crate::Gcs;
 use crate::reqsign_google::StaticCredentialProvider;
 use futures::TryStreamExt;
 use http::{Method, Request, Response, StatusCode};
+use opendal_core::raw::oio;
 use opendal_core::{
-    Buffer, ErrorKind, Executor, HttpBody, HttpTransport, HttpTransporter, OperationContext,
-    Operator, Result, WriteChecksum,
+    Buffer, ChecksumAlgo, ErrorKind, Executor, HttpBody, HttpTransport, HttpTransporter,
+    OperationContext, Operator, Result, WriteChecksum,
 };
 use opendal_executor_tokio::TokioExecutor;
 use percent_encoding::percent_decode_str;
@@ -167,12 +168,73 @@ async fn json_writes_reject_multipart_checkpoints() -> Result<()> {
     drop(writer);
 
     let (op, transport) = operator(None);
-    for options in [
-        op.writer_with("key").if_not_exists(true),
-        op.writer_with("key").checksum(WriteChecksum::Fast),
+    let err = op
+        .writer_with("key")
+        .checksum(WriteChecksum::Fast)
+        .resume_token(token.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Unsupported);
+    let err = op
+        .writer_with("key")
+        .if_not_exists(true)
+        .resume_token(token)
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    assert!(transport.0.lock().unwrap().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn json_checkpoint_validation_is_local() -> Result<()> {
+    let (op, transport) = operator(None);
+    let uri = "https://storage.googleapis.com/session?upload_id=private";
+    let token = oio::gcs_write_resume_token(uri, 0);
+    let writer = op
+        .writer_with("key")
+        .if_not_exists(true)
+        .resume_token(token.clone())
+        .await?;
+    assert_eq!(writer.resume_token()?.unwrap().offset(), 0);
+    let err = op
+        .writer_with("key")
+        .resume_token(token.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    for checksum in [
+        WriteChecksum::Any,
+        WriteChecksum::Fast,
+        WriteChecksum::Algo(ChecksumAlgo::Crc32c),
     ] {
-        let err = options.resume_token(token.clone()).await.unwrap_err();
+        let writer = op.writer_with("key").checksum(checksum.clone()).await?;
+        assert_eq!(
+            writer.resume_token().unwrap_err().kind(),
+            ErrorKind::Unsupported
+        );
+        let err = op
+            .writer_with("key")
+            .checksum(checksum)
+            .resume_token(token.clone())
+            .await
+            .unwrap_err();
         assert_eq!(err.kind(), ErrorKind::Unsupported);
+    }
+    for (session, offset) in [
+        (uri, u64::MAX),
+        ("https://other.example/session?upload_id=private", 0),
+        ("http://storage.googleapis.com/session?upload_id=private", 0),
+        ("https://storage.googleapis.com/{{BUCKET_decvooia}}", 0),
+    ] {
+        let err = op
+            .writer_with("key")
+            .if_not_exists(true)
+            .resume_token(oio::gcs_write_resume_token(session, offset))
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        assert!(!format!("{err:?}").contains("private"));
     }
     assert!(transport.0.lock().unwrap().is_empty());
     Ok(())
@@ -239,11 +301,21 @@ async fn resumable_upload_and_abort_preserve_session_uri() -> Result<()> {
         writer.write(vec![7; 9 * 1024 * 1024]).await?;
         writer.write(vec![7; 9 * 1024 * 1024]).await?;
         writer.write(vec![7; 9 * 1024 * 1024]).await?;
-        assert_eq!(
-            writer.resume_token().unwrap_err().kind(),
-            ErrorKind::Unsupported
-        );
-        writer.abort().await?;
+        let token = writer.resume_token()?.unwrap();
+        assert_eq!(token.offset(), 8 * 1024 * 1024);
+        assert!(!format!("{token:?}").contains("opaque"));
+        let saved = serde_json::to_vec(&token).unwrap();
+        drop(writer);
+        let before = transport.0.lock().unwrap().len();
+        let mut resumed = op
+            .writer_with("resumable-abort")
+            .if_not_exists(true)
+            .resume_token(serde_json::from_slice(&saved).unwrap())
+            .await?;
+        assert_eq!(resumed.resume_token()?, Some(token));
+        assert_eq!(transport.0.lock().unwrap().len(), before);
+        resumed.abort().await?;
+        assert!(resumed.resume_token()?.is_none());
         let requests = transport.0.lock().unwrap();
         assert_eq!(
             requests.iter().filter(|r| r.method == Method::POST).count(),

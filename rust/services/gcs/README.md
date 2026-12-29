@@ -55,13 +55,18 @@ Services that send HTTP requests also require an HTTP transport in
 
 ## Write checkpoints
 
-GCS supports write checkpoints for XML multipart uploads. Store the serialized
-checkpoint privately with the source and destination. Reopen the same object
-with matching options and replay from `token.offset()`. Reopening uses the saved
-part receipts without listing remote parts. Chunk size and concurrency can change.
+GCS supports checkpoints for XML multipart uploads and for JSON resumable uploads
+with a write condition or an expected CRC32C. Small writes can finish without
+opening an upload session. Writers that compute CRC32C (`Any`, `Fast` or
+`Algo(Crc32c)`) return `Unsupported` when you request or supply a checkpoint.
 
-Conditional writes and writes with a checksum use the JSON API. These writers
-return `Unsupported` when you request a checkpoint or supply one on open.
+Store the serialized token privately. A JSON token contains a session URI that
+grants access to the upload. Stop the previous writer and reopen the same object
+with the same endpoint, metadata, conditions and checksum intent. Reopening uses
+the saved XML part receipts or JSON session and offset without contacting GCS.
+Replay unchanged input from `token.offset()`, even if GCS has already received
+later chunks. Chunk size and concurrency can change. Discard saved tokens after
+successful close or abort.
 
 ## Documentation
 

@@ -29,7 +29,6 @@ on:
       - dev/scripts/label.py
       - website/data/services.json
       - bindings/**
-      - integrations/**
       - .github/workflows/label.yml
 
 permissions: {}

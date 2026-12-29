@@ -91,23 +91,22 @@ class ReleaseRustPlanTest(unittest.TestCase):
                 """,
             )
             write_manifest(
-                root / "integrations" / "object_store" / "Cargo.toml",
-                """
-                [package]
-                name = "object_store_opendal"
-                version = "0.1.0"
-
-                [dependencies]
-                opendal = { path = "../../rust/opendal", version = "0.1.0" }
-                """,
-            )
-            write_manifest(
                 root / "rust" / "services" / "private" / "Cargo.toml",
                 """
                 [package]
                 name = "opendal-service-private"
                 version = "0.1.0"
                 publish = false
+                """,
+            )
+
+            # A checkout may still contain an old integration directory.
+            write_manifest(
+                root / "integrations" / "leftover" / "Cargo.toml",
+                """
+                [package]
+                name = "leftover"
+                version = "0.1.0"
                 """,
             )
 
@@ -120,7 +119,6 @@ class ReleaseRustPlanTest(unittest.TestCase):
                     "rust/services/fs",
                     "rust/testkit",
                     "rust/opendal",
-                    "integrations/object_store",
                 ],
             )
 
@@ -144,9 +142,6 @@ class ReleaseRustPlanTest(unittest.TestCase):
         self.assertLess(result.index("rust/core"), result.index("rust/layers/cache"))
         self.assertLess(result.index("rust/layers/cache"), result.index("rust/opendal"))
         self.assertLess(result.index("rust/testkit"), result.index("rust/opendal"))
-        self.assertLess(result.index("rust/opendal"), result.index("integrations/object_store"))
-        self.assertLess(result.index("rust/opendal"), result.index("integrations/parquet"))
-        self.assertLess(result.index("rust/opendal"), result.index("integrations/unftp-sbe"))
 
 
 if __name__ == "__main__":

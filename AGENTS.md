@@ -269,7 +269,6 @@ OpenDAL's Rust core has been split into a facade crate plus smaller core, servic
 - `rust/layers/<layer>/`: standalone layer crates named `opendal-layer-*`.
 - `rust/testkit/`: behavior-test support.
 - `rust/opendal/tests/behavior/`: core behavior test entrypoint.
-- `integrations/`: ecosystem integrations such as `object_store`, `parquet`, `dav-server`, and `unftp-sbe`.
 - `bindings/`: language bindings; each binding has its own build/test conventions.
 - `website/`: documentation website.
 - `dev/`: repository maintenance, code generation, and release tooling used by `just`.
@@ -356,7 +355,6 @@ Operation wrappers implement `raw::Service`, store the inner `Servicer`, forward
 - For core changes, `cargo clippy --workspace --all-targets --all-features -- -D warnings` is the CI-level lint gate.
 - For behavior changes, run the narrow behavior test, for example `OPENDAL_TEST=s3 cargo test behavior --features tests,services-s3`.
 - Behavior tests require backend credentials or fixture setup. Use `.env.example`, `fixtures/`, and `.github/services/<service>/` as the source of truth for service-specific setup.
-- Integration crates under `integrations/` have their own CI workflows and should be validated in their own directories when touched.
 - Binding changes should follow the binding's local README/build files and the matching `.github/workflows/ci_bindings_*.yml`.
 
 ## Pull Requests

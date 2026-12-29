@@ -1,5 +1,25 @@
 # Unreleased
 
+## Use the community repositories for Rust integrations in 0.61
+
+Starting with OpenDAL 0.61, Apache OpenDAL no longer ships these four integration
+crates. Their maintainers release them independently outside the Apache Software
+Foundation. The crates.io names stay the same.
+
+| Former source directory | New repository |
+| --- | --- |
+| `integrations/dav-server` | [`dav-server-opendalfs`](https://github.com/opendal-contrib/dav-server-opendalfs) |
+| `integrations/object_store` | [`object_store_opendal`](https://github.com/opendal-contrib/object_store_opendal) |
+| `integrations/parquet` | [`parquet_opendal`](https://github.com/opendal-contrib/parquet_opendal) |
+| `integrations/unftp-sbe` | [`unftp-sbe-opendal`](https://github.com/opendal-contrib/unftp-sbe-opendal) |
+
+If you use a path or Git dependency on the Apache repository, switch to a
+published crate version or pin a revision from its new repository. Check the
+integration's Cargo manifest before upgrading. To pass an operator between
+crates, select a release that uses the same compatible version of `opendal` or
+`opendal-core` as your application. For example, `object_store_opendal` 0.61.0
+uses `opendal` 0.60. Keep that pairing until you choose a compatible upgrade.
+
 ## Resume multipart writes in Rust 0.61
 
 Save the opaque value from `Writer::resume_token()` once available. Reopen the

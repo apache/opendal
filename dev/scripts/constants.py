@@ -22,20 +22,10 @@ ROOT_DIR = Path(__file__).resolve().parents[2]
 
 
 def list_packages() -> list[Path]:
-    packages = [Path("rust")]
-
-    for dir in ["integrations", "bindings"]:
-        base = ROOT_DIR / dir
-        if not base.exists():
-            # Skip directories that do not exist in this workspace
-            continue
-        cur = []
-        for path in base.iterdir():
-            if path.is_dir():
-                cur.append(path.relative_to(ROOT_DIR))
-        cur.sort()
-        packages.extend(cur)
-    return packages
+    bindings = ROOT_DIR / "bindings"
+    return [Path("rust")] + sorted(
+        path.relative_to(ROOT_DIR) for path in bindings.glob("*") if path.is_dir()
+    )
 
 
 PACKAGES = list_packages()

@@ -148,7 +148,7 @@ impl GcsComposer {
                 options.if_version_match = Some(version);
                 match OpDelete::from_options(&self.core.capability, options) {
                     Ok(args) => batch.push((std::mem::take(&mut source.path), args)),
-                    Err(err) => log::warn!("failed to prepare GCS compose cleanup: {err}"),
+                    Err(err) => log::debug!("failed to prepare GCS compose cleanup: {err}"),
                 }
             }
             let result = match batch.len() {
@@ -165,7 +165,7 @@ impl GcsComposer {
                 }),
             };
             if let Err(err) = result {
-                log::warn!("failed to clean GCS compose intermediate objects: {err}");
+                log::debug!("failed to clean GCS compose intermediate objects: {err}");
             }
         }
         self.intermediates.clear();

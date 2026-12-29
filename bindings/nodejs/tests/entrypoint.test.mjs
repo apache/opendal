@@ -229,7 +229,7 @@ describe('entrypoint exports parity', () => {
     expect(diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'))).toEqual([])
   })
 
-  test('using and await using abort unfinished writes on return and throw', () => {
+  test('using and await using discard buffered writes on return and throw', () => {
     // Exercise the scope exit code on Node 20, which has the symbols but lacks the syntax.
     const source = `
       import assert from 'node:assert/strict'
@@ -248,8 +248,8 @@ describe('entrypoint exports parity', () => {
         }
         if (fail) await assert.rejects(upload(), (err) => err === failure)
         else await upload()
-        assert.throws(() => blocking.close(), /after abort has started/)
-        await assert.rejects(writer.close(), /after abort has started/)
+        assert.throws(() => blocking.close(), { code: 'Cancelled' })
+        await assert.rejects(writer.close(), { code: 'Cancelled' })
         assert.equal(op.existsSync('sync'), false)
         assert.equal(op.existsSync('async'), false)
       }

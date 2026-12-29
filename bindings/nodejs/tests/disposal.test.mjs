@@ -19,7 +19,7 @@
 
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, rename, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'vitest'
@@ -62,7 +62,7 @@ test('disposing a partially consumed lister exhausts its shared cursor', async (
   assert.equal(await lister.next(), null)
 })
 
-test('disposal aborts after a failed commit and preserves the original object', async () => {
+test('disposal after a failed commit releases the writer and preserves the original object', async () => {
   const op = new Operator('memory')
   op.writeSync('file', 'original')
   const options = { ifNotExists: true }
@@ -71,14 +71,46 @@ test('disposal aborts after a failed commit and preserves the original object', 
   assert.throws(() => blocking.close(), { kind: 'ConditionNotMatch' })
   blocking[Symbol.dispose]()
   blocking[Symbol.dispose]()
-  assert.throws(() => blocking.write('more'), /after abort has started/)
+  assert.throws(() => blocking.write('more'), { code: 'Cancelled' })
+  assert.throws(() => blocking.close(), { code: 'Cancelled' })
+  blocking.abort()
 
   const writer = await op.writer('file', options)
   await writer.write('partial')
   await assert.rejects(writer.close(), { kind: 'ConditionNotMatch' })
   await Promise.all([writer[Symbol.asyncDispose](), writer[Symbol.asyncDispose]()])
-  await assert.rejects(writer.write('more'), /after abort has started/)
+  await assert.rejects(writer.write('more'), { code: 'Cancelled' })
+  await assert.rejects(writer.close(), { code: 'Cancelled' })
+  await writer.abort()
   assert.equal(op.readSync('file').toString(), 'original')
+})
+
+test.for(['open', 'failed close'])('disposal preserves staged writes (%s)', async (state, { onTestFinished }) => {
+  const root = await mkdtemp(join(tmpdir(), 'opendal-dispose-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const stage = join(root, 'stage')
+  const op = new Operator('fs', { root, atomic_write_dir: stage })
+  const blocking = op.writerSync('sync')
+  const writer = await op.writer('async')
+  blocking.write('partial')
+  await writer.write('partial')
+  const staged = (await readdir(stage)).sort()
+  assert.equal(staged.length, 2)
+
+  if (state === 'failed close') {
+    // Prevent publication, then restore the files so an implicit abort would remove them.
+    const parked = join(root, 'parked')
+    await rename(stage, parked)
+    assert.throws(() => blocking.close(), { kind: 'NotFound' })
+    await assert.rejects(writer.close(), { kind: 'NotFound' })
+    await rename(parked, stage)
+  }
+
+  blocking[Symbol.dispose]()
+  await writer[Symbol.asyncDispose]()
+  assert.deepEqual((await readdir(stage)).sort(), staged)
+  assert.equal(op.existsSync('sync'), false)
+  assert.equal(op.existsSync('async'), false)
 })
 
 test('an explicit abort or stream cleanup can share a writer with a disposal scope', async () => {
@@ -100,14 +132,22 @@ test('an explicit abort or stream cleanup can share a writer with a disposal sco
   assert.equal(op.existsSync('streamed'), false)
 })
 
-test('disposal propagates a failed abort and allows another attempt', async ({ onTestFinished }) => {
+test('only explicit abort reports cleanup failures and allows another attempt', async ({ onTestFinished }) => {
   const root = await mkdtemp(join(tmpdir(), 'opendal-dispose-'))
   onTestFinished(() => rm(root, { recursive: true, force: true }))
   // Once Fs writes directly to the destination it cannot abort the write.
   const op = new Operator('fs', { root })
+  const blocking = op.writerSync('blocking')
+  blocking.write('partial')
+  assert.throws(() => blocking.abort(), { kind: 'Unsupported' })
+  assert.throws(() => blocking.abort(), { kind: 'Unsupported' })
+  assert.throws(() => blocking.close(), /after abort has started/)
+  blocking[Symbol.dispose]()
+
   const writer = await op.writer('file')
   await writer.write('partial')
-  await assert.rejects(writer[Symbol.asyncDispose](), { kind: 'Unsupported' })
-  await assert.rejects(writer[Symbol.asyncDispose](), { kind: 'Unsupported' })
+  await assert.rejects(writer.abort(), { kind: 'Unsupported' })
+  await assert.rejects(writer.abort(), { kind: 'Unsupported' })
   await assert.rejects(writer.close(), /after abort has started/)
+  await writer[Symbol.asyncDispose]()
 })

@@ -458,7 +458,7 @@ impl Operator {
             let options = WriteOptions::try_from(options.unwrap_or_default())?;
             let writer = op.writer_options(&path, options).await?;
             Ok(Writer {
-                inner: Arc::new(Mutex::new(WriterState::new(writer))),
+                inner: Arc::new(Mutex::new(Some(writer))),
             })
         })
     }
@@ -478,7 +478,7 @@ impl Operator {
             .blocking_op
             .writer_options(&path, options)
             .map_err(format_napi_error(env))?;
-        Ok(BlockingWriter(WriterState::new(writer)))
+        Ok(BlockingWriter(Some(writer)))
     }
 
     /// Write bytes into a path synchronously.
@@ -1656,40 +1656,14 @@ impl ToNapiValue for ReadChunk {
     }
 }
 
-// Only successful close or abort makes disposal a no-op. In particular, a
-// failed abort prevents more writes but still needs to be retried.
-struct WriterState<W> {
-    writer: W,
-    finished: bool,
-}
-
-impl<W> WriterState<W> {
-    fn new(writer: W) -> Self {
-        Self {
-            writer,
-            finished: false,
-        }
-    }
-}
-
-impl WriterState<opendal::Writer> {
-    async fn close(&mut self) -> opendal::Result<opendal::Metadata> {
-        let metadata = self.writer.close().await?;
-        self.finished = true;
-        Ok(metadata)
-    }
-
-    async fn abort(&mut self) -> opendal::Result<()> {
-        self.writer.abort().await?;
-        self.finished = true;
-        Ok(())
-    }
+fn writer_disposed_error() -> Error {
+    Error::new(Status::Cancelled, "writer has been disposed")
 }
 
 /// BlockingWriter is designed to write data into a given path in a blocking
 /// manner.
 #[napi]
-pub struct BlockingWriter(WriterState<opendal::blocking::Writer>);
+pub struct BlockingWriter(Option<opendal::blocking::Writer>);
 
 #[napi]
 impl BlockingWriter {
@@ -1711,7 +1685,8 @@ impl BlockingWriter {
             Either::A(buf) => buf.0,
             Either::B(s) => s.into_bytes(),
         };
-        self.0.writer.write(c).map_err(format_napi_error(env))
+        let writer = self.0.as_mut().ok_or_else(writer_disposed_error)?;
+        writer.write(c).map_err(format_napi_error(env))
     }
 
     /// Close this writer.
@@ -1728,9 +1703,8 @@ impl BlockingWriter {
     /// ```
     #[napi]
     pub fn close(&mut self, env: &Env) -> Result<()> {
-        self.0.writer.close().map_err(format_napi_error(env))?;
-        self.0.finished = true;
-        Ok(())
+        let writer = self.0.as_mut().ok_or_else(writer_disposed_error)?;
+        writer.close().map(|_| ()).map_err(format_napi_error(env))
     }
 
     /// Abort an unfinished write and release resources held by the service.
@@ -1753,17 +1727,15 @@ impl BlockingWriter {
     /// ```
     #[napi]
     pub fn abort(&mut self, env: &Env) -> Result<()> {
-        self.0.writer.abort().map_err(format_napi_error(env))?;
-        self.0.finished = true;
+        if let Some(writer) = self.0.as_mut() {
+            writer.abort().map_err(format_napi_error(env))?;
+        }
         Ok(())
     }
 
     #[napi(skip_typescript, enumerable = false)]
-    pub fn dispose(&mut self, env: &Env) -> Result<()> {
-        if !self.0.finished {
-            self.abort(env)?;
-        }
-        Ok(())
+    pub fn dispose(&mut self) {
+        self.0 = None;
     }
 }
 
@@ -1773,7 +1745,7 @@ impl BlockingWriter {
 pub struct Writer {
     // Node can free this object while a call is pending, for example when its
     // worker terminates. Pending calls own a clone instead of borrowing `self`.
-    inner: Arc<Mutex<WriterState<opendal::Writer>>>,
+    inner: Arc<Mutex<Option<opendal::Writer>>>,
 }
 
 #[napi]
@@ -1801,7 +1773,8 @@ impl Writer {
                 Either::B(s) => s.into_bytes(),
             };
             let mut inner = inner.lock().await;
-            inner.writer.write(c).await.map_err(Into::into)
+            let writer = inner.as_mut().ok_or_else(writer_disposed_error)?;
+            writer.write(c).await.map_err(Into::into)
         })
     }
 
@@ -1821,7 +1794,8 @@ impl Writer {
         let inner = self.inner.clone();
         spawn(env, async move {
             let mut inner = inner.lock().await;
-            inner.close().await?;
+            let writer = inner.as_mut().ok_or_else(writer_disposed_error)?;
+            writer.close().await?;
             Ok(())
         })
     }
@@ -1835,8 +1809,11 @@ impl Writer {
     pub fn abort<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, ()>> {
         let inner = self.inner.clone();
         spawn(env, async move {
-            let mut inner = inner.lock().await;
-            inner.abort().await.map_err(Into::into)
+            // Stream destruction can request cleanup after the scope released the writer.
+            if let Some(writer) = inner.lock().await.as_mut() {
+                writer.abort().await?;
+            }
+            Ok(())
         })
     }
 
@@ -1844,10 +1821,7 @@ impl Writer {
     pub fn dispose<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, ()>> {
         let inner = self.inner.clone();
         spawn(env, async move {
-            let mut inner = inner.lock().await;
-            if !inner.finished {
-                inner.abort().await?;
-            }
+            *inner.lock().await = None;
             Ok(())
         })
     }

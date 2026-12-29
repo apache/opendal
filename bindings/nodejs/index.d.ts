@@ -107,7 +107,11 @@ declare module './generated' {
      * call `destroy()` on the failed stream to trigger the abort attempt.
      */
     createWriteStream(options?: WritableOptions): Writable
-    /** Abort an unfinished write. Call close() to commit before leaving the scope. */
+
+    /**
+     * Discard local buffers without contacting the service.
+     * Before leaving the scope, call `close()` to commit or `abort()` to request cleanup.
+     */
     [Symbol.dispose](): void
   }
 
@@ -126,7 +130,10 @@ declare module './generated' {
      */
     createWritableStream(): WritableStream<Uint8Array>
 
-    /** Abort an unfinished write. Await close() to commit before leaving the scope. */
+    /**
+     * Wait for active I/O and discard local buffers without contacting the service.
+     * Before leaving the scope, await `close()` to commit or `abort()` to request cleanup.
+     */
     [Symbol.asyncDispose](): Promise<void>
   }
 }

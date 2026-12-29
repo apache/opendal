@@ -155,15 +155,18 @@ async function upload(op, path, source) {
 }
 ```
 
-Call `close()` to commit. Leaving the scope with an unfinished write calls
-`abort()`, even on a normal return or after a failed `close()`. A service that
-writes directly to the destination may leave partial data. Cleanup errors
-propagate, and you can retry a failed abort.
+Call `close()` to commit. On scope exit, the writer discards uncommitted
+local buffers without contacting the service, even if `close()` failed.
+Call `abort()` before leaving the scope to request cleanup of an unfinished
+upload. You can retry a failed abort while the writer is still in scope.
+Services that write directly to the destination may leave partial data.
+After disposal, `write()` and `close()` fail with code `Cancelled` and
+`abort()` does nothing.
 
 Disposing an async reader calls `close()` and cancels pending reads.
 Later reads on either kind of disposed reader fail with code `Cancelled`.
 Disposing a lister releases its cursor and makes `next()` return `null`.
-Repeated disposal after success is safe. Async writers and listers wait for active I/O.
+Repeated disposal is safe. Async writers and listers wait for active I/O.
 Await each operation before leaving the scope.
 
 ## Incremental deletion

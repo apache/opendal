@@ -121,8 +121,7 @@ class WriteStream extends Writable {
 
     if (!this.committed) {
       try {
-        // The enclosing scope may already have disposed the writer.
-        await this.writer[Symbol.asyncDispose || 'abort']()
+        await this.writer.abort()
       } catch (abortError) {
         error = error || abortError
       }
@@ -160,7 +159,7 @@ class BlockingWriteStream extends Writable {
   _destroy(error, callback) {
     if (this.closeFailed) {
       try {
-        this.writer[Symbol.dispose || 'abort']()
+        this.writer.abort()
       } catch (abortError) {
         error = error || abortError
       }

@@ -639,7 +639,6 @@ impl Builder for OssBuilder {
                 root,
                 bucket: bucket.to_owned(),
                 endpoint,
-                host,
                 presign_endpoint,
                 skip_signature,
                 sign_ctx,

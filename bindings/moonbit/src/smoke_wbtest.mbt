@@ -16,7 +16,7 @@
 // under the License.
 
 ///|
-extern "C" fn native_smoke() -> Int = "moonbit_opendal_smoke"
+extern "C" fn native_smoke() -> Int32 = "moonbit_opendal_smoke"
 
 ///|
 test "native bridge constructs a memory operator" {

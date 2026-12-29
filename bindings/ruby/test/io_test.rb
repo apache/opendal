@@ -519,23 +519,23 @@ class IOTest < ActiveSupport::TestCase
   end
 
   test "#gets respects multi-byte UTF-8 character boundaries with limit" do
-    File.binwrite("#{@root}/utf8_limit", "café\n".encode("UTF-8"))
+    File.binwrite("#{@root}/utf8_limit", "abcé\n".encode("UTF-8"))
     @op.open("utf8_limit", "r:UTF-8") do |io|
-      assert_equal "caf", io.gets(3)
+      assert_equal "abc", io.gets(3)
       io.rewind
       # Byte 4 falls inside the 2-byte UTF-8 character "é", so Ruby completes it.
       res = io.gets(4)
-      assert_equal "café", res
+      assert_equal "abcé", res
       assert_equal Encoding::UTF_8, res.encoding
     end
   end
 
   test "#readlines supports separator, limit, chomp, and rejects zero limit" do
-    File.binwrite("#{@root}/lines", "one\r\ntwo\nthree")
+    File.binwrite("#{@root}/lines", "one\r\ntwo\nfive5")
     @op.open("lines", "r") do |io|
-      assert_equal ["one", "two", "three"], io.readlines(chomp: true)
+      assert_equal ["one", "two", "five5"], io.readlines(chomp: true)
       io.rewind
-      assert_equal ["one\r", "\n", "two\n", "thre", "e"], io.readlines(4)
+      assert_equal ["one\r", "\n", "two\n", "five", "5"], io.readlines(4)
       io.rewind
       assert_raise(ArgumentError) { io.readlines(0) }
     end
@@ -749,20 +749,20 @@ class IOTest < ActiveSupport::TestCase
     @op.open("latin1", "w:ISO-8859-1") do |io|
       assert_equal Encoding::ISO_8859_1, io.external_encoding
       assert_nil io.internal_encoding
-      io.write("café\n")
+      io.write("abcé\n")
     end
-    assert_equal "caf\xE9\n".b, File.binread("#{@root}/latin1")
+    assert_equal "abc\xE9\n".b, File.binread("#{@root}/latin1")
 
     @op.open("latin1", "r:ISO-8859-1:UTF-8") do |io|
       assert_equal Encoding::ISO_8859_1, io.external_encoding
       assert_equal Encoding::UTF_8, io.internal_encoding
       line = io.readline
-      assert_equal "café\n", line
+      assert_equal "abcé\n", line
       assert_equal Encoding::UTF_8, line.encoding
 
       io.rewind
       full = io.read
-      assert_equal "café\n", full
+      assert_equal "abcé\n", full
       assert_equal Encoding::UTF_8, full.encoding
     end
 
@@ -911,11 +911,16 @@ class IOTest < ActiveSupport::TestCase
     @op.open("xml_out", "w", xml: :text) { |io| io.write("a < b & c") }
     assert_equal "a &lt; b &amp; c".b, File.binread("#{@root}/xml_out")
 
+    @op.open("xml_attr_out", "w", xml: :attr) { |io| io.write("a < b") }
+    assert_equal '"a &lt; b"'.b, File.binread("#{@root}/xml_attr_out")
+
     # universal_newline is a read-only decorator; write leaves newlines unchanged.
     @op.open("univ_out", "w", universal_newline: true) { |io| io.write("a\r\nb\rc\n") }
     assert_equal "a\r\nb\rc\n".b, File.binread("#{@root}/univ_out")
 
-    # universal_newline on read normalizes CRLF and CR without rejecting invalid bytes when not transcoding.
+    # universal_newline on read normalizes CRLF, CR, and trailing CR at EOF without rejecting invalid bytes when not transcoding.
+    File.binwrite("#{@root}/univ_trailing_cr", "a\r".b)
+    assert_equal "a\n", @op.open("univ_trailing_cr", "r", universal_newline: true, &:read)
     File.binwrite("#{@root}/univ_in", "a\xFF\r\nb\rc\n".b)
     assert_equal (+"a\xFF\nb\nc\n").force_encoding("UTF-8"),
       @op.open("univ_in", "r:UTF-8", universal_newline: true) { |io| io.read }
@@ -938,7 +943,7 @@ class IOTest < ActiveSupport::TestCase
   end
 
   test "default encodings track Encoding.default_external and Encoding.default_internal" do
-    File.binwrite("#{@root}/default_enc", "caf\xE9\n".b)
+    File.binwrite("#{@root}/default_enc", "abc\xE9\n".b)
     old_ext = Encoding.default_external
     old_int = Encoding.default_internal
     begin
@@ -956,7 +961,7 @@ class IOTest < ActiveSupport::TestCase
         assert_equal Encoding::ISO_8859_1, io.external_encoding
         assert_equal Encoding::UTF_8, io.internal_encoding
         data = io.read
-        assert_equal "café\n", data
+        assert_equal "abcé\n", data
         assert_equal Encoding::UTF_8, data.encoding
       end
 
@@ -1035,13 +1040,13 @@ class IOTest < ActiveSupport::TestCase
   end
 
   test "#read(nil, buffer) appends transcoded bytes matching the return value" do
-    File.binwrite("#{@root}/latin1_buf", "caf\xE9".b)
+    File.binwrite("#{@root}/latin1_buf", "abc\xE9".b)
     @op.open("latin1_buf", "r:ISO-8859-1:UTF-8") do |io|
       buf = +"X"
       result = io.read(nil, buf)
-      assert_equal "café", result
+      assert_equal "abcé", result
       assert_equal Encoding::UTF_8, result.encoding
-      assert_equal "Xcafé", buf
+      assert_equal "Xabcé", buf
     end
   end
 
@@ -1093,7 +1098,9 @@ class IOTest < ActiveSupport::TestCase
 
       push = Array.new(rnd.rand(1..4)) { [65, 66, 67, 10].sample(random: rnd) }.pack("C*")
       read_len = rnd.rand(0..data.bytesize)
-      seek_delta = rnd.rand(0..data.bytesize)
+      # Use positive seek_delta because Ruby 3.3 treated seek(0, SEEK_CUR) as a
+      # no-op without discarding pushback (fixed in Ruby 3.4+).
+      seek_delta = rnd.rand(1..data.bytesize)
       check.call(:pushback_pos_and_seek, "rb") do |io|
         io.read(read_len)
         io.ungetbyte(push)

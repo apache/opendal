@@ -27,7 +27,6 @@ use std::io::BufRead;
 use std::io::Read;
 use std::io::Seek;
 use std::io::SeekFrom;
-use std::io::Write;
 
 use magnus::DataTypeFunctions;
 use magnus::Error;
@@ -44,6 +43,7 @@ use magnus::TypedData;
 use magnus::Value;
 use magnus::encoding::Encoding;
 use magnus::encoding::EncodingCapable;
+use magnus::encoding::Index as EncIndex;
 use magnus::encoding::MbcLen;
 use magnus::encoding::RbEncoding;
 use magnus::gc;
@@ -74,14 +74,14 @@ use crate::*;
 ///   `Encoding.default_internal`; use `"rb"` or {#binmode} for raw `ASCII-8BIT` bytes.
 /// - Writers opened in text mode (`"w"`, `"a"`) write string bytes as-is unless an external
 ///   encoding or output conversion option (`crlf_newline:`, `cr_newline:`, `newline:`, `xml:`,
-///   `undef:`, `invalid:`, etc.) is configured.
+///   `undef:`, `invalid:`, etc.) is configured; use `"wb"` for raw bytes.
 /// - Line and print operations honor Ruby's IO globals (`$/`, `$.`, `$_`, `$,`, `$\`).
 ///
 /// Differences from Ruby's `IO` and why:
 /// - **Unidirectional streams**: OpenDAL exposes separate `Reader` and `Writer` handles rather than bidirectional descriptors, so read-write modes (`r+`, `w+`, `a+`) raise `ArgumentError`.
 /// - **Sequential full-object writes**: Object storage backends do not support random in-place updates, so write streams do not support {#seek} or {#tell} (append mode would also require an extra `stat` RPC to report a position) and plain write modes overwrite the entire object unless opened in append mode.
 /// - **No implicit host-OS newline translation**: Objects are shared across platforms, so text mode never silently rewrites `\n` <-> `\r\n` on Windows; pass `universal_newline:`, `crlf_newline:`, `cr_newline:`, or `newline:` explicitly when needed.
-/// - **Commit on {#close}**: OpenDAL buffers writes and many backends only publish objects on completion, so write visibility before {#close} is backend-dependent; always call {#close} (or pass a block to {OpenDal::Operator#open}) to commit data and observe close errors.
+/// - **Commit on {#close}**: Many OpenDAL backends only publish objects on completion, so write visibility before {#close} is backend-dependent; always call {#close} (or pass a block to {OpenDal::Operator#open}) to commit data and observe close errors.
 /// - **No OS/FD or durability methods**: OpenDAL streams have no OS file descriptor, terminal, non-blocking readiness, or `fsync` guarantee, so methods like `fileno`, `fsync`, `read_nonblock`, and `pwrite` are omitted.
 #[derive(TypedData)]
 #[magnus(class = "OpenDal::IO", free_immediately, size, mark)]
@@ -99,7 +99,7 @@ impl DataTypeFunctions for Io {
 
 enum FileState {
     Reader(Box<ocore::blocking::StdReader>),
-    Writer(Box<ocore::blocking::StdWriter>),
+    Writer(Box<ocore::blocking::Writer>),
     Closed,
 }
 
@@ -111,8 +111,10 @@ struct IoHandle {
     /// Bytes are stored in reverse order so the next byte to consume is `pushback.pop()`.
     pushback: Vec<u8>,
     lineno: i64,
-    external_encoding_name: Option<String>,
-    internal_encoding_name: Option<String>,
+    external_encoding: Option<EncIndex>,
+    internal_encoding: Option<EncIndex>,
+    // TODO: store a streaming `Encoding::Converter` across read/write calls once Magnus
+    // exposes encoding converter APIs.
     encoding_options: Option<Opaque<RHash>>,
     #[allow(dead_code)]
     encoding_flags: i32,
@@ -134,34 +136,8 @@ fn eof_error(ruby: &Ruby) -> Error {
     Error::new(ruby.exception_eof_error(), "end of file reached")
 }
 
-fn einval_error(ruby: &Ruby, msg: impl Into<std::borrow::Cow<'static, str>>) -> Error {
-    let exc_class = ruby
-        .module_errno()
-        .const_get::<_, ExceptionClass>("EINVAL")
-        .unwrap_or_else(|_| ruby.exception_arg_error());
-    Error::new(exc_class, msg)
-}
-
-/// Resolves an encoding name into an `RbEncoding`, raising `ArgumentError` if unknown.
-fn find_encoding_or_err(ruby: &Ruby, name: &str) -> Result<RbEncoding, Error> {
-    let enc: Encoding = ruby.class_encoding().funcall("find", (name,))?;
-    Ok(enc.into())
-}
-
-/// Resolves the effective read encoding following Ruby `IO` rules:
-/// explicit external encoding -> `ASCII-8BIT` in binary mode -> `Encoding.default_external`.
-fn resolve_read_encoding(
-    ruby: &Ruby,
-    external_name: Option<&str>,
-    is_binmode: bool,
-) -> Result<RbEncoding, Error> {
-    if let Some(name) = external_name {
-        find_encoding_or_err(ruby, name)
-    } else if is_binmode {
-        Ok(ruby.ascii8bit_encoding())
-    } else {
-        Ok(ruby.default_external_encoding())
-    }
+fn enc_from_index(idx: EncIndex) -> Encoding {
+    Encoding::from(RbEncoding::from(idx))
 }
 
 const ENCODING_OPTION_KEYS: &[&str] = &[
@@ -318,46 +294,50 @@ fn encode_string(
     }
 }
 
-/// Runs Ruby's `Encoding::Converter.new("", "", **opts).convert(s)` for pure decorator
-/// conversions (such as `crlf_newline`, `cr_newline`, `xml`, or `universal_newline`)
-/// when no encoding change is active.
+/// Runs Ruby's `Encoding::Converter.new("", "", **opts)` with `convert` + `finish`
+/// for single-shot decorator conversions when no encoding change is active.
+// TODO: replace per-call converter creation with a persistent streaming converter on
+// `IoHandle` so stateful decorators (such as `xml: :attr` across multiple writes) preserve
+// state across calls.
 fn apply_decorator_converter(ruby: &Ruby, s: RString, opts: RHash) -> Result<RString, Error> {
     let converter_class: RClass = ruby.class_encoding().const_get("Converter")?;
     let converter: Value = converter_class.funcall("new", ("", "", KwArgs(opts)))?;
-    converter.funcall("convert", (s,))
+    let converted: RString = converter.funcall("convert", (s,))?;
+    let finished: RString = converter.funcall("finish", ())?;
+    if !finished.is_empty() {
+        converted.buf_append(finished)?;
+    }
+    Ok(converted)
 }
 
-/// Constructs a Ruby string from `bytes` with the effective external encoding,
-/// applying `universal_newline` and/or transcoding to `internal_name` when configured.
+/// Constructs a Ruby string from `bytes` with `ext_idx`, applying `universal_newline`
+/// and/or transcoding to `int_idx` when configured.
+// TODO: use a persistent streaming `Encoding::Converter` across read calls for stateful
+// encodings and multi-byte sequences spanning chunk boundaries.
 fn build_encoded_string(
     ruby: &Ruby,
     bytes: &[u8],
-    external_name: Option<&str>,
-    is_binmode: bool,
-    internal_name: Option<&str>,
+    ext_idx: EncIndex,
+    int_idx: Option<EncIndex>,
     encoding_options: Option<RHash>,
     apply_read_newline: bool,
 ) -> Result<RString, Error> {
-    let ext_enc = resolve_read_encoding(ruby, external_name, is_binmode)?;
-    let ext_enc_name = ext_enc.name().to_string();
-    let ext_enc_obj = Encoding::from(ext_enc);
-
-    if let Some(int_name) = internal_name {
-        let int_enc = find_encoding_or_err(ruby, int_name)?;
-        if int_enc.name() != ext_enc_name {
-            let s = ruby.enc_str_new(bytes, ext_enc_obj);
-            return encode_string(s, Encoding::from(int_enc), encoding_options);
-        }
+    let ext_enc = RbEncoding::from(ext_idx);
+    if let Some(int_idx) = int_idx
+        && int_idx != ext_idx
+    {
+        let s = ruby.enc_str_new(bytes, ext_enc);
+        return encode_string(s, enc_from_index(int_idx), encoding_options);
     }
 
     if apply_read_newline && has_universal_newline(ruby, encoding_options) {
         let nl_opts = ruby.hash_new();
         nl_opts.aset(ruby.to_symbol("universal_newline"), true)?;
         let converted = apply_decorator_converter(ruby, ruby.str_from_slice(bytes), nl_opts)?;
-        return Ok(ruby.enc_str_new(converted.to_bytes(), ext_enc_obj));
+        return Ok(ruby.enc_str_new(converted.to_bytes(), ext_enc));
     }
 
-    Ok(ruby.enc_str_new(bytes, ext_enc_obj))
+    Ok(ruby.enc_str_new(bytes, ext_enc))
 }
 
 fn get_global_var(name: &std::ffi::CStr) -> Value {
@@ -473,6 +453,18 @@ impl IoHandle {
             FileState::Writer(_) => Err(not_readable_error(ruby)),
             FileState::Closed => Err(closed_stream_error(ruby)),
         }
+    }
+
+    /// Resolves the effective read encoding following Ruby `IO` rules:
+    /// explicit external encoding -> `ASCII-8BIT` in binary mode -> `Encoding.default_external`.
+    fn read_encindex(&self, ruby: &Ruby) -> EncIndex {
+        self.external_encoding.unwrap_or_else(|| {
+            if self.fmode.contains(FMode::BINARY_MODE) {
+                ruby.ascii8bit_encindex()
+            } else {
+                ruby.default_external_encoding().into()
+            }
+        })
     }
 
     fn pushback_bytes(&mut self, bytes: &[u8]) {
@@ -594,7 +586,7 @@ impl IoHandle {
 
     /// Detects and strips a Unicode BOM from the current stream position,
     /// pushing back any non-BOM bytes.
-    fn strip_bom(&mut self, ruby: &Ruby) -> Result<Option<&'static str>, Error> {
+    fn strip_bom(&mut self, ruby: &Ruby) -> Result<Option<EncIndex>, Error> {
         let mut peeked = Vec::with_capacity(4);
         for _ in 0..4 {
             match self.read_next_byte(ruby)? {
@@ -603,26 +595,27 @@ impl IoHandle {
             }
         }
 
-        let (matched, consumed) = if peeked.starts_with(&[0xEF, 0xBB, 0xBF]) {
-            (Some("UTF-8"), 3)
-        } else if peeked.starts_with(&[0x00, 0x00, 0xFE, 0xFF]) {
-            (Some("UTF-32BE"), 4)
-        } else if peeked.starts_with(&[0xFF, 0xFE, 0x00, 0x00]) {
-            (Some("UTF-32LE"), 4)
-        } else if peeked.starts_with(&[0xFE, 0xFF]) {
-            (Some("UTF-16BE"), 2)
-        } else if peeked.starts_with(&[0xFF, 0xFE]) {
-            (Some("UTF-16LE"), 2)
-        } else {
-            (None, 0)
-        };
+        let (matched, consumed): (Option<EncIndex>, usize) =
+            if peeked.starts_with(&[0xEF, 0xBB, 0xBF]) {
+                (Some(ruby.utf8_encindex()), 3)
+            } else if peeked.starts_with(&[0x00, 0x00, 0xFE, 0xFF]) {
+                (Some(ruby.find_encindex("UTF-32BE")?), 4)
+            } else if peeked.starts_with(&[0xFF, 0xFE, 0x00, 0x00]) {
+                (Some(ruby.find_encindex("UTF-32LE")?), 4)
+            } else if peeked.starts_with(&[0xFE, 0xFF]) {
+                (Some(ruby.find_encindex("UTF-16BE")?), 2)
+            } else if peeked.starts_with(&[0xFF, 0xFE]) {
+                (Some(ruby.find_encindex("UTF-16LE")?), 2)
+            } else {
+                (None, 0)
+            };
 
         if consumed < peeked.len() {
             self.pushback_bytes(&peeked[consumed..]);
         }
 
-        if let Some(enc_name) = matched {
-            self.external_encoding_name = Some(enc_name.to_string());
+        if let Some(enc_idx) = matched {
+            self.external_encoding = Some(enc_idx);
         }
         Ok(matched)
     }
@@ -657,21 +650,20 @@ impl Io {
         // lives in `enc` (which Magnus maps to `encoding.internal`) while
         // `enc2` (`encoding.external`) is NULL. When both are specified,
         // `enc2` is external and `enc` is internal.
-        let (external_encoding_name, internal_encoding_name) =
-            match (encoding.external, encoding.internal) {
-                (Some(ext), Some(int)) => {
-                    let ext_name = ext.to_string();
-                    let int_name = int.to_string();
-                    if ext_name == int_name {
-                        (Some(ext_name), None)
-                    } else {
-                        (Some(ext_name), Some(int_name))
-                    }
+        let (external_encoding, internal_encoding) = match (encoding.external, encoding.internal) {
+            (Some(ext), Some(int)) => {
+                let ext_idx = EncIndex::from(ext);
+                let int_idx = EncIndex::from(int);
+                if ext_idx == int_idx {
+                    (Some(ext_idx), None)
+                } else {
+                    (Some(ext_idx), Some(int_idx))
                 }
-                (None, Some(ext)) => (Some(ext.to_string()), None),
-                (Some(ext), None) => (Some(ext.to_string()), None),
-                (None, None) => (None, None),
-            };
+            }
+            (None, Some(ext)) => (Some(EncIndex::from(ext)), None),
+            (Some(ext), None) => (Some(EncIndex::from(ext)), None),
+            (None, None) => (None, None),
+        };
 
         let state =
             // Create reader if mode supports reading
@@ -688,6 +680,9 @@ impl Io {
                 // `a` appends and `x` fails when the file already exists. Both
                 // return an `Unsupported` error on services without the
                 // capability instead of silently overwriting data.
+                //
+                // Hold `ocore::blocking::Writer` directly rather than `StdWriter` so
+                // dropping an unclosed writer does not implicitly commit partial data.
                 FileState::Writer(Box::new(
                     operator
                         .writer_options(&path, {
@@ -696,8 +691,7 @@ impl Io {
                             options.if_not_exists = fmode.contains(FMode::EXCLUSIVE);
                             options
                         })
-                        .map_err(|err| format_magnus_error(ruby, err))?
-                        .into_std_write(),
+                        .map_err(|err| format_magnus_error(ruby, err))?,
                 ))
             } else {
                 return Err(Error::new(
@@ -716,8 +710,8 @@ impl Io {
             path,
             pushback: Vec::new(),
             lineno: 0,
-            external_encoding_name,
-            internal_encoding_name,
+            external_encoding,
+            internal_encoding,
             encoding_options,
             encoding_flags: encoding.flags,
         };
@@ -734,11 +728,21 @@ impl Io {
     pub(crate) fn close_stream(&self, ruby: &Ruby) -> Result<(), Error> {
         let mut handle = self.0.borrow_mut();
         if let FileState::Writer(writer) = &mut handle.state {
-            writer.close().map_err(|err| format_io_error(ruby, err))?;
+            writer
+                .close()
+                .map_err(|err| format_magnus_error(ruby, err))?;
         }
         handle.pushback.clear();
         handle.state = FileState::Closed;
         Ok(())
+    }
+
+    /// Marks the stream closed and drops any uncommitted writer without calling
+    /// `close` or backend `abort`, used when an `Operator#open` block raises.
+    pub(crate) fn discard_stream(&self) {
+        let mut handle = self.0.borrow_mut();
+        handle.pushback.clear();
+        handle.state = FileState::Closed;
     }
 
     /// @yard
@@ -756,8 +760,8 @@ impl Io {
             return Err(closed_stream_error(ruby));
         }
         handle.fmode = FMode::new(handle.fmode.bits() | FMode::BINARY_MODE);
-        handle.external_encoding_name = Some("ASCII-8BIT".to_string());
-        handle.internal_encoding_name = None;
+        handle.external_encoding = Some(ruby.ascii8bit_encindex());
+        handle.internal_encoding = None;
         handle.encoding_options = None;
         Ok(())
     }
@@ -811,7 +815,9 @@ impl Io {
     fn close_write(ruby: &Ruby, rb_self: &Self) -> Result<(), Error> {
         let mut handle = rb_self.0.borrow_mut();
         if let FileState::Writer(writer) = &mut handle.state {
-            writer.close().map_err(|err| format_io_error(ruby, err))?;
+            writer
+                .close()
+                .map_err(|err| format_magnus_error(ruby, err))?;
             handle.state = FileState::Closed;
         }
         Ok(())
@@ -846,23 +852,19 @@ impl Io {
 
     /// @yard
     /// @def flush
-    /// Flushes OpenDAL's internal write adapter buffer into the underlying service writer.
+    /// Validates the stream is open and returns `self`.
     ///
-    /// Flushing can emit multiple chunks (which requires `Capability#write_can_multi`) and
-    /// does not guarantee visibility to concurrent readers on backends that publish objects
-    /// on completion. Always call {#close} (or pass a block to {OpenDal::Operator#open})
-    /// to commit written data and surface completion errors.
+    /// Writes are passed directly to OpenDAL's `Writer` without a separate Ruby-side
+    /// buffer, and flushing does not guarantee visibility to concurrent readers on
+    /// backends that publish objects on completion. Always call {#close} (or pass a
+    /// block to {OpenDal::Operator#open}) to commit written data and surface close errors.
     /// @return [OpenDal::IO] self
     /// @raise [IOError] when operate on a closed stream
     fn flush(ruby: &Ruby, rb_self: Obj<Self>) -> Result<Obj<Self>, Error> {
         {
-            let mut handle = rb_self.0.borrow_mut();
-            match &mut handle.state {
-                FileState::Writer(writer) => {
-                    writer.flush().map_err(|err| format_io_error(ruby, err))?;
-                }
-                FileState::Reader(_) => {}
-                FileState::Closed => return Err(closed_stream_error(ruby)),
+            let handle = rb_self.0.borrow();
+            if let FileState::Closed = handle.state {
+                return Err(closed_stream_error(ruby));
             }
         }
         Ok(rb_self)
@@ -870,8 +872,7 @@ impl Io {
 
     /// @yard
     /// @def sync
-    /// Returns whether {#write} automatically calls {#flush} on OpenDAL's write adapter
-    /// after each write call.
+    /// Returns the stream's sync flag.
     /// @return [Boolean]
     /// @raise [IOError] when operate on a closed stream
     fn sync(ruby: &Ruby, rb_self: &Self) -> Result<bool, Error> {
@@ -884,8 +885,7 @@ impl Io {
 
     /// @yard
     /// @def sync=(flag)
-    /// Controls whether {#write} automatically calls {#flush} on OpenDAL's write adapter
-    /// after each write call.
+    /// Sets the stream's sync flag.
     ///
     /// Enabling `sync` does not guarantee object visibility before {#close}; callers must
     /// still close the stream to commit written data.
@@ -935,37 +935,26 @@ impl Io {
     /// `Encoding.default_external`. For write-only streams opened without an explicit
     /// encoding, binary mode, or `Encoding.default_internal`, this returns `nil`.
     /// @return [Encoding, nil]
-    fn external_encoding(ruby: &Ruby, rb_self: &Self) -> Result<Option<Encoding>, Error> {
-        let (ext_name, is_binmode, is_readable) = {
-            let handle = rb_self.0.borrow();
-            (
-                handle.external_encoding_name.clone(),
-                handle.fmode.contains(FMode::BINARY_MODE),
-                handle.fmode.contains(FMode::READ),
-            )
-        };
-        if let Some(name) = ext_name.as_deref() {
-            return Ok(Some(find_encoding_or_err(ruby, name)?.into()));
+    fn external_encoding(ruby: &Ruby, rb_self: &Self) -> Option<Encoding> {
+        let handle = rb_self.0.borrow();
+        if let Some(idx) = handle.external_encoding {
+            return Some(enc_from_index(idx));
         }
-        if is_binmode {
-            return Ok(Some(ruby.ascii8bit_encoding().into()));
+        if handle.fmode.contains(FMode::BINARY_MODE) {
+            return Some(ruby.ascii8bit_encoding().into());
         }
-        if is_readable {
-            return Ok(Some(ruby.enc_default_external()));
+        if handle.fmode.contains(FMode::READ) {
+            return Some(ruby.enc_default_external());
         }
-        Ok(None)
+        None
     }
 
     /// @yard
     /// @def internal_encoding
     /// Returns the internal `Encoding` of the stream, or `nil` if none is set.
     /// @return [Encoding, nil]
-    fn internal_encoding(ruby: &Ruby, rb_self: &Self) -> Result<Option<Encoding>, Error> {
-        let int_name = rb_self.0.borrow().internal_encoding_name.clone();
-        match int_name.as_deref() {
-            Some(name) => Ok(Some(find_encoding_or_err(ruby, name)?.into())),
-            None => Ok(None),
-        }
+    fn internal_encoding(&self) -> Option<Encoding> {
+        self.0.borrow().internal_encoding.map(enc_from_index)
     }
 
     /// @yard
@@ -994,11 +983,20 @@ impl Io {
 
         let encoding_options = extract_encoding_options(ruby, kwargs, is_binmode)?.map(Into::into);
 
+        let parse_enc_str = |s: &str| -> Result<Option<EncIndex>, Error> {
+            if s.is_empty() || s == "-" {
+                Ok(None)
+            } else {
+                let enc: RbEncoding = TryConvert::try_convert(ruby.str_new(s).as_value())?;
+                Ok(Some(enc.into()))
+            }
+        };
+
         let mut bom_requested = false;
-        let (ext_name, mut int_name): (Option<String>, Option<String>) = if ext_arg.is_nil() {
+        let (ext_idx, mut int_idx): (Option<EncIndex>, Option<EncIndex>) = if ext_arg.is_nil() {
             (None, None)
         } else if let Some(enc) = Encoding::from_value(ext_arg) {
-            (Some(enc.to_string()), None)
+            (Some(enc.into()), None)
         } else {
             let spec: String = TryConvert::try_convert(ext_arg)?;
             if int_arg.is_none()
@@ -1010,17 +1008,7 @@ impl Io {
                 } else {
                     ext_part
                 };
-                let ext_resolved = if ext_part.is_empty() {
-                    None
-                } else {
-                    Some(find_encoding_or_err(ruby, ext_part)?.name().to_string())
-                };
-                let int_resolved = if int_part.is_empty() || int_part == "-" {
-                    None
-                } else {
-                    Some(find_encoding_or_err(ruby, int_part)?.name().to_string())
-                };
-                (ext_resolved, int_resolved)
+                (parse_enc_str(ext_part)?, parse_enc_str(int_part)?)
             } else {
                 let ext_part = if let Some(rest) = spec.strip_prefix("BOM|") {
                     bom_requested = true;
@@ -1028,32 +1016,23 @@ impl Io {
                 } else {
                     spec.as_str()
                 };
-                let ext_resolved = if ext_part.is_empty() {
-                    None
-                } else {
-                    Some(find_encoding_or_err(ruby, ext_part)?.name().to_string())
-                };
-                (ext_resolved, None)
+                (parse_enc_str(ext_part)?, None)
             }
         };
 
         if let Some(int_val) = int_arg {
             if int_val.is_nil() {
-                int_name = None;
+                int_idx = None;
             } else if let Some(enc) = Encoding::from_value(int_val) {
-                int_name = Some(enc.to_string());
+                int_idx = Some(enc.into());
             } else {
                 let s: String = TryConvert::try_convert(int_val)?;
-                int_name = if s.is_empty() || s == "-" {
-                    None
-                } else {
-                    Some(find_encoding_or_err(ruby, &s)?.name().to_string())
-                };
+                int_idx = parse_enc_str(&s)?;
             }
         }
 
-        if ext_name.is_some() && ext_name == int_name {
-            int_name = None;
+        if ext_idx.is_some() && ext_idx == int_idx {
+            int_idx = None;
         }
 
         {
@@ -1061,8 +1040,8 @@ impl Io {
             if let FileState::Closed = handle.state {
                 return Err(closed_stream_error(ruby));
             }
-            handle.external_encoding_name = ext_name;
-            handle.internal_encoding_name = int_name;
+            handle.external_encoding = ext_idx;
+            handle.internal_encoding = int_idx;
             handle.encoding_options = encoding_options;
             if bom_requested && matches!(handle.state, FileState::Reader(_)) {
                 handle.strip_bom(ruby)?;
@@ -1083,15 +1062,9 @@ impl Io {
     /// @return [Encoding, nil]
     /// @raise [IOError] when operate on a closed or non-readable stream
     fn set_encoding_by_bom(ruby: &Ruby, rb_self: &Self) -> Result<Option<Encoding>, Error> {
-        let detected = {
-            let mut handle = rb_self.0.borrow_mut();
-            handle.reader_mut(ruby)?;
-            handle.strip_bom(ruby)?
-        };
-        match detected {
-            Some(name) => Ok(Some(find_encoding_or_err(ruby, name)?.into())),
-            None => Ok(None),
-        }
+        let mut handle = rb_self.0.borrow_mut();
+        handle.reader_mut(ruby)?;
+        Ok(handle.strip_bom(ruby)?.map(enc_from_index))
     }
 
     /// @yard
@@ -1157,11 +1130,10 @@ impl Io {
         let (option_size, option_output_buffer) = args.optional;
         let size = option_size.unwrap_or_default(); // allow nil
 
-        let (buffer, ext_name, is_binmode, int_name, enc_opts): (
+        let (buffer, ext_idx, int_idx, enc_opts): (
             Option<bytes::Bytes>,
-            Option<String>,
-            bool,
-            Option<String>,
+            EncIndex,
+            Option<EncIndex>,
             Option<RHash>,
         ) = {
             let mut handle = rb_self.0.borrow_mut();
@@ -1188,9 +1160,8 @@ impl Io {
                 output_buffer.check_frozen()?;
             }
 
-            let ext_name = handle.external_encoding_name.clone();
-            let is_binmode = handle.fmode.contains(FMode::BINARY_MODE);
-            let int_name = handle.internal_encoding_name.clone();
+            let ext_idx = handle.read_encindex(ruby);
+            let int_idx = handle.internal_encoding;
             let enc_opts = handle.encoding_options.map(|o| ruby.get_inner(o));
 
             let data = match size {
@@ -1219,7 +1190,7 @@ impl Io {
                     Some(buffer.into())
                 }
             };
-            (data, ext_name, is_binmode, int_name, enc_opts)
+            (data, ext_idx, int_idx, enc_opts)
         };
 
         let result = match (size, buffer) {
@@ -1228,13 +1199,7 @@ impl Io {
             // Unsized `read` / `read(nil)` applies stream external/internal encoding
             // and input newline decorators.
             (None, Some(inner)) => Some(build_encoded_string(
-                ruby,
-                &inner,
-                ext_name.as_deref(),
-                is_binmode,
-                int_name.as_deref(),
-                enc_opts,
-                true,
+                ruby, &inner, ext_idx, int_idx, enc_opts, true,
             )?),
             (_, None) => None,
         };
@@ -1359,8 +1324,12 @@ impl Io {
             ));
         }
         if offset < 0 {
-            return Err(einval_error(
-                ruby,
+            let exc_class = ruby
+                .module_errno()
+                .const_get::<_, ExceptionClass>("EINVAL")
+                .unwrap_or_else(|_| ruby.exception_arg_error());
+            return Err(Error::new(
+                exc_class,
                 format!("Invalid argument - pread: Invalid offset argument: {offset}"),
             ));
         }
@@ -1445,29 +1414,27 @@ impl Io {
     /// @return [String, nil]
     /// @raise [IOError] when operate on a closed or non-readable stream
     fn getc(ruby: &Ruby, rb_self: &Self) -> Result<Option<RString>, Error> {
-        let (ext_name, is_binmode, int_name, enc_opts) = {
+        let (ext_idx, int_idx, enc_opts) = {
             let mut handle = rb_self.0.borrow_mut();
             handle.reader_mut(ruby)?;
             (
-                handle.external_encoding_name.clone(),
-                handle.fmode.contains(FMode::BINARY_MODE),
-                handle.internal_encoding_name.clone(),
+                handle.read_encindex(ruby),
+                handle.internal_encoding,
                 handle.encoding_options.map(|o| ruby.get_inner(o)),
             )
         };
-        let ext_enc = resolve_read_encoding(ruby, ext_name.as_deref(), is_binmode)?;
+        let ext_enc = RbEncoding::from(ext_idx);
         let universal_newline = has_universal_newline(ruby, enc_opts);
         let max_len = ext_enc.mbmaxlen();
         let min_len = ext_enc.mbminlen();
-        let ext_enc_obj = Encoding::from(ext_enc);
         let (cr_bytes, lf_bytes) = if universal_newline && min_len > 1 {
+            let ext_enc_obj = enc_from_index(ext_idx);
             let cr: RString = ruby.str_new("\r").funcall("encode", (ext_enc_obj,))?;
             let lf: RString = ruby.str_new("\n").funcall("encode", (ext_enc_obj,))?;
             (cr.to_bytes().to_vec(), lf.to_bytes().to_vec())
         } else {
             (vec![b'\r'], vec![b'\n'])
         };
-        let ext_enc = RbEncoding::from(ext_enc_obj);
 
         let bytes = {
             let mut handle = rb_self.0.borrow_mut();
@@ -1516,13 +1483,7 @@ impl Io {
         };
 
         Ok(Some(build_encoded_string(
-            ruby,
-            &bytes,
-            ext_name.as_deref(),
-            is_binmode,
-            int_name.as_deref(),
-            enc_opts,
-            false,
+            ruby, &bytes, ext_idx, int_idx, enc_opts, false,
         )?))
     }
 
@@ -1548,32 +1509,23 @@ impl Io {
         limit: Option<i64>,
         chomp: bool,
     ) -> Result<Option<RString>, Error> {
-        let (ext_name, is_binmode, int_name, enc_opts) = {
+        let (ext_idx, int_idx, enc_opts) = {
             let mut handle = rb_self.0.borrow_mut();
             handle.reader_mut(ruby)?;
             (
-                handle.external_encoding_name.clone(),
-                handle.fmode.contains(FMode::BINARY_MODE),
-                handle.internal_encoding_name.clone(),
+                handle.read_encindex(ruby),
+                handle.internal_encoding,
                 handle.encoding_options.map(|o| ruby.get_inner(o)),
             )
         };
 
-        let ext_enc_obj: Encoding =
-            resolve_read_encoding(ruby, ext_name.as_deref(), is_binmode)?.into();
-        let ext_enc = RbEncoding::from(ext_enc_obj);
+        let ext_enc = RbEncoding::from(ext_idx);
         let universal_newline = has_universal_newline(ruby, enc_opts);
 
         // `gets(0)` returns an empty string immediately without advancing or bumping `lineno`.
         if limit == Some(0) {
             return Ok(Some(build_encoded_string(
-                ruby,
-                b"",
-                ext_name.as_deref(),
-                is_binmode,
-                int_name.as_deref(),
-                enc_opts,
-                false,
+                ruby, b"", ext_idx, int_idx, enc_opts, false,
             )?));
         }
         let byte_limit: Option<usize> = match limit {
@@ -1586,13 +1538,12 @@ impl Io {
             None => false,
         };
 
+        let binary_idx = ruby.ascii8bit_encindex();
+        let ext_enc_obj = enc_from_index(ext_idx);
+
         // Encode separator (and newline/CRLF for chomp/paragraph mode) into the stream's external encoding.
         let encode_to_ext = |s: RString| -> Result<Vec<u8>, Error> {
-            if ext_enc.name() == "ASCII-8BIT" {
-                return Ok(s.to_bytes().to_vec());
-            }
-            let s_enc: RbEncoding = s.enc_get().into();
-            if s_enc.name() == ext_enc.name() {
+            if ext_idx == binary_idx || s.enc_get() == ext_idx {
                 Ok(s.to_bytes().to_vec())
             } else {
                 let encoded: RString = s.funcall("encode", (ext_enc_obj,))?;
@@ -1606,23 +1557,22 @@ impl Io {
             None => None,
         };
 
-        let cr_bytes: Vec<u8> = if ext_enc.mbminlen() == 1 {
+        let mbminlen = ext_enc.mbminlen();
+        let cr_bytes: Vec<u8> = if mbminlen == 1 {
             vec![b'\r']
         } else {
             encode_to_ext(ruby.str_new("\r"))?
         };
-        let lf_bytes: Vec<u8> = if ext_enc.mbminlen() == 1 {
+        let lf_bytes: Vec<u8> = if mbminlen == 1 {
             vec![b'\n']
         } else {
             encode_to_ext(ruby.str_new("\n"))?
         };
-        let crlf_bytes: Vec<u8> = if ext_enc.mbminlen() == 1 {
+        let crlf_bytes: Vec<u8> = if mbminlen == 1 {
             vec![b'\r', b'\n']
         } else {
             encode_to_ext(ruby.str_new("\r\n"))?
         };
-
-        let mbminlen = ext_enc.mbminlen();
 
         let (record, new_lineno): (Option<Vec<u8>>, Option<i64>) = {
             let mut handle = rb_self.0.borrow_mut();
@@ -1817,13 +1767,7 @@ impl Io {
 
         match record {
             Some(bytes) => Ok(Some(build_encoded_string(
-                ruby,
-                &bytes,
-                ext_name.as_deref(),
-                is_binmode,
-                int_name.as_deref(),
-                enc_opts,
-                false,
+                ruby, &bytes, ext_idx, int_idx, enc_opts, false,
             )?)),
             None => Ok(None),
         }
@@ -1911,33 +1855,24 @@ impl Io {
     /// @return [nil]
     /// @raise [IOError] when operate on a closed or non-readable stream
     fn ungetc(ruby: &Ruby, rb_self: &Self, obj: Value) -> Result<(), Error> {
-        let (ext_name, is_binmode) = {
+        let ext_idx = {
             let mut handle = rb_self.0.borrow_mut();
             handle.reader_mut(ruby)?;
-            (
-                handle.external_encoding_name.clone(),
-                handle.fmode.contains(FMode::BINARY_MODE),
-            )
+            handle.read_encindex(ruby)
         };
 
         if obj.is_nil() {
             return Ok(());
         }
 
-        let ext_enc = resolve_read_encoding(ruby, ext_name.as_deref(), is_binmode)?;
-
+        let binary_idx = ruby.ascii8bit_encindex();
         let s: RString = if let Some(int) = Integer::from_value(obj) {
             let code: u32 = int.to_u32()?;
-            ruby.chr(code, ext_enc)?
+            ruby.chr(code, RbEncoding::from(ext_idx))?
         } else {
             let raw: RString = TryConvert::try_convert(obj)?;
-            if ext_enc.name() != "ASCII-8BIT" {
-                let raw_enc: RbEncoding = raw.enc_get().into();
-                if raw_enc.name() != ext_enc.name() {
-                    raw.funcall("encode", (Encoding::from(ext_enc),))?
-                } else {
-                    raw
-                }
+            if ext_idx != binary_idx && raw.enc_get() != ext_idx {
+                raw.funcall("encode", (enc_from_index(ext_idx),))?
             } else {
                 raw
             }
@@ -1954,17 +1889,16 @@ impl Io {
     /// @def write(*objects)
     /// Writes one or more objects to the stream, converting non-strings via `#to_s`.
     ///
-    /// Follows Ruby `IO#write` encoding and conversion option semantics: applies the
-    /// stream's external encoding when set and any configured output decorators
-    /// (`crlf_newline:`, `cr_newline:`, `newline:`, `xml:`, `undef:`, `invalid:`, etc.).
-    ///
-    /// Raises `RuntimeError` instead of `IOError` on closed or read-only streams to
-    /// preserve backwards compatibility with existing `OpenDal::IO` callers.
+    /// Applies the stream's external encoding when set and any configured output
+    /// conversion options (`crlf_newline:`, `cr_newline:`, `newline:`, `xml:`, `undef:`,
+    /// `invalid:`, etc.). Raises `RuntimeError` instead of `IOError` on closed or
+    /// read-only streams to preserve backwards compatibility with existing `OpenDal::IO`
+    /// callers.
     /// @param objects [Array<Object>] values to write
     /// @return [Integer] the total number of bytes written
     /// @raise [RuntimeError] when operate on a closed or read-only stream, or on storage failure
     fn write(ruby: &Ruby, rb_self: &Self, args: &[Value]) -> Result<usize, Error> {
-        let (ext_name, enc_opts) = {
+        let (ext_idx, enc_opts) = {
             let handle = rb_self.0.borrow();
             if !matches!(handle.state, FileState::Writer(_)) {
                 return Err(Error::new(
@@ -1973,38 +1907,34 @@ impl Io {
                 ));
             }
             (
-                handle.external_encoding_name.clone(),
+                handle.external_encoding,
                 handle.encoding_options.map(|o| ruby.get_inner(o)),
             )
         };
 
         // Honor any explicit non-binary external encoding even when `binmode` is set
         // (for example `"wb:UTF-16LE"` or `binmode` followed by `set_encoding("UTF-16LE")`).
-        // Plain `"wb"` sets `external_encoding_name` to `"ASCII-8BIT"`, so ordinary binary
+        // Plain `"wb"` sets `external_encoding` to `ASCII-8BIT`, so ordinary binary
         // writes bypass transcoding and write raw bytes.
-        let target_enc: Option<(Encoding, String)> = match ext_name.as_deref() {
-            Some(name) if name != "ASCII-8BIT" => {
-                let rb_enc = find_encoding_or_err(ruby, name)?;
-                let canonical = rb_enc.name().to_string();
-                Some((Encoding::from(rb_enc), canonical))
-            }
-            _ => None,
-        };
+        let binary_idx = ruby.ascii8bit_encindex();
+        let target_enc: Option<EncIndex> = ext_idx.filter(|&idx| idx != binary_idx);
 
         let (write_opts, has_decorator) = prepare_write_options(ruby, enc_opts)?;
 
         // Convert and encode all arguments while no `RefCell` borrow is held so
         // custom `#to_s` implementations cannot trigger borrow conflicts.
+        // TODO: use a persistent streaming `Encoding::Converter` across write calls so
+        // stateful encodings (e.g. `UTF-16` BOM emission) and framing decorators
+        // (e.g. `xml: :attr`) do not emit per-call headers or quotes.
         let mut chunks = Vec::with_capacity(args.len());
         for &arg in args {
             let mut s = match RString::from_value(arg) {
                 Some(str_val) => str_val,
                 None => arg.funcall::<_, _, RString>("to_s", ())?,
             };
-            if let Some((enc_obj, ref enc_name)) = target_enc {
-                let s_enc: RbEncoding = s.enc_get().into();
-                if s_enc.name() != enc_name || write_opts.is_some() {
-                    s = encode_string(s, enc_obj, write_opts)?;
+            if let Some(target_idx) = target_enc {
+                if s.enc_get() != target_idx || write_opts.is_some() {
+                    s = encode_string(s, enc_from_index(target_idx), write_opts)?;
                 }
             } else if has_decorator && let Some(opts) = write_opts {
                 s = apply_decorator_converter(ruby, s, opts)?;
@@ -2013,17 +1943,16 @@ impl Io {
         }
 
         let mut handle = rb_self.0.borrow_mut();
-        let sync = handle.fmode.contains(FMode::SYNC);
         if let FileState::Writer(writer) = &mut handle.state {
             let mut total_written = 0usize;
             for bytes in chunks {
-                writer
-                    .write_all(&bytes)
-                    .map_err(|err| format_io_error(ruby, err))?;
-                total_written += bytes.len();
-            }
-            if sync {
-                writer.flush().map_err(|err| format_io_error(ruby, err))?;
+                let len = bytes.len();
+                if len > 0 {
+                    writer
+                        .write(bytes)
+                        .map_err(|err| format_magnus_error(ruby, err))?;
+                    total_written += len;
+                }
             }
             Ok(total_written)
         } else {

@@ -34,6 +34,7 @@ use magnus::Ruby;
 use magnus::Symbol;
 use magnus::TryConvert;
 use magnus::Value;
+use magnus::error::ErrorType;
 use magnus::method;
 use magnus::prelude::*;
 use magnus::r_hash::ForEach;
@@ -312,8 +313,11 @@ impl Operator {
     /// @def open(path, mode = "r", perm = nil, **opts)
     /// Opens a unidirectional {OpenDal::IO} stream for the given path.
     ///
-    /// When called with a block, yields the stream to the block, ensures it is
-    /// closed before returning, and returns the block's result.
+    /// When called with a block, yields the stream to the block. Normal exit and `break`
+    /// close and commit the stream (propagating any close error). If the block raises an
+    /// exception, the stream is closed without committing or calling backend `abort` so the
+    /// original exception escapes; rollback is not guaranteed if writes are already visible
+    /// on the backend.
     ///
     /// Mode flags follow Ruby's `IO` encoding and conversion conventions: text-mode reads
     /// (`"r"`) default to `Encoding.default_external` and `Encoding.default_internal`,
@@ -348,13 +352,23 @@ impl Operator {
         }
 
         let block_result: Result<Value, Error> = ruby.yield_value(io_val);
-        let close_result = io_val.close_stream(ruby);
         match block_result {
             Ok(val) => {
-                close_result?;
+                io_val.close_stream(ruby)?;
                 Ok(val)
             }
-            Err(err) => Err(err),
+            Err(err) if matches!(err.error_type(), ErrorType::Jump(_)) => {
+                // Non-local jumps such as `break` or `return` still commit the stream
+                // and surface any close error before resuming the jump.
+                io_val.close_stream(ruby)?;
+                Err(err)
+            }
+            Err(err) => {
+                // Drop uncommitted writes without calling `close` or backend `abort`
+                // so a failing block does not publish partial data.
+                io_val.discard_stream();
+                Err(err)
+            }
         }
     }
 

@@ -179,6 +179,28 @@ class BlockingOperatorTest < ActiveSupport::TestCase
     assert_equal :early, break_val
     assert broken_io.closed?
     assert_equal "before break", @op.read("/block_break")
+
+    # `break` must still surface close errors (for example exclusive-create conflicts).
+    mem = OpenDal::Operator.new("memory", {})
+    mem.write("x", "old")
+    err = assert_raises(RuntimeError) do
+      mem.open("x", "wx") do |io|
+        io.write("new")
+        break :early
+      end
+    end
+    assert_match(/ConditionNotMatch/, err.message)
+    assert_equal "old", mem.read("x")
+
+    # Block exceptions drop uncommitted writes instead of committing partial data.
+    exc = assert_raises(RuntimeError) do
+      mem.open("x", "w") do |io|
+        io.write("prefix")
+        raise "boom"
+      end
+    end
+    assert_equal "boom", exc.message
+    assert_equal "old", mem.read("x")
   end
 
   test "built-in middleware can be reused without replacing the original operator" do

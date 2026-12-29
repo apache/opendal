@@ -78,7 +78,7 @@ function createMemory(): ServiceAdapter {
 
   return {
     info: () => ({ scheme: "memory", root: "/", name: "" }),
-    hints: () => ({ shared: false, fileAndDirCoexist: false, dirStat: false }),
+    hints: () => ({ shared: false, fileAndDirCoexist: true, dirStat: false }),
     capability: () => ({
       stat: true,
       read: true,

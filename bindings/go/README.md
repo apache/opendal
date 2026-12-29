@@ -17,22 +17,110 @@ compatibility and a matching C library for the native ABI.
 
 ## Installation
 
-Use Go 1.26 or newer. The examples use the API planned for Go binding v0.2.0.
-To run them from a source checkout, build the matching C library and
-[run the guide from source](CONTRIBUTING.md#run-the-guide).
-
-Once v0.2.0 and its companions are published, add the binding to your Go module.
+Run this command in your Go module with Go 1.26 or newer.
 
 ```sh
 go get github.com/apache/opendal/bindings/go@v0.2.0
 ```
 
-On a bundled target, a Go build with `CGO_ENABLED=0` embeds the native library
-for that platform. The first operator loads it automatically.
-See the [Go platform and native library requirements](https://opendal.apache.org/docs/bindings/go#platforms)
-and the [first companion release](https://github.com/apache/opendal/issues/9507).
+The v0.2.0 module depends on five published v0.60.0 companion modules.
+On a [supported target](https://opendal.apache.org/docs/bindings/go#platforms),
+build with `CGO_ENABLED=0` to embed the native library for your platform.
+The first operator loads it automatically.
 
-### Use your own native library
+## Quickstart
+
+Replace `my-bucket` and `us-west-2` with your Amazon S3 bucket and its Region.
+Use an IAM role on EC2 or set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`
+in your environment. For temporary credentials, also set `AWS_SESSION_TOKEN`.
+
+The program writes a uniquely named object under `reports/`, reads it back,
+prints its size, and deletes it. Grant `s3:PutObject`, `s3:GetObject`, and
+`s3:DeleteObject` on that prefix.
+
+Save this program as `main.go` and run `CGO_ENABLED=0 go run main.go`.
+
+```go
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"fmt"
+	"log"
+
+	opendal "github.com/apache/opendal/bindings/go"
+)
+
+func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
+	op, err := opendal.NewOperatorFromURI("s3://my-bucket/reports?region=us-west-2", nil)
+	if err != nil {
+		return err
+	}
+	defer op.Close()
+
+	ctx := context.Background()
+	path := rand.Text() + ".txt"
+
+	if _, err := op.Write(ctx, path, []byte("Hello, OpenDAL!")); err != nil {
+		return err
+	}
+
+	data, err := op.Read(ctx, path)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("read %d bytes: %s\n", len(data), data)
+
+	meta, err := op.Stat(ctx, path)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("size = %d bytes\n", meta.ContentLength())
+
+	return op.Delete(ctx, path)
+}
+```
+
+### Cloudflare R2 and S3-compatible storage
+
+For Cloudflare R2, use the `r2` scheme with your Cloudflare account ID. Replace
+`ACCOUNT_ID` and `my-bucket`, then set `R2_ACCESS_KEY_ID` and
+`R2_SECRET_ACCESS_KEY` to your R2 S3 credentials. Add `"os"` to the imports and
+replace the `op, err :=` line in `run`.
+
+```go
+op, err := opendal.NewOperator("r2", opendal.OperatorOptions{
+	"bucket":            "my-bucket",
+	"root":              "/reports/",
+	"account_id":        "ACCOUNT_ID",
+	"access_key_id":     os.Getenv("R2_ACCESS_KEY_ID"),
+	"secret_access_key": os.Getenv("R2_SECRET_ACCESS_KEY"),
+})
+```
+
+For MinIO, use `s3` with your server's access keys, `endpoint` (for example,
+`https://minio.example.com`) and signing `region` (often `us-east-1`). Keep the
+bucket name out of the endpoint.
+
+Bindings built with the upcoming Rust 0.61 also support the `provider` option.
+See [Compatible providers](https://opendal.apache.org/services/s3#compatible-providers).
+
+For offline tests, replace the S3 constructor in the original program with
+`opendal.NewOperatorFromURI("memory://", nil)`. Reuse the operator within a test.
+
+## Use your own native library
+
+To [run the guide from source](CONTRIBUTING.md#run-the-guide), build the
+matching C library first. This checkout requires C ABI 3. The published
+v0.2.0 module and its v0.60.0 companions use ABI 2. Mixing these versions
+fails the ABI check before the loader resolves operation symbols.
 
 Set `OPENDAL_C_LIB_PATH` to the matching shared library before constructing the
 first operator. That path takes priority over a bundled library. Build with
@@ -42,40 +130,6 @@ by name. Build custom libraries from the OpenDAL sources matching this Go
 binding. Earlier development builds may report the same ABI version but have
 different option ownership rules. Restart the process to change the library
 or retry a failed load.
-
-## Quickstart
-
-```go
-package main
-
-import (
-	"context"
-	"fmt"
-	"log"
-
-	opendal "github.com/apache/opendal/bindings/go"
-)
-
-func main() {
-	op, err := opendal.NewOperator("memory", nil)
-	if err != nil {
-		log.Fatal(err)
-	}
-	defer op.Close()
-
-	ctx := context.Background()
-
-	if _, err := op.Write(ctx, "hello.txt", []byte("Hello, OpenDAL!")); err != nil {
-		log.Fatal(err)
-	}
-
-	data, err := op.Read(ctx, "hello.txt")
-	if err != nil {
-		log.Fatal(err)
-	}
-	fmt.Printf("Read content: %s\n", data)
-}
-```
 
 ## Context Cancellation
 

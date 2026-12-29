@@ -82,12 +82,6 @@ pub struct ReaderOptions {
     /// values can increase memory use.
     pub prefetch: Option<u32>,
 
-    /// Readers returned by `reader()` and `readerSync()` read the whole file as one range, so
-    /// `gap`, which merges nearby ranges, has no effect.
-    ///
-    /// A negative value, or one above `2^64 - 1`, fails the operation.
-    pub gap: Option<napi::bindgen_prelude::BigInt>,
-
     /// Read only when the file has this exact ETag.
     ///
     /// The condition succeeds when the file exists and its ETag equals this
@@ -183,36 +177,32 @@ impl TryFrom<ReaderOptions> for opendal::options::ReaderOptions {
     type Error = napi::Error;
 
     fn try_from(value: ReaderOptions) -> napi::Result<Self> {
-        Ok(Self {
-            version: value.version,
-            if_match: value.if_match,
-            if_none_match: value.if_none_match,
-            if_version_match: value.if_version_match,
-            if_version_not_match: value.if_version_not_match,
-            if_modified_since: value
-                .if_modified_since
-                .map(|v| super::parse_timestamp(&v, "ifModifiedSince"))
-                .transpose()?,
-            if_unmodified_since: value
-                .if_unmodified_since
-                .map(|v| super::parse_timestamp(&v, "ifUnmodifiedSince"))
-                .transpose()?,
-            content_length_hint: value
-                .content_length_hint
-                .map(|v| super::bigint_to_u64(&v, "contentLengthHint"))
-                .transpose()?,
-            concurrent: value
-                .concurrent
-                .map(|v| crate::validate::parse_count(v, "concurrent", 0))
-                .transpose()?
-                .unwrap_or_default(),
-            chunk: value.chunk.map(|v| v as usize),
-            gap: value
-                .gap
-                .map(|v| super::bigint_to_usize(&v, "gap"))
-                .transpose()?,
-            prefetch: value.prefetch.unwrap_or_default() as usize,
-            checksum: Default::default(),
-        })
+        let mut options = Self::default();
+        options.version = value.version;
+        options.if_match = value.if_match;
+        options.if_none_match = value.if_none_match;
+        options.if_version_match = value.if_version_match;
+        options.if_version_not_match = value.if_version_not_match;
+        options.if_modified_since = value
+            .if_modified_since
+            .map(|v| super::parse_timestamp(&v, "ifModifiedSince"))
+            .transpose()?;
+        options.if_unmodified_since = value
+            .if_unmodified_since
+            .map(|v| super::parse_timestamp(&v, "ifUnmodifiedSince"))
+            .transpose()?;
+        options.content_length_hint = value
+            .content_length_hint
+            .map(|v| super::bigint_to_u64(&v, "contentLengthHint"))
+            .transpose()?;
+        options.concurrent = value
+            .concurrent
+            .map(|v| crate::validate::parse_count(v, "concurrent", 0))
+            .transpose()?
+            .unwrap_or_default();
+        options.chunk = value.chunk.map(|v| v as usize);
+        options.prefetch = value.prefetch.unwrap_or_default() as usize;
+        options.checksum = Default::default();
+        Ok(options)
     }
 }

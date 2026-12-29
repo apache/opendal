@@ -1,5 +1,7 @@
 website export-ignore
 examples export-ignore
+# The Rust workspace names its example crates explicitly.
+rust/examples -export-ignore
 
 # We will not export unreleased components.
 # If any of these are released, remove the line.

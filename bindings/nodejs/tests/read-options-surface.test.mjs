@@ -37,7 +37,6 @@ const FROZEN_MEMBERS = [
   ['version?: string', 'v1', 'version', 'readWithVersion', content],
   ['concurrent?: number', 4, 'concurrent', null, content],
   ['chunk?: number', 3, 'chunk', null, content],
-  ['gap?: bigint', 1n, 'gap', null, content],
   ['offset?: bigint', 10n, 'range', null, 'abcdef'],
   ['size?: bigint', 4n, 'range', null, '0123'],
   ['ifMatch?: string', '"etag"', 'if_match', 'readWithIfMatch', content],
@@ -56,7 +55,7 @@ const FROZEN_MEMBERS = [
 const FROZEN_SIGNATURES = [
   'read(path: string, options?: ReadOptions | undefined | null): Promise<Buffer>',
   'readSync(path: string, options?: ReadOptions | undefined | null): Buffer',
-  "presignRead(path: string, expires: number, options?: Omit<ReadOptions, 'chunk' | 'concurrent' | 'gap' | 'contentLengthHint' | 'limit'> | undefined | null): Promise<PresignedRequest>",
+  "presignRead(path: string, expires: number, options?: Omit<ReadOptions, 'chunk' | 'concurrent' | 'contentLengthHint' | 'limit'> | undefined | null): Promise<PresignedRequest>",
 ]
 
 const READS = [
@@ -112,9 +111,6 @@ describe('ReadOptions keeps its historical surface', () => {
       assert.equal((await read(op, file, { offset: 100n })).length, 0)
       assert.equal((await read(op, file, { offset: 100n, chunk: 0 })).length, 0)
       await expect(read(op, file, { offset: 100n, chunk: 4 })).rejects.toThrowError(/^RangeNotSatisfied \(permanent\)/)
-      // Valid `gap` values leave this single-range read unchanged.
-      assert.equal((await read(op, file, { gap: 0n })).toString(), content)
-      assert.equal((await read(op, file, { gap: 1n })).toString(), content)
       // An empty range returns no bytes without accessing storage.
       assert.equal((await read(op, `${file}-missing`, { size: 0n })).length, 0)
     })

@@ -15,7 +15,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-//! Parser for `core/core/src/types/options.rs`.
+//! Parser for `rust/core/src/types/options.rs`.
 //!
 //! Reads the public `*Options` structs from opendal core and classifies each
 //! field type into the handful of shapes binding generators know how to
@@ -132,6 +132,10 @@ fn parse_struct(struct_: &ItemStruct) -> Result<OptionsStruct> {
             .as_ref()
             .expect("named field always has an ident")
             .to_string();
+        // Keep checkpoints Rust-only until binding handles can return them.
+        if matches!(name.as_str(), "ListOptions" | "WriteOptions") && field_name == "resume_token" {
+            continue;
+        }
         if NOT_MIRRORED.contains(&(name.as_str(), field_name.as_str())) {
             unmirrored.push(UnmirroredField {
                 name: field_name,
@@ -234,7 +238,7 @@ mod tests {
 
     #[test]
     fn test_parse_core_options() {
-        let path = crate::workspace_dir().join("core/core/src/types/options.rs");
+        let path = crate::workspace_dir().join("rust/core/src/types/options.rs");
         let structs = parse(&path).expect("core options must parse");
 
         let names: Vec<&str> = structs.iter().map(|s| s.name.as_str()).collect();
@@ -258,6 +262,10 @@ mod tests {
         assert_eq!(kind("content_length_hint"), OptionKind::OptionU64);
         assert_eq!(kind("concurrent"), OptionKind::Usize);
         assert_eq!(kind("chunk"), OptionKind::OptionUsize);
+
+        let fetch = structs.iter().find(|s| s.name == "FetchOptions").unwrap();
+        let gap = fetch.fields.iter().find(|f| f.name == "gap").unwrap();
+        assert_eq!(gap.kind, OptionKind::Usize);
 
         let write = structs.iter().find(|s| s.name == "WriteOptions").unwrap();
         let kind = |name: &str| write.fields.iter().find(|f| f.name == name).unwrap().kind;
@@ -307,7 +315,7 @@ mod tests {
 
     #[test]
     fn test_unmirrored_fields() {
-        let path = crate::workspace_dir().join("core/core/src/types/options.rs");
+        let path = crate::workspace_dir().join("rust/core/src/types/options.rs");
         let structs = parse(&path).expect("core options must parse");
         for (name, expected) in [
             ("DeleteOptions", false),

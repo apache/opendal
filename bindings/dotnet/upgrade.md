@@ -1,5 +1,51 @@
 # Unreleased
 
+## Consolidate S3 providers
+
+Use the `s3` scheme and `S3ServiceConfig` with `Provider` in place of the
+removed preset schemes and config classes (for example, `Provider = "minio"`
+with `Endpoint`). `r2`, `oci`, and `supabase` retain their own schemes and
+config classes (`R2ServiceConfig`, `OciServiceConfig`, `SupabaseServiceConfig`)
+and are enabled automatically with `services-s3`. See the
+[provider migration table](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#consolidate-s3-providers-in-061)
+for the complete mapping.
+
+## Remove the unused read gap
+
+Remove `ReadOptions.Gap` from object initializers. It had no effect on reads.
+Deploy the managed assembly and native library together because the native
+read options layout changed.
+
+## Native panics
+
+A native panic that reaches the binding now throws `OpenDALPanicException`.
+Release builds previously terminated the process. The exception derives from
+`Exception`, not from `OpenDALException`, and has no `Code`.
+
+Handlers for `OpenDALException` do not receive this exception, so code that
+retries storage errors does not repeat an operation that panicked. That operation
+may have already taken effect.
+Do not retry `OpenDALPanicException` in handlers that catch every exception.
+
+Cleanup that catches only `OpenDALException` does not run after a panic. For
+example, if reading the source of a copy panics, disposing the write stream commits
+a partial object unless you abort the stream first. Run such cleanup for
+`OpenDALPanicException` too. See
+[Native panics](https://opendal.apache.org/docs/bindings/dotnet/production#native-panics)
+for an example, for how to continue after a panic, and for the panics that do not
+throw this exception.
+
+Rebuild and deploy the managed assembly and native library together: the native
+functions that read a buffer now return a result that carries an error.
+
+## Recursive deletion
+
+Replace `op.RemoveAll(path)` with `op.Delete(path, new DeleteOptions { Recursive = true })`.
+Replace `op.RemoveAllAsync(path, token)` with
+`op.DeleteAsync(path, new DeleteOptions { Recursive = true }, token)`.
+Keep the original path, including any trailing slash. Deletion remains
+non-recursive by default.
+
 ## Full-file checksum metadata
 
 `Metadata.Checksum` returns an optional `(string Algorithm, byte[] Value)`
@@ -10,6 +56,25 @@ The tuple is `null` when the service does not report a full-file checksum.
 
 Rebuild and deploy the managed assembly and native library together: the
 native metadata payload now includes checksum fields.
+
+## Native TiKV service removal
+
+The default .NET build drops the `tikv` scheme and removes
+`OpenDAL.ServiceConfig.TikvServiceConfig`.
+See the [TiKV migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-tikv-service-removal).
+
+## Native monoiofs service removal
+
+The .NET binding removes `OpenDAL.ServiceConfig.MonoiofsServiceConfig`.
+Unix builds also lose the `monoiofs` scheme. Use `FsServiceConfig` for
+ordinary local file I/O.
+See the [monoiofs migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-monoiofs-service-removal).
+
+## Native IPFS and IPMFS service removal
+
+The .NET binding removes `IpfsServiceConfig` and `IpmfsServiceConfig` from
+`OpenDAL.ServiceConfig` and drops the `ipfs` and `ipmfs` schemes.
+See the [IPFS and IPMFS migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-ipfs-and-ipmfs-service-removal).
 
 ## Capabilities and storage hints
 
@@ -27,8 +92,12 @@ write with `UserMetadata`, including an empty dictionary, requires
 Use `CopyOptions.ReplaceMetadata = true` with `Copy` or `CopyAsync` to replace
 the entire metadata set. Leave the metadata options unset to clear the copied
 metadata. Check `Capability.CopyWithReplaceMetadata` and, when supplying a
-user metadata map, `Capability.CopyWithUserMetadata`. `ContentType` and
-`ContentLanguage` are best effort. Stat the destination to verify their values.
+user metadata map, `Capability.CopyWithUserMetadata`.
+
+`ContentType`, `ContentLanguage`, `ContentDisposition`, `ContentEncoding` and
+`CacheControl` are best effort. Stat the destination to verify their values.
+The native copy options layout has changed. Upgrade the managed assembly and
+native library together.
 
 ## Operation options
 
@@ -51,6 +120,14 @@ the token as the third argument.
 `BuildNativeOptionsHandle()` have been removed. Pass the public classes in
 `OpenDAL.Options` directly to operator methods without building native handles.
 
+## Native operation results
+
+`OpenDAL.Interop.Result.OpenDALResult` is now internal. If you reference
+this struct directly, remove those references and rebuild. Use public
+`Operator` methods such as `Check` or `DeleteAsync` and catch
+`OpenDALException` for storage errors. The binding releases native results
+for you.
+
 ## Throttled reads
 
 With `ThrottleLayer`, exact range requests from a chunked `Read` or
@@ -60,10 +137,10 @@ bytes or increase `Burst`.
 
 For sequential reads, leave `ReadOptions.Chunk` unset. The layer acquires
 quota as it delivers bytes and can stream ranges larger than `Burst`.
-See the [core throttle migration](https://github.com/apache/opendal/blob/main/core/core/src/docs/upgrade.md#throttlelayer-read-admission).
+See the [core throttle migration](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#throttlelayer-read-admission).
 
 ## Native Alluxio service removal
 
 The .NET binding removes `OpenDAL.ServiceConfig.AlluxioServiceConfig` and
 the `alluxio` scheme. If you use this service, see the
-[Alluxio service migration guidance](https://github.com/apache/opendal/blob/main/core/core/src/docs/upgrade.md#native-alluxio-service-removal).
+[Alluxio service migration guidance](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-alluxio-service-removal).

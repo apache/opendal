@@ -43,8 +43,8 @@ pub struct RenameOptions {
 
 impl From<RenameOptions> for opendal::options::RenameOptions {
     fn from(value: RenameOptions) -> Self {
-        Self {
-            if_not_exists: value.if_not_exists.unwrap_or_default(),
-        }
+        let mut options = Self::default();
+        options.if_not_exists = value.if_not_exists.unwrap_or_default();
+        options
     }
 }

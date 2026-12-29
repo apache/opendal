@@ -20,9 +20,7 @@ use opendal::Buffer;
 
 use crate::buffer::opendal_bytes;
 
-/// \brief The error code for all opendal APIs in C binding.
-/// \todo The error handling is not complete, the error with error message will be
-/// added in the future.
+/// \brief Error codes reported in opendal_error.
 #[repr(C)]
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum opendal_code {

@@ -44,14 +44,18 @@ static char* normalize_scheme(const char* scheme)
     return normalized;
 }
 
+const char* setup_value(const char* name)
+{
+    const char* value = getenv(name);
+    return value && strcmp(value, "__OPENDAL_TEST_UNSET__") != 0 ? value : nullptr;
+}
+
 opendal_test_config* opendal_test_config_new()
 {
-    opendal_test_config* config = (opendal_test_config*)malloc(sizeof(opendal_test_config));
-    if (!config)
-        return NULL;
+    auto* config = new opendal_test_config{};
 
     // Read environment variables for configuration
-    const char* scheme = getenv("OPENDAL_TEST");
+    const char* scheme = setup_value("OPENDAL_TEST");
     if (!scheme) {
         scheme = "memory"; // Default to memory for testing
     }
@@ -59,7 +63,7 @@ opendal_test_config* opendal_test_config_new()
     // Normalize the scheme (replace underscores with hyphens)
     char* normalized_scheme = normalize_scheme(scheme);
     if (!normalized_scheme) {
-        free(config);
+        delete config;
         return NULL;
     }
 
@@ -76,45 +80,33 @@ opendal_test_config* opendal_test_config_new()
         *p = toupper(*p);
     }
 
-    // Look for environment variables with this prefix
+    std::string existing_root;
     extern char** environ;
     for (char** env = environ; *env; ++env) {
-        if (strncmp(*env, env_prefix, strlen(env_prefix)) == 0) {
-            char* key_value = strdup(*env + strlen(env_prefix));
-            char* equals = strchr(key_value, '=');
-            if (equals) {
-                *equals = '\0';
-                char* key = key_value;
-                char* value = equals + 1;
-
-                // Convert key to lowercase
-                for (char* p = key; *p; ++p) {
-                    *p = tolower(*p);
-                }
-
-                opendal_operator_options_set(config->options, key, value);
-            }
-            free(key_value);
+        if (strncmp(*env, env_prefix, strlen(env_prefix)) != 0) {
+            continue;
+        }
+        const char* key = *env + strlen(env_prefix);
+        const char* equals = strchr(key, '=');
+        if (!equals || strcmp(equals + 1, "__OPENDAL_TEST_UNSET__") == 0) {
+            continue;
+        }
+        std::string option(key, equals);
+        for (char& c : option) {
+            c = tolower((unsigned char)c);
+        }
+        const char* value = equals + 1;
+        opendal_operator_options_set(config->options, option.c_str(), value);
+        if (option == "root") {
+            existing_root = value;
         }
     }
 
     // Generate random root if not disabled
-    const char* disable_random_root = getenv("OPENDAL_DISABLE_RANDOM_ROOT");
+    const char* disable_random_root = setup_value("OPENDAL_DISABLE_RANDOM_ROOT");
     if (!disable_random_root || strcmp(disable_random_root, "true") != 0) {
-        // Get existing root configuration if any
-        const char* existing_root = NULL;
-
-        // Check if root was already set from environment variables
-        char root_env_var[256];
-        snprintf(root_env_var, sizeof(root_env_var), "OPENDAL_%s_ROOT", scheme);
-        // Convert to uppercase
-        for (char* p = root_env_var; *p; ++p) {
-            *p = toupper(*p);
-        }
-        existing_root = getenv(root_env_var);
-
         // Generate random path based on existing root
-        config->random_root = opendal_generate_random_path(existing_root);
+        config->random_root = opendal_generate_random_path(existing_root.c_str());
         opendal_operator_options_set(config->options, "root", config->random_root);
     } else {
         config->random_root = NULL;
@@ -122,16 +114,7 @@ opendal_test_config* opendal_test_config_new()
 
     // Create operator
     opendal_operator* op = NULL;
-    opendal_error* error;
-    if (strcmp(config->scheme, "b2") == 0) {
-        opendal_operator_options_set(config->options, "layers", "retry");
-        opendal_operator_options_set(config->options, "layer.retry.max_times", "4");
-        opendal_operator_options_set(config->options, "layer.retry.min_delay", "2s");
-        opendal_operator_options_set(config->options, "layer.retry.max_delay", "8s");
-        error = opendal_operator_new_with_layers(config->scheme, config->options, NULL, &op);
-    } else {
-        error = opendal_operator_new(config->scheme, config->options, &op);
-    }
+    opendal_error* error = opendal_operator_new(config->scheme, config->options, &op);
     config->operator_instance = op;
     if (error) {
         printf("Failed to create operator: error code %d\n", error->code);
@@ -164,7 +147,7 @@ void opendal_test_config_free(opendal_test_config* config)
     if (config->random_root) {
         free(config->random_root);
     }
-    free(config);
+    delete config;
 }
 
 bool opendal_check_capability(const opendal_operator* op,
@@ -269,7 +252,15 @@ void opendal_run_test_case(opendal_test_case* test_case,
     opendal_test_config* config,
     const char* suite_name)
 {
+    const bool selected = config->setup_skips.count(test_case->name) != 0;
+    if (config->ignored && !selected) {
+        return;
+    }
     total_tests++;
+    if (selected && !config->ignored) {
+        printf("SKIPPED: %s::%s (OPENDAL_TEST_SKIP)\n", suite_name, test_case->name);
+        return;
+    }
 
     // Check capabilities
     if (!opendal_check_capability(config->operator_instance,
@@ -315,36 +306,4 @@ void opendal_print_test_summary()
     } else {
         printf("\nAll tests PASSED!\n");
     }
-}
-
-opendal_test_data* opendal_test_data_new(const char* path,
-    const char* content)
-{
-    opendal_test_data* data = (opendal_test_data*)malloc(sizeof(opendal_test_data));
-    if (!data)
-        return NULL;
-
-    data->path = strdup(path);
-
-    size_t content_len = strlen(content);
-    data->content.data = (uint8_t*)malloc(content_len);
-    data->content.len = content_len;
-    data->content.capacity = content_len;
-    memcpy(data->content.data, content, content_len);
-
-    return data;
-}
-
-void opendal_test_data_free(opendal_test_data* data)
-{
-    if (!data)
-        return;
-
-    if (data->path) {
-        free(data->path);
-    }
-    if (data->content.data) {
-        free(data->content.data);
-    }
-    free(data);
 }

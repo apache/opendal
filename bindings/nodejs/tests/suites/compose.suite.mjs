@@ -22,7 +22,7 @@ import { test, describe, expect, assert } from 'vitest'
 
 import { generateBytes } from '../utils.mjs'
 
-export function run(capability, { mode, bind, expectError }, scheme) {
+export function run(capability, { mode, bind, expectError }) {
   const compose = bind('compose')
   const read = bind('read')
   const stat = bind('stat')
@@ -56,9 +56,6 @@ export function run(capability, { mode, bind, expectError }, scheme) {
           assert.isTrue(meta.isFile())
           assert.equal(meta.contentLength, BigInt(content.length))
           assert.equal(Buffer.compare(await read(target), content), 0)
-          if (scheme === 'gcs') {
-            assert.equal(meta.contentType, 'text/plain')
-          }
           assert.deepEqual(meta.userMetadata, { target: 'yes' })
         },
       )

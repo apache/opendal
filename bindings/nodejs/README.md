@@ -26,6 +26,56 @@ crate version.
 npm install opendal
 ```
 
+## Quickstart
+
+Use an existing S3 bucket and replace `my-bucket` and `us-west-2` with its
+name and region. OpenDAL automatically loads credentials from
+`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (also set `AWS_SESSION_TOKEN`
+for temporary credentials) or from an IAM role attached to your EC2 instance.
+
+Choose a prefix where you can write and read objects. The example creates or
+overwrites `reports/hello.txt` and prints `Hello from OpenDAL!`.
+
+Save this as `example.mjs` and run `node example.mjs`.
+
+```javascript
+import { Operator } from "opendal";
+
+const op = Operator.fromUri("s3://my-bucket/reports?region=us-west-2");
+await op.write("hello.txt", "Hello from OpenDAL!");
+console.log((await op.read("hello.txt")).toString("utf8"));
+```
+
+For Cloudflare R2, use the `r2` scheme and replace `ACCOUNT_ID` and `my-bucket`
+with your account ID and bucket name. Set `R2_ACCESS_KEY_ID` and
+`R2_SECRET_ACCESS_KEY` to your
+[R2 S3 credentials](https://developers.cloudflare.com/r2/api/tokens/).
+Replace the operator definition above and keep the same write and read calls.
+
+```javascript
+const op = Operator.fromUri("r2://my-bucket/reports", {
+  account_id: "ACCOUNT_ID",
+  access_key_id: process.env.R2_ACCESS_KEY_ID,
+  secret_access_key: process.env.R2_SECRET_ACCESS_KEY,
+});
+```
+
+For MinIO, use `s3` with your server's access keys, `endpoint` (for example,
+`https://minio.example.com`) and signing `region` (often `us-east-1`). Keep the
+bucket name out of the endpoint.
+
+Bindings built with the upcoming Rust 0.61 also support the `provider` option.
+See [Compatible providers](https://opendal.apache.org/services/s3#compatible-providers).
+
+For tests, use `Operator.fromUri("memory://")` and reuse the
+same operator to share data without credentials.
+
+Most operations also have blocking variants such as `readSync` and `writeSync`.
+`presignRead`, `presignWrite`, `presignStat`, and `presignDelete` return promises only.
+For configuring backends, streaming, layers (retry, timeout, logging, throttle,
+concurrency limits), presigned URLs, and Next.js usage, see the full
+[user guide](https://opendal.apache.org/docs/bindings/nodejs).
+
 ## Build with additional services
 
 The npm native packages enable `services-all` on Linux and macOS and
@@ -46,27 +96,67 @@ running `pnpm build` to add FTP to the default services.
 Layers such as `RetryLayer` and `ThrottleLayer` are built in. Exposing a
 new Rust layer requires Node.js binding code.
 
-## Quickstart
+## Byte views
+
+`write`, `writeSync` and both writers accept strings and `Uint8Array` views,
+including Node.js `Buffer`s. They copy the selected bytes before returning.
+Both readers can fill a `Uint8Array` view. Keep the destination and its backing
+storage available exclusively to the read until it completes.
+
+Pass precomputed checksum bytes as a `Uint8Array` or `Buffer` in
+`checksum.value` for writes and `presignWrite`. Checksums returned in metadata
+still contain a `Buffer`.
+
+## Web Streams
+
+Use `createReadableStream()` and `createWritableStream()` with Web APIs such
+as `Response` and `pipeTo()`. Both adapters use `Uint8Array` chunks.
 
 ```javascript
-import { Operator } from "opendal";
-
-async function main() {
-  const op = new Operator("fs", { root: "/tmp" });
-  await op.write("test", "Hello, World!");
-  const bs = await op.read("test");
-  console.log(new TextDecoder().decode(bs));
-  const meta = await op.stat("test");
-  console.log(`contentLength: ${meta.contentLength}`);
-}
-
-main();
+const reader = await op.reader("hello.txt");
+const writer = await op.writer("copy.txt");
+await reader.createReadableStream().pipeTo(writer.createWritableStream());
 ```
 
-The API is promise-based; every operation has a synchronous `*Sync` variant too.
-For configuring backends, streaming, layers (retry, timeout, logging, throttle,
-concurrency limits), presigned URLs, and Next.js usage, see the full
-[user guide](https://opendal.apache.org/docs/bindings/nodejs).
+The stream reads on demand from the reader's current cursor. Cancelling stops
+further reads, but a pending read can still advance the cursor.
+
+By default, `pipeTo()` closes the destination and waits for the write to
+commit. Aborting the stream or failing a write or close triggers an abort
+attempt. Some services can leave partial data. When writing chunks manually,
+keep each chunk unchanged until its write promise settles.
+
+## Incremental listing
+
+```javascript
+const lister = await op.lister("reports/");
+for await (const entry of lister) {
+  console.log(entry.path());
+}
+```
+
+Use `for (const entry of op.listerSync("reports/"))` for blocking iteration.
+Both loops share the cursor with `next()`. After a `break`, resume with another
+loop or call `next()` to get the next entry. At the end, `next()` still returns
+`null` (a promise resolving to `null` for the asynchronous lister).
+
+## Incremental deletion
+
+Use `op.deleter()` when paths arrive over time or need different
+`DeleteOptions`. Use `op.deleterSync()` for blocking calls.
+
+```javascript
+const deleter = await op.deleter({ concurrent: 4 });
+for await (const path of paths) {
+  await deleter.delete(path);
+}
+await deleter.close();
+```
+
+Await each call in order. `concurrent` limits backend tasks. A successful
+`delete()` accepts a path, and `close()` waits for all accepted deletions.
+Either call can report an error. With `concurrent` greater than one, calling
+`close()` again can retry failed deletions. Completed deletions are not rolled back.
 
 ## Contributing
 

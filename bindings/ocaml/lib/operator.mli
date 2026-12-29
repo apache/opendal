@@ -26,15 +26,17 @@
     {2 Basic Usage}
 
     {[
+    let open Opendal in
     (* Create an operator for local filesystem *)
     let op = Operator.new_operator "fs" [ ("root", "/tmp") ] |> Result.get_ok in
 
     (* Write data to a file *)
-    let _ = Operator.write op "hello.txt" (Bytes.of_string "Hello, World!") in
+    let data = Bytes.of_string "Hello, World!" in
+    Operator.write op "hello.txt" data |> Result.get_ok;
 
     (* Read data back *)
     let content = Operator.read op "hello.txt" |> Result.get_ok in
-    print_endline (String.of_bytes content)
+    content |> Array.to_seq |> String.of_seq |> print_endline
     ]} *)
 
 (** {2 Core Operations} *)
@@ -76,6 +78,18 @@ val new_operator :
           ("secret_access_key", "...");
         ]
     ]} *)
+
+val from_uri :
+  ?options:(string * string) list ->
+  string ->
+  (Opendal_core.Operator.operator, string) result
+(** [from_uri ~options uri] creates a blocking operator from a trusted storage
+    URI. [options] defaults to the empty list. Keys are ASCII case-insensitive.
+    The last value for each key in [options] overrides matching query values,
+    even when empty. Other query options still apply.
+
+    Example:
+    [from_uri ~options:[ ("region", "us-east-1") ] "s3://my-bucket/data/"] *)
 
 val list :
   Opendal_core.Operator.operator ->
@@ -308,22 +322,15 @@ val rename :
     | Error err -> printf "Error: %s\n" err
     ]} *)
 
-val delete : Opendal_core.Operator.operator -> string -> (unit, string) result
-(** [delete operator path] deletes the file at the given path.
-
-    @param operator The blocking operator
-    @param path File path to delete
-
-    Notes:
-    - Succeeds even if file doesn't exist (idempotent)
-    - Cannot be used to delete directories (use {!remove_all} instead)
-
-    Example:
-    {[
-    match delete op "unwanted.txt" with
-    | Ok () -> print_endline "File deleted"
-    | Error err -> printf "Error: %s\n" err
-    ]} *)
+val delete :
+  ?recursive:bool ->
+  Opendal_core.Operator.operator ->
+  string ->
+  (unit, string) result
+(** [delete operator path] deletes a single path and succeeds if it is missing.
+    [delete ~recursive:true operator "temp_data/"] also deletes the contents of
+    the directory. Keep the trailing slash to avoid matching other paths on
+    prefix-based services. *)
 
 val remove :
   Opendal_core.Operator.operator -> string array -> (unit, string) result
@@ -340,24 +347,6 @@ val remove :
     let files = [| "file1.txt"; "file2.txt"; "file3.txt" |] in
     match remove op files with
     | Ok () -> print_endline "Files deleted"
-    | Error err -> printf "Error: %s\n" err
-    ]} *)
-
-val remove_all :
-  Opendal_core.Operator.operator -> string -> (unit, string) result
-(** [remove_all operator path] recursively deletes the directory and all its
-    contents.
-
-    @param operator The blocking operator
-    @param path Directory path to delete (should end with "/")
-
-    ⚠️ WARNING: This operation permanently deletes all files and subdirectories.
-    Use with extreme caution!
-
-    Example:
-    {[
-    match remove_all op "temp_data/" with
-    | Ok () -> print_endline "Directory deleted"
     | Error err -> printf "Error: %s\n" err
     ]} *)
 

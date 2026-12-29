@@ -30,12 +30,16 @@ rust-version = "1.95"
 crate-type = ["cdylib"]
 doc = false
 
+[features]
+# Export a panicking operator for the .NET tests.
+test-native-panics = []
+
 [dependencies]
 # this crate won't be published, we always use the local version
 asyncband = { version = "0.8.0", features = ["mutex"] }
 bytes = "1.12.1"
 futures = "0.3"
-opendal = { version = ">=0", path = "../../core", features = [
+opendal = { version = ">=0", path = "../../rust/opendal", features = [
   "blocking",
   "http-transport-reqwest",
   "executors-tokio",
@@ -57,40 +61,9 @@ opendal = { version = ">=0", path = "../../core", features = [
   "services-gcs-grpc",
   "services-ghac",
   "services-http",
-  "services-ipmfs",
   "services-memory",
-  "services-minio",
   "services-obs",
   "services-oss",
-  "services-r2",
-  "services-akamai",
-  "services-ceph-rgw",
-  "services-garage",
-  "services-ibm-cos",
-  "services-idrive-e2",
-  "services-ionos",
-  "services-neon",
-  "services-rustfs",
-  "services-seaweedfs",
-  "services-storj",
-  "services-exoscale",
-  "services-hetzner",
-  "services-oci",
-  "services-ovhcloud",
-  "services-qingstor",
-  "services-scaleway",
-  "services-spaces",
-  "services-supabase",
-  "services-tigris",
-  "services-wasabi",
-  "services-b2-s3",
-  "services-cos-s3",
-  "services-gcs-s3",
-  "services-lakefs-s3",
-  "services-obs-s3",
-  "services-oss-s3",
-  "services-swift-s3api",
-  "services-tos-s3",
   "services-s3",
   "services-tos",
   "services-webdav",
@@ -110,7 +83,6 @@ opendal = { version = ">=0", path = "../../core", features = [
   # "services-hdfs",
   # "services-hdfs-native",
   "services-hf",
-  "services-ipfs",
   "services-memcached",
   "services-mini-moka",
   "services-moka",
@@ -125,7 +97,6 @@ opendal = { version = ">=0", path = "../../core", features = [
   # "services-rocksdb",
   "services-sftp",
   "services-sled",
-  "services-tikv",
   "services-vercel-artifacts",
   "services-mongodb",
   "services-gridfs",
@@ -142,17 +113,7 @@ opendal = { version = ">=0", path = "../../core", features = [
 ] }
 tokio = { version = "1.49.0", features = ["full"] }
 
-# This is not optimal. See also the Cargo issue:
-# https://github.com/rust-lang/cargo/issues/1197#issuecomment-1641086954
-[target.'cfg(unix)'.dependencies.opendal]
-features = [
-  # Depend on unix-only dependency stacks in current implementations.
-  "services-monoiofs",
-]
-path = "../../core"
-
 [profile.release]
 codegen-units = 1
 lto = "fat"
-panic = "abort"
 strip = true

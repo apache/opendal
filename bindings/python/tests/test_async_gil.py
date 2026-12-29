@@ -68,9 +68,7 @@ async def _operation_starters(
 @pytest.mark.parametrize(
     "operation", ["read", "list", "lister_next", "file_read", "file_read_buffered"]
 )
-async def test_async_results_leave_tokio_workers_free(service_name, operation):
-    if service_name != "memory":
-        pytest.skip("run the standalone GIL regression test once")
+async def test_async_results_leave_tokio_workers_free(operation):
     if not getattr(sys, "_is_gil_enabled", lambda: True)():
         pytest.skip("requires the GIL")
 

@@ -31,6 +31,26 @@ class BlockingOperatorTest < ActiveSupport::TestCase
     FileUtils.remove_entry(@root) if File.exist?(@root)
   end
 
+  test "from_uri uses the bucket and root from an S3 URI" do
+    op = OpenDal::Operator.from_uri("s3://example-bucket/data?region=us-east-1&disable_config_load=true")
+
+    assert_equal "example-bucket", op.info.name
+    assert_equal "/data/", op.info.root
+  end
+
+  test "from_uri lets explicit options override query keys" do
+    op = OpenDal::Operator.from_uri("memory:///?root=query", "ROOT" => "extra")
+
+    assert_equal "/extra/", op.info.root
+    op.write("file", "hello")
+    assert_equal "hello", op.read("file")
+  end
+
+  test "from_uri reports invalid URIs" do
+    error = assert_raises(RuntimeError) { OpenDal::Operator.from_uri("memory://[") }
+    assert_match(/ConfigInvalid/, error.message)
+  end
+
   test "write writes to a file" do
     @op.write("/file", "OpenDAL Ruby is ready.")
 
@@ -80,11 +100,33 @@ class BlockingOperatorTest < ActiveSupport::TestCase
     assert File.exist?("#{@root}/new_name")
   end
 
-  test "remove_all removes files" do
+  test "delete only removes descendants when recursive is true" do
+    op = OpenDal::Operator.new("memory", {})
+    op.write("dir/child", "content")
+    op.write("dir2/child", "keep")
+
+    assert_raises(RuntimeError) { op.delete("dir/") }
+    assert_equal "content", op.read("dir/child")
+    assert_raises(RuntimeError) { op.delete("dir/", recursive: false) }
+    assert_equal "content", op.read("dir/child")
+
+    op.delete("dir/", recursive: true)
+    assert_not op.exist?("dir/child")
+    assert_equal "keep", op.read("dir2/child")
+  end
+
+  test "delete rejects invalid arguments before deleting" do
+    assert_raises(ArgumentError) { @op.delete("sample", true) }
+    assert_raises(ArgumentError) { @op.delete("sample", unknown: true) }
+    assert_raises(TypeError) { @op.delete("sample", recursive: "false") }
+    assert @op.exist?("sample")
+  end
+
+  test "recursive delete removes files" do
     @op.create_dir("/nested/directory/")
     @op.write("/nested/directory/text", "content")
 
-    @op.remove_all("/")
+    @op.delete("/", recursive: true)
 
     assert_empty Dir.children(@root)
   end
@@ -104,9 +146,26 @@ class BlockingOperatorTest < ActiveSupport::TestCase
     io.close
   end
 
-  test "middleware applies a middleware" do
-    @op.middleware(OpenDal::Middleware::Retry.new)
+  test "built-in middleware can be reused without replacing the original operator" do
+    middlewares = [
+      OpenDal::Middleware::Retry.new,
+      OpenDal::Middleware::ConcurrentLimit.new(1),
+      OpenDal::Middleware::Throttle.new(1024, 1024),
+      OpenDal::Middleware::Timeout.new(10, 10)
+    ]
 
-    assert @op.is_a?(OpenDal::Operator)
+    other = OpenDal::Operator.new("memory", {})
+    other.write("sample", "in memory")
+
+    middlewares.each do |middleware|
+      layered = @op.middleware(middleware)
+      assert_kind_of OpenDal::Operator, layered
+      assert_not_same @op, layered
+      assert_equal "Sample data for testing", layered.read("sample")
+
+      reused = other.middleware(middleware)
+      assert_not_same other, reused
+      assert_equal "in memory", reused.read("sample")
+    end
   end
 end

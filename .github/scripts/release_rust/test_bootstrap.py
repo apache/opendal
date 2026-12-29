@@ -128,7 +128,7 @@ class BootstrapTest(unittest.TestCase):
         self.assertIn("      id-token: write\n", publish_job)
 
     def test_placeholder_can_be_packaged_offline(self):
-        planned = PlannedCrate("opendal-service-new", "core/services/new")
+        planned = PlannedCrate("opendal-service-new", "rust/services/new")
         with tempfile.TemporaryDirectory() as tmpdir:
             package_dir = Path(tmpdir)
             write_placeholder_package(PROJECT_DIR, planned, package_dir)
@@ -188,7 +188,7 @@ class BootstrapTest(unittest.TestCase):
         sleep.assert_called_once_with(1)
 
     def test_discovery_does_not_migrate_established_crates(self):
-        planned = PlannedCrate("opendal-core", "core/core")
+        planned = PlannedCrate("opendal-core", "rust/core")
         client = FakeClient(planned.name, metadata(planned.name))
 
         with mock.patch("bootstrap.planned_crates", return_value=[planned]):
@@ -199,7 +199,7 @@ class BootstrapTest(unittest.TestCase):
         self.assertEqual(incomplete, [])
 
     def test_discovery_selects_an_incomplete_placeholder(self):
-        planned = PlannedCrate("opendal-service-new", "core/services/new")
+        planned = PlannedCrate("opendal-service-new", "rust/services/new")
         client = FakeClient(
             planned.name,
             metadata(planned.name, version=PLACEHOLDER_VERSION),
@@ -212,7 +212,7 @@ class BootstrapTest(unittest.TestCase):
         self.assertEqual(incomplete, [planned.name])
 
     def test_discovery_selects_a_ready_placeholder(self):
-        planned = PlannedCrate("opendal-service-new", "core/services/new")
+        planned = PlannedCrate("opendal-service-new", "rust/services/new")
         client = FakeClient(
             planned.name,
             metadata(
@@ -230,7 +230,7 @@ class BootstrapTest(unittest.TestCase):
         self.assertEqual(placeholders, [planned.name])
 
     def test_authenticated_preflight_audits_an_established_crate(self):
-        planned = PlannedCrate("opendal-core", "core/core")
+        planned = PlannedCrate("opendal-core", "rust/core")
         client = FakeClient(
             planned.name,
             metadata(planned.name, trustpub_only=True),
@@ -244,7 +244,7 @@ class BootstrapTest(unittest.TestCase):
         self.assertEqual(client.restricted, 0)
 
     def test_authenticated_preflight_rejects_an_unexpected_publisher(self):
-        planned = PlannedCrate("opendal-core", "core/core")
+        planned = PlannedCrate("opendal-core", "rust/core")
         unexpected = {
             **expected_config(planned.name),
             "workflow_filename": "other.yml",
@@ -264,7 +264,7 @@ class BootstrapTest(unittest.TestCase):
     def test_authenticated_preflight_rejects_a_ready_placeholder_with_wrong_publisher(
         self,
     ):
-        planned = PlannedCrate("opendal-service-new", "core/services/new")
+        planned = PlannedCrate("opendal-service-new", "rust/services/new")
         unexpected = {
             **expected_config(planned.name),
             "workflow_filename": "other.yml",
@@ -286,7 +286,7 @@ class BootstrapTest(unittest.TestCase):
         self.assertEqual(client.restricted, 0)
 
     def test_authenticated_preflight_rejects_unmigrated_established_crate(self):
-        planned = PlannedCrate("opendal-core", "core/core")
+        planned = PlannedCrate("opendal-core", "rust/core")
         client = FakeClient(
             planned.name,
             metadata(planned.name),
@@ -297,7 +297,7 @@ class BootstrapTest(unittest.TestCase):
             preflight_authenticated([planned], set(), client)
 
     def test_authenticated_verification_requires_the_exact_publisher(self):
-        planned = PlannedCrate("opendal-core", "core/core")
+        planned = PlannedCrate("opendal-core", "rust/core")
         unexpected = {
             **expected_config(planned.name),
             "environment": "other",
@@ -312,8 +312,8 @@ class BootstrapTest(unittest.TestCase):
             verify_authenticated([planned], client)
 
     def test_apply_preflights_the_complete_plan_before_reconciling(self):
-        candidate = PlannedCrate("opendal-service-new", "core/services/new")
-        established = PlannedCrate("opendal-core", "core/core")
+        candidate = PlannedCrate("opendal-service-new", "rust/services/new")
+        established = PlannedCrate("opendal-core", "rust/core")
         packages = [candidate, established]
         client = object()
         calls = []
@@ -356,7 +356,7 @@ class BootstrapTest(unittest.TestCase):
         self.assertEqual(calls[2][1], packages)
 
     def test_apply_does_not_mutate_when_authenticated_preflight_fails(self):
-        candidate = PlannedCrate("opendal-service-new", "core/services/new")
+        candidate = PlannedCrate("opendal-service-new", "rust/services/new")
         args = argparse.Namespace(project_dir=Path(), registry_url="registry")
 
         with (
@@ -384,7 +384,7 @@ class BootstrapTest(unittest.TestCase):
         verify.assert_not_called()
 
     def test_missing_crate_is_created_configured_and_restricted(self):
-        planned = PlannedCrate("opendal-service-new", "core/services/new")
+        planned = PlannedCrate("opendal-service-new", "rust/services/new")
         client = FakeClient(planned.name)
 
         def publish(project_dir, package, token):
@@ -410,7 +410,7 @@ class BootstrapTest(unittest.TestCase):
         self.assertEqual(client.restricted, 1)
 
     def test_partial_placeholder_resumes_without_republishing(self):
-        planned = PlannedCrate("opendal-service-new", "core/services/new")
+        planned = PlannedCrate("opendal-service-new", "rust/services/new")
         client = FakeClient(
             planned.name,
             metadata(planned.name, version=PLACEHOLDER_VERSION),
@@ -432,7 +432,7 @@ class BootstrapTest(unittest.TestCase):
         )
 
     def test_ready_placeholder_is_a_noop(self):
-        planned = PlannedCrate("opendal-service-new", "core/services/new")
+        planned = PlannedCrate("opendal-service-new", "rust/services/new")
         client = FakeClient(
             planned.name,
             metadata(
@@ -451,7 +451,7 @@ class BootstrapTest(unittest.TestCase):
         self.assertEqual(client.restricted, 0)
 
     def test_established_crate_is_never_migrated(self):
-        planned = PlannedCrate("opendal-core", "core/core")
+        planned = PlannedCrate("opendal-core", "rust/core")
         client = FakeClient(planned.name, metadata(planned.name))
 
         with (
@@ -464,7 +464,7 @@ class BootstrapTest(unittest.TestCase):
         self.assertEqual(client.restricted, 0)
 
     def test_unexpected_publisher_fails_closed(self):
-        planned = PlannedCrate("opendal-core", "core/core")
+        planned = PlannedCrate("opendal-core", "rust/core")
         unexpected = {
             **expected_config(planned.name),
             "workflow_filename": "other.yml",

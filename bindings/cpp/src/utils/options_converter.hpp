@@ -36,5 +36,9 @@ ffi::options::FfiWriteOptions ToFfiOptions(const WriteOptions &options);
 ffi::options::FfiCopyOptions ToFfiOptions(const CopyOptions &options);
 ffi::options::FfiRenameOptions ToFfiOptions(const RenameOptions &options);
 ffi::options::FfiDeleterOptions ToFfiOptions(const DeleterOptions &options);
+ffi::options::FfiRestoreOptions ToFfiOptions(const RestoreOptions &options);
+ffi::options::FfiComposeSourceOptions ToFfiOptions(
+    const ComposeSourceOptions &options);
+ffi::options::FfiComposeOptions ToFfiOptions(const ComposeOptions &options);
 
 }  // namespace opendal::utils

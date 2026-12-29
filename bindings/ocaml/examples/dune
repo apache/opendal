@@ -15,8 +15,8 @@
 ; specific language governing permissions and limitations
 ; under the License.
 
-(executable
- (name getting_started)
+(executables
+ (names getting_started s3)
  (libraries opendal))
 
 (rule

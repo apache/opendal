@@ -54,9 +54,9 @@ pub struct RestoreOptions {
 
 impl From<RestoreOptions> for opendal::options::RestoreOptions {
     fn from(value: RestoreOptions) -> Self {
-        Self {
-            version: value.version,
-            if_not_exists: value.if_not_exists.unwrap_or_default(),
-        }
+        let mut options = Self::default();
+        options.version = value.version;
+        options.if_not_exists = value.if_not_exists.unwrap_or_default();
+        options
     }
 }

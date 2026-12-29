@@ -163,6 +163,28 @@ pub struct CopyOptions {
     /// a best-effort basis. Stat the destination to verify the stored value.
     pub content_language: Option<String>,
 
+    /// Request the destination's Content-Disposition when replacing metadata.
+    ///
+    /// Use a value such as `inline` or `attachment; filename="report.pdf"`.
+    /// Requires `replaceMetadata`. The service applies this field on
+    /// a best-effort basis. Stat the destination to verify the stored value.
+    pub content_disposition: Option<String>,
+
+    /// Request the destination's Content-Encoding when replacing metadata.
+    ///
+    /// Use a value such as `gzip` or `br`. OpenDAL does not encode the copied
+    /// bytes; the value describes the encoding the source content already has.
+    /// Requires `replaceMetadata`. The service applies this field on
+    /// a best-effort basis. Stat the destination to verify the stored value.
+    pub content_encoding: Option<String>,
+
+    /// Request the destination's Cache-Control when replacing metadata.
+    ///
+    /// Use a value such as `max-age=3600` or `no-store`.
+    /// Requires `replaceMetadata`. The service applies this field on
+    /// a best-effort basis. Stat the destination to verify the stored value.
+    pub cache_control: Option<String>,
+
     /// Asserted complete content length of the source object.
     ///
     /// OpenDAL may trust this value without reading source metadata. It can use
@@ -211,31 +233,34 @@ impl TryFrom<CopyOptions> for opendal::options::CopyOptions {
     type Error = napi::Error;
 
     fn try_from(value: CopyOptions) -> napi::Result<Self> {
-        Ok(Self {
-            if_not_exists: value.if_not_exists.unwrap_or_default(),
-            if_match: value.if_match,
-            if_none_match: value.if_none_match,
-            if_version_match: value.if_version_match,
-            if_version_not_match: value.if_version_not_match,
-            if_not_changed: value.if_not_changed.map(super::MetadataArg::into_inner),
-            source_version: value.source_version,
-            replace_metadata: value.replace_metadata.unwrap_or_default(),
-            user_metadata: value.user_metadata,
-            content_type: value.content_type,
-            content_language: value.content_language,
-            source_content_length_hint: value
-                .source_content_length_hint
-                .map(|v| super::bigint_to_u64(&v, "sourceContentLengthHint"))
-                .transpose()?,
-            concurrent: value
-                .concurrent
-                .map(|v| crate::validate::parse_count(v, "concurrent", 0))
-                .transpose()?
-                .unwrap_or_default(),
-            chunk: value
-                .chunk
-                .map(|v| super::bigint_to_usize(&v, "chunk"))
-                .transpose()?,
-        })
+        let mut options = Self::default();
+        options.if_not_exists = value.if_not_exists.unwrap_or_default();
+        options.if_match = value.if_match;
+        options.if_none_match = value.if_none_match;
+        options.if_version_match = value.if_version_match;
+        options.if_version_not_match = value.if_version_not_match;
+        options.if_not_changed = value.if_not_changed.map(super::MetadataArg::into_inner);
+        options.source_version = value.source_version;
+        options.replace_metadata = value.replace_metadata.unwrap_or_default();
+        options.user_metadata = value.user_metadata;
+        options.content_type = value.content_type;
+        options.content_language = value.content_language;
+        options.content_disposition = value.content_disposition;
+        options.content_encoding = value.content_encoding;
+        options.cache_control = value.cache_control;
+        options.source_content_length_hint = value
+            .source_content_length_hint
+            .map(|v| super::bigint_to_u64(&v, "sourceContentLengthHint"))
+            .transpose()?;
+        options.concurrent = value
+            .concurrent
+            .map(|v| crate::validate::parse_count(v, "concurrent", 0))
+            .transpose()?
+            .unwrap_or_default();
+        options.chunk = value
+            .chunk
+            .map(|v| super::bigint_to_usize(&v, "chunk"))
+            .transpose()?;
+        Ok(options)
     }
 }

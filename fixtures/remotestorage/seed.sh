@@ -45,7 +45,7 @@ put() {
     "$endpoint$(encode "$root$rel")"
 }
 
-cd "$(dirname "$0")/../../core/tests/data"
+cd "$(dirname "$0")/../../rust/opendal/tests/data"
 for file in normal_file.txt "special_file  !@#\$%^&()_+-=;',.txt"; do
   put "$file" "$file"
 done

@@ -94,15 +94,14 @@ fn format_object_attributes(meta: &opendal::Metadata) -> Attributes {
 }
 
 fn format_reader_options(options: &GetOptions, content_length_hint: Option<u64>) -> ReaderOptions {
-    ReaderOptions {
-        version: options.version.clone(),
-        if_match: options.if_match.clone(),
-        if_none_match: options.if_none_match.clone(),
-        if_modified_since: options.if_modified_since.and_then(datetime_to_timestamp),
-        if_unmodified_since: options.if_unmodified_since.and_then(datetime_to_timestamp),
-        content_length_hint,
-        ..Default::default()
-    }
+    let mut opts = ReaderOptions::default();
+    opts.version = options.version.clone();
+    opts.if_match = options.if_match.clone();
+    opts.if_none_match = options.if_none_match.clone();
+    opts.if_modified_since = options.if_modified_since.and_then(datetime_to_timestamp);
+    opts.if_unmodified_since = options.if_unmodified_since.and_then(datetime_to_timestamp);
+    opts.content_length_hint = content_length_hint;
+    opts
 }
 
 fn format_read_range(range: Option<&GetRange>, size: u64) -> opendal::Result<Range<u64>> {
@@ -352,10 +351,8 @@ impl OpendalStore {
                     // Use the current metadata to identify the failed condition
                     // when the caller supplied both classes.
                     let raw_location = percent_decode_path(location.as_ref());
-                    let stat_options = StatOptions {
-                        version: options.version.clone(),
-                        ..Default::default()
-                    };
+                    let mut stat_options = StatOptions::default();
+                    stat_options.version = options.version.clone();
                     self.inner
                         .stat_options(&raw_location, stat_options)
                         .into_send()
@@ -495,26 +492,24 @@ impl OpendalStore {
         let capability = self.info.capability();
         // Forward only preconditions supported natively by stat; evaluate any
         // remaining preconditions locally against the fetched metadata.
-        let stat_options = StatOptions {
-            version: options.version.clone(),
-            if_match: capability
-                .stat_with_if_match()
-                .then(|| options.if_match.clone())
-                .flatten(),
-            if_none_match: capability
-                .stat_with_if_none_match()
-                .then(|| options.if_none_match.clone())
-                .flatten(),
-            if_modified_since: capability
-                .stat_with_if_modified_since()
-                .then(|| options.if_modified_since.and_then(datetime_to_timestamp))
-                .flatten(),
-            if_unmodified_since: capability
-                .stat_with_if_unmodified_since()
-                .then(|| options.if_unmodified_since.and_then(datetime_to_timestamp))
-                .flatten(),
-            ..Default::default()
-        };
+        let mut stat_options = StatOptions::default();
+        stat_options.version = options.version.clone();
+        stat_options.if_match = capability
+            .stat_with_if_match()
+            .then(|| options.if_match.clone())
+            .flatten();
+        stat_options.if_none_match = capability
+            .stat_with_if_none_match()
+            .then(|| options.if_none_match.clone())
+            .flatten();
+        stat_options.if_modified_since = capability
+            .stat_with_if_modified_since()
+            .then(|| options.if_modified_since.and_then(datetime_to_timestamp))
+            .flatten();
+        stat_options.if_unmodified_since = capability
+            .stat_with_if_unmodified_since()
+            .then(|| options.if_unmodified_since.and_then(datetime_to_timestamp))
+            .flatten();
         let check_locally = (options.if_match.is_some() && stat_options.if_match.is_none())
             || (options.if_none_match.is_some() && stat_options.if_none_match.is_none())
             || (options.if_modified_since.is_some() && stat_options.if_modified_since.is_none())
@@ -560,27 +555,25 @@ impl OpendalStore {
             });
         }
 
-        let reader_options = ReaderOptions {
-            version: options.version.clone(),
-            if_match: capability
-                .read_with_if_match()
-                .then(|| options.if_match.clone())
-                .flatten(),
-            if_none_match: capability
-                .read_with_if_none_match()
-                .then(|| options.if_none_match.clone())
-                .flatten(),
-            if_modified_since: capability
-                .read_with_if_modified_since()
-                .then(|| options.if_modified_since.and_then(datetime_to_timestamp))
-                .flatten(),
-            if_unmodified_since: capability
-                .read_with_if_unmodified_since()
-                .then(|| options.if_unmodified_since.and_then(datetime_to_timestamp))
-                .flatten(),
-            content_length_hint: Some(meta.size),
-            ..Default::default()
-        };
+        let mut reader_options = ReaderOptions::default();
+        reader_options.version = options.version.clone();
+        reader_options.if_match = capability
+            .read_with_if_match()
+            .then(|| options.if_match.clone())
+            .flatten();
+        reader_options.if_none_match = capability
+            .read_with_if_none_match()
+            .then(|| options.if_none_match.clone())
+            .flatten();
+        reader_options.if_modified_since = capability
+            .read_with_if_modified_since()
+            .then(|| options.if_modified_since.and_then(datetime_to_timestamp))
+            .flatten();
+        reader_options.if_unmodified_since = capability
+            .read_with_if_unmodified_since()
+            .then(|| options.if_unmodified_since.and_then(datetime_to_timestamp))
+            .flatten();
+        reader_options.content_length_hint = Some(meta.size);
         let reader = self
             .inner
             .reader_options(raw_location, reader_options)
@@ -815,11 +808,9 @@ impl ObjectStore for OpendalStore {
         location: &Path,
         opts: PutMultipartOptions,
     ) -> object_store::Result<Box<dyn MultipartUpload>> {
-        let mut options = opendal::options::WriteOptions {
-            concurrent: self.multipart_concurrency,
-            chunk: self.multipart_chunk_size,
-            ..Default::default()
-        };
+        let mut options = opendal::options::WriteOptions::default();
+        options.concurrent = self.multipart_concurrency;
+        options.chunk = self.multipart_chunk_size;
 
         // Collect user metadata separately to handle multiple entries
         let mut user_metadata = HashMap::new();
@@ -924,7 +915,6 @@ impl ObjectStore for OpendalStore {
             .inner
             .reader_with(&raw_location)
             .concurrent(DEFAULT_CONCURRENT)
-            .gap(self.get_ranges_gap)
             .into_send()
             .await
             .map_err(|err| format_object_store_error(err, location.as_ref()))?;
@@ -932,7 +922,12 @@ impl ObjectStore for OpendalStore {
         // Avoid a stat for normal ranges. An over-EOF fetch can fail either
         // range validation or OpenDAL's short-read check, so normalize and
         // retry only when the object size changes the requested ranges.
-        let buffers = match reader.fetch(ranges.to_vec()).into_send().await {
+        let buffers = match reader
+            .fetch_with(ranges.to_vec())
+            .gap(self.get_ranges_gap)
+            .into_send()
+            .await
+        {
             Ok(buffers) => buffers,
             Err(err)
                 if matches!(
@@ -963,7 +958,8 @@ impl ObjectStore for OpendalStore {
                     return Err(format_object_store_error(err, location.as_ref()));
                 }
                 reader
-                    .fetch(normalized_ranges)
+                    .fetch_with(normalized_ranges)
+                    .gap(self.get_ranges_gap)
                     .into_send()
                     .await
                     .map_err(|err| format_object_store_error(err, location.as_ref()))?
@@ -2351,7 +2347,10 @@ mod tests {
     async fn test_local_object_store_rejects_explicit_write_attributes() -> anyhow::Result<()> {
         let root = tempfile::tempdir()?;
         let local = object_store::local::LocalFileSystem::new_with_prefix(root.path())?;
-        let op = Operator::new(crate::ObjectStoreBuilder::new(Arc::new(local)))?;
+        // Clear the minimum so that the small parts below use a multipart upload.
+        let layer =
+            opendal::layers::CapabilityOverrideLayer::from_overrides("write_multi_min_size=none")?;
+        let op = Operator::new(crate::ObjectStoreBuilder::new(Arc::new(local)))?.layer(layer);
         let store = OpendalStore::new(op);
 
         for multipart in [false, true] {
@@ -2596,12 +2595,11 @@ mod tests {
         let path: Path = "data/delayed-second-part.txt".into();
         let mut upload = object_store.put_multipart(&path).await.unwrap();
 
-        let part1 = upload.put_part(Bytes::from_static(b"A").into());
+        let mut part1 = upload.put_part(Bytes::from_static(b"A").into());
         let part2 = upload.put_part(Bytes::from_static(b"B").into());
 
         // Awaiting the first part must not wait for the second part's slow
         // write: a single poll finishes part 1 while part 2 is still queued.
-        let mut part1 = Box::pin(part1);
         assert!(matches!(
             poll_once(part1.as_mut()),
             std::task::Poll::Ready(Ok(()))
@@ -3102,11 +3100,6 @@ mod tests {
         }
     }
 
-    /// A layer that controls list metadata and counts stat calls.
-    ///
-    /// `Missing` lists files without `last_modified`, `etag`, or a known
-    /// size, like an incomplete list entry. `Complete` provides the full
-    /// metadata in list, so the store must not issue a stat for those entries.
     #[tokio::test]
     async fn test_get_ranges_gap_configuration() {
         use std::sync::Mutex as StdMutex;
@@ -3158,6 +3151,22 @@ mod tests {
                 BytesRange::new(15, Some(2)),
             ]
         );
+
+        read_ranges.lock().unwrap().clear();
+        let result = store
+            .clone()
+            .with_get_ranges_gap(0)
+            .get_ranges(&location, &[0..4, 15..20])
+            .await
+            .unwrap();
+        assert_eq!(
+            result,
+            [Bytes::from_static(b"0123"), Bytes::from_static(b"fgh")]
+        );
+        let actual = read_ranges.lock().unwrap().clone();
+        assert!(actual.contains(&BytesRange::new(15, Some(5))));
+        assert!(actual.contains(&BytesRange::new(15, Some(3))));
+        assert!(!actual.contains(&BytesRange::new(0, Some(18))));
 
         read_ranges.lock().unwrap().clear();
         store

@@ -26,7 +26,7 @@ on:
   push:
     branches: [main]
     paths:
-      - scripts/label.py
+      - dev/scripts/label.py
       - website/data/services.json
       - bindings/**
       - integrations/**
@@ -52,7 +52,7 @@ jobs:
       - name: Create missing repository labels
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/label.py sync
+        run: python3 dev/scripts/label.py sync
 
   resolve:
     if: >-
@@ -78,7 +78,7 @@ jobs:
         id: resolve
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/label.py resolve
+        run: python3 dev/scripts/label.py resolve
 
   classify:
     needs: resolve
@@ -110,7 +110,7 @@ jobs:
           PR_NUMBER: ${{ needs.resolve.outputs.pr_number }}
         run: |
           if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then
-            python3 scripts/label.py pr "$PR_NUMBER" --apply
+            python3 dev/scripts/label.py pr "$PR_NUMBER" --apply
           else
-            python3 scripts/label.py event --apply
+            python3 dev/scripts/label.py event --apply
           fi

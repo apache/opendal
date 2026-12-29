@@ -103,7 +103,10 @@ Download the script from the RC tag into the release candidate directory:
 
 ```shell
 cd opendal-dist-${release_version}
-curl --silent --show-error --location https://github.com/apache/opendal/raw/v${release_version}/scripts/verify.py --output verify.py
+tag_url="https://github.com/apache/opendal/raw/v${release_version}"
+# Older tags keep the verifier under scripts/.
+curl -fsSL "$tag_url/dev/scripts/verify.py" -o verify.py ||
+  curl -fsSL "$tag_url/scripts/verify.py" -o verify.py || exit 1
 ```
 
 The script verifies the detached signature and SHA-512 sidecars for every OpenDAL
@@ -156,7 +159,7 @@ Start building opendal java binding
 Unpack each release candidate source package, such as `apache-opendal-core-0.55.0-src.tar.gz` or `apache-opendal-bindings-java-0.48.2-src.tar.gz`, and verify the following:
 
 - Package layout matches the package being released.
-- Required repository-local dependencies are included. For example, binding and integration packages include `core`.
+- Required repository-local dependencies are included. For example, binding and integration packages include `rust`.
 - LICENSE and NOTICE files are present and correct.
 - Source packages contain no unexpected binary files.
 - Source files include ASF license headers where required.

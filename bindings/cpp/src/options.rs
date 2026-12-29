@@ -62,6 +62,14 @@ pub mod ffi {
         end: u64,
     }
 
+    /// Identity fields carried from a C++ `Metadata` snapshot for
+    /// `if_not_changed` conditions.
+    struct OptionalMetadataCondition {
+        has_value: bool,
+        version: OptionalString,
+        etag: OptionalString,
+    }
+
     struct FfiListOptions {
         limit: OptionalUsize,
         start_after: OptionalString,
@@ -96,7 +104,6 @@ pub mod ffi {
         content_length_hint: OptionalU64,
         concurrent: usize,
         chunk: OptionalUsize,
-        gap: OptionalUsize,
         override_content_type: OptionalString,
         override_cache_control: OptionalString,
         override_content_disposition: OptionalString,
@@ -111,7 +118,6 @@ pub mod ffi {
         content_length_hint: OptionalU64,
         concurrent: usize,
         chunk: OptionalUsize,
-        gap: OptionalUsize,
         prefetch: usize,
     }
 
@@ -146,6 +152,32 @@ pub mod ffi {
     struct FfiDeleterOptions {
         concurrent: usize,
     }
+
+    struct FfiRestoreOptions {
+        version: OptionalString,
+        if_not_exists: bool,
+    }
+
+    struct FfiComposeSourceOptions {
+        version: OptionalString,
+        if_match: OptionalString,
+        if_not_changed: OptionalMetadataCondition,
+    }
+
+    struct FfiComposeOptions {
+        cache_control: OptionalString,
+        content_type: OptionalString,
+        content_disposition: OptionalString,
+        content_encoding: OptionalString,
+        user_metadata: OptionalStringMap,
+        if_match: OptionalString,
+        if_none_match: OptionalString,
+        if_version_match: OptionalString,
+        if_version_not_match: OptionalString,
+        if_not_exists: bool,
+        if_not_changed: OptionalMetadataCondition,
+        concurrent: usize,
+    }
 }
 
 fn optional_string(v: ffi::OptionalString) -> Option<String> {
@@ -160,17 +192,23 @@ fn optional_u64(v: ffi::OptionalU64) -> Option<u64> {
     v.has_value.then_some(v.value)
 }
 
-fn optional_timestamp(
-    v: ffi::OptionalTimestamp,
-) -> opendal::Result<Option<opendal::raw::Timestamp>> {
-    if v.has_value {
-        Ok(Some(opendal::raw::Timestamp::new(
-            v.seconds,
-            v.nanoseconds as i32,
-        )?))
-    } else {
-        Ok(None)
+fn optional_timestamp(v: ffi::OptionalTimestamp) -> opendal::Result<Option<opendal::Timestamp>> {
+    if !v.has_value {
+        return Ok(None);
     }
+    let second = v.seconds;
+    let nanosecond = v.nanoseconds as i32;
+    opendal::Timestamp::new(second, nanosecond)
+        .map(Some)
+        .map_err(|err| {
+            opendal::Error::new(
+                opendal::ErrorKind::Unexpected,
+                format!(
+                    "create timestamp from '{second}' seconds and '{nanosecond}' nanoseconds failed"
+                ),
+            )
+            .set_source(err)
+        })
 }
 
 fn optional_string_map(
@@ -193,18 +231,32 @@ fn bytes_range(v: ffi::FfiBytesRange) -> opendal::BytesRange {
     }
 }
 
+fn optional_metadata_condition(v: ffi::OptionalMetadataCondition) -> Option<opendal::Metadata> {
+    if !v.has_value {
+        return None;
+    }
+    // Conditional operations use only the version and ETag from the snapshot.
+    let mut builder = opendal::MetadataBuilder::unknown();
+    if let Some(version) = optional_string(v.version) {
+        builder.version(version);
+    }
+    if let Some(etag) = optional_string(v.etag) {
+        builder.etag(etag);
+    }
+    Some(builder.build())
+}
+
 impl From<ffi::FfiListOptions> for opendal::options::ListOptions {
     fn from(opts: ffi::FfiListOptions) -> Self {
-        Self {
-            limit: optional_usize(opts.limit),
-            start_after: optional_string(opts.start_after),
-            recursive: opts.recursive,
-            versions: opts.versions,
-            deleted: opts.deleted,
-            // Not exposed in C++ yet:
-            // - `glob`
-            ..Default::default()
-        }
+        let mut options = Self::default();
+        options.limit = optional_usize(opts.limit);
+        options.start_after = optional_string(opts.start_after);
+        options.recursive = opts.recursive;
+        options.versions = opts.versions;
+        options.deleted = opts.deleted;
+        // Not exposed in C++ yet:
+        // - `glob`
+        options
     }
 }
 
@@ -212,37 +264,35 @@ impl TryFrom<ffi::FfiStatOptions> for opendal::options::StatOptions {
     type Error = opendal::Error;
 
     fn try_from(opts: ffi::FfiStatOptions) -> Result<Self, Self::Error> {
-        Ok(Self {
-            version: optional_string(opts.version),
-            if_match: optional_string(opts.if_match),
-            if_none_match: optional_string(opts.if_none_match),
-            if_modified_since: optional_timestamp(opts.if_modified_since)?,
-            if_unmodified_since: optional_timestamp(opts.if_unmodified_since)?,
-            override_content_type: optional_string(opts.override_content_type),
-            override_cache_control: optional_string(opts.override_cache_control),
-            override_content_disposition: optional_string(opts.override_content_disposition),
-            // Not exposed in C++ yet:
-            // - `if_version_match`
-            // - `if_version_not_match`
-            // - `checksum`
-            ..Default::default()
-        })
+        let mut options = Self::default();
+        options.version = optional_string(opts.version);
+        options.if_match = optional_string(opts.if_match);
+        options.if_none_match = optional_string(opts.if_none_match);
+        options.if_modified_since = optional_timestamp(opts.if_modified_since)?;
+        options.if_unmodified_since = optional_timestamp(opts.if_unmodified_since)?;
+        options.override_content_type = optional_string(opts.override_content_type);
+        options.override_cache_control = optional_string(opts.override_cache_control);
+        options.override_content_disposition = optional_string(opts.override_content_disposition);
+        // Not exposed in C++ yet:
+        // - `if_version_match`
+        // - `if_version_not_match`
+        // - `checksum`
+        Ok(options)
     }
 }
 
 impl From<ffi::FfiDeleteOptions> for opendal::options::DeleteOptions {
     fn from(opts: ffi::FfiDeleteOptions) -> Self {
-        Self {
-            version: optional_string(opts.version),
-            recursive: opts.recursive,
-            // Not exposed in C++ yet:
-            // - `if_match`
-            // - `if_none_match`
-            // - `if_version_match`
-            // - `if_version_not_match`
-            // - `if_not_changed`
-            ..Default::default()
-        }
+        let mut options = Self::default();
+        options.version = optional_string(opts.version);
+        options.recursive = opts.recursive;
+        // Not exposed in C++ yet:
+        // - `if_match`
+        // - `if_none_match`
+        // - `if_version_match`
+        // - `if_version_not_match`
+        // - `if_not_changed`
+        options
     }
 }
 
@@ -250,27 +300,25 @@ impl TryFrom<ffi::FfiReadOptions> for opendal::options::ReadOptions {
     type Error = opendal::Error;
 
     fn try_from(opts: ffi::FfiReadOptions) -> Result<Self, Self::Error> {
-        Ok(Self {
-            range: bytes_range(opts.range),
-            version: optional_string(opts.version),
-            if_match: optional_string(opts.if_match),
-            if_none_match: optional_string(opts.if_none_match),
-            if_modified_since: optional_timestamp(opts.if_modified_since)?,
-            if_unmodified_since: optional_timestamp(opts.if_unmodified_since)?,
-            content_length_hint: optional_u64(opts.content_length_hint),
-            concurrent: opts.concurrent,
-            chunk: optional_usize(opts.chunk),
-            gap: optional_usize(opts.gap),
-            override_content_type: optional_string(opts.override_content_type),
-            override_cache_control: optional_string(opts.override_cache_control),
-            override_content_disposition: optional_string(opts.override_content_disposition),
-            // Not exposed in C++ yet:
-            // - `limit`
-            // - `if_version_match`
-            // - `if_version_not_match`
-            // - `checksum`
-            ..Default::default()
-        })
+        let mut options = Self::default();
+        options.range = bytes_range(opts.range);
+        options.version = optional_string(opts.version);
+        options.if_match = optional_string(opts.if_match);
+        options.if_none_match = optional_string(opts.if_none_match);
+        options.if_modified_since = optional_timestamp(opts.if_modified_since)?;
+        options.if_unmodified_since = optional_timestamp(opts.if_unmodified_since)?;
+        options.content_length_hint = optional_u64(opts.content_length_hint);
+        options.concurrent = opts.concurrent;
+        options.chunk = optional_usize(opts.chunk);
+        options.override_content_type = optional_string(opts.override_content_type);
+        options.override_cache_control = optional_string(opts.override_cache_control);
+        options.override_content_disposition = optional_string(opts.override_content_disposition);
+        // Not exposed in C++ yet:
+        // - `limit`
+        // - `if_version_match`
+        // - `if_version_not_match`
+        // - `checksum`
+        Ok(options)
     }
 }
 
@@ -278,87 +326,124 @@ impl TryFrom<ffi::FfiReaderOptions> for opendal::options::ReaderOptions {
     type Error = opendal::Error;
 
     fn try_from(opts: ffi::FfiReaderOptions) -> Result<Self, Self::Error> {
-        Ok(Self {
-            version: optional_string(opts.version),
-            if_match: optional_string(opts.if_match),
-            if_none_match: optional_string(opts.if_none_match),
-            if_modified_since: optional_timestamp(opts.if_modified_since)?,
-            if_unmodified_since: optional_timestamp(opts.if_unmodified_since)?,
-            content_length_hint: optional_u64(opts.content_length_hint),
-            concurrent: opts.concurrent,
-            chunk: optional_usize(opts.chunk),
-            gap: optional_usize(opts.gap),
-            prefetch: opts.prefetch,
-            // Not exposed in C++ yet:
-            // - `if_version_match`
-            // - `if_version_not_match`
-            // - `checksum`
-            ..Default::default()
-        })
+        let mut options = Self::default();
+        options.version = optional_string(opts.version);
+        options.if_match = optional_string(opts.if_match);
+        options.if_none_match = optional_string(opts.if_none_match);
+        options.if_modified_since = optional_timestamp(opts.if_modified_since)?;
+        options.if_unmodified_since = optional_timestamp(opts.if_unmodified_since)?;
+        options.content_length_hint = optional_u64(opts.content_length_hint);
+        options.concurrent = opts.concurrent;
+        options.chunk = optional_usize(opts.chunk);
+        options.prefetch = opts.prefetch;
+        // Not exposed in C++ yet:
+        // - `if_version_match`
+        // - `if_version_not_match`
+        // - `checksum`
+        Ok(options)
     }
 }
 
 impl From<ffi::FfiWriteOptions> for opendal::options::WriteOptions {
     fn from(opts: ffi::FfiWriteOptions) -> Self {
-        Self {
-            append: opts.append,
-            cache_control: optional_string(opts.cache_control),
-            content_type: optional_string(opts.content_type),
-            content_disposition: optional_string(opts.content_disposition),
-            content_encoding: optional_string(opts.content_encoding),
-            user_metadata: optional_string_map(opts.user_metadata),
-            if_match: optional_string(opts.if_match),
-            if_none_match: optional_string(opts.if_none_match),
-            if_not_exists: opts.if_not_exists,
-            concurrent: opts.concurrent,
-            chunk: optional_usize(opts.chunk),
-            // Not exposed in C++ yet:
-            // - `content_language`
-            // - `expires`
-            // - `if_version_match`
-            // - `if_version_not_match`
-            // - `if_not_changed`
-            // - `checksum`
-            ..Default::default()
-        }
+        let mut options = Self::default();
+        options.append = opts.append;
+        options.cache_control = optional_string(opts.cache_control);
+        options.content_type = optional_string(opts.content_type);
+        options.content_disposition = optional_string(opts.content_disposition);
+        options.content_encoding = optional_string(opts.content_encoding);
+        options.user_metadata = optional_string_map(opts.user_metadata);
+        options.if_match = optional_string(opts.if_match);
+        options.if_none_match = optional_string(opts.if_none_match);
+        options.if_not_exists = opts.if_not_exists;
+        options.concurrent = opts.concurrent;
+        options.chunk = optional_usize(opts.chunk);
+        // Not exposed in C++ yet:
+        // - `content_language`
+        // - `expires`
+        // - `if_version_match`
+        // - `if_version_not_match`
+        // - `if_not_changed`
+        // - `checksum`
+        options
     }
 }
 
 impl From<ffi::FfiCopyOptions> for opendal::options::CopyOptions {
     fn from(opts: ffi::FfiCopyOptions) -> Self {
-        Self {
-            if_not_exists: opts.if_not_exists,
-            if_match: optional_string(opts.if_match),
-            source_version: optional_string(opts.source_version),
-            source_content_length_hint: optional_u64(opts.source_content_length_hint),
-            concurrent: opts.concurrent,
-            chunk: optional_usize(opts.chunk),
-            replace_metadata: opts.replace_metadata,
-            // Not exposed in C++ yet:
-            // - `if_none_match`
-            // - `if_version_match`
-            // - `if_version_not_match`
-            // - `if_not_changed`
-            // - `user_metadata`
-            // - `content_type`
-            // - `content_language`
-            ..Default::default()
-        }
+        let mut options = Self::default();
+        options.if_not_exists = opts.if_not_exists;
+        options.if_match = optional_string(opts.if_match);
+        options.source_version = optional_string(opts.source_version);
+        options.source_content_length_hint = optional_u64(opts.source_content_length_hint);
+        options.concurrent = opts.concurrent;
+        options.chunk = optional_usize(opts.chunk);
+        options.replace_metadata = opts.replace_metadata;
+        // Not exposed in C++ yet:
+        // - `if_none_match`
+        // - `if_version_match`
+        // - `if_version_not_match`
+        // - `if_not_changed`
+        // - `user_metadata`
+        // - `content_type`
+        // - `content_language`
+        // - `content_disposition`
+        // - `content_encoding`
+        // - `cache_control`
+        options
     }
 }
 
 impl From<ffi::FfiRenameOptions> for opendal::options::RenameOptions {
     fn from(opts: ffi::FfiRenameOptions) -> Self {
-        Self {
-            if_not_exists: opts.if_not_exists,
-        }
+        let mut options = Self::default();
+        options.if_not_exists = opts.if_not_exists;
+        options
     }
 }
 
 impl From<ffi::FfiDeleterOptions> for opendal::options::DeleterOptions {
     fn from(opts: ffi::FfiDeleterOptions) -> Self {
-        Self {
-            concurrent: opts.concurrent,
-        }
+        let mut options = Self::default();
+        options.concurrent = opts.concurrent;
+        options
+    }
+}
+
+impl From<ffi::FfiRestoreOptions> for opendal::options::RestoreOptions {
+    fn from(opts: ffi::FfiRestoreOptions) -> Self {
+        let mut options = Self::default();
+        options.version = optional_string(opts.version);
+        options.if_not_exists = opts.if_not_exists;
+        options
+    }
+}
+
+impl From<ffi::FfiComposeSourceOptions> for opendal::options::ComposeSourceOptions {
+    fn from(opts: ffi::FfiComposeSourceOptions) -> Self {
+        let mut options = Self::default();
+        options.version = optional_string(opts.version);
+        options.if_match = optional_string(opts.if_match);
+        options.if_not_changed = optional_metadata_condition(opts.if_not_changed);
+        options
+    }
+}
+
+impl From<ffi::FfiComposeOptions> for opendal::options::ComposeOptions {
+    fn from(opts: ffi::FfiComposeOptions) -> Self {
+        let mut options = Self::default();
+        options.cache_control = optional_string(opts.cache_control);
+        options.content_type = optional_string(opts.content_type);
+        options.content_disposition = optional_string(opts.content_disposition);
+        options.content_encoding = optional_string(opts.content_encoding);
+        options.user_metadata = optional_string_map(opts.user_metadata);
+        options.if_match = optional_string(opts.if_match);
+        options.if_none_match = optional_string(opts.if_none_match);
+        options.if_version_match = optional_string(opts.if_version_match);
+        options.if_version_not_match = optional_string(opts.if_version_not_match);
+        options.if_not_exists = opts.if_not_exists;
+        options.if_not_changed = optional_metadata_condition(opts.if_not_changed);
+        options.concurrent = opts.concurrent;
+        options
     }
 }

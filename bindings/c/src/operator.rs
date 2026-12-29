@@ -77,13 +77,9 @@ impl Drop for OperatorInner {
 ///
 /// \note The opendal_operator owns an async `opendal::Operator` together with
 /// the Tokio runtime handle used to drive its operations.
-///
-/// \remark You may use the field `ptr` to check whether this is a NULL
-/// operator.
 #[repr(C)]
 pub struct opendal_operator {
-    /// The pointer to the internal Rust operator state.
-    /// Only touch this on judging whether it is NULL.
+    /// Opaque operator state managed by OpenDAL.
     inner: *mut c_void,
 }
 
@@ -204,11 +200,12 @@ unsafe fn new_operator_result(
     }
 }
 
-/// \brief Construct an operator based on `scheme` and `options`
+/// \brief Construct an operator from a service scheme or storage URI.
 ///
-/// Pass service configuration and any `context.<name>.*`, `layers`, and
-/// `layer.<name>.*` options as key-value pairs from trusted sources. The linked
-/// library must include the selected service and configured providers.
+/// Use only trusted URIs and options. Entries in `options` override matching URI
+/// query keys. All other query settings still apply, including service,
+/// `context.<name>.*`, `layers`, and `layer.<name>.*` settings. The linked library
+/// must include the selected service and configured providers.
 ///
 /// The `layers` option lists layer names from inner to outer, separated by
 /// commas. This constructor appends the C binding's default retry and logging
@@ -217,12 +214,12 @@ unsafe fn new_operator_result(
 /// opendal_operator_new_with_layers() with `layers` set to NULL to use only
 /// the configured layers in addition to OpenDAL's core layers.
 ///
-/// @param scheme the service scheme you want to specify, e.g. "fs", "s3"
-/// @param options the pointer to the options for this operator, it could be NULL, which means no
-/// option is set
-/// @param op output pointer receiving the newly allocated `opendal_operator *` on success, or NULL on failure
+/// @param scheme A service scheme such as "s3" or a storage URI such as "s3://my-bucket".
+/// @param options Additional configuration, or NULL to pass no extra options.
+/// @param op Output pointer receiving the newly allocated `opendal_operator *` on success.
 /// @see opendal_operator_options
-/// @return NULL if construction succeeds, or an `opendal_error *` on failure.
+/// @return NULL on success. On failure, the function sets `*op` to NULL and
+/// returns an `opendal_error *`. Free the error with opendal_error_free().
 ///
 /// # Example
 ///
@@ -245,7 +242,7 @@ unsafe fn new_operator_result(
 ///
 /// # Safety
 ///
-/// `scheme` must be a valid nul-terminated C string and `op` must be a valid, aligned,
+/// `scheme` must be a non-null, NUL-terminated UTF-8 string and `op` must be a valid, aligned,
 /// writable pointer.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_new(
@@ -264,24 +261,26 @@ pub unsafe extern "C" fn opendal_operator_new(
     new_operator_result(build_operator(scheme, map), op)
 }
 
-/// \brief Construct an operator based on scheme, options, and explicit layers.
+/// \brief Construct an operator from a service scheme or storage URI with explicit layers.
 ///
-/// This constructor uses the same configuration options as
-/// opendal_operator_new(). It appends the layers in the C handle in insertion
-/// order, after any layers configured in `options`. Pass NULL for the C handle
-/// to keep only the configured layers and OpenDAL's core layers.
+/// As with opendal_operator_new(), use only trusted URIs and options. Entries
+/// in `options` override matching URI query keys. All other query settings still apply.
 ///
-/// This constructor omits the C binding's default retry and logging layers.
+/// This constructor appends layers from the C handle in insertion order after
+/// layers configured through the URI or options. It omits the C binding's
+/// default retry and logging layers. Pass NULL for the handle to keep only
+/// the configured layers and OpenDAL's core layers.
 ///
-/// @param scheme The service scheme.
-/// @param options The configuration options, or NULL to use defaults.
+/// @param scheme A service scheme such as "s3" or a storage URI such as "s3://my-bucket".
+/// @param options Additional configuration, or NULL to pass no extra options.
 /// @param layers The C layer handle, or NULL to append no explicit layers.
-/// @param op Output pointer receiving the newly allocated `opendal_operator *` on success, or NULL on failure.
-/// @return NULL if construction succeeds, or an `opendal_error *` on failure.
+/// @param op Output pointer receiving the newly allocated `opendal_operator *` on success.
+/// @return NULL on success. On failure, the function sets `*op` to NULL and
+/// returns an `opendal_error *`. Free the error with opendal_error_free().
 ///
 /// # Safety
 ///
-/// `scheme` must be a valid nul-terminated C string and `op` must be a valid, aligned,
+/// `scheme` must be a non-null, NUL-terminated UTF-8 string and `op` must be a valid, aligned,
 /// writable pointer.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_new_with_layers(
@@ -301,17 +300,14 @@ pub unsafe extern "C" fn opendal_operator_new_with_layers(
     new_operator_result(build_operator_with_layers(scheme, map, layers), op)
 }
 
-/// \brief Blocking write raw bytes to `path`.
+/// \brief Write bytes to `path` and block until the operation completes.
 ///
-/// Write the `bytes` into the `path` blocking by `op_ptr`.
-/// Error is NULL if successful, otherwise it contains the error code and error message.
+/// \note OpenDAL borrows `bytes` and its data only for the duration of the call.
+/// The caller retains ownership and may reuse or release both after it returns.
 ///
-/// \note It is important to notice that the `bytes` that is passes in will be consumed by this
-///       function. Therefore, you should not use the `bytes` after this function returns.
-///
-/// @param op The opendal_operator created previously
-/// @param path The designated path you want to write your bytes in
-/// @param bytes The opendal_byte typed bytes to be written
+/// @param op The operator to use.
+/// @param path The destination path.
+/// @param bytes A pointer to the opendal_bytes to write.
 /// @see opendal_operator
 /// @see opendal_bytes
 /// @see opendal_error
@@ -319,19 +315,12 @@ pub unsafe extern "C" fn opendal_operator_new_with_layers(
 ///
 /// # Example
 ///
-/// Following is an example
+/// Use an operator `op` that supports writes.
 /// ```C
-/// //...prepare your opendal_operator, named op for example
-///
-/// // prepare your data
-/// char* data = "Hello, World!";
-/// opendal_bytes bytes = opendal_bytes { .data = (uint8_t*)data, .len = 13 };
-///
-/// // now you can write!
-/// opendal_error *err = opendal_operator_write(op, "/testpath", bytes);
-///
-/// // Assert that this succeeds
-/// assert(err == NULL);
+/// uint8_t data[] = "Hello, World!";
+/// opendal_bytes bytes = { .data = data, .len = sizeof(data) - 1 };
+/// opendal_error *error = opendal_operator_write(op, "/testpath", &bytes);
+/// assert(error == NULL);
 /// ```
 ///
 /// # Safety
@@ -870,21 +859,14 @@ pub unsafe extern "C" fn opendal_operator_writer_with_cancel(
 ///
 /// # Example
 ///
-/// Following is an example
+/// Use an operator `op` that supports writes and deletes.
 /// ```C
-/// //...prepare your opendal_operator, named op for example
-///
-/// // prepare your data
-/// char* data = "Hello, World!";
-/// opendal_bytes bytes = opendal_bytes { .data = (uint8_t*)data, .len = 13 };
-/// opendal_error *error = opendal_operator_write(op, "/testpath", bytes);
-///
+/// uint8_t data[] = "Hello, World!";
+/// opendal_bytes bytes = { .data = data, .len = sizeof(data) - 1 };
+/// opendal_error *error = opendal_operator_write(op, "/testpath", &bytes);
 /// assert(error == NULL);
 ///
-/// // now you can delete!
-/// opendal_error *error = opendal_operator_delete(op, "/testpath");
-///
-/// // Assert that this succeeds
+/// error = opendal_operator_delete(op, "/testpath");
 /// assert(error == NULL);
 /// ```
 ///
@@ -1507,29 +1489,20 @@ pub unsafe extern "C" fn opendal_operator_create_dir_with_cancel(
 ///
 /// # Example
 ///
-/// Following is an example
+/// Use an operator `op` that supports writes and renames.
 /// ```C
-/// //...prepare your opendal_operator, named op for example
-///
-/// // prepare your data
-/// char* data = "Hello, World!";
-/// opendal_bytes bytes = opendal_bytes { .data = (uint8_t*)data, .len = 13 };
-/// opendal_error *error = opendal_operator_write(op, "/testpath", bytes);
-///
+/// uint8_t data[] = "Hello, World!";
+/// opendal_bytes bytes = { .data = data, .len = sizeof(data) - 1 };
+/// opendal_error *error = opendal_operator_write(op, "/testpath", &bytes);
 /// assert(error == NULL);
 ///
-/// // now you can rename!
-/// opendal_error *error = opendal_operator_rename(op, "/testpath", "/testpath2");
-///
-/// // Assert that this succeeds
+/// error = opendal_operator_rename(op, "/testpath", "/testpath2");
 /// assert(error == NULL);
 /// ```
 ///
 /// # Safety
 ///
-/// It is **safe** under the cases below
-/// * The memory pointed to by `path` must contain a valid nul terminator at the end of
-///   the string.
+/// * Both `src` and `dest` must point to valid nul-terminated strings.
 ///
 /// # Panic
 ///
@@ -1632,29 +1605,20 @@ pub unsafe extern "C" fn opendal_operator_rename_with_options_and_cancel(
 ///
 /// # Example
 ///
-/// Following is an example
+/// Use an operator `op` that supports writes and copies.
 /// ```C
-/// //...prepare your opendal_operator, named op for example
-///
-/// // prepare your data
-/// char* data = "Hello, World!";
-/// opendal_bytes bytes = opendal_bytes { .data = (uint8_t*)data, .len = 13 };
-/// opendal_error *error = opendal_operator_write(op, "/testpath", bytes);
-///
+/// uint8_t data[] = "Hello, World!";
+/// opendal_bytes bytes = { .data = data, .len = sizeof(data) - 1 };
+/// opendal_error *error = opendal_operator_write(op, "/testpath", &bytes);
 /// assert(error == NULL);
 ///
-/// // now you can rename!
-/// opendal_error *error = opendal_operator_copy(op, "/testpath", "/testpath2");
-///
-/// // Assert that this succeeds
+/// error = opendal_operator_copy(op, "/testpath", "/testpath2");
 /// assert(error == NULL);
 /// ```
 ///
 /// # Safety
 ///
-/// It is **safe** under the cases below
-/// * The memory pointed to by `path` must contain a valid nul terminator at the end of
-///   the string.
+/// * Both `src` and `dest` must point to valid nul-terminated strings.
 ///
 /// # Panic
 ///
@@ -1685,29 +1649,23 @@ pub unsafe extern "C" fn opendal_operator_copy(
 ///
 /// # Example
 ///
-/// Following is an example
+/// Use an operator `op` that supports writes and copies. This example assumes
+/// `/testpath2` does not exist. If the service cannot enforce `if_not_exists`,
+/// the copy returns `OPENDAL_UNSUPPORTED`.
 /// ```C
-/// //...prepare your opendal_operator, named op for example
-///
-/// // prepare your data
-/// char* data = "Hello, World!";
-/// opendal_bytes bytes = opendal_bytes { .data = (uint8_t*)data, .len = 13 };
-/// opendal_error *error = opendal_operator_write(op, "/testpath", bytes);
-///
+/// uint8_t data[] = "Hello, World!";
+/// opendal_bytes bytes = { .data = data, .len = sizeof(data) - 1 };
+/// opendal_error *error = opendal_operator_write(op, "/testpath", &bytes);
 /// assert(error == NULL);
 ///
-/// // prepare options
 /// opendal_copy_options *opts = opendal_copy_options_new();
 /// opendal_copy_options_set_if_not_exists(opts, true);
-///
-/// // now you can copy with options!
-/// opendal_error *error = opendal_operator_copy_with(op, "/testpath", "/testpath2", opts);
-///
-/// // Assert that this succeeds
-/// assert(error == NULL);
-///
-/// // remember to free the options
+/// error = opendal_operator_copy_with(op, "/testpath", "/testpath2", opts);
 /// opendal_copy_options_free(opts);
+/// if (error != NULL) {
+///     assert(error->code == OPENDAL_UNSUPPORTED);
+///     opendal_error_free(error);
+/// }
 /// ```
 ///
 /// # Safety

@@ -46,28 +46,13 @@ namespace OpenDAL.ServiceConfig
         [System.Obsolete("Please use SkipSignature instead of AllowAnonymous")]
         public bool? AllowAnonymous { get; init; }
         /// <summary>
-        /// Deprecated: OSS delete batch capability is enabled by default.
-        /// </summary>
-        [System.Obsolete("OSS delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints.")]
-        public long? BatchMaxOperations { get; init; }
-        /// <summary>
         /// Bucket for oss.
         /// </summary>
         public string? Bucket { get; init; }
         /// <summary>
-        /// Deprecated: OSS delete batch capability is enabled by default.
-        /// </summary>
-        [System.Obsolete("OSS delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints.")]
-        public long? DeleteMaxSize { get; init; }
-        /// <summary>
         /// Disable loading credentials from ambient sources. This removes the environment provider and the OSS profile, Alibaba Cloud shared credentials, Alibaba Cloud CLI config, and `ALIBABA_CLOUD_CREDENTIALS_URI` sources. Explicit access keys, OIDC options that are all set on the builder, and the `role_arn` AssumeRole flow remain enabled, and ECS instance RAM role credentials keep loading from instance metadata.
         /// </summary>
         public bool? DisableConfigLoad { get; init; }
-        /// <summary>
-        /// Deprecated: OSS versioning capability is enabled by default.
-        /// </summary>
-        [System.Obsolete("OSS versioning capability is enabled by default and this option is no longer needed.")]
-        public bool? EnableVersioning { get; init; }
         /// <summary>
         /// Endpoint for oss.
         /// </summary>
@@ -148,32 +133,14 @@ namespace OpenDAL.ServiceConfig
                 map["allow_anonymous"] = Utilities.ToOptionString(AllowAnonymous);
             }
 #pragma warning restore CS0618
-#pragma warning disable CS0618
-            if (BatchMaxOperations is not null)
-            {
-                map["batch_max_operations"] = Utilities.ToOptionString(BatchMaxOperations);
-            }
-#pragma warning restore CS0618
             if (Bucket is not null)
             {
                 map["bucket"] = Utilities.ToOptionString(Bucket);
             }
-#pragma warning disable CS0618
-            if (DeleteMaxSize is not null)
-            {
-                map["delete_max_size"] = Utilities.ToOptionString(DeleteMaxSize);
-            }
-#pragma warning restore CS0618
             if (DisableConfigLoad is not null)
             {
                 map["disable_config_load"] = Utilities.ToOptionString(DisableConfigLoad);
             }
-#pragma warning disable CS0618
-            if (EnableVersioning is not null)
-            {
-                map["enable_versioning"] = Utilities.ToOptionString(EnableVersioning);
-            }
-#pragma warning restore CS0618
             if (Endpoint is not null)
             {
                 map["endpoint"] = Utilities.ToOptionString(Endpoint);

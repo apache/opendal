@@ -36,7 +36,7 @@ from opendal.config import (
     RetryLayerConfig,
     S3Config,
 )
-from opendal.exceptions import ConfigInvalid, Unexpected, Unsupported
+from opendal.exceptions import ConfigInvalid, Unsupported
 
 
 @pytest.mark.need_hint("shared")
@@ -258,6 +258,20 @@ def test_from_config_s3_session_tags_from_dict(operator_type):
         assert restored_args[1]["assume_role_session_tags"] == '{"Team":"x"}'
 
 
+@pytest.mark.parametrize("operator_type", [opendal.Operator, opendal.AsyncOperator])
+def test_from_config_map_option_with_unnormalized_scheme(operator_type):
+    op = operator_type.from_config(
+        {
+            "scheme": " S3 ",
+            "bucket": "b",
+            "region": "us-east-1",
+            "assume_role_session_tags": {"Team": "x"},
+        }  # type: ignore[arg-type]
+    )
+    _, args = op.__reduce__()
+    assert args[1]["assume_role_session_tags"] == '{"Team":"x"}'
+
+
 @pytest.mark.skipif(
     not hasattr(opendal.services.Scheme, "HdfsNative"),
     reason="requires the services-hdfs-native feature",
@@ -273,7 +287,7 @@ def test_from_config_hdfs_native_options_keep_key_case():
             options={"fs.defaultFS": "hdfs://127.0.0.1:9000"},
         )
     )
-    with pytest.raises(Unexpected, match="No fs.defaultFS setting found"):
+    with pytest.raises(ConfigInvalid, match="No fs.defaultFS setting found"):
         opendal.Operator.from_config(
             HdfsNativeConfig(
                 scheme="hdfs-native",
@@ -381,3 +395,16 @@ def test_config_type_hints_are_resolvable_at_runtime():
     assert typing.get_origin(hints["bucket"]) is typing.Required
     assert typing.get_origin(hints["allow_anonymous"]) is typing.NotRequired
     assert S3Config.__required_keys__ == {"scheme", "bucket"}
+
+
+def test_scheme_members_match_names_and_configs():
+    members = [
+        value
+        for value in vars(opendal.services.Scheme).values()
+        if isinstance(value, opendal.services.Scheme)
+    ]
+    assert members
+    for member in members:
+        assert getattr(opendal.services.Scheme, member.name) == member
+        assert repr(member) == f"Scheme.{member.name}"
+        assert hasattr(opendal.config, f"{member.name}Config")

@@ -37,20 +37,23 @@ The async API requires Clang or AppleClang.
   intermediate copy; `Lister` / `Lister::Iterator` for directory traversal.
 - **Capability introspection** — `Operator::Info()` returns a `Capability`
   struct so you can check at runtime which features a backend supports.
-- **Services** — the default build includes memory. Enable additional services
-  with [`OPENDAL_FEATURES`](./02-getting-started.md#point-it-at-a-real-backend).
+- **Services** — the default build in this checkout includes `memory`, S3,
+  and Cloudflare R2. Add services with [`OPENDAL_FEATURES`](./02-getting-started.md#build-the-binding).
 
 ## Integration via CMake
+
+The following examples pin `v0.60.0`, which requires enabling S3 explicitly.
 
 ### FetchContent (recommended)
 
 ```cmake
 include(FetchContent)
+set(OPENDAL_FEATURES "opendal/services-s3" CACHE STRING "OpenDAL features")
 
 FetchContent_Declare(
   opendal-cpp
   GIT_REPOSITORY https://github.com/apache/opendal.git
-  GIT_TAG        v0.40.0
+  GIT_TAG        v0.60.0
   SOURCE_SUBDIR  bindings/cpp
 )
 FetchContent_MakeAvailable(opendal-cpp)
@@ -63,10 +66,11 @@ target_link_libraries(your_target opendal_cpp)
 ```shell
 mkdir third_party && cd third_party
 git clone https://github.com/apache/opendal.git
-cd opendal && git checkout v0.40.0
+cd opendal && git checkout v0.60.0
 ```
 
 ```cmake
+set(OPENDAL_FEATURES "opendal/services-s3" CACHE STRING "OpenDAL features")
 add_subdirectory(third_party/opendal/bindings/cpp)
 target_link_libraries(your_target opendal_cpp)
 ```
@@ -82,8 +86,8 @@ target_link_libraries(your_target opendal_cpp)
 - **User guide**: [opendal.apache.org/docs/bindings/cpp](https://opendal.apache.org/docs/bindings/cpp)
 - **Services & configuration**: [/services](/services)
 - **Source**: [`bindings/cpp/`](https://github.com/apache/opendal/tree/main/bindings/cpp)
-- **Examples**: [`examples/cpp/`](https://github.com/apache/opendal/tree/main/examples/cpp)
+- **Examples**: [`bindings/cpp/examples/`](https://github.com/apache/opendal/tree/main/bindings/cpp/examples)
 
 ## Next steps
 
-1. [Getting started](./02-getting-started.md) — a runnable program, then a real backend.
+1. [Getting started](./02-getting-started.md) — write and read an S3 object.

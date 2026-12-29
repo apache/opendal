@@ -22,19 +22,17 @@ import path from 'node:path/posix'
 import { test, describe, expect, assert } from 'vitest'
 import { EntryMode } from '../../index.mjs'
 
-export function run(capability, { mode, bind }, scheme) {
+export function run(capability, { mode, bind }) {
   const createDir = bind('createDir')
   const del = bind('delete')
   const exists = bind('exists')
   const list = bind('list')
-  const removeAll = bind('removeAll')
-  const stat = bind('stat')
   const write = bind('write')
 
   describe.runIf(capability.write && capability.read && capability.list && capability.createDir)(
     `${mode} listOptions tests`,
     () => {
-      test('test remove all', async () => {
+      test('recursive delete', async () => {
         const parent = `random_remove_${randomUUID()}/`
         await createDir(parent)
 
@@ -48,7 +46,9 @@ export function run(capability, { mode, bind }, scheme) {
           }
         }
 
-        await removeAll(path.join(parent, 'x/'))
+        await write(path.join(parent, 'xy'), 'keep')
+        await del(path.join(parent, 'x/'), { recursive: true })
+        assert.isTrue(await exists(path.join(parent, 'xy')))
 
         for (const entry of expected) {
           if (entry.endsWith('/')) {
@@ -58,7 +58,7 @@ export function run(capability, { mode, bind }, scheme) {
           assert.isNotTrue(await exists(path.join(parent, entry)))
         }
 
-        await removeAll(parent)
+        await del(parent, { recursive: true })
       })
 
       test.runIf(capability.listWithRecursive)('list with recursive', async () => {
@@ -80,7 +80,7 @@ export function run(capability, { mode, bind }, scheme) {
 
         expect(actual.sort()).toEqual(['x/x/x/y', 'x/x/y', 'x/y'])
 
-        await removeAll(dirname)
+        await del(dirname, { recursive: true })
       })
 
       test.runIf(capability.listWithStartAfter)('list with start after', async () => {
@@ -98,7 +98,7 @@ export function run(capability, { mode, bind }, scheme) {
         const expected = given.slice(3)
         expect(actual).toEqual(expected)
 
-        await removeAll(dirname)
+        await del(dirname, { recursive: true })
       })
 
       test.runIf(capability.listWithGlob)('list with glob', async () => {
@@ -113,7 +113,7 @@ export function run(capability, { mode, bind }, scheme) {
         const lists = await list(dirname, { glob: '*.txt' })
         expect(lists.map((item) => item.path())).toEqual([path.join(dirname, 'a.txt')])
 
-        await removeAll(dirname)
+        await del(dirname, { recursive: true })
       })
 
       test.runIf(capability.listWithVersions)('list with versions', async () => {
@@ -135,7 +135,7 @@ export function run(capability, { mode, bind }, scheme) {
           expect(meta.mode).toBe(EntryMode.FILE)
         }
 
-        await removeAll(dirname)
+        await del(dirname, { recursive: true })
       })
 
       test('page size hint returns all listed files', async () => {
@@ -151,7 +151,7 @@ export function run(capability, { mode, bind }, scheme) {
         const files = entries.map((entry) => entry.path()).filter((entry) => entry !== dirname)
         expect(files.sort()).toEqual(given.sort())
 
-        await removeAll(dirname)
+        await del(dirname, { recursive: true })
       })
 
       test.runIf(capability.listWithVersions && capability.listWithStartAfter)(
@@ -175,45 +175,39 @@ export function run(capability, { mode, bind }, scheme) {
             .sort()
           expect(actual).toEqual(expected)
 
-          await removeAll(dirname)
+          await del(dirname, { recursive: true })
         },
       )
-
-      test.runIf(capability.listWithDeleted)('list with deleted', async () => {
-        const dirname = `random_dir_${randomUUID()}/`
-        await createDir(dirname)
-        const filePath = path.join(dirname, `random_file_${randomUUID()}`)
-        await write(filePath, '1')
-
-        const lists = await list(filePath, { deleted: true })
-        expect(lists.length).toBe(1)
-
-        await write(filePath, '2')
-        const generation = scheme === 'gcs' ? (await stat(filePath)).version : null
-        if (scheme === 'gcs') expect(generation).toBeTruthy()
-        await del(filePath)
-
-        const archived = generation
-          ? (await list(filePath, { versions: true })).filter((entry) => entry.path() === filePath)
-          : []
-        if (archived.some((entry) => entry.metadata().version === generation)) {
-          await del(filePath, { version: generation })
-        }
-
-        const ds = await list(filePath, { deleted: true })
-        const actual = ds.filter((entry) => {
-          const metadata = entry.metadata()
-          return entry.path() === filePath && metadata.isDeleted() && (!generation || metadata.version === generation)
-        })
-        expect(actual.length).toBe(1)
-
-        for (const entry of archived) {
-          const version = entry.metadata().version
-          expect(version).toBeTruthy()
-          if (version !== generation) await del(filePath, { version })
-        }
-        await removeAll(dirname)
-      })
     },
   )
+}
+
+export function runDeleteMarker(capability, { mode, bind }) {
+  const createDir = bind('createDir')
+  const del = bind('delete')
+  const list = bind('list')
+  const write = bind('write')
+  test.runIf(
+    capability.write && capability.read && capability.list && capability.createDir && capability.listWithDeleted,
+  )(`${mode} list with deleted`, async () => {
+    const dirname = `random_dir_${randomUUID()}/`
+    await createDir(dirname)
+    const filePath = path.join(dirname, `random_file_${randomUUID()}`)
+    await write(filePath, '1')
+
+    const lists = await list(filePath, { deleted: true })
+    expect(lists.length).toBe(1)
+
+    await write(filePath, '2')
+    await del(filePath)
+
+    const ds = await list(filePath, { deleted: true })
+    const actual = ds.filter((entry) => {
+      const metadata = entry.metadata()
+      return entry.path() === filePath && metadata.isDeleted()
+    })
+    expect(actual.length).toBe(1)
+
+    await del(dirname, { recursive: true })
+  })
 }

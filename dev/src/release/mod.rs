@@ -72,7 +72,7 @@ pub fn update_version(
                     "previous": previous.get(target.name()).map(ToString::to_string),
                     "configured": configured.version().to_string(),
                     "target": target.version().to_string(),
-                    "breaking": breaking.iter().any(|name| name == target.name()),
+                    "breaking": breaking.iter().any(|name| package::current_package_name(name) == target.name()),
                     "public_dependency_reason": dependency_reasons.get(target.name()),
                 })
             })

@@ -1,60 +1,79 @@
 ---
 title: Getting started
 sidebar_label: Getting started
-description: Run your first OpenDAL program in .NET, then point it at a real storage backend.
+description: Write, read, and inspect an S3 object with the OpenDAL .NET binding.
 ---
 
 # Getting started
 
-## Your first program
+## Write and read an S3 object
 
-This program builds an operator, writes a file, reads it back, inspects its
-metadata, and deletes it. It runs against the in-memory service with no
-credentials, so you can run it as soon as the binding is built.
+[Apache.OpenDAL 0.4.0](https://www.nuget.org/packages/Apache.OpenDAL/0.4.0)
+targets .NET 8 and 10. It includes native libraries for Linux x64 and Arm64,
+macOS Arm64, and Windows x64. With the .NET 8 or 10 SDK, run
+
+```shell
+dotnet new console -o S3Quickstart
+cd S3Quickstart
+dotnet add package Apache.OpenDAL --version 0.4.0
+```
+
+Replace the generated `Program.cs` with the example below and run `dotnet run`.
+
+Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
+where you can write and read objects. This example overwrites
+`opendal-quickstart/hello.txt` if it already exists.
+
+OpenDAL reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the
+environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
+
+For MinIO, use your server's keys and signing region and add its S3 API
+endpoint. For example, add `["endpoint"] = "https://minio.example.com"` to `options`.
+
+Bindings built with the upcoming Rust 0.61 also support the `provider` option.
+See [Compatible providers](/services/s3/#compatible-providers).
+
+```csharp
+using System;
+using System.Collections.Generic;
+using System.Text;
+using OpenDAL;
+
+var options = new Dictionary<string, string>
+{
+    ["bucket"] = "my-bucket",
+    ["region"] = "us-east-1",
+};
+using var op = new Operator("s3", options);
+
+const string path = "opendal-quickstart/hello.txt";
+op.Write(path, Encoding.UTF8.GetBytes("Hello, OpenDAL!"));
+Console.WriteLine(Encoding.UTF8.GetString(op.Read(path)));
+Console.WriteLine(op.Stat(path).ContentLength);
+```
+
+`Write` takes a `byte[]`, and `Read` returns a `byte[]`. The `using` declaration
+disposes the operator and frees its native handle when it goes out of scope.
+
+See [Connecting to your storage](./03-connecting.md) for typed configuration,
+URIs, and credentials, and [Services](/services) for service options.
+
+<details>
+<summary>Test without credentials using the built-in <code>memory</code> service</summary>
 
 ```csharp file=bindings/dotnet/examples/GettingStarted/Program.cs region=quickstart
 ```
 
-`Write` takes a `byte[]`, and `Read` returns a `byte[]`. The `using` declaration
-disposes the operator and frees its native handle when it goes out of scope —
-always dispose `Operator` instances.
-
-## Point it at a real backend
-
-Only the service changes; the operations stay identical. Pass the scheme and a
-dictionary of configuration keys:
-
-```csharp
-using OpenDAL;
-using System.Text;
-
-using var op = new Operator("s3", new Dictionary<string, string>
-{
-    ["bucket"] = "my-bucket",
-    ["region"] = "us-east-1",
-});
-
-op.Write("hello.txt", Encoding.UTF8.GetBytes("Hello from S3!"));
-Console.WriteLine(Encoding.UTF8.GetString(op.Read("hello.txt")));
-```
-
-The binding bundles every service, so there is nothing extra to install. The
-next page, [Connecting to your storage](./03-connecting.md), covers construction
-and credentials in depth; [Services](/services) lists every backend and its keys.
+</details>
 
 ## Async usage {#blocking-vs-async}
 
-Every operation has an `…Async` counterpart that returns a `Task` and accepts a
-`CancellationToken`. Await each call:
+Each `…Async` method returns a `Task` and accepts a `CancellationToken`.
+With the same operator and path, replace the synchronous calls with these:
 
 ```csharp
-using OpenDAL;
-using System.Text;
-
-using var op = new Operator("memory");
-
-await op.WriteAsync("hello.txt", Encoding.UTF8.GetBytes("Hello, World!"));
-var bytes = await op.ReadAsync("hello.txt");
+await op.WriteAsync(path, Encoding.UTF8.GetBytes("Hello, OpenDAL!"));
+var bytes = await op.ReadAsync(path);
 Console.WriteLine(Encoding.UTF8.GetString(bytes));
 ```
 
@@ -62,18 +81,12 @@ Console.WriteLine(Encoding.UTF8.GetString(bytes));
 
 Every operation runs on a native Tokio runtime. By default OpenDAL uses a shared
 executor, so you can call any method without configuring anything. To control
-the worker-thread count, create an [`Executor`] and bind it when you construct
-the operator:
+the worker-thread count, create an [`Executor`] and pass it alongside the
+S3 options above when constructing the operator.
 
 ```csharp
-using OpenDAL;
-using System.Text;
-
 using var executor = new Executor(2); // two Tokio worker threads
-using var op = new Operator("memory", executor: executor);
-
-await op.WriteAsync("hello.txt", Encoding.UTF8.GetBytes("Hello, World!"));
-var bytes = await op.ReadAsync("hello.txt");
+using var op = new Operator("s3", options, executor);
 ```
 
 The operator keeps its runtime alive on the native side, so disposing the

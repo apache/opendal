@@ -86,14 +86,14 @@ pub struct ListOptions {
 
 impl From<ListOptions> for ocore::options::ListOptions {
     fn from(opts: ListOptions) -> Self {
-        Self {
-            limit: opts.limit,
-            start_after: opts.start_after,
-            recursive: opts.recursive.unwrap_or(false),
-            versions: opts.versions.unwrap_or(false),
-            deleted: opts.deleted.unwrap_or(false),
-            glob: opts.glob,
-        }
+        let mut options = Self::default();
+        options.limit = opts.limit;
+        options.start_after = opts.start_after;
+        options.recursive = opts.recursive.unwrap_or(false);
+        options.versions = opts.versions.unwrap_or(false);
+        options.deleted = opts.deleted.unwrap_or(false);
+        options.glob = opts.glob;
+        options
     }
 }
 
@@ -209,23 +209,23 @@ pub struct StatOptions {
 
 impl From<StatOptions> for ocore::options::StatOptions {
     fn from(opts: StatOptions) -> Self {
-        Self {
-            version: opts.version,
-            if_match: opts.if_match,
-            if_none_match: opts.if_none_match,
-            if_version_match: opts.if_version_match,
-            if_version_not_match: opts.if_version_not_match,
-            if_modified_since: opts
-                .if_modified_since
-                .map(crate::utils::timestamp_from_jiff),
-            if_unmodified_since: opts
-                .if_unmodified_since
-                .map(crate::utils::timestamp_from_jiff),
-            override_content_type: opts.content_type,
-            override_cache_control: opts.cache_control,
-            override_content_disposition: opts.content_disposition,
-            checksum: opts.checksum,
-        }
+        let mut options = Self::default();
+        options.version = opts.version;
+        options.if_match = opts.if_match;
+        options.if_none_match = opts.if_none_match;
+        options.if_version_match = opts.if_version_match;
+        options.if_version_not_match = opts.if_version_not_match;
+        options.if_modified_since = opts
+            .if_modified_since
+            .map(crate::utils::timestamp_from_jiff);
+        options.if_unmodified_since = opts
+            .if_unmodified_since
+            .map(crate::utils::timestamp_from_jiff);
+        options.override_content_type = opts.content_type;
+        options.override_cache_control = opts.cache_control;
+        options.override_content_disposition = opts.content_disposition;
+        options.checksum = opts.checksum;
+        options
     }
 }
 
@@ -365,15 +365,15 @@ impl<'a, 'py> FromPyObject<'a, 'py> for DeleteOptions {
 
 impl From<DeleteOptions> for ocore::options::DeleteOptions {
     fn from(opts: DeleteOptions) -> Self {
-        Self {
-            version: opts.version,
-            recursive: opts.recursive.unwrap_or(false),
-            if_match: opts.if_match,
-            if_none_match: opts.if_none_match,
-            if_version_match: opts.if_version_match,
-            if_version_not_match: opts.if_version_not_match,
-            if_not_changed: opts.if_not_changed,
-        }
+        let mut options = Self::default();
+        options.version = opts.version;
+        options.recursive = opts.recursive.unwrap_or(false);
+        options.if_match = opts.if_match;
+        options.if_none_match = opts.if_none_match;
+        options.if_version_match = opts.if_version_match;
+        options.if_version_not_match = opts.if_version_not_match;
+        options.if_not_changed = opts.if_not_changed;
+        options
     }
 }
 
@@ -395,9 +395,9 @@ pub struct DeleterOptions {
 
 impl From<DeleterOptions> for ocore::options::DeleterOptions {
     fn from(opts: DeleterOptions) -> Self {
-        Self {
-            concurrent: opts.concurrent.unwrap_or_default(),
-        }
+        let mut options = Self::default();
+        options.concurrent = opts.concurrent.unwrap_or_default();
+        options
     }
 }
 
@@ -447,9 +447,6 @@ pub struct ReadOptions {
     /// for `if_modified_since`. Missing stat support raises
     /// `opendal.exceptions.Unsupported`.
     pub chunk: Option<usize>,
-    /// Each call to `read()` reads a single byte range, and so does each read
-    /// from a file that `open()` returns, so `gap` has no effect.
-    pub gap: Option<usize>,
     /// Read from this byte offset instead of from the start of the file.
     ///
     /// An offset at or beyond the end of the file can return empty bytes or
@@ -579,7 +576,6 @@ pub(super) const READ_OPTION_KEYS: &[&str] = &[
     "version",
     "concurrent",
     "chunk",
-    "gap",
     "offset",
     "prefetch",
     "size",
@@ -600,7 +596,6 @@ pub(super) const OPEN_READ_OPTION_KEYS: &[&str] = &[
     "version",
     "concurrent",
     "chunk",
-    "gap",
     "offset",
     "prefetch",
     "size",
@@ -623,7 +618,6 @@ impl<'a, 'py> FromPyObject<'a, 'py> for ReadOptions {
             version: extract_optional(&dict, "version")?,
             concurrent: extract_optional(&dict, "concurrent")?,
             chunk: extract_optional(&dict, "chunk")?,
-            gap: extract_optional(&dict, "gap")?,
             offset: extract_optional(&dict, "offset")?,
             prefetch: extract_optional(&dict, "prefetch")?,
             size: extract_optional(&dict, "size")?,
@@ -644,29 +638,28 @@ impl<'a, 'py> FromPyObject<'a, 'py> for ReadOptions {
 
 impl From<ReadOptions> for ocore::options::ReadOptions {
     fn from(opts: ReadOptions) -> Self {
-        Self {
-            range: opts.make_range(),
-            limit: opts.limit,
-            version: opts.version,
-            if_match: opts.if_match,
-            if_none_match: opts.if_none_match,
-            if_version_match: opts.if_version_match,
-            if_version_not_match: opts.if_version_not_match,
-            if_modified_since: opts
-                .if_modified_since
-                .map(crate::utils::timestamp_from_jiff),
-            if_unmodified_since: opts
-                .if_unmodified_since
-                .map(crate::utils::timestamp_from_jiff),
-            content_length_hint: opts.content_length_hint,
-            concurrent: opts.concurrent.unwrap_or_default(),
-            chunk: opts.chunk,
-            gap: opts.gap,
-            override_content_type: opts.content_type,
-            override_cache_control: opts.cache_control,
-            override_content_disposition: opts.content_disposition,
-            checksum: false,
-        }
+        let mut options = Self::default();
+        options.range = opts.make_range();
+        options.limit = opts.limit;
+        options.version = opts.version;
+        options.if_match = opts.if_match;
+        options.if_none_match = opts.if_none_match;
+        options.if_version_match = opts.if_version_match;
+        options.if_version_not_match = opts.if_version_not_match;
+        options.if_modified_since = opts
+            .if_modified_since
+            .map(crate::utils::timestamp_from_jiff);
+        options.if_unmodified_since = opts
+            .if_unmodified_since
+            .map(crate::utils::timestamp_from_jiff);
+        options.content_length_hint = opts.content_length_hint;
+        options.concurrent = opts.concurrent.unwrap_or_default();
+        options.chunk = opts.chunk;
+        options.override_content_type = opts.content_type;
+        options.override_cache_control = opts.cache_control;
+        options.override_content_disposition = opts.content_disposition;
+        options.checksum = false;
+        options
     }
 }
 
@@ -1002,25 +995,25 @@ impl<'a, 'py> FromPyObject<'a, 'py> for WriteOptions {
 
 impl From<WriteOptions> for ocore::options::WriteOptions {
     fn from(opts: WriteOptions) -> Self {
-        Self {
-            append: opts.append.unwrap_or(false),
-            cache_control: opts.cache_control,
-            content_type: opts.content_type,
-            content_disposition: opts.content_disposition,
-            content_encoding: opts.content_encoding,
-            content_language: opts.content_language,
-            user_metadata: opts.user_metadata,
-            expires: opts.expires,
-            if_match: opts.if_match,
-            if_none_match: opts.if_none_match,
-            if_version_match: opts.if_version_match,
-            if_version_not_match: opts.if_version_not_match,
-            if_not_exists: opts.if_not_exists.unwrap_or(false),
-            if_not_changed: opts.if_not_changed,
-            concurrent: opts.concurrent.unwrap_or_default(),
-            chunk: opts.chunk,
-            checksum: opts.checksum,
-        }
+        let mut options = Self::default();
+        options.append = opts.append.unwrap_or(false);
+        options.cache_control = opts.cache_control;
+        options.content_type = opts.content_type;
+        options.content_disposition = opts.content_disposition;
+        options.content_encoding = opts.content_encoding;
+        options.content_language = opts.content_language;
+        options.user_metadata = opts.user_metadata;
+        options.expires = opts.expires;
+        options.if_match = opts.if_match;
+        options.if_none_match = opts.if_none_match;
+        options.if_version_match = opts.if_version_match;
+        options.if_version_not_match = opts.if_version_not_match;
+        options.if_not_exists = opts.if_not_exists.unwrap_or(false);
+        options.if_not_changed = opts.if_not_changed;
+        options.concurrent = opts.concurrent.unwrap_or_default();
+        options.chunk = opts.chunk;
+        options.checksum = opts.checksum;
+        options
     }
 }
 
@@ -1155,6 +1148,25 @@ pub struct CopyOptions {
     /// Requires `replace_metadata`. The service applies this field on
     /// a best-effort basis. Stat the destination to verify the stored value.
     pub content_language: Option<String>,
+    /// Request the destination's Content-Disposition when replacing metadata.
+    ///
+    /// Use a value such as `inline` or `attachment; filename="report.pdf"`.
+    /// Requires `replace_metadata`. The service applies this field on
+    /// a best-effort basis. Stat the destination to verify the stored value.
+    pub content_disposition: Option<String>,
+    /// Request the destination's Content-Encoding when replacing metadata.
+    ///
+    /// Use a value such as `gzip` or `br`. OpenDAL does not encode the copied
+    /// bytes; the value describes the encoding the source content already has.
+    /// Requires `replace_metadata`. The service applies this field on
+    /// a best-effort basis. Stat the destination to verify the stored value.
+    pub content_encoding: Option<String>,
+    /// Request the destination's Cache-Control when replacing metadata.
+    ///
+    /// Use a value such as `max-age=3600` or `no-store`.
+    /// Requires `replace_metadata`. The service applies this field on
+    /// a best-effort basis. Stat the destination to verify the stored value.
+    pub cache_control: Option<String>,
     /// Asserted complete content length of the source object.
     ///
     /// OpenDAL may trust this value without reading source metadata. It can use
@@ -1193,22 +1205,25 @@ pub struct CopyOptions {
 
 impl From<CopyOptions> for ocore::options::CopyOptions {
     fn from(opts: CopyOptions) -> Self {
-        Self {
-            if_not_exists: opts.if_not_exists.unwrap_or(false),
-            if_match: opts.if_match,
-            if_none_match: opts.if_none_match,
-            if_version_match: opts.if_version_match,
-            if_version_not_match: opts.if_version_not_match,
-            if_not_changed: opts.if_not_changed,
-            source_version: opts.source_version,
-            replace_metadata: opts.replace_metadata.unwrap_or(false),
-            user_metadata: opts.user_metadata,
-            content_type: opts.content_type,
-            content_language: opts.content_language,
-            source_content_length_hint: opts.source_content_length_hint,
-            concurrent: opts.concurrent.unwrap_or_default(),
-            chunk: opts.chunk,
-        }
+        let mut options = Self::default();
+        options.if_not_exists = opts.if_not_exists.unwrap_or(false);
+        options.if_match = opts.if_match;
+        options.if_none_match = opts.if_none_match;
+        options.if_version_match = opts.if_version_match;
+        options.if_version_not_match = opts.if_version_not_match;
+        options.if_not_changed = opts.if_not_changed;
+        options.source_version = opts.source_version;
+        options.replace_metadata = opts.replace_metadata.unwrap_or(false);
+        options.user_metadata = opts.user_metadata;
+        options.content_type = opts.content_type;
+        options.content_language = opts.content_language;
+        options.content_disposition = opts.content_disposition;
+        options.content_encoding = opts.content_encoding;
+        options.cache_control = opts.cache_control;
+        options.source_content_length_hint = opts.source_content_length_hint;
+        options.concurrent = opts.concurrent.unwrap_or_default();
+        options.chunk = opts.chunk;
+        options
     }
 }
 
@@ -1238,9 +1253,9 @@ pub struct RenameOptions {
 
 impl From<RenameOptions> for ocore::options::RenameOptions {
     fn from(opts: RenameOptions) -> Self {
-        Self {
-            if_not_exists: opts.if_not_exists.unwrap_or(false),
-        }
+        let mut options = Self::default();
+        options.if_not_exists = opts.if_not_exists.unwrap_or(false);
+        options
     }
 }
 
@@ -1280,10 +1295,10 @@ pub struct RestoreOptions {
 
 impl From<RestoreOptions> for ocore::options::RestoreOptions {
     fn from(opts: RestoreOptions) -> Self {
-        Self {
-            version: opts.version,
-            if_not_exists: opts.if_not_exists.unwrap_or(false),
-        }
+        let mut options = Self::default();
+        options.version = opts.version;
+        options.if_not_exists = opts.if_not_exists.unwrap_or(false);
+        options
     }
 }
 
@@ -1332,20 +1347,20 @@ pub struct ComposeOptions {
 
 impl From<ComposeOptions> for ocore::options::ComposeOptions {
     fn from(opts: ComposeOptions) -> Self {
-        Self {
-            cache_control: opts.cache_control,
-            content_type: opts.content_type,
-            content_disposition: opts.content_disposition,
-            content_encoding: opts.content_encoding,
-            user_metadata: opts.user_metadata,
-            if_match: opts.if_match,
-            if_none_match: opts.if_none_match,
-            if_version_match: opts.if_version_match,
-            if_version_not_match: opts.if_version_not_match,
-            if_not_exists: opts.if_not_exists.unwrap_or(false),
-            if_not_changed: opts.if_not_changed,
-            concurrent: opts.concurrent.unwrap_or_default(),
-        }
+        let mut options = Self::default();
+        options.cache_control = opts.cache_control;
+        options.content_type = opts.content_type;
+        options.content_disposition = opts.content_disposition;
+        options.content_encoding = opts.content_encoding;
+        options.user_metadata = opts.user_metadata;
+        options.if_match = opts.if_match;
+        options.if_none_match = opts.if_none_match;
+        options.if_version_match = opts.if_version_match;
+        options.if_version_not_match = opts.if_version_not_match;
+        options.if_not_exists = opts.if_not_exists.unwrap_or(false);
+        options.if_not_changed = opts.if_not_changed;
+        options.concurrent = opts.concurrent.unwrap_or_default();
+        options
     }
 }
 
@@ -1406,11 +1421,11 @@ impl<'a, 'py> FromPyObject<'a, 'py> for ComposeSourceOptions {
 
 impl From<ComposeSourceOptions> for ocore::options::ComposeSourceOptions {
     fn from(opts: ComposeSourceOptions) -> Self {
-        Self {
-            version: opts.version,
-            if_match: opts.if_match,
-            if_not_changed: opts.if_not_changed,
-        }
+        let mut options = Self::default();
+        options.version = opts.version;
+        options.if_match = opts.if_match;
+        options.if_not_changed = opts.if_not_changed;
+        options
     }
 }
 

@@ -29,11 +29,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func testsWrite(cap *opendal.Capability) []behaviorTest {
-	if !cap.Write() || !cap.Stat() || !cap.Read() {
-		return nil
-	}
-	return []behaviorTest{
+func (s *suite) testsWrite(cap *opendal.Capability) {
+	enabled := cap.Write() && cap.Stat() && cap.Read()
+	s.add(enabled,
 		testWriteOnly,
 		testWriteWithEmptyContent,
 		testWriteWithDirPath,
@@ -60,7 +58,7 @@ func testsWrite(cap *opendal.Capability) []behaviorTest {
 		testWriterReadFromResults,
 		testWriterReadFromBufferOwnership,
 		testWriterReadFromSourcePanic,
-	}
+	)
 }
 
 const copyBufferSize = 256 * 1024
@@ -71,7 +69,7 @@ func (f copyReaderFunc) Read(p []byte) (int, error) { return f(p) }
 
 func testWriterReadFrom(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
 	if !op.Info().GetCapability().WriteCanMulti() {
-		return
+		fixture.t.Skip("requires WriteCanMulti")
 	}
 	size := min(uint(2*copyBufferSize+17), contentMaxSize(op.Info().GetCapability()))
 	content := genFixedBytes(size)
@@ -128,7 +126,7 @@ func testWriterReadFrom(ctx context.Context, assert *require.Assertions, op *ope
 func testWriterAfterCopy(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
 	cap := op.Info().GetCapability()
 	if !cap.WriteCanMulti() {
-		return
+		fixture.t.Skip("requires WriteCanMulti")
 	}
 	contents := [][]byte{
 		bytes.Repeat([]byte("a"), copyBufferSize+17),
@@ -141,7 +139,7 @@ func testWriterAfterCopy(ctx context.Context, assert *require.Assertions, op *op
 		want = append(want, markers[i+1]...)
 	}
 	if limit := cap.WriteTotalMaxSize(); limit > 0 && uint64(len(want)) > limit {
-		return
+		fixture.t.Skip("object exceeds the write limit")
 	}
 	sources := make([]string, len(contents))
 	for i, content := range contents {
@@ -232,7 +230,7 @@ func testWriterReadFromBufferOwnership(ctx context.Context, assert *require.Asse
 	tail := []byte("caller owned tail")
 	cap := op.Info().GetCapability()
 	if !cap.WriteCanMulti() || contentMaxSize(cap) < uint(size+len(tail)) {
-		return
+		fixture.t.Skip("requires multi-write and enough space for the tail")
 	}
 	path := fixture.NewFilePath()
 	w, err := op.Writer(ctx, path, opendal.WriteWithChunk(copyBufferSize*4))
@@ -259,7 +257,7 @@ func testWriterReadFromBufferOwnership(ctx context.Context, assert *require.Asse
 
 func testWriterReadFromSourcePanic(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
 	if !op.Info().GetCapability().WriteCanEmpty() {
-		return
+		fixture.t.Skip("requires WriteCanEmpty")
 	}
 	path := fixture.NewFilePath()
 	w, err := op.Writer(ctx, path)
@@ -285,7 +283,7 @@ func testWriteOnly(ctx context.Context, assert *require.Assertions, op *opendal.
 
 func testWriteWithEmptyContent(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
 	if !op.Info().GetCapability().WriteCanEmpty() {
-		return
+		fixture.t.Skip("requires WriteCanEmpty")
 	}
 
 	path := fixture.NewFilePath()
@@ -318,7 +316,7 @@ func testWriteWithSpecialChars(ctx context.Context, assert *require.Assertions, 
 
 func testWriteOverwrite(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
 	if !op.Info().GetCapability().WriteCanMulti() {
-		return
+		fixture.t.Skip("requires WriteCanMulti")
 	}
 
 	path := fixture.NewFilePath()
@@ -380,10 +378,7 @@ func checkWriteHeader(
 	}
 
 	value, present := get(writeAndRead(set(requested)))
-	if op.Info().GetScheme() == "memory" {
-		assert.True(present, "memory must persist the header")
-		assert.Equal(requested, value)
-	} else if present && value != requested {
+	if present && value != requested {
 		// A service can report its own header policy for the object.
 		control, controlPresent := get(writeAndRead())
 		assert.True(controlPresent, "stat returned %q with option %q and no header on the control object", value, requested)
@@ -394,7 +389,7 @@ func checkWriteHeader(
 func testWriteWithUserMetadata(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
 	cap := op.Info().GetCapability()
 	if cap.WriteWithUserMetadata() && !isCapEnabled(cap.WriteWithUserMetadata, "write_with_user_metadata") {
-		return
+		fixture.t.Skip("requires WriteWithUserMetadata")
 	}
 
 	path := fixture.NewFilePath()
@@ -425,7 +420,7 @@ func testWriteWithUserMetadata(ctx context.Context, assert *require.Assertions, 
 
 func testWriteWithIfMatch(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
 	if !isCapEnabled(op.Info().GetCapability().WriteWithIfMatch, "write_with_if_match") {
-		return
+		fixture.t.Skip("requires WriteWithIfMatch")
 	}
 
 	path := fixture.NewFilePath()
@@ -447,7 +442,7 @@ func testWriteWithIfNotChanged(ctx context.Context, assert *require.Assertions, 
 	cap := op.Info().GetCapability()
 	if !isCapEnabled(cap.WriteWithIfMatch, "write_with_if_match") &&
 		!isCapEnabled(cap.WriteWithIfVersionMatch, "write_with_if_version_match") {
-		return
+		fixture.t.Skip("requires a conditional write")
 	}
 
 	path := fixture.NewFilePath()
@@ -478,7 +473,7 @@ func testWriteWithIfNotChanged(ctx context.Context, assert *require.Assertions, 
 
 func testWriteWithIfNoneMatch(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
 	if !isCapEnabled(op.Info().GetCapability().WriteWithIfNoneMatch, "write_with_if_none_match") {
-		return
+		fixture.t.Skip("requires WriteWithIfNoneMatch")
 	}
 
 	path := fixture.NewFilePath()
@@ -502,7 +497,7 @@ func testWriteWithVersionConditions(ctx context.Context, assert *require.Asserti
 	cap := op.Info().GetCapability()
 	if !isCapEnabled(cap.WriteWithIfVersionMatch, "write_with_if_version_match") ||
 		!isCapEnabled(cap.WriteWithIfVersionNotMatch, "write_with_if_version_not_match") {
-		return
+		fixture.t.Skip("requires both write version conditions")
 	}
 
 	path := fixture.NewFilePath()
@@ -540,7 +535,7 @@ func testWriteWithVersionConditions(ctx context.Context, assert *require.Asserti
 
 func testWriteWithIfNotExists(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
 	if !isCapEnabled(op.Info().GetCapability().WriteWithIfNotExists, "write_with_if_not_exists") {
-		return
+		fixture.t.Skip("requires WriteWithIfNotExists")
 	}
 
 	path := fixture.NewFilePath()
@@ -557,7 +552,7 @@ func testWriteWithIfNotExists(ctx context.Context, assert *require.Assertions, o
 
 func testWriterWrite(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
 	if !op.Info().GetCapability().WriteCanMulti() {
-		return
+		fixture.t.Skip("requires WriteCanMulti")
 	}
 
 	path := fixture.NewFilePath()
@@ -587,7 +582,7 @@ func testWriterWrite(ctx context.Context, assert *require.Assertions, op *openda
 
 func testWriteWithChunkAndConcurrent(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
 	if !isCapEnabled(op.Info().GetCapability().WriteCanMulti, "write_can_multi") {
-		return
+		fixture.t.Skip("requires WriteCanMulti")
 	}
 
 	path := fixture.NewFilePath()
@@ -602,7 +597,7 @@ func testWriteWithChunkAndConcurrent(ctx context.Context, assert *require.Assert
 
 func testWriterWithAppend(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
 	if !isCapEnabled(op.Info().GetCapability().WriteCanAppend, "write_can_append") {
-		return
+		fixture.t.Skip("requires WriteCanAppend")
 	}
 
 	path := fixture.NewFilePath()

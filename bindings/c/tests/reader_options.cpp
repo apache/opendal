@@ -51,8 +51,6 @@ ASSERT_SIGNATURE(opendal_reader_options_set_concurrent,
     void (*)(struct opendal_reader_options*, uintptr_t));
 ASSERT_SIGNATURE(opendal_reader_options_set_chunk,
     void (*)(struct opendal_reader_options*, uintptr_t));
-ASSERT_SIGNATURE(opendal_reader_options_set_gap,
-    void (*)(struct opendal_reader_options*, uintptr_t));
 ASSERT_SIGNATURE(opendal_reader_options_set_prefetch,
     void (*)(struct opendal_reader_options*, uintptr_t));
 ASSERT_SIGNATURE(opendal_operator_reader_with,
@@ -142,7 +140,6 @@ TEST_F(OpendalReaderOptionsMemoryTest, CreateWithoutStat)
     EXPECT_EQ(read("missing", opts), "read " + error(OPENDAL_NOT_FOUND));
     opendal_reader_options_set_chunk(opts, 0);
     opendal_reader_options_set_concurrent(opts, 4);
-    opendal_reader_options_set_gap(opts, 0);
     opendal_reader_options_set_prefetch(opts, 2);
     EXPECT_EQ(read("file", opts), "0123456789abcdef");
     EXPECT_EQ(read("missing", opts), "read " + error(OPENDAL_NOT_FOUND));
@@ -159,7 +156,6 @@ TEST_F(OpendalReaderOptionsMemoryTest, ChunkStatsOnCreate)
     EXPECT_EQ(read("missing", opts), "create " + error(OPENDAL_NOT_FOUND));
     opendal_reader_options_set_concurrent(opts, 3);
     opendal_reader_options_set_prefetch(opts, 2);
-    opendal_reader_options_set_gap(opts, 1u << 20);
     EXPECT_EQ(read("file", opts), "0123456789abcdef");
 
     opendal_reader_options_set_content_length_hint(opts, 8);

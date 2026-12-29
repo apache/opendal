@@ -22,6 +22,10 @@ namespace OpenDAL;
 /// <summary>
 /// Exception thrown when an OpenDAL native call returns an error.
 /// </summary>
+/// <remarks>
+/// A native call that panics throws <see cref="OpenDALPanicException"/> instead. A
+/// handler for this type does not catch it.
+/// </remarks>
 public class OpenDALException : Exception
 {
     /// <summary>

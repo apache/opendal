@@ -76,11 +76,11 @@ impl<'a, 'py> FromPyObject<'a, 'py> for {{ class.name }} {
 
 impl From<{{ class.name }}> for ocore::options::{{ class.name }} {
     fn from(opts: {{ class.name }}) -> Self {
-        Self {
+        let mut options = Self::default();
 {%- for f in class.conversion %}
-            {{ f.name }}: {{ f.expr }},
+        options.{{ f.name }} = {{ f.expr }};
 {%- endfor %}
-        }
+        options
     }
 }
 {%- endfor %}

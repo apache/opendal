@@ -4,7 +4,7 @@ Repository paths and shell commands are relative to the repository root.
 
 ## Publish an approved weekly candidate
 
-Read `website/community/release/weekly.md` and `scripts/release_lifecycle.py` for
+Read `website/community/release/weekly.md` and `dev/scripts/release_lifecycle.py` for
 `releases/<version>-rc.N` candidates. Verify ATR reports a resolved passing vote;
 never infer it from comments or elapsed time. The hourly sync posts a reminder in the candidate Discussion. An ASF-linked
 committer dispatches the publication workflow for the approved RC. ATR finish

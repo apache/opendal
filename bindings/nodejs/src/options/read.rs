@@ -67,11 +67,6 @@ pub struct ReadOptions {
     /// fails the read with an error of kind `Unsupported`.
     pub chunk: Option<u32>,
 
-    /// Each call to `read()` or `readSync()` reads a single byte range, so `gap` has no effect.
-    ///
-    /// A negative value, or one above `2^64 - 1`, fails the operation.
-    pub gap: Option<napi::bindgen_prelude::BigInt>,
-
     /// Read from this byte offset instead of from the start of the file.
     ///
     /// An offset at or beyond the end of the file can return an empty buffer or
@@ -210,43 +205,39 @@ impl TryFrom<ReadOptions> for opendal::options::ReadOptions {
     type Error = napi::Error;
 
     fn try_from(value: ReadOptions) -> napi::Result<Self> {
-        Ok(Self {
-            range: super::bytes_range(value.offset, value.size)?,
-            limit: value
-                .limit
-                .map(|v| super::bigint_to_u64(&v, "limit"))
-                .transpose()?,
-            version: value.version,
-            if_match: value.if_match,
-            if_none_match: value.if_none_match,
-            if_version_match: value.if_version_match,
-            if_version_not_match: value.if_version_not_match,
-            if_modified_since: value
-                .if_modified_since
-                .map(|v| super::parse_timestamp(&v, "ifModifiedSince"))
-                .transpose()?,
-            if_unmodified_since: value
-                .if_unmodified_since
-                .map(|v| super::parse_timestamp(&v, "ifUnmodifiedSince"))
-                .transpose()?,
-            content_length_hint: value
-                .content_length_hint
-                .map(|v| super::bigint_to_u64(&v, "contentLengthHint"))
-                .transpose()?,
-            concurrent: value
-                .concurrent
-                .map(|v| crate::validate::parse_count(v, "concurrent", 0))
-                .transpose()?
-                .unwrap_or_default(),
-            chunk: value.chunk.map(|v| v as usize),
-            gap: value
-                .gap
-                .map(|v| super::bigint_to_usize(&v, "gap"))
-                .transpose()?,
-            override_content_type: value.content_type,
-            override_cache_control: value.cache_control,
-            override_content_disposition: value.content_disposition,
-            checksum: Default::default(),
-        })
+        let mut options = Self::default();
+        options.range = super::bytes_range(value.offset, value.size)?;
+        options.limit = value
+            .limit
+            .map(|v| super::bigint_to_u64(&v, "limit"))
+            .transpose()?;
+        options.version = value.version;
+        options.if_match = value.if_match;
+        options.if_none_match = value.if_none_match;
+        options.if_version_match = value.if_version_match;
+        options.if_version_not_match = value.if_version_not_match;
+        options.if_modified_since = value
+            .if_modified_since
+            .map(|v| super::parse_timestamp(&v, "ifModifiedSince"))
+            .transpose()?;
+        options.if_unmodified_since = value
+            .if_unmodified_since
+            .map(|v| super::parse_timestamp(&v, "ifUnmodifiedSince"))
+            .transpose()?;
+        options.content_length_hint = value
+            .content_length_hint
+            .map(|v| super::bigint_to_u64(&v, "contentLengthHint"))
+            .transpose()?;
+        options.concurrent = value
+            .concurrent
+            .map(|v| crate::validate::parse_count(v, "concurrent", 0))
+            .transpose()?
+            .unwrap_or_default();
+        options.chunk = value.chunk.map(|v| v as usize);
+        options.override_content_type = value.content_type;
+        options.override_cache_control = value.cache_control;
+        options.override_content_disposition = value.content_disposition;
+        options.checksum = Default::default();
+        Ok(options)
     }
 }

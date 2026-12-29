@@ -16,30 +16,32 @@
 # specific language governing permissions and limitations
 # under the License.
 
-set -e
+set -euo pipefail
 
-echo "=== OpenDAL C Binding Test Framework Verification ==="
-echo
+cd "$(dirname "$0")"
+make opendal_test_runner
+export LD_LIBRARY_PATH="../target/debug:${LD_LIBRARY_PATH:-}"
 
-echo "1. Building test framework..."
-make clean > /dev/null 2>&1 || true
-echo "✓ Framework structure ready"
-echo
+# The runner also exits successfully when a capability check skips the test.
+OPENDAL_TEST=memory ./opendal_test_runner --test "Basic Operations::write_read" |
+    awk '{ print } /^Passed: 1$/ { passed = 1 } END { exit !passed }'
 
-echo "2. Testing basic functionality..."
-echo "✓ Example test available"
-echo
+export OPENDAL_TEST=memory
+export OPENDAL_TEST_SKIP=write_read,behavior::presign_delete
+runner=./opendal_test_runner
+result=$($runner --suite 'Basic Operations')
+[[ $result == *'SKIPPED: Basic Operations::write_read (OPENDAL_TEST_SKIP)'* ]]
+[[ $result == *'RUNNING: Basic Operations::write_with_cache_control ... PASSED'* ]]
+result=$($runner --ignored)
+[[ $result == *'Total tests: 2'* && $result == *'Passed: 1'* ]]
+[[ $result == *'SKIPPED: Presign Operations::presign_delete (missing required capabilities)'* ]]
+result=$(OPENDAL_TEST_SKIP=__OPENDAL_TEST_UNSET__ $runner --test 'Basic Operations::write_read')
+[[ $result == *'Passed: 1'* ]]
 
-echo "=== Framework Features ==="
-echo "✓ Reading OPENDAL_TEST environment variable"  
-echo "✓ Reading OPENDAL_{scheme}_{key}={value} configuration"
-echo "✓ Random root generation (unless OPENDAL_DISABLE_RANDOM_ROOT=true)"
-echo "✓ Capability-based test filtering" 
-echo "✓ Comprehensive test coverage"
-echo "✓ 'make behavior_test' target"
-echo
-echo "Usage examples:"
-echo "  OPENDAL_TEST=memory make behavior_test"
-echo "  OPENDAL_TEST=fs OPENDAL_FS_ROOT=/tmp/test make behavior_test"
-echo
-echo "=== Implementation Complete ===" 
+for invalid in '' ',' 'write_read,' ',write_read' 'write_read,,stat' 'write*' 'write_read,behavior::write_read' 'missing'; do
+    if result=$(OPENDAL_TEST_SKIP="$invalid" $runner --test 'Basic Operations::check' 2>&1); then
+        echo "Unexpectedly accepted OPENDAL_TEST_SKIP='$invalid'" >&2
+        exit 1
+    fi
+    [[ $result == *'OPENDAL_TEST_SKIP case'* ]]
+done

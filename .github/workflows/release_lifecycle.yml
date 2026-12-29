@@ -53,7 +53,7 @@ jobs:
         id: sync
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/release_lifecycle.py sync
+        run: python3 dev/scripts/release_lifecycle.py sync
 
   publish:
     needs: sync

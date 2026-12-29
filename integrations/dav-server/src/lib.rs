@@ -21,6 +21,15 @@
 //!
 //! Use the re-exported [`dav_server`] crate to access the version used by this integration.
 //!
+//! ## `PUT` parent collection checks
+//!
+//! Per [RFC 4918 §9.7.1](https://www.rfc-editor.org/rfc/rfc4918#section-9.7.1), creating a new
+//! nested resource with `PUT` when its parent collection does not exist returns `409 Conflict`
+//! on all backends (including backends without `create_dir`). Callers should create the parent
+//! collection first where `create_dir` is supported, or ensure the prefix already exists.
+//! Overwriting an existing nested resource continues to succeed even when the backend cannot
+//! detect the parent collection.
+//!
 //! ```
 //! use anyhow::Result;
 //! use dav_server_opendalfs::dav_server::davpath::DavPath;

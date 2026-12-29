@@ -47,9 +47,9 @@ jobs:
           RC: ${{ inputs.rc }}
         run: |
           if [ -n "$RC" ]; then
-            python3 scripts/release_go.py authorize --rc "$RC"
+            python3 dev/scripts/release_go.py authorize --rc "$RC"
           else
-            python3 scripts/release_go.py plan
+            python3 dev/scripts/release_go.py plan
           fi
 
   native:
@@ -101,7 +101,7 @@ jobs:
           GOPROXY: direct
           CGO_ENABLED: '0'
         shell: bash
-        run: python scripts/release_go/native.py "$TARGET" "$RUNNER_TEMP/go-native"
+        run: python dev/scripts/release_go/native.py "$TARGET" "$RUNNER_TEMP/go-native"
       - uses: actions/upload-artifact@v7
         with:
           name: go-native-${{ matrix.target }}-${{ github.run_id }}
@@ -131,7 +131,7 @@ jobs:
         run: |
           args=()
           if [ -n "$RC" ]; then args=(--rc "$RC"); fi
-          python3 scripts/release_go.py freeze "${args[@]}" --proxy "$RUNNER_TEMP/go-native" --bundle "$RUNNER_TEMP/go-bundle"
+          python3 dev/scripts/release_go.py freeze "${args[@]}" --proxy "$RUNNER_TEMP/go-native" --bundle "$RUNNER_TEMP/go-bundle"
       - uses: actions/upload-artifact@v7
         id: bundle
         with:
@@ -168,4 +168,4 @@ jobs:
         shell: bash
         run: |
           python -m pip install zstandard==0.25.0
-          python scripts/release_go/check_consumer.py "$TARGET" "$RUNNER_TEMP/go-bundle"
+          python dev/scripts/release_go/check_consumer.py "$TARGET" "$RUNNER_TEMP/go-bundle"

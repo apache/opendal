@@ -2,6 +2,29 @@
 
 ## Breaking change
 
+### Consolidate S3 providers
+
+Use the `s3` scheme and `S3Config` with `provider` in place of the removed
+preset schemes and config interfaces (for example,
+`new Operator("s3", { provider: "minio", bucket: "bucket", endpoint: "https://minio.example.com" })`).
+Custom builds need `services-s3`, which also enables `r2`, `oci`, and
+`supabase` without separate `services-r2`, `services-oci`, or
+`services-supabase` Cargo features. See the
+[provider migration table](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#consolidate-s3-providers-in-061)
+for the complete mapping.
+
+### Remove the unused read gap
+
+Remove `gap` from `ReadOptions` and `ReaderOptions` objects. The option had
+no effect on single-range reads in either the sync or async API.
+
+### Recursive deletion
+
+Replace `await op.removeAll(path)` with `await op.delete(path, { recursive: true })`
+and `op.removeAllSync(path)` with `op.deleteSync(path, { recursive: true })`.
+Keep the original path, including any trailing slash. Deletion remains
+non-recursive by default.
+
 ### Capabilities and storage hints
 
 Read `op.hints().shared` in place of `op.capability().shared`. The `Hints`
@@ -14,6 +37,24 @@ Capability size limits are `bigint | null` and preserve the full unsigned
 page limits directly through their options. Services can ignore these options,
 and their capability getters have been removed. A write with `userMetadata`,
 including an empty map, requires `writeWithUserMetadata`.
+
+### Native TiKV service removal
+
+Custom builds can no longer enable `services-tikv`. If you enabled it,
+replace operators that use the `tikv` scheme.
+See the [TiKV migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-tikv-service-removal).
+
+### Native monoiofs service removal
+
+Custom builds can no longer enable `services-monoiofs`. Use `fs` for
+ordinary local file I/O.
+See the [monoiofs migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-monoiofs-service-removal).
+
+### Native IPFS and IPMFS service removal
+
+The Node.js binding drops the `ipfs` and `ipmfs` schemes. Remove
+`services-ipfs` and `services-ipmfs` from custom Cargo builds.
+See the [IPFS and IPMFS migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-ipfs-and-ipmfs-service-removal).
 
 ### Structural `Metadata` and `Capability` implementations
 
@@ -47,6 +88,12 @@ return `null` when the value is unknown:
 
 A class that reports checksums declares `get checksum(): Checksum | null`
 instead. The binding now exports `Checksum`.
+
+`Metadata.mode` and `Metadata.contentLength` now have the non-nullable types
+`EntryMode` and `bigint`. Wrappers can forward both properties directly.
+Test doubles should use `EntryMode.Unknown` and `0n` for an unknown entry.
+An empty file and a directory also report `0n`, with modes `EntryMode.FILE`
+and `EntryMode.DIR` respectively.
 
 `Capability` gains getters for the core capabilities it did not expose before,
 such as `restore`, `deleteWithRecursive`, and `writeWithChecksum`. Declare each
@@ -121,7 +168,7 @@ With `ThrottleLayer`, exact range requests from chunked `read()` or
 
 For sequential reads, omit `chunk`. The layer acquires quota as it delivers
 bytes and can stream ranges larger than `burst`.
-See the [core throttle migration](https://github.com/apache/opendal/blob/main/core/core/src/docs/upgrade.md#throttlelayer-read-admission).
+See the [core throttle migration](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#throttlelayer-read-admission).
 
 # Upgrade to v0.48
 

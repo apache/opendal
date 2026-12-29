@@ -6,8 +6,7 @@ description: Task-oriented recipes for OpenDAL in Node.js — read, write, strea
 
 # Common tasks
 
-Recipes for the things you actually do with storage. Each works on every
-service. They assume an `op` built as in
+These recipes assume an `op` built as in
 [Getting started](./02-getting-started.md). For full signatures, see the
 [API reference](https://opendal.apache.org/docs/nodejs/).
 
@@ -16,7 +15,8 @@ A few conventions used throughout:
 - Paths are relative to the operator's root; a trailing `/` means a directory
   (`logs/app/` is a directory, `logs/app` is a file).
 - `read` returns a `Buffer`; `write` takes a `string` or a `Buffer`.
-- Every verb has a `*Sync` variant (`readSync`, `writeSync`, …) for blocking code.
+- Most operations have blocking variants such as `readSync` and `writeSync`.
+  The `presign*` methods return promises only.
 
 ## Read a whole file
 
@@ -67,6 +67,45 @@ try {
 Allow enough disk space for the whole download alongside the existing file.
 On success, the new file replaces the old one with its own permissions.
 
+## Stream a download in Next.js
+
+Use the Node.js runtime for an App Router Route Handler. In Next.js 15
+and later, add `opendal` to `serverExternalPackages` in `next.config.mjs`
+so Node.js loads the native addon directly.
+
+```javascript
+export default {
+  serverExternalPackages: ["opendal"],
+};
+```
+
+Pass the reader's Web Stream directly to `Response`. Cancelling the response
+body stops further reads. A pending read can still advance the reader's cursor.
+
+For example, put a public file at `downloads/report.csv` under your project
+root and create `app/api/report/route.js`.
+
+```javascript
+import { Operator } from "opendal";
+
+export const runtime = "nodejs";
+
+export async function GET() {
+  const op = new Operator("fs", { root: process.cwd() });
+  const reader = await op.reader("downloads/report.csv");
+  return new Response(reader.createReadableStream(), {
+    headers: { "Content-Type": "text/csv" },
+  });
+}
+```
+
+Make sure your deployment includes the file. For a direct browser upload,
+authorize the destination in a server-side handler, call
+[`presignWrite`](#generate-a-presigned-url) on a service that supports it,
+and return the short-lived request with `Response.json(upload)`. The browser
+sends the file to `upload.url` with the returned method and headers. Configure
+storage CORS to allow your origin, method, and headers.
+
 ## Write a whole file
 
 ```javascript
@@ -82,8 +121,9 @@ await op.write("path/to/file", data, { contentType: "application/json" });
 
 ## Stream a large upload
 
-Open a writer and drive it with a Node `Writable` stream. Closing the stream
-commits the upload:
+Pipe the local file into the writer's `Writable` stream. Wait for `pipeline` to
+resolve before treating the upload as successful. The stream can emit `close`
+even when the upload fails.
 
 ```javascript
 import { pipeline } from "node:stream/promises";
@@ -94,12 +134,31 @@ const ws = writer.createWriteStream();
 await pipeline(createReadStream("/tmp/big.bin"), ws);
 ```
 
-## Upload concurrently
+By default, when the stream is destroyed, it waits for pending I/O and tries
+to abort any uncommitted upload. Depending on the service, partial data may
+remain at the destination.
 
-For large objects on services with multipart support, upload parts in parallel:
+For a Web Stream such as a Fetch response body, use `pipeTo()`. By default,
+it closes the writer and waits for the upload to commit. If the source fails
+or the writer fails to write or close, the stream attempts to abort the upload.
 
 ```javascript
-await op.write("big.bin", data, { concurrent: 8 });
+if (!response.ok || !response.body) throw new Error("Download failed");
+const writer = await op.writer("big.bin");
+await response.body.pipeTo(writer.createWritableStream());
+```
+
+## Upload concurrently
+
+Use an S3 operator with your bucket, region, and AWS credentials.
+Set `chunk` to split a single 32 MiB buffer into four 8 MiB parts.
+`concurrent` limits how many parts can upload in parallel. On S3,
+setting only the concurrency limit sends this buffer in a single PUT.
+
+```javascript
+const chunk = 8 * 1024 * 1024;
+const data = Buffer.alloc(4 * chunk);
+await op.write("big.bin", data, { chunk: BigInt(chunk), concurrent: 4 });
 ```
 
 ## Check existence and metadata
@@ -149,7 +208,7 @@ const entries = await op.list("dir/", { recursive: true });
 ```javascript
 await op.delete("path/to/file");      // single path; succeeds even if missing
 await op.remove(["a.txt", "b.txt"]);  // a batch of paths
-await op.removeAll("a/");
+await op.delete("a/", { recursive: true });
 ```
 
 `delete` succeeds even if the path does not exist.
@@ -176,9 +235,18 @@ Both require a service that supports them; see
 ## Generate a presigned URL
 
 Give a third party temporary access to an object without sharing your
-credentials. Pass the lifetime in seconds. On services that support response
-header overrides, you can suggest a download filename without changing the
-stored object:
+credentials. In npm version 0.50.0, `presignRead`, `presignWrite`, `presignStat`,
+and `presignDelete` take two arguments, the path and the lifetime in seconds.
+
+```javascript
+const req = await op.presignRead("reports/latest", 3600);
+```
+
+### Request options in source builds
+
+Build from `main` to pass an optional third argument with the corresponding
+operation's request options. On services that support response header overrides,
+you can suggest a download filename without changing the stored object:
 
 ```javascript
 const req = await op.presignRead("reports/latest", 3600, {
@@ -186,8 +254,6 @@ const req = await op.presignRead("reports/latest", 3600, {
 });
 ```
 
-`presignRead`, `presignWrite`, `presignStat`, and `presignDelete` accept an
-optional third argument with the corresponding operation's request options.
 Support varies by service. Local transfer settings such as `chunk` and
 `concurrent` do not apply. Presigned requests cannot use a read `limit`,
 append data, set the object's expiration, or delete recursively.

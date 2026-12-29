@@ -19,52 +19,79 @@ cd ..
 dart pub get
 ```
 
-## Your first program
+## Write and read an S3 object
 
-Run the checked-in example from `bindings/dart/`. For a default Cargo build,
-`Storage.init()` loads the native library from `rust/target/release/` relative
-to the working directory.
+Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
+where you can write and read objects. This example overwrites
+`opendal-quickstart/hello.txt` if it already exists.
 
-```shell
-dart run examples/getting_started.dart
+OpenDAL reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the
+environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
+
+For MinIO, use your server's keys and signing region and add its S3 API
+endpoint. For example, add `"endpoint": "https://minio.example.com"` to `map`.
+
+Bindings built with the upcoming Rust 0.61 also support the `provider` option.
+See [Compatible providers](/services/s3/#compatible-providers).
+
+Save this as `quickstart.dart` in `bindings/dart/` and run
+`dart run quickstart.dart` from that directory.
+
+```dart
+import 'dart:typed_data';
+
+import 'package:opendal/opendal.dart';
+
+Future<void> main() async {
+  final storage = await Storage.init(
+    schemeStr: "s3",
+    map: {"bucket": "my-bucket", "region": "us-east-1"},
+  );
+  final File = storage.initFile();
+  final file = File("opendal-quickstart/hello.txt");
+
+  await file.write(Uint8List.fromList("Hello, OpenDAL!".codeUnits));
+  print(String.fromCharCodes(await file.read()));
+  final meta = await file.stat();
+  print(meta.contentLength);
+}
 ```
 
-This program creates an in-memory storage, writes a file, reads it back, and
-checks metadata. It uses the `memory` service so there are no credentials or
-paths to configure.
+For a default Cargo build, `Storage.init()` loads the native library from
+`rust/target/release/` relative to the working directory.
+
+<details>
+<summary>Test without credentials using the built-in <code>memory</code> service</summary>
+
+Run `dart run examples/getting_started.dart` from `bindings/dart/`.
 
 ```dart file=bindings/dart/examples/getting_started.dart region=quickstart
 ```
 
-`read()` returns `Uint8List`. `write()` takes `Uint8List`; a plain `List<int>` must be converted first with `Uint8List.fromList(list)`.
+</details>
 
-`meta.contentLength` is typed `BigInt?`, not `int`. Use `.toInt()` or `.toString()` if you need a plain integer or a string.
+`read()` returns `Uint8List`. `write()` takes `Uint8List`. Convert a plain
+`List<int>` with `Uint8List.fromList(list)`.
 
-## Point it at a real backend
+`meta.contentLength` is a `BigInt?`. Use `?.toInt()` or `?.toString()`
+to convert a non-null length.
 
-Only `Storage.init` changes — the `File` and `Directory` API stays the same:
+## Use the local filesystem
+
+To store files on disk, replace the `Storage.init` call with the following
+and set `root` to a writable directory. See [Services](/services) for other
+schemes and options.
 
 ```dart
-// Local filesystem rooted at /tmp
-final storage = await Storage.init(schemeStr: "fs", map: {"root": "/tmp"});
-final File = storage.initFile();
-
-final file = File("test.txt");
-await file.write(Uint8List.fromList("Hello from fs!".codeUnits));
-print(await file.exists()); // true
+final storage = await Storage.init(schemeStr: "fs", map: {"root": "/tmp/opendal"});
 ```
-
-For S3 or other services, pass the scheme and any configuration keys that
-service requires — see [Services](/services) for the full list.
 
 ## Sync variants
 
-Every async method has a blocking `*Sync` counterpart. Use them when you cannot
-`await`:
+Once you have initialized storage, you can also use blocking methods on
+the files returned by the same factory.
 
 ```dart
-final storage = await Storage.init(schemeStr: "memory", map: {"root": "/"});
-final File = storage.initFile();
 final file = File("sync.txt");
 
 file.writeSync(Uint8List.fromList([1, 2, 3]));

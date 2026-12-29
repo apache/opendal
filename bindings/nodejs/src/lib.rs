@@ -41,6 +41,8 @@ use crate::validate::parse_expires_secs;
 
 mod capability;
 mod checksum;
+mod config;
+mod config_schema;
 mod error;
 mod error_kind;
 mod layer;
@@ -108,6 +110,52 @@ impl Operator {
         } else {
             opendal::Operator::from_uri((uri.as_str(), options)).map_err(format_napi_error(env))?
         };
+
+        let blocking_op =
+            opendal::blocking::Operator::new(async_op.clone()).map_err(format_napi_error(env))?;
+
+        Ok(Operator {
+            async_op,
+            blocking_op,
+        })
+    }
+
+    /// Create a new operator from typed configuration.
+    ///
+    /// Pass a `ServiceConfig` object keyed by a bare service `scheme` (for
+    /// example, `{ scheme: 's3', bucket: 'my-bucket' }`) and optional runtime
+    /// `context` settings and ordered declarative `layers` applied from
+    /// innermost to outermost. Use `Operator.fromUri()` when passing a URI.
+    ///
+    /// Duration options in service, context, and layer configs take a finite
+    /// number of milliseconds. Generated service interfaces require non-optional
+    /// core `String` fields at compile time; some services also require
+    /// additional fields at runtime (such as `fs.root` and `http.endpoint`) and
+    /// throw `ErrorKind.ConfigInvalid` if omitted.
+    ///
+    /// ### Example
+    ///
+    /// ```typescript
+    /// import { Operator } from 'opendal'
+    ///
+    /// const op = Operator.fromConfig(
+    ///   { scheme: 's3', bucket: 'my-bucket', region: 'us-east-1' },
+    ///   {
+    ///     context: { http: { timeout: 10000 } },
+    ///     layers: [{ name: 'timeout', timeout: 5000 }, { name: 'retry', maxTimes: 3 }],
+    ///   },
+    /// )
+    /// ```
+    #[napi(factory, async_runtime)]
+    pub fn from_config(
+        env: &Env,
+        #[napi(ts_arg_type = "ServiceConfig")] config: Unknown<'_>,
+        #[napi(ts_arg_type = "FromConfigOptions | undefined | null")] options: Option<Unknown<'_>>,
+    ) -> Result<Self> {
+        let (scheme, options) = config::extract_typed_config(env, config, options)?;
+
+        let async_op =
+            opendal::Operator::via_iter(scheme, options).map_err(format_napi_error(env))?;
 
         let blocking_op =
             opendal::blocking::Operator::new(async_op.clone()).map_err(format_napi_error(env))?;
@@ -313,7 +361,7 @@ impl Operator {
             let r = op.reader_options(&path, options).await?;
             let inner = r.into_futures_async_read(std::ops::RangeFull).await?;
             Ok(Reader {
-                inner: Arc::new(Mutex::new(inner)),
+                inner: Arc::new(ReaderState::new(inner)),
             })
         })
     }
@@ -360,7 +408,6 @@ impl Operator {
         })
     }
 
-    //noinspection DuplicatedCode
     /// Write bytes into a path.
     ///
     /// ### Example
@@ -381,7 +428,7 @@ impl Operator {
         &self,
         env: &'env Env,
         path: String,
-        #[napi(ts_arg_type = "Buffer | string")] content: Either<OwnedBuffer, String>,
+        #[napi(ts_arg_type = "Uint8Array | string")] content: Either<OwnedBuffer, String>,
         options: Option<options::WriteOptions>,
     ) -> Result<PromiseRaw<'env, Metadata>> {
         let op = self.async_op.clone();
@@ -396,7 +443,6 @@ impl Operator {
         })
     }
 
-    //noinspection DuplicatedCode
     /// Write multiple bytes into a path.
     ///
     /// It could be used to write large file in a streaming way.
@@ -435,7 +481,6 @@ impl Operator {
         Ok(BlockingWriter(writer))
     }
 
-    //noinspection DuplicatedCode
     /// Write bytes into a path synchronously.
     ///
     /// ### Example
@@ -456,11 +501,11 @@ impl Operator {
         &self,
         env: &Env,
         path: String,
-        content: Either<Buffer, String>,
+        #[napi(ts_arg_type = "Uint8Array | string")] content: Either<OwnedBuffer, String>,
         options: Option<options::WriteOptions>,
     ) -> Result<Metadata> {
         let c = match content {
-            Either::A(buf) => buf.as_ref().to_owned(),
+            Either::A(buf) => buf.0,
             Either::B(s) => s.into_bytes(),
         };
         let options = WriteOptions::try_from(options.unwrap_or_default())?;
@@ -797,6 +842,36 @@ impl Operator {
             .map_err(format_napi_error(env))
     }
 
+    /// Create a deleter that accepts paths incrementally.
+    /// Await each `delete()` in order, then await `close()` to finish all accepted deletions.
+    #[napi(ts_return_type = "Promise<Deleter>")]
+    pub fn deleter<'env>(
+        &self,
+        env: &'env Env,
+        options: Option<options::DeleterOptions>,
+    ) -> Result<PromiseRaw<'env, Deleter>> {
+        let op = self.async_op.clone();
+        spawn(env, async move {
+            let options = DeleterOptions::try_from(options.unwrap_or_default())?;
+            let deleter = op.deleter_options(options).await?;
+            Ok(Deleter(Arc::new(Mutex::new(deleter))))
+        })
+    }
+
+    /// Create a blocking deleter. Call `close()` to finish all accepted deletions.
+    #[napi]
+    pub fn deleter_sync(
+        &self,
+        env: &Env,
+        options: Option<options::DeleterOptions>,
+    ) -> Result<BlockingDeleter> {
+        let options = DeleterOptions::try_from(options.unwrap_or_default())?;
+        self.blocking_op
+            .deleter_options(options)
+            .map(BlockingDeleter)
+            .map_err(format_napi_error(env))
+    }
+
     /// Remove given paths.
     ///
     /// ### Notes
@@ -849,49 +924,6 @@ impl Operator {
         deleter.close().map_err(format_napi_error(env))
     }
 
-    /// Remove the path and all nested dirs and files recursively.
-    ///
-    /// ### Notes
-    /// If underlying services support delete in batch, we will use batch delete instead.
-    ///
-    /// ### Examples
-    /// ```javascript
-    /// await op.removeAll("path/to/dir/");
-    /// ```
-    #[napi(ts_return_type = "Promise<void>")]
-    pub fn remove_all<'env>(&self, env: &'env Env, path: String) -> Result<PromiseRaw<'env, ()>> {
-        let op = self.async_op.clone();
-        spawn(env, async move {
-            op.delete_with(&path)
-                .recursive(true)
-                .await
-                .map_err(Into::into)
-        })
-    }
-
-    /// Remove the path and all nested dirs and files recursively.
-    ///
-    /// ### Notes
-    /// If underlying services support delete in batch, we will use batch delete instead.
-    ///
-    /// ### Examples
-    /// ```javascript
-    /// op.removeAllSync("path/to/dir/");
-    /// ```
-    #[napi]
-    pub fn remove_all_sync(&self, env: &Env, path: String) -> Result<()> {
-        use opendal::options::DeleteOptions;
-        self.blocking_op
-            .delete_options(
-                &path,
-                DeleteOptions {
-                    recursive: true,
-                    ..Default::default()
-                },
-            )
-            .map_err(format_napi_error(env))
-    }
-
     /// List the given path.
     ///
     /// This function will return an array of entries.
@@ -904,8 +936,8 @@ impl Operator {
     /// ```javascript
     /// const list = await op.list("path/to/dir/");
     /// for (let entry of list) {
-    ///   let meta = await op.stat(entry.path);
-    ///   if (meta.isFile) {
+    ///   let meta = await op.stat(entry.path());
+    ///   if (meta.isFile()) {
     ///     // do something
     ///   }
     /// }
@@ -918,8 +950,8 @@ impl Operator {
     /// ```javascript
     /// const list = await op.list("path/to/dir/", { recursive: true });
     /// for (let entry of list) {
-    ///   let meta = await op.stat(entry.path);
-    ///   if (meta.isFile) {
+    ///   let meta = await op.stat(entry.path());
+    ///   if (meta.isFile()) {
     ///     // do something
     ///   }
     /// }
@@ -952,8 +984,8 @@ impl Operator {
     /// ```javascript
     /// const list = op.listSync("path/to/dir/");
     /// for (let entry of list) {
-    ///   let meta = op.statSync(entry.path);
-    ///   if (meta.isFile) {
+    ///   let meta = op.statSync(entry.path());
+    ///   if (meta.isFile()) {
     ///     // do something
     ///   }
     /// }
@@ -968,7 +1000,7 @@ impl Operator {
     /// for (let entry of list) {
     ///   let path = entry.path();
     ///   let meta = entry.metadata();
-    ///   if (meta.isFile) {
+    ///   if (meta.isFile()) {
     ///     // do something
     ///   }
     /// }
@@ -1103,7 +1135,7 @@ impl Operator {
         path: String,
         expires: f64,
         #[napi(
-            ts_arg_type = "Omit<ReadOptions, 'chunk' | 'concurrent' | 'gap' | 'contentLengthHint' | 'limit'> | undefined | null"
+            ts_arg_type = "Omit<ReadOptions, 'chunk' | 'concurrent' | 'contentLengthHint' | 'limit'> | undefined | null"
         )]
         options: Option<options::ReadOptions>,
     ) -> Result<PromiseRaw<'env, PresignedRequest>> {
@@ -1143,7 +1175,7 @@ impl Operator {
         path: String,
         expires: f64,
         #[napi(
-            ts_arg_type = "(Omit<WriteOptions, 'chunk' | 'concurrent' | 'append' | 'expires' | 'checksum'> & { checksum?: Checksum }) | undefined | null"
+            ts_arg_type = "(Omit<WriteOptions, 'chunk' | 'concurrent' | 'append' | 'expires' | 'checksum'> & { checksum?: Exclude<WriteOptions['checksum'], string> }) | undefined | null"
         )]
         options: Option<options::WriteOptions>,
     ) -> Result<PromiseRaw<'env, PresignedRequest>> {
@@ -1275,10 +1307,78 @@ pub struct BlockingReader {
 #[napi]
 impl BlockingReader {
     #[napi]
-    pub fn read(&mut self, env: &Env, mut buf: Buffer) -> Result<usize> {
-        let buf = buf.as_mut();
-        let n = self.inner.read(buf).map_err(format_napi_error(env))?;
-        Ok(n)
+    pub fn read(
+        &mut self,
+        env: &Env,
+        #[napi(ts_arg_type = "Uint8Array")] mut buf: Uint8ArraySlice<'_>,
+    ) -> Result<usize> {
+        // SAFETY: The synchronous call holds the destination exclusively until
+        // read returns. No JavaScript runs on this thread during the read.
+        self.inner
+            .read(unsafe { buf.as_mut() })
+            .map_err(format_napi_error(env))
+    }
+}
+
+struct ReaderState {
+    reader: Mutex<Option<opendal::FuturesAsyncReader>>,
+    closed: watch::Sender<bool>,
+}
+
+impl ReaderState {
+    fn new(reader: opendal::FuturesAsyncReader) -> Self {
+        let (closed, _) = watch::channel(false);
+        Self {
+            reader: Mutex::new(Some(reader)),
+            closed,
+        }
+    }
+
+    fn mark_closed(&self) {
+        self.closed
+            .send_if_modified(|closed| !std::mem::replace(closed, true));
+    }
+
+    async fn read_buffer(&self, limit: usize) -> std::result::Result<opendal::Buffer, CallError> {
+        let closed = self.closed.subscribe();
+        let read = async {
+            let mut guard = self.reader.lock().await;
+            let Some(reader) = guard.as_mut() else {
+                return Err(reader_closed_error().into());
+            };
+            Ok(reader.read_buffer(limit).await?)
+        };
+        match until_reader_closed(closed, read).await {
+            Some(result) => result,
+            None => Err(reader_closed_error().into()),
+        }
+    }
+
+    async fn close(&self) {
+        self.mark_closed();
+        let mut guard = self.reader.lock().await;
+        let _ = guard.take();
+    }
+}
+
+fn reader_closed_error() -> Error {
+    Error::new(Status::Cancelled, "reader is closed")
+}
+
+/// Polls `fut` to completion, or returns `None` once the reader is marked
+/// closed.
+///
+/// Each poll checks the closed state before polling `fut`. Once closed, `fut`
+/// is not polled again.
+async fn until_reader_closed<F: Future>(
+    mut closed: watch::Receiver<bool>,
+    fut: F,
+) -> Option<F::Output> {
+    let closed = pin!(closed.wait_for(|&closed| closed));
+    let fut = pin!(fut);
+    match future::select(closed, fut).await {
+        future::Either::Left(_) => None,
+        future::Either::Right((output, _)) => Some(output),
     }
 }
 
@@ -1288,7 +1388,7 @@ impl BlockingReader {
 pub struct Reader {
     // Node can free this object while a read is pending, for example when its
     // worker terminates. Pending reads own a clone instead of borrowing `self`.
-    inner: Arc<Mutex<opendal::FuturesAsyncReader>>,
+    inner: Arc<ReaderState>,
 }
 
 #[napi]
@@ -1300,12 +1400,18 @@ impl Reader {
     pub fn read<'env>(
         &self,
         env: &'env Env,
-        #[napi(ts_arg_type = "Buffer")] buf: ReadTarget,
+        buf: Uint8Array,
     ) -> Result<PromiseRaw<'env, ReadIntoBuffer>> {
         let inner = self.inner.clone();
+        // Only the JS thread may inspect the view. Keep it rooted while I/O runs.
+        let requested_len = buf.len();
         spawn(env, async move {
-            let chunk = inner.lock().await.read_buffer(buf.requested_len).await?;
-            Ok(ReadIntoBuffer { target: buf, chunk })
+            let chunk = inner.read_buffer(requested_len).await?;
+            Ok(ReadIntoBuffer {
+                target: buf,
+                requested_len,
+                chunk,
+            })
         })
     }
 
@@ -1330,8 +1436,29 @@ impl Reader {
                 .into());
             }
 
-            let chunk = inner.lock().await.read_buffer(max_bytes as usize).await?;
+            let chunk = inner.read_buffer(max_bytes as usize).await?;
             Ok((!chunk.is_empty()).then_some(ReadChunk(chunk)))
+        })
+    }
+
+    /// Close this reader, canceling any in-flight or queued reads and
+    /// releasing the underlying reader.
+    ///
+    /// Interrupted, queued, and subsequent `read()` or `readChunk()` calls
+    /// reject with an error whose `code` is `'Cancelled'`. Repeated and
+    /// concurrent calls are idempotent and wait until the local reader has
+    /// been released.
+    ///
+    /// Wait for any in-flight `read()` promise to settle before reusing the
+    /// destination buffer. Destroying a stream returned by
+    /// `createReadStream()` does not close the reader automatically.
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn close<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, ()>> {
+        let inner = self.inner.clone();
+        inner.mark_closed();
+        spawn(env, async move {
+            inner.close().await;
+            Ok(())
         })
     }
 }
@@ -1397,14 +1524,14 @@ async fn unless_env_shutdown<F: Future>(
     }
 }
 
-/// Copies a JS `Buffer` into an owned `Vec<u8>` on the JS thread so async
+/// Copies a JS `Uint8Array` into an owned `Vec<u8>` on the JS thread so async
 /// writes never read from an `ArrayBuffer` that JS may detach or mutate.
 #[derive(Debug)]
 pub struct OwnedBuffer(Vec<u8>);
 
 impl TypeName for OwnedBuffer {
     fn type_name() -> &'static str {
-        "Buffer"
+        "Uint8Array"
     }
 
     fn value_type() -> ValueType {
@@ -1417,7 +1544,7 @@ impl ValidateNapiValue for OwnedBuffer {
         env: napi::sys::napi_env,
         napi_val: napi::sys::napi_value,
     ) -> Result<napi::sys::napi_value> {
-        unsafe { BufferSlice::validate(env, napi_val) }
+        unsafe { Uint8ArraySlice::validate(env, napi_val) }
     }
 }
 
@@ -1426,7 +1553,7 @@ impl FromNapiValue for OwnedBuffer {
         env: napi::sys::napi_env,
         napi_val: napi::sys::napi_value,
     ) -> Result<Self> {
-        let slice = unsafe { BufferSlice::from_napi_value(env, napi_val)? };
+        let slice = unsafe { Uint8ArraySlice::from_napi_value(env, napi_val)? };
         Ok(Self(slice.as_ref().to_vec()))
     }
 }
@@ -1437,99 +1564,31 @@ impl ToNapiValue for OwnedBuffer {
     }
 }
 
-/// Rooted JS `Buffer` destination whose requested length is captured on the JS
-/// thread so background async reads never touch V8's backing store.
-pub struct ReadTarget {
-    buf: Buffer,
-    requested_len: usize,
-}
-
-impl TypeName for ReadTarget {
-    fn type_name() -> &'static str {
-        "Buffer"
-    }
-
-    fn value_type() -> ValueType {
-        ValueType::Object
-    }
-}
-
-impl ValidateNapiValue for ReadTarget {
-    unsafe fn validate(
-        env: napi::sys::napi_env,
-        napi_val: napi::sys::napi_value,
-    ) -> Result<napi::sys::napi_value> {
-        unsafe { Buffer::validate(env, napi_val) }
-    }
-}
-
-impl FromNapiValue for ReadTarget {
-    unsafe fn from_napi_value(
-        env: napi::sys::napi_env,
-        napi_val: napi::sys::napi_value,
-    ) -> Result<Self> {
-        unsafe { Buffer::validate(env, napi_val)? };
-        let mut data = std::ptr::null_mut();
-        let mut requested_len = 0usize;
-        napi::check_status!(
-            unsafe {
-                napi::sys::napi_get_buffer_info(env, napi_val, &mut data, &mut requested_len)
-            },
-            "Failed to get Buffer pointer and length"
-        )?;
-        let buf = unsafe { Buffer::from_napi_value(env, napi_val)? };
-        Ok(Self { buf, requested_len })
-    }
-}
-
-/// Copies an async read result into the caller's JS `Buffer` on the JS thread
-/// at Promise resolution after re-checking the live backing store.
+/// Copy into the caller's current view on the JS thread at promise resolution.
 pub struct ReadIntoBuffer {
-    target: ReadTarget,
+    target: Uint8Array,
+    requested_len: usize,
     chunk: opendal::Buffer,
 }
 
 impl ToNapiValue for ReadIntoBuffer {
     unsafe fn to_napi_value(env: napi::sys::napi_env, val: Self) -> Result<napi::sys::napi_value> {
-        let js_buf = unsafe { Buffer::to_napi_value(env, val.target.buf)? };
-        let mut data = std::ptr::null_mut();
-        let mut current_len = 0usize;
-        napi::check_status!(
-            unsafe { napi::sys::napi_get_buffer_info(env, js_buf, &mut data, &mut current_len) },
-            "Failed to get Buffer pointer and length"
-        )?;
-
-        let copied = val.chunk.len();
-        if current_len < val.target.requested_len || current_len < copied {
+        // The original pointer may be stale after detachment or resizing. Reacquire
+        // the view and finish copying before returning control to JavaScript.
+        let view = unsafe { Uint8Array::to_napi_value(env, val.target)? };
+        let buf = unsafe { <&mut [u8]>::from_napi_value(env, view)? };
+        if buf.len() < val.requested_len {
             return Err(Error::new(
                 Status::GenericFailure,
                 "Destination buffer was detached or shrunk while read was in progress",
             ));
         }
 
-        if copied > 0 {
-            if data.is_null() {
-                return Err(Error::new(
-                    Status::GenericFailure,
-                    "Destination buffer backing store is unavailable",
-                ));
-            }
-            let mut offset = 0;
-            for part in val.chunk {
-                // SAFETY: `napi_get_buffer_info` just returned a live pointer
-                // of at least `copied` bytes on the JS thread, and `part` is an
-                // owned OpenDAL chunk disjoint from V8's ArrayBuffer memory.
-                unsafe {
-                    std::ptr::copy_nonoverlapping(
-                        part.as_ptr(),
-                        data.cast::<u8>().add(offset),
-                        part.len(),
-                    );
-                }
-                offset += part.len();
-            }
+        let mut copied = 0;
+        for part in val.chunk {
+            buf[copied..copied + part.len()].copy_from_slice(&part);
+            copied += part.len();
         }
-
         unsafe { usize::to_napi_value(env, copied) }
     }
 }
@@ -1592,31 +1651,27 @@ pub struct BlockingWriter(opendal::blocking::Writer);
 
 #[napi]
 impl BlockingWriter {
-    /// # Safety
-    ///
-    /// > &mut self in async napi methods should be marked as unsafe
-    ///
     /// Write bytes into this writer.
     ///
     /// ### Example
     /// ```javascript
-    /// const writer = await op.writer("path/to/file");
-    /// await writer.write(Buffer.from("hello world"));
-    /// await writer.close();
+    /// const writer = op.writerSync("path/to/file");
+    /// writer.write(Buffer.from("hello world"));
+    /// writer.close();
     /// ```
     #[napi]
-    pub unsafe fn write(&mut self, env: &Env, content: Either<Buffer, String>) -> Result<()> {
+    pub fn write(
+        &mut self,
+        env: &Env,
+        #[napi(ts_arg_type = "Uint8Array | string")] content: Either<OwnedBuffer, String>,
+    ) -> Result<()> {
         let c = match content {
-            Either::A(buf) => buf.as_ref().to_owned(),
+            Either::A(buf) => buf.0,
             Either::B(s) => s.into_bytes(),
         };
         self.0.write(c).map_err(format_napi_error(env))
     }
 
-    /// # Safety
-    ///
-    /// > &mut self in async napi methods should be marked as unsafe
-    ///
     /// Close this writer.
     ///
     /// A failed close can leave an unfinished upload, such as an S3 multipart
@@ -1630,7 +1685,7 @@ impl BlockingWriter {
     /// writer.close();
     /// ```
     #[napi]
-    pub unsafe fn close(&mut self, env: &Env) -> Result<()> {
+    pub fn close(&mut self, env: &Env) -> Result<()> {
         self.0.close().map(|_| ()).map_err(format_napi_error(env))
     }
 
@@ -1683,7 +1738,7 @@ impl Writer {
     pub fn write<'env>(
         &self,
         env: &'env Env,
-        #[napi(ts_arg_type = "Buffer | string")] content: Either<OwnedBuffer, String>,
+        #[napi(ts_arg_type = "Uint8Array | string")] content: Either<OwnedBuffer, String>,
     ) -> Result<PromiseRaw<'env, ()>> {
         let inner = self.inner.clone();
         spawn(env, async move {
@@ -1729,6 +1784,67 @@ impl Writer {
             let mut inner = inner.lock().await;
             inner.abort().await.map_err(Into::into)
         })
+    }
+}
+
+/// Deletes paths incrementally, batching requests when the service supports it.
+#[napi]
+pub struct Deleter(Arc<Mutex<opendal::Deleter>>);
+
+#[napi]
+impl Deleter {
+    /// Submit one path with its own delete options. Await this call before the next operation.
+    /// Success means the path was accepted. Errors can still surface at `close()`.
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn delete<'env>(
+        &self,
+        env: &'env Env,
+        path: String,
+        options: Option<options::DeleteOptions>,
+    ) -> Result<PromiseRaw<'env, ()>> {
+        let inner = self.0.clone();
+        spawn(env, async move {
+            let options = options.map_or_else(DeleteOptions::default, DeleteOptions::from);
+            let mut inner = inner.lock().await;
+            inner.delete((path, options)).await.map_err(Into::into)
+        })
+    }
+
+    /// Flush accepted deletions and wait for completion. Failures can leave some paths deleted.
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn close<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, ()>> {
+        let inner = self.0.clone();
+        spawn(env, async move {
+            inner.lock().await.close().await.map_err(Into::into)
+        })
+    }
+}
+
+/// Blocking counterpart of Deleter.
+#[napi]
+pub struct BlockingDeleter(opendal::blocking::Deleter);
+
+#[napi]
+impl BlockingDeleter {
+    /// Submit one path with its own delete options.
+    /// Success means the path was accepted. Errors can still surface at `close()`.
+    #[napi]
+    pub fn delete(
+        &mut self,
+        env: &Env,
+        path: String,
+        options: Option<options::DeleteOptions>,
+    ) -> Result<()> {
+        let options = options.map_or_else(DeleteOptions::default, DeleteOptions::from);
+        self.0
+            .delete((path, options))
+            .map_err(format_napi_error(env))
+    }
+
+    /// Flush accepted deletions and wait for completion. Failures can leave some paths deleted.
+    #[napi]
+    pub fn close(&mut self, env: &Env) -> Result<()> {
+        self.0.close().map_err(format_napi_error(env))
     }
 }
 
@@ -1843,14 +1959,16 @@ fn compose_source(
 
 #[cfg(test)]
 mod tests {
+    use std::pin::pin;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::task::{Context, Poll, Waker};
 
     use futures::executor::block_on;
     use tokio::sync::watch;
 
-    use super::unless_env_shutdown;
+    use super::{ReaderState, unless_env_shutdown, until_reader_closed};
 
-    // The test uses no napi types: a test binary has no Node.js to provide
+    // The tests use no napi types: a test binary has no Node.js to provide
     // N-API symbols, and dropping a `napi::Error` calls them.
     #[test]
     fn unless_env_shutdown_does_not_poll_after_shutdown() {
@@ -1864,5 +1982,63 @@ mod tests {
 
         assert_eq!(output, None);
         assert!(!polled.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn until_reader_closed_does_not_poll_after_closed() {
+        let (_sender, closed) = watch::channel(true);
+        let polled = AtomicBool::new(false);
+
+        let output = block_on(until_reader_closed(closed, async {
+            polled.store(true, Ordering::SeqCst);
+        }));
+
+        assert_eq!(output, None);
+        assert!(!polled.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn until_reader_closed_cancels_pending_future() {
+        let (sender, closed) = watch::channel(false);
+        let mut fut = pin!(until_reader_closed(closed, std::future::pending::<()>()));
+        let mut cx = Context::from_waker(Waker::noop());
+
+        assert_eq!(fut.as_mut().poll(&mut cx), Poll::Pending);
+
+        sender.send_if_modified(|closed| !std::mem::replace(closed, true));
+        assert_eq!(fut.as_mut().poll(&mut cx), Poll::Ready(None));
+    }
+
+    #[test]
+    fn reader_state_concurrent_close_waits_for_release() {
+        let state = block_on(async {
+            let op = opendal::Operator::new(opendal::services::Memory::default()).unwrap();
+            op.write("file", "hello").await.unwrap();
+            let reader = op
+                .reader("file")
+                .await
+                .unwrap()
+                .into_futures_async_read(..)
+                .await
+                .unwrap();
+            ReaderState::new(reader)
+        });
+
+        let guard = block_on(state.reader.lock());
+        let mut close_first = pin!(state.close());
+        let mut close_second = pin!(state.close());
+        let mut cx = Context::from_waker(Waker::noop());
+
+        assert_eq!(close_first.as_mut().poll(&mut cx), Poll::Pending);
+        assert_eq!(close_second.as_mut().poll(&mut cx), Poll::Pending);
+        assert!(*state.closed.borrow());
+
+        drop(guard);
+
+        assert_eq!(close_first.as_mut().poll(&mut cx), Poll::Ready(()));
+        assert_eq!(close_second.as_mut().poll(&mut cx), Poll::Ready(()));
+        assert!(block_on(state.reader.lock()).is_none());
+
+        block_on(state.close());
     }
 }

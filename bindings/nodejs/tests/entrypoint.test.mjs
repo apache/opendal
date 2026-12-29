@@ -170,12 +170,78 @@ describe('entrypoint exports parity', () => {
     expect(invalidDiagnostics.some((d) => d.code === 2339)).toBe(true)
   })
 
+  test.each(['mts', 'cts'])('public handle types work in .%s consumers', (extension) => {
+    const source = `
+      import { Entry, Operator } from 'opendal'
+      import type { ReadableStream, WritableStream } from 'node:stream/web'
+
+      async function consume(op: Operator) {
+        const lister = await op.lister('dir/')
+        const first: Promise<Entry | null> = lister.next()
+        await first
+        for await (const entry of lister) entry.path()
+        const blocking = op.listerSync('dir/')
+        const next: Entry | null = blocking.next()
+        for (const entry of blocking) entry.path()
+
+        const deleter = await op.deleter({ concurrent: 2 })
+        await deleter.delete('old', { version: 'v1' })
+        const closed: Promise<void> = deleter.close()
+        await closed
+        const syncDeleter = op.deleterSync()
+        syncDeleter.delete('old')
+        const done: void = syncDeleter.close()
+
+        const bytes = new Uint8Array(8)
+        const checksum = { algorithm: 'crc64nvme' as const, value: bytes }
+        const metadata = await op.write('file', bytes, { checksum })
+        const length: bigint = metadata.contentLength
+        const digest: Buffer | undefined = metadata.checksum?.value
+        op.writeSync('file', bytes, { checksum })
+        await op.presignWrite('file', 60, { checksum })
+        // @ts-expect-error presigning requires a precomputed digest
+        await op.presignWrite('file', 60, { checksum: 'crc32c' })
+        await (await op.writer('file')).write(bytes)
+        op.writerSync('file').write(bytes)
+        const reader = await op.reader('file')
+        await reader.read(bytes)
+        const readerClosed: Promise<void> = reader.close()
+        await readerClosed
+        op.readerSync('file').read(bytes)
+        const source: ReadableStream<Uint8Array> = (await op.reader('file')).createReadableStream()
+        const sink: WritableStream<Uint8Array> = (await op.writer('copy')).createWritableStream()
+        await source.pipeTo(sink)
+        const writer = (await op.writer('bytes')).createWritableStream().getWriter()
+        // @ts-expect-error Web Streams accept byte chunks
+        await writer.write('text')
+        // @ts-expect-error only byte views are accepted
+        await op.write('file', new Uint16Array(1))
+      }
+    `
+    const diagnostics = typeCheckModule(`__handles__.${extension}`, source, { lib: ['lib.es2022.d.ts'] })
+    expect(diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'))).toEqual([])
+  })
+
+  test('Web Streams work with fetch when DOM types are enabled', () => {
+    const diagnostics = typeCheckModule(
+      '__web_streams__.mts',
+      `
+      import { Operator } from 'opendal'
+      const op = new Operator('memory')
+      const body = (await op.reader('file')).createReadableStream()
+      const response = new Response(body)
+      await response.body!.pipeTo((await op.writer('copy')).createWritableStream())
+    `,
+    )
+    expect(diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'))).toEqual([])
+  })
+
   test('runtime enums type-check under isolatedModules and expose runtime values', () => {
     const source = `
       import { EntryMode, ErrorKind, isOpenDALError, Operator } from 'opendal'
 
       const op = new Operator('memory')
-      const mode: EntryMode | null = op.statSync('file').mode
+      const mode: EntryMode = op.statSync('file').mode
       const isFile: boolean = mode === EntryMode.FILE
       const isDir: boolean = mode === EntryMode.DIR
       const unknownMode: EntryMode = EntryMode.Unknown
@@ -198,20 +264,63 @@ describe('entrypoint exports parity', () => {
     expect(diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'))).toEqual([])
 
     const op = new esm.Operator('memory')
-    op.writeSync('entry-mode-file', 'hello')
+    op.writeSync('entry-mode-file', '')
     op.createDirSync('entry-mode-dir/')
     expect(esm.EntryMode.FILE).toBe(0)
     expect(esm.EntryMode.DIR).toBe(1)
     expect(esm.EntryMode.Unknown).toBe(2)
     expect(cjs.EntryMode).toBe(esm.EntryMode)
-    expect(op.statSync('entry-mode-file').mode).toBe(esm.EntryMode.FILE)
-    expect(op.statSync('entry-mode-dir/').mode).toBe(esm.EntryMode.DIR)
+    const emptyFile = op.statSync('entry-mode-file')
+    const directory = op.statSync('entry-mode-dir/')
+    expect(emptyFile.mode).toBe(esm.EntryMode.FILE)
+    expect(directory.mode).toBe(esm.EntryMode.DIR)
+    expect(emptyFile.contentLength).toBe(0n)
+    expect(directory.contentLength).toBe(0n)
     expect(esm.ErrorKind.NotFound).toBe('NotFound')
     expect(cjs.ErrorKind).toBe(esm.ErrorKind)
   })
 
+  test('LoggingLayer options type-check with string levels and LogLevel under isolatedModules', () => {
+    const source = `
+      import { LoggingLayer, LogLevel } from 'opendal'
+
+      new LoggingLayer({
+        level: 'warn',
+        onLog(event) {
+          const level: 'debug' | 'warn' | 'error' = event.level
+          void level
+        },
+      })
+      new LoggingLayer({ level: LogLevel.Warn, onLog(event) { void event.level } })
+    `
+    const diagnostics = typeCheckModule('__logging_layer_options_typecheck__.mts', source, {
+      isolatedModules: true,
+    })
+    expect(diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'))).toEqual([])
+    expect(esm.LogLevel.Warn).toBe('warn')
+    expect(cjs.LogLevel).toBe(esm.LogLevel)
+  })
+
+  test.each(['import', 'require'])('loading %s first preserves prototype methods across entrypoints', (first) => {
+    const script = `
+      import assert from 'node:assert/strict'
+      import { createRequire } from 'node:module'
+      const require = createRequire(import.meta.url)
+      const methods = ({ Reader, BlockingReader, Writer, BlockingWriter, Lister, BlockingLister }) => [
+        Lister.prototype[Symbol.asyncIterator], BlockingLister.prototype[Symbol.iterator],
+        Reader.prototype.close, Reader.prototype.createReadStream, BlockingReader.prototype.createReadStream,
+        Writer.prototype.createWriteStream, BlockingWriter.prototype.createWriteStream,
+      ]
+      const importFirst = ${first === 'import'}
+      const before = methods(importFirst ? await import('opendal') : require('opendal'))
+      const after = methods(importFirst ? require('opendal') : await import('opendal'))
+      assert.ok(before.every((method) => typeof method === 'function'))
+      assert.deepEqual(after, before)
+    `
+    execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: packageDirectory, stdio: 'inherit' })
+  })
+
   test('CJS stream wrappers handle errors, string encodings, and destroy in isolation', () => {
-    // Run in a fresh Node process so index.mjs does not overwrite shared prototypes.
     const script = `
       const assert = require('node:assert/strict')
       const { once } = require('node:events')

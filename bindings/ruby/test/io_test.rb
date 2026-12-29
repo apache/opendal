@@ -41,44 +41,41 @@ class IOTest < ActiveSupport::TestCase
     FileUtils.remove_entry(@root) if File.exist?(@root)
   end
 
-  test "#binmode? returns" do
+  test "#binmode enables binary mode" do
     assert_not @io_read.binmode?
+    assert_nil @io_read.binmode
+    assert @io_read.binmode?
   end
 
-  test "#binmode returns" do
-    assert_nothing_raised do
-      @io_read.binmode
-    end
-  end
-
-  test "#close closes IO" do
-    assert_nothing_raised do
-      @io_read.close
-    end
-  end
-
-  test "#close_read closes reader" do
-    assert_nothing_raised do
-      @io_read.close_read
-    end
-  end
-
-  test "#close_write closes writer" do
-    assert_nothing_raised do
-      @io_read.close_write
-    end
-  end
-
-  test "#closed? returns" do
+  test "#close closes the stream" do
     assert_not @io_read.closed?
+    assert_nil @io_read.close
+    assert @io_read.closed?
+    assert @io_read.closed_read?
   end
 
-  test "#closed_read? returns" do
+  test "#close_write leaves a reader open until #close_read" do
     assert_not @io_read.closed_read?
+    assert @io_read.closed_write?
+    assert_nil @io_read.close_write
+    assert_not @io_read.closed_read?
+    assert_equal "Sample", @io_read.read(6)
+
+    assert_nil @io_read.close_read
+    assert @io_read.closed_read?
+    assert @io_read.closed?
   end
 
-  test "#closed_write? returns" do
-    assert @io_read.closed_write?
+  test "#close_read leaves a writer open until #close_write commits its data" do
+    assert @io_write.closed_read?
+    assert_nil @io_write.close_read
+    assert_not @io_write.closed_write?
+    @io_write.write("written")
+
+    assert_nil @io_write.close_write
+    assert @io_write.closed_write?
+    assert @io_write.closed?
+    assert_equal "written", File.read("#{@root}/sample_write")
   end
 
   test "#read reads" do

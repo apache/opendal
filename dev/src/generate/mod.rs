@@ -48,9 +48,6 @@ pub fn run(language: &str) -> Result<()> {
     if language == "c" || language == "go" {
         return c::generate(&workspace_dir);
     }
-    if language == "nodejs" || language == "node" {
-        return nodejs::generate(&workspace_dir);
-    }
     if language == "ocaml" {
         return ocaml::generate(&workspace_dir);
     }
@@ -59,21 +56,15 @@ pub fn run(language: &str) -> Result<()> {
     }
 
     let mut services = parser::Services::new();
-
-    // Old layout: core/core/src/services/<name>/config.rs (e.g. memory)
-    let old_services_path = workspace_dir.join("core/core/src/services");
-    if old_services_path.exists() {
-        services.extend(parser::parse(&old_services_path.to_string_lossy())?);
-    }
-
-    // New layout: core/services/<name>/src/config.rs (most services)
-    let new_services_path = workspace_dir.join("core/services");
-    if new_services_path.exists() {
-        services.extend(parser::parse(&new_services_path.to_string_lossy())?);
+    for directory in ["rust/core/src/services", "rust/services"] {
+        services.extend(parser::parse(
+            &workspace_dir.join(directory).to_string_lossy(),
+        )?);
     }
 
     match language {
         "java" => java::generate(workspace_dir, services),
+        "nodejs" | "node" => nodejs::generate(&workspace_dir, services),
         "python" | "py" => python::generate(workspace_dir, services),
         "dotnet" | "cs" => dotnet::generate(workspace_dir, services),
         "docs" => {

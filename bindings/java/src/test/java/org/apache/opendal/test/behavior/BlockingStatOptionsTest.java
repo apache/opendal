@@ -55,7 +55,7 @@ public class BlockingStatOptionsTest extends BehaviorTestBase {
                 StatOptions.builder().ifMatch("\"invalid\"").build();
 
         assertThatThrownBy(() -> op().stat(path, invalidOptions))
-                .is(OpenDALExceptionCondition.ofAsync(OpenDALException.Code.ConditionNotMatch));
+                .is(OpenDALExceptionCondition.ofSync(OpenDALException.Code.ConditionNotMatch));
 
         StatOptions validOptions = StatOptions.builder().ifMatch(meta.getEtag()).build();
         Metadata result = op().stat(path, validOptions);
@@ -76,7 +76,7 @@ public class BlockingStatOptionsTest extends BehaviorTestBase {
                 StatOptions.builder().ifNoneMatch(meta.getEtag()).build();
 
         assertThatThrownBy(() -> op().stat(path, matchingOptions))
-                .is(OpenDALExceptionCondition.ofAsync(OpenDALException.Code.ConditionNotMatch));
+                .is(OpenDALExceptionCondition.ofSync(OpenDALException.Code.ConditionNotMatch));
 
         StatOptions nonMatchingOptions =
                 StatOptions.builder().ifNoneMatch("\"invalid\"").build();
@@ -170,7 +170,7 @@ public class BlockingStatOptionsTest extends BehaviorTestBase {
         StatOptions options2 = StatOptions.builder().ifModifiedSince(futureTime).build();
 
         assertThatThrownBy(() -> op().stat(path, options2))
-                .is(OpenDALExceptionCondition.ofAsync(OpenDALException.Code.ConditionNotMatch));
+                .is(OpenDALExceptionCondition.ofSync(OpenDALException.Code.ConditionNotMatch));
 
         op().delete(path);
     }
@@ -188,7 +188,7 @@ public class BlockingStatOptionsTest extends BehaviorTestBase {
                 StatOptions.builder().ifUnmodifiedSince(beforeTime).build();
 
         assertThatThrownBy(() -> op().stat(path, options1))
-                .is(OpenDALExceptionCondition.ofAsync(OpenDALException.Code.ConditionNotMatch));
+                .is(OpenDALExceptionCondition.ofSync(OpenDALException.Code.ConditionNotMatch));
 
         try {
             Thread.sleep(1000);
@@ -246,7 +246,7 @@ public class BlockingStatOptionsTest extends BehaviorTestBase {
         StatOptions options = StatOptions.builder().version(version).build();
 
         assertThatThrownBy(() -> op().stat(path2, options))
-                .is(OpenDALExceptionCondition.ofAsync(OpenDALException.Code.NotFound));
+                .is(OpenDALExceptionCondition.ofSync(OpenDALException.Code.NotFound));
 
         op().delete(path);
         op().delete(path2);

@@ -17,7 +17,7 @@
 
 import COpenDAL
 
-/// A cursor over a nonrecursive listing. It can outlive the operator that created it.
+/// A cursor over a listing. It can outlive the operator that created it.
 /// Call `next()` serially on each cursor.
 public final class BlockingLister {
     private var nativeLister: UnsafeMutablePointer<opendal_lister>?

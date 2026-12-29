@@ -43,7 +43,7 @@ Dependabot/manual workflow and are preserved.
 
 ## Component catalog
 
-`scripts/label.py` derives services from the generated service inventory in
+`dev/scripts/label.py` derives services from the generated service inventory in
 `website/data/services.json`, and bindings/integrations from their repository
 directories. Layers and HTTP transports use `core`.
 
@@ -118,15 +118,15 @@ publish model-generated explanations as comments.
 Run local contract tests with:
 
 ```shell
-python3 -m unittest discover -s scripts -p test_label.py
+python3 -m unittest discover -s dev/scripts -p test_label.py
 ```
 
 With `GH_TOKEN` and `GITHUB_REPOSITORY` configured, synchronize definitions with
-`python3 scripts/label.py sync`. Set `GITHUB_EVENT_PATH` to inspect a saved
-Actions event. Run `python3 scripts/label.py event` for an issue event. For a
+`python3 dev/scripts/label.py sync`. Set `GITHUB_EVENT_PATH` to inspect a saved
+Actions event. Run `python3 dev/scripts/label.py event` for an issue event. For a
 `workflow_run` event, also set `GITHUB_REPOSITORY_ID` to the receiving
-repository's numeric ID and run `python3 scripts/label.py resolve`. If it
-reports a PR number, pass that number to `python3 scripts/label.py pr NUMBER`
+repository's numeric ID and run `python3 dev/scripts/label.py resolve`. If it
+reports a PR number, pass that number to `python3 dev/scripts/label.py pr NUMBER`
 with the same event. Both classification commands require the Cloudflare
 credentials and default to a dry run. Use `--apply` to write the selected
 labels.

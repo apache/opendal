@@ -33,11 +33,6 @@ namespace OpenDAL.ServiceConfig
         /// </summary>
         public string? ConfigDir { get; init; }
         /// <summary>
-        /// Deprecated: HDFS Native append capability is enabled by default.
-        /// </summary>
-        [System.Obsolete("HDFS Native append capability is enabled by default and this option is no longer needed.")]
-        public bool? EnableAppend { get; init; }
-        /// <summary>
         /// Kerberos credential cache that the client reads tickets from. Requires `kerberos_principal`. With `kerberos_keytab`, the client also stores the tickets it obtains from the keytab in this cache.
         /// </summary>
         public string? KerberosCache { get; init; }
@@ -46,11 +41,11 @@ namespace OpenDAL.ServiceConfig
         /// </summary>
         public string? KerberosKeytab { get; init; }
         /// <summary>
-        /// Kerberos principal that the client authenticates as. Set `hadoop.security.authentication` to `kerberos` in `options` or in the Hadoop configuration files. With any `kerberos_*` option, building the service, for example through <see cref="Operator"/>, fails with <see cref="ErrorCode.ConfigInvalid"/> when the effective value is unset or exactly `simple`, because the client would ignore the Kerberos settings and connect with simple authentication. Other values pass this check, and building does not connect to the cluster, so other authentication problems surface on the first operation. Without `kerberos_keytab` or `kerberos_cache`, the client looks up this principal's tickets in the default credential cache. When no `kerberos_*` option is set, a client with Kerberos authentication uses the default principal of the default credential cache.
+        /// Kerberos principal that the client authenticates as. Set `hadoop.security.authentication` to `kerberos` in `options` or in the Hadoop configuration files. With any `kerberos_*` option, building the service, for example through <see cref="Operator"/>, fails with <see cref="ErrorCode.ConfigInvalid"/> when the effective value is unset or exactly `simple`, because the client would ignore the Kerberos settings and connect with simple authentication. Other values pass this check, and building does not connect to the cluster, so other authentication problems surface on the first operation. Without `kerberos_keytab` or `kerberos_cache`, the client looks up this principal's tickets in the default credential cache. When no `kerberos_*` option is set, a client with Kerberos authentication uses the default principal of the default credential cache, unless a token for the NameNode in `HADOOP_TOKEN_FILE_LOCATION` takes precedence.
         /// </summary>
         public string? KerberosPrincipal { get; init; }
         /// <summary>
-        /// NameNode or cluster that the client connects to. - `default`: use `fs.defaultFS` from the Hadoop configuration or `options`. - `hdfs://mycluster`: use a logical nameservice configured in Hadoop. - `hdfs://127.0.0.1:9000`: connect to a single NameNode. - `hdfs://namenode1:9000,namenode2:9000`: connect to an HDFS HA cluster by its addresses. - `viewfs://mycluster`: use the ViewFS mount table `fs.viewfs.mounttable.mycluster.*` from the Hadoop configuration.
+        /// NameNode or cluster that the client connects to. - `default`: use `fs.defaultFS` from the Hadoop configuration or `options`. - `hdfs://mycluster`: use a logical nameservice configured in Hadoop. For a delegation token issued to `ha-hdfs:mycluster`, use this URI or `default` if `fs.defaultFS` points to `hdfs://mycluster`. - `hdfs://127.0.0.1:9000`: connect to a single NameNode. - `hdfs://namenode1:9000,namenode2:9000`: connect to an HDFS HA cluster by its addresses. - `viewfs://mycluster`: use the ViewFS mount table `fs.viewfs.mounttable.mycluster.*` from the Hadoop configuration.
         /// </summary>
         public string? NameNode { get; init; }
         /// <summary>
@@ -62,7 +57,7 @@ namespace OpenDAL.ServiceConfig
         /// </summary>
         public string? Root { get; init; }
         /// <summary>
-        /// HDFS user that the client acts as. Without Kerberos, the NameNode accepts this name as the caller. When `user` is unset, the client uses `HADOOP_USER_NAME`, then the operating system user. With Kerberos, the authenticated principal impersonates this user. The cluster must allow the impersonation through its `hadoop.proxyuser.*` settings. When `user` is unset, the client uses `HADOOP_PROXY_USER`; when that is also unset, it acts as the principal.
+        /// HDFS user that the client acts as. Without Kerberos, the NameNode accepts this name as the caller. When `user` is unset, the client uses `HADOOP_USER_NAME`, then the operating system user. With Kerberos, the authenticated principal impersonates this user. The cluster must allow the impersonation through its `hadoop.proxyuser.*` settings. When `user` is unset, the client uses `HADOOP_PROXY_USER`; when that is also unset, it acts as the principal. Without `kerberos_*` options, a token for the NameNode in `HADOOP_TOKEN_FILE_LOCATION` takes precedence when the NameNode accepts tokens. The NameNode then treats the token's owner as the caller, and `user` does not change it.
         /// </summary>
         public string? User { get; init; }
 
@@ -75,12 +70,6 @@ namespace OpenDAL.ServiceConfig
             {
                 map["config_dir"] = Utilities.ToOptionString(ConfigDir);
             }
-#pragma warning disable CS0618
-            if (EnableAppend is not null)
-            {
-                map["enable_append"] = Utilities.ToOptionString(EnableAppend);
-            }
-#pragma warning restore CS0618
             if (KerberosCache is not null)
             {
                 map["kerberos_cache"] = Utilities.ToOptionString(KerberosCache);

@@ -31,7 +31,10 @@ use syn::{
 pub type Services = HashMap<String, Service>;
 
 pub fn service_feature(service: &str) -> String {
-    format!("services-{}", service.replace('_', "-"))
+    match service {
+        "r2" | "oci" | "supabase" => "services-s3".to_string(),
+        _ => format!("services-{}", service.replace('_', "-")),
+    }
 }
 
 pub fn sorted_services(services: Services, test: impl Fn(&str) -> bool) -> Services {
@@ -179,7 +182,6 @@ struct DocMarkers {
     required: bool,
 }
 
-/// List and parse given path to a `Services` struct.
 fn collect_custom_type_names(items: &[Item]) -> HashSet<String> {
     fn extract_name(tree: &UseTree) -> Option<String> {
         match tree {
@@ -337,7 +339,6 @@ impl ServiceParser {
         Ok(config)
     }
 
-    /// TODO: Add comment parse support.
     fn parse_field(field: Field, custom_types: &HashSet<String>) -> Result<Config> {
         let name = field
             .ident
@@ -513,20 +514,14 @@ impl ServiceParser {
         let mut result = AttrDeprecated::default();
 
         attr.parse_nested_meta(|meta| {
-            // this parses the `since`
             if meta.path.is_ident("since") {
-                // this parses the `=`
                 let value = meta.value()?;
-                // this parses the value
                 let s: LitStr = value.parse()?;
                 result.since = s.value();
             }
 
-            // this parses the `note`
             if meta.path.is_ident("note") {
-                // this parses the `=`
                 let value = meta.value()?;
-                // this parses the value
                 let s: LitStr = value.parse()?;
                 result.note = s.value();
             }
@@ -923,15 +918,16 @@ For example, Ceph RADOS S3 doesn't support write with if match.".to_string(),
     #[test]
     fn test_service_feature() {
         assert_eq!(service_feature("s3"), "services-s3");
-        assert_eq!(service_feature("r2"), "services-r2");
-        assert_eq!(service_feature("minio"), "services-minio");
+        assert_eq!(service_feature("r2"), "services-s3");
+        assert_eq!(service_feature("oci"), "services-s3");
+        assert_eq!(service_feature("supabase"), "services-s3");
         assert_eq!(service_feature("mini_moka"), "services-mini-moka");
     }
 
     #[test]
     fn test_parse() {
         let path = workspace_dir()
-            .join("core/core/src/services")
+            .join("rust/core/src/services")
             .canonicalize()
             .unwrap();
 
@@ -939,13 +935,13 @@ For example, Ceph RADOS S3 doesn't support write with if match.".to_string(),
         let _ = parse(&path.to_string_lossy()).unwrap();
 
         let path = workspace_dir()
-            .join("core/services")
+            .join("rust/services")
             .canonicalize()
             .unwrap();
         let services = parse(&path.to_string_lossy()).unwrap();
         assert!(services.contains_key("s3"));
         assert!(services.contains_key("r2"));
-        assert!(services.contains_key("minio"));
-        assert!(services.contains_key("ceph-rgw"));
+        assert!(!services.contains_key("minio"));
+        assert!(!services.contains_key("ceph-rgw"));
     }
 }

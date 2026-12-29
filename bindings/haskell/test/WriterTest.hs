@@ -18,7 +18,7 @@
 module WriterTest (writerTests) where
 
 import Control.Monad.IO.Class (MonadIO, liftIO)
-import Data.ByteString.Char8 as BS8
+import qualified Data.ByteString.Char8 as BS8
 import OpenDAL
 import Test.Tasty
 import Test.Tasty.HUnit
@@ -56,17 +56,16 @@ testWriterLargeData = do
   Right op <- newOperator "memory"
   Right writer <- writerOpRaw op "large-data-test" defaultWriterOption
   
-  -- Write 1KB of data in chunks
-  let chunk = BS8.replicate 100 'A'
-  mapM_ (\_ -> writerWrite writer chunk ?= Right ()) [1..10 :: Int]
-  
+  let chunks = [BS8.replicate 1024 c | c <- take 1024 (cycle ['A' .. 'Z'])]
+      expected = BS8.concat chunks
+  mapM_ (\chunk -> writerWrite writer chunk ?= Right ()) chunks
   Right meta <- writerClose writer
-  mContentLength meta @?= 1000
-  
-  -- Verify first few bytes
+  mContentLength meta @?= 1024 * 1024
   Right content <- readOpRaw op "large-data-test"
-  BS8.take 10 content @?= "AAAAAAAAAA"
-  BS8.length content @?= 1000
+  assertBool "chunked write changed the payload" (content == expected)
+  writeOpRaw op "direct-test" expected ?= Right ()
+  Right direct <- readOpRaw op "direct-test"
+  assertBool "direct write changed the payload" (direct == expected)
 
 testWriterEmptyData :: Assertion
 testWriterEmptyData = do

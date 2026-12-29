@@ -10,4 +10,4 @@
 *.so
 Gemfile.lock
 
-/core/
+/rust/

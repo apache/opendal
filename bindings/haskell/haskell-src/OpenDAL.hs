@@ -34,6 +34,7 @@ module OpenDAL
     Lister,
     Writer,
     WriterOption (..),
+    DeleteOption (..),
     OpenDALError (..),
     ErrorCode (..),
     EntryMode (..),
@@ -44,10 +45,15 @@ module OpenDAL
     -- ** Functions
     runOp,
     newOperator,
+    newOperatorFromUri,
 
     -- * Writer Option Functions
     defaultWriterOption,
     appendWriterOption,
+
+    -- * Delete Option Functions
+    defaultDeleteOption,
+    recursiveDeleteOption,
 
     -- * Lister APIs
     nextLister,
@@ -66,11 +72,11 @@ module OpenDAL
     copyOpRaw,
     renameOpRaw,
     deleteOpRaw,
+    deleteOpWithRaw,
     statOpRaw,
     listOpRaw,
     scanOpRaw,
     operatorInfoRaw,
-    removeAllOpRaw,
   )
 where
 
@@ -118,9 +124,9 @@ import OpenDAL.FFI
 -- newOperator "memory" {ocLogAction = Just simpleMessageAction}
 -- @
 data OperatorConfig = OperatorConfig
-  { -- | The scheme of the operator. For example, "s3" or "gcs".
+  { -- | The service scheme or storage URI, such as "s3" or "s3://my-bucket/data/".
     ocScheme :: String,
-    -- | The config for the operator services. For example, "endpoint" and "access_key_id" for s3. The config is same as rust core.
+    -- | Service, context, and layer options. These override matching URI query keys.
     ocConfig :: HashMap String String,
     -- | The log action for the operator. If it's `Nothing`, the operator won't enable logging.
     ocLogAction :: Maybe (LogAction IO Message)
@@ -130,7 +136,7 @@ instance IsString OperatorConfig where
   fromString s = OperatorConfig s HashMap.empty Nothing
 
 -- | `Operator` is the entry for all public blocking APIs.
--- Create an `Operator` with `newOperator`.
+-- Create an `Operator` with `newOperator` or `newOperatorFromUri`.
 newtype Operator = Operator (ForeignPtr RawOperator)
 
 -- | `Lister` is designed to list entries at given path in a blocking manner.
@@ -144,6 +150,13 @@ newtype Writer = Writer (ForeignPtr RawWriter)
 data WriterOption = WriterOption
   { -- | Whether to append to the file instead of overwriting it.
     woAppend :: Bool
+  }
+  deriving (Eq, Show)
+
+-- | Options for deleting a path.
+newtype DeleteOption = DeleteOption
+  { -- | Also delete descendants of the path. Defaults to 'False'.
+    doRecursive :: Bool
   }
   deriving (Eq, Show)
 
@@ -242,8 +255,12 @@ class (Monad m) => MonadOperation m where
   -- | Rename a file from srcPath to dstPath.
   renameOp :: String -> String -> m ()
 
-  -- | Delete given path.
+  -- | Delete a single path without deleting its descendants.
   deleteOp :: String -> m ()
+  deleteOp path = deleteOpWith path defaultDeleteOption
+
+  -- | Pass 'recursiveDeleteOption' to delete a directory and its contents.
+  deleteOpWith :: String -> DeleteOption -> m ()
 
   -- | Get given path's metadata without cache directly.
   statOp :: String -> m Metadata
@@ -257,9 +274,6 @@ class (Monad m) => MonadOperation m where
   -- Also, this function can be used to list a prefix.
   -- An error will be returned if given path doesn't end with /.
   scanOp :: String -> m Lister
-
-  -- | Remove all files and directories recursively.
-  removeAllOp :: String -> m ()
 
 instance (MonadIO m) => MonadOperation (OperatorT m) where
   readOp path = do
@@ -286,9 +300,9 @@ instance (MonadIO m) => MonadOperation (OperatorT m) where
     op <- ask
     result <- liftIO $ renameOpRaw op src dst
     either throwError return result
-  deleteOp path = do
+  deleteOpWith path option = do
     op <- ask
-    result <- liftIO $ deleteOpRaw op path
+    result <- liftIO $ deleteOpWithRaw op path option
     either throwError return result
   statOp path = do
     op <- ask
@@ -301,10 +315,6 @@ instance (MonadIO m) => MonadOperation (OperatorT m) where
   scanOp path = do
     op <- ask
     result <- liftIO $ scanOpRaw op path
-    either throwError return result
-  removeAllOp path = do
-    op <- ask
-    result <- liftIO $ removeAllOpRaw op path
     either throwError return result
 
 -- helper functions
@@ -393,6 +403,14 @@ parseFFIMetadata (FFIMetadata mode cacheControl contentDisposition contentLength
 
 -- Exported functions
 
+-- | Delete only the given path.
+defaultDeleteOption :: DeleteOption
+defaultDeleteOption = DeleteOption {doRecursive = False}
+
+-- | Delete the given path and its descendants.
+recursiveDeleteOption :: DeleteOption
+recursiveDeleteOption = DeleteOption {doRecursive = True}
+
 -- | Default WriterOption for writing (overwriting).
 defaultWriterOption :: WriterOption
 defaultWriterOption = WriterOption {woAppend = False}
@@ -424,7 +442,21 @@ runOp :: Operator -> OperatorT m a -> m (Either OpenDALError a)
 runOp op = runExceptT . flip runReaderT op . runOperatorT
 {-# INLINE runOp #-}
 
--- | Creates a new OpenDAL operator via `OperatorConfig`.
+-- | Create an operator from a trusted storage URI in 'ocScheme'.
+-- With @OverloadedStrings@, pass the URI directly and optionally set
+-- 'ocConfig' and 'ocLogAction' as for 'newOperator'.
+--
+-- @
+-- newOperatorFromUri "s3://my-bucket/data/" {ocConfig = HashMap.singleton "region" "us-east-1"}
+-- @
+--
+-- Explicit options override matching query keys case-insensitively (ASCII),
+-- even with empty values. Other query options still apply. Malformed URIs
+-- return 'ConfigInvalid' and unregistered schemes return 'Unsupported'.
+newOperatorFromUri :: OperatorConfig -> IO (Either OpenDALError Operator)
+newOperatorFromUri = newOperator
+
+-- | Creates a new OpenDAL operator via 'OperatorConfig'.
 newOperator :: OperatorConfig -> IO (Either OpenDALError Operator)
 newOperator (OperatorConfig scheme hashMap maybeLogger) = do
   let keysAndValues = HashMap.toList hashMap
@@ -539,12 +571,16 @@ renameOpRaw (Operator op) srcPath dstPath = withForeignPtr op $ \opptr ->
           then return $ Right ()
           else Left <$> parseError ffiResult
 
--- | Delete given path.
+-- | Delete a single path without deleting its descendants.
 deleteOpRaw :: Operator -> String -> IO (Either OpenDALError ())
-deleteOpRaw (Operator op) path = withForeignPtr op $ \opptr ->
+deleteOpRaw op path = deleteOpWithRaw op path defaultDeleteOption
+
+-- | Pass 'recursiveDeleteOption' to delete a directory and its contents.
+deleteOpWithRaw :: Operator -> String -> DeleteOption -> IO (Either OpenDALError ())
+deleteOpWithRaw (Operator op) path option = withForeignPtr op $ \opptr ->
   withUtf8CString path $ \cPath ->
     alloca $ \ffiResultPtr -> mask_ $ do
-      c_blocking_delete opptr cPath ffiResultPtr
+      c_blocking_delete opptr cPath (fromBool $ doRecursive option) ffiResultPtr
       ffiResult <- peek ffiResultPtr
       if ffiCode ffiResult == 0
         then return $ Right ()
@@ -663,17 +699,4 @@ writerOpRaw (Operator op) path writerOption = withForeignPtr op $ \opptr ->
               <$> newForeignPtr c_free_writer (dataPtr ffiResult)
               `onException` freeWriter (dataPtr ffiResult)
           return $ Right writer
-        else Left <$> parseError ffiResult
-
-
-
--- | Remove all files and directories recursively.
-removeAllOpRaw :: Operator -> String -> IO (Either OpenDALError ())
-removeAllOpRaw (Operator op) path = withForeignPtr op $ \opptr ->
-  withUtf8CString path $ \cPath ->
-    alloca $ \ffiResultPtr -> mask_ $ do
-      c_blocking_remove_all opptr cPath ffiResultPtr
-      ffiResult <- peek ffiResultPtr
-      if ffiCode ffiResult == 0
-        then return $ Right ()
         else Left <$> parseError ffiResult

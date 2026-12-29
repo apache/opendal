@@ -82,6 +82,7 @@ impl RetryLayer {
         min_delay = None
     ))]
     fn new(
+        py: Python,
         max_times: Option<usize>,
         factor: Option<f32>,
         jitter: bool,
@@ -117,8 +118,13 @@ impl RetryLayer {
         }
 
         let retry_layer = Self(retry);
-        let class = PyClassInitializer::from(Layer(Box::new(retry_layer.clone())))
-            .add_subclass(retry_layer);
+        let class = PyClassInitializer::from(Layer {
+            inner: Box::new(retry_layer.clone()),
+            constructor_args: (max_times, factor, jitter, max_delay, min_delay)
+                .into_pyobject(py)?
+                .unbind(),
+        })
+        .add_subclass(retry_layer);
 
         Ok(class)
     }

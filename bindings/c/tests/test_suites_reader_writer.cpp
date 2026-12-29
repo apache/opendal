@@ -18,6 +18,7 @@
  */
 
 #include "test_framework.h"
+#include <string_view>
 
 // Test: Basic reader operations
 void test_reader_basic(opendal_test_context* ctx)
@@ -161,8 +162,10 @@ void test_writer_basic(opendal_test_context* ctx)
     error = opendal_writer_write(writer, &data2, &write_size);
 
     // Check if this is a OneShotWriter limitation
-    if (error != NULL && error->message.data != NULL && strstr((char*)error->message.data, "OneShotWriter doesn't support multiple write") != NULL) {
-        printf("Note: Service uses OneShotWriter, skipping multiple write test\n");
+    if (error && error->code == OPENDAL_UNSUPPORTED && error->message.data
+        && std::string_view((char*)error->message.data, error->message.len).find(
+               "OneShotWriter doesn't support multiple write") != std::string_view::npos) {
+        printf("One-shot writer rejected the second write, verifying the first write\n");
         opendal_error_free(error);
 
         // Close current writer and verify single write worked
@@ -248,7 +251,9 @@ void test_writer_large_data(opendal_test_context* ctx)
         error = opendal_writer_write(writer, &chunk, &write_size);
 
         // Check for OneShotWriter limitation on subsequent writes
-        if (i > 0 && error != NULL && error->message.data != NULL && strstr((char*)error->message.data, "OneShotWriter doesn't support multiple write") != NULL) {
+        if (i > 0 && error && error->code == OPENDAL_UNSUPPORTED && error->message.data
+            && std::string_view((char*)error->message.data, error->message.len).find(
+                   "OneShotWriter doesn't support multiple write") != std::string_view::npos) {
             printf("Note: Service uses OneShotWriter, completed %zu write(s)\n", i);
             opendal_error_free(error);
             is_one_shot_writer = true;
@@ -360,7 +365,6 @@ void test_reader_with_options(opendal_test_context* ctx)
     OPENDAL_ASSERT_NOT_NULL(options, "Reader options should not be null");
     opendal_reader_options_set_concurrent(options, 2);
     opendal_reader_options_set_chunk(options, 1024 * 1024);
-    opendal_reader_options_set_gap(options, 4096);
     opendal_reader_options_set_prefetch(options, 2);
 
     opendal_reader* reader = NULL;

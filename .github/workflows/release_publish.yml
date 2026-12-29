@@ -81,12 +81,12 @@ jobs:
           SOURCE_SIGNING_FINGERPRINT: ${{ vars.SOURCE_SIGNING_FINGERPRINT }}
           NEXUS_USER: ${{ secrets.NEXUS_STAGE_DEPLOYER_USER }}
           NEXUS_PASSWORD: ${{ secrets.NEXUS_STAGE_DEPLOYER_PW }}
-        run: python3 scripts/release_lifecycle.py publish --rc "$RC"
+        run: python3 dev/scripts/release_lifecycle.py publish --rc "$RC"
       - name: Report publication failure
         if: failure()
         env:
           GH_TOKEN: ${{ github.token }}
           RC: ${{ inputs.rc }}
         run: >-
-          python3 scripts/release_lifecycle.py notify --rc "$RC"
+          python3 dev/scripts/release_lifecycle.py notify --rc "$RC"
           --status "Publication needs attention. Inspect the latest failed run in the publication links below and rerun the failed jobs before resuming."

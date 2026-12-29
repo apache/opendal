@@ -35,7 +35,7 @@ CRATE_PACKAGE_NAME = "opendal-ruby"
 EXTENSION = "opendal_ruby"
 EXTENSION_FILE = "#{EXTENSION}.#{RbConfig::CONFIG["DLEXT"]}"
 EXTENSION_PATH = "lib/#{EXTENSION_FILE}"
-NATIVE_RUBY_VERSIONS = %w[3.3 3.4 4.0].freeze
+NATIVE_RUBY_VERSIONS = %w[3.3 3.4 4.0 4.1].freeze
 NATIVE_BUILD_DIR = "tmp/native"
 NATIVE_EXTENSION_PATHS = NATIVE_RUBY_VERSIONS.map do |version|
   "#{version}/#{EXTENSION_FILE}"
@@ -43,8 +43,8 @@ end.freeze
 
 desc "Copy core files for compilation"
 task :copy_core do
-  core_dir = "../../core"
-  distributed_core_dir = "core"
+  core_dir = "../../rust"
+  distributed_core_dir = "rust"
   core_entries = (Dir.children(core_dir) - ["target"]).map { |entry| File.join(core_dir, entry) }
 
   FileUtils.rm_rf(distributed_core_dir, secure: true)
@@ -53,7 +53,7 @@ task :copy_core do
   sh "cp", "-RL", *core_entries, distributed_core_dir
 
   cargo_toml = File.read("Cargo.toml")
-  if cargo_toml.gsub!('path = "../../core"', 'path = "core"')
+  if cargo_toml.gsub!('path = "../../rust/opendal"', 'path = "rust/opendal"')
     File.write("Cargo.toml", cargo_toml)
   end
 end
@@ -202,7 +202,7 @@ namespace :native do
   desc "Package the conventional native gem for #{ENV.fetch("OPENDAL_RUBY_PLATFORM", Gem::Platform.local.to_s)}"
   task PACKAGE_NAME do
     # New Ruby ABIs need their own extension. The source gem has no upper bound.
-    ruby_requirement = [*GEMSPEC.required_ruby_version.as_list, "< 4.1.dev"]
+    ruby_requirement = [*GEMSPEC.required_ruby_version.as_list, "< 4.2.dev"]
     build_native_gems([[ruby_requirement, NATIVE_RUBY_VERSIONS]])
   end
 

@@ -29,7 +29,7 @@ import { expect, test } from 'vitest'
 
 const run = promisify(execFile)
 const cwd = fileURLToPath(new URL('../', import.meta.url))
-const fixtures = join(cwd, '../../core/http-transports/reqwest/tests/fixtures')
+const fixtures = join(cwd, '../../rust/http-transports/reqwest/tests/fixtures')
 const ca = join(fixtures, 'ca.pem')
 const otherCa = join(fixtures, 'other-ca.pem')
 

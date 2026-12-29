@@ -218,13 +218,12 @@ mod assert_send {
     }
 }
 
-fn timestamp_to_datetime(ts: opendal::raw::Timestamp) -> Option<chrono::DateTime<chrono::Utc>> {
-    let jiff_ts = ts.into_inner();
+fn timestamp_to_datetime(ts: opendal::Timestamp) -> Option<chrono::DateTime<chrono::Utc>> {
     // `jiff` truncates `as_second` toward zero and reports a signed subsecond,
     // so pre-epoch timestamps can carry a negative nanosecond. `chrono` expects
     // a non-negative nanosecond component, borrowed from the preceding second.
-    let mut second = jiff_ts.as_second();
-    let mut nanosecond = jiff_ts.subsec_nanosecond();
+    let mut second = ts.as_second();
+    let mut nanosecond = ts.subsec_nanosecond();
     if nanosecond < 0 {
         second = second.checked_sub(1)?;
         nanosecond += 1_000_000_000;
@@ -232,16 +231,16 @@ fn timestamp_to_datetime(ts: opendal::raw::Timestamp) -> Option<chrono::DateTime
     chrono::DateTime::<chrono::Utc>::from_timestamp(second, nanosecond as u32)
 }
 
-fn datetime_to_timestamp(dt: chrono::DateTime<chrono::Utc>) -> Option<opendal::raw::Timestamp> {
-    opendal::raw::Timestamp::new(dt.timestamp(), dt.timestamp_subsec_nanos() as i32).ok()
+fn datetime_to_timestamp(dt: chrono::DateTime<chrono::Utc>) -> Option<opendal::Timestamp> {
+    opendal::Timestamp::new(dt.timestamp(), dt.timestamp_subsec_nanos() as i32).ok()
 }
 
 #[cfg(test)]
 mod timestamp_tests {
     use super::*;
 
-    fn timestamp(second: i64, nanosecond: i32) -> opendal::raw::Timestamp {
-        opendal::raw::Timestamp::new(second, nanosecond).expect("timestamp should be valid")
+    fn timestamp(second: i64, nanosecond: i32) -> opendal::Timestamp {
+        opendal::Timestamp::new(second, nanosecond).expect("timestamp should be valid")
     }
 
     #[test]
@@ -272,7 +271,7 @@ mod timestamp_tests {
 
     #[test]
     fn timestamp_to_datetime_handles_supported_range() {
-        for ts in [opendal::raw::Timestamp::MIN, opendal::raw::Timestamp::MAX] {
+        for ts in [opendal::Timestamp::MIN, opendal::Timestamp::MAX] {
             assert!(timestamp_to_datetime(ts).is_some());
         }
     }

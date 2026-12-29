@@ -22,7 +22,7 @@ runs:
   using: "composite"
   steps:
     - name: Setup
-      uses: 1Password/load-secrets-action@70062d7a876d3eb6334754fa26efd2fbd90c32f2 # v5.0.1
+      uses: 1Password/load-secrets-action@55bb48c218ea7595f76ba4566718d9d09d9ab9c8 # v5.0.2
       with:
         export-env: true
       env:
@@ -35,3 +35,7 @@ runs:
       shell: bash
       run: |
         echo "OPENDAL_TEST_CAPABILITY_OVERRIDES=write_with_if_not_exists=false,copy_with_if_not_exists=false" >> $GITHUB_ENV
+        if [ "${TEST_HARNESS:-rust}" = cpp ]; then
+          # Listings can lag behind writes and directory deletions https://github.com/apache/opendal/issues/7502
+          echo "OPENDAL_TEST_SKIP=EmptyDirectory,ListAndIterateDirectory,ConcurrentLists,DeleteNestedStructure" >> "$GITHUB_ENV"
+        fi

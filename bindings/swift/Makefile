@@ -17,7 +17,6 @@
 
 C_BINDING_SRC_DIR=../c
 SWIFT_PKG_DIR=./OpenDAL
-ROOT_DIR=../..
 OPENDAL_FEATURES ?=
 OPENDAL_C_PROFILE ?= debug
 
@@ -63,6 +62,6 @@ $(DIRS):
 
 .PHONY: clean
 clean:
-	cargo clean
+	cd $(SWIFT_PKG_DIR) && swift package clean
 	rm -rf $(INCLUDE_DIR)
 	rm -rf $(LIB_DIR)

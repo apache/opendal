@@ -58,9 +58,13 @@ def test_write_accepts_if_not_exists_param(service_name, operator, async_operato
 
 
 @pytest.mark.need_capability("write")
-def test_write_default_params_unchanged(service_name, operator, async_operator):
+def test_write_default_params_unchanged(operator):
     path = f"test_write_default_{uuid4()}.txt"
-    operator.write(path, b"test content")
+    try:
+        assert operator.write(path, b"test content") is None
+    finally:
+        if operator.capability().delete:
+            operator.delete(path)
 
 
 @pytest.mark.need_capability("write", "stat", "write_with_if_match")

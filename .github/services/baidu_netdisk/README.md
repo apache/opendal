@@ -14,7 +14,7 @@ Set only `OPENDAL_BAIDU_NETDISK_ACCESS_TOKEN` and `OPENDAL_BAIDU_NETDISK_ROOT`
 for this service in the shell or local `.env`, then run:
 
 ```sh
-cd core
+cd rust
 OPENDAL_TEST=baidu-netdisk OPENDAL_TEST_IO_TIMEOUT=300 cargo test --locked --test behavior --features tests,services-baidu-netdisk -- --test-threads=1
 ```
 

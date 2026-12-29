@@ -23,20 +23,21 @@ on:
       - main
     paths:
       # Include the PR paths of each binding workflow that skips regeneration.
-      - "core/Cargo.toml"
-      - "core/Cargo.lock"
-      - "core/src/**"
-      - "core/core/Cargo.toml"
-      - "core/core/src/**"
-      - "!core/core/src/docs/**"
+      - "rust/Cargo.toml"
+      - "rust/opendal/Cargo.toml"
+      - "rust/Cargo.lock"
+      - "rust/opendal/src/**"
+      - "rust/core/Cargo.toml"
+      - "rust/core/src/**"
+      - "!rust/core/src/docs/**"
       - "**/*.rs"
-      - "core/http-transports/**"
-      - "core/layers/concurrent-limit/**"
-      - "core/layers/logging/**"
-      - "core/layers/retry/**"
-      - "core/layers/throttle/**"
-      - "core/layers/timeout/**"
-      - "core/services/gcs-grpc/proto/**"
+      - "rust/http-transports/**"
+      - "rust/layers/concurrent-limit/**"
+      - "rust/layers/logging/**"
+      - "rust/layers/retry/**"
+      - "rust/layers/throttle/**"
+      - "rust/layers/timeout/**"
+      - "rust/services/gcs-grpc/proto/**"
       - "dev/**"
       - "rust-toolchain.toml"
       - "bindings/c/**"
@@ -45,7 +46,6 @@ on:
       - "bindings/nodejs/**"
       - "bindings/ocaml/**"
       - "bindings/ruby/**"
-      - "examples/cpp/**"
       - ".github/actions/setup/**"
       - ".github/actions/setup-ocaml/**"
       - ".github/workflows/ci_generated.yml"
@@ -88,7 +88,7 @@ jobs:
               # Rust changes already trigger the full generation check.
               *.rs) exit 0 ;;
               bindings/c/*|bindings/go/*) languages[c]=1 ;;
-              bindings/cpp/*|examples/cpp/*) languages[cpp]=1 ;;
+              bindings/cpp/*) languages[cpp]=1 ;;
               bindings/nodejs/*) languages[nodejs]=1 ;;
               bindings/ocaml/*) languages[ocaml]=1 ;;
               bindings/ruby/*) languages[ruby]=1 ;;

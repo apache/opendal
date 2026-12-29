@@ -230,7 +230,7 @@ fn generate_capability(workspace_dir: &Path) -> Result<()> {
 
 /// Render every capability output as `(path relative to workspace, content)`.
 fn render_capability(workspace_dir: &Path) -> Result<Vec<(&'static str, String)>> {
-    let source = workspace_dir.join("core/core/src/types/capability.rs");
+    let source = workspace_dir.join("rust/core/src/types/capability.rs");
     // Core order. The cxx bridge and the Rust conversion use this order; the
     // converter copies by name, so it does not need to match the public class.
     let manifest = capability::parse_manifest(&source)?;
@@ -485,7 +485,7 @@ fn generate_metadata(workspace_dir: &Path) -> Result<()> {
 
 /// Render every metadata output as `(path relative to workspace, content)`.
 fn render_metadata(workspace_dir: &Path) -> Result<Vec<(&'static str, String)>> {
-    let source = workspace_dir.join("core/core/src/types/metadata.rs");
+    let source = workspace_dir.join("rust/core/src/types/metadata.rs");
     // Core order. The cxx bridge and the Rust conversion use this order; the
     // converter copies by name, so it does not need to match the public class.
     let fields: Vec<MetadataField> = metadata::parse(&source)?
@@ -630,37 +630,26 @@ const OPTIONS: &[OptionsSpec] = {
                 ("content_length_hint", OptionU64),
                 ("concurrent", Usize),
                 ("chunk", OptionUsize),
-                ("gap", OptionUsize),
                 ("override_content_type", OptionString),
                 ("override_cache_control", OptionString),
                 ("override_content_disposition", OptionString),
             ],
             cpp_doc: &[],
-            // Core documents `range` in Rust range syntax, and `gap` for
-            // `Reader::fetch`, which C++ does not expose.
-            cpp_member_docs: &[
-                (
-                    "range",
-                    &[
-                        "Read only this byte range of the file. For a file of `n` bytes:",
-                        "",
-                        "- `ReadRange::Full()`, the default, reads bytes `[0, n)`.",
-                        "- `ReadRange::Offset(1024)` reads bytes `[1024, n)`.",
-                        "- `ReadRange::Range(0, 1024)` reads bytes `[0, 1024)`.",
-                        "- `ReadRange::Suffix(1024)` reads the last `min(1024, n)` bytes.",
-                        "",
-                        "A `ReadRange::Range` whose `end` is not after `start` reads nothing. Otherwise, a",
-                        "`ReadRange::Range` whose `end` is past the end of the file fails the read.",
-                    ],
-                ),
-                (
-                    "gap",
-                    &[
-                        "Each call to `opendal::Operator::Read` reads a single byte range, so `gap`",
-                        "has no effect.",
-                    ],
-                ),
-            ],
+            // Document the C++ ReadRange constructors instead of Rust range syntax.
+            cpp_member_docs: &[(
+                "range",
+                &[
+                    "Read only this byte range of the file. For a file of `n` bytes:",
+                    "",
+                    "- `ReadRange::Full()`, the default, reads bytes `[0, n)`.",
+                    "- `ReadRange::Offset(1024)` reads bytes `[1024, n)`.",
+                    "- `ReadRange::Range(0, 1024)` reads bytes `[0, 1024)`.",
+                    "- `ReadRange::Suffix(1024)` reads the last `min(1024, n)` bytes.",
+                    "",
+                    "A `ReadRange::Range` whose `end` is not after `start` reads nothing. Otherwise, a",
+                    "`ReadRange::Range` whose `end` is past the end of the file fails the read.",
+                ],
+            )],
             // C++ does not expose `limit` yet, and has no presign API.
             cpp_rewrites: &[
                 (
@@ -682,27 +671,17 @@ const OPTIONS: &[OptionsSpec] = {
                 ("content_length_hint", OptionU64),
                 ("concurrent", Usize),
                 ("chunk", OptionUsize),
-                ("gap", OptionUsize),
                 ("prefetch", Usize),
             ],
             cpp_doc: &[],
-            cpp_member_docs: &[
-                (
-                    "chunk",
-                    &[
-                        "Set the chunk size in bytes. An omitted value or `0` reads the selected range in a single request.",
-                        "",
-                        "`opendal::Reader::Read` and `opendal::Reader::ReadAt` read a range with an end, so a positive `chunk` does not make them stat the file.",
-                    ],
-                ),
-                (
-                    "gap",
-                    &[
-                        "Each call to `opendal::Reader::Read` or `opendal::Reader::ReadAt` reads a",
-                        "single byte range, so `gap` has no effect.",
-                    ],
-                ),
-            ],
+            cpp_member_docs: &[(
+                "chunk",
+                &[
+                    "Set the chunk size in bytes. An omitted value or `0` reads the selected range in a single request.",
+                    "",
+                    "`opendal::Reader::Read` and `opendal::Reader::ReadAt` read a range with an end, so a positive `chunk` does not make them stat the file.",
+                ],
+            )],
             // `Operator::GetReader` stats the file before it creates the
             // reader, unless `content_length_hint` is set, so each condition
             // also needs its stat capability. `Reader::Read` and `Seek` take
@@ -873,6 +852,47 @@ const OPTIONS: &[OptionsSpec] = {
             cpp_member_docs: &[],
             cpp_rewrites: &[],
         },
+        OptionsSpec {
+            name: "RestoreOptions",
+            brief: "Options for restore operations.",
+            fields: &[("version", OptionString), ("if_not_exists", Bool)],
+            cpp_doc: &[],
+            cpp_member_docs: &[],
+            cpp_rewrites: &[],
+        },
+        OptionsSpec {
+            name: "ComposeSourceOptions",
+            brief: "Options for one complete source object in a composition.",
+            fields: &[
+                ("version", OptionString),
+                ("if_match", OptionString),
+                ("if_not_changed", OptionMetadata),
+            ],
+            cpp_doc: &[],
+            cpp_member_docs: &[],
+            cpp_rewrites: &[],
+        },
+        OptionsSpec {
+            name: "ComposeOptions",
+            brief: "Options for compose operations.",
+            fields: &[
+                ("cache_control", OptionString),
+                ("content_type", OptionString),
+                ("content_disposition", OptionString),
+                ("content_encoding", OptionString),
+                ("user_metadata", OptionStringMap),
+                ("if_match", OptionString),
+                ("if_none_match", OptionString),
+                ("if_version_match", OptionString),
+                ("if_version_not_match", OptionString),
+                ("if_not_exists", Bool),
+                ("if_not_changed", OptionMetadata),
+                ("concurrent", Usize),
+            ],
+            cpp_doc: &[],
+            cpp_member_docs: &[],
+            cpp_rewrites: &[],
+        },
     ]
 };
 
@@ -890,14 +910,26 @@ struct OptionsModel {
     members: Vec<OptionMember>,
     /// Core fields that C++ does not expose, in core order.
     unexposed: Vec<String>,
-    /// Whether the Rust conversion leaves core fields to `Default::default()`.
-    fills_defaults: bool,
     /// Whether a member conversion can fail, so the Rust conversion into core
     /// is a `TryFrom` instead of a `From`.
     fallible: bool,
     /// Struct doc after the `@brief` block, as `struct_doc_lines` renders it
     /// for `///` comments. An empty line separates paragraphs.
     hpp_doc_lines: Vec<String>,
+    /// Declaration of `ToFfiOptions` in `options_converter.hpp`.
+    converter_decl: String,
+    /// Function header of `ToFfiOptions` in `options_converter.cpp`.
+    converter_def: String,
+}
+
+fn to_ffi_options_signature(bridge_name: &str, name: &str, suffix: &str) -> String {
+    let one_line =
+        format!("ffi::options::{bridge_name} ToFfiOptions(const {name} &options){suffix}");
+    if one_line.len() <= HPP_COLUMN_LIMIT {
+        one_line
+    } else {
+        format!("ffi::options::{bridge_name} ToFfiOptions(\n    const {name} &options){suffix}")
+    }
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -932,8 +964,8 @@ struct CppNames {
 impl CppNames {
     fn parse(workspace_dir: &Path) -> Result<Self> {
         let capabilities =
-            capability::parse(&workspace_dir.join("core/core/src/types/capability.rs"))?;
-        let errors = workspace_dir.join("core/core/src/types/error.rs");
+            capability::parse(&workspace_dir.join("rust/core/src/types/capability.rs"))?;
+        let errors = workspace_dir.join("rust/core/src/types/error.rs");
         // `From<ErrorKind> for &'static str`, which `Display` uses, names each
         // kind with a line such as `ErrorKind::NotFound => "NotFound",`.
         let error_kinds: BTreeMap<String, String> = fs::read_to_string(&errors)
@@ -1022,6 +1054,15 @@ fn option_member(
             format!("ToFfiOptionalStringMap({member})"),
             format!("optional_string_map({bridge_field})"),
         ),
+        // Conditional operations only inspect `version` and `etag` from the
+        // metadata snapshot.
+        OptionKind::OptionMetadata => (
+            "std::optional<Metadata>",
+            "",
+            "OptionalMetadataCondition",
+            format!("ToFfiOptionalMetadataCondition({member})"),
+            format!("optional_metadata_condition({bridge_field})"),
+        ),
         _ => bail!("the C++ bridge cannot carry `{options}::{name}` of kind {kind:?} yet"),
     };
     Ok(OptionMember {
@@ -1101,7 +1142,7 @@ fn option_doc_lines(doc: &[String], prefix: &str, names: &CppNames) -> Vec<Strin
 
 /// Core's paragraph that points to the Rust performance guide.
 const PERFORMANCE_GUIDE: &str = "Refer to the \
-    [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance) \
+    [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance) \
     for more details.";
 
 /// The Markdown blocks of a core doc comment: each paragraph, heading, and
@@ -1417,13 +1458,17 @@ fn options_models(
                     .map(|(_, name)| name.to_string()),
             )
             .collect();
+        let bridge_name = format!("Ffi{}", spec.name);
+        let converter_decl = to_ffi_options_signature(&bridge_name, spec.name, ";");
+        let converter_def = to_ffi_options_signature(&bridge_name, spec.name, " {");
         models.push(OptionsModel {
             name: spec.name,
-            bridge_name: format!("Ffi{}", spec.name),
+            bridge_name,
             brief: spec.brief,
-            fills_defaults: !unexposed.is_empty() || core.has_unmirrored_fields,
             fallible: members.iter().any(|m| m.fallible),
             hpp_doc_lines: struct_doc_lines(spec.cpp_doc, &core_doc, &member_docs, names),
+            converter_decl,
+            converter_def,
             members,
             unexposed,
         });
@@ -1444,7 +1489,7 @@ fn generate_options(workspace_dir: &Path) -> Result<()> {
 
 /// Render every options output as `(path relative to workspace, content)`.
 fn render_options(workspace_dir: &Path) -> Result<Vec<(&'static str, String)>> {
-    let parsed = core_options::parse(&workspace_dir.join("core/core/src/types/options.rs"))?;
+    let parsed = core_options::parse(&workspace_dir.join("rust/core/src/types/options.rs"))?;
     let names = CppNames::parse(workspace_dir)?;
     let options = options_models(&parsed, OPTIONS, &names)?;
 
@@ -1494,7 +1539,7 @@ mod tests {
     use regex::Regex;
 
     fn core_fields() -> Vec<capability::CapabilityField> {
-        capability::parse(&workspace_dir().join("core/core/src/types/capability.rs"))
+        capability::parse(&workspace_dir().join("rust/core/src/types/capability.rs"))
             .expect("parse core capability")
     }
 
@@ -1622,7 +1667,7 @@ mod tests {
     }
 
     fn parsed_options() -> Vec<core_options::OptionsStruct> {
-        core_options::parse(&workspace_dir().join("core/core/src/types/options.rs"))
+        core_options::parse(&workspace_dir().join("rust/core/src/types/options.rs"))
             .expect("parse core options")
     }
 
@@ -1659,7 +1704,6 @@ mod tests {
                     "std::optional<std::uint64_t> content_length_hint;",
                     "std::size_t concurrent{0};",
                     "std::optional<std::size_t> chunk;",
-                    "std::optional<std::size_t> gap;",
                 ][..],
             ),
             (
@@ -1668,7 +1712,6 @@ mod tests {
                     "std::optional<std::uint64_t> content_length_hint;",
                     "std::size_t concurrent{0};",
                     "std::optional<std::size_t> chunk;",
-                    "std::optional<std::size_t> gap;",
                     "std::size_t prefetch{0};",
                 ][..],
             ),
@@ -1688,6 +1731,7 @@ mod tests {
                 ][..],
             ),
             ("DeleterOptions", &["std::size_t concurrent{0};"][..]),
+            ("ComposeOptions", &["std::size_t concurrent{0};"][..]),
         ] {
             let body = header.split_once(&format!("struct {name} {{")).unwrap().1;
             let body = body.split_once("\n};").unwrap().0;
@@ -1701,7 +1745,7 @@ mod tests {
                 .lines()
                 .filter(|line| line.trim_start().starts_with("struct "))
                 .count(),
-            10
+            13
         );
     }
 
@@ -1789,7 +1833,7 @@ mod tests {
                 let detail = format!("Details for {}.{field}.", spec.name);
                 let uses_core = !matches!(
                     (spec.name, *field),
-                    ("ReadOptions", "range" | "gap") | ("ReaderOptions", "chunk" | "gap")
+                    ("ReadOptions", "range") | ("ReaderOptions", "chunk")
                 );
                 assert_eq!(
                     doc.contains(&detail.as_str()),
@@ -1849,8 +1893,6 @@ mod tests {
                 "range",
                 "`ReadRange::Suffix(1024)` reads the last `min(1024, n)` bytes",
             ),
-            ("ReadOptions", "gap", "so `gap` has no effect"),
-            ("ReaderOptions", "gap", "so `gap` has no effect"),
             (
                 "ReaderOptions",
                 "concurrent",
@@ -1957,6 +1999,142 @@ mod tests {
             .filter(|line| !line.is_empty() && !line.starts_with("///"))
             .collect();
         assert_eq!(deleter_members, ["std::size_t concurrent{0};"]);
+        assert!(header.contains(
+            "/**\n * @struct RestoreOptions\n * @brief Options for restore operations.\n */\n"
+        ));
+        assert_eq!(
+            paragraphs(struct_comment(&header, "RestoreOptions")),
+            [
+                "The condition checks the file currently stored at the restore path. The selected \
+                 version remains the source of the restore, and the restore may still fail \
+                 because that version does not exist.",
+                "See the conditional operation specification for the complete cross-operation \
+                 contract.",
+                "When the operation fails with an error kind that these docs name, such as \
+                 `ConditionNotMatch`, it throws a `std::exception` whose `what()` starts with \
+                 that kind.",
+            ]
+        );
+        assert_eq!(
+            paragraphs(member_comment(&header, "RestoreOptions", "version")),
+            [
+                "Restore this historical version as the current version.",
+                "This selects which stored version the restore promotes; it is not a condition on \
+                 the file at the restore path.",
+                "Check `opendal::Capability::restore_with_version` before using this option.",
+            ]
+        );
+        assert_eq!(
+            paragraphs(member_comment(&header, "RestoreOptions", "if_not_exists")),
+            [
+                "Restore the selected version only when no file currently exists at the restore \
+                 path.",
+                "The condition succeeds when the restore path is empty. An existing file fails \
+                 the restore with `ConditionNotMatch`, which protects recovery workflows from \
+                 overwriting a file recreated after the version to restore was selected.",
+                "This option requires `RestoreOptions::version`; setting it without a version \
+                 returns `ConfigInvalid`. The operation returns `Unsupported` when the service \
+                 does not advertise `opendal::Capability::restore_with_if_not_exists`.",
+            ]
+        );
+        let restore_body = header.split_once("\nstruct RestoreOptions {\n").unwrap().1;
+        let restore_body = restore_body.split_once("\n};\n").unwrap().0;
+        let restore_members: Vec<&str> = restore_body
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with("///"))
+            .collect();
+        assert_eq!(
+            restore_members,
+            [
+                "std::optional<std::string> version;",
+                "bool if_not_exists{false};",
+            ]
+        );
+        let bridge = rendered_options("bindings/cpp/src/options.rs");
+        assert!(bridge.contains(
+            "    struct FfiRestoreOptions {\n        version: OptionalString,\n        if_not_exists: bool,\n    }\n"
+        ));
+        assert!(bridge.contains(
+            "impl From<ffi::FfiRestoreOptions> for opendal::options::RestoreOptions {\n    fn from(opts: ffi::FfiRestoreOptions) -> Self {\n        let mut options = Self::default();\n        options.version = optional_string(opts.version);\n        options.if_not_exists = opts.if_not_exists;\n        options\n    }\n}"
+        ));
+        let converter_hpp = rendered_options("bindings/cpp/src/utils/options_converter.hpp");
+        assert!(converter_hpp.contains(
+            "ffi::options::FfiRestoreOptions ToFfiOptions(const RestoreOptions &options);"
+        ));
+        let converter_cpp = rendered_options("bindings/cpp/src/utils/options_converter.cpp");
+        assert!(converter_cpp.contains(
+            "ffi::options::FfiRestoreOptions ToFfiOptions(const RestoreOptions &options) {\n  return ffi::options::FfiRestoreOptions{\n      ToFfiOptionalString(options.version),\n      options.if_not_exists,\n  };\n}"
+        ));
+        assert!(header.contains("#include \"metadata.hpp\"\n"));
+        let compose_source_body = header
+            .split_once("\nstruct ComposeSourceOptions {\n")
+            .unwrap()
+            .1;
+        let compose_source_body = compose_source_body.split_once("\n};\n").unwrap().0;
+        let compose_source_members: Vec<&str> = compose_source_body
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with("///"))
+            .collect();
+        assert_eq!(
+            compose_source_members,
+            [
+                "std::optional<std::string> version;",
+                "std::optional<std::string> if_match;",
+                "std::optional<Metadata> if_not_changed;",
+            ]
+        );
+        let compose_body = header.split_once("\nstruct ComposeOptions {\n").unwrap().1;
+        let compose_body = compose_body.split_once("\n};\n").unwrap().0;
+        let compose_members: Vec<&str> = compose_body
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with("///"))
+            .collect();
+        assert_eq!(
+            compose_members,
+            [
+                "std::optional<std::string> cache_control;",
+                "std::optional<std::string> content_type;",
+                "std::optional<std::string> content_disposition;",
+                "std::optional<std::string> content_encoding;",
+                "std::optional<std::unordered_map<std::string, std::string>> user_metadata;",
+                "std::optional<std::string> if_match;",
+                "std::optional<std::string> if_none_match;",
+                "std::optional<std::string> if_version_match;",
+                "std::optional<std::string> if_version_not_match;",
+                "bool if_not_exists{false};",
+                "std::optional<Metadata> if_not_changed;",
+                "std::size_t concurrent{0};",
+            ]
+        );
+        assert!(bridge.contains(
+            "    struct OptionalMetadataCondition {\n        has_value: bool,\n        version: OptionalString,\n        etag: OptionalString,\n    }\n"
+        ));
+        assert!(bridge.contains(
+            "    struct FfiComposeSourceOptions {\n        version: OptionalString,\n        if_match: OptionalString,\n        if_not_changed: OptionalMetadataCondition,\n    }\n"
+        ));
+        assert!(bridge.contains(
+            "impl From<ffi::FfiComposeSourceOptions> for opendal::options::ComposeSourceOptions {\n    fn from(opts: ffi::FfiComposeSourceOptions) -> Self {\n        let mut options = Self::default();\n        options.version = optional_string(opts.version);\n        options.if_match = optional_string(opts.if_match);\n        options.if_not_changed = optional_metadata_condition(opts.if_not_changed);\n        options\n    }\n}"
+        ));
+        assert!(
+            bridge.contains(
+                "impl From<ffi::FfiComposeOptions> for opendal::options::ComposeOptions {"
+            )
+        );
+        assert!(converter_hpp.contains(
+            "ffi::options::FfiComposeSourceOptions ToFfiOptions(\n    const ComposeSourceOptions &options);"
+        ));
+        assert!(converter_hpp.contains(
+            "ffi::options::FfiComposeOptions ToFfiOptions(const ComposeOptions &options);"
+        ));
+        assert!(converter_cpp.contains(
+            "ffi::options::FfiComposeSourceOptions ToFfiOptions(\n    const ComposeSourceOptions &options) {\n  return ffi::options::FfiComposeSourceOptions{\n      ToFfiOptionalString(options.version),\n      ToFfiOptionalString(options.if_match),\n      ToFfiOptionalMetadataCondition(options.if_not_changed),\n  };\n}"
+        ));
+        assert!(converter_cpp.contains(
+            "ffi::options::FfiComposeOptions ToFfiOptions(const ComposeOptions &options) {"
+        ));
         // C++ has no presign API, so the `ReadOptions` docs do not mention it.
         let read = &header[header.find(" * @struct ReadOptions\n").unwrap()..];
         let read = &read[..read.find("\n};\n").unwrap()];
@@ -2014,38 +2192,38 @@ mod tests {
                 "`ReadRange` lacks `{factory}`"
             );
         }
-        let operator = fs::read_to_string(workspace_dir().join("bindings/cpp/include/opendal.hpp"))
-            .expect("read opendal.hpp")
-            .replace("\r\n", "\n");
+        let operator = strip_cpp_comments(
+            &fs::read_to_string(workspace_dir().join("bindings/cpp/include/opendal.hpp"))
+                .expect("read opendal.hpp")
+                .replace("\r\n", "\n"),
+        );
+        let class = |name: &str| {
+            let body = &operator[operator.find(&format!("\nclass {name} {{\n")).unwrap()..];
+            &body[..body.find("\n};\n").unwrap()]
+        };
+        let operator_class = format!("{}\n", class("Operator"));
         for declaration in [
             "  std::string Read(std::string_view path, const ReadOptions &options);\n",
             "  Reader GetReader(std::string_view path, const ReaderOptions &options);\n",
             "  void Write(std::string_view path, std::string_view data,\n             const WriteOptions &options);\n",
             "  Writer GetWriter(std::string_view path, const WriteOptions &options);\n",
             "  void Copy(std::string_view src, std::string_view dst,\n            const CopyOptions &options);\n",
+            "  Metadata Compose(const std::vector<std::string> &sources,\n                   std::string_view target);\n",
+            "  Metadata Compose(const std::vector<std::string> &sources,\n                   std::string_view target, const ComposeOptions &options);\n",
+            "  Metadata ComposeSources(const std::vector<ComposeSource> &sources,\n                          std::string_view target);\n",
+            "  Metadata ComposeSources(const std::vector<ComposeSource> &sources,\n                          std::string_view target,\n                          const ComposeOptions &options);\n",
             "  void Rename(std::string_view src, std::string_view dst,\n              const RenameOptions &options);\n",
             "  Deleter GetDeleter(const DeleterOptions &options);\n",
+            "  void Restore(std::string_view path);\n",
+            "  void Restore(std::string_view path, const RestoreOptions &options);\n",
         ] {
             assert!(
-                operator.contains(declaration),
-                "opendal.hpp lacks {declaration}"
+                operator_class.contains(declaration),
+                "opendal.hpp Operator class lacks {declaration}"
             );
         }
         // Each `Operator`, `Reader`, `Writer`, and `Deleter` method that the
         // docs name is declared in its class.
-        let class = |name: &str| {
-            let body = &operator[operator.find(&format!("\nclass {name} {{\n")).unwrap()..];
-            body[..body.find("\n};\n").unwrap()]
-                .lines()
-                .filter(|line| {
-                    let line = line.trim_start();
-                    !["//", "/*", "*"]
-                        .iter()
-                        .any(|start| line.starts_with(start))
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        };
         let methods = Regex::new(r"`opendal::(Operator|Reader|Writer|Deleter)::(\w+)`").unwrap();
         let named: Vec<_> = methods.captures_iter(&header).collect();
         assert!(!named.is_empty());
@@ -2057,6 +2235,81 @@ mod tests {
                 &method[2]
             );
         }
+    }
+
+    /// Strip C++ `//` line comments and `/* ... */` block comments while
+    /// keeping string literals and line breaks intact.
+    fn strip_cpp_comments(source: &str) -> String {
+        let mut out = String::with_capacity(source.len());
+        let mut chars = source.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                '"' => {
+                    out.push(c);
+                    while let Some(sc) = chars.next() {
+                        out.push(sc);
+                        if sc == '\\' {
+                            if let Some(escaped) = chars.next() {
+                                out.push(escaped);
+                            }
+                        } else if sc == '"' {
+                            break;
+                        }
+                    }
+                }
+                '/' if chars.peek() == Some(&'/') => {
+                    chars.next();
+                    for lc in chars.by_ref() {
+                        if lc == '\n' {
+                            out.push('\n');
+                            break;
+                        }
+                    }
+                }
+                '/' if chars.peek() == Some(&'*') => {
+                    chars.next();
+                    let mut saw_newline = false;
+                    while let Some(bc) = chars.next() {
+                        if bc == '\n' {
+                            saw_newline = true;
+                            out.push('\n');
+                        } else if bc == '*' && chars.peek() == Some(&'/') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                    if !saw_newline {
+                        out.push(' ');
+                    }
+                }
+                _ => out.push(c),
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn test_strip_cpp_comments_ignores_block_and_line_comments() {
+        let source = "\
+class Operator {
+ public:
+  /*
+  void Restore(std::string_view path);
+  */
+  // void Restore(std::string_view path, const RestoreOptions &options);
+  [[deprecated(\"Use /* not a comment */ // still string\")]]
+  void Live(std::string_view path);
+};
+";
+        let stripped = strip_cpp_comments(source);
+        assert!(!stripped.contains("  void Restore(std::string_view path);\n"));
+        assert!(
+            !stripped.contains(
+                "  void Restore(std::string_view path, const RestoreOptions &options);\n"
+            )
+        );
+        assert!(stripped.contains("[[deprecated(\"Use /* not a comment */ // still string\")]]\n"));
+        assert!(stripped.contains("  void Live(std::string_view path);\n"));
     }
 
     #[test]
@@ -2149,10 +2402,10 @@ mod tests {
         let doc = [
             "Set `chunk`. `Some(0)` has the same behavior as `None`.",
             "",
-            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
+            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance)",
             "for more details.",
             "",
-            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
+            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance)",
             "for tuning details.",
         ]
         .map(String::from);
@@ -2163,7 +2416,7 @@ mod tests {
                 "Set `chunk`. `0` has the same behavior as `std::nullopt`.",
                 "",
                 "Refer to the [performance",
-                "guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
+                "guide](https://github.com/apache/opendal/tree/main/rust/core/src/docs/performance)",
                 "for tuning details.",
             ]
         );
@@ -2371,12 +2624,20 @@ mod tests {
         assert_eq!(before[0].members, after[0].members);
         assert_eq!(after[0].unexposed[0], "new_mid");
         assert_eq!(after[0].unexposed[1..], before[0].unexposed[..]);
-        assert!(after[0].fills_defaults);
+        let bridge = Environment::new()
+            .render_str(
+                include_str!("cpp/options_rs.j2"),
+                context! { options => Serde(&after) },
+            )
+            .unwrap();
+        assert!(bridge.contains("let mut options = Self::default();"));
+        assert!(!bridge.contains("options.new_mid ="));
     }
 
     #[test]
     fn test_unexposed_lists_unmirrored_fields() {
-        let models = options_models(&parsed_options(), OPTIONS, &core_names()).unwrap();
+        let parsed = parsed_options();
+        let models = options_models(&parsed, OPTIONS, &core_names()).unwrap();
         let write = models.iter().find(|m| m.name == "WriteOptions").unwrap();
         assert_eq!(
             write.unexposed,
@@ -2400,13 +2661,81 @@ mod tests {
                 "user_metadata",
                 "content_type",
                 "content_language",
+                "content_disposition",
+                "content_encoding",
+                "cache_control",
             ]
         );
         let deleter = models.iter().find(|m| m.name == "DeleterOptions").unwrap();
         let deleter_fields: Vec<&str> = deleter.members.iter().map(|m| m.name.as_str()).collect();
         assert_eq!(deleter_fields, ["concurrent"]);
         assert!(deleter.unexposed.is_empty());
-        assert!(!deleter.fills_defaults);
+        assert!(
+            !parsed
+                .iter()
+                .find(|s| s.name == deleter.name)
+                .unwrap()
+                .has_unmirrored_fields
+        );
+        let restore = models.iter().find(|m| m.name == "RestoreOptions").unwrap();
+        let restore_fields: Vec<&str> = restore.members.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(restore_fields, ["version", "if_not_exists"]);
+        assert!(restore.unexposed.is_empty());
+        assert!(
+            !parsed
+                .iter()
+                .find(|s| s.name == restore.name)
+                .unwrap()
+                .has_unmirrored_fields
+        );
+        let compose_source = models
+            .iter()
+            .find(|m| m.name == "ComposeSourceOptions")
+            .unwrap();
+        let compose_source_fields: Vec<&str> = compose_source
+            .members
+            .iter()
+            .map(|m| m.name.as_str())
+            .collect();
+        assert_eq!(
+            compose_source_fields,
+            ["version", "if_match", "if_not_changed"]
+        );
+        assert!(compose_source.unexposed.is_empty());
+        assert!(
+            !parsed
+                .iter()
+                .find(|s| s.name == compose_source.name)
+                .unwrap()
+                .has_unmirrored_fields
+        );
+        let compose = models.iter().find(|m| m.name == "ComposeOptions").unwrap();
+        let compose_fields: Vec<&str> = compose.members.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(
+            compose_fields,
+            [
+                "cache_control",
+                "content_type",
+                "content_disposition",
+                "content_encoding",
+                "user_metadata",
+                "if_match",
+                "if_none_match",
+                "if_version_match",
+                "if_version_not_match",
+                "if_not_exists",
+                "if_not_changed",
+                "concurrent",
+            ]
+        );
+        assert!(compose.unexposed.is_empty());
+        assert!(
+            !parsed
+                .iter()
+                .find(|s| s.name == compose.name)
+                .unwrap()
+                .has_unmirrored_fields
+        );
     }
 
     #[test]
@@ -2512,12 +2841,6 @@ mod tests {
             ),
             (
                 "ReaderOptions",
-                "gap",
-                OptionU64,
-                "core `ReaderOptions::gap` has kind OptionU64, but OPTIONS lists OptionUsize",
-            ),
-            (
-                "ReaderOptions",
                 "prefetch",
                 OptionUsize,
                 "core `ReaderOptions::prefetch` has kind OptionUsize, but OPTIONS lists Usize",
@@ -2606,6 +2929,42 @@ mod tests {
                 OptionUsize,
                 "core `DeleterOptions::concurrent` has kind OptionUsize, but OPTIONS lists Usize",
             ),
+            (
+                "RestoreOptions",
+                "version",
+                Bool,
+                "core `RestoreOptions::version` has kind Bool, but OPTIONS lists OptionString",
+            ),
+            (
+                "RestoreOptions",
+                "if_not_exists",
+                OptionString,
+                "core `RestoreOptions::if_not_exists` has kind OptionString, but OPTIONS lists Bool",
+            ),
+            (
+                "ComposeSourceOptions",
+                "if_not_changed",
+                OptionString,
+                "core `ComposeSourceOptions::if_not_changed` has kind OptionString, but OPTIONS lists OptionMetadata",
+            ),
+            (
+                "ComposeOptions",
+                "user_metadata",
+                OptionString,
+                "core `ComposeOptions::user_metadata` has kind OptionString, but OPTIONS lists OptionStringMap",
+            ),
+            (
+                "ComposeOptions",
+                "if_not_changed",
+                OptionString,
+                "core `ComposeOptions::if_not_changed` has kind OptionString, but OPTIONS lists OptionMetadata",
+            ),
+            (
+                "ComposeOptions",
+                "concurrent",
+                OptionUsize,
+                "core `ComposeOptions::concurrent` has kind OptionUsize, but OPTIONS lists Usize",
+            ),
         ] {
             let mut changed = parsed.clone();
             changed
@@ -2624,97 +2983,36 @@ mod tests {
                 expected
             );
         }
-        let mut without_recursive = parsed.clone();
-        without_recursive
-            .iter_mut()
-            .find(|s| s.name == "DeleteOptions")
-            .unwrap()
-            .fields
-            .retain(|f| f.name != "recursive");
-        assert_eq!(
-            options_models(&without_recursive, OPTIONS, &core_names())
-                .unwrap_err()
-                .to_string(),
-            "OPTIONS member `DeleteOptions::recursive` is missing from core"
-        );
-        let mut without_range = parsed.clone();
-        without_range
-            .iter_mut()
-            .find(|s| s.name == "ReadOptions")
-            .unwrap()
-            .fields
-            .retain(|f| f.name != "range");
-        assert_eq!(
-            options_models(&without_range, OPTIONS, &core_names())
-                .unwrap_err()
-                .to_string(),
-            "OPTIONS member `ReadOptions::range` is missing from core"
-        );
-        let mut without_prefetch = parsed.clone();
-        without_prefetch
-            .iter_mut()
-            .find(|s| s.name == "ReaderOptions")
-            .unwrap()
-            .fields
-            .retain(|f| f.name != "prefetch");
-        assert_eq!(
-            options_models(&without_prefetch, OPTIONS, &core_names())
-                .unwrap_err()
-                .to_string(),
-            "OPTIONS member `ReaderOptions::prefetch` is missing from core"
-        );
-        let mut without_user_metadata = parsed.clone();
-        without_user_metadata
-            .iter_mut()
-            .find(|s| s.name == "WriteOptions")
-            .unwrap()
-            .fields
-            .retain(|f| f.name != "user_metadata");
-        assert_eq!(
-            options_models(&without_user_metadata, OPTIONS, &core_names())
-                .unwrap_err()
-                .to_string(),
-            "OPTIONS member `WriteOptions::user_metadata` is missing from core"
-        );
-        let mut without_source_version = parsed.clone();
-        without_source_version
-            .iter_mut()
-            .find(|s| s.name == "CopyOptions")
-            .unwrap()
-            .fields
-            .retain(|f| f.name != "source_version");
-        assert_eq!(
-            options_models(&without_source_version, OPTIONS, &core_names())
-                .unwrap_err()
-                .to_string(),
-            "OPTIONS member `CopyOptions::source_version` is missing from core"
-        );
-        let mut without_if_not_exists = parsed.clone();
-        without_if_not_exists
-            .iter_mut()
-            .find(|s| s.name == "RenameOptions")
-            .unwrap()
-            .fields
-            .retain(|f| f.name != "if_not_exists");
-        assert_eq!(
-            options_models(&without_if_not_exists, OPTIONS, &core_names())
-                .unwrap_err()
-                .to_string(),
-            "OPTIONS member `RenameOptions::if_not_exists` is missing from core"
-        );
-        let mut without_deleter_concurrent = parsed.clone();
-        without_deleter_concurrent
-            .iter_mut()
-            .find(|s| s.name == "DeleterOptions")
-            .unwrap()
-            .fields
-            .retain(|f| f.name != "concurrent");
-        assert_eq!(
-            options_models(&without_deleter_concurrent, OPTIONS, &core_names())
-                .unwrap_err()
-                .to_string(),
-            "OPTIONS member `DeleterOptions::concurrent` is missing from core"
-        );
+        let names = core_names();
+        for (name, missing) in [
+            ("DeleteOptions", "recursive"),
+            ("ReadOptions", "range"),
+            ("ReaderOptions", "prefetch"),
+            ("WriteOptions", "user_metadata"),
+            ("CopyOptions", "source_version"),
+            ("RenameOptions", "if_not_exists"),
+            ("DeleterOptions", "concurrent"),
+            ("RestoreOptions", "version"),
+            ("RestoreOptions", "if_not_exists"),
+            ("ComposeSourceOptions", "if_not_changed"),
+            ("ComposeOptions", "if_not_changed"),
+        ] {
+            let mut changed = parsed.clone();
+            let core = changed.iter_mut().find(|s| s.name == name).unwrap();
+            let index = core
+                .fields
+                .iter()
+                .position(|f| f.name == missing)
+                .unwrap_or_else(|| panic!("missing fixture field {name}::{missing}"));
+            core.fields.remove(index);
+            assert_eq!(
+                options_models(&changed, OPTIONS, &names)
+                    .err()
+                    .unwrap_or_else(|| panic!("accepted missing {name}::{missing}"))
+                    .to_string(),
+                format!("OPTIONS member `{name}::{missing}` is missing from core")
+            );
+        }
         // In C++, `Self::source_version` names a member that this spec does
         // not expose.
         assert_eq!(
@@ -2751,204 +3049,153 @@ mod tests {
             brief: "",
             fields: &[("version", OptionString)],
             cpp_doc: &[],
-            cpp_member_docs: &[("gap", &["Has no effect."])],
+            cpp_member_docs: &[("chunk", &["Set the chunk size."])],
             cpp_rewrites: &[],
         };
         assert_eq!(
             options_models(&parsed, &[stale], &core_names())
                 .unwrap_err()
                 .to_string(),
-            "the C++ doc of `ReadOptions::gap` documents no listed member"
+            "the C++ doc of `ReadOptions::chunk` documents no listed member"
         );
     }
 
     #[test]
     fn test_options_models_reject_stale_rewrites() {
-        let read = OPTIONS.iter().find(|s| s.name == "ReadOptions").unwrap();
-        let (from, _) = read.cpp_rewrites[0];
-        let mut reworded = parsed_options();
-        for line in &mut reworded
-            .iter_mut()
-            .find(|s| s.name == "ReadOptions")
-            .unwrap()
-            .doc
-        {
-            *line = line.replace("zero limit", "limit of zero");
-        }
-        assert_eq!(
-            options_models(&reworded, OPTIONS, &core_names())
-                .unwrap_err()
-                .to_string(),
-            format!("core `ReadOptions` docs no longer contain `{from}`; review its C++ rewrite")
+        let parsed = parsed_options();
+        let names = core_names();
+        // An empty field list targets the struct doc. A rewrite stays valid
+        // until its last occurrence disappears from the exposed docs.
+        let check = |name: &str, cases: &[(&[&str], &str, &str)]| {
+            let spec = OPTIONS.iter().find(|s| s.name == name).unwrap();
+            assert_eq!(cases.len(), spec.cpp_rewrites.len(), "{name}");
+            for (&(fields, before, after), &(from, _)) in cases.iter().zip(spec.cpp_rewrites) {
+                let mut changed = parsed.clone();
+                let core = changed.iter_mut().find(|s| s.name == name).unwrap();
+                let reword = |doc: &mut [String]| {
+                    assert!(
+                        doc.iter().any(|line| line.contains(before)),
+                        "{name} {fields:?}: {before}"
+                    );
+                    for line in doc {
+                        *line = line.replace(before, after);
+                    }
+                };
+                if fields.is_empty() {
+                    reword(&mut core.doc);
+                } else {
+                    for &field in fields {
+                        let member = core
+                            .fields
+                            .iter_mut()
+                            .find(|f| f.name == field)
+                            .unwrap_or_else(|| panic!("missing fixture field {name}::{field}"));
+                        reword(&mut member.doc);
+                    }
+                }
+                assert_eq!(
+                    options_models(&changed, OPTIONS, &names)
+                        .err()
+                        .unwrap_or_else(|| panic!(
+                            "accepted stale {name} rewrite for {fields:?}: {from}"
+                        ))
+                        .to_string(),
+                    format!(
+                        "core `{name}` docs no longer contain `{from}`; review its C++ rewrite"
+                    ),
+                    "{name} {fields:?}: {before}"
+                );
+            }
+        };
+        check(
+            "ReadOptions",
+            &[
+                (&[], "zero limit", "limit of zero"),
+                (
+                    &[
+                        "override_content_type",
+                        "override_cache_control",
+                        "override_content_disposition",
+                    ],
+                    "presigned read requests",
+                    "presigned reads",
+                ),
+            ],
         );
-
-        // Each `ReaderOptions` rewrite is checked where it applies: the
-        // struct doc (`None`) or a member doc.
-        let reader = OPTIONS.iter().find(|s| s.name == "ReaderOptions").unwrap();
-        let rewordings = [
-            (
-                None,
-                "without accessing storage.",
-                "without contacting storage.",
-            ),
-            (Some("version"), "before using this", "before you use this"),
-            (
-                Some("if_match"),
-                "read_with_if_match`].",
-                "read_with_if_match`] first.",
-            ),
-            (
-                Some("if_none_match"),
-                "read_with_if_none_match`].",
-                "read_with_if_none_match`] first.",
-            ),
-            (
-                Some("if_modified_since"),
-                "read_with_if_modified_since`].",
-                "read_with_if_modified_since`] first.",
-            ),
-            (
-                Some("if_unmodified_since"),
-                "read_with_if_unmodified_since`].",
-                "read_with_if_unmodified_since`] first.",
-            ),
-            (
-                Some("content_length_hint"),
-                "or consistency condition.",
-                "or consistency check.",
-            ),
-            (
-                Some("concurrent"),
-                "with one request per merged range.",
-                "with a request per merged range.",
-            ),
-        ];
-        assert_eq!(rewordings.len(), reader.cpp_rewrites.len());
-        for (i, (field, core_text, reworded_text)) in rewordings.into_iter().enumerate() {
-            let (from, _) = reader.cpp_rewrites[i];
-            let mut reworded = parsed_options();
-            let core = reworded
-                .iter_mut()
-                .find(|s| s.name == "ReaderOptions")
-                .unwrap();
-            let doc = match field {
-                None => &mut core.doc,
-                Some(field) => {
-                    &mut core
-                        .fields
-                        .iter_mut()
-                        .find(|f| f.name == field)
-                        .unwrap()
-                        .doc
-                }
-            };
-            assert!(
-                doc.iter().any(|line| line.contains(core_text)),
-                "{core_text}"
-            );
-            for line in doc.iter_mut() {
-                *line = line.replace(core_text, reworded_text);
-            }
-            assert_eq!(
-                options_models(&reworded, OPTIONS, &core_names())
-                    .unwrap_err()
-                    .to_string(),
-                format!(
-                    "core `ReaderOptions` docs no longer contain `{from}`; review its C++ rewrite"
-                )
-            );
-        }
-
-        let write = OPTIONS.iter().find(|s| s.name == "WriteOptions").unwrap();
-        let rewordings = [
-            (None, "without accessing", "without contacting"),
-            (
-                Some("concurrent"),
-                "pass the whole buffer",
-                "send the whole buffer",
-            ),
-        ];
-        assert_eq!(rewordings.len(), write.cpp_rewrites.len());
-        for (i, (field, core_text, reworded_text)) in rewordings.into_iter().enumerate() {
-            let (from, _) = write.cpp_rewrites[i];
-            let mut reworded = parsed_options();
-            let core = reworded
-                .iter_mut()
-                .find(|s| s.name == "WriteOptions")
-                .unwrap();
-            let doc = match field {
-                None => &mut core.doc,
-                Some(field) => {
-                    &mut core
-                        .fields
-                        .iter_mut()
-                        .find(|f| f.name == field)
-                        .unwrap()
-                        .doc
-                }
-            };
-            assert!(
-                doc.iter().any(|line| line.contains(core_text)),
-                "{core_text}"
-            );
-            for line in doc.iter_mut() {
-                *line = line.replace(core_text, reworded_text);
-            }
-            assert_eq!(
-                options_models(&reworded, OPTIONS, &core_names())
-                    .unwrap_err()
-                    .to_string(),
-                format!(
-                    "core `WriteOptions` docs no longer contain `{from}`; review its C++ rewrite"
-                )
-            );
-        }
-
-        let copy = OPTIONS.iter().find(|s| s.name == "CopyOptions").unwrap();
-        let rewordings = [
-            ("replace_metadata", "supplied metadata", "provided metadata"),
-            ("replace_metadata", "It returns", "It reports"),
-            (
-                "source_content_length_hint",
-                "construct the returned metadata",
-                "build the returned metadata",
-            ),
-            (
-                "source_content_length_hint",
-                "an authoritative copied size",
-                "an exact copied size",
-            ),
-            ("concurrent", "for this copier", "for the copier"),
-        ];
-        assert_eq!(rewordings.len(), copy.cpp_rewrites.len());
-        for (i, (field, core_text, reworded_text)) in rewordings.into_iter().enumerate() {
-            let (from, _) = copy.cpp_rewrites[i];
-            let mut reworded = parsed_options();
-            let doc = &mut reworded
-                .iter_mut()
-                .find(|s| s.name == "CopyOptions")
-                .unwrap()
-                .fields
-                .iter_mut()
-                .find(|f| f.name == field)
-                .unwrap()
-                .doc;
-            assert!(
-                doc.iter().any(|line| line.contains(core_text)),
-                "{core_text}"
-            );
-            for line in doc.iter_mut() {
-                *line = line.replace(core_text, reworded_text);
-            }
-            assert_eq!(
-                options_models(&reworded, OPTIONS, &core_names())
-                    .unwrap_err()
-                    .to_string(),
-                format!(
-                    "core `CopyOptions` docs no longer contain `{from}`; review its C++ rewrite"
-                )
-            );
-        }
+        check(
+            "ReaderOptions",
+            &[
+                (
+                    &[],
+                    "without accessing storage.",
+                    "without contacting storage.",
+                ),
+                (&["version"], "before using this", "before you use this"),
+                (
+                    &["if_match"],
+                    "read_with_if_match`].",
+                    "read_with_if_match`] first.",
+                ),
+                (
+                    &["if_none_match"],
+                    "read_with_if_none_match`].",
+                    "read_with_if_none_match`] first.",
+                ),
+                (
+                    &["if_modified_since"],
+                    "read_with_if_modified_since`].",
+                    "read_with_if_modified_since`] first.",
+                ),
+                (
+                    &["if_unmodified_since"],
+                    "read_with_if_unmodified_since`].",
+                    "read_with_if_unmodified_since`] first.",
+                ),
+                (
+                    &["content_length_hint"],
+                    "or consistency condition.",
+                    "or consistency check.",
+                ),
+                (
+                    &["concurrent"],
+                    "with one request per merged range.",
+                    "with a request per merged range.",
+                ),
+            ],
+        );
+        check(
+            "WriteOptions",
+            &[
+                (&[], "without accessing", "without contacting"),
+                (
+                    &["concurrent"],
+                    "pass the whole buffer",
+                    "send the whole buffer",
+                ),
+            ],
+        );
+        check(
+            "CopyOptions",
+            &[
+                (
+                    &["replace_metadata"],
+                    "supplied metadata",
+                    "provided metadata",
+                ),
+                (&["replace_metadata"], "It returns", "It reports"),
+                (
+                    &["source_content_length_hint"],
+                    "construct the returned metadata",
+                    "build the returned metadata",
+                ),
+                (
+                    &["source_content_length_hint"],
+                    "an authoritative copied size",
+                    "an exact copied size",
+                ),
+                (&["concurrent"], "for this copier", "for the copier"),
+            ],
+        );
 
         // A rewrite also applies to member docs, and a match there counts.
         let spec = OptionsSpec {

@@ -26,10 +26,10 @@ export const DOCS_URL = "/docs/";
 export const DISCORD_URL = "https://discord.gg/XQy8yGR2dg";
 
 export const heroStats = [
-  { value: "50+", label: "services" },
   { value: "17", label: "languages" },
   { value: "5k+", label: "stars" },
   { value: "10M+", label: "downloads" },
+  { value: "50+", label: "services" },
 ];
 
 // One operator model across ecosystems. Each binding follows its own API style.
@@ -38,12 +38,14 @@ export const codeSamples = [
     id: "rust",
     label: "Rust",
     language: "rust",
-    install: "$ cargo add [opendal](/docs/core)",
+    install: "$ cargo add [opendal](/docs/core) --features services-s3",
     code: `use opendal::services::S3;
 use opendal::Operator;
 
-// Configure a backend once, then use one operator.
-let builder = S3::default().bucket("data");
+// Use your bucket and region.
+// OpenDAL automatically reads AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+// or uses the EC2 instance's IAM role.
+let builder = S3::default().bucket("my-bucket").region("us-west-2");
 let op = Operator::new(builder)?;
 
 op.write("hello.txt", "Hello, World!").await?;
@@ -53,13 +55,19 @@ let bytes = op.read("hello.txt").await?;`,
     id: "java",
     label: "Java",
     language: "java",
-    install: "[org.apache.opendal:opendal-java](/docs/bindings/java)",
+    install: "[org.apache.opendal:opendal](/docs/bindings/java)",
     code: `import org.apache.opendal.AsyncOperator;
+import java.util.HashMap;
 import java.util.Map;
 
-// Configure a backend once, then use one operator.
-var config = Map.of("bucket", "data");
-try (var op = AsyncOperator.of("s3", config)) {
+// Include the native JAR for your platform.
+// Use your bucket and region.
+// OpenDAL automatically reads AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+// or uses the EC2 instance's IAM role.
+Map<String, String> conf = new HashMap<>();
+conf.put("bucket", "my-bucket");
+conf.put("region", "us-west-2");
+try (AsyncOperator op = AsyncOperator.of("s3", conf)) {
     op.write("hello.txt", "Hello, World!").join();
     byte[] data = op.read("hello.txt").join();
 }`,
@@ -71,8 +79,10 @@ try (var op = AsyncOperator.of("s3", config)) {
     install: "$ pip install [opendal](/docs/bindings/python)",
     code: `import opendal
 
-# Configure a backend once, then use one operator.
-op = opendal.Operator("s3", bucket="data")
+# Use your bucket and region.
+# OpenDAL automatically reads AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+# or uses the EC2 instance's IAM role.
+op = opendal.Operator("s3", bucket="my-bucket", region="us-west-2")
 
 op.write("hello.txt", b"Hello, World!")
 data = op.read("hello.txt")`,
@@ -84,8 +94,10 @@ data = op.read("hello.txt")`,
     install: "$ npm install [opendal](/docs/bindings/nodejs)",
     code: `import { Operator } from "opendal";
 
-// Configure a backend once, then use one operator.
-const op = new Operator("s3", { bucket: "data" });
+// Use your bucket and region. Run as an .mjs file.
+// OpenDAL automatically reads AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+// or uses the EC2 instance's IAM role.
+const op = new Operator("s3", { bucket: "my-bucket", region: "us-west-2" });
 
 await op.write("hello.txt", "Hello, World!");
 const data = await op.read("hello.txt");`,
@@ -97,8 +109,12 @@ const data = await op.read("hello.txt");`,
     install: "$ gem install [opendal](/docs/bindings/ruby)",
     code: `require "opendal"
 
-# Configure a backend once, then use one operator.
-op = OpenDAL::Operator.new("s3", { "bucket" => "data" })
+# Use your bucket and region.
+# OpenDAL automatically reads AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+# or uses the EC2 instance's IAM role.
+op = OpenDal::Operator.new("s3", {
+  "bucket" => "my-bucket", "region" => "us-west-2"
+})
 
 op.write("hello.txt", "Hello, World!")
 data = op.read("hello.txt")`,
@@ -110,18 +126,26 @@ data = op.read("hello.txt")`,
     install: "$ go get [github.com/apache/opendal/bindings/go](/docs/bindings/go)",
     code: `import (
     "context"
+    "log"
 
     opendal "github.com/apache/opendal/bindings/go"
 )
 
-// Configure a backend once, then use one operator.
-opts := opendal.OperatorOptions{"bucket": "data"}
-op, _ := opendal.NewOperator("s3", opts)
+// Build with CGO_ENABLED=0 on a bundled platform.
+// Use your bucket and region.
+// OpenDAL automatically reads AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+// or uses the EC2 instance's IAM role.
+opts := opendal.OperatorOptions{"bucket": "my-bucket", "region": "us-west-2"}
+op, err := opendal.NewOperator("s3", opts)
+if err != nil { log.Fatal(err) }
 defer op.Close()
 
 ctx := context.Background()
-op.Write(ctx, "hello.txt", []byte("Hello, World!"))
-data, _ := op.Read(ctx, "hello.txt")`,
+_, err = op.Write(ctx, "hello.txt", []byte("Hello, World!"))
+if err != nil { log.Fatal(err) }
+data, err := op.Read(ctx, "hello.txt")
+if err != nil { log.Fatal(err) }
+log.Print(string(data))`,
   },
   {
     id: "c",
@@ -130,18 +154,29 @@ data, _ := op.Read(ctx, "hello.txt")`,
     install: "[opendal-c](/docs/bindings/c)",
     code: `#include <opendal.h>
 
-// Configure a backend once, then use one operator.
-opendal_operator_options *opts = opendal_operator_options_new();
-opendal_operator_options_set(opts, "bucket", "data");
-opendal_operator *op = NULL;
-opendal_error *err = opendal_operator_new("s3", opts, &op);
-opendal_operator_options_free(opts);
+// Build with opendal/services-s3. The caller frees any returned error.
+// Use your bucket and region.
+// OpenDAL automatically reads AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+// or uses the EC2 instance's IAM role.
+opendal_error *example(void) {
+    opendal_operator_options *opts = opendal_operator_options_new();
+    opendal_operator_options_set(opts, "bucket", "my-bucket");
+    opendal_operator_options_set(opts, "region", "us-west-2");
+    opendal_operator *op = NULL;
+    opendal_error *err = opendal_operator_new("s3", opts, &op);
+    opendal_operator_options_free(opts);
+    if (err) return err;
 
-opendal_bytes data = { .data = (uint8_t *)"Hello, World!", .len = 13 };
-err = opendal_operator_write(op, "hello.txt", &data);
-
-opendal_bytes read = { 0 };
-err = opendal_operator_read(op, "hello.txt", &read);`,
+    opendal_bytes data = { .data = (uint8_t *)"Hello, World!", .len = 13 };
+    err = opendal_operator_write(op, "hello.txt", &data);
+    if (!err) {
+        opendal_bytes result = { 0 };
+        err = opendal_operator_read(op, "hello.txt", &result);
+        if (!err) opendal_bytes_free(&result);
+    }
+    opendal_operator_free(op);
+    return err;
+}`,
   },
   {
     id: "cpp",
@@ -150,8 +185,13 @@ err = opendal_operator_read(op, "hello.txt", &read);`,
     install: "[opendal-cpp](/docs/bindings/cpp)",
     code: `#include <opendal.hpp>
 
-// Configure a backend once, then use one operator.
-opendal::Operator op("s3", {{"bucket", "data"}});
+// Build with opendal/services-s3.
+// Use your bucket and region.
+// OpenDAL automatically reads AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+// or uses the EC2 instance's IAM role.
+opendal::Operator op("s3", {
+    {"bucket", "my-bucket"}, {"region", "us-west-2"}
+});
 
 std::string content = "Hello, World!";
 op.Write("hello.txt", content);
@@ -163,18 +203,18 @@ std::string data = op.Read("hello.txt");`,
 export const valueProps = [
   {
     index: "01",
-    title: "Ergonomic for a single backend",
-    body: "Read, write, stat, list, copy, and delete through one Operator, even when your application only uses S3 or a local directory. Paths, metadata, and error kinds follow one model across operations.",
+    title: "Read a slice of a file",
+    body: "Read a Parquet footer with a byte-range request. If you need the whole file, stream it and process each chunk as it arrives.",
   },
   {
     index: "02",
-    title: "Built for demanding I/O",
-    body: "Stream large objects, read only the byte ranges you need, and upload parts concurrently on services with multipart or block writes. Add retries, timeouts, and concurrency limits as layers.",
+    title: "Tune a multipart upload",
+    body: "Stream a backup to S3. In Rust, set “chunk” to choose the part size and “concurrent” to limit how many parts upload at once. More parts in flight can use more memory.",
   },
   {
     index: "03",
-    title: "Portable across 50+ services",
-    body: "Use memory in tests, the local file system in development, and S3, GCS, Azure Blob, HDFS, or a database in production. Capability checks show where services differ.",
+    title: "Test your application",
+    body: "Use memory:// to test your application's storage logic without credentials. Verify permissions, multipart uploads, and other service-specific behavior against your target storage.",
   },
 ];
 
@@ -188,9 +228,13 @@ export const capabilityThemes = [
     title: "Read only what you need",
     blurb: "Fetch a byte range, or a large object in concurrent chunks.",
     doc: opDoc("read_with"),
-    code: `let op = Operator::new(S3::default().bucket("data"))?;
+    code: `// Enable services-s3 and configure AWS credentials.
+use opendal::{services::S3, Operator};
 
-// Read just the bytes you need.
+let builder = S3::default().bucket("my-bucket").region("us-west-2");
+let op = Operator::new(builder)?;
+
+// Use existing objects in your bucket for both reads.
 let head = op.read_with("logs/today").range(0..64 * 1024).await?;
 
 // Or read a large object in concurrent chunks.
@@ -204,19 +248,23 @@ let object = op
     title: "Stream large writes",
     blurb: "Write in parts; multipart and block services upload them concurrently.",
     doc: opDoc("writer_with"),
-    code: `let op = Operator::new(S3::default().bucket("data"))?;
+    code: `// Enable services-s3 and configure AWS credentials.
+use opendal::{services::S3, Operator};
 
-// Keep up to 8 part uploads in flight.
+let builder = S3::default().bucket("my-bucket").region("us-west-2");
+let op = Operator::new(builder)?;
+
+// Keep up to 4 part uploads in flight.
 let mut writer = op
     .writer_with("big.bin")
-    .concurrent(8)
+    .concurrent(4)
     .chunk(8 * 1024 * 1024)
     .await?;
 
-// Write buffers as they arrive. Always check close:
-// it waits for in-flight parts and commits the object.
-writer.write(part_one).await?;
-writer.write(part_two).await?;
+// Stream four 8 MiB parts, then commit the object.
+for _ in 0..4 {
+    writer.write(vec![0; 8 * 1024 * 1024]).await?;
+}
 writer.close().await?;`,
   },
   {
@@ -300,6 +348,7 @@ export const usedBy = [
   { name: "Kubeflow Trainer", icon: "/img/users/kubeflow-trainer.png", href: "https://github.com/kubeflow/trainer" },
   { name: "OctoBase", icon: "/img/users/octobase.png", href: "https://github.com/toeverything/OctoBase" },
   { name: "Openraft", icon: "/img/users/openraft.png", href: "https://github.com/databendlabs/openraft" },
+  { name: "ReportPortal", icon: "/img/users/reportportal.png", href: "https://github.com/reportportal/reportportal" },
   { name: "Walrus", icon: "/img/users/walrus.png", href: "https://github.com/nubskr/walrus" },
   { name: "RobustMQ", icon: "/img/users/robustmq.png", href: "https://github.com/robustmq/robustmq" },
   { name: "lnx", icon: "/img/users/lnx.png", href: "https://github.com/lnx-search/lnx" },
@@ -313,7 +362,7 @@ export const usedBy = [
 
 // Where people add their own project (PR to the users list).
 export const USERS_LIST_URL =
-  "https://github.com/apache/opendal/blob/main/core/users.md";
+  "https://github.com/apache/opendal/blob/main/rust/users.md";
 
 // Curated, icon-backed slice of the 50+ supported services, grouped by family.
 export const serviceGroups = [
@@ -337,7 +386,6 @@ export const serviceGroups = [
       { name: "hdfs", icon: "/img/services/hadoop.ico" },
       { name: "goosefs", icon: "/img/services/goosefs.svg" },
       { name: "lakefs", icon: "/img/services/lakefs.ico" },
-      { name: "ipfs", icon: "/img/services/ipfs.ico" },
       { name: "dbfs", icon: "/img/services/databricks.png" },
     ],
   },
@@ -379,7 +427,6 @@ export const serviceGroups = [
       { name: "etcd", icon: "/img/services/etcd.png" },
       { name: "rocksdb", icon: "/img/services/rocksdb.png" },
       { name: "memcached", icon: "/img/services/memcached.png" },
-      { name: "tikv", icon: "/img/services/tikv.png" },
       { name: "foundationdb", icon: "/img/services/foundationdb.png" },
     ],
   },

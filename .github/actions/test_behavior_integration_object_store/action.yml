@@ -38,6 +38,8 @@ runs:
           steps:
           - name: Setup Test
             uses: ./.github/services/${{ inputs.service }}/${{ inputs.setup }}
+            env:
+              TEST_HARNESS: object_store
           - name: Run Test Integration Object Store
             shell: bash
             working-directory: integrations/object_store

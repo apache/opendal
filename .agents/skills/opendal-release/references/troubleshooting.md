@@ -52,7 +52,7 @@ Do not patch workflow YAML blindly. Use and test `.github/scripts/release_rust/p
 
 ### `opendal-testkit` is missing from crates.io plan
 
-Include `core/testkit` / `opendal-testkit` when `opendal` references it through the `tests` feature. Make it publishable and publish before top-level `opendal`.
+Include `rust/testkit` / `opendal-testkit` when `opendal` references it through the `tests` feature. Make it publishable and publish before top-level `opendal`.
 
 ### SVN authentication fails
 

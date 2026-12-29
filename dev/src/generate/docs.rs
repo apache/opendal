@@ -26,7 +26,7 @@
 //! all expect. Adding a new binding is a matter of adding an entry to
 //! [`BINDINGS`] plus a snippet renderer in [`render_examples`].
 
-use crate::generate::parser::{AttrDeprecated, Config, ConfigType, Services};
+use crate::generate::parser::{AttrDeprecated, Config, ConfigType, Services, service_feature};
 use anyhow::{Context, Result};
 use regex::Regex;
 use serde::Serialize;
@@ -124,6 +124,29 @@ struct ServiceDoc {
     groups: Vec<String>,
     configs: Vec<ConfigDoc>,
     examples: Vec<ServiceExample>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    providers: Option<CompatibleProvidersDoc>,
+}
+
+#[derive(Serialize)]
+struct CompatibleProvidersDoc {
+    regional: Vec<RegionalProviderDoc>,
+    protocol: Vec<ProtocolProviderDoc>,
+    preset_schemes: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct RegionalProviderDoc {
+    provider: String,
+    default_host: String,
+    addressing: String,
+}
+
+#[derive(Serialize)]
+struct ProtocolProviderDoc {
+    provider: String,
+    signing_region: String,
+    write_verification: String,
 }
 
 #[derive(Serialize)]
@@ -159,15 +182,19 @@ struct ServiceExample {
 }
 
 pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
-    // Resolve, per binding, the set of schemes it enables.
+    // Resolve, per binding, the set of `services-*` features it enables.
     let support: Vec<Option<HashSet<String>>> = BINDINGS
         .iter()
-        .map(|binding| supported_schemes(&workspace_dir, binding))
+        .map(|binding| supported_features(&workspace_dir, binding))
         .collect::<Result<_>>()?;
+    let s3_providers = parse_s3_compatible_providers(
+        &workspace_dir.join("rust/services/s3/src/compatible_services.md"),
+    )?;
 
     let mut service_docs = Vec::with_capacity(services.len());
     for (name, service) in services {
         let scheme = name.replace('_', "-");
+        let feature = service_feature(&name);
 
         // Preserve source order: the order fields appear in the config struct is
         // the author's logical order (root, bucket, endpoint, credentials, ...),
@@ -200,7 +227,7 @@ pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
 
         let mut examples = Vec::new();
         for (binding, support) in BINDINGS.iter().zip(support.iter()) {
-            if support.as_ref().is_some_and(|set| !set.contains(&scheme)) {
+            if support.as_ref().is_some_and(|set| !set.contains(&feature)) {
                 continue;
             }
             let (minimal, full) = render_examples(binding.id, &scheme, &required, &grouped);
@@ -212,12 +239,39 @@ pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
             });
         }
 
+        let providers = if scheme == "s3" {
+            Some(CompatibleProvidersDoc {
+                regional: s3_providers
+                    .regional
+                    .iter()
+                    .map(|item| RegionalProviderDoc {
+                        provider: item.provider.clone(),
+                        default_host: item.default_host.clone(),
+                        addressing: item.addressing.clone(),
+                    })
+                    .collect(),
+                protocol: s3_providers
+                    .protocol
+                    .iter()
+                    .map(|item| ProtocolProviderDoc {
+                        provider: item.provider.clone(),
+                        signing_region: item.signing_region.clone(),
+                        write_verification: item.write_verification.clone(),
+                    })
+                    .collect(),
+                preset_schemes: s3_providers.preset_schemes.clone(),
+            })
+        } else {
+            None
+        };
+
         service_docs.push(ServiceDoc {
             name,
             scheme,
             groups,
             configs: configs.iter().map(ConfigDoc::from).collect(),
             examples,
+            providers,
         });
     }
 
@@ -250,15 +304,14 @@ pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
     Ok(())
 }
 
-/// Collect the schemes a binding crate enables by scanning every `services-*`
-/// token in its `Cargo.toml`. Bindings declare services in two places: their
-/// own `[features]` table (Python, Node.js) or the `opendal` dependency's
-/// `features` list (Java), so a textual scan over non-comment text covers both
-/// layouts and naturally skips `# "services-foo"` lines that are turned off.
-/// Feature names are kebab-case and map directly to a scheme once the
-/// `services-` prefix is stripped. Go examples use the service set shared by
-/// all Go companions. The C service examples exclude those companion features.
-fn supported_schemes(workspace: &Path, binding: &Binding) -> Result<Option<HashSet<String>>> {
+/// Collect the `services-*` features a binding crate enables by scanning every
+/// `services-*` token in its `Cargo.toml`. Bindings declare services in two
+/// places: their own `[features]` table (Python, Node.js) or the `opendal`
+/// dependency's `features` list (Java), so a textual scan over non-comment text
+/// covers both layouts and naturally skips `# "services-foo"` lines that are
+/// turned off. Go examples use the service set shared by all Go companions. The
+/// C service examples exclude those companion features.
+fn supported_features(workspace: &Path, binding: &Binding) -> Result<Option<HashSet<String>>> {
     let Some(cargo_rel) = binding.cargo else {
         return Ok(None);
     };
@@ -276,16 +329,17 @@ fn supported_schemes(workspace: &Path, binding: &Binding) -> Result<Option<HashS
                 .and_then(|features| features.get("services-go-common"))
                 .and_then(Item::as_array)
                 .context("bindings/c/Cargo.toml is missing the services-go-common feature array")?;
-            let mut schemes = HashSet::from(["memory".to_string()]);
+            let mut features = HashSet::from(["services-memory".to_string()]);
             for feature in common {
-                if let Some(scheme) = feature
+                if let Some(feature) = feature
                     .as_str()
-                    .and_then(|feature| feature.strip_prefix("opendal/services-"))
+                    .and_then(|feature| feature.strip_prefix("opendal/"))
+                    .filter(|feature| feature.starts_with("services-"))
                 {
-                    schemes.insert(scheme.to_string());
+                    features.insert(feature.to_string());
                 }
             }
-            return Ok(Some(schemes));
+            return Ok(Some(features));
         }
         if let Some(features) = manifest.get_mut("features").and_then(Item::as_table_mut) {
             features.retain(|name, _| !name.starts_with("services-go-"));
@@ -300,10 +354,78 @@ fn supported_schemes(workspace: &Path, binding: &Binding) -> Result<Option<HashS
         // contain `#`, so cutting there is enough to ignore disabled services.
         let code = line.split('#').next().unwrap_or(line);
         for cap in re.captures_iter(code) {
-            set.insert(cap[1].to_string());
+            set.insert(format!("services-{}", &cap[1]));
         }
     }
     Ok(Some(set))
+}
+
+fn parse_markdown_table(content: &str, heading: &str) -> Result<Vec<[String; 3]>> {
+    let mut in_section = false;
+    let mut rows = Vec::new();
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed == heading {
+            in_section = true;
+            continue;
+        }
+        if in_section && trimmed.starts_with("### ") {
+            break;
+        }
+        if !in_section || !trimmed.starts_with('|') {
+            continue;
+        }
+        let cells: Vec<&str> = trimmed
+            .trim_matches('|')
+            .split('|')
+            .map(str::trim)
+            .collect();
+        if cells.len() != 3 {
+            continue;
+        }
+        // Skip header and separator rows.
+        if cells[0] == "Provider" || cells[0].chars().all(|c| c == '-' || c == ' ') {
+            continue;
+        }
+        rows.push([
+            cells[0].trim_matches('`').to_string(),
+            cells[1].to_string(),
+            cells[2].to_string(),
+        ]);
+    }
+    anyhow::ensure!(
+        !rows.is_empty(),
+        "no markdown table rows found under `{heading}`"
+    );
+    Ok(rows)
+}
+
+fn parse_s3_compatible_providers(path: &Path) -> Result<CompatibleProvidersDoc> {
+    let content =
+        fs::read_to_string(path).with_context(|| format!("failed to read {}", path.display()))?;
+    let regional = parse_markdown_table(&content, "### Regional endpoints")?
+        .into_iter()
+        .map(|[provider, default_host, addressing]| RegionalProviderDoc {
+            provider,
+            default_host,
+            addressing,
+        })
+        .collect();
+    let protocol = parse_markdown_table(&content, "### Providers with protocol differences")?
+        .into_iter()
+        .map(
+            |[provider, signing_region, write_verification]| ProtocolProviderDoc {
+                provider,
+                signing_region,
+                write_verification,
+            },
+        )
+        .collect();
+    Ok(CompatibleProvidersDoc {
+        regional,
+        protocol,
+        preset_schemes: vec!["r2".to_string(), "oci".to_string(), "supabase".to_string()],
+    })
 }
 
 /// A single config field reduced to what the renderers need.
@@ -531,7 +653,7 @@ fn render_examples(
         "c" => Syntax {
             open: "#include \"opendal.h\"\n\nopendal_operator_options *options = opendal_operator_options_new();\n".to_string(),
             close: format!(
-                "opendal_operator *operator = NULL;\nopendal_error *error = opendal_operator_new(\"{scheme}\", options, &operator);\n\n/* ... use operator ... */\n\nopendal_operator_free(operator);\nopendal_operator_options_free(options);"
+                "opendal_operator *op = NULL;\nopendal_error *error = opendal_operator_new(\"{scheme}\", options, &op);\nopendal_operator_options_free(options);\nif (error != NULL) {{\n    /* ... handle the error ... */\n    opendal_error_free(error);\n}} else {{\n    /* ... use op ... */\n    opendal_operator_free(op);\n}}"
             ),
             indent: "",
             comment: "// ",
@@ -545,7 +667,7 @@ fn render_examples(
         },
         "cpp" => Syntax {
             open: "#include \"opendal.hpp\"\n\nstd::unordered_map<std::string, std::string> config{\n".to_string(),
-            close: format!("}};\nopendal::Operator operator(\"{scheme}\", config);"),
+            close: format!("}};\nopendal::Operator op(\"{scheme}\", config);"),
             indent: "    ",
             comment: "// ",
             assign: |f| format!("{{\"{}\", {}}},", f.name, string_literal(value_of(f))),
@@ -677,6 +799,17 @@ mod tests {
             value,
             std::collections::HashMap::from([("key".to_string(), "value".to_string())])
         );
+    }
+
+    #[test]
+    fn parses_s3_compatible_providers_from_docs() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../rust/services/s3/src/compatible_services.md");
+        let parsed = parse_s3_compatible_providers(&path).unwrap();
+        assert_eq!(parsed.regional.len(), 12);
+        assert_eq!(parsed.protocol.len(), 6);
+        assert!(parsed.regional.iter().any(|p| p.provider == "oss"));
+        assert!(parsed.protocol.iter().any(|p| p.provider == "minio"));
     }
 
     #[test]

@@ -6,8 +6,7 @@ description: Task-oriented recipes for OpenDAL in Go — read, write, stream, li
 
 # Common tasks
 
-Recipes for the things you actually do with storage. Each works on every
-service. They assume an `op` built as in
+These recipes assume an `op` built as in
 [Getting started](./02-getting-started.md). For full signatures, see the
 [API reference](https://pkg.go.dev/github.com/apache/opendal/bindings/go).
 
@@ -30,6 +29,42 @@ if err != nil {
 }
 text := string(data)
 ```
+
+## Use Go's io/fs APIs
+
+Pass `op.FS(ctx)` to Go libraries that accept `io/fs.FS`. For example,
+import `io/fs` and `html/template` to read a file and parse templates:
+
+```go
+view := op.FS(ctx)
+data, err := fs.ReadFile(view, "config.json")
+if err != nil {
+	log.Fatal(err)
+}
+pages, err := template.ParseFS(view, "templates/*.html")
+if err != nil {
+	log.Fatal(err)
+}
+```
+
+The read-only view uses `ctx` for storage calls. Keep the operator open and
+its context active while using the view, opened files, and directory entries.
+Close files returned by `view.Open` yourself. Regular files support seeking.
+The view needs stat support for lookups, read support for file contents, and
+list support for directory listings. `fs.ReadDir` and the first `ReadDir`
+on an open directory buffer and sort the directory's children by name.
+`DirEntry.Info` fetches metadata on demand.
+
+Use `.` for the root and `templates` for a directory. Names must satisfy
+`fs.ValidPath`. The adapter also rejects NUL and backslash. It looks up a file
+before trying the directory form with a trailing slash. If both appear in a
+listing, `ReadDir` returns an error because Go requires distinct names.
+Path checks do not provide a sandbox. For example, local filesystem symlinks
+can lead outside the configured root.
+
+Use `errors.Is` with `fs.ErrNotExist` or `fs.ErrPermission` to classify
+lookup failures. `errors.As` can recover the `*fs.PathError` and any
+underlying `*opendal.Error`.
 
 ## Read part of a file
 
@@ -111,19 +146,33 @@ When Go selects OpenDAL's `Writer.ReadFrom` or `Reader.WriteTo`, the method
 allocates one 256 KiB buffer and reuses it until EOF or an error. It returns the
 number of bytes written, including any bytes written before an error.
 
-Both methods leave the streams open. Call `w.Close(ctx)` to complete the write
-and get the object's metadata. Check both the copy and close errors. Close the
-reader after use.
+Both methods leave the streams open. Close the reader after use.
+
+When uploading to an OpenDAL `Writer`, call `w.Close(ctx)` only after the copy
+succeeds. Check the close error before using the returned metadata. Closing
+after a source error can commit a partial upload.
+
+If the copy fails, call `w.Abort(cleanupCtx)` with a context that is still
+active. Report any abort error alongside the copy error. The service may
+leave partial data at the destination.
 
 `io.CopyBuffer` also uses the method's own buffer when it selects either
 OpenDAL copy method.
 
 ## Upload concurrently
 
-For large objects on services with multipart support, upload parts in parallel:
+Use an S3 operator with your bucket, region, and AWS credentials.
+Set `WriteWithChunk` to split a single 32 MiB buffer into four 8 MiB parts.
+`WriteWithConcurrent` limits how many parts can upload in parallel. On S3,
+setting only the concurrency limit sends this buffer in a single PUT.
 
 ```go
-_, err := op.Write(ctx, "big.bin", data, opendal.WriteWithConcurrent(8))
+const chunk = 8 * 1024 * 1024
+data := make([]byte, 4*chunk)
+if _, err := op.Write(ctx, "big.bin", data,
+	opendal.WriteWithChunk(chunk), opendal.WriteWithConcurrent(4)); err != nil {
+	log.Fatal(err)
+}
 ```
 
 ## Check existence and metadata

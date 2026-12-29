@@ -8,7 +8,7 @@ description: The OpenDAL Haskell binding — experimental status, capabilities, 
 # Apache OpenDAL™ Haskell Binding
 
 A Haskell binding for OpenDAL: access S3, GCS, Azure Blob, the local filesystem,
-and [50+ more services](/services) through one API, with the Rust core underneath.
+and [other services](/services) through one API, with the Rust core underneath.
 
 New to the model behind the API? Read [Concepts](../../03-concepts.mdx) first —
 the shared storage semantics and path and operation concepts every binding
@@ -34,9 +34,9 @@ but do not rely on it in production.
 - **Raw `IO` functions** — every operation is also available as a plain `IO`
   function returning `Either OpenDALError a` for direct use without the monad
   transformer.
-- **Core operations** — read, write, stat, delete, copy, rename, list (shallow
-  and recursive scan), create directory, remove-all, writer (append and
-  overwrite).
+- **Core operations** — read, write, stat, [delete a single path or directory tree](./04-tasks.md),
+  copy, rename, list (shallow and recursive scan), create directory, and
+  writer (append and overwrite).
 - **Logging** — optional structured logging via `co-log`.
 - **Services** — whichever services the bundled Rust library is compiled with;
   the memory service works out of the box for testing.

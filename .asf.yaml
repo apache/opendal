@@ -25,7 +25,7 @@ project:
     download_path_suffix: "{{VERSION}}"
 
 github:
-  description: "Apache OpenDAL: One Layer, All Storage."
+  description: "Apache OpenDAL: Read, write, and stream files on S3, GCS, R2, Azure Blob Storage, local disk, and more. One Layer, All Storage."
   homepage: https://opendal.apache.org
   labels:
     - rust

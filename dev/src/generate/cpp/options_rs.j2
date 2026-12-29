@@ -61,6 +61,14 @@ pub mod ffi {
         start: u64,
         end: u64,
     }
+
+    /// Identity fields carried from a C++ `Metadata` snapshot for
+    /// `if_not_changed` conditions.
+    struct OptionalMetadataCondition {
+        has_value: bool,
+        version: OptionalString,
+        etag: OptionalString,
+    }
 {%- for s in options %}
 
     struct {{ s.bridge_name }} {
@@ -85,15 +93,21 @@ fn optional_u64(v: ffi::OptionalU64) -> Option<u64> {
 
 fn optional_timestamp(
     v: ffi::OptionalTimestamp,
-) -> opendal::Result<Option<opendal::raw::Timestamp>> {
-    if v.has_value {
-        Ok(Some(opendal::raw::Timestamp::new(
-            v.seconds,
-            v.nanoseconds as i32,
-        )?))
-    } else {
-        Ok(None)
+) -> opendal::Result<Option<opendal::Timestamp>> {
+    if !v.has_value {
+        return Ok(None);
     }
+    let second = v.seconds;
+    let nanosecond = v.nanoseconds as i32;
+    opendal::Timestamp::new(second, nanosecond)
+        .map(Some)
+        .map_err(|err| {
+            opendal::Error::new(
+                opendal::ErrorKind::Unexpected,
+                format!("create timestamp from '{second}' seconds and '{nanosecond}' nanoseconds failed"),
+            )
+            .set_source(err)
+        })
 }
 
 fn optional_string_map(
@@ -115,34 +129,45 @@ fn bytes_range(v: ffi::FfiBytesRange) -> opendal::BytesRange {
         _ => opendal::BytesRange::default(),
     }
 }
+
+fn optional_metadata_condition(v: ffi::OptionalMetadataCondition) -> Option<opendal::Metadata> {
+    if !v.has_value {
+        return None;
+    }
+    // Conditional operations use only the version and ETag from the snapshot.
+    let mut builder = opendal::MetadataBuilder::unknown();
+    if let Some(version) = optional_string(v.version) {
+        builder.version(version);
+    }
+    if let Some(etag) = optional_string(v.etag) {
+        builder.etag(etag);
+    }
+    Some(builder.build())
+}
 {%- for s in options %}
 {% if s.fallible %}
 impl TryFrom<ffi::{{ s.bridge_name }}> for opendal::options::{{ s.name }} {
     type Error = opendal::Error;
 
     fn try_from(opts: ffi::{{ s.bridge_name }}) -> Result<Self, Self::Error> {
-        Ok(Self {
 {%- else %}
 impl From<ffi::{{ s.bridge_name }}> for opendal::options::{{ s.name }} {
     fn from(opts: ffi::{{ s.bridge_name }}) -> Self {
-        Self {
 {%- endif %}
+        let mut options = Self::default();
 {%- for m in s.members %}
-            {{ m.name }}: {{ m.rust_value }},
+        options.{{ m.name }} = {{ m.rust_value }};
 {%- endfor %}
 {%- if s.unexposed %}
-            // Not exposed in C++ yet:
+        // Not exposed in C++ yet:
 {%- for name in s.unexposed %}
-            // - `{{ name }}`
+        // - `{{ name }}`
 {%- endfor %}
 {%- endif %}
-{%- if s.fills_defaults %}
-            ..Default::default()
-{%- endif %}
 {%- if s.fallible %}
-        })
+        Ok(options)
 {%- else %}
-        }
+        options
 {%- endif %}
     }
 }

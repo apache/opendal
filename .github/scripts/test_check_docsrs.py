@@ -30,7 +30,7 @@ import check_docsrs
 class CheckDocsRsTests(unittest.TestCase):
     def test_load_docsrs_metadata_from_core_manifests(self) -> None:
         repo_root = Path(__file__).resolve().parents[2]
-        for rel in ("core/Cargo.toml", "core/services/rocksdb/Cargo.toml"):
+        for rel in ("rust/opendal/Cargo.toml", "rust/services/rocksdb/Cargo.toml"):
             meta = check_docsrs.load_docsrs_metadata(repo_root / rel)
             self.assertTrue(meta.all_features)
             self.assertIn("--config", meta.cargo_args)
@@ -62,7 +62,7 @@ class CheckDocsRsTests(unittest.TestCase):
         html_cmd = check_docsrs.build_cargo_rustdoc_command(
             cargo_bin="/opt/rustwide/cargo-home/bin/cargo",
             toolchain="nightly",
-            manifest_path="/opt/rustwide/workdir/core/Cargo.toml",
+            manifest_path="/opt/rustwide/workdir/rust/opendal/Cargo.toml",
             metadata=meta,
             target="x86_64-unknown-linux-gnu",
             jobs=12,
@@ -83,7 +83,7 @@ class CheckDocsRsTests(unittest.TestCase):
         json_cmd = check_docsrs.build_cargo_rustdoc_command(
             cargo_bin="/opt/rustwide/cargo-home/bin/cargo",
             toolchain="nightly",
-            manifest_path="/opt/rustwide/workdir/core/Cargo.toml",
+            manifest_path="/opt/rustwide/workdir/rust/opendal/Cargo.toml",
             metadata=meta,
             target="x86_64-unknown-linux-gnu",
             jobs=12,

@@ -28,16 +28,10 @@ from typing import Any
 SCRIPT_PATH = Path(__file__).parent.absolute()
 # The path for `.github` dir.
 GITHUB_DIR = SCRIPT_PATH.parent.parent
-# The project dir for opendal.
-PROJECT_DIR = GITHUB_DIR.parent
 
 LANGUAGE_BINDING = ["java", "python", "ruby", "nodejs", "go", "c", "cpp", "dotnet"]
 
 INTEGRATIONS = ["object_store"]
-
-SHARED_SERVICE_SCHEMES = {
-    "s3": {"s3", "minio"},
-}
 
 VALID_MODES = ("pr", "nightly-local", "nightly-live")
 
@@ -67,10 +61,10 @@ WINDOWS_SETUPS = {
     ("sftp", "windows_openssh"),
 }
 
-# Helper crates under core/services/ that are not standalone OpenDAL services.
+# Helper crates under rust/services/ that are not standalone OpenDAL services.
 SERVICE_HELPER_CRATES = {"azure_common"}
 
-# Direct service crate dependency edges (verified from core/services/*/Cargo.toml).
+# Direct service crate dependency edges (verified from rust/services/*/Cargo.toml).
 SERVICE_DEPENDENTS = {
     "azure_common": ["azblob", "azdls", "azfile", "ghac"],
     "azblob": ["ghac"],
@@ -153,7 +147,7 @@ def calculate_hint(changed_files: list[str]) -> Hint:
     def mark_service_affected(service: str) -> None:
         for svc in _expand_service_dependents(service):
             if svc not in SERVICE_HELPER_CRATES:
-                hint.core_services.update(SHARED_SERVICE_SCHEMES.get(svc, {svc}))
+                hint.core_services.add(svc)
 
     for p in changed_files:
         # Behavior workflow / planner wiring changes.
@@ -186,13 +180,13 @@ def calculate_hint(changed_files: list[str]) -> Hint:
 
         # Shared core runtime, facade, layers, HTTP transports, and testkit.
         if (
-            p.startswith("core/")
-            and not p.startswith("core/benches/")
-            and not p.startswith("core/edge/")
-            and not p.startswith("core/fuzz/")
-            and not p.startswith("core/core/src/services/")
-            and not p.startswith("core/services/")
-            and not p.startswith("core/core/src/docs/")
+            p.startswith("rust/")
+            and not p.startswith(("rust/benches/", "rust/core/benches/", "rust/opendal/benches/"))
+            and not p.startswith("rust/edge/")
+            and not p.startswith("rust/fuzz/")
+            and not p.startswith("rust/core/src/services/")
+            and not p.startswith("rust/services/")
+            and not p.startswith("rust/core/src/docs/")
         ):
             hint.core_smoke = True
 
@@ -212,8 +206,8 @@ def calculate_hint(changed_files: list[str]) -> Hint:
 
         # Service-specific paths (core only; no cross-binding fan-out on PR).
         for pattern in (
-            r"core/services/([^/]+)/",
-            r"core/core/src/services/([^/]+)/",
+            r"rust/services/([^/]+)/",
+            r"rust/core/src/services/([^/]+)/",
             r"\.github/services/([^/]+)/",
             r"fixtures/([^/]+)/",
         ):
@@ -284,7 +278,9 @@ def _filter_binding_cases(
     # one setup per service.
     cases = [v for v in cases if (v["service"], v["setup"]) not in WINDOWS_SETUPS]
 
-    cases = unique_cases(cases)
+    # Keep both S3 implementations in nightly binding coverage.
+    minio = [v for v in cases if v["setup"] == "minio_s3"]
+    cases = unique_cases(cases) + minio
 
     # Disable aliyun_drive case for every language due to upstream rate limits.
     cases = [v for v in cases if v["service"] != "aliyun_drive"]
@@ -307,7 +303,6 @@ def _filter_binding_cases(
                 "hf",
                 "hdfs",
                 "hdfs_native",
-                "monoiofs",
                 "rocksdb",
             ]
         ]
@@ -338,11 +333,9 @@ def _filter_binding_cases(
                 "gcs",
                 "ghac",
                 "http",
-                "ipmfs",
                 "memory",
                 "obs",
                 "oss",
-                "minio",
                 "s3",
                 "webdav",
                 "webhdfs",

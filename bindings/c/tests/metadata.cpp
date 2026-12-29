@@ -34,6 +34,8 @@ extern "C" {
 ASSERT_SIGNATURE(opendal_metadata_new_for_condition,
     struct opendal_metadata* (*)(const char*, const char*));
 ASSERT_SIGNATURE(opendal_metadata_free, void (*)(struct opendal_metadata*));
+ASSERT_SIGNATURE(opendal_metadata_checksum,
+    const char* (*)(const struct opendal_metadata*, struct opendal_bytes*));
 ASSERT_SIGNATURE(opendal_metadata_mode, uint8_t (*)(const struct opendal_metadata*));
 ASSERT_SIGNATURE(opendal_metadata_content_length, uint64_t (*)(const struct opendal_metadata*));
 ASSERT_SIGNATURE(opendal_metadata_is_file, bool (*)(const struct opendal_metadata*));
@@ -122,6 +124,14 @@ TEST_F(OpendalMetadataTest, StatReturnsWrittenMetadata)
     expect_owned_string(opendal_metadata_content_disposition(meta), "attachment");
     expect_owned_string(opendal_metadata_content_encoding(meta), "identity");
     EXPECT_EQ(opendal_metadata_content_md5(meta), nullptr);
+
+    opendal_bytes digest = data;
+    EXPECT_EQ(opendal_metadata_checksum(meta, &digest), nullptr);
+    EXPECT_EQ(digest.data, nullptr);
+    EXPECT_EQ(digest.len, 0);
+    EXPECT_EQ(digest.capacity, 0);
+    EXPECT_EQ(opendal_metadata_checksum(meta, nullptr), nullptr);
+
     EXPECT_EQ(opendal_metadata_etag(meta), nullptr);
     EXPECT_EQ(opendal_metadata_version(meta), nullptr);
     // The write omitted Content-Language.

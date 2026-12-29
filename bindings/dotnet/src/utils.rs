@@ -113,12 +113,9 @@ pub fn optional_bool(value: Option<bool>) -> (u8, u8) {
 
 /// Flatten `Option<Timestamp>` into a presence byte, Unix seconds and
 /// nanoseconds.
-pub fn optional_timestamp(value: Option<opendal::raw::Timestamp>) -> (u8, i64, i32) {
+pub fn optional_timestamp(value: Option<opendal::Timestamp>) -> (u8, i64, i32) {
     match value {
-        Some(value) => {
-            let value = value.into_inner();
-            (1, value.as_second(), value.subsec_nanosecond())
-        }
+        Some(value) => (1, value.as_second(), value.subsec_nanosecond()),
         None => (0, 0, 0),
     }
 }
@@ -201,14 +198,23 @@ pub fn borrowed_timestamp(
     has_value: u8,
     second: i64,
     nanosecond: i32,
-) -> Result<Option<opendal::raw::Timestamp>, OpenDALError> {
+) -> Result<Option<opendal::Timestamp>, OpenDALError> {
     if has_value == 0 {
         return Ok(None);
     }
 
-    opendal::raw::Timestamp::new(second, nanosecond)
+    opendal::Timestamp::new(second, nanosecond)
         .map(Some)
-        .map_err(OpenDALError::from_opendal_error)
+        .map_err(|err| {
+            let error = opendal::Error::new(
+                opendal::ErrorKind::Unexpected,
+                format!(
+                    "create timestamp from '{second}' seconds and '{nanosecond}' nanoseconds failed"
+                ),
+            )
+            .set_source(err);
+            OpenDALError::from_opendal_error(error)
+        })
 }
 
 /// Copy borrowed parallel arrays of `len` key and value C strings into a map.
@@ -313,7 +319,7 @@ mod tests {
     }
 
     #[test]
-    fn borrowed_string_map_copies_and_names_null_values() {
+    fn borrowed_string_map_copies_pairs_and_identifies_null_keys_and_values() {
         let key = CString::new("root").unwrap();
         let value = CString::new("/tmp").unwrap();
         let keys = [key.as_ptr()];
@@ -322,8 +328,16 @@ mod tests {
         assert_eq!(map["root"], "/tmp");
 
         let nulls = [std::ptr::null()];
-        let err = borrowed_string_map(keys.as_ptr(), nulls.as_ptr(), 1, "option").unwrap_err();
-        let message = cstr_to_str(err.message).unwrap();
-        assert!(message.contains("value of option root is null"));
+        for (keys, values, diagnostic) in [
+            (nulls, values, "option key is null or invalid UTF-8"),
+            (keys, nulls, "value of option root is null"),
+        ] {
+            let err = borrowed_string_map(keys.as_ptr(), values.as_ptr(), 1, "option").unwrap_err();
+            assert!(!err.message.is_null());
+            // SAFETY: The error owns the CString allocated by into_string_ptr.
+            let message = unsafe { CString::from_raw(err.message) };
+            assert_eq!(err.code, ErrorCode::ConfigInvalid as i32);
+            assert!(message.to_str().unwrap().contains(diagnostic));
+        }
     }
 }

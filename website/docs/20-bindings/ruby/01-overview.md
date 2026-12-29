@@ -8,7 +8,7 @@ description: The OpenDAL Ruby binding — install it, see what it supports, and 
 # Apache OpenDAL™ Ruby Binding
 
 A native Ruby binding for OpenDAL: access S3, GCS, Azure Blob, the local
-filesystem, and [50+ more services](/services) through one API, with the
+filesystem, and [other services](/services) through one API, with the
 performance of the Rust core underneath.
 
 New to the model behind the API? Read [Concepts](../../03-concepts.mdx) first —
@@ -28,12 +28,14 @@ Released and published to [RubyGems](https://rubygems.org/gems/opendal).
 
 - **Synchronous** — every operation runs on the calling thread; there is no
   async API.
-- **One API for every service** — the gem bundles all backends, selected by a
-  scheme string at construction time.
+- **One API for every service** — select a bundled service by its scheme
+  when you create an operator.
 - **File-like `IO`** — `op.open(path, "r")` returns a familiar
   read/write/seek/`readline` object you can stream through.
 - **Middlewares** (OpenDAL layers) for retry, concurrency limits, throttling,
   and timeouts — see [Going to production](./05-production.md).
+- **Presigned requests** — `presign_read`, `presign_write`, `presign_stat`, and
+  `presign_delete` return signed HTTP requests on services that support them.
 
 ## Installation
 
@@ -59,7 +61,7 @@ gem "opendal"
 
 ## Next steps
 
-1. [Getting started](./02-getting-started.md) — a runnable program, then a real backend.
+1. [Getting started](./02-getting-started.md) — write and read an object in Amazon S3.
 2. [Connecting to your storage](./03-connecting.md) — build an operator for any service.
-3. [Common tasks](./04-tasks.md) — read, write, stream, list, copy, and rename.
+3. [Common tasks](./04-tasks.md) — read, write, stream, list, copy, rename, and presign.
 4. [Going to production](./05-production.md) — middlewares, errors, and capability checks.

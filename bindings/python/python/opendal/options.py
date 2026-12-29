@@ -131,10 +131,6 @@ class ReadKwargs(TypedDict, total=False):
     for `if_modified_since`. Missing stat support raises
     `opendal.exceptions.Unsupported`.
     """
-    gap: int
-    """Each call to `read()` reads a single byte range, and so does each read
-    from a file that `open()` returns, so `gap` has no effect.
-    """
     offset: int
     """Read from this byte offset instead of from the start of the file.
 
@@ -896,6 +892,28 @@ class CopyKwargs(TypedDict, total=False):
     Requires `replace_metadata`. The service applies this field on
     a best-effort basis. Stat the destination to verify the stored value.
     """
+    content_disposition: str | None
+    """Request the destination's Content-Disposition when replacing metadata.
+
+    Use a value such as `inline` or `attachment; filename="report.pdf"`.
+    Requires `replace_metadata`. The service applies this field on
+    a best-effort basis. Stat the destination to verify the stored value.
+    """
+    content_encoding: str | None
+    """Request the destination's Content-Encoding when replacing metadata.
+
+    Use a value such as `gzip` or `br`. OpenDAL does not encode the copied
+    bytes; the value describes the encoding the source content already has.
+    Requires `replace_metadata`. The service applies this field on
+    a best-effort basis. Stat the destination to verify the stored value.
+    """
+    cache_control: str | None
+    """Request the destination's Cache-Control when replacing metadata.
+
+    Use a value such as `max-age=3600` or `no-store`.
+    Requires `replace_metadata`. The service applies this field on
+    a best-effort basis. Stat the destination to verify the stored value.
+    """
     source_content_length_hint: int | None
     """Asserted complete content length of the source object.
 
@@ -1251,7 +1269,6 @@ class OpenKwargs(TypedDict, total=False):
     version: str
     concurrent: int
     chunk: int
-    gap: int
     offset: int
     prefetch: int
     size: int

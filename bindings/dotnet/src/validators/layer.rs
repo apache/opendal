@@ -62,8 +62,8 @@ pub fn validate_concurrent_limit_options(
 
 /// Validate throttle layer options.
 ///
-/// `ThrottleLayer::new` asserts on zero values, and a panic across the `extern "C"`
-/// boundary aborts the process, so both values must be rejected here first.
+/// `ThrottleLayer::new` asserts on zero values, so both values must be rejected
+/// here first to report an invalid configuration instead of a panic.
 pub fn validate_throttle_options(bandwidth: u32, burst: u32) -> Result<(), OpenDALError> {
     validate_positive_integer(bandwidth, "bandwidth")?;
     validate_positive_integer(burst, "burst")?;

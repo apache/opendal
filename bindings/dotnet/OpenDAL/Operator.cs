@@ -26,7 +26,6 @@ using OpenDAL.Interop.Result;
 using OpenDAL.Interop.Result.Abstractions;
 using OpenDAL.Layer.Abstractions;
 using OpenDAL.Options;
-using OpenDAL.Options.Abstractions;
 using OpenDAL.ServiceConfig.Abstractions;
 
 namespace OpenDAL;
@@ -70,7 +69,6 @@ public partial class Operator : SafeHandle
     /// Gets metadata of this operator.
     /// </summary>
     /// <exception cref="ObjectDisposedException">The operator has been disposed.</exception>
-    /// <exception cref="OpenDALException">Native operator info retrieval fails.</exception>
     public OperatorInfo Info
     {
         get
@@ -323,7 +321,7 @@ public partial class Operator : SafeHandle
     }
 
     /// <summary>
-    /// Writes the specified content to a path asynchronously with optional write options and executor.
+    /// Writes the specified content to a path asynchronously with optional write options.
     /// </summary>
     /// <param name="path">Target path in the configured backend.</param>
     /// <param name="content">Bytes to write.</param>
@@ -377,7 +375,7 @@ public partial class Operator : SafeHandle
     /// <returns>An empty native buffer writer.</returns>
     /// <exception cref="ObjectDisposedException">The operator has been disposed.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="initialCapacity"/> is not positive.</exception>
-    /// <exception cref="OpenDALException">Native buffer allocation fails.</exception>
+    /// <exception cref="OpenDALPanicException">Native buffer allocation panics.</exception>
     internal WriteBuffer AllocateWriteBuffer(int initialCapacity = WriteBuffer.DefaultInitialCapacity)
     {
         ObjectDisposedException.ThrowIf(IsInvalid, this);
@@ -508,7 +506,7 @@ public partial class Operator : SafeHandle
     }
 
     /// <summary>
-    /// Reads bytes from a path asynchronously with optional read options and executor.
+    /// Reads bytes from a path asynchronously with optional read options.
     /// </summary>
     /// <param name="path">Source path in the configured backend.</param>
     /// <param name="options">Additional read options, or <see langword="null"/> for default behavior.</param>
@@ -632,7 +630,7 @@ public partial class Operator : SafeHandle
         return consume(buffer.Sequence);
     }
 
-    /// <inheritdoc cref="Read{T}(string, Func{ReadOnlySequence{byte}, T}, ReadOptions?, Executor?)" />
+    /// <inheritdoc cref="Read{T}(string, Func{ReadOnlySequence{byte}, T}, ReadOptions?)" />
     /// <summary>
     /// Reads a path asynchronously and consumes the payload in place as a
     /// <see cref="ReadOnlySequence{T}"/> over native memory, without copying
@@ -1457,28 +1455,6 @@ public partial class Operator : SafeHandle
     }
 
     /// <summary>
-    /// Removes all entries under the specified path recursively.
-    /// </summary>
-    /// <param name="path">Target path in the configured backend.</param>
-    public void RemoveAll(string path)
-    {
-        var options = new DeleteOptions { Recursive = true };
-        Delete(path, options);
-    }
-
-    /// <summary>
-    /// Removes all entries under the specified path recursively asynchronously.
-    /// </summary>
-    /// <param name="path">Target path in the configured backend.</param>
-    /// <param name="cancellationToken">Cancellation token for the managed task.</param>
-    /// <returns>A task that completes when the native callback reports completion.</returns>
-    public Task RemoveAllAsync(string path, CancellationToken cancellationToken = default)
-    {
-        var options = new DeleteOptions { Recursive = true };
-        return DeleteAsync(path, options, cancellationToken);
-    }
-
-    /// <summary>
     /// Creates a presigned read request asynchronously.
     /// </summary>
     public Task<PresignedRequest> PresignReadAsync(
@@ -1598,7 +1574,12 @@ public partial class Operator : SafeHandle
     /// Opens a read stream for the specified path.
     /// </summary>
     /// <param name="path">Target path in the configured backend.</param>
-    /// <param name="options">Optional read options. <see cref="ReadOptions.Limit"/> applies only to reads that return a buffer.</param>
+    /// <param name="options">
+    /// Optional read options. This method accepts but ignores the response header overrides
+    /// <see cref="ReadOptions.OverrideContentType"/>, <see cref="ReadOptions.OverrideCacheControl"/>,
+    /// and <see cref="ReadOptions.OverrideContentDisposition"/>. Read and ReadAsync forward them to OpenDAL.
+    /// <see cref="ReadOptions.Limit"/> applies only to reads that return a buffer.
+    /// </param>
     /// <returns>A readable stream over the given path.</returns>
     public unsafe OperatorInputStream OpenReadStream(
         string path,
@@ -1748,6 +1729,7 @@ public partial class Operator : SafeHandle
     /// <param name="result">Native result payload.</param>
     /// <returns>Managed value converted from <paramref name="result"/>.</returns>
     /// <exception cref="OpenDALException">Native operation returns an error.</exception>
+    /// <exception cref="OpenDALPanicException">Native operation panics.</exception>
     internal static TOutput ToValueOrThrowAndRelease<TOutput, TResult>(TResult result)
         where TResult : struct, INativeValueResult<TOutput>
     {
@@ -1756,7 +1738,7 @@ public partial class Operator : SafeHandle
             var error = result.GetError();
             if (error.IsError)
             {
-                throw new OpenDALException(error);
+                throw error.ToException();
             }
 
             return result.ToValue();
@@ -1773,6 +1755,7 @@ public partial class Operator : SafeHandle
     /// <typeparam name="TResult">Native result type.</typeparam>
     /// <param name="result">Native result payload.</param>
     /// <exception cref="OpenDALException">Native operation returns an error.</exception>
+    /// <exception cref="OpenDALPanicException">Native operation panics.</exception>
     internal static void ThrowIfErrorAndRelease<TResult>(TResult result)
         where TResult : struct, INativeResult
     {
@@ -1781,7 +1764,7 @@ public partial class Operator : SafeHandle
             var error = result.GetError();
             if (error.IsError)
             {
-                throw new OpenDALException(error);
+                throw error.ToException();
             }
         }
         finally
@@ -1853,7 +1836,7 @@ public partial class Operator : SafeHandle
 
             if (result.GetError().IsError)
             {
-                state.Completion.TrySetException(new OpenDALException(result.GetError()));
+                state.Completion.TrySetException(result.GetError().ToException());
                 return;
             }
 
@@ -1886,7 +1869,7 @@ public partial class Operator : SafeHandle
             var error = result.GetError();
             if (error.IsError)
             {
-                state.Completion.TrySetException(new OpenDALException(error));
+                state.Completion.TrySetException(error.ToException());
                 return;
             }
 

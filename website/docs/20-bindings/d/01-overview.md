@@ -58,24 +58,23 @@ without a `@trusted` annotation. There is no async API at this stage.
 
 You need:
 
-- A D compiler: [dmd, ldc, or gdc](https://dlang.org/download)
+- A [D compiler](https://dlang.org/download) and DUB
 - Rust and Cargo (to build the underlying C library)
 
 ```shell
 # From the bindings/d/ directory
 
 # Build libopendal_c and the D library (release mode)
-OPENDAL_TEST=memory dub build -b release
+OPENDAL_TEST=s3 dub build -b release
 
 # Build and run unit tests against the memory backend
 OPENDAL_TEST=memory dub test
 ```
 
-The pre-build script (`build.d`) reads `OPENDAL_TEST` at **build time** to
-decide which Cargo `--features` (i.e. which storage backends) get compiled
-into the C library. The resulting static library is copied into `lib/` before
-`dub` links the D code. Omitting `OPENDAL_TEST` builds only core
-functionality with no storage backends.
+The pre-build script (`build.d`) adds the service named by `OPENDAL_TEST`
+to the C library’s default services. In this checkout, those defaults are
+`memory`, S3, and Cloudflare R2. The script copies the static library into
+`lib/` before `dub` links the D code.
 
 At runtime the test suite also reads `OPENDAL_TEST` to select which backend
 scheme to pass to `Operator(...)`. The runtime backend is constructed with

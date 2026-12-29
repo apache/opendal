@@ -100,6 +100,22 @@ ffi::options::FfiBytesRange ToFfiBytesRange(const ReadRange &range) {
                                      range.start, range.end};
 }
 
+ffi::options::OptionalMetadataCondition ToFfiOptionalMetadataCondition(
+    const std::optional<Metadata> &value) {
+  if (!value.has_value()) {
+    return ffi::options::OptionalMetadataCondition{
+        false,
+        ffi::options::OptionalString{false, rust::String()},
+        ffi::options::OptionalString{false, rust::String()},
+    };
+  }
+  return ffi::options::OptionalMetadataCondition{
+      true,
+      ToFfiOptionalString(value->version),
+      ToFfiOptionalString(value->etag),
+  };
+}
+
 }  // namespace
 
 ffi::options::FfiListOptions ToFfiOptions(const ListOptions &options) {
@@ -143,7 +159,6 @@ ffi::options::FfiReadOptions ToFfiOptions(const ReadOptions &options) {
       ToFfiOptionalU64(options.content_length_hint),
       options.concurrent,
       ToFfiOptionalUsize(options.chunk),
-      ToFfiOptionalUsize(options.gap),
       ToFfiOptionalString(options.override_content_type),
       ToFfiOptionalString(options.override_cache_control),
       ToFfiOptionalString(options.override_content_disposition),
@@ -160,7 +175,6 @@ ffi::options::FfiReaderOptions ToFfiOptions(const ReaderOptions &options) {
       ToFfiOptionalU64(options.content_length_hint),
       options.concurrent,
       ToFfiOptionalUsize(options.chunk),
-      ToFfiOptionalUsize(options.gap),
       options.prefetch,
   };
 }
@@ -201,6 +215,39 @@ ffi::options::FfiRenameOptions ToFfiOptions(const RenameOptions &options) {
 
 ffi::options::FfiDeleterOptions ToFfiOptions(const DeleterOptions &options) {
   return ffi::options::FfiDeleterOptions{
+      options.concurrent,
+  };
+}
+
+ffi::options::FfiRestoreOptions ToFfiOptions(const RestoreOptions &options) {
+  return ffi::options::FfiRestoreOptions{
+      ToFfiOptionalString(options.version),
+      options.if_not_exists,
+  };
+}
+
+ffi::options::FfiComposeSourceOptions ToFfiOptions(
+    const ComposeSourceOptions &options) {
+  return ffi::options::FfiComposeSourceOptions{
+      ToFfiOptionalString(options.version),
+      ToFfiOptionalString(options.if_match),
+      ToFfiOptionalMetadataCondition(options.if_not_changed),
+  };
+}
+
+ffi::options::FfiComposeOptions ToFfiOptions(const ComposeOptions &options) {
+  return ffi::options::FfiComposeOptions{
+      ToFfiOptionalString(options.cache_control),
+      ToFfiOptionalString(options.content_type),
+      ToFfiOptionalString(options.content_disposition),
+      ToFfiOptionalString(options.content_encoding),
+      ToFfiOptionalStringMap(options.user_metadata),
+      ToFfiOptionalString(options.if_match),
+      ToFfiOptionalString(options.if_none_match),
+      ToFfiOptionalString(options.if_version_match),
+      ToFfiOptionalString(options.if_version_not_match),
+      options.if_not_exists,
+      ToFfiOptionalMetadataCondition(options.if_not_changed),
       options.concurrent,
   };
 }

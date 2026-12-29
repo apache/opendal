@@ -17,6 +17,24 @@ OPENDAL_TEST=fs OPENDAL_FS_ROOT=/tmp/test make behavior_test
 OPENDAL_TEST=s3 OPENDAL_S3_BUCKET=test-bucket OPENDAL_S3_REGION=us-east-1 make behavior_test
 ```
 
+## Setup skips
+
+Use capabilities in the suite registration to select portable cases. Keep local
+ABI checks in the CMake tests with explicit operators. Follow the
+[setup exception rules](../../../rust/opendal/tests/behavior/README.md#setup-specific-skips)
+with `TEST_HARNESS=c`. Use the exact case name after `::` in
+`make list-suites`. The runner validates all names before filtering, rejects
+unknown, ambiguous or repeated names, and reports each setup skip separately.
+
+```bash
+make
+export LD_LIBRARY_PATH="../target/debug:${LD_LIBRARY_PATH:-}"
+OPENDAL_TEST_SKIP=write_read ./opendal_test_runner --suite 'Basic Operations'
+OPENDAL_TEST_SKIP=write_read ./opendal_test_runner --ignored
+```
+
+`--ignored` selects only the named cases and still checks their capabilities.
+
 ## Framework Features
 
 The test framework implements the core requirements:

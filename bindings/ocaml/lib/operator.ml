@@ -20,6 +20,7 @@
 (** Core operator functions *)
 let new_operator = Opendal_core.Operator.operator
 
+let from_uri ?(options = []) uri = new_operator uri options
 let list = Opendal_core.Operator.blocking_list
 let lister = Opendal_core.Operator.blocking_lister
 let stat = Opendal_core.Operator.blocking_stat
@@ -31,9 +32,11 @@ let write = Opendal_core.Operator.blocking_write
 let writer = Opendal_core.Operator.blocking_writer
 let copy = Opendal_core.Operator.blocking_copy
 let rename = Opendal_core.Operator.blocking_rename
-let delete = Opendal_core.Operator.blocking_delete
+
+let delete ?(recursive = false) operator path =
+  Opendal_core.Operator.blocking_delete operator path recursive
+
 let remove = Opendal_core.Operator.blocking_remove
-let remove_all = Opendal_core.Operator.blocking_remove_all
 let check = Opendal_core.Operator.blocking_check
 let info = Opendal_core.Operator.operator_info
 

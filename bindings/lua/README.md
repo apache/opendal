@@ -3,7 +3,7 @@
 [![status: unreleased](https://img.shields.io/badge/status-unreleased-red)](https://opendal.apache.org/docs/bindings/lua)
 
 A Lua binding for [Apache OpenDAL](https://opendal.apache.org/): access the
-local filesystem, in-memory storage, S3, and 50+ services through one API.
+local filesystem, in-memory storage, S3, and other services through one API.
 
 We release the OpenDAL Lua binding independently of the
 [`opendal` crate](https://crates.io/crates/opendal) (Rust core). For updates
@@ -18,45 +18,58 @@ version.
 
 ## Build and install
 
-### Build from source
+[LuaRocks lists opendal 0.1.0-1](https://luarocks.org/modules/opendal/opendal),
+but its rockspec points to `apache/incubator-opendal` and expects `../../target`.
+It does not describe the current checkout or an official Apache release.
 
-```bash
-# Currently only Lua 5.2 is supported (the lua52 Cargo feature).
+Use Rust and Lua 5.2. On Linux, build from the repository root and load
+the module locally without changing the system installation.
+
+```shell
 cd bindings/lua
-cargo build --package opendal-lua --release
-
-# Copy the native library to your Lua shared-library directory.
-cp target/release/libopendal_lua.so /usr/lib/lua/5.2/opendal.so
+cargo build --package opendal-lua
+cp target/debug/libopendal_lua.so opendal.so
+lua5.2 -e 'require("opendal")'
 ```
 
-### Install with LuaRocks
+## Quickstart with S3
 
-```bash
-cd bindings/lua
-luarocks make
-```
+Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
+where you can write and read objects. This example overwrites
+`opendal-quickstart/hello.txt` if it already exists.
 
-## Quickstart
+OpenDAL reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the
+environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
+
+For MinIO, use your server's keys and signing region and add its S3 API
+endpoint. For example, add `endpoint = "https://minio.example.com"` to the options table.
+
+Bindings built with the upcoming Rust 0.61 also support the `provider` option.
+See [Compatible providers](https://opendal.apache.org/services/s3#compatible-providers).
+
+The URI path sets the operator's root, so `hello.txt` is relative to
+`opendal-quickstart/`. Pass only trusted URIs and options to
+`opendal.operator.from_uri(uri[, options])`. The optional table overrides
+matching query keys case-insensitively. Other query options, including
+layers, still apply. Keep credentials out of the URI.
+
+Save this as `quickstart.lua` in `bindings/lua/` and run `lua5.2 quickstart.lua`.
 
 ```lua
 local opendal = require("opendal")
+local op = opendal.operator.from_uri("s3://my-bucket/opendal-quickstart/", {
+    region = "us-east-1",
+})
 
--- Errors are raised as Lua errors; use pcall to catch them.
-local ok, op = pcall(opendal.operator.new, "fs", { root = "/tmp" })
-if not ok then
-    print(op)
-    return
-end
-
-op:write("test.txt", "hello world")
-print("read:", op:read("test.txt"))   -- "hello world"
+local path = "hello.txt"
+op:write(path, "Hello, OpenDAL!")
+print(op:read(path))
+print(op:stat(path):content_length())
 ```
 
-Run the bundled example:
-
-```bash
-lua5.2 example/fs.lua
-```
+Use `pcall` to catch errors from the constructor or storage operations.
+For tests without credentials, use `opendal.operator.new("memory", {})`.
+To try the local filesystem, run `lua5.2 example/fs.lua` from `bindings/lua/`.
 
 For more examples and full API documentation, see the
 [User guide](https://opendal.apache.org/docs/bindings/lua).

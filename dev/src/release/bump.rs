@@ -439,7 +439,7 @@ name = "parquet_opendal"
 version = "0.9.0"
 
 [dependencies]
-opendal = { version = "0.58.1", path = "../../core" }
+opendal = { version = "0.58.1", path = "../../rust/opendal" }
 parquet = { version = "59.0", default-features = false }
 "#,
             "Cargo.toml",

@@ -1,6 +1,6 @@
 # Apache OpenDAL™ .NET Binding
 
-[![](https://img.shields.io/badge/status-unreleased-red)](https://opendal.apache.org/bindings/dotnet)
+[![NuGet](https://img.shields.io/nuget/v/Apache.OpenDAL)](https://www.nuget.org/packages/Apache.OpenDAL)
 
 This package provides a native .NET binding for **Apache OpenDAL™**, a data access
 layer that allows you to access various storage services in a unified way.
@@ -18,41 +18,53 @@ version.
 
 ## Installation
 
-This binding is not yet published to NuGet. Build it from source — you need the
-[.NET SDK](https://dotnet.microsoft.com/en-us/download/dotnet) for `net8.0` or
-`net10.0` and a Rust toolchain for the native library:
+[Apache.OpenDAL 0.4.0](https://www.nuget.org/packages/Apache.OpenDAL/0.4.0)
+targets .NET 8 and 10. It includes native libraries for Linux x64 and Arm64,
+macOS Arm64, and Windows x64. With the .NET 8 or 10 SDK, run
 
-```bash
-cargo build
-dotnet build
+```shell
+dotnet new console -o S3Quickstart
+cd S3Quickstart
+dotnet add package Apache.OpenDAL --version 0.4.0
 ```
 
-## Quickstart
+## Quickstart with S3
+
+Replace the generated `Program.cs` with the example below and run `dotnet run`.
+
+Replace `my-bucket` and `us-east-1` with the name and region of a test bucket
+where you can write and read objects. This example overwrites
+`opendal-quickstart/hello.txt` if it already exists.
+
+OpenDAL reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the
+environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
+
+For MinIO, use your server's keys and signing region and add its S3 API
+endpoint. For example, add `["endpoint"] = "https://minio.example.com"` to `options`.
+
+Bindings built with the upcoming Rust 0.61 also support the `provider` option.
+See [Compatible providers](https://opendal.apache.org/services/s3#compatible-providers).
 
 ```csharp
-using OpenDAL;
+using System;
+using System.Collections.Generic;
 using System.Text;
+using OpenDAL;
 
-// Configure a service, then build an operator from it.
-using var op = new Operator("memory");
-
-// The same verbs work on every service.
-op.Write("hello.txt", Encoding.UTF8.GetBytes("Hello, World!"));
-var bytes = op.Read("hello.txt");
-Console.WriteLine(Encoding.UTF8.GetString(bytes));
-Console.WriteLine(op.Stat("hello.txt").ContentLength);
-```
-
-To use a real backend, change the scheme and pass its configuration — the
-operations stay identical:
-
-```csharp
-using var op = new Operator("s3", new Dictionary<string, string>
+var options = new Dictionary<string, string>
 {
-    ["bucket"] = "your_bucket",
-    ["region"] = "your_region",
-});
+    ["bucket"] = "my-bucket",
+    ["region"] = "us-east-1",
+};
+using var op = new Operator("s3", options);
+
+const string path = "opendal-quickstart/hello.txt";
+op.Write(path, Encoding.UTF8.GetBytes("Hello, OpenDAL!"));
+Console.WriteLine(Encoding.UTF8.GetString(op.Read(path)));
+Console.WriteLine(op.Stat(path).ContentLength);
 ```
+
+For tests without credentials, use `new Operator("memory")`.
 
 Leave optional string properties such as `WriteOptions.IfMatch` unset or set them
 to `null` to omit the option. An empty string is passed as an explicit value.
@@ -68,13 +80,17 @@ for the full guide.
 
 ## Contributing
 
-To build and test the binding from source:
+Install the .NET 10 SDK, Rust, and the Protocol Buffers compiler (`protoc`).
+From `bindings/dotnet/`, run
 
 ```bash
 cargo build
 dotnet build
 dotnet test
 ```
+
+`NativePanicTest` needs a panicking operator that regular builds leave out. Build
+the native library with `cargo build --features test-native-panics` to run it.
 
 For a complete guide on building, testing, and contributing, see the project's
 [CONTRIBUTING](https://github.com/apache/opendal/blob/main/CONTRIBUTING.md) guide.

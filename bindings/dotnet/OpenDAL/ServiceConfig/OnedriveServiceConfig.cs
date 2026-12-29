@@ -41,11 +41,6 @@ namespace OpenDAL.ServiceConfig
         /// </summary>
         public string? ClientSecret { get; init; }
         /// <summary>
-        /// Deprecated: OneDrive supports version listing without this option.
-        /// </summary>
-        [System.Obsolete("OneDrive supports version listing without this option.")]
-        public bool? EnableVersioning { get; init; }
-        /// <summary>
         /// Microsoft Graph API (also OneDrive API) refresh token
         /// </summary>
         public string? RefreshToken { get; init; }
@@ -71,12 +66,6 @@ namespace OpenDAL.ServiceConfig
             {
                 map["client_secret"] = Utilities.ToOptionString(ClientSecret);
             }
-#pragma warning disable CS0618
-            if (EnableVersioning is not null)
-            {
-                map["enable_versioning"] = Utilities.ToOptionString(EnableVersioning);
-            }
-#pragma warning restore CS0618
             if (RefreshToken is not null)
             {
                 map["refresh_token"] = Utilities.ToOptionString(RefreshToken);

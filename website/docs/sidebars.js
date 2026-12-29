@@ -53,11 +53,18 @@ const sidebars = {
       items: [
         'specifications/checksum',
         'specifications/conditional-operations',
+        'specifications/list-resumption',
+        'specifications/write-resumption',
         'specifications/metadata',
         'specifications/operator-configuration',
       ],
     },
-    // Divider between the concept docs and the per-language guides.
+    {
+      type: 'category',
+      label: 'Amazon S3',
+      items: ['s3/choosing-a-client', 's3/range-reads', 's3/streaming-uploads'],
+    },
+    // Divider between the shared docs and the per-language guides.
     {
       type: 'html',
       value: '<div class="sidebar-section-label">Languages</div>',

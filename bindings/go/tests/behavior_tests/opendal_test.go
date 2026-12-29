@@ -22,167 +22,59 @@ import (
 	"crypto/rand"
 	"fmt"
 	"math/big"
-	"os"
 	"reflect"
 	"runtime"
-	"strconv"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 
 	opendal "github.com/apache/opendal/bindings/go"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 )
 
-var op *opendal.Operator
-
 const defaultContentMaxSize uint = 4 * 1024 * 1024
-
-func TestMain(m *testing.M) {
-	var (
-		closeFunc func()
-		err       error
-	)
-	op, closeFunc, err = newOperator()
-	if err != nil {
-		panic(err)
-	}
-	defer closeFunc()
-
-	m.Run()
-}
 
 type behaviorTest = func(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture)
 
-func TestBehavior(t *testing.T) {
-	assert := require.New(t)
+type behaviorCase struct {
+	name    string
+	enabled bool
+	run     behaviorTest
+}
 
-	info := op.Info()
-	cap := info.GetCapability()
+type suite struct{ tests []behaviorCase }
 
-	var tests []behaviorTest
-
-	tests = append(tests, testsCopy(cap)...)
-	tests = append(tests, testsCreateDir(cap)...)
-	tests = append(tests, testsDelete(cap)...)
-	tests = append(tests, testsRestore(cap)...)
-	tests = append(tests, testsList(cap)...)
-	tests = append(tests, testsRead(cap)...)
-	tests = append(tests, testsPresign(cap, info.GetScheme())...)
-	tests = append(tests, testsRename(cap)...)
-	tests = append(tests, testsStat(cap)...)
-	tests = append(tests, testsWrite(cap)...)
-
-	fixture := newFixture(op)
-
-	t.Cleanup(func() {
-		fixture.Cleanup(assert)
-	})
-
-	for i := range tests {
-		test := tests[i]
-
+// Register unsupported cases too, so -run and capabilities cannot hide invalid setup skips.
+func (s *suite) add(enabled bool, tests ...behaviorTest) {
+	for _, test := range tests {
 		fullName := runtime.FuncForPC(reflect.ValueOf(test).Pointer()).Name()
-		parts := strings.Split(fullName, ".")
-		testName := strings.TrimPrefix(parts[len((parts))-1], "test")
+		name := strings.TrimPrefix(fullName[strings.LastIndexByte(fullName, '.')+1:], "test")
+		s.tests = append(s.tests, behaviorCase{name, enabled, test})
+	}
+}
 
-		t.Run(testName, func(t *testing.T) {
-			// Run all tests in parallel by default.
-			// To run synchronously for specific services, set GOMAXPROCS=1.
+func TestBehavior(t *testing.T) {
+	for _, test := range cases.tests {
+		if *ignored && !skipped[test.name] {
+			continue
+		}
+		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			assert := require.New(t)
-
-			test(t.Context(), assert, op, fixture)
+			if skipped[test.name] && !*ignored {
+				t.Skipf("%s: %s", skipKey, test.name)
+			}
+			if !test.enabled {
+				t.Skipf("required capabilities unavailable for %s", test.name)
+			}
+			f := &fixture{t: t, op: op}
+			t.Cleanup(f.Cleanup)
+			test.run(t.Context(), require.New(t), op, f)
 		})
 	}
 }
 
-func newOperator() (op *opendal.Operator, closeFunc func(), err error) {
-	scheme := os.Getenv("OPENDAL_TEST")
-	if scheme == "" {
-		return nil, nil, fmt.Errorf("OPENDAL_TEST must select a service")
-	}
-	prefix := fmt.Sprintf("OPENDAL_%s_", strings.ToUpper(strings.ReplaceAll(scheme, "-", "_")))
-
-	opts := opendal.OperatorOptions{}
-	for _, env := range os.Environ() {
-		pair := strings.SplitN(env, "=", 2)
-		if len(pair) != 2 {
-			continue
-		}
-		key := pair[0]
-		value := pair[1]
-		if !strings.HasPrefix(key, prefix) {
-			continue
-		}
-		opts[strings.ToLower(strings.TrimPrefix(key, prefix))] = value
-	}
-
-	var retryOptions []opendal.RetryOption
-	if scheme == "b2" {
-		retryOptions = []opendal.RetryOption{
-			opendal.RetryMaxTimes(4),
-			opendal.RetryMinDelay(2 * time.Second),
-			opendal.RetryMaxDelay(8 * time.Second),
-		}
-	}
-	op, err = opendal.NewOperator(scheme, opts,
-		opendal.WithTimeout(time.Minute, 10*time.Second),
-		opendal.WithRetry(retryOptions...),
-	)
-	if err != nil {
-		return nil, nil, fmt.Errorf("create %s operator: %w", scheme, err)
-	}
-	return op, op.Close, nil
-}
-
 func assertErrorCode(err error) opendal.ErrorCode {
 	return err.(*opendal.Error).Code()
-}
-
-// parsedOverrides is lazily parsed from OPENDAL_TEST_CAPABILITY_OVERRIDES.
-var parsedOverrides map[string]bool
-
-func getCapOverrides() map[string]bool {
-	if parsedOverrides != nil {
-		return parsedOverrides
-	}
-	raw := os.Getenv("OPENDAL_TEST_CAPABILITY_OVERRIDES")
-	parsedOverrides = make(map[string]bool)
-	if raw == "" {
-		return parsedOverrides
-	}
-	for _, pair := range strings.Split(raw, ",") {
-		pair = strings.TrimSpace(pair)
-		if pair == "" {
-			continue
-		}
-		kv := strings.SplitN(pair, "=", 2)
-		if len(kv) != 2 {
-			continue
-		}
-		v, err := strconv.ParseBool(strings.TrimSpace(kv[1]))
-		if err != nil {
-			continue
-		}
-		parsedOverrides[strings.TrimSpace(kv[0])] = v
-	}
-	return parsedOverrides
-}
-
-// isCapEnabled checks both the capability reported by the operator and any
-// test-level overrides set via OPENDAL_TEST_CAPABILITY_OVERRIDES.
-func isCapEnabled(check func() bool, name string) bool {
-	if !check() {
-		return false
-	}
-	overrides := getCapOverrides()
-	if v, ok := overrides[name]; ok {
-		return v
-	}
-	return true
 }
 
 func genBytesWithRange(min, max uint) ([]byte, uint) {
@@ -203,25 +95,32 @@ func genFixedBytes(size uint) []byte {
 }
 
 func genOffsetLength(size uint) (int64, int64) {
-	// Generate a random offset and length within the given size
-	offset, _ := rand.Int(rand.Reader, big.NewInt(int64(size-1)))
+	if size == 0 {
+		return 0, 0
+	}
+	offset, _ := rand.Int(rand.Reader, big.NewInt(int64(size)))
 	length, _ := rand.Int(rand.Reader, big.NewInt(int64(size)-offset.Int64()))
+	return offset.Int64(), length.Int64() + 1
+}
 
-	return offset.Int64(), length.Int64()
+func TestBehaviorReadRangeGeneration(t *testing.T) {
+	offset, length := genOffsetLength(0)
+	require.Zero(t, offset)
+	require.Zero(t, length)
+
+	for _, size := range []uint{1, 2, defaultContentMaxSize} {
+		offset, length := genOffsetLength(size)
+		require.GreaterOrEqual(t, offset, int64(0))
+		require.Positive(t, length)
+		require.LessOrEqual(t, offset+length, int64(size))
+	}
 }
 
 type fixture struct {
-	op   *opendal.Operator
-	lock *sync.Mutex
+	op *opendal.Operator
+	t  *testing.T
 
 	paths []string
-}
-
-func newFixture(op *opendal.Operator) *fixture {
-	return &fixture{
-		op:   op,
-		lock: &sync.Mutex{},
-	}
 }
 
 func (f *fixture) NewDirPath() string {
@@ -262,12 +161,10 @@ func contentMaxSize(cap *opendal.Capability) uint {
 	return uint(maxSize)
 }
 
-func (f *fixture) Cleanup(assert *require.Assertions) {
+func (f *fixture) Cleanup() {
 	if !f.op.Info().GetCapability().Delete() {
 		return
 	}
-	f.lock.Lock()
-	defer f.lock.Unlock()
 
 	for i := len(f.paths) - 1; i >= 0; i-- {
 		f.op.Delete(context.Background(), f.paths[i])
@@ -275,9 +172,6 @@ func (f *fixture) Cleanup(assert *require.Assertions) {
 }
 
 func (f *fixture) PushPath(path string) string {
-	f.lock.Lock()
-	defer f.lock.Unlock()
-
 	f.paths = append(f.paths, path)
 
 	return path

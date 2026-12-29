@@ -24,7 +24,7 @@ from opendal.exceptions import NotFound
 
 
 @pytest.mark.need_capability("read", "write", "delete", "list", "create_dir")
-def test_sync_remove_all(service_name, operator, async_operator):
+def test_sync_recursive_delete(service_name, operator, async_operator):
     parent = f"random_dir_{str(uuid4())}"
     excepted = [
         "x/",
@@ -35,14 +35,16 @@ def test_sync_remove_all(service_name, operator, async_operator):
         "x/x/x/y",
         "x/x/x/x/",
     ]
+    operator.write(f"{parent}/xy", b"keep")
     for path in excepted:
         if path.endswith("/"):
             operator.create_dir(f"{parent}/{path}")
         else:
             operator.write(f"{parent}/{path}", os.urandom(1024))
-    operator.remove_all(f"{parent}/x/")
+    operator.delete(f"{parent}/x/", recursive=True)
     for path in excepted:
         if not path.endswith("/"):
             with pytest.raises(NotFound):
                 operator.read(f"{parent}/{path}")
-    operator.remove_all(f"{parent}/")
+    assert operator.read(f"{parent}/xy") == b"keep"
+    operator.delete(f"{parent}/", recursive=True)

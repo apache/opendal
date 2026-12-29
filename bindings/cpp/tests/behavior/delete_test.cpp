@@ -17,9 +17,14 @@
  * under the License.
  */
 
-#include "../framework/test_framework.hpp"
-#include <thread>
+#include <gmock/gmock.h>
+
 #include <atomic>
+#include <iostream>
+#include <thread>
+#include <utility>
+
+#include "../framework/test_framework.hpp"
 
 namespace opendal::test {
 
@@ -102,23 +107,12 @@ OPENDAL_TEST_F(DeleteBehaviorTest, DeleteSpecialCharFile) {
     auto path = "test_with-special.chars_123/file-name_with.special.txt";
     auto content = random_string(100);
     
-    // Try to create the file
-    try {
-        op_.Write(path, content);
-        EXPECT_TRUE(op_.Exists(path));
-        
-        // Delete the file
-        op_.Remove(path);
-        EXPECT_FALSE(op_.Exists(path));
-    } catch (const std::exception& e) {
-        // Check if error message indicates AlreadyExists
-        std::string error_msg = e.what();
-        if (error_msg.find("AlreadyExists") != std::string::npos) {
-            GTEST_SKIP() << "Service doesn't support file overwrite: " << error_msg;
-        } else {
-            throw; // Re-throw other errors
-        }
-    }
+    op_.Write(path, content);
+    EXPECT_TRUE(op_.Exists(path));
+
+    // Delete the file
+    op_.Remove(path);
+    EXPECT_FALSE(op_.Exists(path));
 }
 
 // Test deleting large file
@@ -229,7 +223,11 @@ OPENDAL_TEST_F(DeleteBehaviorTest, DeleteNestedStructure) {
     OPENDAL_SKIP_IF_UNSUPPORTED_WRITE();
     OPENDAL_SKIP_IF_UNSUPPORTED_CREATE_DIR();
     OPENDAL_SKIP_IF_UNSUPPORTED_DELETE();
-    std::string base_dir = "test_nested/";
+    if (!capability_.stat) {
+        GTEST_SKIP() << "Stat operations not supported";
+    }
+
+    auto base_dir = random_dir_path();
     auto level1_dir = base_dir + "level1/";
     auto level2_dir = level1_dir + "level2/";
     auto level3_dir = level2_dir + "level3/";
@@ -242,12 +240,19 @@ OPENDAL_TEST_F(DeleteBehaviorTest, DeleteNestedStructure) {
     op_.CreateDir(level3_dir);
     op_.Write(deep_file, random_string(100));
     
-    // Verify structure exists
-    EXPECT_TRUE(op_.Exists(base_dir));
-    EXPECT_TRUE(op_.Exists(level1_dir));
-    EXPECT_TRUE(op_.Exists(level2_dir));
-    EXPECT_TRUE(op_.Exists(level3_dir));
-    EXPECT_TRUE(op_.Exists(deep_file));
+    const std::vector<std::string> paths = {deep_file, level3_dir, level2_dir, level1_dir, base_dir};
+    for (const auto& path : paths) {
+        ASSERT_TRUE(op_.Exists(path)) << path;
+    }
+
+    // Remove children before their parents on services that require empty directories.
+    for (const auto& path : paths) {
+        op_.Remove(path);
+    }
+
+    for (const auto& path : paths) {
+        EXPECT_FALSE(op_.Exists(path)) << path;
+    }
 }
 
 // Test batch deletion via a concurrent deleter
@@ -255,8 +260,7 @@ OPENDAL_TEST_F(DeleteBehaviorTest, DeleterBatchDelete) {
     OPENDAL_SKIP_IF_UNSUPPORTED_WRITE();
     OPENDAL_SKIP_IF_UNSUPPORTED_DELETE();
     if (!capability_.stat) {
-        GTEST_SKIP() << "Stat operations not supported by service: "
-                     << TestConfig::instance().service_name();
+        GTEST_SKIP() << "Stat operations not supported";
     }
 
     std::vector<std::string> files;
@@ -278,6 +282,133 @@ OPENDAL_TEST_F(DeleteBehaviorTest, DeleterBatchDelete) {
     for (const auto& path : files) {
         EXPECT_FALSE(op_.Exists(path));
     }
+}
+
+namespace {
+
+class ScopedRestoreTestCleanup {
+ public:
+  explicit ScopedRestoreTestCleanup(const opendal::Operator& op) : op_(op) {}
+
+  ~ScopedRestoreTestCleanup() noexcept {
+    for (auto it = paths_.rbegin(); it != paths_.rend(); ++it) {
+      try {
+        CleanupPathVersions(op_, *it);
+      } catch (const std::exception& err) {
+        std::cerr << "Restore test cleanup failed for '" << *it
+                  << "': " << err.what() << '\n';
+      } catch (...) {
+        std::cerr << "Restore test cleanup failed for '" << *it
+                  << "': unknown exception\n";
+      }
+    }
+  }
+
+  void TrackPath(std::string path) { paths_.push_back(std::move(path)); }
+
+ private:
+  const opendal::Operator& op_;
+  std::vector<std::string> paths_;
+};
+
+}  // namespace
+
+// Test restoring a deleted file, a live file, and a missing file.
+OPENDAL_TEST_F(DeleteBehaviorTest, RestoreDeletedFile) {
+  if (!capability_.restore || !capability_.read || !supports_write() ||
+      !supports_delete() || !capability_.stat) {
+    GTEST_SKIP() << "Restore operations not supported";
+  }
+
+  ScopedRestoreTestCleanup cleanup(op_);
+  auto path = random_path();
+  auto content = random_string(100);
+  cleanup.TrackPath(path);
+
+  op_.Write(path, content);
+  op_.Remove(path);
+  EXPECT_FALSE(op_.Exists(path));
+
+  op_.Restore(path);
+  EXPECT_EQ(op_.Read(path), content);
+
+  // Restoring an already-live file succeeds.
+  EXPECT_NO_THROW(op_.Restore(path));
+  EXPECT_EQ(op_.Read(path), content);
+
+  // Restoring an unknown path fails with NotFound.
+  EXPECT_THAT([&] { op_.Restore(random_path()); },
+              ::testing::ThrowsMessage<std::exception>(
+                  ::testing::StartsWith("NotFound")));
+}
+
+// Test restoring a specific historical version.
+OPENDAL_TEST_F(DeleteBehaviorTest, RestoreWithVersion) {
+  if (!capability_.restore || !capability_.restore_with_version ||
+      !capability_.read || !supports_write() || !supports_delete() ||
+      !capability_.stat) {
+    GTEST_SKIP() << "Versioned restore not supported";
+  }
+
+  ScopedRestoreTestCleanup cleanup(op_);
+  auto path = random_path();
+  auto old_content = random_string(100);
+  auto new_content = random_string(120);
+  cleanup.TrackPath(path);
+
+  op_.Write(path, old_content);
+  auto old_meta = op_.Stat(path);
+  ASSERT_TRUE(old_meta.version.has_value());
+  op_.Write(path, new_content);
+
+  opendal::RestoreOptions options;
+  options.version = *old_meta.version;
+  op_.Restore(path, options);
+
+  EXPECT_EQ(op_.Read(path), old_content);
+}
+
+// Test conditional restore with if_not_exists.
+OPENDAL_TEST_F(DeleteBehaviorTest, RestoreWithIfNotExists) {
+  if (!capability_.restore || !capability_.restore_with_version ||
+      !capability_.restore_with_if_not_exists || !capability_.read ||
+      !supports_write() || !supports_delete() || !capability_.stat ||
+      !capability_.stat_with_version) {
+    GTEST_SKIP() << "Conditional restore not supported";
+  }
+
+  ScopedRestoreTestCleanup cleanup(op_);
+
+  auto deleted_path = random_path();
+  auto deleted_content = random_string(100);
+  cleanup.TrackPath(deleted_path);
+  op_.Write(deleted_path, deleted_content);
+  auto deleted_meta = op_.Stat(deleted_path);
+  ASSERT_TRUE(deleted_meta.version.has_value());
+  op_.Remove(deleted_path);
+
+  opendal::RestoreOptions restore_deleted;
+  restore_deleted.version = *deleted_meta.version;
+  restore_deleted.if_not_exists = true;
+  op_.Restore(deleted_path, restore_deleted);
+  EXPECT_EQ(op_.Read(deleted_path), deleted_content);
+
+  auto conflict_path = random_path();
+  auto old_content = random_string(100);
+  auto new_content = random_string(120);
+  cleanup.TrackPath(conflict_path);
+  op_.Write(conflict_path, old_content);
+  auto conflict_meta = op_.Stat(conflict_path);
+  ASSERT_TRUE(conflict_meta.version.has_value());
+  op_.Write(conflict_path, new_content);
+
+  opendal::RestoreOptions restore_conflict;
+  restore_conflict.version = *conflict_meta.version;
+  restore_conflict.if_not_exists = true;
+  EXPECT_THAT([&] { op_.Restore(conflict_path, restore_conflict); },
+              ::testing::ThrowsMessage<std::exception>(
+                  ::testing::StartsWith("ConditionNotMatch")));
+  EXPECT_EQ(op_.Read(conflict_path), new_content);
 }
 
 }  // namespace opendal::test

@@ -20,9 +20,18 @@
 BINDINGS_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..)
 
 SERVICE := $(OPENDAL_TEST)
-NATIVE_FEATURES := opendal/services-$(subst _,-,$(SERVICE))
+ifneq ($(filter r2 oci supabase,$(SERVICE)),)
+    NATIVE_FEATURES := opendal/services-s3
+else
+    NATIVE_FEATURES := opendal/services-$(subst _,-,$(SERVICE))
+endif
 ifeq ($(SERVICE),b2)
     NATIVE_FEATURES += b2-behavior-diagnostics
+endif
+
+BEHAVIOR_TAGS := opendal_external_lib
+ifeq ($(SERVICE),fs)
+    BEHAVIOR_TAGS += opendal_test_fs
 endif
 
 GOOS := $(shell go env GOOS)
@@ -45,7 +54,7 @@ tests: build-native
 ifeq ($(SERVICE),fs)
 	cd "$(BINDINGS_DIR)/go" && OPENDAL_C_LIB_PATH="$(LIB_PATH)" go test -tags opendal_external_lib -v ./...
 endif
-	cd "$(BINDINGS_DIR)/go/tests/behavior_tests" && OPENDAL_C_LIB_PATH="$(LIB_PATH)" go test -tags opendal_external_lib -v -run TestBehavior
+	cd "$(BINDINGS_DIR)/go/tests/behavior_tests" && OPENDAL_C_LIB_PATH="$(LIB_PATH)" go test -tags "$(BEHAVIOR_TAGS)" -v -run TestBehavior
 
 bench: build-native
 	cd "$(BINDINGS_DIR)/go/tests/behavior_tests" && OPENDAL_C_LIB_PATH="$(LIB_PATH)" go test -tags opendal_external_lib -v -bench=. -run=^$$ -count=6 -benchmem

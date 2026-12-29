@@ -53,14 +53,19 @@ const FROZEN_MEMBERS = [
   // Core derives a condition from `ifNotChanged`; its own test below covers it.
   ['ifNotChanged?: Metadata', null, 'if_not_changed', null],
   // The checksum forms have their own runtime tests below.
-  ["checksum?: 'any' | Checksum['algorithm'] | Checksum", null, 'checksum', null],
+  [
+    "checksum?: 'any' | Checksum['algorithm'] | (Omit<Checksum, 'value'> & { value: Uint8Array })",
+    null,
+    'checksum',
+    null,
+  ],
 ]
 
 const CHECKSUM_ALGORITHMS = Object.keys(CHECK_DIGESTS)
 
 const FROZEN_SIGNATURES = [
-  'write(path: string, content: Buffer | string, options?: WriteOptions | undefined | null): Promise<Metadata>',
-  'writeSync(path: string, content: Buffer | string, options?: WriteOptions | undefined | null): Metadata',
+  'write(path: string, content: Uint8Array | string, options?: WriteOptions | undefined | null): Promise<Metadata>',
+  'writeSync(path: string, content: Uint8Array | string, options?: WriteOptions | undefined | null): Metadata',
   'writer(path: string, options?: WriteOptions | undefined | null): Promise<Writer>',
   'writerSync(path: string, options?: WriteOptions | undefined | null): BlockingWriter',
 ]
@@ -222,6 +227,7 @@ describe('WriteOptions keeps its historical surface', () => {
       for (const checksum of [
         'any',
         ...CHECKSUM_ALGORITHMS,
+        { algorithm: 'crc32c', value: Uint8Array.of(0, 0xe3, 0x06, 0x92, 0x83, 0).subarray(1, 5) },
         ...CHECKSUM_ALGORITHMS.map((algorithm) => ({ algorithm, value: Buffer.from(CHECK_DIGESTS[algorithm], 'hex') })),
       ]) {
         const path = fresh()

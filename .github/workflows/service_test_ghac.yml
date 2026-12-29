@@ -22,17 +22,18 @@ on:
     branches:
       - main
     paths:
-      - "core/Cargo.toml"
-      - "core/Cargo.lock"
-      - "core/core/Cargo.toml"
-      - "core/core/src/**"
-      - "core/layers/**"
-      - "core/testkit/**"
-      - "core/tests/**"
-      - "!core/core/src/docs/**"
-      - "core/services/azblob/**"
-      - "core/services/azure-common/**"
-      - "core/services/ghac/**"
+      - "rust/Cargo.toml"
+      - "rust/opendal/Cargo.toml"
+      - "rust/Cargo.lock"
+      - "rust/core/Cargo.toml"
+      - "rust/core/src/**"
+      - "rust/layers/**"
+      - "rust/testkit/**"
+      - "rust/opendal/tests/**"
+      - "!rust/core/src/docs/**"
+      - "rust/services/azblob/**"
+      - "rust/services/azure-common/**"
+      - "rust/services/ghac/**"
       - ".github/workflows/service_test_ghac.yml"
   workflow_call:
     inputs:
@@ -71,7 +72,7 @@ jobs:
         id: test
         continue-on-error: ${{ inputs.retry_attempts > 1 }}
         shell: bash
-        working-directory: core
+        working-directory: rust
         run: cargo test behavior --features tests,services-ghac
         env:
           OPENDAL_TEST: ghac
@@ -80,7 +81,7 @@ jobs:
       - name: Retry Test
         if: steps.test.outcome == 'failure' && inputs.retry_attempts > 1
         shell: bash
-        working-directory: core
+        working-directory: rust
         run: cargo test behavior --features tests,services-ghac
         env:
           OPENDAL_TEST: ghac

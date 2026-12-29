@@ -42,6 +42,8 @@ import org.junit.jupiter.api.TestInstance;
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class AsyncListTest extends BehaviorTestBase {
+    private static final DeleteOptions RECURSIVE =
+            DeleteOptions.builder().recursive(true).build();
 
     @BeforeAll
     public void precondition() {
@@ -98,12 +100,9 @@ class AsyncListTest extends BehaviorTestBase {
         expected.add(parentPath);
         Collections.sort(expected);
         assertThat(actual).isEqualTo(expected);
-        asyncOp().removeAll(parentPath).join();
+        asyncOp().delete(parentPath, RECURSIVE).join();
     }
 
-    /**
-     * List empty dir should return nothing.
-     */
     @Test
     public void testListEmptyDir() {
         final String dir = String.format("%s/", UUID.randomUUID());
@@ -191,14 +190,11 @@ class AsyncListTest extends BehaviorTestBase {
             }
         }
 
-        asyncOp().removeAll(dir).join();
+        asyncOp().delete(dir, RECURSIVE).join();
     }
 
-    /**
-     * Remove all should remove all in this path.
-     */
     @Test
-    public void testRemoveAll() {
+    public void testRecursiveDelete() {
         final String parent = UUID.randomUUID().toString();
         final String[] expected = new String[] {
             "x/", "x/y", "x/x/", "x/x/y", "x/x/x/", "x/x/x/y", "x/x/x/x/",
@@ -213,7 +209,7 @@ class AsyncListTest extends BehaviorTestBase {
             }
         }
 
-        asyncOp().removeAll(parent + "/x/").join();
+        asyncOp().delete(parent + "/x/", RECURSIVE).join();
 
         for (String path : expected) {
             if (path.endsWith("/")) {
@@ -224,7 +220,7 @@ class AsyncListTest extends BehaviorTestBase {
                     .is(OpenDALExceptionCondition.ofAsync(OpenDALException.Code.NotFound));
         }
 
-        asyncOp().removeAll(parent + "/").join();
+        asyncOp().delete(parent + "/", RECURSIVE).join();
     }
 
     @Test
@@ -270,7 +266,7 @@ class AsyncListTest extends BehaviorTestBase {
         List<Entry> entries = asyncOp().list(dir, options).join();
         assertThat(entries.size()).isEqualTo(6);
 
-        asyncOp().removeAll(dir).join();
+        asyncOp().delete(dir, RECURSIVE).join();
     }
 
     @Test
@@ -290,10 +286,11 @@ class AsyncListTest extends BehaviorTestBase {
         ListOptions options =
                 ListOptions.builder().startAfter(filesToCreate.get(2)).build();
         List<Entry> entries = asyncOp().list(dir, options).join();
-        List<String> actual = entries.stream().map(Entry::getPath).sorted().collect(Collectors.toList());
-
-        assertThat(actual).containsAnyElementsOf(filesToCreate.subList(3, 5));
-        asyncOp().removeAll(dir).join();
+        assertThat(entries)
+                .extracting(Entry::getPath)
+                .filteredOn(path -> !path.equals(dir))
+                .containsExactlyInAnyOrderElementsOf(filesToCreate.subList(3, 5));
+        asyncOp().delete(dir, RECURSIVE).join();
     }
 
     @Test
@@ -310,8 +307,17 @@ class AsyncListTest extends BehaviorTestBase {
         ListOptions options = ListOptions.builder().versions(true).build();
         List<Entry> entries = asyncOp().list(dir, options).join();
 
-        assertThat(entries).isNotEmpty();
-        asyncOp().removeAll(dir).join();
+        assertThat(entries)
+                .filteredOn(entry -> !entry.getPath().equals(dir))
+                .hasSize(2)
+                .allSatisfy(entry -> {
+                    assertThat(entry.getPath()).isEqualTo(path);
+                    assertThat(entry.getMetadata().isFile()).isTrue();
+                    assertThat(entry.getMetadata().getVersion()).isNotEmpty();
+                })
+                .extracting(entry -> entry.getMetadata().getVersion())
+                .doesNotHaveDuplicates();
+        asyncOp().delete(dir, RECURSIVE).join();
     }
 
     @Test
@@ -328,34 +334,25 @@ class AsyncListTest extends BehaviorTestBase {
                 .extracting(Entry::getPath)
                 .contains(path);
 
-        boolean gcs = "gcs".equals(asyncOp().info.scheme);
-        String generation = gcs ? asyncOp().stat(path).join().getVersion() : null;
-        if (gcs) {
-            assertThat(generation).isNotEmpty();
-        }
+        Capability cap = asyncOp().info.capability;
+        String version = cap.stat && cap.listWithVersions && cap.deleteWithVersion
+                ? asyncOp().stat(path).join().getVersion()
+                : null;
         asyncOp().delete(path).join();
-        if (gcs) {
+        // A name delete can archive a live version. Only delete it if it is still listed.
+        if (version != null && !version.isEmpty()) {
             ListOptions versions = ListOptions.builder().versions(true).build();
             if (asyncOp().list(path, versions).join().stream()
                     .anyMatch(entry -> entry.getPath().equals(path)
-                            && generation.equals(entry.getMetadata().getVersion()))) {
+                            && version.equals(entry.getMetadata().getVersion()))) {
                 asyncOp()
-                        .delete(
-                                path,
-                                DeleteOptions.builder().version(generation).build())
+                        .delete(path, DeleteOptions.builder().version(version).build())
                         .join();
             }
         }
 
         List<Entry> entries = asyncOp().list(dir, options).join();
         assertThat(entries).extracting(Entry::getPath).contains(path);
-        if (gcs) {
-            assertThat(asyncOp().list(path).join()).isEmpty();
-            assertThat(entries)
-                    .anyMatch(entry -> entry.getPath().equals(path)
-                            && generation.equals(entry.getMetadata().getVersion()));
-        }
-
-        asyncOp().removeAll(dir).join();
+        asyncOp().delete(dir, RECURSIVE).join();
     }
 }

@@ -38,6 +38,9 @@ COPY_CONDITIONS = (
 COPY_METADATA = {
     "content_type": "text/csv",
     "content_language": "fr-CA",
+    "content_disposition": "attachment",
+    "content_encoding": "identity",
+    "cache_control": "no-store",
     "user_metadata": {"origin": "copy"},
 }
 
@@ -142,9 +145,7 @@ async def test_async_copy_overwrite(service_name, operator, async_operator):
 
 @pytest.mark.asyncio
 @pytest.mark.need_capability("read", "write", "delete")
-async def test_async_copy_if_not_exists_unsupported(service_name, async_operator):
-    if service_name not in {"memory", "fs"}:
-        pytest.skip("test requires memory or fs")
+async def test_async_copy_if_not_exists_unsupported(async_operator):
     if async_operator.capability().copy_with_if_not_exists:
         pytest.skip("service supports conditional copy")
 
@@ -249,7 +250,7 @@ async def test_async_copy_with_metadata(async_operator):
             return
 
         presentation = {
-            key: COPY_METADATA[key] for key in ("content_type", "content_language")
+            key: value for key, value in COPY_METADATA.items() if key != "user_metadata"
         }
         if cap.copy_with_user_metadata:
             await async_operator.copy(

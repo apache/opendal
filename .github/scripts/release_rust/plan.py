@@ -27,13 +27,13 @@ from pathlib import Path
 SCRIPT_PATH = Path(__file__).resolve()
 PROJECT_DIR = SCRIPT_PATH.parents[3]
 PUBLISH_GLOBS = (
-    "core/Cargo.toml",
-    "core/core/Cargo.toml",
-    "core/testkit/Cargo.toml",
-    "core/executors/*/Cargo.toml",
-    "core/http-transports/*/Cargo.toml",
-    "core/layers/*/Cargo.toml",
-    "core/services/*/Cargo.toml",
+    "rust/opendal/Cargo.toml",
+    "rust/core/Cargo.toml",
+    "rust/testkit/Cargo.toml",
+    "rust/executors/*/Cargo.toml",
+    "rust/http-transports/*/Cargo.toml",
+    "rust/layers/*/Cargo.toml",
+    "rust/services/*/Cargo.toml",
     "integrations/*/Cargo.toml",
 )
 

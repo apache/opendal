@@ -20,6 +20,7 @@
 package opendal
 
 import (
+	"bytes"
 	"runtime"
 	"time"
 	"unsafe"
@@ -50,6 +51,9 @@ type Metadata struct {
 {%- elif a.kind == "option_user_metadata" %}map[string]string
 {%- endif %}
 {%- endfor %}
+
+	checksumAlgorithm string
+	checksumDigest    []byte
 
 	isFile bool
 	isDir  bool
@@ -86,6 +90,12 @@ func newMetadata(ffi *bindings, inner *opendalMetadata) *Metadata {
 
 {%- endfor %}
 
+	var digest opendalBytes
+	algorithm := ffi.cMetaChecksum(inner, &digest)
+	if algorithm != nil {
+		defer ffi.cBytesFree(&digest)
+	}
+
 	return &Metadata{
 {%- for a in accessors %}
 	{%- if a.kind == "mode" %}
@@ -102,6 +112,9 @@ func newMetadata(ffi *bindings, inner *opendalMetadata) *Metadata {
 		{{ a.go_key_padded }}ffi.cMeta{{ a.go_method }}(inner),
 	{%- endif %}
 {%- endfor %}
+
+		checksumAlgorithm: BytePtrToString(algorithm),
+		checksumDigest:    parseBytes(digest),
 
 		isFile: ffi.cMetaIsFile(inner),
 		isDir:  ffi.cMetaIsDir(inner),
@@ -160,6 +173,14 @@ func (m *Metadata) {{ a.go_method }}() map[string]string {
 }
 {%- endif %}
 {%- endfor %}
+
+// Checksum returns the full-file algorithm name and a copy of the raw digest
+// bytes (big-endian for CRCs). The algorithm is one of
+// {% for name, variant in algorithms %}{{ name }}{% if not loop.last %}, {% endif %}{% endfor %}.
+// If the checksum is absent, Checksum returns "", nil, false.
+func (m *Metadata) Checksum() (algorithm string, digest []byte, ok bool) {
+	return m.checksumAlgorithm, bytes.Clone(m.checksumDigest), m.checksumAlgorithm != ""
+}
 
 // IsFile returns true if the metadata represents a file, false otherwise.
 func (m *Metadata) IsFile() bool {
@@ -233,6 +254,7 @@ type metadataBindings struct {
 {%- for a in accessors %}
 	{{ field("cMeta" ~ a.go_method) }}func(*opendalMetadata) {{ {"mode": "uint8", "bool": "bool", "u64": "uint64", "option_bool": "uint8", "option_str": "*byte", "option_timestamp": "int64", "option_user_metadata": "*opendalMetadataUserMetadata"}[a.kind] }}
 {%- endfor %}
+	{{ field("cMetaChecksum") }}func(*opendalMetadata, *opendalBytes) *byte
 	{{ field("cMetaIsFile") }}func(*opendalMetadata) bool
 	{{ field("cMetaIsDir") }}func(*opendalMetadata) bool
 	{{ field("cMetaUserMetadataPairs") }}func(*opendalMetadataUserMetadata) *opendalMetadataUserMetadataPair
@@ -247,6 +269,7 @@ func (ffi *metadataBindings) symbols() []ffiSymbol {
 {%- for a in accessors %}
 		{"{{ a.c_function }}", &ffi.cMeta{{ a.go_method }}},
 {%- endfor %}
+		{"opendal_metadata_checksum", &ffi.cMetaChecksum},
 		{"opendal_metadata_is_file", &ffi.cMetaIsFile},
 		{"opendal_metadata_is_dir", &ffi.cMetaIsDir},
 		{"opendal_metadata_user_metadata_pairs", &ffi.cMetaUserMetadataPairs},

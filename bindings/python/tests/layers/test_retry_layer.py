@@ -20,9 +20,7 @@ import pytest
 import opendal
 from opendal.exceptions import ConfigInvalid
 
-# Construction and input validation only. Retry behavior is not observable from
-# Python yet (no fault injection or attempt hook exposed); it is tested in the
-# Rust core and can be added here once a layer like ChaosLayer is bound.
+# test_from_config_proxy.py checks retry attempts against a local HTTP server.
 
 
 @pytest.mark.parametrize(

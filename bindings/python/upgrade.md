@@ -1,5 +1,63 @@
 # Unreleased
 
+## File writes on exceptional exit
+
+Previously, leaving `with` or `async with` after an exception could commit
+a partial write. OpenDAL now drops the unfinished writer and closes the
+handle when an exception escapes, including on task cancellation. To keep
+a partial result intentionally, call `close()` or `await file.close()`
+before the exception leaves the block.
+
+Use `open(..., abort_on_error=True)` to request cleanup of staged files
+and multipart uploads on exceptional exit. Call `file.abort()` or
+`await file.abort()` to request cleanup explicitly and handle errors.
+Services can retain bytes that were already visible.
+
+## S3 providers in 0.49.0
+
+Use `Scheme.S3` and `S3Config` in place of the removed preset variants and
+config classes. For example, use
+`Operator("s3", provider="minio", bucket="bucket", endpoint="https://minio.example.com")`.
+Custom builds need `services-s3`, which also enables `Scheme.R2`, `Scheme.Oci`,
+and `Scheme.Supabase` without separate `services-r2`, `services-oci`, or
+`services-supabase` Cargo features. See the
+[provider migration table](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#consolidate-s3-providers-in-061)
+for the complete mapping, including explicit endpoint and region settings.
+
+The synchronous and asynchronous operator pickle reconstructors translate
+legacy preset names and URIs when S3 is enabled. They preserve explicit
+options and replay layers. Re-pickle restored operators to store the new
+configuration. Update source code, external configuration and jobs that
+reference removed enum members or config classes directly. The migration
+only applies to operator pickle reconstruction.
+
+## Pickling and copying layered operators in 0.49.0
+
+Starting in 0.49.0, `pickle`, `copy.copy` and `copy.deepcopy` preserve layers
+added with `.layer()` on `Operator` and `AsyncOperator`. Remove code that
+reapplies these layers to new payloads. Otherwise you stack the same policies
+twice, which can change retries, timeouts and concurrency limits.
+
+Upgrade consumers before producers. Readers can still load 0.48.x pickles,
+which contain only the base configuration, including any declared layers.
+Reapply dynamic layers only for known old jobs. If you cannot distinguish
+formats, drain or separate the old queue before switching producers. Retire
+the workaround once those jobs finish. Keep new layered payloads away from
+old readers, including during rollback.
+
+## Recursive deletion
+
+Replace `op.remove_all(path)` with `op.delete(path, recursive=True)`.
+For `AsyncOperator`, use `await op.delete(path, recursive=True)`.
+Keep the original path, including any trailing slash. Deletion remains
+non-recursive by default.
+
+## Remove the unused read gap
+
+Remove the `gap` keyword from `read()` and `open()` and from any option
+dictionaries passed to them. It had no effect on single-range reads. This
+applies to both `Operator` and `AsyncOperator`.
+
 ## Capabilities and storage hints
 
 Use `op.hints().shared` in place of `op.capability().shared` on both
@@ -13,6 +71,31 @@ page limits directly through their options. Services can ignore these options,
 and their capability properties have been removed. A write with
 `user_metadata`, including an empty dictionary, requires
 `op.capability().write_with_user_metadata`.
+
+## Native TiKV service removal
+
+Custom builds can no longer enable `services-tikv`. If you enabled it,
+replace operators that use the `tikv` scheme.
+See the [TiKV migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-tikv-service-removal).
+
+## Native monoiofs service removal
+
+Custom builds can no longer enable `services-monoiofs`. Use `fs` for
+ordinary local file I/O.
+See the [monoiofs migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-monoiofs-service-removal).
+
+## Native IPFS and IPMFS service removal
+
+The Python binding removes the `ipfs` and `ipmfs` schemes, `Scheme.Ipfs` and
+`Scheme.Ipmfs` from `opendal.services`, and `IpfsConfig` and `IpmfsConfig`
+from `opendal.config`. Remove `services-ipfs` and `services-ipmfs` from custom
+Cargo builds.
+
+Removing enum members shifts the integer values of later members in builds
+that included them. Before upgrading, use the same version and feature set
+that wrote any stored integers to map `int(member)` to `member.value`. Store
+the scheme strings and compare named members instead of integer literals.
+See the [IPFS and IPMFS migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-ipfs-and-ipmfs-service-removal).
 
 ## Python 3.11 minimum version
 
@@ -34,7 +117,7 @@ Before upgrading, use the original binding version and feature set that wrote
 your data to map `int(member)` to `member.value` for each member. Rewrite stored
 integers as service-name strings using that mapping. The upgraded binding
 rejects operator construction for entries that map to `"alluxio"`. For those
-entries, follow the [Alluxio service migration guidance](https://github.com/apache/opendal/blob/main/core/core/src/docs/upgrade.md#native-alluxio-service-removal).
+entries, follow the [Alluxio service migration guidance](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-alluxio-service-removal).
 
 ## Checksum mismatch exception
 

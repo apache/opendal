@@ -26,7 +26,14 @@ This command generates static content into the `build` directory and can be serv
 
 ## LLM documentation
 
-CI includes Rust documentation in `llms.txt` and `llms-full.txt`. Local builds include only website content by default.
+Both `pnpm build` and `pnpm llms` generate six task guides linked from `llms.txt`.
+Edit the package's `LLMS.md` for the runnable example and compact reference.
+The website adds recipes from each language's `04-tasks.md` and shared connection
+advice from `config/operator-uri.md`. The URI guide also includes the operator
+configuration specification. Release version updates change the package guide
+headings. Run `pnpm test` to check the versions and generated links.
+
+CI also includes Rust API documentation in `llms.txt` and `llms-full.txt`.
 
 To include Rust content locally, download the `rust-llms-documentation` artifact from a successful Docs workflow and set `OPENDAL_RUSTDOC_LLMS` to its `llms.json` file:
 
@@ -43,6 +50,14 @@ Website images are resolved locally by `plugins/local-images.js`. The resolver r
 - Unknown external images fail the build with their page and URL. Add a local asset or an explicit badge presentation to the resolver instead of adding a network fallback.
 
 Run `pnpm test` to check image paths in API HTML, independent package versions, and errors for unknown external images. To test a nested deployment path, run `OPENDAL_WEBSITE_BASE_URL=/opendal/opendal-docs-stable/ pnpm build`.
+
+## Social previews
+
+The build renders a site card and a card for each blog post from its title,
+authors and publication date. Set a short `description` in the post front matter.
+To use your own image, set `image` to a relative asset (`./cover.png`), a static
+path (`/img/cover.png`) or an HTTPS URL. Docusaurus resolves these images.
+Generated cards live in `.cache/social/` and stay out of Git.
 
 ## Contributors page
 

@@ -29,6 +29,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "data_structure.hpp"
@@ -67,6 +68,18 @@ class Operator {
   Operator(std::string_view scheme,
            const std::unordered_map<std::string, std::string> &config = {},
            std::vector<std::unique_ptr<OperatorOption>> options = {});
+
+  /**
+   * @brief Create an operator from a trusted storage URI and trusted config.
+   * Config overrides matching query keys. Other query settings still apply.
+   * Pass options to apply explicit layers as in the constructor.
+   */
+  static Operator FromUri(
+      std::string_view uri,
+      const std::unordered_map<std::string, std::string> &config = {},
+      std::vector<std::unique_ptr<OperatorOption>> options = {}) {
+    return Operator(uri, config, std::move(options));
+  }
 
   // Disable copy and assign
   Operator(const Operator &) = delete;
@@ -171,6 +184,98 @@ class Operator {
             const CopyOptions &options);
 
   /**
+   * @brief Compose complete source objects into target in order.
+   *
+   * The input list must be non-empty, and `target` must not be one of the
+   * sources. Composition preserves every source object.
+   *
+   * Requires `opendal::Capability::compose`. Throws a `std::exception` whose
+   * `what()` starts with `Unsupported` when the service does not support
+   * compose, `ConfigInvalid` when `sources` is empty, `IsSameFile` when
+   * `target` is one of `sources`, or `IsADirectory` when `target` or a source
+   * is a directory path. Calling `Compose` on an uninitialized or moved-from
+   * `Operator` throws `std::logic_error`.
+   *
+   * @param sources The ordered source object paths to compose
+   * @param target The destination object path
+   * @return The metadata of the composed destination object
+   */
+  Metadata Compose(const std::vector<std::string> &sources,
+                   std::string_view target);
+
+  /**
+   * @brief Compose complete source objects into target with destination
+   * options.
+   *
+   * Requires `opendal::Capability::compose` and the corresponding capability
+   * for any enabled destination option in `options`.
+   *
+   * Throws a `std::exception` whose `what()` starts with `Unsupported` when a
+   * required capability is absent, `ConfigInvalid` when `sources` is empty or
+   * `options.if_not_changed` contains neither a version nor a non-weak ETag,
+   * `ConditionNotMatch` when a destination condition is false or
+   * `options.if_not_changed` conflicts with `if_match` or `if_version_match`,
+   * `IsSameFile` when `target` is one of `sources`, or `IsADirectory` when
+   * `target` or a source is a directory path. Calling `Compose` on an
+   * uninitialized or moved-from `Operator` throws `std::logic_error`.
+   *
+   * @param sources The ordered source object paths to compose
+   * @param target The destination object path
+   * @param options The destination compose options
+   * @return The metadata of the composed destination object
+   */
+  Metadata Compose(const std::vector<std::string> &sources,
+                   std::string_view target, const ComposeOptions &options);
+
+  /**
+   * @brief Compose complete source objects with per-source options into target
+   * in order.
+   *
+   * Requires `opendal::Capability::compose` and the corresponding capability
+   * for any enabled source option in `sources`.
+   *
+   * Throws a `std::exception` whose `what()` starts with `Unsupported` when a
+   * required capability is absent, `ConfigInvalid` when `sources` is empty or a
+   * source `if_not_changed` contains neither a version nor a non-weak ETag,
+   * `ConditionNotMatch` when a source condition is false or a source
+   * `if_not_changed` conflicts with its `version` or `if_match`, `IsSameFile`
+   * when `target` is one of `sources`, or `IsADirectory` when `target` or a
+   * source is a directory path. Calling `ComposeSources` on an uninitialized or
+   * moved-from `Operator` throws `std::logic_error`.
+   *
+   * @param sources The ordered source objects and per-source options
+   * @param target The destination object path
+   * @return The metadata of the composed destination object
+   */
+  Metadata ComposeSources(const std::vector<ComposeSource> &sources,
+                          std::string_view target);
+
+  /**
+   * @brief Compose complete source objects with per-source and destination
+   * options into target in order.
+   *
+   * Requires `opendal::Capability::compose` and the corresponding capabilities
+   * for any enabled source or destination options.
+   *
+   * Throws a `std::exception` whose `what()` starts with `Unsupported` when a
+   * required capability is absent, `ConfigInvalid` when `sources` is empty or
+   * any `if_not_changed` contains neither a version nor a non-weak ETag,
+   * `ConditionNotMatch` when a source or destination condition is false or
+   * conflicts with `if_not_changed`, `IsSameFile` when `target` is one of
+   * `sources`, or `IsADirectory` when `target` or a source is a directory path.
+   * Calling `ComposeSources` on an uninitialized or moved-from `Operator`
+   * throws `std::logic_error`.
+   *
+   * @param sources The ordered source objects and per-source options
+   * @param target The destination object path
+   * @param options The destination compose options
+   * @return The metadata of the composed destination object
+   */
+  Metadata ComposeSources(const std::vector<ComposeSource> &sources,
+                          std::string_view target,
+                          const ComposeOptions &options);
+
+  /**
    * @brief Rename a file from src to dst.
    *
    * @param src The source path
@@ -181,13 +286,52 @@ class Operator {
               const RenameOptions &options);
 
   /**
+   * @brief Restore a file from its latest deleted state.
+   *
+   * Calling `Restore` on an already-live file succeeds. Calling it when no live
+   * file or recoverable deletion state exists throws a `std::exception` whose
+   * `what()` starts with `NotFound`.
+   *
+   * Requires `opendal::Capability::restore`. Throws a `std::exception` whose
+   * `what()` starts with `Unsupported` when the service does not support
+   * restore, or `IsADirectory` when `path` is a directory. Calling `Restore` on
+   * an uninitialized or moved-from `Operator` throws `std::logic_error`.
+   *
+   * @param path The path of the file to restore
+   */
+  void Restore(std::string_view path);
+
+  /**
+   * @brief Restore a file with extra options.
+   *
+   * Requires `opendal::Capability::restore`. Setting `RestoreOptions::version`
+   * requires `opendal::Capability::restore_with_version`, and setting
+   * `RestoreOptions::if_not_exists` requires
+   * `opendal::Capability::restore_with_if_not_exists` together with
+   * `RestoreOptions::version`.
+   *
+   * Throws a `std::exception` whose `what()` starts with `ConfigInvalid` when
+   * `if_not_exists` is set without `version`, `Unsupported` when a required
+   * capability is absent, `ConditionNotMatch` when `if_not_exists` is set and a
+   * file currently exists at `path`, `NotFound` when the selected version does
+   * not exist or, without a version, no live file or recoverable deletion state
+   * exists, or `IsADirectory` when `path` is a directory. If the selected
+   * version is missing and the condition also fails, which error is reported is
+   * unspecified. Calling `Restore` on an uninitialized or moved-from `Operator`
+   * throws `std::logic_error`.
+   *
+   * @param path The path of the file to restore
+   * @param options The restore options
+   */
+  void Restore(std::string_view path, const RestoreOptions &options);
+
+  /**
    * @brief Remove a file or directory
    *
    * @param path The path of the file or directory
    */
   void Remove(std::string_view path);
   void Remove(std::string_view path, const DeleteOptions &options);
-  void RemoveAll(const std::vector<std::string> &paths);
   Deleter GetDeleter();
   Deleter GetDeleter(const DeleterOptions &options);
 
@@ -233,7 +377,7 @@ class Operator {
  * @details It provides basic read and seek operations with a stream-like
  * interface.
  * @code{.cpp}
- * opendal::ReaderStream stream(operator.reader("path"));
+ * opendal::ReaderStream stream(op.GetReader("path"));
  * @endcode
  */
 class Reader {
@@ -505,7 +649,7 @@ class ReaderStream : public std::istream {
  * @details It provides next operation to get the next entry. You can also use
  * it like an iterator.
  * @code{.cpp}
- * auto lister = operator.lister("dir/");
+ * auto lister = op.GetLister("dir/");
  * for (const auto &entry : lister) {
  *   // Do something with entry
  * }

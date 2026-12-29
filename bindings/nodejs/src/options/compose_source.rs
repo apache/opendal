@@ -64,11 +64,10 @@ pub struct ComposeSource {
 
 impl From<ComposeSource> for (String, opendal::options::ComposeSourceOptions) {
     fn from(value: ComposeSource) -> Self {
-        let options = opendal::options::ComposeSourceOptions {
-            version: value.version,
-            if_match: value.if_match,
-            if_not_changed: value.if_not_changed.map(super::MetadataArg::into_inner),
-        };
+        let mut options = opendal::options::ComposeSourceOptions::default();
+        options.version = value.version;
+        options.if_match = value.if_match;
+        options.if_not_changed = value.if_not_changed.map(super::MetadataArg::into_inner);
         (value.path, options)
     }
 }

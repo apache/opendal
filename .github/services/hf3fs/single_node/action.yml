@@ -66,7 +66,7 @@ runs:
         echo "RUST_TEST_THREADS=2" >> "$GITHUB_ENV"
     - name: Test USRBIO
       shell: bash
-      working-directory: core
+      working-directory: rust
       run: cargo test --locked -p opendal-service-hf3fs --test real_service -- --ignored
     # Temporary diagnostic for apache/opendal#9488, scoped to the scheduled fixture.
     - name: Enable delete-stream diagnostics

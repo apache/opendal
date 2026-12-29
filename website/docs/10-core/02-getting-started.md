@@ -1,86 +1,112 @@
 ---
 title: Getting started
 sidebar_label: Getting started
-description: Run your first OpenDAL program in Rust, then point it at a real storage backend.
+description: Write and read an S3 object in Rust, then connect to Cloudflare R2, Google Cloud Storage, or local disk.
 ---
 
 # Getting started
 
-## Your first program
+In a Cargo binary project, enable the S3 service and add Tokio.
 
-This program builds an operator, writes a file, reads it back, inspects its
-metadata, and deletes it. It runs against the in-memory service with no
-credentials, so you can paste it into a fresh project and run it as-is.
-
-```toml
-# Cargo.toml
-[dependencies]
-opendal = "0.59"
-tokio = { version = "1", features = ["full"] }
+```shell
+cargo add opendal --features services-s3
+cargo add tokio --features full
 ```
 
-```rust file=core/examples/getting-started/src/main.rs region=quickstart
-```
+## Amazon S3
 
-## Point it at a real backend
+Use an existing S3 bucket and replace `my-bucket` and `us-west-2` with its
+name and region. OpenDAL automatically loads credentials from
+`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (also set `AWS_SESSION_TOKEN`
+for temporary credentials) or from an IAM role attached to your EC2 instance.
 
-Only the service changes; the operations stay identical. To use S3, enable its
-feature and configure the builder:
+Choose a prefix where you can write and read objects. The example creates or
+overwrites `reports/hello.txt` and prints `Hello from OpenDAL!`.
 
-```toml
-opendal = { version = "0.59", features = ["services-s3"] }
-```
+Save this as `src/main.rs` and run `cargo run`.
 
 ```rust
-use opendal::services;
-use opendal::Operator;
+use opendal::{Operator, Result};
 
-let op = Operator::new(
-    services::S3::default()
-        .bucket("my-bucket")
-        .region("us-east-1"),
-)?;
-
-op.write("hello.txt", "Hello from S3!").await?;
+#[tokio::main]
+async fn main() -> Result<()> {
+    let op = Operator::from_uri("s3://my-bucket/reports?region=us-west-2")?;
+    op.write("hello.txt", "Hello from OpenDAL!").await?;
+    let data = op.read("hello.txt").await?;
+    println!("{}", String::from_utf8_lossy(&data.to_vec()));
+    Ok(())
+}
 ```
 
-Each service is gated behind its own `services-*` feature, so enable the ones
-you use. The next page, [Connecting to your storage](./03-connecting.md), covers
-the construction options and credentials in depth; [Services](/services) lists
-every backend and its configuration keys.
+The URI sets the operator root to `reports/`. Pass paths relative to this root.
+
+## Cloudflare R2 and other S3-compatible stores
+
+On Rust 0.60, run `cargo add opendal@0.60 --features services-r2` to enable
+[Cloudflare R2](/services/r2/). Use your
+[R2 S3 credentials](https://developers.cloudflare.com/r2/api/tokens/) as
+`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in a separate shell without an
+AWS session token. Replace the `let op` statement in `main` with the following,
+substituting your account ID and bucket name.
+
+```rust
+let op = Operator::from_uri("r2://my-bucket/reports?account_id=ACCOUNT_ID")?;
+```
+
+For MinIO, use `s3://` with your server's keys, `endpoint` (for example,
+`https://minio.example.com`) and signing `region` (often `us-east-1`).
+The upcoming Rust 0.61 adds the `provider` option and includes the [`r2`](/services/r2/),
+[`oci`](/services/oci/) and [`supabase`](/services/supabase/) schemes in `services-s3`. See
+[Compatible providers](/services/s3/#compatible-providers).
+
+## Google Cloud Storage
+
+Enable GCS with `cargo add opendal --features services-gcs` and use
+[Application Default Credentials](https://cloud.google.com/docs/authentication/application-default-credentials).
+For example, set `GOOGLE_APPLICATION_CREDENTIALS` to the path of your
+service account JSON file. Replace the operator definition with the following
+line and use your GCS bucket name.
+
+```rust
+let op = Operator::from_uri("gcs://my-bucket/reports")?;
+```
 
 ## Blocking vs async {#blocking-vs-async}
 
-OpenDAL is async-first. [`Operator`] exposes `async` methods and needs an async
-runtime (Tokio by default).
-
-For synchronous code, enable the `blocking` feature and use
-[`blocking::Operator`]. Build it from an async operator, then call the same verbs
-without `.await`:
-
-```toml
-opendal = { version = "0.59", features = ["blocking"] }
-```
+Use `Operator` and `.await` in async code. For synchronous code, enable
+`blocking` with `cargo add opendal --features blocking`. Create a
+[`blocking::Operator`](https://docs.rs/opendal/latest/opendal/blocking/struct.Operator.html)
+while a Tokio runtime is current. Keep that runtime alive and call the
+blocking methods outside async tasks.
 
 ```rust
-use opendal::blocking;
-use opendal::services;
-use opendal::Operator;
+use opendal::{blocking, Operator};
 
-// Enter a Tokio runtime; the blocking operator runs every call on it.
-let runtime = tokio::runtime::Runtime::new()?;
-let _guard = runtime.enter();
-
-let op = Operator::new(services::Memory::default())?;
-let bop = blocking::Operator::new(op)?;
-
-bop.write("hello.txt", "Hello, World!")?;
-let bytes = bop.read("hello.txt")?;
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let runtime = tokio::runtime::Runtime::new()?;
+    let _guard = runtime.enter();
+    let op = Operator::from_uri("s3://my-bucket/reports?region=us-west-2")?;
+    let op = blocking::Operator::new(op)?;
+    println!("Read {} bytes", op.read("hello.txt")?.len());
+    Ok(())
+}
 ```
 
-`blocking::Operator::new` captures the Tokio runtime that is current when it is
-called and returns an error if there is none. Call the blocking operator from
-synchronous code, not from inside an async task.
+## Local disk and tests
 
-[`Operator`]: https://docs.rs/opendal/latest/opendal/struct.Operator.html
-[`blocking::Operator`]: https://docs.rs/opendal/latest/opendal/blocking/struct.Operator.html
+Enable `services-fs` with `cargo add opendal --features services-fs`.
+To keep files on disk, replace the S3 operator with one rooted at a
+writable directory. Use an absolute path.
+
+```rust
+let op = Operator::from_uri("fs:///tmp/opendal")?;
+```
+
+For a test without credentials or a service feature, reuse one `memory://` operator.
+Each instance has its own store.
+
+```rust file=rust/examples/getting-started/src/main.rs region=quickstart
+```
+
+See [Connecting to your storage](./03-connecting.md) for configuration
+options and [Common tasks](./04-tasks.md) for larger transfers.

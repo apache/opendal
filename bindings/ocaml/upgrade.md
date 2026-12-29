@@ -4,6 +4,37 @@
 
 ### Breaking Changes
 
+#### Consolidate S3 providers
+
+Use the `s3` scheme with `"provider"` in place of removed S3-compatible schemes
+such as `minio` or `wasabi`. `r2`, `oci`, and `supabase` retain their own
+schemes and are enabled automatically with `services-s3`. See the
+[provider migration table](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#consolidate-s3-providers-in-061)
+for the complete mapping.
+
+#### Removal of unused low-level OCaml types
+
+The binding removes `Opendal_core.Seek_from.seek_from` and
+`Opendal_core.Operator.presigned_request`. No OCaml operation accepts or
+returns either type. Code that only calls existing operations needs no changes.
+
+Remove references to these types from your signatures and annotations. If you
+use `Start`, `End`, or `Current` to represent offsets in your own code, define
+those variants locally with an `int64` payload each.
+
+#### Recursive deletion
+
+Replace `Operator.remove_all op path` with `Operator.delete ~recursive:true op path`.
+Keep the path unchanged, including any trailing slash. `Operator.delete op path`
+still deletes only the specified path. Low-level callers of
+`Opendal_core.Operator.blocking_delete` must pass a final boolean argument.
+Use `true` to replace `blocking_remove_all` and `false` for a single path.
+
+#### Native IPMFS service removal
+
+The OCaml binding drops the `ipmfs` scheme for Kubo's mutable file system.
+See the [IPFS and IPMFS migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-ipfs-and-ipmfs-service-removal).
+
 #### Capabilities and storage hints
 
 Use `Operator.Hints.shared (Operator.OperatorInfo.hints (Operator.info op))`

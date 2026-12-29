@@ -86,10 +86,6 @@ jobs:
     if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
     uses: ./.github/workflows/ci_integration_parquet.yml
 
-  integration_spring:
-    if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
-    uses: ./.github/workflows/ci_integration_spring.yml
-
   integration_unftp_sbe:
     if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
     uses: ./.github/workflows/ci_integration_unftp_sbe.yml
@@ -181,7 +177,6 @@ jobs:
       - integration_dav_server
       - integration_object_store
       - integration_parquet
-      - integration_spring
       - integration_unftp_sbe
       - binding_c
       - binding_cpp

@@ -119,10 +119,7 @@ pub fn metadata_content_language(metadata: &Metadata) -> Option<String> {
 #[ocaml::func]
 #[ocaml::sig("metadata -> int64 option ")]
 pub fn metadata_last_modified(metadata: &Metadata) -> Option<i64> {
-    metadata
-        .0
-        .last_modified()
-        .map(|t| t.into_inner().as_second())
+    metadata.0.last_modified().map(|t| t.as_second())
 }
 
 /// Return this entry's service-provided ETag as-is.

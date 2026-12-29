@@ -48,7 +48,7 @@ jobs:
         run: |
           base_sha=$(git rev-parse --verify HEAD^1 2>/dev/null || echo "${{ github.event.pull_request.base.sha }}")
           echo "Checking PR head $PR_HEAD_SHA with base $base_sha"
-          python3 scripts/release_impact.py check --base-ref "$base_sha"
+          python3 dev/scripts/release_impact.py check --base-ref "$base_sha"
 
   semver-checks:
     name: Core SemVer check
@@ -68,7 +68,7 @@ jobs:
         run: |
           base_sha=$(git rev-parse --verify HEAD^1 2>/dev/null || echo "${{ github.event.pull_request.base.sha }}")
           echo "base_sha=$base_sha" >> "$GITHUB_OUTPUT"
-          python3 scripts/release_impact.py semver-targets --base-ref "$base_sha" --github-output "$GITHUB_OUTPUT"
+          python3 dev/scripts/release_impact.py semver-targets --base-ref "$base_sha" --github-output "$GITHUB_OUTPUT"
       - name: Report skipped check
         if: steps.plan.outputs.should_run != 'true'
         run: |
@@ -99,7 +99,7 @@ jobs:
         if: steps.plan.outputs.should_run == 'true'
         run: |
           read -r -a packages <<< "${{ steps.plan.outputs.packages }}"
-          python3 scripts/release_impact.py run-semver \
+          python3 dev/scripts/release_impact.py run-semver \
             --base-ref "${{ steps.plan.outputs.base_sha }}" \
             --allowed "${{ steps.plan.outputs.allowed }}" \
             --core-declared "${{ steps.plan.outputs.core_declared }}" \

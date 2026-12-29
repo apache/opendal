@@ -131,7 +131,7 @@ internal partial class NativeMethods
 
     [LibraryImport(__DllName, EntryPoint = "read_buffer_copy_to")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    internal static unsafe partial nuint read_buffer_copy_to(
+    internal static unsafe partial OpenDALSizeResult read_buffer_copy_to(
         IntPtr handle,
         nuint sourceOffset,
         byte* destination,
@@ -140,7 +140,7 @@ internal partial class NativeMethods
 
     [LibraryImport(__DllName, EntryPoint = "read_buffer_chunks")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    internal static unsafe partial nuint read_buffer_chunks(
+    internal static unsafe partial OpenDALSizeResult read_buffer_chunks(
         IntPtr handle,
         OpenDALChunk* chunks,
         nuint cap

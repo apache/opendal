@@ -39,6 +39,51 @@ test("registration validates ABI and all aliases before installing any", async (
   await conformance(registry);
 });
 
+test("Memory reads honor cancellation when another listener stops the abort event", async () => {
+  const op = await memoryRegistry().load("memory");
+  try {
+    const bytes = new Uint8Array(65_537);
+    await op.write("file", bytes, { maxSingleWriteBytes: 65_537n });
+
+    for (const range of [undefined, { kind: "forward", offset: 0n, size: 65_537n }]) {
+      const controller = new AbortController();
+      const reason = new Error("caller cancelled");
+      controller.signal.addEventListener("abort", (event) => event.stopImmediatePropagation());
+      const { stream } = await op.readStream("file", { range, signal: controller.signal });
+      const reader = stream.getReader();
+      if (range) {
+        assert.equal((await reader.read()).value.byteLength, 65_536);
+      }
+      controller.abort(reason);
+      await assert.rejects(reader.read(), (error) => error === reason);
+      await assert.rejects(reader.closed, (error) => error === reason);
+    }
+  } finally {
+    await op[Symbol.asyncDispose]();
+  }
+});
+
+test("Memory reads reject during dispatch of the caller's abort event", async () => {
+  const op = await memoryRegistry().load("memory");
+  try {
+    await op.write("file", Uint8Array.of(1), { maxSingleWriteBytes: 1n });
+    const controller = new AbortController();
+    const reason = new Error("caller cancelled");
+    const { stream } = await op.readStream("file", { signal: controller.signal });
+    const reader = stream.getReader();
+    let pending;
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+      pending = reader.read();
+    });
+
+    controller.abort(reason);
+    await assert.rejects(pending, (error) => error === reason);
+  } finally {
+    await op[Symbol.asyncDispose]();
+  }
+});
+
 test("aliases share lazy imports, retry failures and forward raw inputs to independent instances", async () => {
   const registry = new OperatorRegistry();
   const inputs = [];

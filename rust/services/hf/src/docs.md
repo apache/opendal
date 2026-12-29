@@ -26,6 +26,12 @@ Depending on its configuration and the backing system, this service can expose:
 Inspect the effective capability set with [`opendal_core::Operator::info`] and
 [`opendal_core::OperatorInfo::capability`] after building an operator.
 
+### Deleting multiple paths
+
+Git-backed repositories delete each path in a separate commit request.
+A missing path succeeds without creating a commit or blocking other deletes.
+Buckets support batches of up to 100 paths.
+
 ## Configuration
 
 Use [`crate::HfConfig`] for serializable configuration and this builder's

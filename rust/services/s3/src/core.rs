@@ -2734,14 +2734,13 @@ pub fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
             | "AbortMultipartUpload"
             | "CreateMultipartUpload"
     ) {
-        if s3_err
-            .as_ref()
-            .is_some_and(|err| err.code == "NoSuchUpload")
-        {
-            "NoSuchUpload".to_owned()
-        } else {
-            "S3 multipart request failed".to_owned()
+        match s3_err.as_ref().map(|err| err.code.as_str()) {
+            Some("NoSuchUpload") => "NoSuchUpload",
+            Some("BadDigest") => "BadDigest",
+            Some("XAmzContentChecksumMismatch") => "XAmzContentChecksumMismatch",
+            _ => "S3 multipart request failed",
         }
+        .to_owned()
     } else if ctx.redact_message {
         "S3 listing failed".to_owned()
     } else {
@@ -2841,6 +2840,29 @@ mod error_tests {
                 parse_s3_error_code(ErrorContext::new(ServiceOperation("PutObject")), code),
                 Some((ErrorKind::ChecksumMismatch, false))
             );
+        }
+    }
+
+    #[test]
+    fn multipart_errors_only_expose_known_codes() {
+        for (code, message) in [
+            ("BadDigest", "BadDigest"),
+            ("XAmzContentChecksumMismatch", "XAmzContentChecksumMismatch"),
+            ("NoSuchUpload", "NoSuchUpload"),
+            ("BadDigest-secret", "S3 multipart request failed"),
+            ("SlowDown", "S3 multipart request failed"),
+        ] {
+            let body = format!(
+                "<Error><Code>{code}</Code><Message>secret</Message>\
+                 <Resource>/key?uploadId=secret</Resource></Error>"
+            );
+            let resp = Response::builder()
+                .status(400)
+                .body(Buffer::from(body))
+                .unwrap();
+            let err = parse_error(ErrorContext::new(ServiceOperation("UploadPart")), resp);
+            assert_eq!(err.message(), message, "{code}");
+            assert_eq!(err.is_temporary(), code == "SlowDown", "{code}");
         }
     }
 

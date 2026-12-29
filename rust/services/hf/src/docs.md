@@ -26,13 +26,11 @@ Depending on its configuration and the backing system, this service can expose:
 Inspect the effective capability set with [`opendal_core::Operator::info`] and
 [`opendal_core::OperatorInfo::capability`] after building an operator.
 
-### Batch deletion
+### Deleting multiple paths
 
-For a batch of paths in a Git-based repository, OpenDAL checks which paths
-exist at the current revision and sends at most one delete commit. If the
-branch changes between the lookup and the commit, the operation returns
-a conflict. A batch of missing paths creates no commit. Single-path deletes
-skip the lookup.
+Git-backed repositories delete each path in a separate commit request.
+A missing path succeeds without creating a commit or blocking other deletes.
+Buckets support batches of up to 100 paths.
 
 ## Configuration
 

@@ -148,8 +148,6 @@ pub(super) enum BucketOperation {
 #[derive(serde::Serialize)]
 pub(super) struct MixedCommitPayload {
     pub summary: String,
-    #[serde(rename = "parentCommit", skip_serializing_if = "Option::is_none")]
-    pub parent_commit: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<CommitFile>,
     #[serde(rename = "lfsFiles", skip_serializing_if = "Vec::is_empty")]
@@ -158,19 +156,6 @@ pub(super) struct MixedCommitPayload {
     pub deleted_files: Vec<DeletedFile>,
     #[serde(rename = "deletedFolders", skip_serializing_if = "Vec::is_empty")]
     pub deleted_folders: Vec<DeletedFolder>,
-}
-
-impl Default for MixedCommitPayload {
-    fn default() -> Self {
-        Self {
-            summary: "Commit via OpenDAL".to_string(),
-            parent_commit: None,
-            files: Vec::new(),
-            lfs_files: Vec::new(),
-            deleted_files: Vec::new(),
-            deleted_folders: Vec::new(),
-        }
-    }
 }
 
 // API response types
@@ -759,22 +744,8 @@ impl HfCore {
         let url = uri.paths_info_url(&self.endpoint);
         let form_body = format!("paths={}&expand=True", percent_encode_path(&uri.path));
 
-        self.query_paths_info(ctx, &url, form_body)
-            .await?
-            .into_iter()
-            .next()
-            .ok_or_else(|| Error::new(ErrorKind::NotFound, "path not found"))
-    }
-
-    // A successful paths-info response omits missing paths.
-    pub(super) async fn query_paths_info(
-        &self,
-        ctx: &OperationContext,
-        url: &str,
-        form_body: String,
-    ) -> Result<Vec<PathInfo>> {
         let req = self
-            .request(http::Method::POST, url, Operation::Stat, "PathInfo")?
+            .request(http::Method::POST, &url, Operation::Stat, "PathInfo")?
             .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
             .body(Buffer::from(Bytes::from(form_body)))
             .map_err(new_request_build_error)?;
@@ -788,7 +759,15 @@ impl HfCore {
         }
         let (_, mut body) = resp.into_parts();
         let buffer = body.to_buffer().await?;
-        serde_json::from_reader(buffer.reader()).map_err(new_json_deserialize_error)
+        let mut files: Vec<PathInfo> =
+            serde_json::from_reader(buffer.reader()).map_err(new_json_deserialize_error)?;
+
+        // NOTE: if the file is not found, the server will return 200 with an empty array
+        if files.is_empty() {
+            return Err(Error::new(ErrorKind::NotFound, "path not found"));
+        }
+
+        Ok(files.remove(0))
     }
 
     pub(super) async fn read(
@@ -956,49 +935,29 @@ impl HfCore {
         Ok(resp)
     }
 
-    /// Resolve the target revision before preparing a Git batch delete.
-    pub(super) async fn git_head(&self, ctx: &OperationContext) -> Result<String> {
-        #[derive(Deserialize)]
-        struct Revision {
-            sha: String,
-        }
-
-        let url = format!(
-            "{}/api/{}/{}/revision/{}?expand=sha",
-            self.endpoint,
-            self.repo.repo_type.as_plural_str(),
-            self.repo.repo_id,
-            percent_encode_revision(self.repo.revision()),
-        );
-        let req = self
-            .request(http::Method::GET, &url, Operation::Delete, "GitHead")?
-            .body(Buffer::new())
-            .map_err(new_request_build_error)?;
-        let resp = self.send(ctx, req).await?;
-        if !resp.status().is_success() {
-            let (parts, _) = resp.into_parts();
-            return Err(parse_error(
-                ErrorContext::new(ServiceOperation("GitHead")),
-                parts,
-            ));
-        }
-        let buffer = resp.into_body().to_buffer().await?;
-        let Revision { sha } =
-            serde_json::from_reader(buffer.reader()).map_err(new_json_deserialize_error)?;
-        if !matches!(sha.len(), 40 | 64) || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(Error::new(ErrorKind::Unexpected, "invalid Git commit SHA"));
-        }
-        Ok(sha)
-    }
-
     /// Commit file changes to a git-based repo (model/dataset/space).
+    ///
+    /// Counterpart of [`commit_bucket`](Self::commit_bucket) for bucket repos.
     pub(super) async fn commit_git(
         &self,
         ctx: &OperationContext,
-        payload: MixedCommitPayload,
+        regular_files: Vec<CommitFile>,
+        lfs_files: Vec<LfsFile>,
+        deleted_files: Vec<DeletedFile>,
+        deleted_folders: Vec<DeletedFolder>,
     ) -> Result<()> {
         let url = self.repo.git_commit_url(&self.endpoint);
+
+        let payload = MixedCommitPayload {
+            summary: "Commit via OpenDAL".to_string(),
+            files: regular_files,
+            lfs_files,
+            deleted_files,
+            deleted_folders,
+        };
+
         let json_body = serde_json::to_vec(&payload).map_err(new_json_serialize_error)?;
+
         let req = self
             .request(http::Method::POST, &url, Operation::Write, "CommitGit")?
             .header(header::CONTENT_TYPE, "application/json")
@@ -1009,26 +968,25 @@ impl HfCore {
         let resp = self.send(ctx, req).await?;
         if !resp.status().is_success() {
             let (parts, _) = resp.into_parts();
+            // Repository and revision errors also return 404.
             if parts.status == StatusCode::NOT_FOUND
                 && parts
                     .headers
                     .get("x-error-code")
                     .is_some_and(|code| code == "EntryNotFound")
-                && payload.parent_commit.is_none()
                 && payload.files.is_empty()
                 && payload.lfs_files.is_empty()
                 && payload.deleted_files.len() + payload.deleted_folders.len() == 1
             {
                 return Ok(());
             }
-            let err = parse_error(ErrorContext::new(ServiceOperation("CommitGit")), parts);
-            // Retrying a guarded delete against a fresh HEAD could delete a replacement.
-            if payload.parent_commit.is_some() && err.kind() == ErrorKind::Conflict {
-                return Err(err.set_permanent());
-            }
-            return Err(err);
+            return Err(parse_error(
+                ErrorContext::new(ServiceOperation("CommitGit")),
+                parts,
+            ));
         }
-        let buffer = resp.into_body().to_buffer().await?;
+        let (_, mut body) = resp.into_parts();
+        let buffer = body.to_buffer().await?;
         serde_json::from_reader::<_, CommitResponse>(buffer.reader())
             .map_err(new_json_deserialize_error)?;
         Ok(())
@@ -1477,15 +1435,12 @@ mod tests {
         (core, ctx, transport)
     }
 
-    fn lfs_commit(path: &str) -> MixedCommitPayload {
-        MixedCommitPayload {
-            lfs_files: vec![LfsFile {
-                path: path.to_string(),
-                oid: "deadbeef".to_string(),
-                algo: "sha256".to_string(),
-                size: 2812,
-            }],
-            ..Default::default()
+    fn lfs_file(path: &str) -> LfsFile {
+        LfsFile {
+            path: path.to_string(),
+            oid: "deadbeef".to_string(),
+            algo: "sha256".to_string(),
+            size: 2812,
         }
     }
 
@@ -1500,7 +1455,8 @@ mod tests {
             "/api/models/test-user/Uppercase-Repo/commit/main",
         );
 
-        core.commit_git(&ctx, lfs_commit("a.md")).await?;
+        core.commit_git(&ctx, vec![], vec![lfs_file("a.md")], vec![], vec![])
+            .await?;
 
         let requests = transport.requests.lock().unwrap();
         assert_eq!(requests.len(), 2);
@@ -1532,7 +1488,8 @@ mod tests {
             "https://huggingface.co/api/models/test-user/Uppercase-Repo/commit/main",
         );
 
-        core.commit_git(&ctx, lfs_commit("a.md")).await?;
+        core.commit_git(&ctx, vec![], vec![lfs_file("a.md")], vec![], vec![])
+            .await?;
 
         assert_eq!(transport.requests.lock().unwrap().len(), 2);
         Ok(())
@@ -1549,7 +1506,7 @@ mod tests {
         );
 
         let err = core
-            .commit_git(&ctx, lfs_commit("a.md"))
+            .commit_git(&ctx, vec![], vec![lfs_file("a.md")], vec![], vec![])
             .await
             .expect_err("a foreign redirect must not be followed");
         assert_eq!(err.kind(), ErrorKind::Unexpected);
@@ -1571,7 +1528,7 @@ mod tests {
             redirecting_core(StatusCode::TEMPORARY_REDIRECT, "//evil.example.com/api/x");
 
         let err = core
-            .commit_git(&ctx, lfs_commit("a.md"))
+            .commit_git(&ctx, vec![], vec![lfs_file("a.md")], vec![], vec![])
             .await
             .expect_err("a protocol-relative redirect must not be followed");
         assert!(err.to_string().contains("not followed"), "{err}");
@@ -1590,7 +1547,7 @@ mod tests {
         );
 
         let err = core
-            .commit_git(&ctx, lfs_commit("a.md"))
+            .commit_git(&ctx, vec![], vec![lfs_file("a.md")], vec![], vec![])
             .await
             .expect_err("a relative redirect must not be followed");
         assert!(err.to_string().contains("not followed"), "{err}");
@@ -1610,7 +1567,7 @@ mod tests {
         );
 
         let err = core
-            .commit_git(&ctx, lfs_commit("a.md"))
+            .commit_git(&ctx, vec![], vec![lfs_file("a.md")], vec![], vec![])
             .await
             .expect_err("an unfollowed 302 must surface as an error");
         assert!(

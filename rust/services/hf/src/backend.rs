@@ -305,6 +305,9 @@ impl Builder for HfBuilder {
         debug!("backend use endpoint: {}", endpoint);
         debug!("backend use download_mode: {:?}", download_mode);
 
+        let repo = HfRepo::new(repo_type, repo_id, Some(revision));
+        debug!("backend repo uri: {:?}", repo.uri(&root, ""));
+
         let info = ServiceInfo::new(HF_SCHEME, "", "");
         let capability = Capability::new()
             .with_stat(true)
@@ -312,12 +315,9 @@ impl Builder for HfBuilder {
             .with_write(token.is_some())
             .with_write_can_multi(token.is_some())
             .with_delete(token.is_some())
-            .with_delete_max_size(Some(100))
+            .with_delete_max_size(repo.is_bucket().then_some(100))
             .with_list(true)
             .with_list_with_recursive(true);
-
-        let repo = HfRepo::new(repo_type, repo_id, Some(revision.clone()));
-        debug!("backend repo uri: {:?}", repo.uri(&root, ""));
 
         let mut core = HfCore::build(info, capability, repo, root, token, endpoint, download_mode)?;
         core.enable_resolve_cache = self.config.enable_resolve_cache;
@@ -410,8 +410,9 @@ impl Service for HfBackend {
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
         let deleter = HfDeleter::new(self.core.clone(), ctx.clone());
-        let max_batch_size = self.core.capability.delete_max_size();
-        Ok(oio::BatchDeleter::new(deleter, max_batch_size))
+        // One missing path rejects a whole Git commit. Flush each Git path via delete_once.
+        let max_batch_size = self.core.capability.delete_max_size().unwrap_or(1);
+        Ok(oio::BatchDeleter::new(deleter, Some(max_batch_size)))
     }
 
     fn copy(

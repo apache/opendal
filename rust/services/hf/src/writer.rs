@@ -17,7 +17,7 @@
 
 use std::sync::Arc;
 
-use super::core::{BucketOperation, HfCore, LfsFile, MixedCommitPayload};
+use super::core::{BucketOperation, HfCore, LfsFile};
 use opendal_core::raw::*;
 use opendal_core::*;
 use xet::error::XetError;
@@ -155,13 +155,7 @@ impl HfWriter {
                 size: content_length,
             };
             self.core
-                .commit_git(
-                    &self.ctx,
-                    MixedCommitPayload {
-                        lfs_files: vec![lfs_file],
-                        ..Default::default()
-                    },
-                )
+                .commit_git(&self.ctx, vec![], vec![lfs_file], vec![], vec![])
                 .await?;
         }
 

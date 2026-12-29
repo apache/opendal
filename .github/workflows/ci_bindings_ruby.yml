@@ -25,8 +25,14 @@ on:
     branches:
       - main
     paths:
+      - "rust/layers/checksum/**"
       - "rust/layers/concurrent-limit/**"
+      - "rust/layers/hedge/**"
+      - "rust/layers/immutable-index/**"
+      - "rust/layers/mime-guess/**"
       - "rust/layers/retry/**"
+      - "rust/layers/route/**"
+      - "rust/layers/sanity-check/**"
       - "rust/layers/throttle/**"
       - "rust/layers/timeout/**"
       - "rust/core/src/types/metadata.rs"

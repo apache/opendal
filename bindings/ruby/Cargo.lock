@@ -140,6 +140,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bstr"
+version = "1.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a680398c10c7bc0488067c4612226ea905a85f607134b69f3068d505d58c4214"
+dependencies = [
+ "memchr",
+ "serde_core",
+]
+
+[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -665,6 +675,19 @@ name = "glob"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
+
+[[package]]
+name = "globset"
+version = "0.4.22"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "71217a07f20b48b4938c14203b77b610f8a7fa6762c3f75394a10c5f31e5aee0"
+dependencies = [
+ "aho-corasick",
+ "bstr",
+ "log",
+ "regex-automata",
+ "regex-syntax",
+]
 
 [[package]]
 name = "gloo-timers"
@@ -1211,6 +1234,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
+name = "mime"
+version = "0.3.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1"
+
+[[package]]
+name = "mime_guess"
+version = "2.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f7c44f8e672c00fe5308fa235f821cb4198414e1c77935c1ab6948d3fd78550e"
+dependencies = [
+ "mime",
+ "unicase",
+]
+
+[[package]]
 name = "minimal-lexical"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1266,9 +1305,15 @@ dependencies = [
  "opendal-core",
  "opendal-executor-tokio",
  "opendal-http-transport-reqwest",
+ "opendal-layer-checksum",
  "opendal-layer-concurrent-limit",
+ "opendal-layer-hedge",
+ "opendal-layer-immutable-index",
  "opendal-layer-logging",
+ "opendal-layer-mime-guess",
  "opendal-layer-retry",
+ "opendal-layer-route",
+ "opendal-layer-sanity-check",
  "opendal-layer-throttle",
  "opendal-layer-timeout",
  "opendal-service-azblob",
@@ -1330,12 +1375,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "opendal-layer-checksum"
+version = "0.60.0"
+dependencies = [
+ "crc-fast",
+ "md-5",
+ "opendal-core",
+ "sha1",
+ "sha2",
+]
+
+[[package]]
 name = "opendal-layer-concurrent-limit"
 version = "0.60.0"
 dependencies = [
  "asyncband",
  "futures",
  "http",
+ "opendal-core",
+]
+
+[[package]]
+name = "opendal-layer-hedge"
+version = "0.60.0"
+dependencies = [
+ "futures",
+ "opendal-core",
+ "tokio",
+]
+
+[[package]]
+name = "opendal-layer-immutable-index"
+version = "0.60.0"
+dependencies = [
  "opendal-core",
 ]
 
@@ -1350,11 +1422,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "opendal-layer-mime-guess"
+version = "0.60.0"
+dependencies = [
+ "mime_guess",
+ "opendal-core",
+]
+
+[[package]]
 name = "opendal-layer-retry"
 version = "0.60.0"
 dependencies = [
  "backon",
  "log",
+ "opendal-core",
+]
+
+[[package]]
+name = "opendal-layer-route"
+version = "0.60.0"
+dependencies = [
+ "globset",
+ "opendal-core",
+]
+
+[[package]]
+name = "opendal-layer-sanity-check"
+version = "0.60.0"
+dependencies = [
  "opendal-core",
 ]
 
@@ -2885,6 +2980,12 @@ name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
+
+[[package]]
+name = "unicase"
+version = "2.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "357cc3acc6a036009fd6c973ed009037c732d60d0b4f6c673e9041497482a28f"
 
 [[package]]
 name = "unicode-ident"

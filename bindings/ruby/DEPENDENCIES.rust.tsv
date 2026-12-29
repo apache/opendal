@@ -14,6 +14,7 @@ base64ct@1.8.3	X									X
 bindgen@0.72.1				X										
 bitflags@2.13.2	X									X				
 block-buffer@0.12.1	X									X				
+bstr@1.14.0	X									X				
 bumpalo@3.20.4	X									X				
 bytes@1.12.2										X				
 cc@1.12.0	X									X				
@@ -69,6 +70,7 @@ getrandom@0.3.4	X									X
 getrandom@0.4.3	X									X				
 ghac@0.3.0	X													
 glob@0.3.4	X									X				
+globset@0.4.22										X			X	
 gloo-timers@0.4.1	X									X				
 governor@0.10.4										X				
 hashbrown@0.14.5	X									X				
@@ -120,6 +122,8 @@ magnus@0.9.4										X
 magnus-macros@0.9.1										X				
 md-5@0.11.0	X									X				
 memchr@2.8.3										X			X	
+mime@0.3.18	X									X				
+mime_guess@2.0.5										X				
 minimal-lexical@0.2.1	X									X				
 mio@1.2.5										X				
 nom@7.1.3										X				
@@ -130,9 +134,15 @@ opendal@0.60.0	X
 opendal-core@0.60.0	X													
 opendal-executor-tokio@0.60.0	X													
 opendal-http-transport-reqwest@0.60.0	X													
+opendal-layer-checksum@0.60.0	X													
 opendal-layer-concurrent-limit@0.60.0	X													
+opendal-layer-hedge@0.60.0	X													
+opendal-layer-immutable-index@0.60.0	X													
 opendal-layer-logging@0.60.0	X													
+opendal-layer-mime-guess@0.60.0	X													
 opendal-layer-retry@0.60.0	X													
+opendal-layer-route@0.60.0	X													
+opendal-layer-sanity-check@0.60.0	X													
 opendal-layer-throttle@0.60.0	X													
 opendal-layer-timeout@0.60.0	X													
 opendal-ruby@0.2.0	X													
@@ -250,7 +260,7 @@ thiserror@2.0.21	X									X
 thiserror-impl@2.0.21	X									X				
 tiny-keccak@2.0.2						X								
 tinystr@0.8.5												X		
-tokio@1.54.1										X				
+tokio@1.55.0										X				
 tokio-macros@2.7.2										X				
 tokio-rustls@0.26.6	X									X				
 tokio-util@0.7.20										X				
@@ -262,12 +272,14 @@ tracing@0.1.44										X
 tracing-core@0.1.36										X				
 try-lock@0.2.5										X				
 typenum@1.20.1	X									X				
+unicase@2.10.0	X									X				
 unicode-ident@1.0.27	X									X		X		
 untrusted@0.9.0								X						
 url@2.5.9	X									X				
 utf8_iter@1.1.0	X									X				
 utf_types@1.0.0	X									X				
-uuid@1.29.3	X									X				
+uuid@1.30.0	X									X				
+uuid-rng-internal@1.30.0	X									X				
 version_check@0.9.5	X									X				
 walkdir@2.5.1										X			X	
 want@0.3.2										X				
@@ -286,6 +298,7 @@ winapi@0.3.9	X									X
 winapi-i686-pc-windows-gnu@0.4.0	X									X				
 winapi-util@0.1.11										X			X	
 winapi-x86_64-pc-windows-gnu@0.4.0	X									X				
+windows-link@0.101.0	X									X				
 windows-link@0.2.1	X									X				
 windows-sys@0.61.2	X									X				
 wit-bindgen@0.57.1	X	X								X				

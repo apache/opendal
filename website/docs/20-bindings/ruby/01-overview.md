@@ -32,8 +32,9 @@ Released and published to [RubyGems](https://rubygems.org/gems/opendal).
   when you create an operator.
 - **File-like `IO`** — `op.open(path, "r")` returns a familiar
   read/write/seek/`readline` object you can stream through.
-- **Middlewares** (OpenDAL layers) for retry, concurrency limits, throttling,
-  and timeouts — see [Going to production](./05-production.md).
+- **Middlewares** (OpenDAL layers) let you retry requests, limit resource use,
+  verify checksums, route paths, and control listings. See
+  [Going to production](./05-production.md#middlewares).
 - **Presigned requests** — `presign_read`, `presign_write`, `presign_stat`, and
   `presign_delete` return signed HTTP requests on services that support them.
 

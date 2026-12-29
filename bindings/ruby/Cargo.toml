@@ -41,6 +41,12 @@ magnus = { version = "0.9", features = ["bytes", "io"] }
 #     - opendal.gemspec
 opendal = { version = ">=0", path = "../../rust/opendal", features = [
   "blocking",
+  "layers-checksum",
+  "layers-hedge",
+  "layers-immutable-index",
+  "layers-mime-guess",
+  "layers-route",
+  "layers-sanity-check",
   "layers-throttle",
   # These are default features before v0.46. TODO: change to optional features
   "services-azblob",

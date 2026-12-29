@@ -104,7 +104,7 @@ fn parse_timestamp(ruby: &Ruby, val: Value) -> Result<ocore::Timestamp, Error> {
 }
 
 // Reject truthy non-booleans (such as `"false"`) rather than using Ruby truthiness.
-fn parse_strict_bool(ruby: &Ruby, val: Value, name: &str) -> Result<bool, Error> {
+pub(crate) fn parse_strict_bool(ruby: &Ruby, val: Value, name: &str) -> Result<bool, Error> {
     if val.is_kind_of(ruby.class_false_class()) {
         Ok(false)
     } else if val.is_kind_of(ruby.class_true_class()) {

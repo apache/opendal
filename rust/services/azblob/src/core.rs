@@ -1111,7 +1111,7 @@ pub struct PutBlockListRequest {
     pub latest: Vec<String>,
 }
 
-#[derive(Default, Debug, Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
 pub struct ListBlobsOutput {
     pub blobs: Blobs,
@@ -1450,7 +1450,6 @@ mod tests {
             </EnumerationResults>"#,
         );
         let out: ListBlobsOutput = de::from_reader(bs.reader()).expect("must success");
-        println!("{out:?}");
 
         assert_eq!(
             out.blobs
@@ -1876,6 +1875,7 @@ pub struct ErrorContext {
     if_not_exists: bool,
     is_append_blob_initialization: bool,
     request_crc64: bool,
+    redact_marker: bool,
 }
 
 impl ErrorContext {
@@ -1886,6 +1886,14 @@ impl ErrorContext {
             if_not_exists: false,
             is_append_blob_initialization: false,
             request_crc64: false,
+            redact_marker: false,
+        }
+    }
+
+    pub(crate) fn for_list(marker: &str) -> Self {
+        Self {
+            redact_marker: !marker.is_empty(),
+            ..Self::new(ServiceOperation("ListBlobs"))
         }
     }
 
@@ -1938,7 +1946,7 @@ pub(crate) fn parse_error_with_code(
     ctx: ErrorContext,
     resp: Response<Buffer>,
 ) -> (Error, Option<String>) {
-    let (parts, body) = resp.into_parts();
+    let (mut parts, body) = resp.into_parts();
     let bs = body.to_bytes();
 
     let bs_content = bs.chunk();
@@ -1987,9 +1995,15 @@ pub(crate) fn parse_error_with_code(
         }
     }
 
-    let message = azblob_error
-        .map(|err| format!("{err:?}"))
-        .unwrap_or_else(|| String::from_utf8_lossy(&bs).into_owned());
+    // Azure can echo the marker in both the request URI and the error body.
+    let message = if ctx.redact_marker {
+        parts.extensions.remove::<http::Uri>();
+        "ListBlobs failed with a continuation marker".to_string()
+    } else {
+        azblob_error
+            .map(|err| format!("{err:?}"))
+            .unwrap_or_else(|| String::from_utf8_lossy(&bs).into_owned())
+    };
 
     let mut err =
         Error::new(kind, &message).with_context("service_operation", ctx.service_operation.0);

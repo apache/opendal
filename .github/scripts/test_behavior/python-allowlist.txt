@@ -1,13 +1,7 @@
 # Existing construction checks, cancellation yield, and early exits after assertions.
 # Remove entries as cases migrate. Do not add new exceptions.
 test_async_copy.py:test_async_copy_with_metadata return
-test_compose.py:test_sync_compose return
-test_compose.py:test_async_compose return
 test_from_config.py:test_from_config_constructs_configured_service service_name
-test_from_config.py:test_from_config_cache_durations service_name
-test_from_config.py:test_from_config_cache_durations scheme
-test_from_config.py:test_from_config_cache_durations scheme
-test_from_config.py:test_from_config_cache_durations scheme
 test_from_uri.py:test_from_uri_constructs_configured_service service_name
 test_layer_pickle.py:test_legacy_s3_presets scheme
 test_open_modes.py:export sleep

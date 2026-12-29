@@ -17,23 +17,24 @@
  * under the License.
  */
 
-package org.apache.opendal.test.behavior;
+package org.apache.opendal.test.service;
 
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import java.util.UUID;
 import org.apache.opendal.OperatorOutputStream;
+import org.apache.opendal.test.behavior.BehaviorTestBase;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-public class RegressionTest extends BehaviorTestBase {
+public class AzblobRegressionTest extends BehaviorTestBase {
     // Modify the value of ITERATIONS to do stress testing.
     private static final int ITERATIONS = 10;
 
     // @see https://github.com/apache/opendal/issues/5421
     @Test
     public void testAzblobLargeFile() throws Exception {
-        assumeTrue(scheme() != null && scheme().equalsIgnoreCase("azblob"));
+        assumeTrue("azblob".equalsIgnoreCase(op().info.scheme));
 
         final String path = UUID.randomUUID().toString();
         final int size = 16384 * 10; // 10 x OperatorOutputStream.DEFAULT_MAX_BYTES (10 flushes per write)

@@ -116,6 +116,23 @@ def test_portable(operator):
             )],
         )
 
+    def test_java_guards(self):
+        source = '''
+        // scheme() and OPENDAL_TEST in a comment
+        void testList() {
+            String path = "https://example.org/";
+            if (op().info.scheme.equals(System.getenv("OPENDAL_S3_PROVIDER"))) return;
+            /* Thread.sleep(1); */
+            assumeTrue(op().info.capability.list);
+        }
+        void testStat() { Thread.sleep(1000); }
+        '''
+        self.assertEqual(list(lint.java_sites(source)), [
+            ("testList", "scheme"), ("testList", "getenv"),
+            ("testList", "OPENDAL_S3_PROVIDER"), ("testList", "return"),
+            ("testStat", "sleep"),
+        ])
+
     def test_multiline_guards(self):
         source = '''
         fn case() {

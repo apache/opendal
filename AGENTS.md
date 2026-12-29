@@ -338,6 +338,7 @@ Operation wrappers implement `raw::Service`, store the inner `Servicer`, forward
 - Keep `bindings/nodejs/tests/suites/` portable. Gate on capabilities, use Vitest skips, and keep service checks, environment switches, silent returns, and backend polling out of shared cases. See [Node.js testing](bindings/nodejs/CONTRIBUTING.md#test).
 
 - Behavior tests in `rust/opendal/tests/behavior/` verify only portable contracts defined in `rust/core/src/docs/specs/`, gated strictly by `Capability` and `Hints`.
+- In [Java behavior tests](bindings/java/CONTRIBUTING.md#run-behavior-tests), use JUnit assumptions for capability and hint gates. Keep service regressions in the `service` package and local JNI assertions in ordinary tests with explicit operators.
 - Apply the same rules to [shared Python binding tests](bindings/python/CONTRIBUTING.md#running-tests). Use explicit local operators for binding-only contracts and keep backend polling out of shared cases. Run `just lint-behavior` and shrink the allowlists as cases migrate.
 - Never branch on `op.info().scheme()`, service constants, or test-only env switches in the shared behavior suite, and never silently skip a test by returning `Ok(())`.
 - Put service-specific protocol quirks, wire-header checks, and backend-only regressions in `rust/services/<service>/tests/`.

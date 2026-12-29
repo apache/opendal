@@ -44,18 +44,11 @@ extension ReadOptions {
         if let limit {
             opendal_read_options_set_limit(options, limit)
         }
-        // Round to recover milliseconds from Metadata.lastModified despite floating-point error.
-        func milliseconds(_ date: Date) throws -> Int64 {
-            guard let value = Int64(exactly: (date.timeIntervalSince1970 * 1000).rounded()) else {
-                throw OperatorError(code: OPENDAL_CONFIG_INVALID, message: "Invalid read condition date.")
-            }
-            return value
-        }
         if let ifModifiedSince {
-            opendal_read_options_set_if_modified_since(options, try milliseconds(ifModifiedSince))
+            opendal_read_options_set_if_modified_since(options, try conditionMilliseconds(ifModifiedSince))
         }
         if let ifUnmodifiedSince {
-            opendal_read_options_set_if_unmodified_since(options, try milliseconds(ifUnmodifiedSince))
+            opendal_read_options_set_if_unmodified_since(options, try conditionMilliseconds(ifUnmodifiedSince))
         }
         if let contentLengthHint {
             opendal_read_options_set_content_length_hint(options, contentLengthHint)
@@ -65,28 +58,15 @@ extension ReadOptions {
             opendal_read_options_set_chunk(options, chunk)
         }
 
-        // The C setters copy NUL-terminated strings, including explicit empty values.
-        func setString(
-            _ name: String, _ value: String?, _ setter: (OpaquePointer?, UnsafePointer<CChar>?) -> Void
-        ) throws {
-            guard let value else { return }
-            if value.utf8.contains(0) {
-                throw OperatorError(
-                    code: OPENDAL_UNEXPECTED,
-                    message: "\(name) contains a NUL character (U+0000)."
-                )
-            }
-            setter(options, value)
-        }
-        try setString("version", version, opendal_read_options_set_version)
-        try setString("ifMatch", ifMatch, opendal_read_options_set_if_match)
-        try setString("ifNoneMatch", ifNoneMatch, opendal_read_options_set_if_none_match)
-        try setString("ifVersionMatch", ifVersionMatch, opendal_read_options_set_if_version_match)
-        try setString("ifVersionNotMatch", ifVersionNotMatch, opendal_read_options_set_if_version_not_match)
-        try setString("overrideContentType", overrideContentType, opendal_read_options_set_override_content_type)
-        try setString("overrideCacheControl", overrideCacheControl, opendal_read_options_set_override_cache_control)
-        try setString(
-            "overrideContentDisposition", overrideContentDisposition,
+        try setOptionString(options, "version", version, opendal_read_options_set_version)
+        try setOptionString(options, "ifMatch", ifMatch, opendal_read_options_set_if_match)
+        try setOptionString(options, "ifNoneMatch", ifNoneMatch, opendal_read_options_set_if_none_match)
+        try setOptionString(options, "ifVersionMatch", ifVersionMatch, opendal_read_options_set_if_version_match)
+        try setOptionString(options, "ifVersionNotMatch", ifVersionNotMatch, opendal_read_options_set_if_version_not_match)
+        try setOptionString(options, "overrideContentType", overrideContentType, opendal_read_options_set_override_content_type)
+        try setOptionString(options, "overrideCacheControl", overrideCacheControl, opendal_read_options_set_override_cache_control)
+        try setOptionString(
+            options, "overrideContentDisposition", overrideContentDisposition,
             opendal_read_options_set_override_content_disposition
         )
         return try body(options)

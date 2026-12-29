@@ -150,7 +150,7 @@ of backends and their configuration keys.
 
 Small operations use labeled arguments with defaults, as in Foundation's
 [FileManager.createDirectory](https://developer.apple.com/documentation/foundation/filemanager/createdirectory(at:withintermediatedirectories:attributes:)).
-Reads, listings, and presigned reads group related arguments in value types,
+Reads, listings, stat calls, and presigned reads and stats group arguments in value types,
 similar to the AWS SDK for Swift's
 [GetObjectInput](https://docs.aws.amazon.com/sdk-for-swift/latest/api/awss3/documentation/awss3/getobjectinput/).
 Omit `options` to use the defaults.
@@ -166,6 +166,29 @@ On services with `readWithIfModifiedSince`, pass a saved `Metadata.lastModified`
 as `ifModifiedSince`. Both date conditions accept Foundation `Date` values and
 round to the nearest millisecond. A failed condition throws `OperatorError`
 with `OPENDAL_CONDITION_NOT_MATCH`.
+
+## Check a stored version
+
+A catalog can check that a report still has the generation it recorded before
+using the report's size. On a service with `statWithIfVersionMatch`, pass that
+generation to `blockingStat`. A mismatch throws `OperatorError`.
+
+```swift
+let options = StatOptions(ifVersionMatch: savedGeneration, checksum: true)
+let info = try op.blockingStat("reports/june.csv", options: options)
+if let sum = info.checksum {
+    print(sum.algorithm, sum.digest.base64EncodedString())
+}
+```
+
+The checksum hint requests full-file metadata when available. A service may
+ignore it or return a checksum by default. The digest contains raw bytes.
+To inspect a specific historical version, use `version` instead of a condition.
+
+`blockingPresignStat` also accepts `StatOptions`. The service evaluates
+conditions when the client sends the request. Both methods still accept calls
+without options. When storing a method reference, include the options argument
+in its function type or use a closure such as `{ try op.blockingStat($0) }`.
 
 ## Write in chunks
 

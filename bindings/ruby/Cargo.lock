@@ -36,12 +36,18 @@ dependencies = [
 
 [[package]]
 name = "asyncband"
-version = "0.8.0"
+version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e53c31fb18f42e765610b2146531390e56966f601d8ffca530d292a34fe4218"
+checksum = "5f8bb6c71aaeab1228c642815ce997b9a9a6ae8fe37f774afcf22361acbd349e"
 dependencies = [
  "hashbrown 0.17.2",
 ]
+
+[[package]]
+name = "asyncband"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "68f8c3aee04858b8465f8ff6877f5fc2cbc9a56125b13963eb69e3e3ff93200c"
 
 [[package]]
 name = "atomic-waker"
@@ -1291,7 +1297,7 @@ name = "opendal-core"
 version = "0.60.0"
 dependencies = [
  "anyhow",
- "asyncband",
+ "asyncband 0.9.0",
  "base64",
  "bytes",
  "futures",
@@ -1333,7 +1339,7 @@ dependencies = [
 name = "opendal-layer-concurrent-limit"
 version = "0.60.0"
 dependencies = [
- "asyncband",
+ "asyncband 0.9.0",
  "futures",
  "http",
  "opendal-core",
@@ -1412,7 +1418,7 @@ dependencies = [
 name = "opendal-service-azdls"
 version = "0.60.0"
 dependencies = [
- "asyncband",
+ "asyncband 0.9.0",
  "base64",
  "bytes",
  "http",
@@ -1603,7 +1609,7 @@ name = "opendal-service-webhdfs"
 version = "0.60.0"
 dependencies = [
  "anyhow",
- "asyncband",
+ "asyncband 0.9.0",
  "bytes",
  "http",
  "log",
@@ -2054,7 +2060,7 @@ version = "4.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "088172cee5d82bf47ea5b484c80fdb0826a27d434034d43369680235f06b72b6"
 dependencies = [
- "asyncband",
+ "asyncband 0.8.1",
  "bytes",
  "form_urlencoded",
  "futures",
@@ -2092,7 +2098,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "517ebd7e7b1b2ecaa7fc082e8c6154aa61baafd1b1648964011a3c2557c7aa1a"
 dependencies = [
  "anyhow",
- "asyncband",
+ "asyncband 0.8.1",
  "base64",
  "bytes",
  "form_urlencoded",
@@ -2122,7 +2128,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1d935aaf17bab409aed00d26fc22db7cd6cd9573dc3beb4929a0aaf068176d4d"
 dependencies = [
  "anyhow",
- "asyncband",
+ "asyncband 0.8.1",
  "base64",
  "bytes",
  "hex",
@@ -2164,7 +2170,7 @@ version = "4.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "770d3f8627dfb8a5dc4f46711d48c3fb73fe099e0f48e8652cf450af0e7bf4e0"
 dependencies = [
- "asyncband",
+ "asyncband 0.8.1",
  "base64",
  "bytes",
  "form_urlencoded",

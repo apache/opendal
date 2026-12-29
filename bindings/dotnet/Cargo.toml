@@ -36,7 +36,7 @@ test-native-panics = []
 
 [dependencies]
 # this crate won't be published, we always use the local version
-asyncband = { version = "0.8.0", features = ["mutex"] }
+asyncband = { version = "0.9.0", features = ["mutex"] }
 bytes = "1.12.1"
 futures = "0.3"
 opendal = { version = ">=0", path = "../../rust/opendal", features = [

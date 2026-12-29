@@ -305,7 +305,7 @@ impl Builder for HfBuilder {
         debug!("backend use endpoint: {}", endpoint);
         debug!("backend use download_mode: {:?}", download_mode);
 
-        let info = ServiceInfo::new(HF_SCHEME, "", "");
+        let info = ServiceInfo::new(HF_SCHEME, &root, "");
         let capability = Capability::new()
             .with_stat(true)
             .with_read(true)
@@ -755,6 +755,21 @@ mod tests {
                     reads + usize::from(enabled == Some(true))
                 );
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn info_reports_normalized_root() -> Result<()> {
+        for (root, expected) in [("data/train", "/data/train/"), ("", "/")] {
+            let op = Operator::new(
+                HfBuilder::default()
+                    .disable_config_load()
+                    .repo_type("dataset")
+                    .repo_id("org/repo")
+                    .root(root),
+            )?;
+            assert_eq!(op.info().root(), expected);
         }
         Ok(())
     }

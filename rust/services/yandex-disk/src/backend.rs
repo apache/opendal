@@ -193,30 +193,39 @@ impl Service for YandexDiskBackend {
         let to = to.to_string();
         let source_content_length_hint = args.source_content_length_hint();
 
-        Ok(oio::OneShotCopier::new(async move {
-            let source_size = match source_content_length_hint {
-                Some(size) => size,
-                None => backend
-                    .stat(&ctx, &from, OpStat::default())
-                    .await?
-                    .into_metadata()
-                    .content_length(),
-            };
+        // Rebuild the copy future so retry layers can rerun after a temporary error.
+        Ok(oio::OneShotCopier::new_with(move || {
+            let backend = backend.clone();
+            let core = core.clone();
+            let ctx = ctx.clone();
+            let from = from.clone();
+            let to = to.clone();
 
-            core.ensure_dir_exists(&ctx, &to).await?;
+            async move {
+                let source_size = match source_content_length_hint {
+                    Some(size) => size,
+                    None => backend
+                        .stat(&ctx, &from, OpStat::default())
+                        .await?
+                        .into_metadata()
+                        .content_length(),
+                };
 
-            let resp = core.copy(&ctx, &from, &to).await?;
+                core.ensure_dir_exists(&ctx, &to).await?;
 
-            let status = resp.status();
+                let resp = core.copy(&ctx, &from, &to).await?;
 
-            match status {
-                StatusCode::OK | StatusCode::CREATED => {
-                    Ok(MetadataBuilder::file(source_size).build())
+                let status = resp.status();
+
+                match status {
+                    StatusCode::OK | StatusCode::CREATED => {
+                        Ok(MetadataBuilder::file(source_size).build())
+                    }
+                    _ => Err(parse_error(
+                        ErrorContext::new(ServiceOperation("CopyResource")),
+                        resp,
+                    )),
                 }
-                _ => Err(parse_error(
-                    ErrorContext::new(ServiceOperation("CopyResource")),
-                    resp,
-                )),
             }
         }))
     }
@@ -280,5 +289,77 @@ impl Service for YandexDiskBackend {
             ErrorKind::Unsupported,
             "operation is not supported",
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use opendal_core::raw::oio::Copy as _;
+
+    use super::*;
+
+    struct RetryingCopyTransport {
+        copy_attempts: Arc<AtomicUsize>,
+    }
+
+    impl HttpTransport for RetryingCopyTransport {
+        async fn fetch(&self, req: http::Request<Buffer>) -> Result<http::Response<HttpBody>> {
+            let path = req.uri().path();
+            if path.ends_with("/resources/copy") {
+                let attempt = self.copy_attempts.fetch_add(1, Ordering::SeqCst);
+                let (status, body) = if attempt == 0 {
+                    (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        r#"{"message":"temporary failure","description":"retry","error":"ServiceUnavailable"}"#,
+                    )
+                } else {
+                    (StatusCode::CREATED, "{}")
+                };
+                let buf = Buffer::from(body);
+                let len = buf.len() as u64;
+                return Ok(http::Response::builder()
+                    .status(status)
+                    .body(HttpBody::new(futures::stream::iter([Ok(buf)]), Some(len)))
+                    .unwrap());
+            }
+            if req.method() == http::Method::GET {
+                let buf = Buffer::from(
+                    r#"{"type":"file","path":"disk:/src.txt","modified":"2026-01-01T00:00:00+00:00","size":7}"#,
+                );
+                let len = buf.len() as u64;
+                return Ok(http::Response::builder()
+                    .status(StatusCode::OK)
+                    .body(HttpBody::new(futures::stream::iter([Ok(buf)]), Some(len)))
+                    .unwrap());
+            }
+            Ok(http::Response::builder()
+                .status(StatusCode::OK)
+                .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                .unwrap())
+        }
+    }
+
+    #[tokio::test]
+    async fn copy_retries_after_temporary_error() -> Result<()> {
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let backend = YandexDiskBuilder::default()
+            .access_token("test-token")
+            .build()?;
+        let ctx = OperationContext::new().with_http_transport(HttpTransporter::new(
+            RetryingCopyTransport {
+                copy_attempts: attempts.clone(),
+            },
+        ));
+        let mut copier = backend.copy(&ctx, "src.txt", "dst.txt", OpCopy::default())?;
+
+        let first = copier.close().await.expect_err("first copy should fail");
+        assert!(first.is_temporary(), "expected temporary error: {first}");
+
+        let meta = copier.close().await?;
+        assert_eq!(meta.content_length(), 7);
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        Ok(())
     }
 }

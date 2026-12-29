@@ -695,6 +695,7 @@
         "list": true,
         "list_with_deleted": true,
         "list_with_recursive": true,
+        "list_with_resume_token": true,
         "presign": "Requires `sas_token`, a host-style endpoint with Shared Key, or explicit service principal credentials on a matching HTTPS Blob endpoint for reads, with `skip_signature` disabled or Requires `sas_token` or a host-style endpoint with `account_key` (and `account_name`), with `skip_signature` disabled",
         "presign_read": "Requires `sas_token`, a host-style endpoint with Shared Key, or explicit service principal credentials on a matching HTTPS Blob endpoint for reads, with `skip_signature` disabled",
         "presign_stat": "Requires `sas_token` or a host-style endpoint with `account_key` (and `account_name`), with `skip_signature` disabled",

@@ -24,7 +24,7 @@ fmt mode='':
     ./dev/scripts/workspace.py cargo fmt -- {{ if mode == '--check' { '--check' } else if mode == '' { '' } else { error('expected --check') } }}
 
 # Check shared behavior tests and documented setup skips.
-lint-behavior:
+lint:
     python3 .github/scripts/test_behavior/lint.py
 
 # Check licenses or regenerate package dependency lists.

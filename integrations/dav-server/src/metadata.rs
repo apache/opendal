@@ -31,6 +31,34 @@ impl OpendalMetaData {
     pub fn new(metadata: Metadata) -> Self {
         OpendalMetaData { metadata }
     }
+
+    pub(super) fn can_use_listing(metadata: &Metadata) -> bool {
+        // File metadata always carries its full length, including for empty files.
+        metadata.is_file()
+            && !metadata.is_deleted()
+            && metadata.is_current() != Some(false)
+            && metadata.last_modified().is_some()
+            && metadata
+                .etag()
+                .is_some_and(|etag| !etag.is_empty() && Self::strong_etag(etag).is_some())
+    }
+
+    fn strong_etag(etag: &str) -> Option<&str> {
+        let tag = match etag.strip_prefix('"') {
+            Some(quoted) => quoted.strip_suffix('"')?,
+            None => etag,
+        };
+
+        // dav-server quotes the ETag header, so return only opaque tag bytes allowed by RFC 9110.
+        //   entity-tag = [ weak ] opaque-tag
+        //   weak       = %s"W/"
+        //   opaque-tag = DQUOTE *etagc DQUOTE
+        //   etagc      = %x21 / %x23-7E / obs-text
+        //   obs-text   = %x80-FF
+        tag.bytes()
+            .all(|b| matches!(b, 0x21 | 0x23..=0x7e | 0x80..=0xff))
+            .then_some(tag)
+    }
 }
 
 impl DavMetaData for OpendalMetaData {
@@ -50,21 +78,7 @@ impl DavMetaData for OpendalMetaData {
     }
 
     fn etag(&self) -> Option<String> {
-        let etag = self.metadata.etag()?;
-        let tag = match etag.strip_prefix('"') {
-            Some(quoted) => quoted.strip_suffix('"')?,
-            None => etag,
-        };
-
-        // dav-server quotes the ETag header, so return only opaque tag bytes allowed by RFC 9110.
-        //   entity-tag = [ weak ] opaque-tag
-        //   weak       = %s"W/"
-        //   opaque-tag = DQUOTE *etagc DQUOTE
-        //   etagc      = %x21 / %x23-7E / obs-text
-        //   obs-text   = %x80-FF
-        tag.bytes()
-            .all(|b| matches!(b, 0x21 | 0x23..=0x7e | 0x80..=0xff))
-            .then(|| tag.to_owned())
+        Self::strong_etag(self.metadata.etag()?).map(str::to_owned)
     }
 
     fn is_file(&self) -> bool {

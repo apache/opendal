@@ -34,6 +34,11 @@ use super::utils::{convert_error, dir_exists, implicit_dir_exists};
 
 /// OpendalFs is a `DavFileSystem` implementation for opendal.
 ///
+/// Directory entries use the file length, modification time and strong ETag
+/// from the listing when all three are available. Callers can see list-time
+/// values even if a later `stat` would fail. Enforce access control on the
+/// listing itself.
+///
 /// `OpendalFs` omits weak ETags because dav-server emits only strong ETag headers
 /// from filesystem metadata.
 ///

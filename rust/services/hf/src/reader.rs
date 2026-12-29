@@ -206,7 +206,7 @@ mod tests {
     };
     use super::super::core::HfRepoType;
     use super::super::core::test_utils::create_test_core;
-    use super::super::core::{CommitFile, DeletedFile, HfCore};
+    use super::super::core::{CommitFile, DeletedFile, HfCore, MixedCommitPayload};
     use super::*;
     use bytes::Bytes;
     use opendal_core::raw::oio::{ReadStream, StreamRead};
@@ -617,14 +617,14 @@ mod tests {
 
         core.commit_git(
             &ctx,
-            vec![CommitFile {
-                path: path.to_string(),
-                content: base64::prelude::BASE64_STANDARD.encode(content),
-                encoding: "base64".to_string(),
-            }],
-            vec![],
-            vec![],
-            vec![],
+            MixedCommitPayload {
+                files: vec![CommitFile {
+                    path: path.to_string(),
+                    content: base64::prelude::BASE64_STANDARD.encode(content),
+                    encoding: "base64".to_string(),
+                }],
+                ..Default::default()
+            },
         )
         .await
         .expect("commit should succeed");
@@ -648,12 +648,12 @@ mod tests {
         let core = &reader.backend.core;
         core.commit_git(
             &reader.ctx,
-            vec![],
-            vec![],
-            vec![DeletedFile {
-                path: path.to_string(),
-            }],
-            vec![],
+            MixedCommitPayload {
+                deleted_files: vec![DeletedFile {
+                    path: path.to_string(),
+                }],
+                ..Default::default()
+            },
         )
         .await
         .ok();

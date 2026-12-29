@@ -28,10 +28,11 @@ Inspect the effective capability set with [`opendal_core::Operator::info`] and
 
 ### Batch deletion
 
-In Git-based repositories, one missing path can cause the Hub to reject an
-entire delete commit. In that case, OpenDAL checks the batch with `paths-info`
-and retries the remaining paths once. If the retry fails, the operation returns
-an error.
+For a batch of paths in a Git-based repository, OpenDAL checks which paths
+exist at the current revision and sends at most one delete commit. If the
+branch changes between the lookup and the commit, the operation returns
+a conflict. A batch of missing paths creates no commit. Single-path deletes
+skip the lookup.
 
 ## Configuration
 

@@ -48,10 +48,10 @@ def test_sync_compose(operator):
         if not operator.capability().compose:
             with pytest.raises(Unsupported):
                 operator.compose([a, a, b], target)
-            return
-        meta = operator.compose([a, a, b], target)
-        assert operator.read(target) == b"aabc"
-        assert meta.content_length == 4
+        else:
+            meta = operator.compose([a, a, b], target)
+            assert operator.read(target) == b"aabc"
+            assert meta.content_length == 4
     finally:
         for path in [a, b, target]:
             operator.delete(path)
@@ -68,10 +68,10 @@ async def test_async_compose(async_operator):
         if not async_operator.capability().compose:
             with pytest.raises(Unsupported):
                 await async_operator.compose([a, a, b], target)
-            return
-        meta = await async_operator.compose([a, a, b], target)
-        assert await async_operator.read(target) == b"aabc"
-        assert meta.content_length == 4
+        else:
+            meta = await async_operator.compose([a, a, b], target)
+            assert await async_operator.read(target) == b"aabc"
+            assert meta.content_length == 4
     finally:
         for path in [a, b, target]:
             await async_operator.delete(path)

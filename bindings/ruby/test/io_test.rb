@@ -17,6 +17,7 @@
 
 # frozen_string_literal: true
 
+require "delegate"
 require "test_helper"
 require "tmpdir"
 
@@ -784,6 +785,28 @@ class IOTest < ActiveSupport::TestCase
     @io_write.close
 
     assert_equal "hi 7éAB\n\na\nb\nx\n[...]\n\n=005".b, File.binread("#{@root}/sample_write")
+  end
+
+  %w[memory fs].each do |service|
+    test "#open rejects coerced encoding modes before writing on #{service}" do
+      op = (service == "fs") ? @op : OpenDal::Operator.new("memory", {})
+      op.write("existing", "old")
+      with_default_encodings(Encoding::UTF_8) do
+        mode = SimpleDelegator.new("w:UTF-8")
+        assert_raise(ArgumentError) { op.open("existing", mode) { flunk "unexpected writer" } }
+        assert_equal "old", op.read("existing")
+        assert_raise(ArgumentError) { op.open("existing", mode: mode) { flunk "unexpected writer" } }
+        assert_equal "old", op.read("existing")
+      end
+    end
+  end
+
+  test "#open uses the same coerced mode for validation and opening" do
+    mode = Object.new
+    modes = ["wb", "w:UTF-8"]
+    mode.define_singleton_method(:to_str) { modes.shift }
+    @op.open("out", mode: mode) { |io| assert io.binmode? }
+    assert_equal ["w:UTF-8"], modes
   end
 
   test "default and binary modes report Ruby IO encodings and reject explicit encodings or conversion options" do

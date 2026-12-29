@@ -334,6 +334,24 @@ impl Io {
         mut permission: Value,
         kwargs: RHash,
     ) -> Result<Self, Error> {
+        // Magnus 0.9 does not return the coerced mode from io_extract_modeenc.
+        // Resolve it once in Ruby's to_int / to_str order so we validate the same value.
+        if mode.is_nil() {
+            mode = kwargs.delete(*MODE)?;
+        }
+        if !mode.is_nil()
+            && Integer::from_value(mode).is_none()
+            && RString::from_value(mode).is_none()
+        {
+            mode = match mode
+                .check_funcall::<_, _, Value>(*TO_INT, ())
+                .transpose()?
+                .and_then(Integer::from_value)
+            {
+                Some(flags) => flags.as_value(),
+                None => RString::try_convert(mode)?.as_value(),
+            };
+        }
         let (_open_flags, fmode, encoding) =
             ruby.io_extract_modeenc(&mut mode, &mut permission, &kwargs)?;
 
@@ -353,12 +371,8 @@ impl Io {
         // converter state, stateful encodings (such as `w:UTF-16` BOM emission)
         // and multi-call decorators would silently corrupt output.
         // TODO: support explicit `:ENCODING` modes and streaming transcoding.
-        let has_mode_encoding = RString::from_value(mode)
-            .is_some_and(|s| s.to_bytes().contains(&b':'))
-            || kwargs
-                .get(*MODE)
-                .and_then(RString::from_value)
-                .is_some_and(|s| s.to_bytes().contains(&b':'));
+        let has_mode_encoding =
+            RString::from_value(mode).is_some_and(|s| s.to_bytes().contains(&b':'));
         let has_encoding_kwarg = !kwargs.is_empty()
             && UNSUPPORTED_ENCODING_OPTION_KEYS
                 .iter()

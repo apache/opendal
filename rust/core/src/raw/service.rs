@@ -96,6 +96,9 @@ impl ServiceInfo {
 /// and layers must implement every operation in this trait and declare their
 /// capabilities. This allows callers to detect unsupported operations.
 ///
+/// Backend services report the appropriate [`ErrorKind`] and leave retries to
+/// layers. Use [`Error::set_temporary`] only for transient failures safe to retry.
+///
 /// # Operations
 ///
 /// - An operator normalizes paths before passing them to a `Service`. Relative to

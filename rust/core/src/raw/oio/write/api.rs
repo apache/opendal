@@ -25,6 +25,8 @@ use crate::*;
 pub type Writer = Box<dyn WriteDyn>;
 
 /// Write is the async sink used by services and layers.
+/// Mark transient failures temporary only when repeating the step is safe.
+/// For [`Self::close`], account for a commit whose response was lost.
 pub trait Write: Unpin + Send + Sync {
     /// Return the active session, if initiated and still open.
     fn resume_token(&self) -> Result<Option<String>> {

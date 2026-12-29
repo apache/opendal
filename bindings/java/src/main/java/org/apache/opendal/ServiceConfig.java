@@ -2090,9 +2090,9 @@ public interface ServiceConfig {
          * <p>Enable caching of resolved HTTP download addresses and XET file metadata.</p>
          * <p>Defaults to <code>false</code>. Set to <code>true</code> to share resolve results across readers
          * on the same backend. Changed files may remain invisible while cached
-         * results are reused. A reader retains XET metadata from its first read for
-         * its lifetime. Create a new reader to resolve the path again when this
-         * option is disabled.</p>
+         * results are reused. A reader retains XET metadata or a supported HTTP
+         * redirect destination from its first read for its lifetime. Create a new
+         * reader to resolve the path again when this option is disabled.</p>
          */
         public final Boolean enableResolveCache;
         /**

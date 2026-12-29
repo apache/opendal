@@ -143,11 +143,12 @@ impl HfBuilder {
 
     /// Enable caching of resolved HTTP download addresses and XET file metadata.
     ///
-    /// Defaults to `false`: each new reader resolves through the Hub. An XET-mode
-    /// reader retains the XET metadata returned by its first read for its lifetime,
-    /// even when this option is disabled. Its subsequent ranges use that file
-    /// version. Create a new reader to resolve the path again. HTTP reads resolve
-    /// each range.
+    /// Defaults to `false`: each new reader resolves through the Hub. Even when
+    /// this option is disabled, an XET-mode reader retains the XET metadata
+    /// returned by its first read for its lifetime, and an HTTP-mode reader
+    /// reuses a supported [`HttpRedirect`](opendal_core::HttpRedirect)
+    /// destination for subsequent ranges (refreshing near expiry or once after
+    /// a 401 or 403 response). Create a new reader to resolve the path again.
     ///
     /// Set to `true` to share resolve results across readers on the same backend.
     /// HTTP addresses refresh near expiry.

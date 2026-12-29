@@ -343,9 +343,41 @@ enum ResolvedFile {
     Bypass,
 }
 
-struct HttpDownload {
+pub(super) struct HttpDownload {
     redirect: HttpRedirect,
     valid_until: Instant,
+}
+
+#[derive(Default)]
+pub(super) enum HttpDownloadSlot {
+    #[default]
+    Empty,
+    Cached(Arc<HttpDownload>),
+    // First resolve succeeded without a reusable HttpRedirect; bypass the slot
+    // lock so subsequent ranges resolve concurrently without serializing.
+    Bypass,
+}
+
+impl HttpDownloadSlot {
+    pub(super) fn from_response(resp: &Response<HttpBody>) -> Self {
+        match HttpDownload::from_response(resp) {
+            Some(download) => Self::Cached(Arc::new(download)),
+            None => Self::Bypass,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn expire_now(&mut self) {
+        if let Self::Cached(current) = self {
+            let expired = Instant::now()
+                .checked_sub(Duration::from_secs(1))
+                .unwrap_or_else(Instant::now);
+            *self = Self::Cached(Arc::new(HttpDownload {
+                redirect: current.redirect.clone(),
+                valid_until: expired,
+            }));
+        }
+    }
 }
 
 impl ResolvedFiles {
@@ -786,6 +818,83 @@ impl HfCore {
             return HfReadResponse::from_response(resp, self.download_mode).await;
         };
 
+        self.read_with_entry(ctx, path, range, &entry).await
+    }
+
+    pub(super) async fn read_http(
+        &self,
+        ctx: &OperationContext,
+        path: &str,
+        range: BytesRange,
+        slot: &Mutex<HttpDownloadSlot>,
+    ) -> Result<Response<HttpBody>> {
+        debug_assert_eq!(self.download_mode, HfDownloadMode::Http);
+        if self.enable_resolve_cache
+            && let Some(entry) = self.resolved_files.entry(path)
+        {
+            return match self.read_with_entry(ctx, path, range, &entry).await? {
+                HfReadResponse::Http(resp) => Ok(resp),
+                HfReadResponse::Xet(_) => {
+                    unreachable!("HTTP download mode never produces XET metadata")
+                }
+            };
+        }
+
+        self.read_http_with_slot(ctx, path, range, slot).await
+    }
+
+    pub(super) async fn read_http_with_slot(
+        &self,
+        ctx: &OperationContext,
+        path: &str,
+        range: BytesRange,
+        slot: &Mutex<HttpDownloadSlot>,
+    ) -> Result<Response<HttpBody>> {
+        let mut rejected: Option<Arc<HttpDownload>> = None;
+        loop {
+            let destination = {
+                let mut state = slot.lock().await;
+                match &*state {
+                    HttpDownloadSlot::Bypass => {
+                        drop(state);
+                        return self.resolve(ctx, path, range, HfDownloadMode::Http).await;
+                    }
+                    HttpDownloadSlot::Cached(current)
+                        if current.valid_until > Instant::now()
+                            && !rejected
+                                .as_ref()
+                                .is_some_and(|old| Arc::ptr_eq(old, current)) =>
+                    {
+                        current.clone()
+                    }
+                    _ => {
+                        // Serialize initial resolution and refresh. Clear any
+                        // expired or rejected entry first so a failed refresh
+                        // leaves the slot retryable rather than stale.
+                        *state = HttpDownloadSlot::Empty;
+                        let resp = self.resolve(ctx, path, range, HfDownloadMode::Http).await?;
+                        *state = HttpDownloadSlot::from_response(&resp);
+                        return Ok(resp);
+                    }
+                }
+            };
+
+            if let Some(resp) = self
+                .try_http_download(ctx, path, range, destination, &mut rejected)
+                .await?
+            {
+                return Ok(resp);
+            }
+        }
+    }
+
+    async fn read_with_entry(
+        &self,
+        ctx: &OperationContext,
+        path: &str,
+        range: BytesRange,
+        entry: &Mutex<ResolvedFile>,
+    ) -> Result<HfReadResponse> {
         let mut rejected: Option<Arc<HttpDownload>> = None;
         loop {
             let destination = {
@@ -855,38 +964,54 @@ impl HfCore {
                 }
             };
 
-            let url = self
-                .repo
-                .uri(&self.root, path)
-                .resolve_url(&self.endpoint, self.repo.revision());
-            let mut req = self
-                .request(http::Method::GET, &url, Operation::Read, "Download")?
-                .extension(destination.redirect.clone());
-            if !range.is_full() {
-                req = req.header(header::RANGE, range.to_header());
-            }
-            let req = req.body(Buffer::new()).map_err(new_request_build_error)?;
-            let resp = ctx.http_transport().fetch(req).await?;
-            if resp.status().is_success() {
+            if let Some(resp) = self
+                .try_http_download(ctx, path, range, destination, &mut rejected)
+                .await?
+            {
                 return Ok(HfReadResponse::Http(resp));
             }
-            if rejected.is_none()
-                && matches!(
-                    resp.status(),
-                    StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
-                )
-            {
-                // A late rejection must not discard another caller's refreshed
-                // destination. The next iteration compares the Arc generation.
-                rejected = Some(destination);
-                continue;
-            }
-            let (parts, _) = resp.into_parts();
-            return Err(parse_error(
-                ErrorContext::new(ServiceOperation("Download")),
-                parts,
-            ));
         }
+    }
+
+    async fn try_http_download(
+        &self,
+        ctx: &OperationContext,
+        path: &str,
+        range: BytesRange,
+        destination: Arc<HttpDownload>,
+        rejected: &mut Option<Arc<HttpDownload>>,
+    ) -> Result<Option<Response<HttpBody>>> {
+        let url = self
+            .repo
+            .uri(&self.root, path)
+            .resolve_url(&self.endpoint, self.repo.revision());
+        let mut req = self
+            .request(http::Method::GET, &url, Operation::Read, "Download")?
+            .extension(destination.redirect.clone());
+        if !range.is_full() {
+            req = req.header(header::RANGE, range.to_header());
+        }
+        let req = req.body(Buffer::new()).map_err(new_request_build_error)?;
+        let resp = ctx.http_transport().fetch(req).await?;
+        if resp.status().is_success() {
+            return Ok(Some(resp));
+        }
+        if rejected.is_none()
+            && matches!(
+                resp.status(),
+                StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+            )
+        {
+            // A late rejection must not discard another caller's refreshed
+            // destination. The next iteration compares the Arc generation.
+            *rejected = Some(destination);
+            return Ok(None);
+        }
+        let (parts, _) = resp.into_parts();
+        Err(parse_error(
+            ErrorContext::new(ServiceOperation("Download")),
+            parts,
+        ))
     }
 
     /// Send `GET /resolve` and return the raw streaming response.

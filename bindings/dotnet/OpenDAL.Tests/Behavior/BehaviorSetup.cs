@@ -17,7 +17,6 @@
  * under the License.
  */
 
-
 using Xunit.Sdk;
 using Xunit.v3;
 

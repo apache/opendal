@@ -184,14 +184,6 @@ struct Directory {
 struct Properties {
     #[serde(rename = "Content-Length")]
     content_length: Option<u64>,
-    #[serde(rename = "CreationTime")]
-    creation_time: String,
-    #[serde(rename = "LastAccessTime")]
-    last_access_time: String,
-    #[serde(rename = "LastWriteTime")]
-    last_write_time: String,
-    #[serde(rename = "ChangeTime")]
-    change_time: String,
     #[serde(rename = "Last-Modified")]
     last_modified: String,
     #[serde(rename = "Etag")]

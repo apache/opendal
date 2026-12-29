@@ -101,8 +101,10 @@ func TestWrapCanceledError(t *testing.T) {
 		t.Fatalf("wrapped deadline error %v does not match context.DeadlineExceeded", wrapped)
 	}
 
-	fallback := wrapCanceledError(nil, &Error{code: CodeCancelled, message: "fallback"})
+	activeCtx, activeCancel := context.WithCancel(context.Background())
+	defer activeCancel()
+	fallback := wrapCanceledError(activeCtx, &Error{code: CodeCancelled, message: "fallback"})
 	if !errors.Is(fallback, context.Canceled) {
-		t.Fatalf("wrapped nil-ctx error %v does not match context.Canceled", fallback)
+		t.Fatalf("wrapped active-ctx error %v does not match context.Canceled", fallback)
 	}
 }

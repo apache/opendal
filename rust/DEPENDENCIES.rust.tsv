@@ -264,7 +264,8 @@ untrusted@0.9.0								X
 url@2.5.9	X									X			
 utf8_iter@1.1.0	X									X			
 utf_types@1.0.0	X									X			
-uuid@1.29.3	X									X			
+uuid@1.30.0	X									X			
+uuid-rng-internal@1.30.0	X									X			
 version_check@0.9.5	X									X			
 walkdir@2.5.1										X			X
 want@0.3.2										X			

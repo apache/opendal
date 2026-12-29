@@ -70,7 +70,6 @@ pub struct ServerState {
     /// The content of the one file that the subsystem stores.
     pub file: Vec<u8>,
     writes: usize,
-    readdirs: usize,
     connections: usize,
     faults: Faults,
 }
@@ -199,6 +198,7 @@ impl russh::server::Handler for SshSession {
             Some(stream) if name == "sftp" => {
                 session.channel_success(channel)?;
                 let sftp = MemorySftp {
+                    returned_file: false,
                     state: self.state.clone(),
                 };
                 russh_sftp::server::run(stream.into_stream(), sftp).await;
@@ -210,6 +210,7 @@ impl russh::server::Handler for SshSession {
 }
 
 struct MemorySftp {
+    returned_file: bool,
     state: Arc<Mutex<ServerState>>,
 }
 
@@ -287,6 +288,7 @@ impl russh_sftp::server::Handler for MemorySftp {
         id: u32,
         _: SftpString,
     ) -> std::result::Result<Handle, Self::Error> {
+        self.returned_file = false;
         Ok(Handle {
             id,
             handle: SftpHandle::from("dir"),
@@ -294,20 +296,16 @@ impl russh_sftp::server::Handler for MemorySftp {
     }
 
     async fn readdir(&mut self, id: u32, _: SftpHandle) -> std::result::Result<Name, Self::Error> {
-        let controlled = {
-            let mut state = self.state.lock().unwrap();
-            state.readdirs += 1;
-            if state.readdirs > 1 {
-                return Err(StatusCode::Eof);
+        if self.returned_file {
+            let controlled = self.state.lock().unwrap().faults.controlled_readdir.take();
+            if let Some(controlled) = controlled {
+                controlled.started.notify_one();
+                controlled.release.notified().await;
+                return Err(StatusCode::PermissionDenied);
             }
-            state
-                .faults
-                .controlled_readdir
-                .clone()
-                .ok_or(StatusCode::Eof)?
-        };
-        controlled.started.notify_one();
-        controlled.release.notified().await;
+            return Err(StatusCode::Eof);
+        }
+        self.returned_file = true;
         let mut attrs = FileAttributes::empty();
         attrs.set_type(FileMode::REG);
         attrs.size = Some(1);

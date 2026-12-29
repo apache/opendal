@@ -113,6 +113,11 @@ Async retries require an executor with a timer. If you disable default
 features, enable `executors-tokio` and call `opendal::install_default()`
 before constructing the operator, or set a timer-capable executor on its
 operation context.
+
+SFTP now buffers each directory and releases the connection before yielding
+its first entry. Allow enough I/O time for the entire directory, including
+close. Deep walks may hold buffered entries for multiple parent directories.
+
 ## Consolidate S3 providers in 0.61
 
 Replace the following standalone schemes, `services-<scheme>` features,

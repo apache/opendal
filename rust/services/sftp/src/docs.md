@@ -45,8 +45,14 @@ replies. Checkout checks local session state without a round trip to the server.
 Use `TimeoutLayer` to bound operations, including pool waits and connection
 setup. Configure both control and I/O timeouts because reads, writes, and
 listings can connect on the first I/O call. Add `RetryLayer` outside it to
-retry temporary errors. A cancelled directory read resumes on the next call.
-Drop an unfinished listing to release its pool slot.
+retry temporary errors.
+
+The first call to `next` reads and closes one directory before returning an
+entry. This releases the connection while a recursive or glob walk visits
+children. First-entry latency includes all batches and the close. Memory use
+scales with the entries buffered for the current directory and any parent
+directories still on the traversal stack. Cancelling this load discards the
+partial result. A retry opens the directory again.
 
 ### Authentication
 

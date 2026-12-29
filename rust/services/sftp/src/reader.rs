@@ -24,10 +24,8 @@ use super::backend::*;
 use super::core::OpenHandle;
 use super::core::create_dir_all;
 use super::core::is_eof;
-use super::core::is_not_found;
 use super::core::is_sftp_failure;
 use super::core::parse_sftp_error;
-use super::lister::SftpLister;
 use super::writer::SftpWriter;
 use opendal_core::raw::*;
 use opendal_core::*;
@@ -216,43 +214,6 @@ impl oio::Write for SftpLazyWriter {
                 ErrorKind::Unsupported,
                 "SftpWriter doesn't support abort",
             )),
-        }
-    }
-}
-
-pub struct SftpLazyLister {
-    backend: SftpBackend,
-    path: String,
-    inner: Option<Option<SftpLister>>,
-}
-
-impl SftpLazyLister {
-    pub(super) fn new(backend: SftpBackend, path: &str) -> Self {
-        Self {
-            backend,
-            path: path.to_string(),
-            inner: None,
-        }
-    }
-}
-
-impl oio::List for SftpLazyLister {
-    async fn next(&mut self) -> Result<Option<oio::Entry>> {
-        if self.inner.is_none() {
-            let core = &self.backend.core;
-            let client = Arc::new(core.connect().await?);
-            let dir = OpenHandle::open_dir(client, core.remote_path(&self.path).into()).await;
-
-            self.inner = Some(match dir {
-                Ok(dir) => Some(SftpLister::new(dir, &self.path)),
-                Err(e) if is_not_found(&e) => None,
-                Err(e) => return Err(parse_sftp_error(e)),
-            });
-        }
-
-        match self.inner.as_mut().expect("lister must be initialized") {
-            Some(lister) => lister.next().await,
-            None => Ok(None),
         }
     }
 }

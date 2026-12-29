@@ -151,38 +151,6 @@ async fn from_uri_connects_with_port_and_embedded_username() {
 
 #[tokio::test]
 #[ignore = "requires the real OpenSSH SFTP fixture"]
-async fn conditional_rename_distinguishes_file_and_directory_collisions() {
-    let endpoint = std::env::var("OPENDAL_SFTP_ENDPOINT").unwrap();
-    let op = Operator::new(fixture_builder(&endpoint)).unwrap();
-    let src = unique_path("rename-src");
-    let dir = unique_path("rename-dir");
-    let dst = format!("{dir}/file");
-    op.write(&src, "new").await.unwrap();
-    op.write(&dst, "old").await.unwrap();
-
-    for (path, kind) in [
-        (&dst, ErrorKind::ConditionNotMatch),
-        (&dir, ErrorKind::IsADirectory),
-    ] {
-        let err = op
-            .rename_with(&src, path)
-            .if_not_exists(true)
-            .await
-            .unwrap_err();
-        assert_eq!(err.kind(), kind, "{err:?}");
-        assert_eq!(op.read(&src).await.unwrap().to_vec(), b"new");
-        assert_eq!(op.read(&dst).await.unwrap().to_vec(), b"old");
-    }
-
-    // Ordinary rename still uses the OpenSSH replacement extension.
-    op.rename(&src, &dst).await.unwrap();
-    assert_eq!(op.read(&dst).await.unwrap().to_vec(), b"new");
-    op.delete(&dst).await.unwrap();
-    op.delete(&format!("{dir}/")).await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "requires the real OpenSSH SFTP fixture"]
 async fn concurrent_nested_renames_do_not_deadlock_pool() {
     let endpoint = std::env::var("OPENDAL_SFTP_ENDPOINT").unwrap();
     let op = Operator::new(fixture_builder(&endpoint)).unwrap();

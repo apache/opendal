@@ -40,7 +40,8 @@ use super::core::to_metadata;
 use super::deleter::SftpDeleter;
 use super::known_hosts::HostKeyVerifier;
 use super::known_hosts::KnownHostsStrategy;
-use super::reader::*;
+use super::lister::SftpLister;
+use super::reader::{SftpLazyWriter, SftpReader};
 use opendal_core::raw::*;
 use opendal_core::*;
 
@@ -228,7 +229,7 @@ pub struct SftpBackend {
 impl Service for SftpBackend {
     type Reader = oio::StreamReader<SftpReader>;
     type Writer = SftpLazyWriter;
-    type Lister = SftpLazyLister;
+    type Lister = SftpLister;
     type Deleter = oio::OneShotDeleter<SftpDeleter>;
     type Copier = oio::OneShotCopier;
     type Composer = ();
@@ -286,7 +287,7 @@ impl Service for SftpBackend {
     }
 
     fn list(&self, _ctx: &OperationContext, path: &str, _: OpList) -> Result<Self::Lister> {
-        Ok(SftpLazyLister::new(self.clone(), path))
+        Ok(SftpLister::new(self.core.clone(), path))
     }
 
     fn copy(

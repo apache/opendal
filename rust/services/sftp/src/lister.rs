@@ -15,120 +15,80 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use std::collections::VecDeque;
+use std::sync::Arc;
 
-use super::core::OpenHandle;
-use super::core::is_eof;
-use super::core::parse_sftp_error;
-use super::core::to_metadata;
-use futures::future::BoxFuture;
-use futures::lock::Mutex;
-use log::debug;
-use opendal_core::MetadataBuilder;
-use opendal_core::Result;
+use super::core::{OpenHandle, SftpCore, is_eof, is_not_found, parse_sftp_error, to_metadata};
 use opendal_core::raw::oio;
 use opendal_core::raw::oio::Entry;
-use opendal_core::{Error, ErrorKind, Metadata};
-use russh_sftp::client::rawsession::SftpResult;
+use opendal_core::{Error, ErrorKind, Metadata, MetadataBuilder, Result};
 use russh_sftp::protocol::File;
-use russh_sftp::protocol::Name;
 
-pub struct SftpLister {
-    dir: DirState,
-    prefix: String,
-    entries: VecDeque<File>,
-    /// Whether the listed directory itself has been returned.
-    returned_dir: bool,
-}
-
-enum DirState {
-    Idle(OpenHandle),
-    /// A `readdir` request owns the handle until its reply arrives.
-    // List requires Sync. Only next(&mut self) polls the future via get_mut.
-    Reading(Mutex<BoxFuture<'static, (OpenHandle, SftpResult<Name>)>>),
-    Done,
+pub enum SftpLister {
+    Pending { core: Arc<SftpCore>, path: String },
+    Loaded(std::vec::IntoIter<Entry>),
 }
 
 impl SftpLister {
-    pub fn new(dir: OpenHandle, path: &str) -> Self {
-        let prefix = if path == "/" { "" } else { path };
-
-        SftpLister {
-            dir: DirState::Idle(dir),
-            prefix: prefix.to_string(),
-            entries: VecDeque::new(),
-            returned_dir: false,
+    pub fn new(core: Arc<SftpCore>, path: &str) -> Self {
+        Self::Pending {
+            core,
+            path: path.to_owned(),
         }
     }
 
-    async fn read_batch(&mut self) -> Result<bool> {
-        // The server advances its cursor on each request. Keep the same
-        // future across cancelled next calls so a retry receives that batch.
-        if matches!(self.dir, DirState::Idle(_))
-            && let DirState::Idle(dir) = std::mem::replace(&mut self.dir, DirState::Done)
-        {
-            self.dir = DirState::Reading(Mutex::new(Box::pin(async move {
-                let reply = dir.client().sftp.readdir(dir.handle().clone()).await;
-                (dir, reply)
-            })));
-        }
-        let DirState::Reading(pending) = &mut self.dir else {
-            return Ok(false);
+    // Recursive and glob walks keep parent listers alive while descending.
+    // Release the checkout before yielding so they cannot exhaust the pool.
+    async fn load(core: &SftpCore, path: &str) -> Result<Vec<Entry>> {
+        let conn = Arc::new(core.connect().await?);
+        let dir = match OpenHandle::open_dir(conn, core.remote_path(path).into()).await {
+            Ok(dir) => dir,
+            Err(err) if is_not_found(&err) => return Ok(Vec::new()),
+            Err(err) => return Err(parse_sftp_error(err)),
         };
-        let (dir, reply) = pending.get_mut().await;
-        match reply {
-            Ok(name) => {
-                self.dir = DirState::Idle(dir);
-                self.entries.extend(name.files);
-                Ok(true)
-            }
-            Err(err) if is_eof(&err) => {
-                self.dir = DirState::Done;
-                if let Err(err) = dir.close().await {
-                    // All entries have been read, so a failed close loses nothing.
-                    debug!("failed to close SFTP directory after listing: {err}");
+        let prefix = if path == "/" { "" } else { path };
+        let mut entries = Vec::new();
+        let mut found_self = false;
+        loop {
+            let batch = match dir.client().sftp.readdir(dir.handle().clone()).await {
+                Ok(batch) => batch,
+                Err(err) if is_eof(&err) => break,
+                Err(err) => return Err(parse_sftp_error(err)),
+            };
+            for file in batch.files {
+                match file.filename.as_bytes() {
+                    b".." => continue,
+                    b"." => {
+                        found_self = true;
+                        let mut metadata = MetadataBuilder::dir();
+                        if let Some(modified) = to_metadata(&file.attrs)?.last_modified() {
+                            metadata.last_modified(modified);
+                        }
+                        entries.push(dir_entry(prefix, metadata.build()));
+                    }
+                    _ => entries.push(map_entry(prefix, file)?),
                 }
-                Ok(false)
-            }
-            Err(err) => {
-                dir.client().retire_on_transport_error(&err);
-                self.dir = DirState::Idle(dir);
-                Err(parse_sftp_error(err))
             }
         }
+        dir.close().await?;
+        // OpenSSH for Windows omits the directory's own entry.
+        if !found_self {
+            entries.push(dir_entry(prefix, MetadataBuilder::dir().build()));
+        }
+        Ok(entries)
     }
 }
 
 impl oio::List for SftpLister {
     async fn next(&mut self) -> Result<Option<Entry>> {
-        loop {
-            let Some(file) = self.entries.pop_front() else {
-                if self.read_batch().await? {
-                    continue;
-                }
-                // OpenSSH for Windows does not return `.`, but a listing
-                // must include the directory itself.
-                if !self.returned_dir {
-                    self.returned_dir = true;
-                    return Ok(Some(dir_entry(
-                        &self.prefix,
-                        MetadataBuilder::dir().build(),
-                    )));
-                }
-                return Ok(None);
-            };
-
-            match file.filename.as_bytes() {
-                b".." => continue,
-                b"." => {
-                    self.returned_dir = true;
-                    let mut metadata = MetadataBuilder::dir();
-                    if let Some(modified) = to_metadata(&file.attrs)?.last_modified() {
-                        metadata.last_modified(modified);
-                    }
-                    return Ok(Some(dir_entry(&self.prefix, metadata.build())));
-                }
-                _ => return map_entry(&self.prefix, file).map(Some),
+        match self {
+            Self::Loaded(entries) => Ok(entries.next()),
+            Self::Pending { core, path } => {
+                // Cancellation drops the unfinished handle and partial results.
+                // A retry starts at OPENDIR before any entries have escaped.
+                let mut entries = Self::load(core, path).await?.into_iter();
+                let first = entries.next();
+                *self = Self::Loaded(entries);
+                Ok(first)
             }
         }
     }
@@ -174,57 +134,36 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn retried_next_reads_the_batch_of_a_cancelled_readdir() {
-        let controlled = Arc::new(ControlledReaddir::default());
-        let server = TestServer::start(Faults {
-            controlled_readdir: Some(controlled.clone()),
-            ..Default::default()
-        })
-        .await;
-        let conn = Arc::new(server.core().connect().await.unwrap());
-        let dir = OpenHandle::open_dir(conn, ".".into()).await.unwrap();
-        let mut lister = SftpLister::new(dir, "dir/");
-        tokio::select! {
-            _ = controlled.started.notified() => {}
-            result = oio::List::next(&mut lister) => panic!("unexpected reply: {result:?}"),
-            _ = tokio::time::sleep(Duration::from_secs(3)) => panic!("missing readdir"),
+    async fn interrupted_load_restarts_without_exposing_the_first_batch() {
+        for cancel in [true, false] {
+            let controlled = Arc::new(ControlledReaddir::default());
+            let server = TestServer::start(Faults {
+                controlled_readdir: Some(controlled.clone()),
+                ..Default::default()
+            })
+            .await;
+            let mut lister = SftpLister::new(Arc::new(server.core()), "dir/");
+            {
+                let mut first = Box::pin(oio::List::next(&mut lister));
+                tokio::select! {
+                    _ = controlled.started.notified() => {}
+                    result = &mut first => panic!("exposed a partial directory: {result:?}"),
+                    _ = tokio::time::sleep(Duration::from_secs(3)) => panic!("missing second readdir"),
+                }
+                if !cancel {
+                    controlled.release.notify_one();
+                    let err = first.await.unwrap_err();
+                    assert_eq!(err.kind(), ErrorKind::PermissionDenied);
+                    assert!(!err.is_temporary());
+                }
+            }
+            let mut paths = Vec::new();
+            while let Some(entry) = oio::List::next(&mut lister).await.unwrap() {
+                paths.push(entry.path().to_owned());
+            }
+            assert_eq!(paths, ["dir/a", "dir/"]);
+            assert_eq!(server.connections(), 2);
         }
-        assert!(futures::poll!(Box::pin(oio::List::next(&mut lister))).is_pending());
-        controlled.release.notify_one();
-
-        let paths: Vec<String> = [
-            oio::List::next(&mut lister).await.unwrap(),
-            oio::List::next(&mut lister).await.unwrap(),
-            oio::List::next(&mut lister).await.unwrap(),
-        ]
-        .into_iter()
-        .map(|entry| entry.map(|e| e.path().to_string()).unwrap_or_default())
-        .collect();
-        assert_eq!(paths, ["dir/a", "dir/", ""]);
-    }
-
-    #[tokio::test]
-    async fn dropping_a_pending_listing_releases_its_checkout_immediately() {
-        let controlled = Arc::new(ControlledReaddir::default());
-        let server = TestServer::start(Faults {
-            controlled_readdir: Some(controlled.clone()),
-            ..Default::default()
-        })
-        .await;
-        let core = server.core();
-        let conn = Arc::new(core.connect().await.unwrap());
-        let checkout = Arc::downgrade(&conn);
-        let dir = OpenHandle::open_dir(conn, ".".into()).await.unwrap();
-        let mut lister = SftpLister::new(dir, "dir/");
-        tokio::select! {
-            _ = controlled.started.notified() => {}
-            result = oio::List::next(&mut lister) => panic!("unexpected reply: {result:?}"),
-            _ = tokio::time::sleep(Duration::from_secs(3)) => panic!("missing readdir"),
-        }
-        drop(lister);
-        assert!(checkout.upgrade().is_none());
-        let _next = core.connect().await.unwrap();
-        assert_eq!(server.connections(), 2);
     }
 
     #[test]

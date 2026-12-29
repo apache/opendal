@@ -86,7 +86,7 @@ fn unique_path(name: &str) -> String {
 
 #[tokio::test]
 #[ignore = "requires the real OpenSSH SFTP fixture"]
-async fn open_writers_and_listers_hold_pool_capacity_until_closed() {
+async fn open_writers_hold_pool_slots_until_closed() {
     const POOL_CAPACITY: usize = 64;
     let endpoint = std::env::var("OPENDAL_SFTP_ENDPOINT").unwrap();
     let op = Operator::new(fixture_builder(&endpoint).root("/upload")).unwrap();
@@ -126,23 +126,6 @@ async fn open_writers_and_listers_hold_pool_capacity_until_closed() {
         writer.close().await.unwrap();
     }
 
-    // Open POOL_CAPACITY listers sequentially so every pool slot is checked out.
-    let mut listers = Vec::with_capacity(POOL_CAPACITY);
-    for _ in 0..POOL_CAPACITY {
-        let mut lister = op.lister(&format!("{base}/")).await.unwrap();
-        assert!(lister.try_next().await.unwrap().is_some());
-        listers.push(lister);
-    }
-
-    let err = limited
-        .stat(&paths[0])
-        .await
-        .expect_err("pool must be exhausted while all listers are open");
-    assert!(err.is_temporary(), "{err:?}");
-    assert_eq!(err.kind(), ErrorKind::Unexpected);
-    assert_eq!(err.message(), "operation timeout reached");
-
-    drop(listers);
     assert!(op.stat(&paths[0]).await.unwrap().is_file());
 
     for path in paths {
@@ -212,7 +195,7 @@ async fn sshd_replaces_stalled_pooled_connection() {
 
 #[tokio::test]
 #[ignore = "requires the real OpenSSH SFTP fixture"]
-async fn sshd_retries_the_same_directory_batch_after_timeout() {
+async fn sshd_restarts_directory_load_after_timeout() {
     let endpoint = std::env::var("OPENDAL_SFTP_ENDPOINT").unwrap();
     let upstream = endpoint.strip_prefix("ssh://").unwrap().to_owned();
     let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -223,19 +206,20 @@ async fn sshd_retries_the_same_directory_batch_after_timeout() {
     let retry = resume.clone();
     let proxy = tokio::spawn(async move {
         let (mut client, _) = proxy.accept().await.unwrap();
-        let mut server = TcpStream::connect(upstream).await.unwrap();
+        let mut server = TcpStream::connect(&upstream).await.unwrap();
         tokio::select! {
             result = tokio::io::copy_bidirectional(&mut client, &mut server) => panic!("closed early: {result:?}"),
             _ = stalled => {}
         }
         ready.send(()).unwrap();
         resume.notified().await;
-        let _ = tokio::io::copy_bidirectional(&mut client, &mut server).await;
+        let (mut replacement, _) = proxy.accept().await.unwrap();
+        let mut upstream = TcpStream::connect(upstream).await.unwrap();
+        let _ = tokio::io::copy_bidirectional(&mut replacement, &mut upstream).await;
     });
     let setup = Operator::new(fixture_builder(&endpoint).root("/upload")).unwrap();
     let dir = format!("{}/", unique_path("list"));
-    // OpenSSH returns at most 100 names per READDIR. Stall after the
-    // first entry so the timeout occurs after OPENDIR has completed.
+    // OpenSSH returns at most 100 names per READDIR.
     let mut expected = vec![dir.clone()];
     for i in 0..150 {
         let path = format!("{dir}{i}");
@@ -253,8 +237,9 @@ async fn sshd_retries_the_same_directory_batch_after_timeout() {
                     retry.notify_one();
                 }),
         );
+    assert!(op.stat(&dir).await.unwrap().is_dir());
     let mut listing = op.lister(&dir).await.unwrap();
-    let mut paths = vec![listing.try_next().await.unwrap().unwrap().path().to_owned()];
+    let mut paths = Vec::new();
     stall.send(()).unwrap();
     confirmed.await.unwrap();
     while let Some(entry) = listing.try_next().await.unwrap() {

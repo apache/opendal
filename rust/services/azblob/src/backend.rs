@@ -602,6 +602,7 @@ impl AzblobBuilder {
             .with_create_dir(true)
             .with_write_can_empty(true)
             .with_write_can_multi(true)
+            .with_write_with_resume_token(true)
             .with_write_with_checksum(azblob_can_checksum)
             .with_write_with_if_match(true)
             .with_write_with_if_not_exists(true)

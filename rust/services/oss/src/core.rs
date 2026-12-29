@@ -77,10 +77,6 @@ pub struct OssCore {
 
     pub root: String,
     pub bucket: String,
-    /// buffered host string
-    ///
-    /// format: <bucket-name>.<endpoint-domain-name>
-    pub host: String,
     pub endpoint: String,
     pub presign_endpoint: String,
     pub skip_signature: bool,
@@ -100,7 +96,6 @@ impl Debug for OssCore {
             .field("root", &self.root)
             .field("bucket", &self.bucket)
             .field("endpoint", &self.endpoint)
-            .field("host", &self.host)
             .finish_non_exhaustive()
     }
 }

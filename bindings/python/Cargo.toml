@@ -197,7 +197,7 @@ doc = false
 name = "_opendal"
 
 [dependencies]
-asyncband = { version = "0.8.0", features = ["mutex"] }
+asyncband = { version = "0.9.0", features = ["mutex"] }
 bytes = "1.10.1"
 futures = "0.3.28"
 jiff = { version = "0.2.15" }
@@ -216,6 +216,7 @@ serde_json = "1"
 tokio = "1"
 
 [dev-dependencies]
+asyncband = { version = "0.9.0", features = ["semaphore"] }
 tokio = { version = "1", features = ["macros", "rt"] }
 
 [profile.release]

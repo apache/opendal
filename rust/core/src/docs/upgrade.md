@@ -1,5 +1,13 @@
 # Unreleased
 
+## Share asyncband 0.9 semaphores with `ConcurrentLimitLayer` in Rust 0.61
+
+If you pass an `Arc<Semaphore>` to `ConcurrentLimitLayer::with_semaphore` or
+any `with_*_semaphore` method, upgrade your dependency to
+`asyncband = { version = "0.9", features = ["semaphore"] }`. An
+`Arc<Semaphore>` from asyncband 0.8 no longer implements `ConcurrentLimitSemaphore`.
+Calls to `ConcurrentLimitLayer::new(permits)` need no changes.
+
 ## Use the community repositories for Rust integrations in 0.61
 
 Starting with OpenDAL 0.61, Apache OpenDAL no longer ships these four integration

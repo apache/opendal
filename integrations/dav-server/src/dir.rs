@@ -31,17 +31,15 @@ pub struct OpendalStream {
     op: Operator,
     lister: Lister,
     path: String,
-    use_list_metadata: bool,
 }
 
 impl OpendalStream {
     /// Create a new opendal stream.
-    pub fn new(op: Operator, lister: Lister, p: &str, use_list_metadata: bool) -> Self {
+    pub fn new(op: Operator, lister: Lister, p: &str) -> Self {
         OpendalStream {
             op,
             lister,
             path: normalize_path(p),
-            use_list_metadata,
         }
     }
 }
@@ -58,11 +56,7 @@ impl Stream for OpendalStream {
                     if entry.path() == dav_stream.path {
                         continue;
                     }
-                    let webdav_entry = OpendalDirEntry {
-                        op: dav_stream.op.clone(),
-                        dir_entry: entry,
-                        use_list_metadata: dav_stream.use_list_metadata,
-                    };
+                    let webdav_entry = OpendalDirEntry::new(dav_stream.op.clone(), entry);
                     return Ready(Some(Ok(Box::new(webdav_entry) as Box<dyn DavDirEntry>)));
                 }
                 None => return Ready(None),
@@ -75,7 +69,13 @@ impl Stream for OpendalStream {
 pub struct OpendalDirEntry {
     op: Operator,
     dir_entry: Entry,
-    use_list_metadata: bool,
+}
+
+impl OpendalDirEntry {
+    /// Create a new opendal dir entry.
+    pub fn new(op: Operator, dir_entry: Entry) -> Self {
+        OpendalDirEntry { dir_entry, op }
+    }
 }
 
 impl DavDirEntry for OpendalDirEntry {
@@ -90,7 +90,7 @@ impl DavDirEntry for OpendalDirEntry {
     fn metadata(&self) -> dav_server::fs::FsFuture<'_, Box<dyn DavMetaData>> {
         async move {
             let listed = self.dir_entry.metadata();
-            let metadata = if self.use_list_metadata && OpendalMetaData::can_use_listing(listed) {
+            let metadata = if OpendalMetaData::can_use_listing(listed) {
                 listed.clone()
             } else {
                 match self.op.stat(self.dir_entry.path()).await {

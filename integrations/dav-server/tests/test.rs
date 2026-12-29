@@ -36,6 +36,7 @@ use opendal_core::raw::{
 use opendal_core::{
     Buffer, Capability, Error, ErrorKind, Metadata, MetadataBuilder, OperationContext,
 };
+use std::collections::HashMap;
 use std::fs;
 use std::io::SeekFrom;
 use std::path::Path;
@@ -1513,15 +1514,32 @@ impl oio::Copy for CopyFromInnerCopier {
 #[derive(Debug)]
 struct MemoryWithCopyService {
     inner: Servicer,
-    listing: Option<Vec<oio::Entry>>,
+    listed_metadata: HashMap<&'static str, Metadata>,
     stats: Mutex<Vec<String>>,
 }
 
-struct TestLister(std::vec::IntoIter<oio::Entry>);
+impl MemoryWithCopyService {
+    fn stat_count(&self, path: &str) -> usize {
+        let stats = self.stats.lock().unwrap();
+        stats.iter().filter(|p| *p == path).count()
+    }
+}
+
+// Keep the live directory contents while supplying metadata that Memory omits.
+struct TestLister {
+    inner: oio::Lister,
+    listed_metadata: HashMap<&'static str, Metadata>,
+}
 
 impl oio::List for TestLister {
     async fn next(&mut self) -> opendal_core::Result<Option<oio::Entry>> {
-        Ok(self.0.next())
+        let Some(entry) = self.inner.next_dyn().await? else {
+            return Ok(None);
+        };
+        if let Some(metadata) = self.listed_metadata.remove(entry.path()) {
+            return Ok(Some(oio::Entry::new(entry.path(), metadata)));
+        }
+        Ok(Some(entry))
     }
 }
 
@@ -1562,9 +1580,7 @@ impl Service for MemoryWithCopyService {
         path: &str,
         args: OpStat,
     ) -> opendal_core::Result<RpStat> {
-        if self.listing.is_some() {
-            self.stats.lock().unwrap().push(path.to_owned());
-        }
+        self.stats.lock().unwrap().push(path.to_owned());
         self.inner.stat_dyn(ctx, path, args).await
     }
 
@@ -1596,10 +1612,10 @@ impl Service for MemoryWithCopyService {
         path: &str,
         args: OpList,
     ) -> opendal_core::Result<Self::Lister> {
-        if let Some(entries) = &self.listing {
-            return Ok(Box::new(TestLister(entries.clone().into_iter())));
-        }
-        self.inner.list_dyn(ctx, path, args)
+        Ok(Box::new(TestLister {
+            inner: self.inner.list_dyn(ctx, path, args)?,
+            listed_metadata: self.listed_metadata.clone(),
+        }))
     }
 
     fn copy(
@@ -1655,17 +1671,19 @@ impl Service for MemoryWithCopyService {
     }
 }
 
-fn memory_without_stat_dir_simulation() -> Result<Operator> {
+fn memory_with_listing(
+    listed_metadata: HashMap<&'static str, Metadata>,
+) -> Result<(Operator, Arc<MemoryWithCopyService>)> {
     let raw_mem = Arc::new(opendal_core::Builder::build(
         opendal::services::Memory::default(),
     )?) as Servicer;
     let service = Arc::new(MemoryWithCopyService {
         inner: raw_mem,
-        listing: None,
+        listed_metadata,
         stats: Mutex::default(),
-    }) as Servicer;
-    Ok(Operator::from_parts(OperationContext::default(), service)
-        .layer(opendal_core::layers::SimulateLayer::default().with_stat_dir(false)))
+    });
+    let op = Operator::from_parts(OperationContext::default(), service.clone());
+    Ok((op, service))
 }
 
 fn propfind_hrefs(xml: &[u8]) -> Result<Vec<String>> {
@@ -1679,7 +1697,7 @@ fn propfind_hrefs(xml: &[u8]) -> Result<Vec<String>> {
 }
 
 #[tokio::test]
-async fn test_propfind_reuses_only_complete_file_metadata_when_enabled() -> Result<()> {
+async fn test_propfind_reuses_only_complete_file_metadata() -> Result<()> {
     let time = opendal_core::raw::Timestamp::from_millisecond(1_700_000_000_123)?;
     let mut file = MetadataBuilder::file(0);
     file.last_modified(time).etag("\"listed\"");
@@ -1689,82 +1707,82 @@ async fn test_propfind_reuses_only_complete_file_metadata_when_enabled() -> Resu
     no_time.etag("tag");
     let mut weak = MetadataBuilder::file(1);
     weak.last_modified(time).etag("W/\"weak\"");
-    let service = Arc::new(MemoryWithCopyService {
-        inner: Arc::new(opendal_core::Builder::build(
-            opendal::services::Memory::default(),
-        )?),
-        listing: Some(vec![
-            oio::Entry::new("empty file", file.build()),
-            oio::Entry::new("no-tag", no_tag.build()),
-            oio::Entry::new("no-time", no_time.build()),
-            oio::Entry::new("weak", weak.build()),
-            oio::Entry::new("implicit/", MetadataBuilder::dir().build()),
-        ]),
-        stats: Mutex::default(),
-    });
-    let op = Operator::from_parts(OperationContext::default(), service.clone());
-    for path in ["no-tag", "no-time", "weak"] {
+    let (op, service) = memory_with_listing(HashMap::from([
+        ("empty file", file.build()),
+        ("no-tag", no_tag.build()),
+        ("no-time", no_time.build()),
+        ("weak", weak.build()),
+    ]))?;
+    for path in ["empty file", "implicit/child", "no-tag", "no-time", "weak"] {
         op.write(path, "abc").await?;
     }
-    let fs = OpendalFs::new_with_list_metadata(op.clone());
-    let dav = DavHandler::builder().filesystem(fs.clone()).build_handler();
-    let req = Request::builder()
-        .method("PROPFIND")
-        .uri("/")
-        .header("Depth", "1")
-        .body(Body::empty())?;
-    let (status, body) = dav_request(&dav, req).await?;
-    assert_eq!(status, StatusCode::MULTI_STATUS);
-    assert_eq!(
-        propfind_hrefs(&body)?,
-        [
-            "/",
-            "/empty%20file",
-            "/no-tag",
-            "/no-time",
-            "/weak",
-            "/implicit/"
-        ]
-    );
-    let xml = std::str::from_utf8(&body)?;
-    assert!(xml.contains("<D:getetag>\"listed\"</D:getetag>"), "{xml}");
-    assert!(
-        xml.contains("<D:getlastmodified>Tue, 14 Nov 2023 22:13:20 GMT</D:getlastmodified>"),
-        "{xml}"
-    );
-    assert!(
-        xml.contains("<D:getcontentlength>0</D:getcontentlength>"),
-        "{xml}"
-    );
-    assert_eq!(
-        xml.matches("<D:getcontentlength>3</D:getcontentlength>")
-            .count(),
-        3
-    );
-    assert_eq!(
-        *service.stats.lock().unwrap(),
-        ["/", "no-tag", "no-time", "weak", "implicit/"]
-    );
 
-    // The listed file has since disappeared. Only opted-in Data reads can still see it.
-    let default = OpendalFs { op };
-    let root = DavPath::new("/")?;
-    for (adapter, mode) in [
-        (&default as &dyn DavFileSystem, ReadDirMeta::Data),
-        (fs.as_ref(), ReadDirMeta::DataSymlink),
-        (fs.as_ref(), ReadDirMeta::None),
-    ] {
-        let mut entries = adapter.read_dir(&root, mode).await?;
-        let entry = entries.try_next().await?.unwrap();
-        assert_eq!(entry.metadata().await.unwrap_err(), FsError::NotFound);
+    // hide_symlinks selects ReadDirMeta::DataSymlink for directory listings.
+    for hide_symlinks in [false, true] {
+        service.stats.lock().unwrap().clear();
+        let dav = DavHandler::builder()
+            .filesystem(OpendalFs::new(op.clone()))
+            .hide_symlinks(hide_symlinks)
+            .build_handler();
+        let req = Request::builder()
+            .method("PROPFIND")
+            .uri("/")
+            .header("Depth", "1")
+            .body(Body::empty())?;
+        let (status, body) = dav_request(&dav, req).await?;
+        assert_eq!(status, StatusCode::MULTI_STATUS);
+        assert_eq!(
+            propfind_hrefs(&body)?,
+            [
+                "/",
+                "/empty%20file",
+                "/implicit/",
+                "/no-tag",
+                "/no-time",
+                "/weak"
+            ]
+        );
+        let xml = std::str::from_utf8(&body)?;
+        assert!(xml.contains("<D:getetag>\"listed\"</D:getetag>"), "{xml}");
+        assert!(
+            xml.contains("<D:getlastmodified>Tue, 14 Nov 2023 22:13:20 GMT</D:getlastmodified>"),
+            "{xml}"
+        );
+        assert!(
+            xml.contains("<D:getcontentlength>0</D:getcontentlength>"),
+            "{xml}"
+        );
+        assert_eq!(
+            xml.matches("<D:getcontentlength>3</D:getcontentlength>")
+                .count(),
+            3
+        );
+        assert_eq!(
+            *service.stats.lock().unwrap(),
+            ["/", "implicit/", "no-tag", "no-time", "weak"]
+        );
     }
+
+    // A direct lookup still checks storage even when an entry has list-time values.
+    let fs = OpendalFs { op };
+    let root = DavPath::new("/")?;
+    let mut entries = fs.read_dir(&root, ReadDirMeta::None).await?;
+    let entry = entries.try_next().await?.unwrap();
+    fs.op.delete("empty file").await?;
+    assert_eq!(entry.metadata().await?.len(), 0);
+    let path = DavPath::new("/empty%20file")?;
+    assert_eq!(fs.metadata(&path).await.unwrap_err(), FsError::NotFound);
     Ok(())
 }
 
 #[tokio::test]
 async fn test_implicit_directories_propfind_copy_delete_without_stat_dir_simulation() -> Result<()>
 {
-    let op = memory_without_stat_dir_simulation()?;
+    let time = opendal_core::raw::Timestamp::from_millisecond(1_700_000_000_123)?;
+    let mut file = MetadataBuilder::file(5);
+    file.last_modified(time).etag("listed");
+    let (op, service) = memory_with_listing(HashMap::from([("a/b/c.txt", file.build())]))?;
+    let op = op.layer(opendal_core::layers::SimulateLayer::default().with_stat_dir(false));
     op.write("a/b/c.txt", "hello").await?;
     op.write("foo", "file").await?;
 
@@ -1891,6 +1909,7 @@ async fn test_implicit_directories_propfind_copy_delete_without_stat_dir_simulat
     assert_eq!(status, StatusCode::CREATED);
 
     // Recursive COPY of an implicit directory must copy nested entries.
+    service.stats.lock().unwrap().clear();
     let (status, _) = dav_request(
         &dav,
         Request::builder()
@@ -1901,6 +1920,8 @@ async fn test_implicit_directories_propfind_copy_delete_without_stat_dir_simulat
     )
     .await?;
     assert_eq!(status, StatusCode::CREATED);
+    // COPY still looks up the source directly after classifying the listed entry.
+    assert_eq!(service.stat_count("a/b/c.txt"), 1);
 
     let (status, body) = dav_request(
         &dav,
@@ -1914,6 +1935,7 @@ async fn test_implicit_directories_propfind_copy_delete_without_stat_dir_simulat
     assert_eq!(body.as_ref(), b"hello");
 
     // Recursive DELETE of an implicit directory must remove its entire subtree.
+    service.stats.lock().unwrap().clear();
     let (status, _) = dav_request(
         &dav,
         Request::builder()
@@ -1923,6 +1945,7 @@ async fn test_implicit_directories_propfind_copy_delete_without_stat_dir_simulat
     )
     .await?;
     assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(service.stat_count("a/b/c.txt"), 0);
 
     let (status, _) = dav_request(
         &dav,
@@ -2089,7 +2112,9 @@ async fn test_collection_rename_fallback_rejects_existing_file_and_implicit_dir(
 
     // Also reject renaming an empty collection onto an implicit directory when
     // stat_dir simulation is disabled.
-    let implicit_op = memory_without_stat_dir_simulation()?;
+    let (implicit_op, _) = memory_with_listing(HashMap::new())?;
+    let implicit_op =
+        implicit_op.layer(opendal_core::layers::SimulateLayer::default().with_stat_dir(false));
     implicit_op.create_dir("empty/").await?;
     implicit_op.write("implicit/child.txt", "keep").await?;
     let implicit_fs = OpendalFs::new(implicit_op.clone());

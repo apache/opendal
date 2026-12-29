@@ -46,20 +46,13 @@ async fn test() -> Result<()> {
 }
 ```
 
-## Directory listing metadata
+By default, `PROPFIND` and directory indexes use the file length, modification
+time and strong ETag from the listing when it provides all three. Callers can
+see list-time values even if a file later changes or disappears. Directories,
+incomplete entries and direct lookups still use `stat`.
 
-`OpendalFs::new(op)` checks each child with `stat`. If your application
-authorizes access to the metadata in a listing, you can use
-`OpendalFs::new_with_list_metadata(op)` to avoid a request per file during
-ordinary `PROPFIND` and directory index requests.
-
-This option uses the listed file length, modification time and strong ETag
-together. A file can still appear if it changes, disappears or becomes
-inaccessible after listing. LIST and HEAD can also differ in timestamp
-precision or permissions. Keep the default if you rely on per-file checks.
-
-Directories, incomplete entries, direct lookups and traversals that request
-symlink metadata still use `stat`.
+Enforce access control on the listing itself. Relying on a failed per-file
+`stat` to hide entries is unsupported.
 
 ## Branding
 

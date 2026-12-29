@@ -37,14 +37,16 @@ accepted values, defaults, and environment interaction.
 The service connects with a built-in SSH client. It does not run the `ssh`
 executable and works on Linux, macOS, and Windows.
 
-`acquire_timeout` applies only while waiting for a pool slot. Once a slot is
-available, `connect_timeout` applies separately to each connection setup stage
-and to each pooled connection health check. The stages are waiting for a
-handshake slot, SSH connection and authentication, SFTP subsystem
-initialization, and root directory initialization. A pool runs at most 4 SSH
-handshakes at a time, because OpenSSH drops unauthenticated connections past
-`MaxStartups`, which defaults to 10. Both limits default to `10s` and accept
-subsecond values such as `500ms`. Set either limit to `0s` to disable it.
+The pool holds up to 64 connections and runs up to four SSH handshakes at a
+time to stay below OpenSSH's default MaxStartups threshold of ten. SSH
+keepalives probe idle connections every 30 seconds and tolerate three missed
+replies. Checkout checks local session state without a round trip to the server.
+
+Use `TimeoutLayer` to bound operations, including pool waits and connection
+setup. Configure both control and I/O timeouts because reads, writes, and
+listings can connect on the first I/O call. Add `RetryLayer` outside it to
+retry temporary errors. A cancelled directory read resumes on the next call.
+Drop an unfinished listing to release its pool slot.
 
 ### Authentication
 

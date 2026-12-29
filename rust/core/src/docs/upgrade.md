@@ -97,6 +97,19 @@ Config maps and URIs that still carry these legacy keys remain accepted and
 ignored, with unchanged runtime capabilities. Java `ServiceConfig` constructors
 are private, so Java callers drop only the removed builder calls.
 
+## Move SFTP timeouts to layers in Rust 0.61
+
+Remove `acquire_timeout` and `connect_timeout` from SFTP configuration,
+Rust builder calls and Python options. Remove `acquireTimeout` and
+`connectTimeout` in Java and `AcquireTimeout` and `ConnectTimeout` in .NET.
+String options with these names no longer enforce deadlines.
+
+SFTP no longer sets a ten-second deadline per pool wait or setup stage.
+In Rust, apply `TimeoutLayer::new().with_timeout(limit).with_io_timeout(limit)`
+with a `Duration` that covers the whole call, including checkout and setup.
+For retries, apply `RetryLayer` after the timeout layer so each attempt gets
+its own deadline. Without a timeout, a stalled call may wait indefinitely.
+
 ## Consolidate S3 providers in 0.61
 
 Replace the following standalone schemes, `services-<scheme>` features,

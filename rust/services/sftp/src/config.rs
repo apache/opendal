@@ -17,13 +17,11 @@
 
 use std::collections::HashMap;
 use std::fmt::Debug;
-use std::time::Duration;
 
 use opendal_core::Error;
 use opendal_core::ErrorKind;
 use opendal_core::raw::ConfigDeserializer;
 use opendal_core::raw::RedactedEndpoint;
-use opendal_core::raw::serde_option_duration;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -46,12 +44,6 @@ pub struct SftpConfig {
     pub password: Option<String>,
     /// known_hosts_strategy of this backend
     pub known_hosts_strategy: Option<String>,
-    /// Time limit for waiting for an SFTP connection pool slot. Defaults to 10 seconds. Zero disables the limit.
-    #[serde(default, with = "serde_option_duration")]
-    pub acquire_timeout: Option<Duration>,
-    /// Time limit for each SFTP connection setup stage and each pooled connection health check. Defaults to 10 seconds. Zero disables the limit.
-    #[serde(default, with = "serde_option_duration")]
-    pub connect_timeout: Option<Duration>,
 }
 
 impl Debug for SftpConfig {
@@ -152,51 +144,6 @@ mod tests {
     }
 
     #[test]
-    fn from_uri_applies_timeout_overrides() {
-        let uri = OperatorUri::new(
-            "sftp://host",
-            [
-                ("acquire_timeout".to_string(), "0s".to_string()),
-                ("connect_timeout".to_string(), "500ms".to_string()),
-            ],
-        )
-        .unwrap();
-
-        let cfg = SftpConfig::from_uri(&uri).unwrap();
-        assert_eq!(cfg.acquire_timeout, Some(Duration::ZERO));
-        assert_eq!(cfg.connect_timeout, Some(Duration::from_millis(500)));
-    }
-
-    #[test]
-    fn config_rejects_malformed_timeouts() {
-        use opendal_core::ErrorKind;
-
-        for field in ["acquire_timeout", "connect_timeout"] {
-            let error = SftpConfig::from_iter([(field.to_string(), "invalid".to_string())])
-                .expect_err("malformed duration");
-            assert_eq!(error.kind(), ErrorKind::ConfigInvalid);
-        }
-    }
-
-    #[test]
-    fn config_rejects_negative_timeouts() {
-        use std::error::Error as _;
-
-        for field in ["acquire_timeout", "connect_timeout"] {
-            let error = SftpConfig::from_iter([(field.to_string(), "-1s".to_string())])
-                .expect_err("negative timeout");
-            assert_eq!(error.kind(), ErrorKind::ConfigInvalid);
-            assert!(
-                error
-                    .source()
-                    .unwrap()
-                    .to_string()
-                    .contains("negative duration")
-            );
-        }
-    }
-
-    #[test]
     fn from_uri_applies_connection_overrides() {
         let uri = OperatorUri::new(
             "sftp://host",
@@ -225,6 +172,8 @@ mod tests {
                     "/tmp/sftp-control".to_string(),
                 ),
                 ("enable_copy".to_string(), "not-a-bool".to_string()),
+                ("acquire_timeout".to_string(), "invalid".to_string()),
+                ("connect_timeout".to_string(), "invalid".to_string()),
             ],
         )
         .unwrap();

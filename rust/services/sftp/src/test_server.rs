@@ -31,8 +31,8 @@ use russh::ChannelId;
 use russh::keys::PrivateKey;
 use russh::server::{Auth, ChannelOpenHandle, Msg, Session, VerifiedPublicKey};
 use russh_sftp::protocol::{
-    Attrs, File, FileAttributes, FileMode, Handle, Name, OpenFlags, SftpHandle, SftpString, Status,
-    StatusCode, Version,
+    Attrs, Data, File, FileAttributes, FileMode, Handle, Name, OpenFlags, SftpHandle, SftpString,
+    Status, StatusCode, Version,
 };
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
@@ -49,7 +49,6 @@ pub const TEST_PASSWORD: &str = "sftp-fixture-password";
 pub struct ControlledReaddir {
     pub started: Notify,
     pub release: Notify,
-    pub reply_ready: Notify,
 }
 
 /// Replies that the SFTP subsystem gives instead of the normal ones.
@@ -61,11 +60,9 @@ pub struct Faults {
     pub fail_write: Option<usize>,
     pub fail_close: bool,
     pub stall_open: bool,
-    /// The delay before the reply to `readdir`, which carries one entry.
-    pub readdir_delay: Option<Duration>,
     pub controlled_readdir: Option<Arc<ControlledReaddir>>,
-    pub stall_readdir: bool,
     pub stall_close: bool,
+    pub close_started: Option<Arc<Notify>>,
 }
 
 #[derive(Default)]
@@ -137,7 +134,7 @@ impl TestServer {
         format!("127.0.0.1:{}", self.port)
     }
 
-    pub fn core(&self, connect_timeout: Option<Duration>) -> SftpCore {
+    pub fn core(&self) -> SftpCore {
         SftpCore::new(
             ServiceInfo::new("sftp", "", ""),
             Capability::default(),
@@ -147,10 +144,8 @@ impl TestServer {
                 user: "test".to_string(),
                 authentication: Authentication::PublicKey(Some(self.key_path.clone())),
                 host_keys: HostKeyVerifier::new(KnownHostsStrategy::Accept),
-                connect_timeout,
                 handshakes: Semaphore::new(MAX_CONCURRENT_HANDSHAKES),
             },
-            None,
         )
     }
 }
@@ -268,6 +263,25 @@ impl russh_sftp::server::Handler for MemorySftp {
         })
     }
 
+    async fn read(
+        &mut self,
+        id: u32,
+        _: SftpHandle,
+        offset: u64,
+        len: u32,
+    ) -> std::result::Result<Data, Self::Error> {
+        let state = self.state.lock().unwrap();
+        let data = state
+            .file
+            .get(offset as usize..)
+            .filter(|bytes| !bytes.is_empty())
+            .ok_or(StatusCode::Eof)?;
+        Ok(Data {
+            id,
+            data: data[..data.len().min(len as usize)].to_vec(),
+        })
+    }
+
     async fn opendir(
         &mut self,
         id: u32,
@@ -280,41 +294,27 @@ impl russh_sftp::server::Handler for MemorySftp {
     }
 
     async fn readdir(&mut self, id: u32, _: SftpHandle) -> std::result::Result<Name, Self::Error> {
-        let (stall, delay, controlled, first) = {
+        let controlled = {
             let mut state = self.state.lock().unwrap();
             state.readdirs += 1;
-            (
-                state.faults.stall_readdir,
-                state.faults.readdir_delay,
-                state.faults.controlled_readdir.clone(),
-                state.readdirs == 1,
-            )
+            if state.readdirs > 1 {
+                return Err(StatusCode::Eof);
+            }
+            state
+                .faults
+                .controlled_readdir
+                .clone()
+                .ok_or(StatusCode::Eof)?
         };
-        if stall {
-            std::future::pending::<()>().await;
-        }
-        if !first {
-            return Err(StatusCode::Eof);
-        }
-        if let Some(controlled) = &controlled {
-            controlled.started.notify_one();
-            controlled.release.notified().await;
-        } else if let Some(delay) = delay {
-            tokio::time::sleep(delay).await;
-        } else {
-            return Err(StatusCode::Eof);
-        }
+        controlled.started.notify_one();
+        controlled.release.notified().await;
         let mut attrs = FileAttributes::empty();
         attrs.set_type(FileMode::REG);
         attrs.size = Some(1);
-        let reply = Name {
+        Ok(Name {
             id,
             files: vec![File::new("a", attrs)],
-        };
-        if let Some(controlled) = controlled {
-            controlled.reply_ready.notify_one();
-        }
-        Ok(reply)
+        })
     }
 
     async fn write(
@@ -340,6 +340,9 @@ impl russh_sftp::server::Handler for MemorySftp {
     async fn close(&mut self, id: u32, _: SftpHandle) -> std::result::Result<Status, Self::Error> {
         let (stall, fail) = {
             let state = self.state.lock().unwrap();
+            if let Some(started) = &state.faults.close_started {
+                started.notify_one();
+            }
             (state.faults.stall_close, state.faults.fail_close)
         };
         if stall {

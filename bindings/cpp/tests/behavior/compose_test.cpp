@@ -76,8 +76,7 @@ class ComposeBehaviorTest : public OpenDALTest {
 // Test composing ordered (including repeated) source objects into a target.
 OPENDAL_TEST_F(ComposeBehaviorTest, ComposeOrderedSources) {
   if (!capability_.compose || !capability_.read || !supports_write()) {
-    GTEST_SKIP() << "Compose operations not supported by service: "
-                 << TestConfig::instance().service_name();
+    GTEST_SKIP() << "Compose operations not supported";
   }
 
   ScopedComposeTestCleanup cleanup(op_);
@@ -103,9 +102,7 @@ OPENDAL_TEST_F(ComposeBehaviorTest, ComposeOrderedSources) {
 OPENDAL_TEST_F(ComposeBehaviorTest, ComposeWithIfNotExists) {
   if (!capability_.compose || !capability_.compose_with_if_not_exists ||
       !capability_.read || !supports_write()) {
-    GTEST_SKIP() << "Conditional compose (if_not_exists) not supported by "
-                    "service: "
-                 << TestConfig::instance().service_name();
+    GTEST_SKIP() << "Conditional compose (if_not_exists) not supported";
   }
 
   ScopedComposeTestCleanup cleanup(op_);
@@ -133,9 +130,7 @@ OPENDAL_TEST_F(ComposeBehaviorTest, ComposeWithDestinationIfNotChanged) {
       !capability_.stat ||
       (!capability_.compose_with_if_version_match &&
        !capability_.compose_with_if_match)) {
-    GTEST_SKIP() << "Conditional compose (if_not_changed) not supported by "
-                    "service: "
-                 << TestConfig::instance().service_name();
+    GTEST_SKIP() << "Conditional compose (if_not_changed) not supported";
   }
 
   ScopedComposeTestCleanup cleanup(op_);
@@ -178,8 +173,7 @@ OPENDAL_TEST_F(ComposeBehaviorTest, ComposeSourcesWithIfNotChanged) {
       !capability_.stat ||
       (!capability_.compose_with_source_version &&
        !capability_.compose_with_source_if_match)) {
-    GTEST_SKIP() << "Source-conditioned compose not supported by service: "
-                 << TestConfig::instance().service_name();
+    GTEST_SKIP() << "Source-conditioned compose not supported";
   }
 
   ScopedComposeTestCleanup cleanup(op_);

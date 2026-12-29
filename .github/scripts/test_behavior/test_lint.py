@@ -184,6 +184,29 @@ func testCase() {
             )
         ])
 
+    def test_cpp_guards(self):
+        source = '''
+        OPENDAL_TEST_F(ListBehaviorTest, Bad) {
+            if (TestConfig::instance().service_name() == "cos" ||
+                op.Info().Scheme() == FS_SCHEME || is_service("ftp") || IsCos()) return
+                ;
+            if (std::getenv("OPENDAL_TEST_SWITCH")) WaitForCosVisibility(dir);
+            std::this_thread::sleep_for(250ms);
+        }
+        OPENDAL_TEST_F(ListBehaviorTest, Good) {
+            // return; WaitForCosVisibility(dir);
+            OPENDAL_SKIP_IF_UNSUPPORTED_LIST();
+            if (!capability_.stat) GTEST_SKIP();
+            EXPECT_EQ(op_.Read(path), "scheme");
+        }'''
+        self.assertCountEqual(
+            lint.cpp_sites(source),
+            [("ListBehaviorTest.Bad", kind) for kind in (
+                "TestConfig", "service_name", "cos", "Scheme", "FS_SCHEME", "is_service", "ftp", "IsCos",
+                "return;", "getenv", "OPENDAL_TEST_SWITCH", "WaitForCosVisibility", "sleep_for",
+            )],
+        )
+
     def test_multiline_guards(self):
         source = '''
         fn case() {

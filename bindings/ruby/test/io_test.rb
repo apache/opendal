@@ -17,7 +17,6 @@
 
 # frozen_string_literal: true
 
-require "English"
 require "test_helper"
 require "tmpdir"
 
@@ -768,7 +767,7 @@ class IOTest < ActiveSupport::TestCase
     assert_equal "a12bc!", File.read("#{@root}/sample_write")
   end
 
-  test "#<<, #putc, #puts, #print, and #printf write formatted output" do
+  test "#<<, #putc, #puts, and #printf write formatted output" do
     res = (@io_write << "hi" << " " << 7)
     assert_same @io_write, res
     assert_equal "éx", @io_write.putc("éx")
@@ -781,11 +780,10 @@ class IOTest < ActiveSupport::TestCase
     cyclic = ["x"]
     cyclic << cyclic
     assert_nil @io_write.puts(["a", "b\n", cyclic], "")
-    assert_nil @io_write.print(nil, 1, "z")
     assert_nil @io_write.printf("=%03d", 5)
     @io_write.close
 
-    assert_equal "hi 7éAB\n\na\nb\nx\n[...]\n\n1z=005".b, File.binread("#{@root}/sample_write")
+    assert_equal "hi 7éAB\n\na\nb\nx\n[...]\n\n=005".b, File.binread("#{@root}/sample_write")
   end
 
   test "default and binary modes report Ruby IO encodings and reject explicit encodings or conversion options" do
@@ -891,76 +889,13 @@ class IOTest < ActiveSupport::TestCase
     end
   end
 
-  test "Ruby IO globals ($. and $_ and $, and $\\) match Ruby File" do
-    File.binwrite("#{@root}/globals_in", "l1\nl2\nl3\n")
-    $. = 99
-    $_ = "initial"
-
-    @op.open("globals_in", "r") do |io|
-      assert_equal "l1\n", io.gets
-      assert_equal 1, io.lineno
-      assert_equal 1, $.
-      assert_equal "l1\n", $_
-
-      assert_equal "l2\n", io.readline
-      assert_equal 2, io.lineno
-      assert_equal 2, $.
-      assert_equal "l2\n", $_
-
-      io.lineno = 10
-      assert_equal 10, io.lineno
-      assert_equal 2, $.
-
-      assert_equal "l3\n", io.gets
-      assert_equal 11, io.lineno
-      assert_equal 11, $.
-      assert_equal "l3\n", $_
-
-      assert_nil io.gets
-      assert_nil $_
-      assert_equal 11, $.
-
-      io.rewind
-      assert_equal 0, io.lineno
-      assert_equal 11, $.
-
-      # Incomplete gets(limit) sets $_ but does not increment lineno or $.
-      assert_equal "l1", io.gets(2)
-      assert_equal 0, io.lineno
-      assert_equal 11, $.
-      assert_equal "l1", $_
-
-      # readlines and each_line update $. without overwriting $_.
-      io.rewind
-      assert_equal ["l1\n", "l2\n", "l3\n"], io.readlines
-      assert_equal 3, $.
-      assert_equal "l1", $_
-    end
-
-    # No-argument #print writes caller's $_ and honors $, and $\.
-    $_ = "from_lastline"
-    old_ofs = $OUTPUT_FIELD_SEPARATOR
-    old_ors = $OUTPUT_RECORD_SEPARATOR
-    begin
-      $OUTPUT_FIELD_SEPARATOR = ","
-      $OUTPUT_RECORD_SEPARATOR = "!"
-      @op.open("globals_out", "w") do |io|
-        io.print
-        io.print("a", "b")
-      end
-      assert_equal "from_lastline!a,b!", File.read("#{@root}/globals_out")
-    ensure
-      $OUTPUT_FIELD_SEPARATOR = old_ofs
-      $OUTPUT_RECORD_SEPARATOR = old_ors
-    end
-  end
-
   test "seeded differential check against Ruby File on fs backend" do
     seed = 2026
     rnd = Random.new(seed)
     alphabet = [97, 98, 99, 10, 13, 0, 195, 169, 226, 130, 255]
     rel_path = "diff_sample"
     full_path = File.join(@root, rel_path)
+    seek_cur_discards_pushback = Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("3.4")
 
     with_default_encodings(Encoding::UTF_8) do
       100.times do |i|
@@ -1004,15 +939,26 @@ class IOTest < ActiveSupport::TestCase
 
         push = Array.new(rnd.rand(1..4)) { [65, 66, 67, 10].sample(random: rnd) }.pack("C*")
         read_len = rnd.rand(0..data.bytesize)
-        # Use positive seek_delta because Ruby 3.3 treated seek(0, SEEK_CUR) as a
-        # no-op without discarding pushback (fixed in Ruby 3.4+).
-        seek_delta = rnd.rand(1..data.bytesize)
-        check.call(:pushback_pos_and_seek, "rb") do |io|
+        seek_target = rnd.rand(0..data.bytesize)
+        check.call(:pushback_pos_and_seek_set, "rb") do |io|
           io.read(read_len)
           io.ungetbyte(push)
           pos_after_unget = io.pos
-          io.seek(seek_delta, IO::SEEK_CUR)
+          io.seek(seek_target, IO::SEEK_SET)
           [pos_after_unget, io.pos, io.read]
+        end
+
+        # Ruby 3.3's File#seek(n, SEEK_CUR) advanced within the ungetbyte buffer instead of
+        # discarding pushback and seeking relative to the underlying offset (changed in Ruby 3.4+).
+        if seek_cur_discards_pushback
+          seek_delta = rnd.rand(1..data.bytesize)
+          check.call(:pushback_pos_and_seek_cur, "rb") do |io|
+            io.read(read_len)
+            io.ungetbyte(push)
+            pos_after_unget = io.pos
+            io.seek(seek_delta, IO::SEEK_CUR)
+            [pos_after_unget, io.pos, io.read]
+          end
         end
       end
     end

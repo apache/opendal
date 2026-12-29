@@ -33,9 +33,7 @@ doc = false
 name = "opendal_ruby"
 
 [dependencies]
-# TODO(magnus 0.10): drop the `"rb-sys"` feature once `Ruby::gv_get`, `Ruby::gv_set`,
-# `Ruby::lastline_get`, and `Ruby::lastline_set` are released.
-magnus = { version = "0.9", features = ["bytes", "io", "rb-sys"] }
+magnus = { version = "0.9", features = ["bytes", "io"] }
 # 1. we don't use published core but a local copy
 # 2. for a source release, this path must be the local "./core".
 #   we set it via rake copy_core. Read more in:

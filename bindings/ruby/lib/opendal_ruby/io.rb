@@ -17,14 +17,11 @@
 
 # frozen_string_literal: true
 
-require "English"
-
 module OpenDal
   class IO
     # Reads all remaining lines from the stream into an array.
     #
-    # Accepts the same arguments as {#gets}. Updates {#lineno} and `$.` on completed
-    # records without modifying `$_`.
+    # Accepts the same arguments as {#gets} and updates {#lineno} on completed records.
     #
     # @param chomp [Boolean] strip the trailing record separator when true
     # @raise [ArgumentError] when `limit` is `0`
@@ -43,8 +40,7 @@ module OpenDal
 
     # Yields each line from the stream, or returns an `Enumerator` when no block is given.
     #
-    # Accepts the same arguments as {#gets}. Updates {#lineno} and `$.` on completed
-    # records without modifying `$_`.
+    # Accepts the same arguments as {#gets} and updates {#lineno} on completed records.
     #
     # @param chomp [Boolean] strip the trailing record separator when true
     # @raise [ArgumentError] when `limit` is `0`
@@ -171,17 +167,17 @@ module OpenDal
     def parse_gets_args(args)
       case args.length
       when 0
-        [$INPUT_RECORD_SEPARATOR, nil]
+        ["\n", nil]
       when 1
         arg = args[0]
         if arg.nil?
           [nil, nil]
         elsif arg.is_a?(Integer)
-          [$INPUT_RECORD_SEPARATOR, arg]
+          ["\n", arg]
         elsif (str = String.try_convert(arg))
           [str, nil]
         elsif (int = Integer.try_convert(arg))
-          [$INPUT_RECORD_SEPARATOR, int]
+          ["\n", int]
         else
           raise TypeError, "no implicit conversion of #{arg.class} into String"
         end

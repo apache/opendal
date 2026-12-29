@@ -1,11 +1,10 @@
 # Unreleased
 
-## `OpenDal::IO` follows Ruby `IO` default encodings and globals
+## `OpenDal::IO` follows Ruby `IO` default encodings
 
-`OpenDal::IO` now follows Ruby's `IO` default encoding and global-variable semantics instead of returning `ASCII-8BIT` unconditionally:
+`OpenDal::IO` now follows Ruby's `IO` default external encoding instead of returning `ASCII-8BIT` unconditionally:
 
 - Opening streams in text mode (`"r"`, `"w"`) now follows Ruby's default external encoding (`Encoding.default_external` for text reads; raw bytes for `"rb"`, `"wb"`, and `io.binmode`). Explicit `:ENCODING` modes and encoding conversion options are rejected with `ArgumentError` until streaming transcoding is implemented.
-- `OpenDal::IO#gets` and `#readline` update `$_` and `$.`; `#print` with no arguments writes `$_` and respects `$,` and `$\`.
 - `Operator#open` with a block closes and commits on normal completion and `break` (propagating close errors), and drops uncommitted writes on block exceptions without calling backend `abort`. Rollback is not guaranteed if writes are already visible on the backend.
 
 ## Consolidate S3 providers

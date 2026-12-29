@@ -145,6 +145,8 @@ pub enum NativeBoolDoc {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LimitValueDoc {
     pub display: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub condition: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -362,13 +364,8 @@ fn parse_declaration(
             }
             ManifestKind::Limit { slot } => {
                 debug_assert!(*slot < 6);
-                if let Some(value) = eval_limit(value, rel_path, consts)? {
-                    let display = if field == "delete_max_size" {
-                        format_with_commas(value)
-                    } else {
-                        format_bytes(value)
-                    };
-                    limits.insert(field.to_string(), LimitValueDoc { display });
+                if let Some(doc) = eval_limit(field, value, rel_path, consts)? {
+                    limits.insert(field.to_string(), doc);
                 }
             }
             ManifestKind::Derived { .. } => bail!(
@@ -705,21 +702,47 @@ fn describe_bool_condition(expr: &Expr, rel_path: &str) -> Result<String> {
     }
 }
 
-fn eval_limit(expr: &Expr, rel_path: &str, consts: &[ConstDef]) -> Result<Option<u64>> {
-    match strip_parens(expr) {
-        Expr::Path(ExprPath { path, .. }) if path.is_ident("None") => Ok(None),
+fn eval_limit(
+    field: &str,
+    expr: &Expr,
+    rel_path: &str,
+    consts: &[ConstDef],
+) -> Result<Option<LimitValueDoc>> {
+    let (value, condition) = match strip_parens(expr) {
+        Expr::Path(ExprPath { path, .. }) if path.is_ident("None") => return Ok(None),
         Expr::Call(ExprCall { func, args, .. })
             if args.len() == 1
                 && matches!(strip_parens(func), Expr::Path(ExprPath { path, .. }) if path.is_ident("Some")) =>
         {
-            let value = eval_u64_expr(&args[0], rel_path, consts, &mut HashSet::new())?;
-            Ok((value != 0).then_some(value))
+            (&args[0], None)
+        }
+        Expr::MethodCall(call)
+            if rel_path == "rust/services/hf/src/backend.rs"
+                && field == "delete_max_size"
+                && call.method == "then_some"
+                && call.args.len() == 1
+                && *strip_parens(&call.receiver) == syn::parse_quote!(repo.is_bucket()) =>
+        {
+            (
+                &call.args[0],
+                Some("Buckets only. Git-backed repositories delete each path individually."),
+            )
         }
         _ => bail!(
-            "{}: expected `Some(value)` or `None` for the limit",
+            "{}: unsupported capability limit expression",
             loc(rel_path, expr.span())
         ),
+    };
+    let value = eval_u64_expr(value, rel_path, consts, &mut HashSet::new())?;
+    if value == 0 {
+        return Ok(None);
     }
+    let display = if field == "delete_max_size" {
+        format_with_commas(value)
+    } else {
+        format_bytes(value)
+    };
+    Ok(Some(LimitValueDoc { display, condition }))
 }
 
 fn eval_u64_expr(
@@ -969,6 +992,17 @@ mod tests {
             );
         }
 
+        let hf = out.services.iter().find(|s| s.scheme == "hf").unwrap();
+        assert_eq!(
+            hf.limits.get("delete_max_size"),
+            Some(&LimitValueDoc {
+                display: "100".to_string(),
+                condition: Some(
+                    "Buckets only. Git-backed repositories delete each path individually."
+                ),
+            })
+        );
+
         let s3 = out.services.iter().find(|s| s.scheme == "s3").unwrap();
         assert_eq!(s3.native.get("read"), Some(&NativeBoolDoc::Supported(true)));
         assert_eq!(
@@ -1034,18 +1068,21 @@ mod tests {
             s3.limits.get("write_multi_min_size"),
             Some(&LimitValueDoc {
                 display: "5 MiB".to_string(),
+                condition: None,
             })
         );
         assert_eq!(
             s3.limits.get("write_multi_max_size"),
             Some(&LimitValueDoc {
                 display: "5 GiB".to_string(),
+                condition: None,
             })
         );
         assert_eq!(
             s3.limits.get("write_total_max_size"),
             Some(&LimitValueDoc {
                 display: "50,000 GiB".to_string(),
+                condition: None,
             })
         );
         assert_eq!(
@@ -1103,6 +1140,7 @@ mod tests {
             gcs.limits.get("copy_multi_max_size"),
             Some(&LimitValueDoc {
                 display: "~8 EiB".to_string(),
+                condition: None,
             })
         );
 
@@ -1115,6 +1153,7 @@ mod tests {
             onedrive.limits.get("write_total_max_size"),
             Some(&LimitValueDoc {
                 display: "250 GiB".to_string(),
+                condition: None,
             })
         );
 
@@ -1169,12 +1208,28 @@ mod tests {
     }
 
     #[test]
+    fn test_rejects_unknown_delete_limit_condition() {
+        let expr = syn::parse_str("repo.is_git().then_some(100)").unwrap();
+        let err = eval_limit(
+            "delete_max_size",
+            &expr,
+            "rust/services/hf/src/backend.rs",
+            &[],
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("unsupported capability limit expression")
+        );
+    }
+
+    #[test]
     fn test_rejects_ambiguous_limit_constants() {
         let file = syn::parse_file("const LIMIT: usize = 10;\nconst LIMIT: u64 = 20;\n").unwrap();
         let mut consts = Vec::new();
         collect_consts_in_items(&file.items, "core.rs", &mut consts).unwrap();
         let expr = syn::parse_str("Some(LIMIT as u64)").unwrap();
-        let err = eval_limit(&expr, "backend.rs", &consts).unwrap_err();
+        let err = eval_limit("delete_max_size", &expr, "backend.rs", &consts).unwrap_err();
         assert!(err.to_string().contains("backend.rs:1"));
         assert!(
             err.to_string()

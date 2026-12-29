@@ -94,6 +94,31 @@ class BehaviorLintTest(unittest.TestCase):
                 self.assertTrue(any("other" in error for error in errors))
                 self.assertTrue(any("stale" in error for error in errors))
 
+    def test_c_guards(self):
+        source = '''
+static bool backend(const opendal_test_context* ctx) {
+    return strcmp(ctx->config->scheme, "fs") == 0;
+}
+void test_case(opendal_test_context* ctx)
+{
+    if (is_b2(ctx) || opendal_operator_info_get_scheme(info)) return;
+    if (getenv("OPENDAL_TEST_SWITCH")) std::this_thread::sleep_for(delay);
+    if (setup_value("OPENDAL_S3_PROVIDER")) usleep(10);
+}
+void test_portable(opendal_test_context* ctx) {
+    // sleep(1); return;
+    OPENDAL_ASSERT(opendal_capability_has(&cap, OPENDAL_CAP_LIST), "list");
+    OPENDAL_ASSERT(is_file(meta), "file");
+}
+'''
+        self.assertCountEqual(
+            lint.c_sites(source),
+            [("backend", "scheme")] + [("test_case", kind) for kind in (
+                "is_b2", "opendal_operator_info_get_scheme", "return", "getenv",
+                "OPENDAL_TEST_SWITCH", "sleep_for", "setup_value", "OPENDAL_S3_PROVIDER", "usleep",
+            )],
+        )
+
     def test_python_guards(self):
         source = '''
 # OPENDAL_TEST_COMMENT

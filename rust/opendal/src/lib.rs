@@ -28,18 +28,16 @@ pub extern crate opendal_testkit as tests;
 
 /// Install the process-wide defaults provided by the facade crate.
 ///
-/// The first call runs [`init_default_registry`], calls
-/// [`install_default_runtime`] to install the enabled Tokio executor and
-/// reqwest HTTP transport, then registers the `http` context factory if a
-/// `http-transport-reqwest*` feature is enabled. Later calls leave the
-/// installed defaults and factories in place.
+/// The first call runs [`init_default_registry`], installs the Tokio executor
+/// if `executors-tokio` is enabled, then installs the reqwest transport and
+/// registers the `http` context factory if a `http-transport-reqwest*` feature
+/// is enabled. Later calls leave the installed defaults and factories in place.
 ///
 /// The first installed executor and the first installed HTTP transport each
 /// stay in effect as process-wide defaults. Applications that supply their own
 /// can disable `auto-register-services` and install them first with
 /// [`Executor::install_default`] and [`HttpTransporter::install_default`].
 /// They can then call this function to install the remaining facade defaults,
-/// call [`install_default_runtime`] for runtime defaults without the registry,
 /// or call [`init_default_registry`] for services and layers alone.
 ///
 /// Registration of the reqwest `http` context factory replaces an earlier
@@ -53,15 +51,32 @@ pub extern crate opendal_testkit as tests;
 /// call it explicitly to make these defaults available before constructing
 /// operators with [`Operator::from_uri`] or [`Operator::via_iter`].
 ///
-/// # Typed builders and `wasm32`
+/// # Typed builders on `wasm32`
 ///
-/// If you build operators only with typed builders ([`Operator::new`]) and do
-/// not use [`Operator::from_uri`] or [`Operator::via_iter`], call
-/// [`install_default_runtime`] instead of [`install_default`] with
-/// `auto-register-services` disabled. That installs the facade's enabled
-/// executor and HTTP transport without referencing [`OperatorRegistry`],
-/// allowing LTO to dead-code-eliminate the registry and configuration
-/// deserializers.
+/// If you build operators with [`Operator::new`], you can install the HTTP
+/// transport directly at startup without initializing the registry. This can
+/// reduce Wasm binary size. For S3, disable `opendal`'s default features and
+/// enable `services-s3`, `reqsign-rustcrypto`, and `http-transport-reqwest`.
+/// Add `opendal-http-transport-reqwest` as a direct dependency with default
+/// features disabled. The facade's `http-transport-reqwest` feature enables
+/// the adapter's `rustls` feature. Check that no dependency re-enables
+/// `auto-register-services` through Cargo feature unification.
+///
+/// ```
+/// # #[cfg(all(feature = "services-s3", feature = "http-transport-reqwest"))]
+/// # {
+/// use opendal::{HttpTransporter, Operator, services::S3};
+/// use opendal_http_transport_reqwest::ReqwestTransport;
+///
+/// HttpTransporter::install_default(ReqwestTransport::default());
+/// let op = Operator::new(S3::default().bucket("example-bucket").region("us-east-1"))?;
+/// # }
+/// # Ok::<(), opendal::Error>(())
+/// ```
+///
+/// If your operations need background tasks or timers, use
+/// [`Executor::install_default`] to install an executor that supports them.
+/// The first installation of each resource wins.
 ///
 /// Use [`install_default`] when [`Operator::from_uri`] or [`Operator::via_iter`]
 /// needs the facade to register services, configuration-driven layers, or the
@@ -72,7 +87,9 @@ pub fn install_default() {
     static DEFAULTS_INIT: std::sync::Once = std::sync::Once::new();
     DEFAULTS_INIT.call_once(|| {
         init_default_registry();
-        install_default_runtime();
+
+        #[cfg(feature = "executors-tokio")]
+        opendal_executor_tokio::install_default();
 
         #[cfg(any(
             feature = "http-transport-reqwest",
@@ -80,69 +97,11 @@ pub fn install_default() {
             feature = "http-transport-reqwest-rustls",
             feature = "http-transport-reqwest-rustls-no-provider"
         ))]
-        opendal_http_transport_reqwest::register_http_context(OperatorRegistry::get());
-    });
-}
-
-/// Install only the process-wide default runtime resources enabled on the
-/// facade crate without initializing [`OperatorRegistry`].
-///
-/// The first call installs the Tokio executor if `executors-tokio` is enabled
-/// and the reqwest HTTP transport if a `http-transport-reqwest*` feature is
-/// enabled. Later calls leave the installed defaults in place.
-///
-/// Unlike [`install_default`], this function does not call
-/// [`init_default_registry`] and does not register the `http` context factory
-/// on [`OperatorRegistry`]. Applications that construct operators with typed
-/// builders ([`Operator::new`]) and disable `auto-register-services` can call
-/// this helper so LTO can eliminate [`OperatorRegistry`] and service
-/// configuration deserializers from the binary (for example, on `wasm32`).
-///
-/// The first installed executor and the first installed HTTP transport each
-/// stay in effect as process-wide defaults. Call [`Executor::install_default`]
-/// or [`HttpTransporter::install_default`] beforehand to supply a custom
-/// default, or use [`Operator::with_context`] per operator.
-///
-/// # Examples
-///
-/// For S3 on `wasm32` or other typed-builder applications, disable `opendal`'s
-/// default features, enable `services-s3`, `reqsign-rustcrypto`, and
-/// `http-transport-reqwest` (and check that no dependency re-enables
-/// `auto-register-services` through Cargo feature unification):
-///
-/// ```
-/// # #[cfg(all(feature = "services-s3", feature = "http-transport-reqwest"))]
-/// # {
-/// use opendal::{Operator, services::S3};
-///
-/// opendal::install_default_runtime();
-/// let op = Operator::new(S3::default().bucket("example-bucket").region("us-east-1"))?;
-/// # }
-/// # Ok::<(), opendal::Error>(())
-/// ```
-pub fn install_default_runtime() {
-    #[cfg(any(
-        feature = "executors-tokio",
-        feature = "http-transport-reqwest",
-        feature = "http-transport-reqwest-native-tls",
-        feature = "http-transport-reqwest-rustls",
-        feature = "http-transport-reqwest-rustls-no-provider"
-    ))]
-    {
-        static RUNTIME_INIT: std::sync::Once = std::sync::Once::new();
-        RUNTIME_INIT.call_once(|| {
-            #[cfg(feature = "executors-tokio")]
-            opendal_executor_tokio::install_default();
-
-            #[cfg(any(
-                feature = "http-transport-reqwest",
-                feature = "http-transport-reqwest-native-tls",
-                feature = "http-transport-reqwest-rustls",
-                feature = "http-transport-reqwest-rustls-no-provider"
-            ))]
+        {
             opendal_http_transport_reqwest::install_default();
-        });
-    }
+            opendal_http_transport_reqwest::register_http_context(OperatorRegistry::get());
+        }
+    });
 }
 
 #[cfg(all(
@@ -182,11 +141,10 @@ mod default_executor_tests {
 /// across subsequent calls.
 ///
 /// Use [`install_default`] to also install the process-wide runtime defaults
-/// and the reqwest `http` context factory, or [`install_default_runtime`] to
-/// install only the runtime defaults without initializing the registry. The
-/// `auto-register-services` constructor normally calls [`install_default`]
-/// before `main`. Some linkers omit constructors from `staticlib` builds, so
-/// call it explicitly if you need those defaults in such a build.
+/// and the reqwest `http` context factory. The `auto-register-services`
+/// constructor normally calls it before `main`. Some linkers omit constructors
+/// from `staticlib` builds, so call it explicitly if you need those defaults
+/// in such a build.
 pub fn init_default_registry() {
     static DEFAULT_REGISTRY_INIT: std::sync::Once = std::sync::Once::new();
     DEFAULT_REGISTRY_INIT.call_once(|| init_default_registry_inner(OperatorRegistry::get()));

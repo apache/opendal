@@ -2707,6 +2707,7 @@ version = "0.60.0"
 dependencies = [
  "opendal",
  "opendal-core",
+ "opendal-http-transport-reqwest",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "wasm-bindgen-test",

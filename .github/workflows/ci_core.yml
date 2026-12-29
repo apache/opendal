@@ -362,9 +362,6 @@ jobs:
           cargo nextest run --locked --no-default-features \
             -p opendal --features http-transport-reqwest-rustls,layers-retry \
             --test http_context_init
-          cargo nextest run --locked --no-default-features \
-            -p opendal --features http-transport-reqwest-rustls,executors-tokio \
-            --test runtime_init
 
       - name: Test reqwest provider selection
         working-directory: rust

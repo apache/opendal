@@ -5,10 +5,9 @@
 ## Use the process-wide default
 
 The `opendal` facade enables `executors-tokio` by default. This feature makes
-`opendal::install_default_runtime()` and `opendal::install_default()` install
-Tokio as the process-wide executor. With `auto-register-services`, the facade
-calls `opendal::install_default()` before `main` on platforms that support the
-process constructor.
+`opendal::install_default()` install Tokio as the process-wide executor. With
+`auto-register-services`, the facade calls `opendal::install_default()` before
+`main` on platforms that support the process constructor.
 
 ## Construct an executor explicitly
 

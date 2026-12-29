@@ -40,12 +40,6 @@ async fn assert_custom_default(op: &Operator) -> Result<()> {
 #[tokio::test]
 async fn explicit_initialization_keeps_custom_defaults_and_registers_http_once() -> Result<()> {
     HttpTransporter::install_default(CustomDefault);
-    opendal::install_default_runtime();
-    let err = Operator::from_uri(
-        "memory:///?layers=capability_override&layer.capability_override.overrides=write_with_if_not_exists=false",
-    )
-    .unwrap_err();
-    assert_eq!(err.kind(), ErrorKind::Unsupported);
     opendal::init_default_registry();
     assert_custom_default(&Operator::from_uri("memory:///")?).await?;
     #[cfg(feature = "layers-retry")]

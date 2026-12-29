@@ -64,7 +64,6 @@ const sidebars = {
       label: 'Amazon S3',
       items: ['s3/choosing-a-client', 's3/range-reads', 's3/streaming-uploads'],
     },
-    'community-supported',
     // Divider between the shared docs and the per-language guides.
     {
       type: 'html',

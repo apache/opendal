@@ -27,7 +27,8 @@ final class PresignedRequestTests: XCTestCase {
         let operations: [(String, UInt64) throws -> PresignedRequest] = [
             { try op.blockingPresignRead($0, expiresInSeconds: $1) },
             op.blockingPresignWrite,
-            op.blockingPresignStat, op.blockingPresignDelete,
+            { try op.blockingPresignStat($0, expiresInSeconds: $1) },
+            op.blockingPresignDelete,
         ]
         for sign in operations {
             XCTAssertThrowsError(try sign("file", 60)) { error in
@@ -92,6 +93,24 @@ final class PresignedRequestTests: XCTestCase {
             XCTAssertTrue(read.uri.contains("versionId=v1"))
             XCTAssertTrue(read.uri.contains("response-cache-control=private"))
             XCTAssertTrue(read.uri.contains("response-content-disposition=attachment"))
+            let stat = try op.blockingPresignStat(
+                "a file", expiresInSeconds: 123,
+                options: .init(
+                    version: "v2", ifNoneMatch: "cached", ifModifiedSince: Date(timeIntervalSince1970: 1),
+                    overrideContentType: "text/plain", overrideCacheControl: "private",
+                    overrideContentDisposition: "attachment"
+                )
+            )
+            XCTAssertEqual(stat.method, "HEAD")
+            XCTAssertEqual(stat.headers.first { $0.name == "if-none-match" }?.value, Data("cached".utf8))
+            XCTAssertEqual(
+                stat.headers.first { $0.name == "if-modified-since" }?.value,
+                Data("Thu, 01 Jan 1970 00:00:01 GMT".utf8)
+            )
+            XCTAssertTrue(stat.uri.contains("versionId=v2"))
+            XCTAssertTrue(stat.uri.removingPercentEncoding?.contains("response-content-type=text/plain") == true)
+            XCTAssertTrue(stat.uri.contains("response-cache-control=private"))
+            XCTAssertTrue(stat.uri.contains("response-content-disposition=attachment"))
             return try [
                 op.blockingPresignRead("a file", expiresInSeconds: 123),
                 op.blockingPresignWrite("a file", expiresInSeconds: 123),

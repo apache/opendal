@@ -41,6 +41,7 @@ pub(super) fn generate(workspace: &Path) -> Result<()> {
     let directory = workspace.join("bindings/swift/OpenDAL/Sources/OpenDAL");
     for (name, source) in [
         ("ListOptions", "ListOptions"),
+        ("StatOptions", "StatOptions"),
         ("ReadOptions", "ReadOptions"),
         ("PresignReadOptions", "ReadOptions"),
     ] {
@@ -251,6 +252,60 @@ mod tests {
             "Capability.listWithDeleted",
             "OPENDAL_UNSUPPORTED",
             "OPENDAL_CONFIG_INVALID",
+        ] {
+            assert!(swift.contains(&format!("`{token}`")), "missing {token}");
+        }
+    }
+
+    #[test]
+    fn test_stat_options_surface_and_docs() {
+        let options =
+            core_options::parse(&crate::workspace_dir().join("rust/core/src/types/options.rs"))
+                .unwrap()
+                .into_iter()
+                .find(|item| item.name == "StatOptions")
+                .unwrap();
+        let swift = render("StatOptions", &options).unwrap();
+        let members: Vec<_> = swift
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("public var "))
+            .collect();
+        assert_eq!(
+            members,
+            [
+                "version: String?",
+                "ifMatch: String?",
+                "ifNoneMatch: String?",
+                "ifVersionMatch: String?",
+                "ifVersionNotMatch: String?",
+                "ifModifiedSince: Date?",
+                "ifUnmodifiedSince: Date?",
+                "overrideContentType: String?",
+                "overrideCacheControl: String?",
+                "overrideContentDisposition: String?",
+                "checksum: Bool",
+            ]
+        );
+        let docs: Vec<_> = swift
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("///"))
+            .map(str::trim_start)
+            .collect();
+        let mut expected = swift_docs(&options.doc);
+        for field in &options.fields {
+            expected.extend(swift_docs(&field.doc));
+            if field.kind == OptionKind::OptionTimestamp {
+                expected.push(String::new());
+                expected.push("Dates round to the nearest millisecond. Invalid dates fail with `OPENDAL_CONFIG_INVALID`.".into());
+            }
+        }
+        assert_eq!(docs, expected);
+        for token in [
+            "Capability.statWithIfNoneMatch",
+            "Capability.statWithIfVersionMatch",
+            "Capability.statWithIfModifiedSince",
+            "OPENDAL_CONDITION_NOT_MATCH",
+            "OPENDAL_UNSUPPORTED",
         ] {
             assert!(swift.contains(&format!("`{token}`")), "missing {token}");
         }

@@ -23,6 +23,24 @@ import { conformance, memoryRegistry, suffixConformance } from "./conformance.mj
 const invalid = { kind: "ConfigInvalid" };
 
 test("Memory conformance", () => conformance(memoryRegistry()));
+
+test("Memory reports that files can coexist with their descendants", async () => {
+  const registry = memoryRegistry();
+  for (const paths of [["file", "file/child"], ["file/child", "file"]]) {
+    const op = await registry.load("memory");
+    try {
+      for (const path of paths) {
+        await op.write(path, new Uint8Array(path.length), { maxSingleWriteBytes: 10n });
+      }
+      assert.equal((await op.stat("file")).contentLength, 4n);
+      assert.equal((await op.stat("file/child")).contentLength, 10n);
+      assert.equal(op.hints().fileAndDirCoexist, true);
+    } finally {
+      await op[Symbol.asyncDispose]();
+    }
+  }
+});
+
 test("suffix validation and response lengths", suffixConformance);
 
 test("registration validates ABI and all aliases before installing any", async () => {

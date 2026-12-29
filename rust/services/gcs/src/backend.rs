@@ -419,6 +419,7 @@ impl GcsBuilder {
             .with_compose_with_source_version(true)
             .with_list(true)
             .with_list_with_start_after(true)
+            .with_list_with_resume_token(true)
             .with_list_with_recursive(true)
             .with_list_with_versions(true)
             .with_list_with_deleted(gcs_can_list_deleted)
@@ -566,17 +567,30 @@ impl Service for GcsBackend {
 
     fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
         let core = self.core.clone();
-        let lister = if args.deleted() {
-            TwoWays::Two(GcsDeletedLister::new(core, ctx.clone(), path, args))
-        } else {
-            TwoWays::One(oio::PageLister::new(GcsListPage::new(
+        if args.deleted() {
+            // The two streams also share a set of already emitted prefixes.
+            if args.resume_token().is_some() {
+                return Err(Error::new(
+                    ErrorKind::Unsupported,
+                    "GCS cannot resume a listing that includes soft-deleted objects",
+                ));
+            }
+            return Ok(TwoWays::Two(GcsDeletedLister::new(
                 core,
                 ctx.clone(),
                 path,
                 args,
-            )))
-        };
-        Ok(lister)
+            )));
+        }
+
+        let initial = GcsListPage::cursor(args.start_after(), "");
+        let page = GcsListPage::new(core, ctx.clone(), path, args.clone());
+        Ok(TwoWays::One(oio::PageLister::from_options(
+            page,
+            initial,
+            &self.core.capability,
+            &args,
+        )?))
     }
 
     fn copy(

@@ -231,6 +231,29 @@ mod tests {
     }
 
     #[test]
+    fn test_metadata_checksum_algorithm_and_raw_digest() {
+        use od::ChecksumAlgo;
+
+        for (algo, name) in [
+            (ChecksumAlgo::Crc32c, "crc32c"),
+            (ChecksumAlgo::Crc64Nvme, "crc64nvme"),
+            (ChecksumAlgo::Crc64Ecma, "crc64ecma"),
+            (ChecksumAlgo::Md5, "md5"),
+            (ChecksumAlgo::Sha1, "sha1"),
+            (ChecksumAlgo::Sha256, "sha256"),
+        ] {
+            let digest = [0x00, 0xff, 0x80, 0x42].repeat(algo.digest_len() / 4);
+            let mut builder = od::MetadataBuilder::file(42);
+            builder.checksum(od::Checksum::new(algo, digest.clone()));
+
+            let metadata: metadata_ffi::Metadata = builder.build().into();
+            assert!(metadata.checksum.has_value);
+            assert_eq!(metadata.checksum.algorithm, name);
+            assert_eq!(metadata.checksum.digest, digest);
+        }
+    }
+
+    #[test]
     fn test_metadata_keeps_absent_accessors_absent() {
         let metadata: metadata_ffi::Metadata = od::MetadataBuilder::dir().build().into();
 
@@ -238,5 +261,6 @@ mod tests {
         assert!(!metadata.is_current.has_value);
         assert!(!metadata.content_language.has_value);
         assert!(!metadata.user_metadata.has_value);
+        assert!(!metadata.checksum.has_value);
     }
 }

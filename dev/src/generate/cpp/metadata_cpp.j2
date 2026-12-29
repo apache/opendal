@@ -73,6 +73,15 @@ std::optional<std::unordered_map<std::string, std::string>> parse_optional(
   return user_metadata;
 }
 
+std::optional<Checksum> parse_optional(
+    const ffi::metadata::OptionalChecksum &value) {
+  if (!value.has_value) {
+    return std::nullopt;
+  }
+  return Checksum{std::string(value.algorithm),
+                  {value.digest.begin(), value.digest.end()}};
+}
+
 }  // namespace
 
 Metadata parse_metadata(const ffi::metadata::Metadata &meta) {

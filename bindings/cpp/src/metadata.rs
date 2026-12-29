@@ -56,6 +56,13 @@ pub mod ffi {
         value: Vec<HashMapValue>,
     }
 
+    #[derive(Default)]
+    struct OptionalChecksum {
+        has_value: bool,
+        algorithm: String,
+        digest: Vec<u8>,
+    }
+
     /// Metadata of an entry.
     struct Metadata {
         /// Return this entry's mode.
@@ -86,6 +93,30 @@ pub mod ffi {
         version: OptionalString,
         /// Return this entry's user metadata.
         user_metadata: OptionalUserMetadata,
+        /// Return this entry's full-file checksum, if available.
+        checksum: OptionalChecksum,
+    }
+}
+
+impl From<Option<opendal::Checksum>> for ffi::OptionalChecksum {
+    fn from(checksum: Option<opendal::Checksum>) -> Self {
+        let Some(checksum) = checksum else {
+            return Self::default();
+        };
+        let algorithm = match checksum.algo {
+            opendal::ChecksumAlgo::Crc32c => "crc32c",
+            opendal::ChecksumAlgo::Crc64Nvme => "crc64nvme",
+            opendal::ChecksumAlgo::Crc64Ecma => "crc64ecma",
+            opendal::ChecksumAlgo::Md5 => "md5",
+            opendal::ChecksumAlgo::Sha1 => "sha1",
+            opendal::ChecksumAlgo::Sha256 => "sha256",
+            _ => return Self::default(),
+        };
+        Self {
+            has_value: true,
+            algorithm: algorithm.to_owned(),
+            digest: checksum.value,
+        }
     }
 }
 
@@ -106,6 +137,7 @@ impl From<opendal::Metadata> for ffi::Metadata {
             content_disposition: meta.content_disposition().into(),
             version: meta.version().into(),
             user_metadata: meta.user_metadata().into(),
+            checksum: meta.checksum().into(),
         }
     }
 }

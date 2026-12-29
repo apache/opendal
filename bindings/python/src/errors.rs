@@ -169,3 +169,97 @@ pub fn format_pyerr_from_write_error(err: ocore::Error) -> PyErr {
         _ => PyIOError::new_err(err.to_string()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use pyo3::Python;
+    use pyo3::types::PyAnyMethods;
+
+    use super::*;
+
+    #[test]
+    fn test_format_pyerr_maps_all_error_kinds() {
+        Python::initialize();
+        Python::attach(|py| {
+            let cases = [
+                (ocore::ErrorKind::Unexpected, py.get_type::<Unexpected>()),
+                (ocore::ErrorKind::Unsupported, py.get_type::<Unsupported>()),
+                (
+                    ocore::ErrorKind::ConfigInvalid,
+                    py.get_type::<ConfigInvalid>(),
+                ),
+                (ocore::ErrorKind::NotFound, py.get_type::<NotFound>()),
+                (
+                    ocore::ErrorKind::PermissionDenied,
+                    py.get_type::<PermissionDenied>(),
+                ),
+                (
+                    ocore::ErrorKind::IsADirectory,
+                    py.get_type::<IsADirectory>(),
+                ),
+                (
+                    ocore::ErrorKind::NotADirectory,
+                    py.get_type::<NotADirectory>(),
+                ),
+                (
+                    ocore::ErrorKind::AlreadyExists,
+                    py.get_type::<AlreadyExists>(),
+                ),
+                (ocore::ErrorKind::IsSameFile, py.get_type::<IsSameFile>()),
+                (
+                    ocore::ErrorKind::ConditionNotMatch,
+                    py.get_type::<ConditionNotMatch>(),
+                ),
+                (ocore::ErrorKind::RateLimited, py.get_type::<RateLimited>()),
+                (
+                    ocore::ErrorKind::RangeNotSatisfied,
+                    py.get_type::<RangeNotSatisfied>(),
+                ),
+                (ocore::ErrorKind::Conflict, py.get_type::<Conflict>()),
+                (
+                    ocore::ErrorKind::ChecksumMismatch,
+                    py.get_type::<ChecksumMismatch>(),
+                ),
+            ];
+
+            for (kind, expected_ty) in cases {
+                let pyerr = format_pyerr(ocore::Error::new(kind, "boom"));
+                assert!(
+                    pyerr.get_type(py).is(&expected_ty),
+                    "unexpected Python exception type for {kind:?}"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn test_format_pyerr_from_write_error() {
+        Python::initialize();
+        Python::attach(|py| {
+            let cond = format_pyerr_from_write_error(ocore::Error::new(
+                ocore::ErrorKind::ConditionNotMatch,
+                "etag mismatch",
+            ));
+            assert!(cond.is_instance_of::<ConditionNotMatch>(py));
+
+            let checksum = format_pyerr_from_write_error(ocore::Error::new(
+                ocore::ErrorKind::ChecksumMismatch,
+                "bad digest",
+            ));
+            assert!(checksum.is_instance_of::<ChecksumMismatch>(py));
+            assert!(checksum.is_instance_of::<PyIOError>(py));
+            let value = checksum.value(py);
+            assert_eq!(
+                value.get_type().name().unwrap().to_str().unwrap(),
+                FILE_CHECKSUM_MISMATCH_NAME
+            );
+
+            let other = format_pyerr_from_write_error(ocore::Error::new(
+                ocore::ErrorKind::NotFound,
+                "missing",
+            ));
+            assert!(other.is_instance_of::<PyIOError>(py));
+            assert!(!other.is_instance_of::<NotFound>(py));
+        });
+    }
+}

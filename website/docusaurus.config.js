@@ -183,6 +183,8 @@ const config = {
     }],
     // Generates the /services section from data/services.json.
     require.resolve("./plugins/services-docs-plugin"),
+    // Generates the /ecosystem section from data/ecosystem/*.js.
+    require.resolve("./plugins/ecosystem-docs-plugin"),
     // Supplies the Community directory and generates individual contributor profiles.
     require.resolve("./plugins/contributors-plugin"),
     require.resolve("./plugins/social-images"),
@@ -264,6 +266,11 @@ const config = {
             position: "right",
           },
           {
+            to: "/ecosystem",
+            label: "Ecosystem",
+            position: "right",
+          },
+          {
             to: "/blog",
             label: "Blog",
             position: "right",
@@ -274,50 +281,6 @@ const config = {
             position: "right",
             // also active on /community/contributors, which is not a doc
             activeBasePath: "community",
-          },
-          {
-            to: "/download",
-            label: "Download",
-            position: "right",
-          },
-          {
-            type: "dropdown",
-            label: "ASF",
-            position: "right",
-            items: [
-              {
-                label: "Foundation",
-                to: "https://www.apache.org/",
-              },
-              {
-                label: "License",
-                to: "https://www.apache.org/licenses/",
-              },
-              {
-                label: "Events",
-                to: "https://www.apache.org/events/current-event.html",
-              },
-              {
-                label: "Privacy",
-                to: "https://privacy.apache.org/policies/privacy-policy-public.html",
-              },
-              {
-                label: "Security",
-                to: "https://www.apache.org/security/",
-              },
-              {
-                label: "Sponsorship",
-                to: "https://www.apache.org/foundation/sponsorship.html",
-              },
-              {
-                label: "Thanks",
-                to: "https://www.apache.org/foundation/thanks.html",
-              },
-              {
-                label: "Code of Conduct",
-                to: "https://www.apache.org/foundation/policies/conduct.html",
-              },
-            ],
           },
           {
             href: repoAddress,
@@ -335,6 +298,47 @@ const config = {
       },
       footer: {
         style: "light",
+        links: [
+          {
+            title: "OpenDAL",
+            items: [
+              { label: "Docs", to: "/docs/" },
+              { label: "Services", to: "/services" },
+              { label: "Ecosystem", to: "/ecosystem" },
+              { label: "Blog", to: "/blog" },
+              { label: "Community", to: "/community/" },
+              { label: "Download", to: "/download" },
+            ],
+          },
+          {
+            title: "Apache Software Foundation",
+            items: [
+              { label: "Foundation", to: "https://www.apache.org/" },
+              { label: "License", to: "https://www.apache.org/licenses/" },
+              {
+                label: "Events",
+                to: "https://www.apache.org/events/current-event.html",
+              },
+              {
+                label: "Privacy",
+                to: "https://privacy.apache.org/policies/privacy-policy-public.html",
+              },
+              { label: "Security", to: "https://www.apache.org/security/" },
+              {
+                label: "Sponsorship",
+                to: "https://www.apache.org/foundation/sponsorship.html",
+              },
+              {
+                label: "Thanks",
+                to: "https://www.apache.org/foundation/thanks.html",
+              },
+              {
+                label: "Code of Conduct",
+                to: "https://www.apache.org/foundation/policies/conduct.html",
+              },
+            ],
+          },
+        ],
         logo: {
           alt: "Apache Software Foundation",
           src: "./img/asf_logo_wide.svg",

@@ -12,7 +12,7 @@ Install the Python binding from PyPI with Python 3.11 or later.
 pip install opendal
 ```
 
-For Conda packages, see [Installation](./01-overview.md#installation).
+For Conda packages, see [Installation](./01-overview.mdx#installation).
 
 ## Amazon S3
 

@@ -451,6 +451,66 @@
   color: var(--odl-fg);
 }
 
+/* ===== Ecosystem ======================================================== */
+.ecosystemGrid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--odl-border);
+  border: 1px solid var(--odl-border);
+  border-radius: var(--odl-radius-lg);
+  overflow: hidden;
+}
+.ecosystemItem {
+  display: flex;
+  background: var(--odl-surface);
+}
+.ecosystemCard {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--odl-space-3);
+  padding: clamp(1.25rem, 1rem + 1vw, 1.75rem);
+  color: inherit;
+  text-decoration: none;
+  transition: background-color var(--odl-dur) var(--odl-ease);
+}
+.ecosystemCard:hover {
+  background: var(--odl-surface-2);
+  color: inherit;
+  text-decoration: none;
+}
+.ecosystemMeta {
+  display: flex;
+  align-items: center;
+  gap: var(--odl-space-2);
+  font-family: var(--odl-font-mono);
+  font-size: var(--odl-text-xs);
+  color: var(--odl-fg-muted);
+}
+.ecosystemMeta > :last-child {
+  margin-left: auto;
+}
+.ecosystemName {
+  font-family: var(--odl-font-mono);
+  font-size: var(--odl-text-base);
+  font-weight: 600;
+  color: var(--odl-fg-strong);
+  overflow-wrap: anywhere;
+  transition: color var(--odl-dur) var(--odl-ease);
+}
+.ecosystemCard:hover .ecosystemName {
+  color: var(--odl-accent);
+}
+.ecosystemSummary {
+  font-size: var(--odl-text-sm);
+  line-height: var(--odl-leading-normal);
+  color: var(--odl-fg-muted);
+}
+
 /* ===== Final CTA ======================================================== */
 .finalCta {
   background: var(--odl-surface);
@@ -526,6 +586,9 @@
   .serviceGroups {
     grid-template-columns: repeat(2, 1fr);
   }
+  .ecosystemGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .heroAside {
     order: 2;
     padding-top: 0;
@@ -549,6 +612,9 @@
   }
   .serviceGroups {
     grid-template-columns: 1fr;
+  }
+  .ecosystemGrid {
+    grid-template-columns: minmax(0, 1fr);
   }
   .logoWall {
     grid-template-columns: repeat(2, minmax(0, 1fr));

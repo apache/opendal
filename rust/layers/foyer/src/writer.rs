@@ -93,6 +93,15 @@ impl<W: oio::Write> oio::Write for Writer<W> {
         Ok(())
     }
 
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.w.resume_token()
+    }
+
+    async fn resume(&mut self) -> Result<u64> {
+        self.evict_only = true;
+        self.w.resume().await
+    }
+
     async fn write_source(
         &mut self,
         reader: opendal_core::Reader,

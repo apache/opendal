@@ -1236,6 +1236,10 @@ impl S3Builder {
         // S3 CreateMultipartUpload does not support MD5 checksum_algorithm;
         // only single-shot PutObject supports Content-MD5.
         let s3_write_can_multi = !matches!(checksum_algorithm, Some(ChecksumAlgorithm::Md5));
+        let s3_can_resume_write = scheme == S3_SCHEME
+            && config.provider.is_none()
+            && !is_s3_express
+            && s3_write_can_multi;
         let s3_can_resume_list = scheme == S3_SCHEME && config.provider.is_none() && !is_s3_express;
         let s3_can_checksum = if is_s3_express {
             scheme == S3_SCHEME && !config.skip_signature
@@ -1265,6 +1269,7 @@ impl S3Builder {
             .with_create_dir(true)
             .with_write_can_empty(true)
             .with_write_can_multi(s3_write_can_multi)
+            .with_write_with_resume_token(s3_can_resume_write)
             .with_write_can_append(true)
             .with_write_can_copy_from(checksum_algorithm.is_none())
             .with_write_with_if_match(true)

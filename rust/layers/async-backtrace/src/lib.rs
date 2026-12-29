@@ -272,6 +272,15 @@ impl<R: oio::Write> oio::Write for AsyncBacktraceWrapper<R> {
         self.inner.write(bs).await
     }
 
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
+    #[async_backtrace::framed]
+    async fn resume(&mut self) -> Result<u64> {
+        self.inner.resume().await
+    }
+
     #[async_backtrace::framed]
     async fn write_source(
         &mut self,

@@ -1658,6 +1658,39 @@ impl S3Core {
         self.send(ctx, req).await
     }
 
+    pub(crate) async fn s3_list_parts(
+        &self,
+        ctx: &OperationContext,
+        path: &str,
+        upload_id: &str,
+        marker: Option<usize>,
+    ) -> Result<ListPartsResult> {
+        let p = build_absolute_path(&self.root, path);
+        let mut url = format!(
+            "{}/{}?uploadId={}",
+            self.endpoint,
+            percent_encode_path(&p),
+            percent_encode_path(upload_id)
+        );
+        if let Some(marker) = marker {
+            write!(url, "&part-number-marker={marker}").expect("write into string must succeed");
+        }
+        let operation = ServiceOperation("ListParts");
+        let req = self.insert_sse_headers(Request::get(&url), false);
+        let req = self
+            .insert_request_payer_header(req)
+            .extension(Operation::Write)
+            .extension(operation)
+            .body(Buffer::new())
+            .map_err(new_request_build_error)?;
+        let resp = self.send(ctx, req).await?;
+        if resp.status() != StatusCode::OK {
+            return Err(parse_error(ErrorContext::new(operation), resp));
+        }
+        de::from_reader(resp.into_body().reader())
+            .map_err(|_| Error::new(ErrorKind::Unexpected, "invalid S3 ListParts response"))
+    }
+
     /// Abort the multipart upload of a write or copy.
     pub async fn s3_abort_multipart_upload(
         &self,
@@ -1790,6 +1823,28 @@ impl S3Core {
 
         self.send(ctx, req).await
     }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub(crate) struct ListPartsResult {
+    pub is_truncated: bool,
+    pub next_part_number_marker: Option<usize>,
+    #[serde(default, rename = "Part")]
+    pub parts: Vec<ListedPart>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub(crate) struct ListedPart {
+    pub part_number: usize,
+    pub size: u64,
+    #[serde(rename = "ETag")]
+    pub etag: String,
+    #[serde(rename = "ChecksumCRC32C")]
+    pub checksum_crc32c: Option<String>,
+    #[serde(rename = "ChecksumCRC64NVME")]
+    pub checksum_crc64nvme: Option<String>,
 }
 
 /// Result of CreateMultipartUpload
@@ -2658,7 +2713,7 @@ pub fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
         .map(|s3_err| (format!("{s3_err:?}"), Some(s3_err)))
         .unwrap_or_else(|_| (String::from_utf8_lossy(&body.to_bytes()).into_owned(), None));
 
-    if let Some(s3_err) = s3_err
+    if let Some(s3_err) = &s3_err
         && !s3_err.code.is_empty()
     {
         if let Some(classification) = parse_s3_error_code(ctx, s3_err.code.as_str()) {
@@ -2669,7 +2724,24 @@ pub fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
     }
 
     // Listing errors may echo cursor values in XML or in a non-XML body.
-    let message = if ctx.redact_message {
+    // Multipart errors can echo the session ID in the message or resource.
+    let message = if matches!(
+        ctx.service_operation.0,
+        "ListParts"
+            | "UploadPart"
+            | "UploadPartCopy"
+            | "CompleteMultipartUpload"
+            | "AbortMultipartUpload"
+            | "CreateMultipartUpload"
+    ) {
+        match s3_err.as_ref().map(|err| err.code.as_str()) {
+            Some("NoSuchUpload") => "NoSuchUpload",
+            Some("BadDigest") => "BadDigest",
+            Some("XAmzContentChecksumMismatch") => "XAmzContentChecksumMismatch",
+            _ => "S3 multipart request failed",
+        }
+        .to_owned()
+    } else if ctx.redact_message {
         "S3 listing failed".to_owned()
     } else {
         message
@@ -2696,9 +2768,10 @@ pub fn parse_s3_error_code(ctx: ErrorContext, code: &str) -> Option<(ErrorKind, 
         // a config invalid error, and it's not retryable from OpenDAL.
         "NoSuchBucket" => Some((ErrorKind::ConfigInvalid, false)),
         "NoSuchKey" => Some((ErrorKind::NotFound, false)),
-        // On CompleteMultipartUpload, NoSuchUpload means the upload session no
-        // longer exists rather than a missing target key, so it must not map to
-        // NotFound or be rewritten to ConditionNotMatch under if_match.
+        "NoSuchUpload" if ctx.service_operation == ServiceOperation("ListParts") => {
+            Some((ErrorKind::NotFound, false))
+        }
+        // During completion the missing session must not be mistaken for a missing target under if_match.
         "NoSuchUpload" if ctx.service_operation == ServiceOperation("CompleteMultipartUpload") => {
             Some((ErrorKind::Unexpected, false))
         }
@@ -2767,6 +2840,29 @@ mod error_tests {
                 parse_s3_error_code(ErrorContext::new(ServiceOperation("PutObject")), code),
                 Some((ErrorKind::ChecksumMismatch, false))
             );
+        }
+    }
+
+    #[test]
+    fn multipart_errors_only_expose_known_codes() {
+        for (code, message) in [
+            ("BadDigest", "BadDigest"),
+            ("XAmzContentChecksumMismatch", "XAmzContentChecksumMismatch"),
+            ("NoSuchUpload", "NoSuchUpload"),
+            ("BadDigest-secret", "S3 multipart request failed"),
+            ("SlowDown", "S3 multipart request failed"),
+        ] {
+            let body = format!(
+                "<Error><Code>{code}</Code><Message>secret</Message>\
+                 <Resource>/key?uploadId=secret</Resource></Error>"
+            );
+            let resp = Response::builder()
+                .status(400)
+                .body(Buffer::from(body))
+                .unwrap();
+            let err = parse_error(ErrorContext::new(ServiceOperation("UploadPart")), resp);
+            assert_eq!(err.message(), message, "{code}");
+            assert_eq!(err.is_temporary(), code == "SlowDown", "{code}");
         }
     }
 

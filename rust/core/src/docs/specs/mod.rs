@@ -29,6 +29,9 @@ pub mod conditional_operations {}
 #[doc = include_str!("list-resumption.md")]
 pub mod list_resumption {}
 
+#[doc = include_str!("write-resumption.md")]
+pub mod write_resumption {}
+
 /// The portable contract for owned metadata and result completion.
 #[doc = include_str!("metadata.md")]
 pub mod metadata {}

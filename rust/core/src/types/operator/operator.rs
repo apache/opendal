@@ -1064,6 +1064,18 @@ impl Operator {
                 let size = range.end.checked_sub(range.start).ok_or_else(|| {
                     Error::new(ErrorKind::ConfigInvalid, "inverted write source range")
                 })?;
+                if opts.resume_token.is_some() {
+                    if opts.append {
+                        return Err(Error::new(
+                            ErrorKind::ConfigInvalid,
+                            "append and resume_token are mutually exclusive",
+                        ));
+                    }
+                    return Err(Error::new(
+                        ErrorKind::Unsupported,
+                        "reader input cannot resume an upload",
+                    ));
+                }
                 if opts.append || opts.checksum.is_some() || cfg!(target_arch = "wasm32") {
                     return Err(Error::new(
                         ErrorKind::Unsupported,
@@ -1264,8 +1276,7 @@ impl Operator {
         let (args, opts) = OpWrite::from_options(&srv.capability(), opts)
             .map_err(|err| err.with_context("service", srv.info().scheme()))?;
         let write_context = WriteContext::new(ctx, srv, path, args, opts);
-        let w = Writer::new(write_context)?;
-        Ok(w)
+        Writer::new(write_context).await
     }
 
     /// Compose complete source objects into `to` in iteration order.

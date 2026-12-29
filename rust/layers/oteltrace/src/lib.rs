@@ -379,6 +379,14 @@ impl<R: oio::Write> oio::Write for OtelTraceWrapper<R> {
         self.inner.write(bs).with_context(self.cx.clone()).await
     }
 
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
+    async fn resume(&mut self) -> Result<u64> {
+        self.inner.resume().with_context(self.cx.clone()).await
+    }
+
     async fn write_source(
         &mut self,
         reader: opendal_core::Reader,

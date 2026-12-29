@@ -374,6 +374,83 @@ impl S3Writer {
 }
 
 impl oio::MultipartWrite for S3Writer {
+    fn can_resume(&self) -> bool {
+        self.core.capability.write_with_resume_token()
+    }
+
+    async fn list_parts(&self) -> Result<(String, Vec<oio::MultipartPart>)> {
+        let upload_id = self
+            .op
+            .resume_token()
+            .ok_or_else(|| Error::new(ErrorKind::ConfigInvalid, "missing S3 upload session"))?;
+        let min_size = self.core.capability.write_multi_min_size().ok_or_else(|| {
+            Error::new(ErrorKind::Unsupported, "S3 multipart writes are disabled")
+        })?;
+        let algorithm = self
+            .verification
+            .as_ref()
+            .map(WriteVerification::algorithm)
+            .or(self.core.checksum_algorithm);
+        let mut parts = Vec::new();
+        let mut marker = None;
+        'pages: loop {
+            let page = self
+                .core
+                .s3_list_parts(&self.ctx, &self.path, upload_id, marker)
+                .await?;
+            for part in page.parts {
+                // A short final part cannot become an interior part after a restart.
+                if part.part_number > parts.len() + 1 || part.size < min_size {
+                    break 'pages;
+                }
+                if part.part_number != parts.len() + 1
+                    || part.part_number > 10000
+                    || part.etag.is_empty()
+                {
+                    return Err(Error::new(
+                        ErrorKind::Unexpected,
+                        "invalid S3 multipart part record",
+                    ));
+                }
+                let checksum = match algorithm {
+                    Some(ChecksumAlgorithm::Crc32c) => part.checksum_crc32c,
+                    Some(ChecksumAlgorithm::Crc64Nvme) => part.checksum_crc64nvme,
+                    _ => None,
+                };
+                if let Some(algorithm) = algorithm
+                    && checksum
+                        .as_deref()
+                        .and_then(|v| parse_s3_checksum(algorithm.checksum_algo(), v))
+                        .is_none()
+                {
+                    return Err(Error::new(
+                        ErrorKind::Unexpected,
+                        "missing or invalid S3 part checksum",
+                    ));
+                }
+                parts.push(oio::MultipartPart {
+                    part_number: part.part_number,
+                    etag: part.etag,
+                    checksum,
+                    size: Some(part.size),
+                });
+            }
+            if !page.is_truncated {
+                break;
+            }
+            if page.next_part_number_marker != Some(parts.len())
+                || parts.len() <= marker.unwrap_or_default()
+            {
+                return Err(Error::new(
+                    ErrorKind::Unexpected,
+                    "invalid S3 part number marker",
+                ));
+            }
+            marker = page.next_part_number_marker;
+        }
+        Ok((upload_id.to_owned(), parts))
+    }
+
     fn source_size(&self) -> Option<u64> {
         self.op.source().map(|(size, _)| size)
     }
@@ -763,6 +840,80 @@ mod tests {
 
     use crate::backend::S3Builder;
 
+    struct ResumeTransport;
+
+    impl HttpTransport for ResumeTransport {
+        async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
+            let query = req.uri().query().unwrap();
+            let (status, body) = match (req.method(), query) {
+                (&Method::GET, "uploadId=private") => (
+                    200,
+                    "<ListPartsResult><IsTruncated>true</IsTruncated><NextPartNumberMarker>1</NextPartNumberMarker><Part><PartNumber>1</PartNumber><Size>5242880</Size><ETag>first</ETag></Part></ListPartsResult>",
+                ),
+                (&Method::GET, "uploadId=private&part-number-marker=1") => (
+                    200,
+                    "<ListPartsResult><IsTruncated>false</IsTruncated><Part><PartNumber>2</PartNumber><Size>5242881</Size><ETag>second</ETag></Part><Part><PartNumber>4</PartNumber><Size>5242880</Size><ETag>orphan</ETag></Part></ListPartsResult>",
+                ),
+                (&Method::GET, "uploadId=short") => (
+                    200,
+                    "<ListPartsResult><IsTruncated>false</IsTruncated><Part><PartNumber>1</PartNumber><Size>1</Size><ETag>tail</ETag></Part></ListPartsResult>",
+                ),
+                (&Method::GET, "uploadId=expired") => (
+                    404,
+                    "<Error><Code>NoSuchUpload</Code><Message>expired</Message></Error>",
+                ),
+                (&Method::PUT, "partNumber=3&uploadId=private") => (
+                    503,
+                    "<Error><Code>SlowDown</Code><Message>private</Message></Error>",
+                ),
+                (&Method::DELETE, "uploadId=private") => (204, ""),
+                _ => panic!("unexpected multipart request"),
+            };
+            Ok(Response::builder()
+                .status(status)
+                .body(HttpBody::new(
+                    futures::stream::iter([Ok(Buffer::from(body))]),
+                    Some(body.len() as u64),
+                ))
+                .unwrap())
+        }
+    }
+
+    #[tokio::test]
+    async fn resume_reconciles_pages_before_writing_and_retains_failed_sessions() -> Result<()> {
+        let op = Operator::new(
+            S3Builder::default()
+                .bucket("example")
+                .region("us-west-2")
+                .skip_signature(),
+        )?
+        .with_context(
+            OperationContext::new().with_http_transport(HttpTransporter::new(ResumeTransport)),
+        );
+        let mut w = op.writer_with("key").resume_token("private").await?;
+        assert_eq!(w.position(), 10485761);
+        w.write("tail").await?;
+        assert_eq!(w.position(), 10485765);
+        let err = w.close().await.unwrap_err();
+        assert!(err.is_temporary());
+        assert!(!format!("{err:?}").contains("private"));
+        assert_eq!(w.resume_token()?.as_deref(), Some("private"));
+        w.abort().await?;
+        assert!(w.resume_token()?.is_none());
+        let short = op.writer_with("key").resume_token("short").await?;
+        assert_eq!(short.position(), 0);
+        let resumed = op.writer_with("key").resume_token("private").await?;
+        assert_eq!(resumed.into_sink().position(), 10485761);
+        let err = op
+            .writer_with("key")
+            .resume_token("expired")
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::NotFound);
+        assert!(!format!("{err:?}").contains("expired"));
+        Ok(())
+    }
+
     #[derive(Clone)]
     struct MultipartCompleteTransport {
         complete_body: Option<&'static str>,
@@ -814,6 +965,25 @@ mod tests {
                 (method, q) => panic!("unexpected request: {method} ?{q}"),
             }
         }
+    }
+
+    #[tokio::test]
+    async fn checkpoint_follows_lazy_multipart_session_lifetime() -> Result<()> {
+        const CHUNK: usize = 5 * 1024 * 1024;
+        let op = Operator::new(S3Builder::default().bucket("example").region("us-east-1").skip_signature())?
+            .with_context(OperationContext::new().with_http_transport(HttpTransporter::new(MultipartCompleteTransport {
+                complete_body: Some("<CompleteMultipartUploadResult><ETag>final</ETag></CompleteMultipartUploadResult>"),
+                part_receipt: None,
+            })));
+        let mut w = op.writer_with("target").chunk(CHUNK).await?;
+        assert!(w.resume_token()?.is_none());
+        w.write(vec![0u8; 2 * CHUNK]).await?;
+        assert!(w.resume_token()?.is_none());
+        w.write("x").await?;
+        assert_eq!(w.resume_token()?.as_deref(), Some("u1"));
+        assert_eq!(w.close().await?.content_length(), (2 * CHUNK + 1) as u64);
+        assert!(w.resume_token()?.is_none());
+        Ok(())
     }
 
     #[tokio::test]

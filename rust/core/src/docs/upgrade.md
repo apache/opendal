@@ -1,5 +1,18 @@
 # Unreleased
 
+## Resume multipart writes in Rust 0.61
+
+Save the opaque value from `Writer::resume_token()` once available. Reopen the
+same path with `writer_with(path).resume_token(token)` and seek the source to
+that new writer's `position()`. Existing writes need no changes. General-purpose
+S3 buckets with no provider set and multipart enabled support resumption.
+
+Direct implementations of `raw::oio::WriteDyn` must implement `resume_token_dyn`
+and `resume_dyn`. Typed `raw::oio::Write` implementations inherit unsupported
+defaults. Forward `resume_token` and `resume` in transparent wrappers or clear
+`write_with_resume_token`. Reconciliation may be retried. Account for the
+recovered prefix in length checks and count only new bytes in transfer metrics.
+
 ## Stream writes from Rust readers
 
 Operator write methods now accept `impl Into<WriteInput>`. Existing `Into<Buffer>` arguments still work. Code naming the underlying `FutureWrite` argument tuple must replace `(WriteOptions, Buffer)` with `(WriteOptions, WriteInput)`. Incremental writers still accept buffers.

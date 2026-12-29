@@ -1376,6 +1376,17 @@ impl<R: oio::ReadStream, I: MetricsIntercept> oio::ReadStream for MetricsWrapper
 }
 
 impl<R: oio::Write, I: MetricsIntercept> oio::Write for MetricsWrapper<R, I> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
+    async fn resume(&mut self) -> Result<u64> {
+        self.inner
+            .resume()
+            .await
+            .inspect_err(|err| self.record_error(err))
+    }
+
     async fn write(&mut self, bs: Buffer) -> Result<()> {
         let size = bs.len();
 

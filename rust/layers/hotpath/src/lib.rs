@@ -239,6 +239,14 @@ impl<R: oio::Write> oio::Write for HotpathWrapper<R> {
         hotpath::measure_async(LABEL_WRITER_WRITE, self.inner.write(bs)).await
     }
 
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
+    async fn resume(&mut self) -> Result<u64> {
+        hotpath::measure_async(LABEL_WRITER_WRITE, self.inner.resume()).await
+    }
+
     async fn write_source(
         &mut self,
         reader: opendal_core::Reader,

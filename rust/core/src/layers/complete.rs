@@ -555,6 +555,24 @@ impl Drop for CompleteWriter {
 }
 
 impl oio::Write for CompleteWriter {
+    fn resume_token(&self) -> Result<Option<String>> {
+        match &self.state {
+            State::Open(w) | State::Written(w) | State::Failed(w) => w.resume_token(),
+            State::Closed => Ok(None),
+        }
+    }
+
+    async fn resume(&mut self) -> Result<u64> {
+        let State::Open(w) = &mut self.state else {
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                "writer is no longer open",
+            ));
+        };
+        self.size = w.resume().await?;
+        Ok(self.size)
+    }
+
     async fn write(&mut self, bs: Buffer) -> Result<()> {
         let len = bs.len() as u64;
 

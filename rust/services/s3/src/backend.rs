@@ -1241,6 +1241,8 @@ impl S3Builder {
             && !is_s3_express
             && s3_write_can_multi;
         let s3_can_resume_list = scheme == S3_SCHEME && config.provider.is_none() && !is_s3_express;
+        // Garage can ignore versionId on HEAD, GET and DELETE and use the current object.
+        let s3_can_target_version = !is_s3_express && config.provider.as_deref() != Some("garage");
         let s3_can_checksum = if is_s3_express {
             scheme == S3_SCHEME && !config.skip_signature
         } else {
@@ -1257,13 +1259,13 @@ impl S3Builder {
             .with_stat_with_if_none_match(true)
             .with_stat_with_if_modified_since(true)
             .with_stat_with_if_unmodified_since(true)
-            .with_stat_with_version(!is_s3_express)
+            .with_stat_with_version(s3_can_target_version)
             .with_read(true)
             .with_read_with_if_match(true)
             .with_read_with_if_none_match(true)
             .with_read_with_if_modified_since(true)
             .with_read_with_if_unmodified_since(true)
-            .with_read_with_version(!is_s3_express)
+            .with_read_with_version(s3_can_target_version)
             .with_read_with_suffix(true)
             .with_write(true)
             .with_create_dir(true)
@@ -1290,7 +1292,7 @@ impl S3Builder {
             .with_write_total_max_size(Some(10_000 * 5 * 1024 * 1024 * 1024))
             .with_delete(true)
             .with_delete_max_size(Some(DEFAULT_BATCH_MAX_OPERATIONS as u64))
-            .with_delete_with_version(!is_s3_express)
+            .with_delete_with_version(s3_can_target_version)
             .with_delete_with_if_match(true)
             .with_copy(true)
             .with_copy_can_multi(true)
@@ -4871,6 +4873,31 @@ mod tests {
                 .expect("custom endpoint classification must succeed")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn test_s3_version_capabilities_by_provider() -> Result<()> {
+        for provider in ["garage", "minio"] {
+            let op = Operator::new(
+                crate::S3::default()
+                    .provider(provider)
+                    .bucket("test")
+                    .endpoint("http://127.0.0.1:3900")
+                    .region("garage"),
+            )?;
+            let capability = op.info().capability();
+            let supports_version = provider != "garage";
+            assert_eq!(capability.stat_with_version(), supports_version);
+            assert_eq!(capability.read_with_version(), supports_version);
+            assert_eq!(capability.delete_with_version(), supports_version);
+            assert!(capability.copy_with_source_version());
+            assert!(capability.list_with_versions());
+            assert!(capability.list_with_deleted());
+            assert!(capability.restore());
+            assert!(capability.restore_with_version());
+            assert!(capability.restore_with_if_not_exists());
+        }
+        Ok(())
     }
 
     #[test]

@@ -65,6 +65,11 @@ support. MinIO and SeaweedFS do not advertise file and directory coexistence.
 | `seaweedfs` | `us-east-1` | Any and Fast select CRC64NVME. Disable append on the S3 gateway. |
 | `swift` | `us-east-1` | Swift s3api accepts Any and Fast. |
 
+Garage can ignore `versionId` and return or delete the current object. With
+`provider=garage`, OpenDAL returns [`ErrorKind::Unsupported`](opendal_core::ErrorKind::Unsupported)
+when you specify a version for `stat`, `read` or `delete`. Versioned copies,
+version and delete marker listings, and restores still surface Garage's errors.
+
 RustFS and Swift accept only Any and Fast on ordinary signed writes and reject
 checksum intents on presigned writes. Both verify CRC32C per part and omit the
 full-object checksum on multipart completion. Swift can also omit the checksum

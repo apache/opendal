@@ -184,6 +184,13 @@ describe('entrypoint exports parity', () => {
         const next: Entry | null = blocking.next()
         for (const entry of blocking) entry.path()
 
+        await using scopedLister = lister
+        using blockingLister = blocking
+        await using scopedWriter = await op.writer('output')
+        using blockingWriter = op.writerSync('other-output')
+        await using scopedReader = await op.reader('input')
+        using blockingReader = op.readerSync('other-input')
+
         const deleter = await op.deleter({ concurrent: 2 })
         await deleter.delete('old', { version: 'v1' })
         const closed: Promise<void> = deleter.close()
@@ -223,6 +230,35 @@ describe('entrypoint exports parity', () => {
     `
     const diagnostics = typeCheckModule(`__handles__.${extension}`, source, { lib: ['lib.es2022.d.ts'] })
     expect(diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'))).toEqual([])
+  })
+
+  test('using and await using discard buffered writes on return and throw', () => {
+    // Exercise the scope exit code on Node 20, which has the symbols but lacks the syntax.
+    const source = `
+      import assert from 'node:assert/strict'
+      import { Operator } from 'opendal'
+      const op = new Operator('memory')
+      const failure = new Error('source failed')
+      for (const fail of [false, true]) {
+        const blocking = op.writerSync('sync')
+        const writer = await op.writer('async')
+        async function upload() {
+          using sync = blocking
+          await using asyncWriter = writer
+          sync.write('partial')
+          await asyncWriter.write('partial')
+          if (fail) throw failure
+        }
+        if (fail) await assert.rejects(upload(), (err) => err === failure)
+        else await upload()
+        assert.throws(() => blocking.close(), { code: 'Cancelled' })
+        await assert.rejects(writer.close(), { code: 'Cancelled' })
+        assert.equal(op.existsSync('sync'), false)
+        assert.equal(op.existsSync('async'), false)
+      }
+    `
+    const script = ts.transpile(source, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext })
+    execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: packageDirectory, stdio: 'inherit' })
   })
 
   test('Web Streams work with fetch when DOM types are enabled', () => {
@@ -309,10 +345,13 @@ describe('entrypoint exports parity', () => {
       import assert from 'node:assert/strict'
       import { createRequire } from 'node:module'
       const require = createRequire(import.meta.url)
+      const disposers = (symbol, ...types) => symbol ? types.map((type) => type.prototype[symbol]) : []
       const methods = ({ Reader, BlockingReader, Writer, BlockingWriter, Lister, BlockingLister }) => [
         Lister.prototype[Symbol.asyncIterator], BlockingLister.prototype[Symbol.iterator],
         Reader.prototype.close, Reader.prototype.createReadStream, BlockingReader.prototype.createReadStream,
         Writer.prototype.createWriteStream, BlockingWriter.prototype.createWriteStream,
+        ...disposers(Symbol.asyncDispose, Reader, Writer, Lister),
+        ...disposers(Symbol.dispose, BlockingReader, BlockingWriter, BlockingLister),
       ]
       const importFirst = ${first === 'import'}
       const before = methods(importFirst ? await import('opendal') : require('opendal'))

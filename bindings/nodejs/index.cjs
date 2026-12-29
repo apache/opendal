@@ -184,6 +184,24 @@ const {
   Writer,
 } = generated
 
+// Registering a missing well-known symbol in napi-rs would fail module loading
+// on older runtimes. Expose the native method only under the supported symbol.
+function installDisposer(prototype, symbol) {
+  const descriptor = Object.getOwnPropertyDescriptor(prototype, 'dispose')
+  if (!descriptor) return
+  if (typeof symbol === 'symbol') {
+    Object.defineProperty(prototype, symbol, descriptor)
+  }
+  delete prototype.dispose
+}
+
+for (const handle of [BlockingReader, BlockingWriter, BlockingLister]) {
+  installDisposer(handle.prototype, Symbol.dispose)
+}
+for (const handle of [Reader, Writer, Lister]) {
+  installDisposer(handle.prototype, Symbol.asyncDispose)
+}
+
 BlockingLister.prototype[Symbol.iterator] = function* () {
   let entry
   while ((entry = this.next()) !== null) {

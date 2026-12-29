@@ -698,10 +698,12 @@ struct ActiveLister {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum FlatTraversal {
+enum FlatTraversal<'a> {
     List,
-    DeleteDirectories,
-    DeleteExplicitMarkers,
+    Delete {
+        target: &'a str,
+        explicit_markers: bool,
+    },
 }
 
 struct ServicerFlatLister {
@@ -709,7 +711,6 @@ struct ServicerFlatLister {
     srv: Servicer,
     directory_args: OpList,
     start_after: Option<String>,
-    traversal: FlatTraversal,
     next_dir: Option<NextDir>,
     active_lister: Vec<ActiveLister>,
 }
@@ -731,25 +732,39 @@ impl ServicerFlatLister {
             }
             .into(),
             start_after: args.start_after().map(str::to_owned),
-            traversal: FlatTraversal::List,
             next_dir: Some(NextDir::Directory(PendingDir::Initial(initial_path))),
             active_lister: vec![],
         }
     }
 
-    async fn next_entry(&mut self) -> Result<Option<oio::Entry>> {
+    async fn next_entry(&mut self, traversal: FlatTraversal<'_>) -> Result<Option<oio::Entry>> {
+        let explicit_markers = matches!(
+            traversal,
+            FlatTraversal::Delete {
+                explicit_markers: true,
+                ..
+            }
+        );
         loop {
             if matches!(self.next_dir.as_ref(), Some(NextDir::Directory(_))) {
                 let Some(NextDir::Directory(de)) = self.next_dir.take() else {
                     unreachable!("next_dir must contain a directory")
                 };
+                // A bare delete starts in its parent to find the exact file too.
+                // Prune siblings before opening a discovered directory.
+                if let FlatTraversal::Delete { target, .. } = traversal
+                    && de.is_discovered()
+                    && !is_delete_target(target, de.path())
+                {
+                    continue;
+                }
                 let lister = match self
                     .srv
                     .list(&self.ctx, de.path(), self.directory_args.clone())
                 {
                     Ok(v) => v,
                     Err(e)
-                        if self.traversal == FlatTraversal::List
+                        if traversal == FlatTraversal::List
                             && de.is_discovered()
                             && is_directory_permission_denied(&e) =>
                     {
@@ -795,7 +810,7 @@ impl ServicerFlatLister {
                         continue;
                     }
                     Err(e)
-                        if self.traversal == FlatTraversal::List
+                        if traversal == FlatTraversal::List
                             && de.is_discovered()
                             && is_directory_permission_denied(&e) =>
                     {
@@ -818,9 +833,7 @@ impl ServicerFlatLister {
                     // A non-recursive listing may omit the self-entry of an
                     // empty directory. Yield the exhausted directory in
                     // post-order only if a parent listing established its existence.
-                    None if de.is_discovered()
-                        && self.traversal == FlatTraversal::DeleteExplicitMarkers =>
-                    {
+                    None if de.is_discovered() && explicit_markers => {
                         continue;
                     }
                     None if de.is_discovered() => return de.try_into_entry().map(Some),
@@ -840,7 +853,7 @@ impl ServicerFlatLister {
                         self.next_dir = Some(NextDir::Directory(PendingDir::Discovered(v)));
                         continue;
                     }
-                    if self.traversal == FlatTraversal::DeleteExplicitMarkers {
+                    if explicit_markers {
                         return Ok(Some(v));
                     }
                 } else {
@@ -863,7 +876,7 @@ impl ServicerFlatLister {
                     continue;
                 }
                 Err(e)
-                    if self.traversal == FlatTraversal::List
+                    if traversal == FlatTraversal::List
                         && active.discovered
                         && is_directory_permission_denied(&e) =>
                 {
@@ -880,7 +893,7 @@ impl ServicerFlatLister {
                         self.next_dir = Some(NextDir::Directory(PendingDir::Discovered(v)));
                         continue;
                     }
-                    if self.traversal == FlatTraversal::DeleteExplicitMarkers {
+                    if explicit_markers {
                         return Ok(Some(v));
                     }
                 }
@@ -890,7 +903,7 @@ impl ServicerFlatLister {
                         .active_lister
                         .pop()
                         .expect("the exhausted lister must still be active");
-                    if self.traversal != FlatTraversal::DeleteExplicitMarkers {
+                    if !explicit_markers {
                         return Ok(Some(active.entry));
                     }
                 }
@@ -902,7 +915,7 @@ impl ServicerFlatLister {
 impl oio::List for ServicerFlatLister {
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         // Directories at or before the marker can still contain later entries.
-        while let Some(entry) = self.next_entry().await? {
+        while let Some(entry) = self.next_entry(FlatTraversal::List).await? {
             if self
                 .start_after
                 .as_deref()
@@ -921,6 +934,15 @@ struct SimulateDeleter {
     srv: Servicer,
     config: SimulateLayer,
     inner: oio::Deleter,
+}
+
+fn is_delete_target(target: &str, key: &str) -> bool {
+    key != "/"
+        && (target == "/"
+            || key == target
+            || key
+                .strip_prefix(target.trim_end_matches('/'))
+                .is_some_and(|suffix| suffix.starts_with('/')))
 }
 
 impl SimulateDeleter {
@@ -960,33 +982,22 @@ impl SimulateDeleter {
             .into(),
         )?;
 
-        let flat = match &mut lister {
-            SimulateLister::Flat(flat) => Some(flat),
-            SimulateLister::PrefixFlat(prefix) => Some(&mut prefix.lister),
-            _ => None,
+        let traversal = FlatTraversal::Delete {
+            target: path,
+            // Only a self entry proves a marker exists on stores with independent object names.
+            explicit_markers: self.srv.hints().file_and_dir_coexist()
+                || self.srv.capability().delete_with_version(),
         };
-        if let Some(flat) = flat {
-            // Delimiter listings can synthesize directories. Only a self entry
-            // proves a marker exists on stores with independent object names.
-            flat.traversal = if self.srv.hints().file_and_dir_coexist()
-                || self.srv.capability().delete_with_version()
-            {
-                FlatTraversal::DeleteExplicitMarkers
-            } else {
-                FlatTraversal::DeleteDirectories
-            };
-        }
 
         // Drain all pages before mutation. A recursive listing can return deep
         // keys without any parent entries, or directories before their children.
-        let directory = path.trim_end_matches('/');
         let mut targets = Vec::new();
-        while let Some(entry) = lister.next().await? {
-            let key = entry.path();
-            let in_tree = key
-                .strip_prefix(directory)
-                .is_some_and(|suffix| suffix.starts_with('/'));
-            if key != "/" && (path == "/" || key == path || in_tree) {
+        while let Some(entry) = match &mut lister {
+            SimulateLister::Flat(flat) => flat.next_entry(traversal).await?,
+            SimulateLister::PrefixFlat(prefix) => prefix.lister.next_entry(traversal).await?,
+            _ => lister.next().await?,
+        } {
+            if is_delete_target(path, entry.path()) {
                 targets.push(entry.into_parts().0);
             }
         }
@@ -2789,7 +2800,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn simulated_listing_distinguishes_permission_denials() -> Result<()> {
+    async fn simulated_listing_and_deletion_distinguish_permission_denials() -> Result<()> {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         #[derive(Debug, Clone)]
@@ -2815,6 +2826,7 @@ mod tests {
 
         #[derive(Debug)]
         struct PermissionService {
+            state: Arc<TreeState>,
             dirs: HashMap<String, (DirBehavior, Arc<AtomicUsize>)>,
             deny: fn(&str) -> Error,
         }
@@ -2823,7 +2835,7 @@ mod tests {
             type Reader = ();
             type Writer = ();
             type Lister = ScriptedLister;
-            type Deleter = ();
+            type Deleter = MockDeleter;
             type Copier = ();
             type Composer = ();
 
@@ -2833,6 +2845,7 @@ mod tests {
 
             fn capability(&self) -> Capability {
                 Capability::new()
+                    .with_delete(true)
                     .with_list(true)
                     .with_list_with_recursive(false)
             }
@@ -2842,6 +2855,7 @@ mod tests {
             }
 
             fn list(&self, _: &OperationContext, path: &str, _: OpList) -> Result<Self::Lister> {
+                self.state.listed.lock().unwrap().push(path.to_owned());
                 let Some((behavior, calls)) = self.dirs.get(path).cloned() else {
                     return Ok(ScriptedLister {
                         steps: std::collections::VecDeque::new(),
@@ -2891,7 +2905,9 @@ mod tests {
             }
 
             fn delete(&self, _: &OperationContext) -> Result<Self::Deleter> {
-                Err(Error::new(ErrorKind::Unsupported, "unsupported"))
+                Ok(MockDeleter {
+                    state: self.state.clone(),
+                })
             }
 
             fn copy(
@@ -2938,6 +2954,7 @@ mod tests {
             )]),
         ] {
             let srv = Arc::new(PermissionService {
+                state: Arc::default(),
                 dirs: HashMap::from([("forbidden/".to_string(), (behavior, Arc::default()))]),
                 deny: storage_denied,
             }) as Servicer;
@@ -2961,44 +2978,74 @@ mod tests {
             ),
             (
                 DirBehavior::AsyncSecondDenied(vec![oio::Entry::new(
-                    "forbidden/a",
+                    "ok-other/a",
                     MetadataBuilder::file(1).build(),
                 )]),
-                vec!["forbidden/a", "ok/file", "ok/", "/"],
+                vec!["ok-other/a", "ok/file", "ok/", "/"],
                 2usize,
             ),
         ];
 
         for (behavior, expected_paths, expected_polls) in cases {
-            let operator = |deny| {
+            let operator = |deny, denied_first: bool| {
                 let calls = Arc::new(AtomicUsize::new(0));
-                let root = DirBehavior::Entries(vec![
-                    oio::Entry::new("forbidden/", MetadataBuilder::dir().build()),
+                let mut root = vec![
+                    oio::Entry::new("ok-other/", MetadataBuilder::dir().build()),
                     oio::Entry::new("ok/", MetadataBuilder::dir().build()),
-                ]);
+                ];
+                if !denied_first {
+                    root.reverse();
+                }
                 let accessible = DirBehavior::Entries(vec![oio::Entry::new(
                     "ok/file",
                     MetadataBuilder::file(1).build(),
                 )]);
                 let dirs = HashMap::from([
-                    ("/".to_string(), (root, Arc::default())),
-                    ("forbidden/".to_string(), (behavior.clone(), calls.clone())),
+                    (
+                        "/".to_string(),
+                        (DirBehavior::Entries(root), Arc::default()),
+                    ),
+                    ("ok-other/".to_string(), (behavior.clone(), calls.clone())),
                     ("ok/".to_string(), (accessible, Arc::default())),
                 ]);
-                let srv = Arc::new(PermissionService { dirs, deny }) as Servicer;
+                let state = Arc::new(TreeState::default());
+                let srv = Arc::new(PermissionService {
+                    dirs,
+                    deny,
+                    state: state.clone(),
+                }) as Servicer;
                 let op = Operator::from_parts(OperationContext::new(), srv)
                     .layer(crate::layers::ErrorContextLayer)
                     .layer(SimulateLayer::default());
-                (op, calls)
+                (op, calls, state)
             };
 
-            let (op, calls) = operator(storage_denied);
+            for denied_first in [true, false] {
+                let (op, _, state) = operator(storage_denied, denied_first);
+                op.delete_with("ok").recursive(true).await?;
+                assert_eq!(*state.listed.lock().unwrap(), ["/", "ok/"]);
+                assert_eq!(*state.deleted.lock().unwrap(), ["ok/file", "ok/"]);
+            }
+
+            let (op, _, state) = operator(storage_denied, true);
+            op.delete_with("missing").recursive(true).await?;
+            assert_eq!(*state.listed.lock().unwrap(), ["/"]);
+            assert!(state.deleted.lock().unwrap().is_empty());
+
+            for target in ["ok-other", "/"] {
+                let (op, _, state) = operator(storage_denied, false);
+                let err = op.delete_with(target).recursive(true).await.unwrap_err();
+                assert_eq!(err.kind(), ErrorKind::PermissionDenied);
+                assert!(state.deleted.lock().unwrap().is_empty());
+            }
+
+            let (op, calls, _) = operator(storage_denied, true);
             let entries = op.list_with("/").recursive(true).await?;
             let paths: Vec<_> = entries.iter().map(Entry::path).collect();
             assert_eq!(paths, expected_paths);
             assert_eq!(calls.load(Ordering::SeqCst), expected_polls);
 
-            let (op, calls) = operator(storage_denied);
+            let (op, calls, _) = operator(storage_denied, true);
             let entries = op.list_with("/").glob("**/file").await?;
             let paths: Vec<_> = entries.iter().map(Entry::path).collect();
             assert_eq!(paths, ["ok/file"]);
@@ -3011,7 +3058,7 @@ mod tests {
                     new_request_sign_error(anyhow::Error::new(source).context("credential refresh"))
                 };
                 for glob in [None, Some("**/file")] {
-                    let (op, calls) = operator(sign_denied);
+                    let (op, calls, _) = operator(sign_denied, true);
                     let list = op.list_with("/");
                     let result = match glob {
                         Some(pattern) => list.glob(pattern).await,

@@ -406,16 +406,15 @@ func testWriteWithUserMetadata(ctx context.Context, assert *require.Assertions, 
 		actual, err := op.Read(ctx, path)
 		assert.NoError(err)
 		assert.Equal(content, actual)
-		return
+	} else {
+		_, err := op.Write(ctx, path, content, withMetadata)
+		assert.NoError(err)
+		meta, err := op.Stat(ctx, path)
+		assert.NoError(err)
+		assert.True(meta.IsFile())
+		assert.Equal(uint64(len(content)), meta.ContentLength())
+		assert.Equal(requested, meta.UserMetadata())
 	}
-
-	_, err := op.Write(ctx, path, content, withMetadata)
-	assert.NoError(err)
-	meta, err := op.Stat(ctx, path)
-	assert.NoError(err)
-	assert.True(meta.IsFile())
-	assert.Equal(uint64(len(content)), meta.ContentLength())
-	assert.Equal(requested, meta.UserMetadata())
 }
 
 func testWriteWithIfMatch(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {

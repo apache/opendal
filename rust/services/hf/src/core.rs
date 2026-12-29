@@ -24,7 +24,7 @@ use http::StatusCode;
 use http::header;
 use log::debug;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
@@ -744,8 +744,22 @@ impl HfCore {
         let url = uri.paths_info_url(&self.endpoint);
         let form_body = format!("paths={}&expand=True", percent_encode_path(&uri.path));
 
+        self.query_paths_info(ctx, &url, form_body)
+            .await?
+            .into_iter()
+            .next()
+            .ok_or_else(|| Error::new(ErrorKind::NotFound, "path not found"))
+    }
+
+    // A successful paths-info response omits missing paths.
+    async fn query_paths_info(
+        &self,
+        ctx: &OperationContext,
+        url: &str,
+        form_body: String,
+    ) -> Result<Vec<PathInfo>> {
         let req = self
-            .request(http::Method::POST, &url, Operation::Stat, "PathInfo")?
+            .request(http::Method::POST, url, Operation::Stat, "PathInfo")?
             .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
             .body(Buffer::from(Bytes::from(form_body)))
             .map_err(new_request_build_error)?;
@@ -759,15 +773,7 @@ impl HfCore {
         }
         let (_, mut body) = resp.into_parts();
         let buffer = body.to_buffer().await?;
-        let mut files: Vec<PathInfo> =
-            serde_json::from_reader(buffer.reader()).map_err(new_json_deserialize_error)?;
-
-        // NOTE: if the file is not found, the server will return 200 with an empty array
-        if files.is_empty() {
-            return Err(Error::new(ErrorKind::NotFound, "path not found"));
-        }
-
-        Ok(files.remove(0))
+        serde_json::from_reader(buffer.reader()).map_err(new_json_deserialize_error)
     }
 
     pub(super) async fn read(
@@ -945,10 +951,8 @@ impl HfCore {
         lfs_files: Vec<LfsFile>,
         deleted_files: Vec<DeletedFile>,
         deleted_folders: Vec<DeletedFolder>,
-    ) -> Result<CommitResponse> {
-        let url = self.repo.git_commit_url(&self.endpoint);
-
-        let payload = MixedCommitPayload {
+    ) -> Result<()> {
+        let mut payload = MixedCommitPayload {
             summary: "Commit via OpenDAL".to_string(),
             files: regular_files,
             lfs_files,
@@ -956,16 +960,54 @@ impl HfCore {
             deleted_folders,
         };
 
-        let json_body = serde_json::to_vec(&payload).map_err(new_json_serialize_error)?;
-
-        let req = self
-            .request(http::Method::POST, &url, Operation::Write, "CommitGit")?
-            .header(header::CONTENT_TYPE, "application/json")
-            .header(header::CONTENT_LENGTH, json_body.len())
-            .body(Buffer::from(json_body))
-            .map_err(new_request_build_error)?;
-
-        let resp = self.send(ctx, req).await?;
+        let mut resp = self.send_git_commit(ctx, &payload).await?;
+        let count = payload.deleted_files.len() + payload.deleted_folders.len();
+        if resp.status() == StatusCode::NOT_FOUND
+            && resp
+                .headers()
+                .get("x-error-code")
+                .is_some_and(|code| code == "EntryNotFound")
+            && payload.files.is_empty()
+            && payload.lfs_files.is_empty()
+            && count > 0
+        {
+            if count == 1 {
+                return Ok(());
+            }
+            // One missing entry rejects the whole Git commit. Check the original
+            // targets together and retry at most once, even if the branch changes.
+            let (parts, _) = resp.into_parts();
+            let paths = payload.deleted_files.iter().map(|f| f.path.as_str()).chain(
+                payload
+                    .deleted_folders
+                    .iter()
+                    .map(|f| f.path.trim_end_matches('/')),
+            );
+            let form = paths
+                .map(|p| format!("paths={}", percent_encode_path(p)))
+                .collect::<Vec<_>>()
+                .join("&");
+            let url = self.repo.paths_info_url(&self.endpoint);
+            let entries = self.query_paths_info(ctx, &url, form).await?;
+            let present: HashSet<_> = entries.iter().map(|e| e.path.as_str()).collect();
+            payload
+                .deleted_files
+                .retain(|f| present.contains(f.path.as_str()));
+            payload
+                .deleted_folders
+                .retain(|f| present.contains(f.path.trim_end_matches('/')));
+            let remaining = payload.deleted_files.len() + payload.deleted_folders.len();
+            if remaining == 0 {
+                return Ok(());
+            }
+            if remaining == count {
+                return Err(parse_error(
+                    ErrorContext::new(ServiceOperation("CommitGit")),
+                    parts,
+                ));
+            }
+            resp = self.send_git_commit(ctx, &payload).await?;
+        }
         if !resp.status().is_success() {
             let (parts, _) = resp.into_parts();
             return Err(parse_error(
@@ -975,7 +1017,27 @@ impl HfCore {
         }
         let (_, mut body) = resp.into_parts();
         let buffer = body.to_buffer().await?;
-        serde_json::from_reader(buffer.reader()).map_err(new_json_deserialize_error)
+        serde_json::from_reader::<_, CommitResponse>(buffer.reader())
+            .map_err(new_json_deserialize_error)?;
+        Ok(())
+    }
+
+    async fn send_git_commit(
+        &self,
+        ctx: &OperationContext,
+        payload: &MixedCommitPayload,
+    ) -> Result<Response<HttpBody>> {
+        let url = self.repo.git_commit_url(&self.endpoint);
+        let json_body = serde_json::to_vec(payload).map_err(new_json_serialize_error)?;
+
+        let req = self
+            .request(http::Method::POST, &url, Operation::Write, "CommitGit")?
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::CONTENT_LENGTH, json_body.len())
+            .body(Buffer::from(json_body))
+            .map_err(new_request_build_error)?;
+
+        self.send(ctx, req).await
     }
 
     /// Commit file changes to a bucket repo via the NDJSON batch API.

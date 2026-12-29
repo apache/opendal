@@ -26,6 +26,13 @@ Depending on its configuration and the backing system, this service can expose:
 Inspect the effective capability set with [`opendal_core::Operator::info`] and
 [`opendal_core::OperatorInfo::capability`] after building an operator.
 
+### Batch deletion
+
+In Git-based repositories, one missing path can cause the Hub to reject an
+entire delete commit. In that case, OpenDAL checks the batch with `paths-info`
+and retries the remaining paths once. If the retry fails, the operation returns
+an error.
+
 ## Configuration
 
 Use [`crate::HfConfig`] for serializable configuration and this builder's

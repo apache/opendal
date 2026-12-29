@@ -11,7 +11,7 @@ operator to verify the complete native link at runtime.
 
 - Rust 1.95 or later.
 - A C compiler supported by MoonBit.
-- MoonBit compiler `0.10.6+80dc50f24`.
+- MoonBit compiler. CI uses `1.0.0-rc3+59b6157b9`.
 
 ## Development
 

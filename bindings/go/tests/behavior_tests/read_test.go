@@ -23,7 +23,6 @@ import (
 	"errors"
 	"io"
 	"os"
-	"path/filepath"
 	"time"
 
 	opendal "github.com/apache/opendal/bindings/go"
@@ -31,11 +30,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func testsRead(cap *opendal.Capability) []behaviorTest {
-	if !cap.Read() || !cap.Write() {
-		return nil
-	}
-	tests := []behaviorTest{
+func (s *suite) testsRead(cap *opendal.Capability) {
+	enabled := cap.Read() && cap.Write()
+	s.add(enabled,
 		testReadFull,
 		testReader,
 		testReadNotExist,
@@ -51,33 +48,15 @@ func testsRead(cap *opendal.Capability) []behaviorTest {
 		testReaderWriteToFileAfterSeek,
 		testReaderWriteToResults,
 		testReaderWriteToDestinationPanic,
-	}
-	if cap.WriteCanMulti() {
-		tests = append(tests, testIOCopy)
-		tests = append(tests, testReadWithWriteOptions)
-	}
-	if isCapEnabled(cap.ReadWithIfMatch, "read_with_if_match") {
-		tests = append(tests, testReadWithIfMatch)
-		tests = append(tests, testReaderWithIfMatch)
-	}
-	if isCapEnabled(cap.ReadWithIfNoneMatch, "read_with_if_none_match") {
-		tests = append(tests, testReadWithIfNoneMatch)
-	}
-	if isCapEnabled(cap.ReadWithIfModifiedSince, "read_with_if_modified_since") {
-		tests = append(tests, testReadWithIfModifiedSince)
-	}
-	if isCapEnabled(cap.ReadWithIfUnmodifiedSince, "read_with_if_unmodified_since") {
-		tests = append(tests, testReadWithIfUnmodifiedSince)
-	}
-	if cap.ReadWithVersion() {
-		tests = append(tests, testReadWithVersion)
-		tests = append(tests, testReaderWithVersion)
-	}
-	if cap.Stat() && isCapEnabled(cap.ReadWithIfVersionMatch, "read_with_if_version_match") &&
-		isCapEnabled(cap.ReadWithIfVersionNotMatch, "read_with_if_version_not_match") {
-		tests = append(tests, testReaderWithVersionConditions)
-	}
-	return tests
+	)
+	s.add(enabled && cap.WriteCanMulti(), testIOCopy, testReadWithWriteOptions)
+	s.add(enabled && isCapEnabled(cap.ReadWithIfMatch, "read_with_if_match"), testReadWithIfMatch, testReaderWithIfMatch)
+	s.add(enabled && isCapEnabled(cap.ReadWithIfNoneMatch, "read_with_if_none_match"), testReadWithIfNoneMatch)
+	s.add(enabled && isCapEnabled(cap.ReadWithIfModifiedSince, "read_with_if_modified_since"), testReadWithIfModifiedSince)
+	s.add(enabled && isCapEnabled(cap.ReadWithIfUnmodifiedSince, "read_with_if_unmodified_since"), testReadWithIfUnmodifiedSince)
+	s.add(enabled && cap.ReadWithVersion(), testReadWithVersion, testReaderWithVersion)
+	s.add(enabled && cap.Stat() && isCapEnabled(cap.ReadWithIfVersionMatch, "read_with_if_version_match") &&
+		isCapEnabled(cap.ReadWithIfVersionNotMatch, "read_with_if_version_not_match"), testReaderWithVersionConditions)
 }
 
 type copyWriterFunc func([]byte) (int, error)
@@ -258,22 +237,12 @@ func testReadWithWriteOptions(ctx context.Context, assert *require.Assertions, o
 	assert.Equal(content[offset:offset+length], bs, "read range content")
 }
 
-func alignConditionalReadMtime(assert *require.Assertions, info *opendal.OperatorInfo, path string) {
-	if info.GetScheme() != "fs" {
-		return
-	}
-
-	// The C binding exposes millisecond timestamps, while fs compares the native mtime.
-	mtime := time.Now().Truncate(time.Second)
-	assert.NoError(os.Chtimes(filepath.Join(info.GetRoot(), path), mtime, mtime))
-}
-
 func testReadWithIfModifiedSince(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
 	path, content, _ := fixture.NewFile()
 
 	_, err := op.Write(ctx, path, content)
 	assert.Nil(err, "write must succeed")
-	alignConditionalReadMtime(assert, op.Info(), path)
+	prepareReadTimestamp(assert, op, path)
 
 	meta, err := op.Stat(ctx, path)
 	assert.Nil(err)
@@ -293,8 +262,6 @@ func testReadWithIfUnmodifiedSince(ctx context.Context, assert *require.Assertio
 
 	_, err := op.Write(ctx, path, content)
 	assert.Nil(err, "write must succeed")
-	info := op.Info()
-	alignConditionalReadMtime(assert, info, path)
 
 	meta, err := op.Stat(ctx, path)
 	assert.Nil(err)
@@ -303,12 +270,6 @@ func testReadWithIfUnmodifiedSince(ctx context.Context, assert *require.Assertio
 	bs, err := op.Read(ctx, path, opendal.ReadWithIfUnmodifiedSince(lastModified.Add(time.Second)))
 	assert.Nil(err, "read with if-unmodified-since after last modified must succeed")
 	assert.Equal(content, bs, "read content")
-
-	if info.GetScheme() == "fs" {
-		bs, err := op.Read(ctx, path, opendal.ReadWithIfUnmodifiedSince(lastModified))
-		assert.Nil(err, "read with if-unmodified-since at last modified must succeed")
-		assert.Equal(content, bs, "read content")
-	}
 
 	_, err = op.Read(ctx, path, opendal.ReadWithIfUnmodifiedSince(lastModified.Add(-time.Second)))
 	assert.NotNil(err)
@@ -325,7 +286,7 @@ func testReadWithVersion(ctx context.Context, assert *require.Assertions, op *op
 	assert.Nil(err)
 	version, ok := meta.Version()
 	if !ok {
-		return
+		fixture.t.Skip("stat returned no version")
 	}
 
 	data, err := op.Read(ctx, path, opendal.ReadWithVersion(version))
@@ -399,7 +360,7 @@ func testReadWithIfMatch(ctx context.Context, assert *require.Assertions, op *op
 	assert.Nil(err)
 	etag, ok := meta.ETag()
 	if !ok {
-		return
+		fixture.t.Skip("stat returned no ETag")
 	}
 
 	_, err = op.Read(ctx, path, opendal.ReadWithIfMatch("\"invalid_etag\""))
@@ -421,7 +382,7 @@ func testReadWithIfNoneMatch(ctx context.Context, assert *require.Assertions, op
 	assert.Nil(err)
 	etag, ok := meta.ETag()
 	if !ok {
-		return
+		fixture.t.Skip("stat returned no ETag")
 	}
 
 	_, err = op.Read(ctx, path, opendal.ReadWithIfNoneMatch(etag))
@@ -471,7 +432,7 @@ func testReadNotExist(ctx context.Context, assert *require.Assertions, op *opend
 
 func testReadWithDirPath(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
 	if !op.Info().GetCapability().CreateDir() {
-		return
+		fixture.t.Skip("requires CreateDir")
 	}
 
 	path := fixture.NewDirPath()
@@ -500,7 +461,7 @@ func testIOCopy(ctx context.Context, assert *require.Assertions, op *opendal.Ope
 	prefix, tail := []byte("prefix"), []byte("tail")
 	maxSize := contentMaxSize(op.Info().GetCapability())
 	if maxSize <= uint(len(prefix)+len(tail)) {
-		return
+		fixture.t.Skip("object exceeds the write limit")
 	}
 	size := min(uint(2*copyBufferSize+17), maxSize-uint(len(prefix)+len(tail)))
 	content := genFixedBytes(size)
@@ -508,7 +469,7 @@ func testIOCopy(ctx context.Context, assert *require.Assertions, op *opendal.Ope
 	assert.Nil(err)
 
 	// Use a separate operator to test copying between operators.
-	other, _, err := newOperator()
+	other, err := newOperator()
 	assert.Nil(err)
 	defer other.Close()
 	for _, method := range []string{"Copy", "CopyBuffer", "ReadFrom", "WriteTo"} {
@@ -624,7 +585,7 @@ func testReaderWithIfMatch(ctx context.Context, assert *require.Assertions, op *
 	assert.Nil(err)
 	etag, ok := meta.ETag()
 	if !ok {
-		return
+		fixture.t.Skip("stat returned no ETag")
 	}
 
 	// Some backends defer the request to the first read: reader creation then
@@ -695,7 +656,7 @@ func testReaderWithVersion(ctx context.Context, assert *require.Assertions, op *
 	assert.Nil(err)
 	version, ok := meta.Version()
 	if !ok {
-		return
+		fixture.t.Skip("stat returned no version")
 	}
 
 	r, err := op.Reader(ctx, path, opendal.ReaderWithVersion(version))

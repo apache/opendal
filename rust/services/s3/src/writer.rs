@@ -378,14 +378,36 @@ impl oio::MultipartWrite for S3Writer {
         self.core.capability.write_with_resume_token()
     }
 
+    fn encode_resume_token(&self, upload_id: &str) -> String {
+        let chunk = self.op.resume_chunk().unwrap_or_default();
+        format!("v1:{chunk}:{upload_id}")
+    }
+
     async fn list_parts(&self) -> Result<(String, Vec<oio::MultipartPart>)> {
-        let upload_id = self
+        let invalid = || Error::new(ErrorKind::ConfigInvalid, "invalid S3 upload checkpoint");
+        let (chunk, upload_id) = self
             .op
             .resume_token()
-            .ok_or_else(|| Error::new(ErrorKind::ConfigInvalid, "missing S3 upload session"))?;
+            .and_then(|token| token.strip_prefix("v1:"))
+            .and_then(|token| token.split_once(':'))
+            .filter(|(_, id)| !id.is_empty())
+            .ok_or_else(invalid)?;
+        let chunk = chunk.parse::<u64>().map_err(|_| invalid())?;
         let min_size = self.core.capability.write_multi_min_size().ok_or_else(|| {
             Error::new(ErrorKind::Unsupported, "S3 multipart writes are disabled")
         })?;
+        if chunk != 0
+            && (chunk < min_size
+                || self
+                    .core
+                    .capability
+                    .write_multi_max_size()
+                    .is_some_and(|max| chunk > max))
+        {
+            return Err(invalid());
+        }
+        self.op
+            .restore_resume_chunk(usize::try_from(chunk).map_err(|_| invalid())?)?;
         let algorithm = self
             .verification
             .as_ref()
@@ -399,8 +421,10 @@ impl oio::MultipartWrite for S3Writer {
                 .s3_list_parts(&self.ctx, &self.path, upload_id, marker)
                 .await?;
             for part in page.parts {
-                // A short final part cannot become an interior part after a restart.
-                if part.part_number > parts.len() + 1 || part.size < min_size {
+                if part.part_number > parts.len() + 1
+                    || part.size < min_size
+                    || (chunk != 0 && part.size != chunk)
+                {
                     break 'pages;
                 }
                 if part.part_number != parts.len() + 1
@@ -434,6 +458,11 @@ impl oio::MultipartWrite for S3Writer {
                     checksum,
                     size: Some(part.size),
                 });
+                // With variable boundaries, filling a gap can shift every later
+                // source offset. Only part one always starts at byte zero.
+                if chunk == 0 {
+                    break 'pages;
+                }
             }
             if !page.is_truncated {
                 break;
@@ -852,8 +881,16 @@ mod tests {
                 ),
                 (&Method::GET, "uploadId=private&part-number-marker=1") => (
                     200,
-                    "<ListPartsResult><IsTruncated>false</IsTruncated><Part><PartNumber>2</PartNumber><Size>5242881</Size><ETag>second</ETag></Part><Part><PartNumber>4</PartNumber><Size>5242880</Size><ETag>orphan</ETag></Part></ListPartsResult>",
+                    "<ListPartsResult><IsTruncated>false</IsTruncated><Part><PartNumber>2</PartNumber><Size>5242880</Size><ETag>second</ETag></Part><Part><PartNumber>4</PartNumber><Size>5242880</Size><ETag>orphan</ETag></Part></ListPartsResult>",
                 ),
+                (&Method::GET, "uploadId=tail") => (
+                    200,
+                    "<ListPartsResult><IsTruncated>false</IsTruncated><Part><PartNumber>1</PartNumber><Size>6291456</Size><ETag>first</ETag></Part><Part><PartNumber>2</PartNumber><Size>5242880</Size><ETag>tail</ETag></Part></ListPartsResult>",
+                ),
+                (&Method::PUT, "partNumber=2&uploadId=tail") => {
+                    assert_eq!(req.body().len(), 6 * 1024 * 1024);
+                    (503, "<Error><Code>SlowDown</Code></Error>")
+                }
                 (&Method::GET, "uploadId=short") => (
                     200,
                     "<ListPartsResult><IsTruncated>false</IsTruncated><Part><PartNumber>1</PartNumber><Size>1</Size><ETag>tail</ETag></Part></ListPartsResult>",
@@ -879,9 +916,8 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn resume_reconciles_pages_before_writing_and_retains_failed_sessions() -> Result<()> {
-        let op = Operator::new(
+    fn resume_operator() -> Result<Operator> {
+        Ok(Operator::new(
             S3Builder::default()
                 .bucket("example")
                 .region("us-west-2")
@@ -889,24 +925,77 @@ mod tests {
         )?
         .with_context(
             OperationContext::new().with_http_transport(HttpTransporter::new(ResumeTransport)),
-        );
-        let mut w = op.writer_with("key").resume_token("private").await?;
-        assert_eq!(w.position(), 10485761);
+        ))
+    }
+
+    #[tokio::test]
+    async fn resume_restores_chunk_before_replacing_a_short_final_part() -> Result<()> {
+        let op = resume_operator()?;
+        let token = "v1:6291456:tail";
+        let mut writer = op.writer_with("key").resume_token(token).await?;
+        assert_eq!(writer.position(), 6 * 1024 * 1024);
+        // A single large write must still send a 6 MiB replacement for part 2.
+        writer.write(vec![0; 6 * 1024 * 1024 + 1]).await?;
+        assert!(writer.close().await.unwrap_err().is_temporary());
+        assert_eq!(writer.resume_token()?.as_deref(), Some(token));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn resume_rejects_incompatible_boundaries_before_listing() -> Result<()> {
+        let op = resume_operator()?;
+        for (token, chunk) in [
+            ("v1:6291456:hidden", 5242880),
+            ("v1:6291456:hidden", 0),
+            ("v1:0:hidden", 5242880),
+            ("hidden", 0),
+            ("v1:1:hidden", 1),
+            ("v1:0:", 0),
+        ] {
+            let err = op
+                .writer_with("key")
+                .chunk(chunk)
+                .resume_token(token)
+                .await
+                .unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+            assert!(!format!("{err:?}").contains("hidden"));
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn resume_reconciles_pages_before_writing_and_retains_failed_sessions() -> Result<()> {
+        let op = resume_operator()?;
+        let token = "v1:5242880:private";
+        let mut w = op.writer_with("key").resume_token(token).await?;
+        assert_eq!(w.position(), 10485760);
         w.write("tail").await?;
-        assert_eq!(w.position(), 10485765);
+        assert_eq!(w.position(), 10485764);
         let err = w.close().await.unwrap_err();
         assert!(err.is_temporary());
         assert!(!format!("{err:?}").contains("private"));
-        assert_eq!(w.resume_token()?.as_deref(), Some("private"));
+        assert_eq!(w.resume_token()?.as_deref(), Some(token));
         w.abort().await?;
         assert!(w.resume_token()?.is_none());
-        let short = op.writer_with("key").resume_token("short").await?;
+        let short = op.writer_with("key").resume_token("v1:0:short").await?;
         assert_eq!(short.position(), 0);
-        let resumed = op.writer_with("key").resume_token("private").await?;
-        assert_eq!(resumed.into_sink().position(), 10485761);
+        let resumed = op.writer_with("key").chunk(1).resume_token(token).await?;
+        assert_eq!(resumed.into_sink().position(), 10485760);
+        let variable = op
+            .writer_with("key")
+            .chunk(0)
+            .resume_token("v1:0:private")
+            .await?;
+        assert_eq!(variable.position(), 5242880);
+        let tail = op
+            .writer_with("key")
+            .resume_token("v1:6291456:private")
+            .await?;
+        assert_eq!(tail.position(), 0);
         let err = op
             .writer_with("key")
-            .resume_token("expired")
+            .resume_token("v1:0:expired")
             .await
             .unwrap_err();
         assert_eq!(err.kind(), ErrorKind::NotFound);
@@ -980,7 +1069,7 @@ mod tests {
         w.write(vec![0u8; 2 * CHUNK]).await?;
         assert!(w.resume_token()?.is_none());
         w.write("x").await?;
-        assert_eq!(w.resume_token()?.as_deref(), Some("u1"));
+        assert_eq!(w.resume_token()?.as_deref(), Some("v1:5242880:u1"));
         assert_eq!(w.close().await?.content_length(), (2 * CHUNK + 1) as u64);
         assert!(w.resume_token()?.is_none());
         Ok(())

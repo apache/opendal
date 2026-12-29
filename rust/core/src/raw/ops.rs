@@ -30,7 +30,7 @@ use crate::types::metadata::write_user_metadata;
 use crate::{Capability, Error, ErrorKind, Metadata, Result, WriteChecksum};
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 #[inline]
 fn string_value(values: &CompactValues, field: usize) -> Option<&str> {
@@ -1469,8 +1469,15 @@ impl From<options::StatOptions> for OpStat {
 #[derive(Clone, Default)]
 pub struct OpWrite {
     concurrent: usize,
-    source: Option<Arc<WriteSource>>,
+    plan: Option<Arc<WritePlan>>,
     values: CompactValues,
+}
+
+#[derive(Debug)]
+enum WritePlan {
+    Source(WriteSource),
+    // An omitted chunk can be filled in by the service during reconciliation.
+    ResumeChunk(OnceLock<usize>),
 }
 
 // Writer creation is synchronous. Routing layers select the destination before
@@ -1509,7 +1516,7 @@ impl std::fmt::Debug for OpWrite {
             .field("resume_token", &self.resume_token().map(|_| "<redacted>"))
             .field("append", &self.append())
             .field("concurrent", &self.concurrent)
-            .field("source", &self.source)
+            .field("plan", &self.plan)
             .finish_non_exhaustive()
     }
 }
@@ -1520,12 +1527,35 @@ impl OpWrite {
         string_value(&self.values, WriteField::ResumeToken as usize)
     }
 
+    /// Effective fixed chunk for a resumable write. Zero selects variable parts.
+    /// An omitted setting stays unset until the service restores the checkpoint.
+    pub fn resume_chunk(&self) -> Option<usize> {
+        match self.plan.as_deref() {
+            Some(WritePlan::ResumeChunk(chunk)) => chunk.get().copied(),
+            _ => None,
+        }
+    }
+
+    /// Restore the checkpoint's chunk before the operator buffers any new data.
+    /// Reject a conflicting explicit setting, including an explicit zero.
+    pub fn restore_resume_chunk(&self, size: usize) -> Result<()> {
+        if let Some(WritePlan::ResumeChunk(chunk)) = self.plan.as_deref()
+            && *chunk.get_or_init(|| size) == size
+        {
+            return Ok(());
+        }
+        Err(Error::new(
+            ErrorKind::ConfigInvalid,
+            "chunk size conflicts with the upload checkpoint",
+        ))
+    }
+
     pub(crate) fn set_source(&mut self, size: u64, options: OpWriter, target: Capability) {
-        self.source = Some(Arc::new(WriteSource {
+        self.plan = Some(Arc::new(WritePlan::Source(WriteSource {
             size,
             options,
             target: Mutex::new((size.max(1), None)),
-        }));
+        })));
         self.route_source(&target);
     }
 
@@ -1533,7 +1563,7 @@ impl OpWrite {
     /// different service stack. Nested routes replace the previous selection.
     /// All clones of this operation share the selection during writer creation.
     pub fn route_source(&self, target: &Capability) {
-        let Some(source) = &self.source else {
+        let Some(WritePlan::Source(source)) = self.plan.as_deref() else {
             return;
         };
         let chunk = if target.write_can_multi() {
@@ -1551,12 +1581,16 @@ impl OpWrite {
 
     /// Returns the total source length and effective request size for a pull write.
     pub fn source(&self) -> Option<(u64, u64)> {
-        let source = self.source.as_ref()?;
+        let WritePlan::Source(source) = self.plan.as_deref()? else {
+            return None;
+        };
         Some((source.size, source.target.lock().unwrap().0))
     }
 
     pub(crate) fn source_chunk(&self) -> Result<u64> {
-        let source = self.source.as_ref().expect("reader input");
+        let Some(WritePlan::Source(source)) = self.plan.as_deref() else {
+            unreachable!("reader input")
+        };
         let (chunk, limit) = *source.target.lock().unwrap();
         if limit.is_some_and(|max| source.size > max) {
             return Err(Error::new(
@@ -1673,7 +1707,23 @@ impl OpWrite {
             .map_err(|err| err.with_operation(Operation::Write))?;
         let args = Self {
             concurrent: options.concurrent.max(1),
-            source: None,
+            plan: if options.resume_token.is_some()
+                || (capability.write_with_resume_token() && writer.chunk().is_some())
+            {
+                let chunk = match options.chunk {
+                    None => OnceLock::new(),
+                    Some(0) => OnceLock::from(0),
+                    Some(_) => OnceLock::from(
+                        writer
+                            .calculate_chunk_size(capability)
+                            .0
+                            .expect("explicit chunk"),
+                    ),
+                };
+                Some(Arc::new(WritePlan::ResumeChunk(chunk)))
+            } else {
+                None
+            },
             values: CompactValues::try_encode_with(&lengths, |field, output| match field {
                 field if field == WriteField::UserMetadata as usize => {
                     write_user_metadata(

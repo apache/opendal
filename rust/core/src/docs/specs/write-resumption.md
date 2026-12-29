@@ -22,7 +22,8 @@ writer can exceed the durable prefix.
 1. Stop the original writer. Keep the source unchanged and use one writer at
    a time. Reopen the same service, root and path with the saved token and
    matching options, including metadata, conditions and checksum intent.
-   OpenDAL does not compare options across processes.
+   The caller remains responsible for matching options that the service
+   cannot verify.
 2. Opening the writer queries the service. The new position is the length of
    the contiguous, reusable prefix starting at byte zero. A gap or a short
    final part can require replaying bytes that reached the service.
@@ -36,3 +37,19 @@ commit outcome was uncertain, check the destination before starting over.
 Unsupported stacks return `Unsupported` for checkpoint access or resumption.
 Combining append with a token returns `ConfigInvalid`. Presigning a resumed
 write returns `Unsupported`.
+
+## S3 multipart boundaries
+
+Set a nonzero chunk size when starting a transfer to reuse multiple parts.
+The S3 checkpoint records the effective size after applying service limits.
+Omit the chunk size on restart to restore it, or specify the same effective
+size. A conflicting size, including an explicit zero for a fixed-size upload,
+returns `ConfigInvalid`. S3 reuses consecutive parts starting at part 1 only
+while each part has exactly that size. Replay from the first gap or size
+mismatch, even if later parts have the expected size.
+
+With no initial chunk size or an explicit zero, write boundaries can vary.
+Only part 1 has a known source offset after repeated restarts. S3 reuses it
+if it meets the multipart minimum (5 MiB). Otherwise replay from byte zero.
+Keep the size omitted or zero on restart. The checkpoint also lets the
+caller reopen and abort the upload even when no part can be reused.

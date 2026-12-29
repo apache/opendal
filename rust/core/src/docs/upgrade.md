@@ -6,6 +6,11 @@ Save the opaque value from `Writer::resume_token()` once available. Reopen the
 same path with `writer_with(path).resume_token(token)` and seek the source to
 that new writer's `position()`. Existing writes need no changes. General-purpose
 S3 buckets with no provider set and multipart enabled support resumption.
+Set a nonzero `chunk` before the first write to reuse multiple full S3 parts.
+The default and `chunk(0)` reuse at most the first part. Omit `chunk` on reopen
+to restore the saved setting. A conflicting setting returns `ConfigInvalid`.
+Checkpoints from development builds that returned raw S3 upload IDs cannot
+be reopened. Finish or abort those uploads before upgrading.
 
 Direct implementations of `raw::oio::WriteDyn` must implement `resume_token_dyn`
 and `resume_dyn`. Typed `raw::oio::Write` implementations inherit unsupported

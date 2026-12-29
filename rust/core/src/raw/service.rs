@@ -213,13 +213,9 @@ pub trait Service: Send + Sync + Debug + Unpin + 'static {
     ///
     /// - The returned deleter handles one or more delete requests.
     /// - Deleting a missing path should succeed unless a condition requires a live target.
+    /// - Native recursive deleters must clear `/` in place or return
+    ///   [`ErrorKind::Unsupported`] without deleting the configured root.
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter>;
-
-    /// Whether recursive deletion of `/` clears the configured root in place.
-    #[doc(hidden)]
-    fn preserves_root_on_delete(&self) -> bool {
-        false
-    }
 
     /// Invoke the `list` operation on the specified path.
     ///
@@ -375,11 +371,6 @@ pub trait ServiceDyn: Send + Sync + Debug + Unpin + 'static {
     /// Dyn version of [`Service::delete`].
     fn delete_dyn<'a>(&'a self, ctx: &'a OperationContext) -> Result<oio::Deleter>;
 
-    #[doc(hidden)]
-    fn preserves_root_on_delete_dyn(&self) -> bool {
-        false
-    }
-
     /// Dyn version of [`Service::list`].
     fn list_dyn<'a>(
         &'a self,
@@ -483,10 +474,6 @@ impl<S: Service + ?Sized> ServiceDyn for S {
         Ok(Box::new(self.write(ctx, path, args)?) as oio::Writer)
     }
 
-    fn preserves_root_on_delete_dyn(&self) -> bool {
-        self.preserves_root_on_delete()
-    }
-
     fn delete_dyn<'a>(&'a self, ctx: &'a OperationContext) -> Result<oio::Deleter> {
         Ok(Box::new(self.delete(ctx)?) as oio::Deleter)
     }
@@ -588,10 +575,6 @@ impl<T: ServiceDyn + ?Sized> Service for Arc<T> {
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<oio::Writer> {
         self.as_ref().write_dyn(ctx, path, args)
-    }
-
-    fn preserves_root_on_delete(&self) -> bool {
-        self.as_ref().preserves_root_on_delete_dyn()
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<oio::Deleter> {

@@ -53,6 +53,12 @@ impl OpfsDeleter {
 
 impl oio::OneShotDelete for OpfsDeleter {
     async fn delete_once(&self, path: String, args: OpDelete) -> Result<()> {
+        if path == "/" && self.core.root != "/" {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "deleting the configured root is unsupported",
+            ));
+        }
         let p = build_absolute_path(&self.core.root, &path);
         let (dir, name) = match get_parent_dir_and_name(&p, false).await {
             Ok(entry) => entry,

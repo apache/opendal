@@ -71,10 +71,6 @@ impl Service for ErrorContextService {
     type Copier = ErrorContextWrapper<oio::Copier>;
     type Composer = ErrorContextWrapper<oio::Composer>;
 
-    fn preserves_root_on_delete(&self) -> bool {
-        self.inner.preserves_root_on_delete()
-    }
-
     fn info(&self) -> ServiceInfo {
         self.inner.info()
     }

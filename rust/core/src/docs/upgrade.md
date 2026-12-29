@@ -169,6 +169,11 @@ support, clearing the root returns `Unsupported`. It also rejects conditions
 and version selectors with `Unsupported`. To target a particular file version
 or check a condition, delete the named file directly.
 
+Native recursive delete implementations must preserve the configured root or
+reject `/` with `Unsupported`. The `azdls`, `dropbox`, `gdrive`, and `hf3fs`
+services reject root deletion. `opfs` rejects it for custom roots. On these
+services, delete named children individually.
+
 For `opendal::Operator`, enable recursion on `delete_with`.
 
 ```diff

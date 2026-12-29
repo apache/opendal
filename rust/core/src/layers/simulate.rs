@@ -65,7 +65,6 @@ pub struct SimulateLayer {
     list_glob: bool,
     stat_dir: bool,
     delete_recursive: bool,
-    root_only: bool,
 }
 
 impl Default for SimulateLayer {
@@ -76,28 +75,11 @@ impl Default for SimulateLayer {
             list_glob: true,
             stat_dir: true,
             delete_recursive: true,
-            root_only: false,
         }
     }
 }
 
 impl SimulateLayer {
-    // Native root protection also applies without optional simulations.
-    pub(crate) fn protect_root(srv: Servicer) -> Servicer {
-        if !srv.capability().delete_with_recursive() || srv.preserves_root_on_delete() {
-            return srv;
-        }
-        Self {
-            read_with_suffix: false,
-            list_recursive: false,
-            list_glob: false,
-            stat_dir: false,
-            delete_recursive: false,
-            root_only: true,
-        }
-        .apply_service(srv)
-    }
-
     /// Enable or disable suffix read simulation. Default: true.
     pub fn with_read_with_suffix(mut self, enabled: bool) -> Self {
         self.read_with_suffix = enabled;
@@ -417,14 +399,7 @@ impl Service for SimulateService {
     }
 
     async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {
-        if self.config.root_only {
-            return self.srv.stat(ctx, path, args).await;
-        }
         self.simulate_stat(ctx, path, args).await
-    }
-
-    fn preserves_root_on_delete(&self) -> bool {
-        true
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
@@ -438,9 +413,6 @@ impl Service for SimulateService {
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        if self.config.root_only {
-            return self.srv.list(ctx, path, args).map(SimulateLister::Direct);
-        }
         Self::simulate_list(&self.srv, &self.config, ctx, path, args)
     }
 
@@ -450,8 +422,7 @@ impl Service for SimulateService {
         path: &str,
         args: OpPresign,
     ) -> Result<RpPresign> {
-        if !self.config.root_only
-            && let PresignOperation::Read(range, _) = args.operation()
+        if let PresignOperation::Read(range, _) = args.operation()
             && range.is_suffix()
             && !self.srv.capability().read_with_suffix()
         {
@@ -1039,27 +1010,6 @@ impl oio::Delete for SimulateDeleter {
 
             args.check_root(path, &cap)?;
             if cap.delete_with_recursive() {
-                if path == "/" && !self.srv.preserves_root_on_delete() {
-                    // Native recursive deletion removes its target. Finish all
-                    // pages before mutating an offset-paginated directory.
-                    let mut lister = self.srv.list(&self.ctx, path, OpList::default())?;
-                    let mut children = Vec::new();
-                    while let Some(entry) = lister.next().await? {
-                        if entry.path() != "/" {
-                            children.push(entry.into_parts().0);
-                        }
-                    }
-                    drop(lister);
-                    for child in children {
-                        let opts = if child.ends_with('/') {
-                            args.clone()
-                        } else {
-                            OpDelete::new()
-                        };
-                        self.inner.delete(&child, opts).await?;
-                    }
-                    return Ok(());
-                }
                 return self.inner.delete(path, args).await;
             }
 
@@ -1968,19 +1918,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn native_recursive_delete_keeps_root_and_requires_list_only_for_root() -> Result<()> {
-        let state = Arc::new(TreeState {
-            tree: HashMap::from([(
-                "/".to_owned(),
-                vec![
-                    ("/".to_owned(), true),
-                    ("d".to_owned(), false),
-                    ("d/".to_owned(), true),
-                    ("d-foo".to_owned(), false),
-                ],
-            )]),
-            ..Default::default()
-        });
+    async fn native_recursive_delete_forwards_root_without_listing() -> Result<()> {
+        let state = Arc::new(TreeState::default());
         let capability = Capability::new()
             .with_delete(true)
             .with_delete_with_recursive(true);
@@ -2003,11 +1942,8 @@ mod tests {
         )
         .layer(SimulateLayer::default().with_list_recursive(false));
         op.delete_with(".").recursive(true).await?;
-        assert_eq!(*state.listed.lock().unwrap(), ["/"]);
-        assert_eq!(
-            *state.deleted.lock().unwrap(),
-            ["named", "d", "d/", "d-foo"]
-        );
+        assert!(state.listed.lock().unwrap().is_empty());
+        assert_eq!(*state.deleted.lock().unwrap(), ["named", "/"]);
 
         state.deleted.lock().unwrap().clear();
         // Consume the initial deleter so the root uses a fresh concurrent task.
@@ -2025,7 +1961,7 @@ mod tests {
         deleter.close().await?;
         let mut deleted = state.deleted.lock().unwrap().clone();
         deleted.sort();
-        assert_eq!(deleted, ["d", "d-foo", "d/", "first"]);
+        assert_eq!(deleted, ["/", "first"]);
         Ok(())
     }
 

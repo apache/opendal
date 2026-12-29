@@ -22,6 +22,7 @@ use futures::Stream;
 use futures::StreamExt;
 use futures::TryStreamExt;
 
+#[cfg(feature = "auto-simulate")]
 use crate::layers::SimulateLayer;
 use crate::layers::{CompleteLayer, ErrorContextLayer};
 use crate::operator_futures::*;
@@ -230,11 +231,9 @@ impl Operator {
     /// [`Servicer`] and [`OperationContext`]. Most users should use
     /// [`Operator::new`] instead so OpenDAL can install its default layers.
     ///
-    /// Pairs with [`Operator::into_parts`]. The operator starts with no user layers.
-    /// Native deleters that remove their target get root protection even when
-    /// optional simulations are disabled.
+    /// Pairs with [`Operator::into_parts`]. The operator starts with no layers,
+    /// so `ctx` and `service` are also the composed dispatch state.
     pub fn from_parts(ctx: OperationContext, srv: Servicer) -> Self {
-        let srv = SimulateLayer::protect_root(srv);
         Self {
             base_srv: srv.clone(),
             base_ctx: ctx.clone(),
@@ -261,8 +260,6 @@ impl Operator {
         let mut layers: Vec<Arc<dyn Layer>> = Vec::with_capacity(
             2 + usize::from(cfg!(feature = "auto-simulate")) + user_layers.len(),
         );
-        #[cfg(not(feature = "auto-simulate"))]
-        let base_srv = SimulateLayer::protect_root(base_srv);
         layers.push(Arc::new(ErrorContextLayer));
         // Simulated directory traversal needs the service's raw entries before
         // metadata completion resolves symlinks.

@@ -404,10 +404,6 @@ where
     type Copier = ConcurrentLimitWrapper<oio::Copier, S>;
     type Composer = ConcurrentLimitWrapper<oio::Composer, S>;
 
-    fn preserves_root_on_delete(&self) -> bool {
-        self.inner.preserves_root_on_delete()
-    }
-
     fn info(&self) -> ServiceInfo {
         self.inner.info()
     }

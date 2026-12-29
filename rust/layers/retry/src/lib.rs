@@ -647,10 +647,6 @@ impl<I: RetryInterceptor> Service for RetryService<I> {
     type Copier = RetryWrapper<oio::Copier, I>;
     type Composer = oio::Composer;
 
-    fn preserves_root_on_delete(&self) -> bool {
-        self.inner.preserves_root_on_delete()
-    }
-
     fn info(&self) -> ServiceInfo {
         self.inner.info()
     }

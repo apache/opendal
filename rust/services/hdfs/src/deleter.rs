@@ -34,6 +34,30 @@ impl HdfsDeleter {
 
 impl oio::OneShotDelete for HdfsDeleter {
     async fn delete_once(&self, path: String, args: OpDelete) -> Result<()> {
+        if path == "/" {
+            if !args.recursive() {
+                return Err(Error::new(
+                    ErrorKind::Unsupported,
+                    "cannot delete the configured root",
+                ));
+            }
+            if let Some(entries) = self.core.hdfs_list("/")? {
+                for child in entries.into_inner() {
+                    // Hadoop lists a file as its own sole entry.
+                    if child.path().trim_end_matches('/') == self.core.root.trim_end_matches('/') {
+                        continue;
+                    }
+                    if child.is_dir() {
+                        self.core.client.remove_dir_all(child.path())
+                    } else {
+                        self.core.client.remove_file(child.path())
+                    }
+                    .map_err(new_std_io_error)?;
+                }
+            }
+            return Ok(());
+        }
+
         let p = build_rooted_absolute_path(&self.core.root, &path);
 
         let meta = self.core.client.metadata(&p);

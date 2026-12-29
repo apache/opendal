@@ -57,10 +57,6 @@ impl Service for CompleteService {
     type Copier = CompleteCopier;
     type Composer = oio::Composer;
 
-    fn preserves_root_on_delete(&self) -> bool {
-        self.inner.preserves_root_on_delete()
-    }
-
     fn info(&self) -> ServiceInfo {
         self.inner.info()
     }

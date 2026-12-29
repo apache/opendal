@@ -37,6 +37,12 @@ impl AzdlsDeleter {
 
 impl oio::OneShotDelete for AzdlsDeleter {
     async fn delete_once(&self, path: String, args: OpDelete) -> Result<()> {
+        if path == "/" {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "deleting the configured root is unsupported",
+            ));
+        }
         let resp = if args.recursive() {
             self.core
                 .azdls_recursive_delete(&self.ctx, &path, &args)

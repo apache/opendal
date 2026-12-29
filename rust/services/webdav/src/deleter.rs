@@ -21,7 +21,8 @@ use http::StatusCode;
 
 use super::core::parse_error;
 use super::core::*;
-use opendal_core::raw::oio;
+use super::lister::WebdavLister;
+use opendal_core::raw::oio::{self, List};
 use opendal_core::raw::*;
 use opendal_core::*;
 
@@ -34,11 +35,9 @@ impl WebdavDeleter {
     pub fn new(core: Arc<WebdavCore>, ctx: OperationContext) -> Self {
         Self { core, ctx }
     }
-}
 
-impl oio::OneShotDelete for WebdavDeleter {
-    async fn delete_once(&self, path: String, args: OpDelete) -> Result<()> {
-        let resp = self.core.webdav_delete(&self.ctx, &path, &args).await?;
+    async fn delete_entry(&self, path: &str, args: &OpDelete) -> Result<()> {
+        let resp = self.core.webdav_delete(&self.ctx, path, args).await?;
 
         let status = resp.status();
         match status {
@@ -56,6 +55,33 @@ impl oio::OneShotDelete for WebdavDeleter {
                 resp,
             )),
         }
+    }
+}
+
+impl oio::OneShotDelete for WebdavDeleter {
+    async fn delete_once(&self, path: String, args: OpDelete) -> Result<()> {
+        if path != "/" {
+            return self.delete_entry(&path, &args).await;
+        }
+        if !args.recursive() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "cannot delete the configured root",
+            ));
+        }
+
+        let mut lister = oio::PageLister::new(WebdavLister::new(
+            self.core.clone(),
+            self.ctx.clone(),
+            "/",
+            OpList::default(),
+        ));
+        while let Some(entry) = lister.next().await? {
+            if entry.path() != "/" {
+                self.delete_entry(entry.path(), &args).await?;
+            }
+        }
+        Ok(())
     }
 }
 

@@ -42,7 +42,7 @@ serde = { workspace = true, features = ["derive"] }
 suppaftp = { version = "13.0.0", default-features = false, features = [
   "tokio-rustls-ring",
 ] }
-tokio = { workspace = true, features = ["io-util", "macros", "time"] }
+tokio = { workspace = true, features = ["io-util"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }

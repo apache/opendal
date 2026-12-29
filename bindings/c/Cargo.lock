@@ -3936,7 +3936,6 @@ dependencies = [
  "opendal-core",
  "redis",
  "serde",
- "tokio",
 ]
 
 [[package]]

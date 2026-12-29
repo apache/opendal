@@ -47,6 +47,10 @@ internal sealed class OutputStreamHandle : SafeHandle
 /// <summary>
 /// Write-only stream over an OpenDAL path.
 /// </summary>
+/// <remarks>
+/// Only <see cref="Complete"/> and <see cref="CompleteAsync"/> commit the write.
+/// Disposing or closing the stream without completing it discards the write.
+/// </remarks>
 public sealed class OperatorOutputStream : Stream
 {
     internal const int DefaultBufferSize = 16 * 1024; // 16 KiB
@@ -62,11 +66,12 @@ public sealed class OperatorOutputStream : Stream
 
     private readonly OutputStreamHandle handle;
     private readonly byte[] buffer;
+    private bool abortOnDispose;
     private WriteState writeState;
     private int buffered;
     private bool disposed;
 
-    internal OperatorOutputStream(OutputStreamHandle handle, byte[] buffer)
+    internal OperatorOutputStream(OutputStreamHandle handle, byte[] buffer, bool abortOnDispose)
     {
         ArgumentNullException.ThrowIfNull(handle);
         if (handle.IsInvalid)
@@ -82,6 +87,7 @@ public sealed class OperatorOutputStream : Stream
 
         this.handle = handle;
         this.buffer = buffer;
+        this.abortOnDispose = abortOnDispose;
     }
 
     public override bool CanRead => false;
@@ -154,9 +160,9 @@ public sealed class OperatorOutputStream : Stream
     /// Pushes buffered bytes to the native writer.
     /// </summary>
     /// <remarks>
-    /// This does not persist the content: the backend finalizes the write
-    /// only when the stream completes, through <see cref="Complete"/>,
-    /// <see cref="CompleteAsync"/>, or disposal.
+    /// This does not commit the write. Only <see cref="Complete"/> and
+    /// <see cref="CompleteAsync"/> do. A backend that writes in place can
+    /// expose the pushed bytes earlier.
     /// </remarks>
     public override void Flush()
     {
@@ -177,14 +183,14 @@ public sealed class OperatorOutputStream : Stream
     }
 
     /// <summary>
-    /// Flushes buffered bytes and finalizes the write, persisting the
-    /// content.
+    /// Flushes buffered bytes and commits the write, persisting the content.
     /// </summary>
     /// <remarks>
-    /// Errors surface here, so prefer completing explicitly over relying on
-    /// disposal, which can only close best-effort. After completion the
-    /// stream rejects further writes and disposal just releases native
-    /// resources.
+    /// Nothing else commits the write, so call this method or
+    /// <see cref="CompleteAsync"/> before disposing the stream. After completion
+    /// the stream rejects further writes and disposal just releases native
+    /// resources. After an error the write may still have been committed, for
+    /// example if the response was lost.
     /// </remarks>
     /// <exception cref="ObjectDisposedException">The stream has been disposed.</exception>
     /// <exception cref="InvalidOperationException">The stream no longer accepts writes.</exception>
@@ -208,7 +214,10 @@ public sealed class OperatorOutputStream : Stream
     }
 
     /// <inheritdoc cref="Complete" />
-    /// <param name="cancellationToken">Cancellation token for the managed task.</param>
+    /// <param name="cancellationToken">
+    /// Cancellation token for the managed task. Cancellation does not stop the
+    /// native operation, so a canceled call may still commit the write.
+    /// </param>
     public async Task CompleteAsync(CancellationToken cancellationToken = default)
     {
         ThrowIfNotWritable();
@@ -216,15 +225,15 @@ public sealed class OperatorOutputStream : Stream
         await FlushBufferedAsync(cancellationToken).ConfigureAwait(false);
 
         var context = AsyncStateRegistry.Register<bool>(out var state);
-        OpenDALResult submit;
-        unsafe
-        {
-            submit = NativeMethods.operator_output_stream_close_async(
-                handle, &OnStreamWriteCompleted, context);
-        }
-
         try
         {
+            OpenDALResult submit;
+            unsafe
+            {
+                submit = NativeMethods.operator_output_stream_close_async(
+                    handle, &OnStreamWriteCompleted, context);
+            }
+
             Operator.ThrowIfErrorAndRelease(submit);
         }
         catch
@@ -305,6 +314,8 @@ public sealed class OperatorOutputStream : Stream
     {
         ThrowIfTerminated();
         buffered = 0;
+        // Disposal must not repeat an abort, even if this one fails.
+        abortOnDispose = false;
         writeState = WriteState.Aborting;
     }
 
@@ -320,15 +331,15 @@ public sealed class OperatorOutputStream : Stream
         }
 
         var context = AsyncStateRegistry.Register<bool>(out var state);
-        OpenDALResult submit;
-        unsafe
-        {
-            submit = NativeMethods.operator_output_stream_write_async(
-                handle, buffer, (nuint)buffered, &OnStreamWriteCompleted, context);
-        }
-
         try
         {
+            OpenDALResult submit;
+            unsafe
+            {
+                submit = NativeMethods.operator_output_stream_write_async(
+                    handle, buffer, (nuint)buffered, &OnStreamWriteCompleted, context);
+            }
+
             Operator.ThrowIfErrorAndRelease(submit);
         }
         catch
@@ -428,27 +439,31 @@ public sealed class OperatorOutputStream : Stream
     }
 
     /// <summary>
-    /// Releases the stream. For an open stream, disposal closes the write
-    /// best-effort. Call <see cref="Complete"/> or <see cref="CompleteAsync"/>
-    /// to observe close errors. After abort or a failed flush or close,
-    /// disposal releases the handle without committing the write.
+    /// Releases the stream without committing the write.
     /// </summary>
+    /// <remarks>
+    /// Unless the write completed, disposal discards buffered bytes, and the
+    /// backend may keep what it already received, such as a staged file or a
+    /// multipart upload. If the stream was opened with <c>abortOnDispose: true</c>,
+    /// disposal also calls abort, unless that already happened, and ignores every
+    /// error from it. The call waits for a native operation that is still running,
+    /// for example after a canceled <see cref="CompleteAsync"/>.
+    /// </remarks>
     protected override void Dispose(bool disposing)
     {
         if (!disposed)
         {
             try
             {
-                if (disposing && writeState == WriteState.Open)
+                if (disposing && abortOnDispose && writeState != WriteState.Completed)
                 {
-                    FlushBuffered();
-                    var close = NativeMethods.operator_output_stream_close(handle);
-                    Operator.ThrowIfErrorAndRelease(close);
+                    Abort();
                 }
             }
             catch
             {
-                // Best-effort close only; Complete() is the throwing path.
+                // The caller may be handling another exception, which an error
+                // from here would replace. Abort() is the throwing path.
             }
             finally
             {
@@ -467,15 +482,15 @@ public sealed class OperatorOutputStream : Stream
     /// <inheritdoc cref="Dispose(bool)" />
     public override async ValueTask DisposeAsync()
     {
-        if (!disposed && writeState == WriteState.Open)
+        if (!disposed && abortOnDispose && writeState != WriteState.Completed)
         {
             try
             {
-                await CompleteAsync().ConfigureAwait(false);
+                await AbortAsync().ConfigureAwait(false);
             }
             catch
             {
-                // Best-effort close only; CompleteAsync() is the throwing path.
+                // Ignored for the same reason as in Dispose(bool).
             }
         }
 

@@ -84,11 +84,15 @@ it, so handle the two separately:
 ```csharp
 try
 {
-    await op.WriteAsync("report.txt", data);
+    await using var reader = op.OpenReadStream("source.bin");
+    await using var writer = op.OpenWriteStream("copy.bin", abortOnDispose: true);
+    await reader.CopyToAsync(writer);
+    await writer.CompleteAsync();
 }
 catch (OpenDALException)
 {
-    // Handle or retry the storage error.
+    // Handle or retry the storage error. Check copy.bin first, since the failed copy
+    // may have left it partial or complete.
 }
 catch (OpenDALPanicException)
 {
@@ -96,32 +100,14 @@ catch (OpenDALPanicException)
 }
 ```
 
-Cleanup must run for both. For example, if reading the source of a copy fails,
-disposing the write stream commits a partial object, so abort the stream first:
+Open the streams inside the `try` block, so that .NET disposes them before a `catch`
+block runs. With `abortOnDispose: true`, disposal tries to abort the unfinished write
+after any failure and ignores errors from the abort. Put other cleanup in a `finally`
+block.
 
-```csharp
-await using var reader = op.OpenReadStream("source.bin");
-await using var writer = op.OpenWriteStream("copy.bin");
-try
-{
-    await reader.CopyToAsync(writer);
-    await writer.CompleteAsync();
-}
-catch // Any failure needs the same cleanup.
-{
-    try
-    {
-        await writer.AbortAsync();
-    }
-    catch (OpenDALException)
-    {
-        // Log it. Without this handler, an error from the abort, such as
-        // Unsupported, would replace the original exception.
-    }
-
-    throw;
-}
-```
+NuGet 0.4.0 commits on disposal and has neither `abortOnDispose` nor
+`OpenDALPanicException`. With that version, open the write stream before the `try`
+block, and call `AbortAsync` (or `Abort`) when the copy fails or is canceled.
 
 After a panic:
 
@@ -132,15 +118,15 @@ After a panic:
   operations complete. An embedded database, such as `redb`, locks its file, so
   dispose every old operator and stream first. A new operator for an in-process
   service, such as `memory`, starts empty.
-- Call `Abort` or `AbortAsync` on a write stream that panicked, so that the service
-  can remove what it already received. Data that an append already added remains.
-  Both methods throw `OpenDALException` with `ErrorCode.Unsupported` if the service
-  cannot abort a write.
+- Abort a write stream that panicked, so that the service can remove what it already
+  received. Without `abortOnDispose: true`, call `Abort` or `AbortAsync` before you
+  dispose the stream. Both throw `OpenDALException` with `ErrorCode.Unsupported` if the
+  service cannot abort a write. Data that the service wrote in place, such as an
+  append, remains.
 
 Some native failures do not throw this exception:
 
-- Disposal discards every panic. For a write stream that you did not complete, it
-  also discards every other error.
+- Disposal discards every panic.
 - A panic in a background thread or task of a service can surface as an ordinary
   `OpenDALException`.
 - A failed memory allocation or a second panic during cleanup terminates the process.
@@ -168,7 +154,9 @@ requirement for safety. `Info` also exposes the operator's `Scheme`, `Root`, and
 
 The binding wraps native handles, so deterministic disposal matters:
 
-- Prefer `using` for `Operator`, `Executor`, and stream instances.
+- Prefer `using` for `Operator`, `Executor`, and stream instances. The end of a
+  `using` block does not commit a write stream, so
+  [complete it](./04-tasks.md#stream-a-large-upload) inside the block.
 - An operator binds its executor at construction and keeps the runtime alive on
   the native side. Disposing an `Executor` never affects operators already
   bound to it — it only makes constructing new operators with it throw

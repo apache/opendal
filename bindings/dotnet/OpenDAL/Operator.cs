@@ -1625,15 +1625,29 @@ public partial class Operator : SafeHandle
     /// <summary>
     /// Opens a write stream for the specified path.
     /// </summary>
+    /// <remarks>
+    /// Only <see cref="OperatorOutputStream.Complete"/> and <see cref="OperatorOutputStream.CompleteAsync"/>
+    /// commit the write. Disposing or closing the stream without completing it discards the write, even if
+    /// no error occurred.
+    /// </remarks>
     /// <param name="path">Target path in the configured backend.</param>
     /// <param name="options">Optional write options.</param>
     /// <param name="bufferSize">Buffer size used by the managed write stream.</param>
+    /// <param name="abortOnDispose">
+    /// Whether disposing or closing the stream also attempts to abort an unfinished write, so that the backend
+    /// removes what it already received, such as a staged file or a multipart upload. By default, the backend
+    /// may keep that data. Disposal ignores errors from this attempt. The attempt first waits for a native
+    /// operation that is still running, even if its call was canceled. Add a
+    /// <see cref="OpenDAL.Layer.TimeoutLayer"/> after the other layers to limit the wait. Neither setting
+    /// undoes writes that a backend makes in place.
+    /// </param>
     /// <returns>A writable stream over the given path.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="bufferSize"/> is less than or equal to zero.</exception>
     public unsafe OperatorOutputStream OpenWriteStream(
         string path,
         WriteOptions? options = null,
-        int bufferSize = OperatorOutputStream.DefaultBufferSize)
+        int bufferSize = OperatorOutputStream.DefaultBufferSize,
+        bool abortOnDispose = false)
     {
         ObjectDisposedException.ThrowIf(IsInvalid, this);
         NativeMethods.ValidateCString(path);
@@ -1664,7 +1678,7 @@ public partial class Operator : SafeHandle
         try
         {
             handle = new OutputStreamHandle(streamHandle);
-            return new OperatorOutputStream(handle, buffer);
+            return new OperatorOutputStream(handle, buffer, abortOnDispose);
         }
         catch
         {

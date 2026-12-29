@@ -25,7 +25,63 @@ import opendal
 
 load_dotenv()
 pytest_plugins = ("pytest_asyncio",)
-CAPABILITY_OVERRIDES_ENV = "OPENDAL_TEST_CAPABILITY_OVERRIDES"
+UNSET = "__OPENDAL_TEST_UNSET__"
+
+
+def setup_value(name):
+    value = os.environ.get(name)
+    return None if value == UNSET else value
+
+
+def pytest_addoption(parser):
+    parser.addoption(
+        "--ignored", action="store_true", help="Run only OPENDAL_TEST_SKIP cases"
+    )
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_collection_modifyitems(config, items):
+    # Validate before pytest applies -k and -m. A name covers all its parameters.
+    value = setup_value("OPENDAL_TEST_SKIP")
+    names = set()
+    if value is not None:
+        for entry in value.split(","):
+            name = entry.strip().removeprefix("behavior::")
+            if not name.isidentifier() or name in names:
+                msg = f"Invalid or duplicate OPENDAL_TEST_SKIP entry: {entry!r}"
+                raise pytest.UsageError(msg)
+            names.add(name)
+
+    cases = {
+        item: item.originalname for item in items if "service_name" in item.fixturenames
+    }
+    unknown = names.difference(cases.values())
+    if unknown:
+        msg = f"Unknown OPENDAL_TEST_SKIP cases: {sorted(unknown)}"
+        raise pytest.UsageError(msg)
+    for name in sorted(names):
+        # Parameters share a parent collector. Different modules or classes do not.
+        parents = {item.parent.nodeid for item, case in cases.items() if case == name}
+        if len(parents) > 1:
+            msg = f"Ambiguous OPENDAL_TEST_SKIP case {name!r} in {sorted(parents)}"
+            raise pytest.UsageError(msg)
+    yield
+
+    selected = [item for item in items if cases.get(item) in names]
+    if config.getoption("--ignored"):
+        config.hook.pytest_deselected(
+            items=[item for item in items if cases.get(item) not in names]
+        )
+        items[:] = selected
+    elif selected:
+        for item in selected:
+            item.add_marker(
+                pytest.mark.skip(reason=f"OPENDAL_TEST_SKIP: {cases[item]}")
+            )
+        reporter = config.pluginmanager.get_plugin("terminalreporter")
+        if reporter:
+            skipped = sorted({cases[item] for item in selected})
+            reporter.write_line(f"Setup skips ({len(skipped)}): {', '.join(skipped)}")
 
 
 def pytest_configure(config):
@@ -41,7 +97,7 @@ def pytest_configure(config):
 
 @pytest.fixture(scope="session")
 def service_name():
-    service_name = os.environ.get("OPENDAL_TEST")
+    service_name = setup_value("OPENDAL_TEST")
     if service_name is None:
         pytest.skip("OPENDAL_TEST not set")
     return service_name
@@ -50,12 +106,13 @@ def service_name():
 @pytest.fixture(scope="session")
 def setup_config(service_name):
     # Read arguments from envs.
-    prefix = f"opendal_{service_name}_"
-    config = {}
-    for key in os.environ:
-        if key.lower().startswith(prefix):
-            config[key[len(prefix) :].lower()] = os.environ.get(key)
-    disable_random_root = os.environ.get("OPENDAL_DISABLE_RANDOM_ROOT") == "true"
+    prefix = f"opendal_{service_name.replace('-', '_')}_"
+    config = {
+        key[len(prefix) :].lower(): value
+        for key, value in os.environ.items()
+        if key.lower().startswith(prefix) and value != UNSET
+    }
+    disable_random_root = setup_value("OPENDAL_DISABLE_RANDOM_ROOT") == "true"
     if not disable_random_root:
         config["root"] = f"{config.get('root', '/')}/{str(uuid4())}/"
     return config
@@ -69,7 +126,7 @@ def async_operator(service_name, setup_config):
         .layer(opendal.layers.ConcurrentLimitLayer(1024))
         .layer(opendal.layers.MimeGuessLayer())
     )
-    overrides = os.environ.get(CAPABILITY_OVERRIDES_ENV)
+    overrides = setup_value("OPENDAL_TEST_CAPABILITY_OVERRIDES")
     if overrides:
         operator = operator.layer(opendal.layers.CapabilityOverrideLayer(overrides))
     return operator
@@ -81,8 +138,13 @@ def operator(async_operator):
 
 
 @pytest.fixture(autouse=True)
-def check_capability(request, operator, async_operator) -> None:
+def check_capability(request) -> None:
     hint = request.node.get_closest_marker("need_hint")
+    marker = request.node.get_closest_marker("need_capability")
+    if not hint and not marker:
+        return
+    operator = request.getfixturevalue("operator")
+    async_operator = request.getfixturevalue("async_operator")
     if hint and not all(
         getattr(op.hints(), name)
         for op in (operator, async_operator)
@@ -90,7 +152,6 @@ def check_capability(request, operator, async_operator) -> None:
     ):
         pytest.skip(f"skip because storage does not have {hint.args}")
 
-    marker = request.node.get_closest_marker("need_capability")
     if (
         marker
         and marker.args

@@ -173,7 +173,7 @@ impl oio::PageList for GcsListPage {
                 meta.content_type(&object.content_type);
             }
 
-            meta.last_modified(object.updated.parse::<Timestamp>()?);
+            meta.last_modified(parse_timestamp(&object.updated)?);
 
             let de = oio::Entry::with(path, meta.build());
 

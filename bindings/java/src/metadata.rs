@@ -25,7 +25,29 @@ use jni::jni_str;
 use jni::objects::JObject;
 use jni::objects::JValue;
 use jni::sys::jlong;
-use opendal::Metadata;
+use opendal::{Checksum, ChecksumAlgo, Metadata};
+
+fn make_checksum<'a>(env: &mut Env<'a>, checksum: Option<Checksum>) -> Result<JObject<'a>> {
+    let Some(checksum) = checksum else {
+        return Ok(JObject::null());
+    };
+    let algorithm = match checksum.algo {
+        ChecksumAlgo::Crc32c => "crc32c",
+        ChecksumAlgo::Crc64Nvme => "crc64nvme",
+        ChecksumAlgo::Crc64Ecma => "crc64ecma",
+        ChecksumAlgo::Md5 => "md5",
+        ChecksumAlgo::Sha1 => "sha1",
+        ChecksumAlgo::Sha256 => "sha256",
+        _ => return Ok(JObject::null()),
+    };
+    let algorithm = env.new_string(algorithm)?;
+    let digest = convert::bytes_to_jbytearray(env, checksum.value)?;
+    Ok(env.new_object(
+        jni_str!("org/apache/opendal/Metadata$Checksum"),
+        jni_sig!("(Ljava/lang/String;[B)V"),
+        &[JValue::Object(&algorithm), JValue::Object(&digest)],
+    )?)
+}
 
 pub(crate) fn make_metadata<'a>(env: &mut Env<'a>, metadata: Metadata) -> Result<JObject<'a>> {
     let mode = convert::entry_mode_to_jint(metadata.mode());
@@ -43,11 +65,12 @@ pub(crate) fn make_metadata<'a>(env: &mut Env<'a>, metadata: Metadata) -> Result
     let version = convert::string_to_jstring(env, metadata.version())?;
     let user_metadata =
         convert::hashmap_to_jmap(env, metadata.user_metadata().into_iter().flatten())?;
+    let checksum = make_checksum(env, metadata.checksum())?;
 
     let result = env.new_object(
         jni_str!("org/apache/opendal/Metadata"),
         jni_sig!(
-            "(ILjava/lang/Boolean;ZLjava/lang/String;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/time/Instant;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;)V"
+            "(ILjava/lang/Boolean;ZLjava/lang/String;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/time/Instant;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Lorg/apache/opendal/Metadata$Checksum;)V"
         ),
         &[
             JValue::Int(mode),
@@ -64,6 +87,7 @@ pub(crate) fn make_metadata<'a>(env: &mut Env<'a>, metadata: Metadata) -> Result
             JValue::Object(&content_disposition),
             JValue::Object(&version),
             JValue::Object(&user_metadata),
+            JValue::Object(&checksum),
         ],
     )?;
     Ok(result)

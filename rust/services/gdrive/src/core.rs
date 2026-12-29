@@ -106,37 +106,49 @@ impl GdriveCore {
     }
 
     pub async fn trash_path_if_exists(&self, ctx: &OperationContext, path: &str) -> Result<()> {
-        let mut target_id = match self.resolve_path(ctx, path).await? {
-            Some(id) => Some(id),
-            None => self.resolve_path_after_refresh(ctx, path).await?,
-        };
-
-        if let Some(id) = target_id.take() {
-            let mut resp = self.gdrive_trash(ctx, &id).await?;
-            if resp.status() == StatusCode::NOT_FOUND {
+        // The path cache stores IDs only, and a bare path can resolve to a folder.
+        // Check the type of the exact entry we are about to trash, including on retry.
+        let parent = get_parent(path);
+        let name = get_basename(path);
+        let query = &self.path_index.query;
+        for refresh in [false, true] {
+            if refresh {
                 self.refresh_path(path).await;
-                target_id = self.resolve_path(ctx, path).await?;
-                if let Some(id) = target_id {
-                    resp = self.gdrive_trash(ctx, &id).await?;
-                } else {
-                    return Ok(());
-                }
             }
-
-            if resp.status() == StatusCode::NOT_FOUND {
+            let Some(parent_id) = self.resolve_path(ctx, parent).await? else {
                 return Ok(());
-            }
-            if resp.status() != StatusCode::OK {
-                return Err(parse_error(
-                    ErrorContext::new(ServiceOperation("TrashFile")),
-                    resp,
+            };
+            let Some(target) = query.query_entry(ctx, &parent_id, name).await? else {
+                continue;
+            };
+            // Drive allows duplicate names. The newest match can hide an older folder.
+            if target.mime_type == "application/vnd.google-apps.folder"
+                || query
+                    .query_entry(ctx, &parent_id, &format!("{name}/"))
+                    .await?
+                    .is_some()
+            {
+                return Err(Error::new(
+                    ErrorKind::IsADirectory,
+                    "destination is a directory",
                 ));
             }
 
-            self.invalidate_file_id(path).await;
-            self.invalidate_dir_id(path).await;
+            let resp = self.gdrive_trash(ctx, &target.id).await?;
+            match resp.status() {
+                StatusCode::OK => {
+                    self.invalidate_dir_id(path).await;
+                    return Ok(());
+                }
+                StatusCode::NOT_FOUND => continue,
+                _ => {
+                    return Err(parse_error(
+                        ErrorContext::new(ServiceOperation("TrashFile")),
+                        resp,
+                    ));
+                }
+            }
         }
-
         Ok(())
     }
 
@@ -858,23 +870,13 @@ impl GdrivePathQuery {
     pub fn new(auth: Arc<GdriveAuth>, drive_id: Option<String>) -> Self {
         Self { auth, drive_id }
     }
-}
 
-impl crate::path_index::GdrivePathQueryer for GdrivePathQuery {
-    async fn root(&self, _: &OperationContext) -> Result<String> {
-        // The id of a shared drive is also the id of its root folder.
-        match &self.drive_id {
-            Some(drive_id) => Ok(drive_id.clone()),
-            None => Ok("root".to_string()),
-        }
-    }
-
-    async fn query(
+    async fn query_entry(
         &self,
         ctx: &OperationContext,
         parent_id: &str,
         name: &str,
-    ) -> Result<Option<String>> {
+    ) -> Result<Option<GdriveFile>> {
         let mut queries = vec![
             // Make sure name has been replaced with escaped name.
             //
@@ -902,34 +904,57 @@ impl crate::path_index::GdrivePathQueryer for GdrivePathQuery {
             url.push_str(&percent_encode_path(drive_id));
         }
 
-        let req = Request::get(&url)
-            .extension(Operation::Stat)
-            .extension(ServiceOperation("ListFiles"))
-            .body(Buffer::new())
-            .map_err(new_request_build_error)?;
-
-        let req = self.auth.sign(ctx, req).await?;
-
-        let resp = ctx.http_transport().send(req).await?;
-        let status = resp.status();
-
-        match status {
-            StatusCode::OK => {
-                let body = resp.into_body();
-                let meta: GdriveFileList =
-                    serde_json::from_reader(body.reader()).map_err(new_json_deserialize_error)?;
-
-                if let Some(f) = meta.files.first() {
-                    Ok(Some(f.id.clone()))
-                } else {
-                    Ok(None)
-                }
+        let base_len = url.len();
+        loop {
+            let req = Request::get(&url)
+                .extension(Operation::Stat)
+                .extension(ServiceOperation("ListFiles"))
+                .body(Buffer::new())
+                .map_err(new_request_build_error)?;
+            let req = self.auth.sign(ctx, req).await?;
+            let resp = ctx.http_transport().send(req).await?;
+            if resp.status() != StatusCode::OK {
+                return Err(parse_error(
+                    ErrorContext::new(ServiceOperation("ListFiles")),
+                    resp,
+                ));
             }
-            _ => Err(parse_error(
-                ErrorContext::new(ServiceOperation("ListFiles")),
-                resp,
-            )),
+
+            let page: GdriveFileList = serde_json::from_reader(resp.into_body().reader())
+                .map_err(new_json_deserialize_error)?;
+            if let Some(file) = page.files.into_iter().next() {
+                return Ok(Some(file));
+            }
+            // Drive can return an empty page before the end of the search.
+            let Some(token) = page.next_page_token else {
+                return Ok(None);
+            };
+            url.truncate(base_len);
+            url.push_str("&pageToken=");
+            url.push_str(&percent_encode_path(&token));
         }
+    }
+}
+
+impl crate::path_index::GdrivePathQueryer for GdrivePathQuery {
+    async fn root(&self, _: &OperationContext) -> Result<String> {
+        // The id of a shared drive is also the id of its root folder.
+        match &self.drive_id {
+            Some(drive_id) => Ok(drive_id.clone()),
+            None => Ok("root".to_string()),
+        }
+    }
+
+    async fn query(
+        &self,
+        ctx: &OperationContext,
+        parent_id: &str,
+        name: &str,
+    ) -> Result<Option<String>> {
+        Ok(self
+            .query_entry(ctx, parent_id, name)
+            .await?
+            .map(|file| file.id))
     }
 
     async fn create_dir(
@@ -1174,6 +1199,92 @@ mod tests {
         let uris = transport.uris.lock().unwrap();
         assert_eq!(uris.len(), 1);
         assert!(uris[0].contains("pageToken=a%26b"), "{}", uris[0]);
+    }
+
+    #[tokio::test]
+    async fn test_overwrite_rejects_folder_hidden_by_newer_file() {
+        struct DuplicateNames;
+
+        impl HttpTransport for DuplicateNames {
+            async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
+                assert_eq!(req.method(), http::Method::GET);
+                let query = percent_decode_path(req.uri().query().unwrap());
+                assert!(query.contains("name = 'target'") && query.contains("'root' in parents"));
+                let body = if query.contains("mimeType = 'application/vnd.google-apps.folder'") {
+                    if query.contains("pageToken=") {
+                        assert!(req.uri().query().unwrap().contains("pageToken=a%26b"));
+                        r#"{"files":[{"id":"folder","name":"target","mimeType":"application/vnd.google-apps.folder"}]}"#
+                    } else {
+                        r#"{"files":[],"nextPageToken":"a&b"}"#
+                    }
+                } else {
+                    r#"{"nextPageToken":"more","files":[{"id":"newer","name":"target","mimeType":"text/plain"}]}"#
+                };
+                Ok(Response::new(HttpBody::new(
+                    futures::stream::iter([Ok(Buffer::from(body))]),
+                    Some(body.len() as u64),
+                )))
+            }
+        }
+
+        let ctx = OperationContext::new().with_http_transport(HttpTransporter::new(DuplicateNames));
+        let err = mock_gdrive_core()
+            .trash_path_if_exists(&ctx, "target")
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::IsADirectory);
+    }
+
+    #[tokio::test]
+    async fn test_overwrite_target_becomes_folder_after_trash_not_found() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct ReplacedTarget(Arc<AtomicBool>);
+
+        impl HttpTransport for ReplacedTarget {
+            async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
+                let (status, body) = match *req.method() {
+                    http::Method::GET if self.0.load(Ordering::Relaxed) => (
+                        StatusCode::OK,
+                        r#"{"files":[{"id":"folder","name":"target","mimeType":"application/vnd.google-apps.folder"}]}"#,
+                    ),
+                    http::Method::GET
+                        if percent_decode_path(req.uri().query().unwrap())
+                            .contains("mimeType = 'application/vnd.google-apps.folder'") =>
+                    {
+                        (StatusCode::OK, r#"{"files":[]}"#)
+                    }
+                    http::Method::GET => (
+                        StatusCode::OK,
+                        r#"{"files":[{"id":"old","name":"target","mimeType":"text/plain"}]}"#,
+                    ),
+                    http::Method::PATCH => {
+                        assert_eq!(req.uri().path(), "/drive/v3/files/old");
+                        assert!(!self.0.swap(true, Ordering::Relaxed));
+                        (StatusCode::NOT_FOUND, "{}")
+                    }
+                    _ => panic!("unexpected method"),
+                };
+                Ok(Response::builder()
+                    .status(status)
+                    .body(HttpBody::new(
+                        futures::stream::iter([Ok(Buffer::from(body))]),
+                        Some(body.len() as u64),
+                    ))
+                    .unwrap())
+            }
+        }
+
+        let attempted_trash = Arc::new(AtomicBool::new(false));
+        let ctx = OperationContext::new().with_http_transport(HttpTransporter::new(
+            ReplacedTarget(attempted_trash.clone()),
+        ));
+        let err = mock_gdrive_core()
+            .trash_path_if_exists(&ctx, "target")
+            .await
+            .unwrap_err();
+        assert!(attempted_trash.load(Ordering::Relaxed));
+        assert_eq!(err.kind(), ErrorKind::IsADirectory);
     }
 
     #[tokio::test]

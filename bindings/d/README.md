@@ -21,7 +21,8 @@ From `bindings/d/`, build the binding.
 dub build -b release
 ```
 
-This checkout includes memory, S3, and Cloudflare R2 by default.
+This checkout includes `memory` and `services-s3` (covering S3, Cloudflare R2,
+OCI, and Supabase) by default.
 `OPENDAL_TEST` enables an additional service when building the C library.
 
 ## Quickstart with S3
@@ -46,15 +47,18 @@ Run `dub run -b release` without arguments to try the same code in memory
 without credentials.
 
 `Operator.fromUri` accepts optional `OperatorOptions`. Explicit options
-override matching URI query keys. For S3-compatible storage, set your
-provider's endpoint and region when creating the operator.
+override matching URI query keys. For MinIO, use your server's keys,
+endpoint and signing region.
 
 ```d
 auto options = new OperatorOptions();
-options.set("endpoint", "https://minio.example.com");
 options.set("region", "us-east-1");
+options.set("endpoint", "https://minio.example.com");
 auto op = Operator.fromUri("s3://{{BUCKET_esw21l6r}}/opendal-quickstart/", options);
 ```
+
+Bindings built with the upcoming Rust 0.61 also support the `provider` option.
+See [Compatible providers](https://opendal.apache.org/services/s3#compatible-providers).
 
 From `bindings/d/`, run `dub test` to test the memory service.
 To exercise local storage, run `OPENDAL_TEST=fs OPENDAL_FS_ROOT=/tmp/test dub test`.

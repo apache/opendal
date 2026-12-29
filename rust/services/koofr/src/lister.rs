@@ -25,6 +25,7 @@ use super::core::{ErrorContext, KoofrCore};
 use opendal_core::MetadataBuilder;
 use opendal_core::OperationContext;
 use opendal_core::Result;
+use opendal_core::Timestamp;
 use opendal_core::raw::oio::Entry;
 use opendal_core::raw::*;
 
@@ -77,8 +78,9 @@ impl oio::PageList for KoofrLister {
                 Entry::new(&path, MetadataBuilder::dir().build())
             } else {
                 let mut m = MetadataBuilder::file(file.size);
-                m.content_type(file.content_type)
-                    .last_modified(Timestamp::from_millisecond(file.modified)?);
+                m.content_type(file.content_type).last_modified(
+                    Timestamp::from_millisecond(file.modified).map_err(new_timestamp_error)?,
+                );
                 Entry::new(&path, m.build())
             };
 

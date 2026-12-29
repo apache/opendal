@@ -19,7 +19,7 @@ use napi::Status;
 use napi::bindgen_prelude::{BigInt, FromNapiValue, ToNapiValue, TypeName, ValidateNapiValue};
 use napi::sys;
 use opendal::BytesRange;
-use opendal::raw::Timestamp;
+use opendal::Timestamp;
 
 mod compose;
 mod compose_source;

@@ -18,6 +18,9 @@ Inspect the effective capability set with [`opendal_core::Operator::info`] and
 `copy` needs the `copy-data` SFTP extension, which OpenSSH supports from 9.0.
 Without it, `copy` returns `ErrorKind::Unsupported`. `rename` replaces an
 existing destination only when the server supports `posix-rename@openssh.com`.
+If the server reports a generic failure when opening the copy destination or
+renaming a file, OpenDAL returns `ErrorKind::IsADirectory` when it can confirm
+that the destination is a directory.
 
 ## Configuration
 
@@ -36,8 +39,6 @@ initialization, and root directory initialization. A pool runs at most 4 SSH
 handshakes at a time, because OpenSSH drops unauthenticated connections past
 `MaxStartups`, which defaults to 10. Both limits default to `10s` and accept
 subsecond values such as `500ms`. Set either limit to `0s` to disable it.
-
-`control_directory` is deprecated and has no effect.
 
 ### Authentication
 

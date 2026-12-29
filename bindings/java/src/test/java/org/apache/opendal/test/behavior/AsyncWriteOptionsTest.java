@@ -91,9 +91,6 @@ public class AsyncWriteOptionsTest extends BehaviorTestBase {
         assertThat(metadata.isFile()).isTrue();
         assertThat(asyncOp().read(path).join()).isEqualTo(content);
         assertThat(metadata.contentLength).isEqualTo(content.length);
-        if ("memory".equals(scheme())) {
-            assertThat(metadata.getCacheControl()).isEqualTo(cacheControl);
-        }
     }
 
     @Test

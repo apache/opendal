@@ -20,7 +20,6 @@
 #include <gmock/gmock.h>
 
 #include <atomic>
-#include <chrono>
 #include <iostream>
 #include <thread>
 #include <utility>
@@ -108,23 +107,12 @@ OPENDAL_TEST_F(DeleteBehaviorTest, DeleteSpecialCharFile) {
     auto path = "test_with-special.chars_123/file-name_with.special.txt";
     auto content = random_string(100);
     
-    // Try to create the file
-    try {
-        op_.Write(path, content);
-        EXPECT_TRUE(op_.Exists(path));
-        
-        // Delete the file
-        op_.Remove(path);
-        EXPECT_FALSE(op_.Exists(path));
-    } catch (const std::exception& e) {
-        // Check if error message indicates AlreadyExists
-        std::string error_msg = e.what();
-        if (error_msg.find("AlreadyExists") != std::string::npos) {
-            GTEST_SKIP() << "Service doesn't support file overwrite: " << error_msg;
-        } else {
-            throw; // Re-throw other errors
-        }
-    }
+    op_.Write(path, content);
+    EXPECT_TRUE(op_.Exists(path));
+
+    // Delete the file
+    op_.Remove(path);
+    EXPECT_FALSE(op_.Exists(path));
 }
 
 // Test deleting large file
@@ -236,8 +224,7 @@ OPENDAL_TEST_F(DeleteBehaviorTest, DeleteNestedStructure) {
     OPENDAL_SKIP_IF_UNSUPPORTED_CREATE_DIR();
     OPENDAL_SKIP_IF_UNSUPPORTED_DELETE();
     if (!capability_.stat) {
-        GTEST_SKIP() << "Stat operations not supported by service: "
-                     << TestConfig::instance().service_name();
+        GTEST_SKIP() << "Stat operations not supported";
     }
 
     auto base_dir = random_dir_path();
@@ -263,18 +250,8 @@ OPENDAL_TEST_F(DeleteBehaviorTest, DeleteNestedStructure) {
         op_.Remove(path);
     }
 
-    // Directory Exists uses COS ListObjects, which can still return deleted markers.
-    using namespace std::chrono_literals;
-    const bool is_cos = TestConfig::instance().service_name() == "cos";
-    const auto deadline = std::chrono::steady_clock::now() + 5s;
     for (const auto& path : paths) {
-        bool exists = op_.Exists(path);
-        while (exists && is_cos && path.back() == '/' &&
-               std::chrono::steady_clock::now() + 250ms <= deadline) {
-            std::this_thread::sleep_for(250ms);
-            exists = op_.Exists(path);
-        }
-        EXPECT_FALSE(exists) << path;
+        EXPECT_FALSE(op_.Exists(path)) << path;
     }
 }
 
@@ -283,8 +260,7 @@ OPENDAL_TEST_F(DeleteBehaviorTest, DeleterBatchDelete) {
     OPENDAL_SKIP_IF_UNSUPPORTED_WRITE();
     OPENDAL_SKIP_IF_UNSUPPORTED_DELETE();
     if (!capability_.stat) {
-        GTEST_SKIP() << "Stat operations not supported by service: "
-                     << TestConfig::instance().service_name();
+        GTEST_SKIP() << "Stat operations not supported";
     }
 
     std::vector<std::string> files;
@@ -341,8 +317,7 @@ class ScopedRestoreTestCleanup {
 OPENDAL_TEST_F(DeleteBehaviorTest, RestoreDeletedFile) {
   if (!capability_.restore || !capability_.read || !supports_write() ||
       !supports_delete() || !capability_.stat) {
-    GTEST_SKIP() << "Restore operations not supported by service: "
-                 << TestConfig::instance().service_name();
+    GTEST_SKIP() << "Restore operations not supported";
   }
 
   ScopedRestoreTestCleanup cleanup(op_);
@@ -372,8 +347,7 @@ OPENDAL_TEST_F(DeleteBehaviorTest, RestoreWithVersion) {
   if (!capability_.restore || !capability_.restore_with_version ||
       !capability_.read || !supports_write() || !supports_delete() ||
       !capability_.stat) {
-    GTEST_SKIP() << "Versioned restore not supported by service: "
-                 << TestConfig::instance().service_name();
+    GTEST_SKIP() << "Versioned restore not supported";
   }
 
   ScopedRestoreTestCleanup cleanup(op_);
@@ -400,8 +374,7 @@ OPENDAL_TEST_F(DeleteBehaviorTest, RestoreWithIfNotExists) {
       !capability_.restore_with_if_not_exists || !capability_.read ||
       !supports_write() || !supports_delete() || !capability_.stat ||
       !capability_.stat_with_version) {
-    GTEST_SKIP() << "Conditional restore not supported by service: "
-                 << TestConfig::instance().service_name();
+    GTEST_SKIP() << "Conditional restore not supported";
   }
 
   ScopedRestoreTestCleanup cleanup(op_);

@@ -419,7 +419,7 @@ export declare class LoggingLayer {
 /** Metadata carries all metadata associated with a path. */
 export declare class Metadata {
   /** Return this entry's mode. */
-  get mode(): EntryMode | null
+  get mode(): EntryMode
   /** Return `true` if this metadata is for a file. */
   isFile(): boolean
   /** Return `true` if this metadata is for a directory. */
@@ -435,7 +435,7 @@ export declare class Metadata {
   /** Return this entry's Cache-Control value. */
   get cacheControl(): string | null
   /** Return the full content length of this entry. */
-  get contentLength(): bigint | null
+  get contentLength(): bigint
   /** Return this entry's Content-MD5 value. */
   get contentMd5(): string | null
   /** Return this entry's Content-Type value. */
@@ -934,30 +934,6 @@ export declare class Operator {
    */
   removeSync(paths: Array<string>, options?: DeleterOptions | undefined | null): void
   /**
-   * Remove the path and all nested dirs and files recursively.
-   *
-   * ### Notes
-   * If underlying services support delete in batch, we will use batch delete instead.
-   *
-   * ### Examples
-   * ```javascript
-   * await op.removeAll("path/to/dir/");
-   * ```
-   */
-  removeAll(path: string): Promise<void>
-  /**
-   * Remove the path and all nested dirs and files recursively.
-   *
-   * ### Notes
-   * If underlying services support delete in batch, we will use batch delete instead.
-   *
-   * ### Examples
-   * ```javascript
-   * op.removeAllSync("path/to/dir/");
-   * ```
-   */
-  removeAllSync(path: string): void
-  /**
    * List the given path.
    *
    * This function will return an array of entries.
@@ -1173,6 +1149,20 @@ export declare class Reader {
    * resolves to a writable Buffer, or `null` at the end of the input.
    */
   readChunk(maxBytes: number): Promise<Buffer | null>
+  /**
+   * Close this reader, canceling any in-flight or queued reads and
+   * releasing the underlying reader.
+   *
+   * Interrupted, queued, and subsequent `read()` or `readChunk()` calls
+   * reject with an error whose `code` is `'Cancelled'`. Repeated and
+   * concurrent calls are idempotent and wait until the local reader has
+   * been released.
+   *
+   * Wait for any in-flight `read()` promise to settle before reusing the
+   * destination buffer. Destroying a stream returned by
+   * `createReadStream()` does not close the reader automatically.
+   */
+  close(): Promise<void>
 }
 
 /**
@@ -1601,6 +1591,31 @@ export interface CopyOptions {
    * a best-effort basis. Stat the destination to verify the stored value.
    */
   contentLanguage?: string
+  /**
+   * Request the destination's Content-Disposition when replacing metadata.
+   *
+   * Use a value such as `inline` or `attachment; filename="report.pdf"`.
+   * Requires `replaceMetadata`. The service applies this field on
+   * a best-effort basis. Stat the destination to verify the stored value.
+   */
+  contentDisposition?: string
+  /**
+   * Request the destination's Content-Encoding when replacing metadata.
+   *
+   * Use a value such as `gzip` or `br`. OpenDAL does not encode the copied
+   * bytes; the value describes the encoding the source content already has.
+   * Requires `replaceMetadata`. The service applies this field on
+   * a best-effort basis. Stat the destination to verify the stored value.
+   */
+  contentEncoding?: string
+  /**
+   * Request the destination's Cache-Control when replacing metadata.
+   *
+   * Use a value such as `max-age=3600` or `no-store`.
+   * Requires `replaceMetadata`. The service applies this field on
+   * a best-effort basis. Stat the destination to verify the stored value.
+   */
+  cacheControl?: string
   /**
    * Asserted complete content length of the source object.
    *

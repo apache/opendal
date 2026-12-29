@@ -29,6 +29,7 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NonNull;
+import lombok.Value;
 
 /**
  * Metadata carries all metadata associated with a path.
@@ -116,6 +117,21 @@ public class Metadata {
 
     public boolean isDir() {
         return mode == EntryMode.DIR;
+    }
+
+    /** A full-file checksum reported by the storage service. */
+    @Value
+    @AllArgsConstructor(access = AccessLevel.PRIVATE)
+    public static class Checksum {
+        /** Algorithm name, one of {% for name, variant in algorithms %}{@code {{ name }}}{{ ", " if not loop.last else "." }}{% endfor %} */
+        String algorithm;
+
+        byte[] digest;
+
+        /** @return a copy of the raw digest bytes */
+        public byte[] getDigest() {
+            return digest.clone();
+        }
     }
 
     public enum EntryMode {

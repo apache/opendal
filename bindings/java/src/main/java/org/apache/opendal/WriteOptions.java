@@ -28,7 +28,7 @@ import lombok.Builder;
 /**
  * Options for write operations.
  *
- * <p>All supplied conditions must hold for the write to commit. Unsupported conditions, {@link #append}, {@link #expires}, or {@link #userMetadata} fail with {@link OpenDALException.Code#Unsupported}. Services can ignore presentation headers. Failed conditions fail with {@link OpenDALException.Code#ConditionNotMatch}. Invalid {@link #expires} or {@link #ifNotChanged} values fail with {@link OpenDALException.Code#ConfigInvalid}. Presigned write requests validate options and capabilities without executing against storage.
+ * <p>All supplied conditions must hold for the write to commit. Unsupported conditions, {@link #append}, {@link #expires}, {@link #checksum}, or {@link #userMetadata} fail with {@link OpenDALException.Code#Unsupported}. Services can ignore presentation headers. Failed conditions fail with {@link OpenDALException.Code#ConditionNotMatch}. Invalid {@link #expires}, {@link #checksum}, or {@link #ifNotChanged} values fail with {@link OpenDALException.Code#ConfigInvalid}. Presigned write requests validate options and capabilities without executing against storage.
  *
  * <p>Optional reference fields default to {@code null}.
  */
@@ -161,4 +161,21 @@ public class WriteOptions {
      * <p>The operation returns {@link OpenDALException.Code#Unsupported} when the service does not support the derived primitive condition, and {@link OpenDALException.Code#ConfigInvalid} when the metadata contains neither a version nor a non-weak ETag.
      */
     public final Metadata ifNotChanged;
+
+    /**
+     * Request native checksum verification for this write.
+     *
+     * <p>{@link WriteChecksum#any()} allows verification at the part or block level. {@link WriteChecksum#algorithm(String)} and {@link WriteChecksum#expected(String, byte[])} require full-file verification before commit.
+     *
+     * <p>Returns {@link OpenDALException.Code#Unsupported} before I/O if the service lacks {@link Capability#writeWithChecksum} or cannot fulfill the requested intent, algorithm, or write mode. Append always rejects {@link WriteChecksum#algorithm(String)} and {@link WriteChecksum#expected(String, byte[])}. An unrecognized algorithm name or an expected digest of the wrong length fails with {@link OpenDALException.Code#ConfigInvalid}.
+     *
+     * <p>A checksum rejection before commit leaves previously committed data intact, including earlier successful append blocks. A rejected whole-file creation leaves the key absent. OpenDAL returns {@link OpenDALException.Code#ChecksumMismatch} for a recognized pre-commit checksum rejection. If OpenDAL cannot identify the rejection in the service response, it propagates the service error, which may be a non-temporary {@link OpenDALException.Code#Unexpected}.
+     *
+     * <p>Failure to confirm a required checksum after commit returns a non-temporary {@link OpenDALException.Code#Unexpected} and new data may already be visible. {@link OpenDALException.Code#Unexpected} alone leaves the commit status unknown.
+     *
+     * <p>See the <a href="https://opendal.apache.org/docs/specifications/checksum/">checksum specification</a>.
+     *
+     * @see Capability#writeWithChecksum
+     */
+    public final WriteChecksum checksum;
 }

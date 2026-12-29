@@ -15,11 +15,12 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use tokio::sync::Mutex;
 
-use opendal_core::raw::Timestamp;
+use opendal_core::Timestamp;
 use opendal_core::{Metadata, Operator};
 
 use crate::flight::Flights;
@@ -34,6 +35,7 @@ const SHARDS: usize = 256;
 struct Shard {
     epoch: AtomicU64,
     meta_io: Mutex<()>,
+    writes: std::sync::Mutex<HashMap<Subject, usize>>,
 }
 
 impl Shard {
@@ -41,6 +43,7 @@ impl Shard {
         Self {
             epoch: AtomicU64::new(0),
             meta_io: Mutex::new(()),
+            writes: Default::default(),
         }
     }
 }
@@ -53,7 +56,35 @@ pub(crate) struct State {
     shards: Box<[Shard; SHARDS]>,
 }
 
+pub(crate) struct WriteGuard<'a> {
+    shard: &'a Shard,
+    subject: Subject,
+}
+
+impl Drop for WriteGuard<'_> {
+    fn drop(&mut self) {
+        let mut writes = self.shard.writes.lock().unwrap();
+        self.shard.epoch.fetch_add(1, Ordering::AcqRel);
+        let count = writes.get_mut(&self.subject).unwrap();
+        *count -= 1;
+        if *count == 0 {
+            writes.remove(&self.subject);
+        }
+    }
+}
+
 impl State {
+    // Drop cannot delete persistent metadata asynchronously. Remove it before
+    // dispatch and prevent local fills from restoring it until the write ends.
+    // The final invalidation also clears fills from other cache instances.
+    pub(crate) async fn begin_write(&self, subject: Subject) -> WriteGuard<'_> {
+        let shard = self.shard(&subject);
+        *shard.writes.lock().unwrap().entry(subject).or_default() += 1;
+        let guard = WriteGuard { shard, subject };
+        self.invalidate(&[subject]).await;
+        guard
+    }
+
     pub(crate) fn new(cache: Operator) -> Self {
         Self {
             cache,
@@ -108,7 +139,9 @@ impl State {
             return false;
         }
         let _io = shard.meta_io.lock().await;
-        if shard.epoch.load(Ordering::Acquire) != epoch {
+        if shard.writes.lock().unwrap().contains_key(subject)
+            || shard.epoch.load(Ordering::Acquire) != epoch
+        {
             return false;
         }
         if let Some(cached) = self.pointer(subject).await {

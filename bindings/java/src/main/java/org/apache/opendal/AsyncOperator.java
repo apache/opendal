@@ -449,7 +449,9 @@ public class AsyncOperator extends NativeObject {
      * @param targetPath the path of the destination file
      * @param options the copy options
      * @return a future that completes exceptionally with an {@link OpenDALException}
-     *     if options are invalid, an option is unsupported, a condition fails, or the copy fails
+     *     if core validation or the copy fails, including unsupported options and failed conditions
+     * @throws OpenDALException synchronously if JNI cannot convert an invalid numeric option
+     *     or a user metadata entry with a null or non-string key or value
      * @see CopyOptions
      */
     public CompletableFuture<Void> copy(String sourcePath, String targetPath, CopyOptions options) {
@@ -473,11 +475,6 @@ public class AsyncOperator extends NativeObject {
         Objects.requireNonNull(options, "options");
         final long requestId =
                 withOperatorAndExecutor((op, exec) -> renameWithOptions(op, exec, sourcePath, targetPath, options));
-        return AsyncRegistry.take(requestId);
-    }
-
-    public CompletableFuture<Void> removeAll(String path) {
-        final long requestId = withOperatorAndExecutor((op, exec) -> removeAll(op, exec, path));
         return AsyncRegistry.take(requestId);
     }
 
@@ -541,8 +538,6 @@ public class AsyncOperator extends NativeObject {
 
     private static native long renameWithOptions(
             long nativeHandle, long executorHandle, String sourcePath, String targetPath, RenameOptions options);
-
-    private static native long removeAll(long nativeHandle, long executorHandle, String path);
 
     private static native long list(long nativeHandle, long executorHandle, String path, ListOptions options);
 }

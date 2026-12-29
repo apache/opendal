@@ -173,15 +173,14 @@ impl AliyunDriveCore {
                 access_token,
                 expire_at,
             ) => {
-                if *expire_at < Timestamp::now().into_inner().as_second() || access_token.is_none()
-                {
+                if *expire_at < Timestamp::now().as_second() || access_token.is_none() {
                     let res = self
                         .get_access_token(ctx, client_id, client_secret, refresh_token)
                         .await?;
                     let output: RefreshTokenResponse = serde_json::from_reader(res.reader())
                         .map_err(new_json_deserialize_error)?;
                     *access_token = Some(output.access_token);
-                    *expire_at = output.expires_in + Timestamp::now().into_inner().as_second();
+                    *expire_at = output.expires_in + Timestamp::now().as_second();
                     *refresh_token = output.refresh_token;
                 }
                 access_token.clone()
@@ -268,26 +267,14 @@ impl AliyunDriveCore {
         Ok(parent.expect("ensure_dir_exists must succeed"))
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub async fn create_with_rapid_upload(
+    pub async fn create(
         &self,
         ctx: &OperationContext,
         parent_file_id: Option<&str>,
         name: &str,
         typ: CreateType,
         check_name_mode: CheckNameMode,
-        size: Option<u64>,
-        rapid_upload: Option<RapidUpload>,
     ) -> Result<Buffer> {
-        let mut content_hash = None;
-        let mut proof_code = None;
-        let mut pre_hash = None;
-        if let Some(rapid_upload) = rapid_upload {
-            content_hash = rapid_upload.content_hash;
-            proof_code = rapid_upload.proof_code;
-            pre_hash = rapid_upload.pre_hash;
-        }
-
         let (token, drive_id) = self.get_token_and_drive(ctx).await?;
         let body = serde_json::to_vec(&CreateRequest {
             drive_id: &drive_id,
@@ -295,12 +282,12 @@ impl AliyunDriveCore {
             name,
             typ,
             check_name_mode,
-            size,
-            pre_hash: pre_hash.as_deref(),
-            content_hash: content_hash.as_deref(),
-            content_hash_name: content_hash.is_some().then_some("sha1"),
-            proof_code: proof_code.as_deref(),
-            proof_version: proof_code.is_some().then_some("v1"),
+            size: None,
+            pre_hash: None,
+            content_hash: None,
+            content_hash_name: None,
+            proof_code: None,
+            proof_version: None,
         })
         .map_err(new_json_serialize_error)?;
         let req = Request::post(format!("{}/adrive/v1.0/openFile/create", self.endpoint))
@@ -316,18 +303,6 @@ impl AliyunDriveCore {
             ));
         }
         Ok(res.into_body())
-    }
-
-    pub async fn create(
-        &self,
-        ctx: &OperationContext,
-        parent_file_id: Option<&str>,
-        name: &str,
-        typ: CreateType,
-        check_name_mode: CheckNameMode,
-    ) -> Result<Buffer> {
-        self.create_with_rapid_upload(ctx, parent_file_id, name, typ, check_name_mode, None, None)
-            .await
     }
 
     async fn get_download_url(&self, ctx: &OperationContext, file_id: &str) -> Result<String> {
@@ -622,12 +597,6 @@ impl AliyunDriveCore {
         }
         Ok(res.into_body())
     }
-}
-
-pub struct RapidUpload {
-    pub pre_hash: Option<String>,
-    pub content_hash: Option<String>,
-    pub proof_code: Option<String>,
 }
 
 #[derive(Deserialize)]

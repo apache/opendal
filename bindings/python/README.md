@@ -66,8 +66,9 @@ op.write("hello.txt", b"Hello from OpenDAL!")
 print(op.read("hello.txt").decode("utf-8"))
 ```
 
-For Cloudflare R2, replace `ACCOUNT_ID` and `my-bucket` with your account ID
-and bucket name. Set `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` to your
+For Cloudflare R2, use the `r2` scheme and replace `ACCOUNT_ID` and `my-bucket`
+with your account ID and bucket name. Set `R2_ACCESS_KEY_ID` and
+`R2_SECRET_ACCESS_KEY` to your
 [R2 S3 credentials](https://developers.cloudflare.com/r2/api/tokens/).
 Replace the operator definition above and keep the same write and read calls.
 
@@ -75,17 +76,19 @@ Replace the operator definition above and keep the same write and read calls.
 import os
 
 op = opendal.Operator.from_uri(
-    "s3://my-bucket/reports",
-    region="auto",
-    endpoint="https://ACCOUNT_ID.r2.cloudflarestorage.com",
+    "r2://my-bucket/reports",
+    account_id="ACCOUNT_ID",
     access_key_id=os.environ["R2_ACCESS_KEY_ID"],
     secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"],
 )
 ```
 
-For MinIO, use your server's S3 API endpoint (for example,
-`http://127.0.0.1:9000`), signing region, and access keys. Keep the bucket
-name in the URI and omit it from `endpoint`.
+For MinIO, use `s3` with your server's access keys, `endpoint` (for example,
+`https://minio.example.com`) and signing `region` (often `us-east-1`). Keep the
+bucket name out of the endpoint.
+
+Bindings built with the upcoming Rust 0.61 also support the `provider` option.
+See [Compatible providers](https://opendal.apache.org/services/s3#compatible-providers).
 
 For tests, use `opendal.Operator.from_uri("memory://")` and reuse the
 same operator to share data without credentials.

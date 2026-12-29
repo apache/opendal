@@ -31,27 +31,37 @@ pub trait OneShotWrite: Send + Sync + Unpin + 'static {
     ///
     /// Implementations should make sure that the data is written correctly at once.
     fn write_once(&self, bs: Buffer) -> impl Future<Output = Result<Metadata>> + MaybeSend;
+    /// Send a replayable source in a single request.
+    fn write_once_source(
+        &self,
+        _reader: crate::Reader,
+        _range: std::ops::Range<u64>,
+    ) -> impl Future<Output = Result<Metadata>> + MaybeSend {
+        async {
+            Err(Error::new(
+                ErrorKind::Unsupported,
+                "one-shot writer does not support reader input",
+            ))
+        }
+    }
 }
 
 /// OneShotWrite is used to implement [`oio::Write`] based on one shot.
 pub struct OneShotWriter<W: OneShotWrite> {
     inner: W,
-    buffer: Option<Buffer>,
+    input: Option<crate::WriteInputInner>,
 }
 
 impl<W: OneShotWrite> OneShotWriter<W> {
     /// Create a new one shot writer.
     pub fn new(inner: W) -> Self {
-        Self {
-            inner,
-            buffer: None,
-        }
+        Self { inner, input: None }
     }
 }
 
 impl<W: OneShotWrite> oio::Write for OneShotWriter<W> {
     async fn write(&mut self, bs: Buffer) -> Result<()> {
-        match &self.buffer {
+        match &self.input {
             Some(_) => Err(Error::new(
                 ErrorKind::Unsupported,
                 "OneShotWriter doesn't support multiple writes to the same upload. Streaming \
@@ -60,21 +70,38 @@ impl<W: OneShotWrite> oio::Write for OneShotWriter<W> {
                  writer_with(...).chunk(size) to fit the complete payload when its size is known.",
             )),
             None => {
-                self.buffer = Some(bs);
+                self.input = Some(crate::WriteInputInner::Buffer(bs));
                 Ok(())
             }
         }
     }
 
+    async fn write_source(
+        &mut self,
+        reader: crate::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        if self.input.is_some() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "one-shot writer already has input",
+            ));
+        }
+        self.input = Some(crate::WriteInputInner::Source(reader, range));
+        Ok(())
+    }
     async fn close(&mut self) -> Result<Metadata> {
-        match self.buffer.clone() {
-            Some(bs) => self.inner.write_once(bs).await,
+        match self.input.clone() {
+            Some(crate::WriteInputInner::Buffer(bs)) => self.inner.write_once(bs).await,
+            Some(crate::WriteInputInner::Source(reader, range)) => {
+                self.inner.write_once_source(reader, range).await
+            }
             None => self.inner.write_once(Buffer::new()).await,
         }
     }
 
     async fn abort(&mut self) -> Result<()> {
-        self.buffer = None;
+        self.input = None;
         Ok(())
     }
 }

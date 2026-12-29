@@ -82,6 +82,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
+      - name: Check shared behavior tests and documented setup skips
+        run: python3 .github/scripts/test_behavior/lint.py
       - name: Test behavior planner and nightly reporter
         run: |
           python3 -m unittest discover -s .github/scripts/test_behavior -p 'test_*.py'

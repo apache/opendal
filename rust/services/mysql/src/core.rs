@@ -15,13 +15,15 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::fmt::Debug;
+
 use asyncband::once::OnceCell;
 use sqlx::MySqlPool;
 use sqlx::mysql::MySqlConnectOptions;
 
 use opendal_core::*;
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct MysqlCore {
     pool: OnceCell<MySqlPool>,
     config: MySqlConnectOptions,
@@ -29,6 +31,17 @@ pub struct MysqlCore {
     table: String,
     key_field: String,
     value_field: String,
+}
+
+// sqlx prints the password in the `Debug` output of its connect options.
+impl Debug for MysqlCore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MysqlCore")
+            .field("table", &self.table)
+            .field("key_field", &self.key_field)
+            .field("value_field", &self.value_field)
+            .finish_non_exhaustive()
+    }
 }
 
 impl MysqlCore {

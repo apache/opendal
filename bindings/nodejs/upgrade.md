@@ -14,14 +14,32 @@ and discard the result.
 
 ```ts
 async function finish(writer: Writer): Promise<void> {
-  await writer.close()
+  await writer.close();
 }
 ```
+
+### Consolidate S3 providers
+
+Use the `s3` scheme and `S3Config` with `provider` in place of the removed
+preset schemes and config interfaces (for example,
+`new Operator("s3", { provider: "minio", bucket: "bucket", endpoint: "https://minio.example.com" })`).
+Custom builds need `services-s3`, which also enables `r2`, `oci`, and
+`supabase` without separate `services-r2`, `services-oci`, or
+`services-supabase` Cargo features. See the
+[provider migration table](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#consolidate-s3-providers-in-061)
+for the complete mapping.
 
 ### Remove the unused read gap
 
 Remove `gap` from `ReadOptions` and `ReaderOptions` objects. The option had
 no effect on single-range reads in either the sync or async API.
+
+### Recursive deletion
+
+Replace `await op.removeAll(path)` with `await op.delete(path, { recursive: true })`
+and `op.removeAllSync(path)` with `op.deleteSync(path, { recursive: true })`.
+Keep the original path, including any trailing slash. Deletion remains
+non-recursive by default.
 
 ### Capabilities and storage hints
 
@@ -86,6 +104,12 @@ return `null` when the value is unknown:
 
 A class that reports checksums declares `get checksum(): Checksum | null`
 instead. The binding now exports `Checksum`.
+
+`Metadata.mode` and `Metadata.contentLength` now have the non-nullable types
+`EntryMode` and `bigint`. Wrappers can forward both properties directly.
+Test doubles should use `EntryMode.Unknown` and `0n` for an unknown entry.
+An empty file and a directory also report `0n`, with modes `EntryMode.FILE`
+and `EntryMode.DIR` respectively.
 
 `Capability` gains getters for the core capabilities it did not expose before,
 such as `restore`, `deleteWithRecursive`, and `writeWithChecksum`. Declare each

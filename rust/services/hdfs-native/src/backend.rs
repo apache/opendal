@@ -76,15 +76,6 @@ impl HdfsNativeBuilder {
         self
     }
 
-    /// Deprecated: HDFS Native append capability is enabled by default.
-    #[deprecated(
-        since = "0.57.0",
-        note = "HDFS Native append capability is enabled by default and this option is no longer needed."
-    )]
-    pub fn enable_append(self, _enable_append: bool) -> Self {
-        self
-    }
-
     /// Set Hadoop configuration properties for the client.
     ///
     /// These properties override the values from the Hadoop configuration

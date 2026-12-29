@@ -137,6 +137,64 @@ void Operator::Copy(std::string_view src, std::string_view dst,
       utils::rust_str(src), utils::rust_str(dst), utils::ToFfiOptions(options));
 }
 
+Metadata Operator::Compose(const std::vector<std::string> &sources,
+                           std::string_view target) {
+  const auto &op = CheckedOperator(operator_);
+  rust::Vec<rust::String> rust_sources;
+  rust_sources.reserve(sources.size());
+  for (const auto &source : sources) {
+    rust_sources.push_back(utils::rust_string(source));
+  }
+  return utils::parse_metadata(
+      op.compose(std::move(rust_sources), utils::rust_str(target)));
+}
+
+Metadata Operator::Compose(const std::vector<std::string> &sources,
+                           std::string_view target,
+                           const ComposeOptions &options) {
+  const auto &op = CheckedOperator(operator_);
+  rust::Vec<rust::String> rust_sources;
+  rust_sources.reserve(sources.size());
+  for (const auto &source : sources) {
+    rust_sources.push_back(utils::rust_string(source));
+  }
+  return utils::parse_metadata(
+      op.compose_options(std::move(rust_sources), utils::rust_str(target),
+                         utils::ToFfiOptions(options)));
+}
+
+Metadata Operator::ComposeSources(const std::vector<ComposeSource> &sources,
+                                  std::string_view target) {
+  const auto &op = CheckedOperator(operator_);
+  rust::Vec<ffi::ComposeSource> rust_sources;
+  rust_sources.reserve(sources.size());
+  for (const auto &source : sources) {
+    rust_sources.push_back(ffi::ComposeSource{
+        utils::rust_string(source.path),
+        utils::ToFfiOptions(source.options),
+    });
+  }
+  return utils::parse_metadata(
+      op.compose_sources(std::move(rust_sources), utils::rust_str(target)));
+}
+
+Metadata Operator::ComposeSources(const std::vector<ComposeSource> &sources,
+                                  std::string_view target,
+                                  const ComposeOptions &options) {
+  const auto &op = CheckedOperator(operator_);
+  rust::Vec<ffi::ComposeSource> rust_sources;
+  rust_sources.reserve(sources.size());
+  for (const auto &source : sources) {
+    rust_sources.push_back(ffi::ComposeSource{
+        utils::rust_string(source.path),
+        utils::ToFfiOptions(source.options),
+    });
+  }
+  return utils::parse_metadata(op.compose_sources_options(
+      std::move(rust_sources), utils::rust_str(target),
+      utils::ToFfiOptions(options)));
+}
+
 void Operator::Rename(std::string_view src, std::string_view dst) {
   CheckedOperator(operator_).rename(utils::rust_str(src), utils::rust_str(dst));
 }
@@ -163,16 +221,6 @@ void Operator::Remove(std::string_view path) {
 void Operator::Remove(std::string_view path, const DeleteOptions &options) {
   CheckedOperator(operator_).remove_options(utils::rust_str(path),
                                             utils::ToFfiOptions(options));
-}
-
-void Operator::RemoveAll(const std::vector<std::string> &paths) {
-  const auto &op = CheckedOperator(operator_);
-  rust::Vec<rust::String> rust_paths;
-  rust_paths.reserve(paths.size());
-  for (const auto &path : paths) {
-    rust_paths.push_back(utils::rust_string(path));
-  }
-  op.remove_all(std::move(rust_paths));
 }
 
 Deleter Operator::GetDeleter() { return CheckedOperator(operator_).deleter(); }

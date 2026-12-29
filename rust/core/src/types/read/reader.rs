@@ -99,6 +99,7 @@ use crate::*;
 #[derive(Clone)]
 pub struct Reader {
     ctx: Arc<ReadContext>,
+    pub(crate) upload_map: Option<Arc<dyn Fn(HttpBody) -> HttpBody + Send + Sync>>,
 }
 
 /// [`Reader::fetch_with`] returns this future.
@@ -169,7 +170,10 @@ impl Reader {
     /// We don't want to expose those details to users so keep this function
     /// in crate only.
     pub(crate) fn new(ctx: ReadContext) -> Self {
-        Reader { ctx: Arc::new(ctx) }
+        Reader {
+            ctx: Arc::new(ctx),
+            upload_map: None,
+        }
     }
 
     /// Get complete object metadata observed by this reader.

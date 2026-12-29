@@ -264,6 +264,23 @@ protected:
     }
 };
 
+TEST_F(OpendalWriteOptionsMemoryTest, CacheControlAlone)
+{
+    auto* opts = opendal_write_options_new();
+    opendal_write_options_set_cache_control(opts, "max-age=60");
+    const auto written = write_with("cache-control", opts);
+    opendal_write_options_free(opts);
+    ASSERT_EQ(written, "ok");
+
+    opendal_metadata* meta = nullptr;
+    ASSERT_EQ(result(opendal_operator_stat(p, "cache-control", &meta)), "ok");
+    ASSERT_NE(meta, nullptr);
+    char* actual = opendal_metadata_cache_control(meta);
+    EXPECT_STREQ(actual, "max-age=60");
+    opendal_string_free(actual);
+    opendal_metadata_free(meta);
+}
+
 // Memory supports chunk, concurrent, and user metadata. A pair with a NULL key
 // or value is skipped, a later pair replaces an earlier one with the same key,
 // and a length of 0 leaves user metadata unset.

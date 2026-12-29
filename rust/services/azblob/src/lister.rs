@@ -74,10 +74,7 @@ impl oio::PageList for AzblobLister {
             .await?;
 
         if resp.status() != http::StatusCode::OK {
-            return Err(parse_error(
-                ErrorContext::new(ServiceOperation("ListBlobs")),
-                resp,
-            ));
+            return Err(parse_error(ErrorContext::for_list(&ctx.token), resp));
         }
 
         let bs = resp.into_body();
@@ -85,9 +82,6 @@ impl oio::PageList for AzblobLister {
         let output: ListBlobsOutput =
             de::from_reader(bs.reader()).map_err(new_xml_deserialize_error)?;
 
-        // Try our best to check whether this list is done.
-        //
-        // - Check `next_marker`
         ctx.done = output.next_marker.as_deref().is_none_or(str::is_empty);
         ctx.token = output.next_marker.unwrap_or_default();
 
@@ -123,9 +117,7 @@ impl oio::PageList for AzblobLister {
             }
             meta.content_md5(object.properties.content_md5)
                 .content_type(object.properties.content_type)
-                .last_modified(Timestamp::parse_rfc2822(
-                    object.properties.last_modified.as_str(),
-                )?)
+                .last_modified(parse_rfc2822(object.properties.last_modified.as_str())?)
                 .is_deleted(object.deleted);
 
             let de = oio::Entry::with(path, meta.build());
@@ -143,12 +135,88 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     use bytes::Bytes;
+    use futures::TryStreamExt;
     use http::Request;
     use http::Response;
     use http::StatusCode;
     use opendal_core::*;
 
     use crate::backend::AzblobBuilder;
+
+    struct MarkerTransport {
+        id: String,
+        requests: AtomicUsize,
+    }
+
+    impl HttpTransport for MarkerTransport {
+        async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
+            let query = req.uri().query().unwrap();
+            assert!(query.contains("prefix=root/a%2Bb/"));
+            assert!(query.contains("delimiter=/"));
+            assert!(query.contains("maxresults=5"));
+            assert!(query.contains("include=deleted"));
+
+            let (status, body) = match self.requests.fetch_add(1, Ordering::Relaxed) {
+                0 => {
+                    assert!(!query.contains("marker="));
+                    let body = format!(
+                        "<EnumerationResults><Blobs><BlobPrefix><Name>root/a+b/dir/</Name>\
+                         </BlobPrefix></Blobs><NextMarker>{}+=</NextMarker></EnumerationResults>",
+                        self.id
+                    );
+                    (StatusCode::OK, body)
+                }
+                1 => {
+                    assert!(query.contains(&format!("marker={}%2B%3D", self.id)));
+                    let body = format!(
+                        "<Error><Code>ServerBusy</Code><QueryParameterValue>{}+=</QueryParameterValue></Error>",
+                        self.id
+                    );
+                    (StatusCode::SERVICE_UNAVAILABLE, body)
+                }
+                _ => panic!("unexpected list request"),
+            };
+            Ok(Response::builder()
+                .status(status)
+                .extension(req.uri().clone())
+                .body(HttpBody::new(
+                    futures::stream::iter([Ok(Buffer::from(body))]),
+                    None,
+                ))
+                .unwrap())
+        }
+    }
+
+    #[tokio::test]
+    async fn resume_short_page_uses_marker_and_redacts_list_errors() -> Result<()> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let transport = MarkerTransport {
+            id: id.clone(),
+            requests: AtomicUsize::new(0),
+        };
+        let op = Operator::new(
+            AzblobBuilder::default()
+                .container("test")
+                .root("root")
+                .endpoint("https://account.blob.core.windows.net")
+                .skip_signature(),
+        )?
+        .with_context(OperationContext::new().with_http_transport(HttpTransporter::new(transport)));
+        let mut list = op.lister_with("a+b/").limit(5).deleted(true).await?;
+        assert_eq!(list.try_next().await?.unwrap().path(), "a+b/dir/");
+        let saved = list.resume_token()?.unwrap();
+        drop(list);
+        let err = op
+            .list_with("a+b/")
+            .limit(5)
+            .deleted(true)
+            .resume_token(saved)
+            .await
+            .unwrap_err();
+        assert!(err.is_temporary());
+        assert!(!format!("{err:?} {err}").contains(&id));
+        Ok(())
+    }
 
     #[derive(Clone)]
     struct SinglePageListTransport {

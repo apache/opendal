@@ -62,6 +62,14 @@ pub mod ffi {
         end: u64,
     }
 
+    /// Identity fields carried from a C++ `Metadata` snapshot for
+    /// `if_not_changed` conditions.
+    struct OptionalMetadataCondition {
+        has_value: bool,
+        version: OptionalString,
+        etag: OptionalString,
+    }
+
     struct FfiListOptions {
         limit: OptionalUsize,
         start_after: OptionalString,
@@ -149,6 +157,27 @@ pub mod ffi {
         version: OptionalString,
         if_not_exists: bool,
     }
+
+    struct FfiComposeSourceOptions {
+        version: OptionalString,
+        if_match: OptionalString,
+        if_not_changed: OptionalMetadataCondition,
+    }
+
+    struct FfiComposeOptions {
+        cache_control: OptionalString,
+        content_type: OptionalString,
+        content_disposition: OptionalString,
+        content_encoding: OptionalString,
+        user_metadata: OptionalStringMap,
+        if_match: OptionalString,
+        if_none_match: OptionalString,
+        if_version_match: OptionalString,
+        if_version_not_match: OptionalString,
+        if_not_exists: bool,
+        if_not_changed: OptionalMetadataCondition,
+        concurrent: usize,
+    }
 }
 
 fn optional_string(v: ffi::OptionalString) -> Option<String> {
@@ -163,17 +192,23 @@ fn optional_u64(v: ffi::OptionalU64) -> Option<u64> {
     v.has_value.then_some(v.value)
 }
 
-fn optional_timestamp(
-    v: ffi::OptionalTimestamp,
-) -> opendal::Result<Option<opendal::raw::Timestamp>> {
-    if v.has_value {
-        Ok(Some(opendal::raw::Timestamp::new(
-            v.seconds,
-            v.nanoseconds as i32,
-        )?))
-    } else {
-        Ok(None)
+fn optional_timestamp(v: ffi::OptionalTimestamp) -> opendal::Result<Option<opendal::Timestamp>> {
+    if !v.has_value {
+        return Ok(None);
     }
+    let second = v.seconds;
+    let nanosecond = v.nanoseconds as i32;
+    opendal::Timestamp::new(second, nanosecond)
+        .map(Some)
+        .map_err(|err| {
+            opendal::Error::new(
+                opendal::ErrorKind::Unexpected,
+                format!(
+                    "create timestamp from '{second}' seconds and '{nanosecond}' nanoseconds failed"
+                ),
+            )
+            .set_source(err)
+        })
 }
 
 fn optional_string_map(
@@ -194,6 +229,21 @@ fn bytes_range(v: ffi::FfiBytesRange) -> opendal::BytesRange {
         3 => opendal::BytesRange::suffix(v.end),
         _ => opendal::BytesRange::default(),
     }
+}
+
+fn optional_metadata_condition(v: ffi::OptionalMetadataCondition) -> Option<opendal::Metadata> {
+    if !v.has_value {
+        return None;
+    }
+    // Conditional operations use only the version and ETag from the snapshot.
+    let mut builder = opendal::MetadataBuilder::unknown();
+    if let Some(version) = optional_string(v.version) {
+        builder.version(version);
+    }
+    if let Some(etag) = optional_string(v.etag) {
+        builder.etag(etag);
+    }
+    Some(builder.build())
 }
 
 impl From<ffi::FfiListOptions> for opendal::options::ListOptions {
@@ -337,6 +387,9 @@ impl From<ffi::FfiCopyOptions> for opendal::options::CopyOptions {
         // - `user_metadata`
         // - `content_type`
         // - `content_language`
+        // - `content_disposition`
+        // - `content_encoding`
+        // - `cache_control`
         options
     }
 }
@@ -362,6 +415,35 @@ impl From<ffi::FfiRestoreOptions> for opendal::options::RestoreOptions {
         let mut options = Self::default();
         options.version = optional_string(opts.version);
         options.if_not_exists = opts.if_not_exists;
+        options
+    }
+}
+
+impl From<ffi::FfiComposeSourceOptions> for opendal::options::ComposeSourceOptions {
+    fn from(opts: ffi::FfiComposeSourceOptions) -> Self {
+        let mut options = Self::default();
+        options.version = optional_string(opts.version);
+        options.if_match = optional_string(opts.if_match);
+        options.if_not_changed = optional_metadata_condition(opts.if_not_changed);
+        options
+    }
+}
+
+impl From<ffi::FfiComposeOptions> for opendal::options::ComposeOptions {
+    fn from(opts: ffi::FfiComposeOptions) -> Self {
+        let mut options = Self::default();
+        options.cache_control = optional_string(opts.cache_control);
+        options.content_type = optional_string(opts.content_type);
+        options.content_disposition = optional_string(opts.content_disposition);
+        options.content_encoding = optional_string(opts.content_encoding);
+        options.user_metadata = optional_string_map(opts.user_metadata);
+        options.if_match = optional_string(opts.if_match);
+        options.if_none_match = optional_string(opts.if_none_match);
+        options.if_version_match = optional_string(opts.if_version_match);
+        options.if_version_not_match = optional_string(opts.if_version_not_match);
+        options.if_not_exists = opts.if_not_exists;
+        options.if_not_changed = optional_metadata_condition(opts.if_not_changed);
+        options.concurrent = opts.concurrent;
         options
     }
 }

@@ -56,20 +56,31 @@ For Maven or Gradle, see [Installation](./01-overview.md#installation).
 
 ## Cloudflare R2 and S3-compatible storage
 
-For Cloudflare R2, use the `s3` service with your account's S3 endpoint and
-the signing region `auto`. Replace `ACCOUNT_ID` and `my-bucket`, then set
-`R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` to your R2 S3 credentials.
-Replace the `conf.put("region", "us-west-2")` line with these settings.
+For Cloudflare R2, use the [`r2`](/services/r2/) scheme with your Cloudflare
+account ID (or `s3` with your account's S3 endpoint and `region = "auto"` on
+earlier releases). Replace `ACCOUNT_ID` and `my-bucket`, set `R2_ACCESS_KEY_ID`
+and `R2_SECRET_ACCESS_KEY` to your R2 S3 credentials, and pass `"r2"` to
+`Operator.of`.
 
 ```java
-conf.put("endpoint", "https://ACCOUNT_ID.r2.cloudflarestorage.com");
-conf.put("region", "auto");
+Map<String, String> conf = new HashMap<>();
+conf.put("bucket", "my-bucket");
+conf.put("root", "/reports/");
+conf.put("account_id", "ACCOUNT_ID");
 conf.put("access_key_id", System.getenv("R2_ACCESS_KEY_ID"));
 conf.put("secret_access_key", System.getenv("R2_SECRET_ACCESS_KEY"));
+
+try (Operator op = Operator.of("r2", conf)) {
+    // ...
+}
 ```
 
-For MinIO or another S3-compatible service, use its endpoint, signing region,
-and access keys. Keep the bucket name separate from the endpoint.
+For MinIO, use `s3` with your server's access keys, `endpoint` (for example,
+`https://minio.example.com`) and signing `region` (often `us-east-1`). Keep the
+bucket name out of the endpoint.
+
+Bindings built with the upcoming Rust 0.61 also support the `provider` option.
+See [Compatible providers](/services/s3/#compatible-providers).
 
 ## Google Cloud Storage
 

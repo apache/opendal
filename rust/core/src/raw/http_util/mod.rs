@@ -66,3 +66,6 @@ pub use multipart::MixedPart;
 pub use multipart::Multipart;
 pub use multipart::Part;
 pub use multipart::RelatedPart;
+
+mod upload;
+pub use upload::{map_upload_stream, send_write_source};

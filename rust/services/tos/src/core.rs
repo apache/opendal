@@ -62,8 +62,8 @@ pub struct TosCore {
     pub capability: Capability,
 
     pub bucket: String,
-    pub endpoint: String, // full endpoint with scheme, e.g. https://tos-cn-beijing.volces.com
-    pub endpoint_domain: String, // endpoint domain without scheme, e.g. tos-cn-beijing.volces.com
+    /// Bucket URL including the scheme and any configured port and base path.
+    pub endpoint: String,
     pub root: String,
     pub skip_signature: bool,
 
@@ -244,12 +244,7 @@ impl TosCore {
     ) -> Result<Request<Buffer>> {
         let p = build_absolute_path(&self.root, path);
 
-        let mut url = format!(
-            "https://{}.{}/{}",
-            self.bucket,
-            self.endpoint_domain,
-            percent_encode_path(&p)
-        );
+        let mut url = format!("{}/{}", self.endpoint, percent_encode_path(&p));
 
         let mut query_args = Vec::new();
         if let Some(override_content_disposition) = args.override_content_disposition() {
@@ -301,14 +296,14 @@ impl TosCore {
         if let Some(if_modified_since) = args.if_modified_since() {
             req = req.header(
                 http::header::IF_MODIFIED_SINCE,
-                if_modified_since.format_http_date(),
+                format_http_date(if_modified_since),
             );
         }
 
         if let Some(if_unmodified_since) = args.if_unmodified_since() {
             req = req.header(
                 http::header::IF_UNMODIFIED_SINCE,
-                if_unmodified_since.format_http_date(),
+                format_http_date(if_unmodified_since),
             );
         }
 
@@ -341,12 +336,7 @@ impl TosCore {
     ) -> Result<Request<Buffer>> {
         let p = build_absolute_path(&self.root, path);
 
-        let url = format!(
-            "https://{}.{}/{}",
-            self.bucket,
-            self.endpoint_domain,
-            percent_encode_path(&p)
-        );
+        let url = format!("{}/{}", self.endpoint, percent_encode_path(&p));
 
         let mut req = Request::put(&url);
 
@@ -364,12 +354,7 @@ impl TosCore {
     pub fn tos_head_object_request(&self, path: &str, args: OpStat) -> Result<Request<Buffer>> {
         let p = build_absolute_path(&self.root, path);
 
-        let mut url = format!(
-            "https://{}.{}/{}",
-            self.bucket,
-            self.endpoint_domain,
-            percent_encode_path(&p)
-        );
+        let mut url = format!("{}/{}", self.endpoint, percent_encode_path(&p));
 
         let mut query_args = Vec::new();
         if let Some(override_content_disposition) = args.override_content_disposition() {
@@ -416,13 +401,13 @@ impl TosCore {
         if let Some(if_modified_since) = args.if_modified_since() {
             req = req.header(
                 http::header::IF_MODIFIED_SINCE,
-                if_modified_since.format_http_date(),
+                format_http_date(if_modified_since),
             );
         }
         if let Some(if_unmodified_since) = args.if_unmodified_since() {
             req = req.header(
                 http::header::IF_UNMODIFIED_SINCE,
-                if_unmodified_since.format_http_date(),
+                format_http_date(if_unmodified_since),
             );
         }
 
@@ -452,12 +437,7 @@ impl TosCore {
     ) -> Result<Request<Buffer>> {
         let p = build_absolute_path(&self.root, path);
 
-        let mut url = format!(
-            "https://{}.{}/{}",
-            self.bucket,
-            self.endpoint_domain,
-            percent_encode_path(&p)
-        );
+        let mut url = format!("{}/{}", self.endpoint, percent_encode_path(&p));
 
         let mut query_args = Vec::new();
 
@@ -497,7 +477,7 @@ impl TosCore {
         ctx: &OperationContext,
         paths: &[(String, OpDelete)],
     ) -> Result<Response<Buffer>> {
-        let url = format!("https://{}.{}?delete", self.bucket, self.endpoint_domain);
+        let url = format!("{}?delete", self.endpoint);
 
         let mut req = Request::post(&url);
 
@@ -538,12 +518,7 @@ impl TosCore {
         let source = build_absolute_path(&self.root, from);
         let target = build_absolute_path(&self.root, to);
 
-        let url = format!(
-            "https://{}.{}/{}",
-            self.bucket,
-            self.endpoint_domain,
-            percent_encode_path(&target)
-        );
+        let url = format!("{}/{}", self.endpoint, percent_encode_path(&target));
         let mut source = format!("/{}/{}", self.bucket, percent_encode_path(&source));
         if let Some(version) = source_version {
             source.push_str(&format!("?versionId={}", percent_encode_query(version)));
@@ -570,12 +545,7 @@ impl TosCore {
     ) -> Result<Response<Buffer>> {
         let p = build_absolute_path(&self.root, path);
 
-        let url = format!(
-            "https://{}.{}/{}?uploads",
-            self.bucket,
-            self.endpoint_domain,
-            percent_encode_path(&p)
-        );
+        let url = format!("{}/{}?uploads", self.endpoint, percent_encode_path(&p));
 
         let req = Request::post(&url)
             .header(constants::X_TOS_ACL, "default")
@@ -595,9 +565,8 @@ impl TosCore {
         let target = build_absolute_path(&self.root, input.to);
 
         let url = format!(
-            "https://{}.{}/{}?partNumber={}&uploadId={}",
-            self.bucket,
-            self.endpoint_domain,
+            "{}/{}?partNumber={}&uploadId={}",
+            self.endpoint,
             percent_encode_path(&target),
             input.part_number,
             percent_encode_query(input.upload_id)
@@ -626,9 +595,8 @@ impl TosCore {
         let p = build_absolute_path(&self.root, path);
 
         let url = format!(
-            "https://{}.{}/{}?uploadId={}",
-            self.bucket,
-            self.endpoint_domain,
+            "{}/{}?uploadId={}",
+            self.endpoint,
             percent_encode_path(&p),
             percent_encode_query(upload_id)
         );
@@ -662,9 +630,8 @@ impl TosCore {
         let p = build_absolute_path(&self.root, path);
 
         let url = format!(
-            "https://{}.{}/{}?uploadId={}",
-            self.bucket,
-            self.endpoint_domain,
+            "{}/{}?uploadId={}",
+            self.endpoint,
             percent_encode_path(&p),
             percent_encode_query(upload_id)
         );
@@ -689,8 +656,7 @@ impl TosCore {
     ) -> Result<Response<Buffer>> {
         let p = build_absolute_path(&self.root, path);
 
-        let mut url =
-            QueryPairsWriter::new(&format!("https://{}.{}", self.bucket, self.endpoint_domain));
+        let mut url = QueryPairsWriter::new(&self.endpoint);
         url = url.push("list-type", "2");
 
         if !p.is_empty() {
@@ -735,8 +701,7 @@ impl TosCore {
     ) -> Result<Response<Buffer>> {
         let p = build_absolute_path(&self.root, prefix);
 
-        let mut url =
-            QueryPairsWriter::new(&format!("https://{}.{}", self.bucket, self.endpoint_domain));
+        let mut url = QueryPairsWriter::new(&self.endpoint);
         url = url.push("versions", "");
 
         if !p.is_empty() {
@@ -775,12 +740,7 @@ impl TosCore {
     ) -> Result<Response<Buffer>> {
         let p = build_absolute_path(&self.root, path);
 
-        let url = format!(
-            "https://{}.{}/{}?uploads",
-            self.bucket,
-            self.endpoint_domain,
-            percent_encode_path(&p)
-        );
+        let url = format!("{}/{}?uploads", self.endpoint, percent_encode_path(&p));
 
         let mut req = Request::post(&url);
 
@@ -826,9 +786,8 @@ impl TosCore {
         let p = build_absolute_path(&self.root, path);
 
         let url = format!(
-            "https://{}.{}/{}?partNumber={}&uploadId={}",
-            self.bucket,
-            self.endpoint_domain,
+            "{}/{}?partNumber={}&uploadId={}",
+            self.endpoint,
             percent_encode_path(&p),
             part_number,
             percent_encode_query(upload_id)
@@ -854,9 +813,8 @@ impl TosCore {
         let p = build_absolute_path(&self.root, path);
 
         let url = format!(
-            "https://{}.{}/{}?uploadId={}",
-            self.bucket,
-            self.endpoint_domain,
+            "{}/{}?uploadId={}",
+            self.endpoint,
             percent_encode_path(&p),
             percent_encode_query(upload_id)
         );
@@ -890,9 +848,8 @@ impl TosCore {
         let p = build_absolute_path(&self.root, path);
 
         let url = format!(
-            "https://{}.{}/{}?uploadId={}",
-            self.bucket,
-            self.endpoint_domain,
+            "{}/{}?uploadId={}",
+            self.endpoint,
             percent_encode_path(&p),
             percent_encode_query(upload_id)
         );
@@ -1147,6 +1104,7 @@ pub(super) fn parse_tos_error(bs: &bytes::Bytes) -> Option<TosError> {
 /// TOS error codes: https://www.volcengine.com/docs/6349/74874
 pub fn parse_tos_error_code(code: &str) -> Option<(ErrorKind, bool)> {
     match code {
+        "AccessDenied" => Some((ErrorKind::PermissionDenied, false)),
         "NoSuchBucket" => Some((ErrorKind::ConfigInvalid, false)),
         "NoSuchKey" => Some((ErrorKind::NotFound, false)),
         "DuplicateObject" => Some((ErrorKind::ConditionNotMatch, false)),

@@ -186,8 +186,6 @@ class AzblobConfig(TypedDict):
     """The account name of Azblob service backend."""
     authority_host: NotRequired[str]
     """The authority host of the service principal for Microsoft Entra ID authentication.  Defaults to `https://login.microsoftonline.com`."""
-    batch_max_operations: NotRequired[int]
-    """Deprecated: Azblob delete batch capability is enabled by default with Azure Blob's 256-operation batch limit. [Deprecated since 0.57.0] Azblob delete batch capability is enabled by default with Azure Blob's 256-operation batch limit. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints."""
     client_id: NotRequired[str]
     """The client id of the service principal for Microsoft Entra ID authentication."""
     client_secret: NotRequired[str]
@@ -316,8 +314,6 @@ class CosConfig(TypedDict):
     """Bucket of this backend."""
     disable_config_load: NotRequired[bool]
     """Disable config load so that opendal will not load config from"""
-    enable_versioning: NotRequired[bool]
-    """Deprecated: COS versioning capability is enabled by default. [Deprecated since 0.57.0] COS versioning capability is enabled by default and this option is no longer needed."""
     endpoint: NotRequired[str]
     """Endpoint of this backend."""
     root: NotRequired[str | os.PathLike[str]]
@@ -552,8 +548,6 @@ class HdfsNativeConfig(TypedDict):
     """The service scheme; fixed to `"hdfs-native"`."""
     config_dir: NotRequired[str]
     """Directory that contains the Hadoop configuration files.  The client reads `core-site.xml`, `hdfs-site.xml`, `yarn-site.xml`, and `mapred-site.xml` from one directory: `config_dir` when it is set, otherwise `HADOOP_CONF_DIR`, otherwise `$HADOOP_HOME/etc/hadoop`. Setting `config_dir` stops the client from reading the files in `HADOOP_CONF_DIR` and `HADOOP_HOME`. Properties in `options` override the values from these files.  Building the service fails with `opendal.exceptions.ConfigInvalid` when `config_dir` is not a directory."""
-    enable_append: NotRequired[bool]
-    """Deprecated: HDFS Native append capability is enabled by default. [Deprecated since 0.57.0] HDFS Native append capability is enabled by default and this option is no longer needed."""
     kerberos_cache: NotRequired[str]
     """Kerberos credential cache that the client reads tickets from.  Requires `kerberos_principal`. With `kerberos_keytab`, the client also stores the tickets it obtains from the keytab in this cache."""
     kerberos_keytab: NotRequired[str]
@@ -736,8 +730,6 @@ class ObsConfig(TypedDict):
     """Bucket for obs."""
     disable_config_load: NotRequired[bool]
     """Disable config load so that opendal will not load config from environment.  For examples:  - envs like `HUAWEI_CLOUD_ACCESS_KEY_ID`"""
-    enable_versioning: NotRequired[bool]
-    """Deprecated: OBS versioning capability is not controlled by service config. [Deprecated since 0.57.0] OBS versioning capability is not controlled by this option and this option is no longer needed."""
     enable_virtual_host_style: NotRequired[bool]
     """Enable virtual host style so that OpenDAL addresses the bucket as `{bucket}.{endpoint}` and signs with `/bucket/object` as CanonicalizedResource.  By default, only Huawei public OBS hostnames (`obs.*.myhuaweicloud.com` / `obs.*.huawei.com`) use that mode. Every other endpoint is treated as a bucket-bound custom domain (CNAME), which signs with the endpoint host as the bucket name. Set this to `true` for an ordinary internal or third-party OBS service endpoint where the bucket is configured separately (see #8321).  The endpoint host must resolve in DNS as `{bucket}.{endpoint host}`. Virtual host style therefore cannot address a literal IP endpoint, which Huawei's SDKs keep on path-style addressing, and the endpoint's port and path are not part of the signed host."""
     endpoint: NotRequired[str]
@@ -786,8 +778,6 @@ class OnedriveConfig(TypedDict):
     """Microsoft Graph API Application (client) ID that is in the Azure's app registration portal"""
     client_secret: NotRequired[str]
     """Microsoft Graph API Application client secret that is in the Azure's app registration portal"""
-    enable_versioning: NotRequired[bool]
-    """Deprecated: OneDrive supports version listing without this option. [Deprecated since 0.57.0] OneDrive supports version listing without this option."""
     refresh_token: NotRequired[str]
     """Microsoft Graph API (also OneDrive API) refresh token"""
     root: NotRequired[str | os.PathLike[str]]
@@ -999,7 +989,7 @@ class S3Config(TypedDict):
     profile: NotRequired[str]
     """AWS profile.  By default, reqsign which is the default credential provider, supplies profile in order: - explicit option - `AWS_PROFILE` environment variable, from which reqsign reads profile from: - `~/.aws/credentials` (or the path specified by `AWS_SHARED_CREDENTIALS_FILE`) - `~/.aws/config` (or the path specified by `AWS_CONFIG_FILE`)"""
     provider: NotRequired[str]
-    """S3-compatible provider. Omit for AWS, or use `custom` with an explicit endpoint and region. Named providers derive regional endpoints or select verified protocol behavior. Provider credentials use direct keys, environment keys and shared profile keys only."""
+    """S3-compatible provider. Omit for AWS, or use `custom` with an explicit endpoint and region.  Regional providers: `b2`, `cos`, `exoscale`, `hetzner`, `ionos`, `obs`, `oss`, `ovhcloud`, `qingstor`, `scaleway`, `spaces`, `wasabi`. Protocol-specific providers (explicit endpoint required): `minio`, `ceph-rgw`, `garage`, `rustfs`, `seaweedfs`, `swift`. Provider credentials use direct keys, environment keys and shared profile keys only. For Cloudflare R2, Oracle Cloud Infrastructure, and Supabase Storage, use the `r2`, `oci`, and `supabase` schemes (included in `services-s3`)."""
     region: NotRequired[str]
     """Signing region. Providers ignore AWS region variables. For Spaces without an explicit endpoint, this selects the datacenter and requests sign in us-east-1."""
     role_arn: NotRequired[str]
@@ -1054,10 +1044,6 @@ class SftpConfig(TypedDict):
     """Time limit for waiting for an SFTP connection pool slot. Defaults to 10 seconds. Zero disables the limit. A datetime.timedelta or human readable duration string, e.g. "5s" (see https://docs.rs/humantime/latest/humantime/fn.parse_duration.html)."""
     connect_timeout: NotRequired[str | timedelta]
     """Time limit for each SFTP connection setup stage and each pooled connection health check. Defaults to 10 seconds. Zero disables the limit. A datetime.timedelta or human readable duration string, e.g. "5s" (see https://docs.rs/humantime/latest/humantime/fn.parse_duration.html)."""
-    control_directory: NotRequired[str]
-    """Deprecated: the SSH client no longer uses a control socket. [Deprecated since 0.60.0] The SSH client no longer uses a control socket, so this option has no effect."""
-    enable_copy: NotRequired[bool]
-    """Deprecated: SFTP copy capability is enabled by default. [Deprecated since 0.57.0] SFTP copy capability is enabled by default and this option is no longer needed."""
     endpoint: NotRequired[str]
     """endpoint of this backend"""
     key: NotRequired[str]
@@ -1170,7 +1156,7 @@ class TosConfig(TypedDict):
     disable_config_load: NotRequired[bool]
     """Disable config load so that opendal will not load config from environment.  For examples:  - envs like `VOLCENGINE_ACCESS_KEY_ID`"""
     endpoint: NotRequired[str]
-    """endpoint of this backend.  Endpoint must be full uri, e.g. - TOS: `https://tos-cn-beijing.volces.com` - TOS with region: `https://tos-{region}.volces.com`  If user inputs endpoint without scheme like "tos-cn-beijing.volces.com", we will prepend "https://" before it."""
+    """The TOS endpoint.  Requests and presigned URLs use HTTPS by default, including when the endpoint omits the scheme. An explicit `http://` uses plaintext HTTP. To keep TLS, change `http://` to `https://` before upgrading to Rust 0.61."""
     region: NotRequired[str]
     """Region represent the signing region of this endpoint.  Required if endpoint is not provided.  - If region is set, we will take user's input first. - If not, we will try to load it from environment. - If still not set, default to `cn-beijing`."""
     root: NotRequired[str | os.PathLike[str]]
@@ -1218,16 +1204,10 @@ class WebdavConfig(TypedDict):
 
     scheme: Required[Literal["webdav"]]
     """The service scheme; fixed to `"webdav"`."""
-    disable_copy: NotRequired[bool]
-    """Deprecated: WebDAV copy capability is enabled by default. [Deprecated since 0.57.0] WebDAV copy capability is enabled by default and this option is no longer needed."""
     disable_create_dir: NotRequired[bool]
     """Disable automatic parent directory creation before writing files.  By default, OpenDAL checks for parent directories using `PROPFIND` and creates missing directories using `MKCOL` before writing files. Enable this option to skip those checks and `MKCOL` calls for servers such as `bazel-remote`.  Explicit `create_dir` calls are unaffected.  Default: `false`"""
     disable_depth_infinity: NotRequired[bool]
     """Disable native recursive listing with WebDAV's `Depth: infinity`.  Set this to `true` for servers that reject or ignore infinity depth. With capability simulation enabled, OpenDAL walks the directory tree using `Depth: 1` requests instead.  The default is `false`."""
-    enable_conditional_read: NotRequired[bool]
-    """Deprecated: WebDAV conditional read capabilities are enabled by default. [Deprecated since 0.60.0] WebDAV conditional read capabilities are enabled by default. Use CapabilityOverrideLayer to override read_with_if_match, read_with_if_none_match, read_with_if_modified_since and read_with_if_unmodified_since for endpoints without ETag support."""
-    enable_user_metadata: NotRequired[bool]
-    """Deprecated: WebDAV user metadata capability is enabled by default. [Deprecated since 0.57.0] WebDAV user metadata capability is enabled by default. Use CapabilityOverrideLayer to override write_with_user_metadata for endpoints without PROPPATCH support."""
     endpoint: NotRequired[str]
     """endpoint of this backend"""
     password: NotRequired[str]

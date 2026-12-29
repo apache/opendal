@@ -19,6 +19,7 @@ use hdfs_native::client::ListStatusIterator;
 
 use opendal_core::MetadataBuilder;
 use opendal_core::Result;
+use opendal_core::Timestamp;
 use opendal_core::raw::*;
 
 use crate::core::parse_hdfs_error;
@@ -64,9 +65,10 @@ impl oio::List for HdfsNativeLister {
                     oio::Entry::new(&format!("{path}/"), MetadataBuilder::dir().build())
                 } else {
                     let mut meta = MetadataBuilder::file(status.length as u64);
-                    meta.last_modified(Timestamp::from_millisecond(
-                        status.modification_time as i64,
-                    )?);
+                    meta.last_modified(
+                        Timestamp::from_millisecond(status.modification_time as i64)
+                            .map_err(new_timestamp_error)?,
+                    );
                     oio::Entry::new(&path, meta.build())
                 };
 

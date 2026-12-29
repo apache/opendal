@@ -90,8 +90,9 @@ impl oio::PageList for UpyunLister {
                 oio::Entry::new(&path, MetadataBuilder::dir().build())
             } else {
                 let mut m = MetadataBuilder::file(file.length);
-                m.content_type(file.type_field)
-                    .last_modified(Timestamp::from_second(file.last_modified)?);
+                m.content_type(file.type_field).last_modified(
+                    Timestamp::from_second(file.last_modified).map_err(new_timestamp_error)?,
+                );
                 oio::Entry::new(&path, m.build())
             };
 

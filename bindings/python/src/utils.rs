@@ -30,15 +30,15 @@ use crate::ocore;
 ///
 /// PyO3's `jiff-02` feature keeps the Python binding on jiff 0.2, while
 /// `opendal-core` uses jiff 1.0. Both versions cover the same timestamp range.
-pub fn timestamp_from_jiff(ts: jiff::Timestamp) -> ocore::raw::Timestamp {
+pub fn timestamp_from_jiff(ts: jiff::Timestamp) -> ocore::Timestamp {
     let duration = ts.as_duration();
-    ocore::raw::Timestamp::new(duration.as_secs(), duration.subsec_nanos())
+    ocore::Timestamp::new(duration.as_secs(), duration.subsec_nanos())
         .expect("jiff timestamp is within OpenDAL timestamp range")
 }
 
 /// Convert an OpenDAL timestamp to this binding's `jiff` version.
-pub fn timestamp_to_jiff(ts: ocore::raw::Timestamp) -> jiff::Timestamp {
-    let duration = ts.into_inner().as_duration();
+pub fn timestamp_to_jiff(ts: ocore::Timestamp) -> jiff::Timestamp {
+    let duration = ts.as_duration();
     jiff::Timestamp::new(duration.as_secs(), duration.subsec_nanos())
         .expect("OpenDAL timestamp is within jiff timestamp range")
 }
@@ -141,8 +141,8 @@ mod tests {
         let ts = jiff::Timestamp::new(1_646_122_354, 123_456_789).unwrap();
         let opendal_ts = timestamp_from_jiff(ts);
 
-        assert_eq!(opendal_ts.into_inner().as_second(), 1_646_122_354);
-        assert_eq!(opendal_ts.into_inner().subsec_nanosecond(), 123_456_789);
+        assert_eq!(opendal_ts.as_second(), 1_646_122_354);
+        assert_eq!(opendal_ts.subsec_nanosecond(), 123_456_789);
         assert_eq!(timestamp_to_jiff(opendal_ts), ts);
     }
 
@@ -153,10 +153,7 @@ mod tests {
             .unwrap();
         let opendal_ts = timestamp_from_jiff(ts);
 
-        assert_eq!(
-            opendal_ts.into_inner().to_string(),
-            "1969-12-31T23:59:59.123456789Z"
-        );
+        assert_eq!(opendal_ts.to_string(), "1969-12-31T23:59:59.123456789Z");
         assert_eq!(timestamp_to_jiff(opendal_ts), ts);
     }
 

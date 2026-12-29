@@ -301,6 +301,10 @@ TEST(OptionsTest, DeleteOptionsRecursiveScopesOnMemory) {
 
   // The default deletes a single object.
   write_tree();
+  op.Write("a", "single");
+  op.Remove("a");
+  EXPECT_FALSE(op.Exists("a"));
+  EXPECT_EQ(op.Read("a/x"), "x");
   op.Remove("a/x", opendal::DeleteOptions{});
   EXPECT_FALSE(op.Exists("a/x"));
   EXPECT_TRUE(op.Exists("a/sub/y"));
@@ -315,6 +319,7 @@ TEST(OptionsTest, DeleteOptionsRecursiveScopesOnMemory) {
   EXPECT_FALSE(op.Exists("a/x"));
   EXPECT_FALSE(op.Exists("a/sub/y"));
   EXPECT_TRUE(op.Exists("ab/z"));
+  EXPECT_EQ(op.Read("ab/z"), "z");
 
   // Without it, the memory service also matches entries under `ab/`.
   write_tree();
@@ -1676,4 +1681,220 @@ TEST(OptionsTest, RestoreOptionsErrorsOnMemory) {
 
   EXPECT_THAT([&] { op.Restore("dir/"); },
               ThrowsMessage<std::exception>(StartsWith("IsADirectory")));
+}
+
+TEST(OptionsTest, ComposeSourceOptionsPositionalInitializerReachesBridge) {
+  opendal::Metadata snapshot;
+  snapshot.type = opendal::EntryMode::FILE;
+  snapshot.content_length = 123;
+  snapshot.content_type = "text/plain";
+  snapshot.version = "snap-v1";
+  snapshot.etag = "W/\"weak-etag\"";
+
+  const opendal::ComposeSourceOptions options{
+      /*version=*/"src-v1",
+      /*if_match=*/"\"src-etag\"",
+      /*if_not_changed=*/snapshot,
+  };
+
+  const auto ffi = opendal::utils::ToFfiOptions(options);
+
+  EXPECT_TRUE(ffi.version.has_value);
+  EXPECT_EQ(std::string(ffi.version.value), "src-v1");
+  EXPECT_TRUE(ffi.if_match.has_value);
+  EXPECT_EQ(std::string(ffi.if_match.value), "\"src-etag\"");
+  EXPECT_TRUE(ffi.if_not_changed.has_value);
+  EXPECT_TRUE(ffi.if_not_changed.version.has_value);
+  EXPECT_EQ(std::string(ffi.if_not_changed.version.value), "snap-v1");
+  EXPECT_TRUE(ffi.if_not_changed.etag.has_value);
+  EXPECT_EQ(std::string(ffi.if_not_changed.etag.value), "W/\"weak-etag\"");
+}
+
+TEST(OptionsTest, ComposeSourceOptionsStructuredBindingsKeepMemberOrder) {
+  opendal::ComposeSourceOptions options;
+  auto &[version, if_match, if_not_changed] = options;
+
+  static_assert(
+      std::is_same_v<std::tuple<decltype(version), decltype(if_match),
+                                decltype(if_not_changed)>,
+                     std::tuple<OptionalString, OptionalString,
+                                std::optional<opendal::Metadata>>>);
+
+  EXPECT_EQ(&version, &options.version);
+  EXPECT_EQ(&if_match, &options.if_match);
+  EXPECT_EQ(&if_not_changed, &options.if_not_changed);
+}
+
+TEST(OptionsTest, DefaultComposeSourceOptionsReachBridgeAbsent) {
+  const opendal::ComposeSourceOptions options;
+
+  const auto ffi = opendal::utils::ToFfiOptions(options);
+
+  EXPECT_FALSE(ffi.version.has_value);
+  EXPECT_FALSE(ffi.if_match.has_value);
+  EXPECT_FALSE(ffi.if_not_changed.has_value);
+  EXPECT_FALSE(ffi.if_not_changed.version.has_value);
+  EXPECT_FALSE(ffi.if_not_changed.etag.has_value);
+}
+
+TEST(OptionsTest, ComposeSourceAggregateLayout) {
+  const opendal::ComposeSource default_source;
+  EXPECT_TRUE(default_source.path.empty());
+  EXPECT_FALSE(default_source.options.version.has_value());
+
+  opendal::ComposeSourceOptions opts;
+  opts.version = "v1";
+  opendal::ComposeSource source{"part-0", opts};
+  auto &[path, options] = source;
+
+  static_assert(
+      std::is_same_v<std::tuple<decltype(path), decltype(options)>,
+                     std::tuple<std::string, opendal::ComposeSourceOptions>>);
+  EXPECT_EQ(&path, &source.path);
+  EXPECT_EQ(&options, &source.options);
+  EXPECT_EQ(source.path, "part-0");
+  ASSERT_TRUE(source.options.version.has_value());
+  EXPECT_EQ(*source.options.version, "v1");
+
+  const opendal::ComposeSource path_only{"part-1"};
+  EXPECT_EQ(path_only.path, "part-1");
+  EXPECT_FALSE(path_only.options.version.has_value());
+}
+
+TEST(OptionsTest, ComposeOptionsPositionalInitializerReachesBridge) {
+  opendal::Metadata snapshot;
+  snapshot.type = opendal::EntryMode::FILE;
+  snapshot.content_length = 456;
+  snapshot.version = "dst-v1";
+  snapshot.etag = "\"dst-etag\"";
+
+  const opendal::ComposeOptions options{
+      /*cache_control=*/"no-cache",
+      /*content_type=*/"application/octet-stream",
+      /*content_disposition=*/"attachment",
+      /*content_encoding=*/"gzip",
+      /*user_metadata=*/
+      std::unordered_map<std::string, std::string>{{"owner", "cpp"}},
+      /*if_match=*/"\"match-etag\"",
+      /*if_none_match=*/"\"none-etag\"",
+      /*if_version_match=*/"v-match",
+      /*if_version_not_match=*/"v-none",
+      /*if_not_exists=*/true,
+      /*if_not_changed=*/snapshot,
+      /*concurrent=*/4,
+  };
+
+  const auto ffi = opendal::utils::ToFfiOptions(options);
+
+  EXPECT_TRUE(ffi.cache_control.has_value);
+  EXPECT_EQ(std::string(ffi.cache_control.value), "no-cache");
+  EXPECT_TRUE(ffi.content_type.has_value);
+  EXPECT_EQ(std::string(ffi.content_type.value), "application/octet-stream");
+  EXPECT_TRUE(ffi.content_disposition.has_value);
+  EXPECT_EQ(std::string(ffi.content_disposition.value), "attachment");
+  EXPECT_TRUE(ffi.content_encoding.has_value);
+  EXPECT_EQ(std::string(ffi.content_encoding.value), "gzip");
+  EXPECT_TRUE(ffi.user_metadata.has_value);
+  ASSERT_EQ(ffi.user_metadata.value.size(), std::size_t{1});
+  EXPECT_EQ(std::string(ffi.user_metadata.value[0].key), "owner");
+  EXPECT_EQ(std::string(ffi.user_metadata.value[0].value), "cpp");
+  EXPECT_TRUE(ffi.if_match.has_value);
+  EXPECT_EQ(std::string(ffi.if_match.value), "\"match-etag\"");
+  EXPECT_TRUE(ffi.if_none_match.has_value);
+  EXPECT_EQ(std::string(ffi.if_none_match.value), "\"none-etag\"");
+  EXPECT_TRUE(ffi.if_version_match.has_value);
+  EXPECT_EQ(std::string(ffi.if_version_match.value), "v-match");
+  EXPECT_TRUE(ffi.if_version_not_match.has_value);
+  EXPECT_EQ(std::string(ffi.if_version_not_match.value), "v-none");
+  EXPECT_TRUE(ffi.if_not_exists);
+  EXPECT_TRUE(ffi.if_not_changed.has_value);
+  EXPECT_TRUE(ffi.if_not_changed.version.has_value);
+  EXPECT_EQ(std::string(ffi.if_not_changed.version.value), "dst-v1");
+  EXPECT_TRUE(ffi.if_not_changed.etag.has_value);
+  EXPECT_EQ(std::string(ffi.if_not_changed.etag.value), "\"dst-etag\"");
+  EXPECT_EQ(ffi.concurrent, std::size_t{4});
+}
+
+TEST(OptionsTest, ComposeOptionsStructuredBindingsKeepMemberOrder) {
+  opendal::ComposeOptions options;
+  auto &[cache_control, content_type, content_disposition, content_encoding,
+         user_metadata, if_match, if_none_match, if_version_match,
+         if_version_not_match, if_not_exists, if_not_changed, concurrent] =
+      options;
+
+  static_assert(
+      std::is_same_v<
+          std::tuple<decltype(cache_control), decltype(content_type),
+                     decltype(content_disposition), decltype(content_encoding),
+                     decltype(user_metadata), decltype(if_match),
+                     decltype(if_none_match), decltype(if_version_match),
+                     decltype(if_version_not_match), decltype(if_not_exists),
+                     decltype(if_not_changed), decltype(concurrent)>,
+          std::tuple<
+              OptionalString, OptionalString, OptionalString, OptionalString,
+              std::optional<std::unordered_map<std::string, std::string>>,
+              OptionalString, OptionalString, OptionalString, OptionalString,
+              bool, std::optional<opendal::Metadata>, std::size_t>>);
+
+  EXPECT_EQ(&cache_control, &options.cache_control);
+  EXPECT_EQ(&content_type, &options.content_type);
+  EXPECT_EQ(&content_disposition, &options.content_disposition);
+  EXPECT_EQ(&content_encoding, &options.content_encoding);
+  EXPECT_EQ(&user_metadata, &options.user_metadata);
+  EXPECT_EQ(&if_match, &options.if_match);
+  EXPECT_EQ(&if_none_match, &options.if_none_match);
+  EXPECT_EQ(&if_version_match, &options.if_version_match);
+  EXPECT_EQ(&if_version_not_match, &options.if_version_not_match);
+  EXPECT_EQ(&if_not_exists, &options.if_not_exists);
+  EXPECT_EQ(&if_not_changed, &options.if_not_changed);
+  EXPECT_EQ(&concurrent, &options.concurrent);
+}
+
+TEST(OptionsTest, DefaultComposeOptionsReachBridgeAbsent) {
+  const opendal::ComposeOptions options;
+
+  const auto ffi = opendal::utils::ToFfiOptions(options);
+
+  EXPECT_FALSE(ffi.cache_control.has_value);
+  EXPECT_FALSE(ffi.content_type.has_value);
+  EXPECT_FALSE(ffi.content_disposition.has_value);
+  EXPECT_FALSE(ffi.content_encoding.has_value);
+  EXPECT_FALSE(ffi.user_metadata.has_value);
+  EXPECT_FALSE(ffi.if_match.has_value);
+  EXPECT_FALSE(ffi.if_none_match.has_value);
+  EXPECT_FALSE(ffi.if_version_match.has_value);
+  EXPECT_FALSE(ffi.if_version_not_match.has_value);
+  EXPECT_FALSE(ffi.if_not_exists);
+  EXPECT_FALSE(ffi.if_not_changed.has_value);
+  EXPECT_FALSE(ffi.if_not_changed.version.has_value);
+  EXPECT_FALSE(ffi.if_not_changed.etag.has_value);
+  EXPECT_EQ(ffi.concurrent, std::size_t{0});
+}
+
+TEST(OptionsTest, ComposeOptionsErrorsOnMemory) {
+  using ::testing::StartsWith;
+  using ::testing::ThrowsMessage;
+
+  opendal::Operator op("memory");
+  ASSERT_FALSE(op.Info().compose);
+
+  EXPECT_THAT([&] { op.Compose({"a", "b"}, "out"); },
+              ThrowsMessage<std::exception>(StartsWith("Unsupported")));
+  EXPECT_THAT([&] { op.Compose({"a", "b"}, "out", opendal::ComposeOptions{}); },
+              ThrowsMessage<std::exception>(StartsWith("Unsupported")));
+  EXPECT_THAT([&] { op.ComposeSources({{"a"}, {"b"}}, "out"); },
+              ThrowsMessage<std::exception>(StartsWith("Unsupported")));
+  EXPECT_THAT(
+      [&] {
+        op.ComposeSources({{"a"}, {"b"}}, "out", opendal::ComposeOptions{});
+      },
+      ThrowsMessage<std::exception>(StartsWith("Unsupported")));
+
+  EXPECT_THAT([&] { op.Compose({"a"}, "dir/"); },
+              ThrowsMessage<std::exception>(StartsWith("IsADirectory")));
+
+  opendal::ComposeOptions invalid_snapshot;
+  invalid_snapshot.if_not_changed = opendal::Metadata{};
+  EXPECT_THAT([&] { op.Compose({"a"}, "out", invalid_snapshot); },
+              ThrowsMessage<std::exception>(StartsWith("ConfigInvalid")));
 }

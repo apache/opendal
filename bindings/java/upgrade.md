@@ -1,10 +1,59 @@
 # Unreleased
 
+## Consolidate S3 providers
+
+Use the `s3` scheme and `ServiceConfig.S3` with `provider` in place of the
+removed preset schemes and config classes (for example,
+`ServiceConfig.S3.builder().provider("minio").bucket("bucket").endpoint("https://minio.example.com").build()`).
+`r2`, `oci`, and `supabase` retain their own schemes and config classes
+(`ServiceConfig.R2`, `ServiceConfig.Oci`, `ServiceConfig.Supabase`) and are
+enabled automatically with `services-s3`. See the
+[provider migration table](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#consolidate-s3-providers-in-061)
+for the complete mapping.
+
+## Write checksum intents
+
+Use `WriteOptions.builder().checksum(...).build()` with `Operator.write`,
+`AsyncOperator.write`, `Operator.createOutputStream`, or
+`AsyncOperator.presignWrite` to request native checksum verification:
+
+- `WriteChecksum.any()` lets the service choose a native checksum (per-part or
+  full-file verification).
+- `WriteChecksum.algorithm(name)` computes and verifies a full-file checksum
+  using one of `crc32c`, `crc64nvme`, `crc64ecma`, `md5`, `sha1`, or `sha256`.
+- `WriteChecksum.expected(name, digest)` or
+  `WriteChecksum.expected(metadata.getChecksum())` verifies the written object
+  against a caller-supplied full-file raw digest before commit.
+
+Unrecognized algorithm names and wrong-length digests fail with
+`OpenDALException.Code.ConfigInvalid`. Unsupported services, intents,
+algorithms, or append combinations fail with
+`OpenDALException.Code.Unsupported` before I/O. Pre-commit rejections report
+`OpenDALException.Code.ChecksumMismatch`.
+
+## Full-file checksums on stat
+
+Use `StatOptions.builder().checksum(true).build()` with `Operator.stat` or
+`AsyncOperator.stat` to request a stored full-file checksum. The hint defaults
+to `false`. Services can ignore it or return a checksum by default.
+
+`Metadata.getChecksum()` returns `null` when the service omits the checksum.
+Otherwise, `getAlgorithm()` returns the algorithm name and `getDigest()`
+returns a copy of the raw digest bytes. OpenDAL retrieves this metadata
+without downloading the file.
+
 ## Native TiKV service removal
 
 The default Java build no longer accepts the `tikv` scheme. Replace
 `tikv` operators created from string configuration or URIs.
 See the [TiKV migration guide](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#native-tikv-service-removal).
+
+## Recursive deletion
+
+On `Operator` and `AsyncOperator`, replace `op.removeAll(path)` with
+`op.delete(path, DeleteOptions.builder().recursive(true).build())`.
+Keep the original path, including any trailing slash. Deletion remains
+non-recursive by default.
 
 ## Native monoiofs service removal
 

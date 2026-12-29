@@ -1300,6 +1300,13 @@ impl Operator {
     ///     The requested Content-Type when replacing metadata (best effort).
     /// content_language : str, optional
     ///     The requested Content-Language when replacing metadata (best effort).
+    /// content_disposition : str, optional
+    ///     The requested Content-Disposition when replacing metadata (best effort).
+    /// content_encoding : str, optional
+    ///     The requested Content-Encoding when replacing metadata (best effort).
+    ///     Copy does not re-encode the bytes.
+    /// cache_control : str, optional
+    ///     The requested Cache-Control when replacing metadata (best effort).
     /// source_content_length_hint : int, optional
     ///     The known size of the source file. Set it only when the source
     ///     cannot change, for example with `source_version`.
@@ -1320,6 +1327,9 @@ impl Operator {
         user_metadata=None,
         content_type=None,
         content_language=None,
+        content_disposition=None,
+        content_encoding=None,
+        cache_control=None,
         source_content_length_hint=None,
         concurrent=None,
         chunk=None))]
@@ -1339,6 +1349,9 @@ impl Operator {
         user_metadata: Option<HashMap<String, String>>,
         content_type: Option<String>,
         content_language: Option<String>,
+        content_disposition: Option<String>,
+        content_encoding: Option<String>,
+        cache_control: Option<String>,
         source_content_length_hint: Option<u64>,
         concurrent: Option<usize>,
         chunk: Option<usize>,
@@ -1357,6 +1370,9 @@ impl Operator {
             user_metadata,
             content_type,
             content_language,
+            content_disposition,
+            content_encoding,
+            cache_control,
             source_content_length_hint,
             concurrent,
             chunk,
@@ -1577,27 +1593,6 @@ impl Operator {
             .map_err(format_pyerr)
     }
 
-    /// Recursively remove all files and directories at the given path.
-    ///
-    /// Parameters
-    /// ----------
-    /// path : str
-    ///     The path to remove.
-    pub fn remove_all(&self, py: Python<'_>, path: PathBuf) -> PyResult<()> {
-        use ocore::options::DeleteOptions;
-        let path = path.to_string_lossy().to_string();
-        check_runtime_process()?;
-        let this = self.core.clone();
-        py.detach(move || {
-            this.delete_options(&path, {
-                let mut options = DeleteOptions::default();
-                options.recursive = true;
-                options
-            })
-        })
-        .map_err(format_pyerr)
-    }
-
     /// Create a directory at the given path.
     ///
     /// Notes
@@ -1691,7 +1686,7 @@ impl Operator {
     /// Empty collections do nothing. Paths that do not exist are ignored.
     /// Storage or path-validation errors can leave some paths deleted; this
     /// operation is not atomic and does not guarantee a single remote request.
-    /// Use `remove_all` to recursively delete a path prefix.
+    /// Use `delete(path, recursive=True)` to recursively delete a path prefix.
     ///
     /// Parameters
     /// ----------
@@ -3059,6 +3054,13 @@ impl AsyncOperator {
     ///     The requested Content-Type when replacing metadata (best effort).
     /// content_language : str, optional
     ///     The requested Content-Language when replacing metadata (best effort).
+    /// content_disposition : str, optional
+    ///     The requested Content-Disposition when replacing metadata (best effort).
+    /// content_encoding : str, optional
+    ///     The requested Content-Encoding when replacing metadata (best effort).
+    ///     Copy does not re-encode the bytes.
+    /// cache_control : str, optional
+    ///     The requested Cache-Control when replacing metadata (best effort).
     /// source_content_length_hint : int, optional
     ///     The known size of the source file. Set it only when the source
     ///     cannot change, for example with `source_version`.
@@ -3084,6 +3086,9 @@ impl AsyncOperator {
         user_metadata=None,
         content_type=None,
         content_language=None,
+        content_disposition=None,
+        content_encoding=None,
+        cache_control=None,
         source_content_length_hint=None,
         concurrent=None,
         chunk=None) -> "collections.abc.Awaitable[None]")]
@@ -3103,6 +3108,9 @@ impl AsyncOperator {
         user_metadata: Option<HashMap<String, String>>,
         content_type: Option<String>,
         content_language: Option<String>,
+        content_disposition: Option<String>,
+        content_encoding: Option<String>,
+        cache_control: Option<String>,
         source_content_length_hint: Option<u64>,
         concurrent: Option<usize>,
         chunk: Option<usize>,
@@ -3122,6 +3130,9 @@ impl AsyncOperator {
             user_metadata,
             content_type,
             content_language,
+            content_disposition,
+            content_encoding,
+            cache_control,
             source_content_length_hint,
             concurrent,
             chunk,
@@ -3295,30 +3306,6 @@ impl AsyncOperator {
         })
     }
 
-    /// Recursively remove all files and directories at the given path.
-    ///
-    /// Parameters
-    /// ----------
-    /// path : str
-    ///     The path to remove.
-    ///
-    /// Returns
-    /// -------
-    /// coroutine
-    ///     An awaitable that completes when the removal is finished.
-    #[pyo3(signature = (path) -> "collections.abc.Awaitable[None]")]
-    pub fn remove_all<'p>(&'p self, py: Python<'p>, path: PathBuf) -> PyResult<Bound<'p, PyAny>> {
-        let this = self.core.clone();
-        let path = path.to_string_lossy().to_string();
-        future_into_py(py, async move {
-            this.delete_with(&path)
-                .recursive(true)
-                .await
-                .map_err(format_pyerr)?;
-            Ok(None::<()>)
-        })
-    }
-
     /// Check if the operator is able to work correctly.
     ///
     /// Returns
@@ -3447,7 +3434,7 @@ impl AsyncOperator {
     /// Empty collections do nothing. Paths that do not exist are ignored.
     /// Storage or path-validation errors can leave some paths deleted; this
     /// operation is not atomic and does not guarantee a single remote request.
-    /// Use `remove_all` to recursively delete a path prefix.
+    /// Use `delete(path, recursive=True)` to recursively delete a path prefix.
     ///
     /// Parameters
     /// ----------

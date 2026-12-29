@@ -82,7 +82,7 @@ impl Metadata {
         let Some(timestamp) = rb_self.0.{{ m.name }}() else {
             return Ok(None);
         };
-        let timestamp = timestamp.into_inner();
+
         let mut timespec = magnus::time::Timespec {
             tv_sec: timestamp.as_second(),
             tv_nsec: i64::from(timestamp.subsec_nanosecond()),

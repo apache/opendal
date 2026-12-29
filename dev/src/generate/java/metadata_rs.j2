@@ -25,7 +25,26 @@ use jni::jni_str;
 use jni::objects::JObject;
 use jni::objects::JValue;
 use jni::sys::jlong;
-use opendal::Metadata;
+use opendal::{Checksum, ChecksumAlgo, Metadata};
+
+fn make_checksum<'a>(env: &mut Env<'a>, checksum: Option<Checksum>) -> Result<JObject<'a>> {
+    let Some(checksum) = checksum else {
+        return Ok(JObject::null());
+    };
+    let algorithm = match checksum.algo {
+{%- for name, variant in algorithms %}
+        ChecksumAlgo::{{ variant }} => "{{ name }}",
+{%- endfor %}
+        _ => return Ok(JObject::null()),
+    };
+    let algorithm = env.new_string(algorithm)?;
+    let digest = convert::bytes_to_jbytearray(env, checksum.value)?;
+    Ok(env.new_object(
+        jni_str!("org/apache/opendal/Metadata$Checksum"),
+        jni_sig!("(Ljava/lang/String;[B)V"),
+        &[JValue::Object(&algorithm), JValue::Object(&digest)],
+    )?)
+}
 
 pub(crate) fn make_metadata<'a>(env: &mut Env<'a>, metadata: Metadata) -> Result<JObject<'a>> {
 {%- for f in fields %}

@@ -196,6 +196,9 @@ class AsyncOperator:
         user_metadata: dict[str, str] | None = None,
         content_type: str | None = None,
         content_language: str | None = None,
+        content_disposition: str | None = None,
+        content_encoding: str | None = None,
+        cache_control: str | None = None,
         source_content_length_hint: SupportsIndex | None = None,
         concurrent: SupportsIndex | None = None,
         chunk: SupportsIndex | None = None,
@@ -237,6 +240,13 @@ class AsyncOperator:
             The requested Content-Type when replacing metadata (best effort).
         content_language : str, optional
             The requested Content-Language when replacing metadata (best effort).
+        content_disposition : str, optional
+            The requested Content-Disposition when replacing metadata (best effort).
+        content_encoding : str, optional
+            The requested Content-Encoding when replacing metadata (best effort).
+            Copy does not re-encode the bytes.
+        cache_control : str, optional
+            The requested Cache-Control when replacing metadata (best effort).
         source_content_length_hint : int, optional
             The known size of the source file. Set it only when the source
             cannot change, for example with `source_version`.
@@ -336,7 +346,7 @@ class AsyncOperator:
         Empty collections do nothing. Paths that do not exist are ignored.
         Storage or path-validation errors can leave some paths deleted; this
         operation is not atomic and does not guarantee a single remote request.
-        Use `remove_all` to recursively delete a path prefix.
+        Use `delete(path, recursive=True)` to recursively delete a path prefix.
 
         Parameters
         ----------
@@ -889,22 +899,6 @@ class AsyncOperator:
         coroutine
             An awaitable that returns the contents of the file as bytes.
         """
-    def remove_all(
-        self, /, path: str | PathLike[str]
-    ) -> collections.abc.Awaitable[None]:
-        """
-        Recursively remove all files and directories at the given path.
-
-        Parameters
-        ----------
-        path : str
-            The path to remove.
-
-        Returns
-        -------
-        coroutine
-            An awaitable that completes when the removal is finished.
-        """
     def rename(
         self,
         /,
@@ -1420,6 +1414,9 @@ class Operator:
         user_metadata: dict[str, str] | None = None,
         content_type: str | None = None,
         content_language: str | None = None,
+        content_disposition: str | None = None,
+        content_encoding: str | None = None,
+        cache_control: str | None = None,
         source_content_length_hint: SupportsIndex | None = None,
         concurrent: SupportsIndex | None = None,
         chunk: SupportsIndex | None = None,
@@ -1461,6 +1458,13 @@ class Operator:
             The requested Content-Type when replacing metadata (best effort).
         content_language : str, optional
             The requested Content-Language when replacing metadata (best effort).
+        content_disposition : str, optional
+            The requested Content-Disposition when replacing metadata (best effort).
+        content_encoding : str, optional
+            The requested Content-Encoding when replacing metadata (best effort).
+            Copy does not re-encode the bytes.
+        cache_control : str, optional
+            The requested Cache-Control when replacing metadata (best effort).
         source_content_length_hint : int, optional
             The known size of the source file. Set it only when the source
             cannot change, for example with `source_version`.
@@ -1543,7 +1547,7 @@ class Operator:
         Empty collections do nothing. Paths that do not exist are ignored.
         Storage or path-validation errors can leave some paths deleted; this
         operation is not atomic and does not guarantee a single remote request.
-        Use `remove_all` to recursively delete a path prefix.
+        Use `delete(path, recursive=True)` to recursively delete a path prefix.
 
         Parameters
         ----------
@@ -2088,15 +2092,6 @@ class Operator:
         -------
         bytes
             The contents of the file as bytes.
-        """
-    def remove_all(self, /, path: str | PathLike[str]) -> None:
-        """
-        Recursively remove all files and directories at the given path.
-
-        Parameters
-        ----------
-        path : str
-            The path to remove.
         """
     def rename(
         self,

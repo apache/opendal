@@ -22,23 +22,21 @@ import { assert, describe, test } from 'vitest'
 import { EntryMode, Metadata, Operator } from '../index.mjs'
 import { declared } from './declarations.mjs'
 
-// Every `Metadata` member as `generated.d.ts` declared it before `Metadata`
-// was generated from core. Existing code relies on each name, member kind,
-// and type, so the generated class must keep them all.
+// Check the public signatures against both the declarations and the native class.
 const FROZEN_MEMBERS = [
   'isDirectory(): boolean',
   'isFile(): boolean',
   'isDeleted(): boolean',
   'get cacheControl(): string | null',
   'get contentDisposition(): string | null',
-  'get contentLength(): bigint | null',
+  'get contentLength(): bigint',
   'get contentEncoding(): string | null',
   'get contentMd5(): string | null',
   'get contentType(): string | null',
   'get userMetadata(): Record<string, string> | null',
   'get etag(): string | null',
   'get lastModified(): string | null',
-  'get mode(): EntryMode | null',
+  'get mode(): EntryMode',
   'get version(): string | null',
 ]
 
@@ -61,7 +59,7 @@ function matchesType(value, type) {
   })
 }
 
-describe('Metadata keeps its historical surface', async () => {
+describe('Metadata public surface', async () => {
   const op = new Operator('memory')
   await op.write('file', 'OpenDAL')
   const meta = await op.stat('file')

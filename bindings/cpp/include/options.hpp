@@ -29,6 +29,8 @@
 #include <string>
 #include <unordered_map>
 
+#include "metadata.hpp"
+
 namespace opendal {
 
 /**
@@ -870,6 +872,87 @@ struct RestoreOptions {
   /// the service does not advertise
   /// `opendal::Capability::restore_with_if_not_exists`.
   bool if_not_exists{false};
+};
+
+/**
+ * @struct ComposeSourceOptions
+ * @brief Options for one complete source object in a composition.
+ */
+/// These options select or constrain the source object. They do not apply to
+/// the destination object.
+///
+/// When the operation fails with an error kind that these docs name, such as
+/// `Unsupported`, it throws a `std::exception` whose `what()` starts with that
+/// kind.
+struct ComposeSourceOptions {
+  /// Compose this version of the source object.
+  ///
+  /// This selects which stored version the composition reads; it is not a
+  /// condition on the destination object.
+  ///
+  /// Check `opendal::Capability::compose_with_source_version` before using this
+  /// option.
+  std::optional<std::string> version;
+  /// Compose only when the selected source has this exact ETag.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::compose_with_source_if_match`.
+  std::optional<std::string> if_match;
+  /// Compose only when the selected source retains this metadata identity.
+  ///
+  /// OpenDAL selects the metadata version when the service supports source
+  /// versions. Otherwise it uses a non-weak ETag if present. The operation
+  /// returns `Unsupported` when the service does not support the derived source
+  /// option, and `ConfigInvalid` when the metadata contains neither a version
+  /// nor a non-weak ETag.
+  std::optional<Metadata> if_not_changed;
+};
+
+/**
+ * @struct ComposeOptions
+ * @brief Options for compose operations.
+ */
+/// Metadata fields apply only to the destination. Conditions check the
+/// destination object and follow the matching `WriteOptions` contracts.
+///
+/// When the operation fails with an error kind that these docs name, such as
+/// `Unsupported`, it throws a `std::exception` whose `what()` starts with that
+/// kind.
+struct ComposeOptions {
+  /// Sets Cache-Control metadata on the destination object.
+  std::optional<std::string> cache_control;
+  /// Sets Content-Type metadata on the destination object.
+  std::optional<std::string> content_type;
+  /// Sets Content-Disposition metadata on the destination object.
+  std::optional<std::string> content_disposition;
+  /// Sets Content-Encoding metadata on the destination object.
+  std::optional<std::string> content_encoding;
+  /// Sets user metadata on the destination object.
+  std::optional<std::unordered_map<std::string, std::string>> user_metadata;
+  /// Compose only when the destination has this exact ETag.
+  std::optional<std::string> if_match;
+  /// Compose only when the destination does not have this ETag.
+  std::optional<std::string> if_none_match;
+  /// Compose only when the destination has this exact version.
+  std::optional<std::string> if_version_match;
+  /// Compose only when the destination does not have this version.
+  std::optional<std::string> if_version_not_match;
+  /// Compose only when no destination object exists.
+  bool if_not_exists{false};
+  /// Compose only when the destination still has this metadata identity.
+  ///
+  /// OpenDAL derives a version match when the service supports version
+  /// conditions and the metadata contains a version. Otherwise it uses a
+  /// non-weak ETag if present. The operation returns `Unsupported` when the
+  /// service does not support the derived primitive condition, and
+  /// `ConfigInvalid` when the metadata contains neither a version nor a
+  /// non-weak ETag.
+  std::optional<Metadata> if_not_changed;
+  /// Maximum number of independent backend composition tasks.
+  ///
+  /// The default value is `1`. Services that use one atomic request may ignore
+  /// values greater than `1`.
+  std::size_t concurrent{0};
 };
 
 }  // namespace opendal

@@ -331,11 +331,11 @@ impl AzblobCore {
         }
 
         if let Some(if_modified_since) = args.if_modified_since() {
-            req = req.header(IF_MODIFIED_SINCE, if_modified_since.format_http_date());
+            req = req.header(IF_MODIFIED_SINCE, format_http_date(if_modified_since));
         }
 
         if let Some(if_unmodified_since) = args.if_unmodified_since() {
-            req = req.header(IF_UNMODIFIED_SINCE, if_unmodified_since.format_http_date());
+            req = req.header(IF_UNMODIFIED_SINCE, format_http_date(if_unmodified_since));
         }
 
         let req = req
@@ -585,6 +585,25 @@ impl AzblobCore {
     ) -> Result<Response<Buffer>> {
         let req =
             self.azblob_append_blob_request(path, position, size, args, include_conditions, body)?;
+        let req = self.sign(ctx, req).await?;
+        self.send(ctx, req).await
+    }
+
+    pub async fn azblob_get_uncommitted_blocks(
+        &self,
+        ctx: &OperationContext,
+        path: &str,
+    ) -> Result<Response<Buffer>> {
+        let url = QueryPairsWriter::new(&self.build_path_url(path))
+            .push("comp", "blocklist")
+            .push("blocklisttype", "uncommitted")
+            .finish();
+        let req = self
+            .insert_sse_headers(Request::get(&url))
+            .extension(Operation::Write)
+            .extension(ServiceOperation("GetBlockList"))
+            .body(Buffer::new())
+            .map_err(new_request_build_error)?;
         let req = self.sign(ctx, req).await?;
         self.send(ctx, req).await
     }
@@ -911,11 +930,11 @@ impl AzblobCore {
         }
 
         if let Some(if_modified_since) = args.if_modified_since() {
-            req = req.header(IF_MODIFIED_SINCE, if_modified_since.format_http_date());
+            req = req.header(IF_MODIFIED_SINCE, format_http_date(if_modified_since));
         }
 
         if let Some(if_unmodified_since) = args.if_unmodified_since() {
-            req = req.header(IF_UNMODIFIED_SINCE, if_unmodified_since.format_http_date());
+            req = req.header(IF_UNMODIFIED_SINCE, format_http_date(if_unmodified_since));
         }
 
         let req = req
@@ -1111,7 +1130,7 @@ pub struct PutBlockListRequest {
     pub latest: Vec<String>,
 }
 
-#[derive(Default, Debug, Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
 pub struct ListBlobsOutput {
     pub blobs: Blobs,
@@ -1450,7 +1469,6 @@ mod tests {
             </EnumerationResults>"#,
         );
         let out: ListBlobsOutput = de::from_reader(bs.reader()).expect("must success");
-        println!("{out:?}");
 
         assert_eq!(
             out.blobs
@@ -1876,6 +1894,7 @@ pub struct ErrorContext {
     if_not_exists: bool,
     is_append_blob_initialization: bool,
     request_crc64: bool,
+    redact_marker: bool,
 }
 
 impl ErrorContext {
@@ -1886,6 +1905,14 @@ impl ErrorContext {
             if_not_exists: false,
             is_append_blob_initialization: false,
             request_crc64: false,
+            redact_marker: false,
+        }
+    }
+
+    pub(crate) fn for_list(marker: &str) -> Self {
+        Self {
+            redact_marker: !marker.is_empty(),
+            ..Self::new(ServiceOperation("ListBlobs"))
         }
     }
 
@@ -1938,7 +1965,7 @@ pub(crate) fn parse_error_with_code(
     ctx: ErrorContext,
     resp: Response<Buffer>,
 ) -> (Error, Option<String>) {
-    let (parts, body) = resp.into_parts();
+    let (mut parts, body) = resp.into_parts();
     let bs = body.to_bytes();
 
     let bs_content = bs.chunk();
@@ -1987,9 +2014,20 @@ pub(crate) fn parse_error_with_code(
         }
     }
 
-    let message = azblob_error
-        .map(|err| format!("{err:?}"))
-        .unwrap_or_else(|| String::from_utf8_lossy(&bs).into_owned());
+    // Block IDs can appear in both the request URI and Azure's error body.
+    let message = match ctx.service_operation.0 {
+        _ if ctx.redact_marker => {
+            parts.extensions.remove::<http::Uri>();
+            "ListBlobs failed with a continuation marker".to_string()
+        }
+        "PutBlock" | "PutBlockList" | "GetBlockList" => {
+            parts.extensions.remove::<http::Uri>();
+            format!("{} failed ({})", ctx.service_operation.0, parts.status)
+        }
+        _ => azblob_error
+            .map(|err| format!("{err:?}"))
+            .unwrap_or_else(|| String::from_utf8_lossy(&bs).into_owned()),
+    };
 
     let mut err =
         Error::new(kind, &message).with_context("service_operation", ctx.service_operation.0);
@@ -2102,6 +2140,21 @@ fn parse_azblob_error_code(
 #[cfg(test)]
 mod error_tests {
     use super::*;
+
+    #[test]
+    fn block_errors_omit_ids_from_response_and_uri() {
+        let resp = Response::builder()
+            .status(StatusCode::BAD_REQUEST)
+            .extension(http::Uri::from_static(
+                "https://example.com/blob?comp=block&blockid=private",
+            ))
+            .body(Buffer::from(
+                "<Error><Code>InvalidBlockId</Code><Message>private</Message></Error>",
+            ))
+            .unwrap();
+        let err = parse_error(ErrorContext::new(ServiceOperation("PutBlock")), resp);
+        assert!(!format!("{err:?} {err}").contains("private"));
+    }
 
     #[test]
     fn test_parse_error_range_not_satisfiable() {

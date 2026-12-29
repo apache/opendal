@@ -351,7 +351,7 @@ pub(super) fn parse_info(mf: MetainformationResponse) -> Result<Metadata> {
         MetadataBuilder::dir()
     };
 
-    m.last_modified(mf.modified.parse::<Timestamp>()?);
+    m.last_modified(parse_timestamp(&mf.modified)?);
 
     if let Some(md5) = mf.md5 {
         m.content_md5(&md5);

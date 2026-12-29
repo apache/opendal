@@ -103,6 +103,7 @@ const FAIL_WRITE: usize = 2;
 const FAIL_DELETE: usize = 4;
 const READ_ONLY: usize = 8;
 const FAIL_AFTER_WRITE: usize = 16;
+const STALL_AFTER_WRITE: usize = 32;
 
 #[derive(Debug)]
 struct Gate {
@@ -252,6 +253,7 @@ impl Service for ObservedService {
         }
         Ok(ObservedWriter {
             inner: self.inner.write(ctx, path, args)?,
+            stall_close: self.faults() & STALL_AFTER_WRITE != 0,
             fail_close: self.faults() & FAIL_AFTER_WRITE != 0,
             etag: self.probe.etag.clone(),
         })
@@ -415,6 +417,7 @@ impl Read for ObservedReader {
 
 struct ObservedWriter {
     inner: oio::Writer,
+    stall_close: bool,
     fail_close: bool,
     etag: Option<Arc<AtomicUsize>>,
 }
@@ -424,9 +427,15 @@ impl oio::Write for ObservedWriter {
         self.inner.write(data).await
     }
     async fn close(&mut self) -> Result<Metadata> {
+        if self.stall_close {
+            tokio::task::yield_now().await;
+        }
         let metadata = self.inner.close().await?;
         if let Some(counter) = &self.etag {
             counter.fetch_add(1, Ordering::Relaxed);
+        }
+        if self.stall_close {
+            std::future::pending::<()>().await;
         }
         if self.fail_close {
             return Err(
@@ -1150,6 +1159,35 @@ async fn mutation_discards_inflight_pointer_even_after_ambiguous_close_failure()
     assert_eq!(error.message(), "response lost after commit");
     assert!(error.is_temporary());
     assert_eq!(op.read("object").await?.to_vec(), b"now");
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancelled_close_discards_cached_pointer() -> Result<()> {
+    let faults = Arc::new(AtomicUsize::new(0));
+    let origin = memory()?.layer(Probe {
+        faults: Some(faults.clone()),
+        ..Probe::verifiable()
+    });
+    let op = origin
+        .clone()
+        .layer(CacheLayer::new(memory()?)?.with_ttl(Duration::MAX));
+    op.write("object", "old").await?;
+    let reader = op.reader("object").await?;
+    assert_eq!(reader.read(..).await?.to_vec(), b"old");
+    faults.store(STALL_AFTER_WRITE, Ordering::Relaxed);
+    let mut writer = op.writer("object").await?;
+    writer.write("new").await?;
+    // Refill after write invalidation, while the buffered data is still pending.
+    assert_eq!(reader.read(..).await?.to_vec(), b"old");
+    let mut close = Box::pin(writer.close());
+    assert!(futures::poll!(&mut close).is_pending());
+    // An overlapping read can see old bytes, but must not republish them.
+    assert_eq!(reader.read(..).await?.to_vec(), b"old");
+    assert!(futures::poll!(&mut close).is_pending());
+    drop(close);
+    assert_eq!(origin.read("object").await?.to_vec(), b"new");
+    assert_eq!(reader.read(..).await?.to_vec(), b"new");
     Ok(())
 }
 

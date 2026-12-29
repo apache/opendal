@@ -441,9 +441,12 @@ impl Manager {
         let mut rsa_hash = RsaHash::default();
         if let Some(path) = key {
             let key = russh::keys::load_secret_key(path, None).map_err(|err| {
-                Error::new(ErrorKind::ConfigInvalid, "failed to load SSH private key")
-                    .with_context("key", path.display())
-                    .set_source(err)
+                // `key` can hold the private key itself by mistake, so do not print it.
+                Error::new(
+                    ErrorKind::ConfigInvalid,
+                    "failed to load the SSH private key file set in `key`",
+                )
+                .set_source(err)
             })?;
             if authenticate_with_key(ssh, user, key, &mut rsa_hash).await? {
                 return Ok(());
@@ -1075,6 +1078,30 @@ mod tests {
         let diagnostics = format!("{error}\n{error:?}");
         assert!(diagnostics.contains("SSH password authentication failed"));
         assert!(!diagnostics.contains(wrong_password));
+    }
+
+    #[tokio::test]
+    async fn key_errors_omit_the_configured_value() {
+        let server = TestServer::start(Faults::default()).await;
+        for key in [
+            "-----BEGIN OPENSSH PRIVATE KEY-----\nfixture-secret\n-----END OPENSSH PRIVATE KEY-----\n",
+            "fixture-secret",
+        ] {
+            let op = Operator::new(
+                Sftp::default()
+                    .endpoint(&server.endpoint())
+                    .user("test")
+                    .key(key)
+                    .known_hosts_strategy("accept"),
+            )
+            .unwrap();
+            let error = op.stat("directory/").await.unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::ConfigInvalid);
+            assert!(error.source().is_some());
+            let diagnostics = format!("{error}\n{error:?}");
+            assert!(!diagnostics.contains("fixture-secret"), "{diagnostics}");
+            assert!(diagnostics.contains("set in `key`"), "{diagnostics}");
+        }
     }
 
     #[tokio::test]

@@ -335,9 +335,10 @@ impl Service for WebhdfsBackend {
                     FileStatusType::Directory => MetadataBuilder::dir().build(),
                     FileStatusType::File => {
                         let mut metadata = MetadataBuilder::file(file_status.length);
-                        metadata.last_modified(Timestamp::from_millisecond(
-                            file_status.modification_time,
-                        )?);
+                        metadata.last_modified(
+                            Timestamp::from_millisecond(file_status.modification_time)
+                                .map_err(new_timestamp_error)?,
+                        );
                         metadata.build()
                     }
                     FileStatusType::Symlink => MetadataBuilder::unknown().build(),

@@ -4,6 +4,49 @@ Behavior tests are used to make sure every service works correctly.
 
 To support different testing backends simultaneously, we use `environment value` to carry the backend config.
 
+## Writing Behavior Tests
+
+- **Portable contracts only:** Every case tests a contract from `rust/core/src/docs/specs/` and notes the spec clause in its doc comment (e.g., `Spec: conditional-operations#behavior-when-the-file-does-not-exist`).
+- **Gate by `Capability` / `Hints` only:** Never check `op.info().scheme()`, `services::*_SCHEME`, or custom env flags to change test logic or skip services.
+- **No silent skips:** Register capability gates declaratively so unsupported cases report as `ignored`, never `return Ok(())` inside a test body.
+- **No conditional assertions without a spec basis:** If a spec allows multiple outcomes, assert the invariant every allowed outcome must preserve (for example, existing children survive).
+- **Service-specific tests stay in the service crate:** Wire-protocol checks, vendor error codes, and backend-only regressions belong in `rust/services/<service>/tests/`.
+
+Run `just lint-behavior` from the repository root. Remove corresponding entries from
+`.github/scripts/test_behavior/rust-allowlist.txt` when migrating existing cases.
+
+### Setup-specific skips
+
+The shared suite assumes strong consistency. Eventually consistent backends declare affected cases in setup-level `OPENDAL_TEST_SKIP` and test their own convergence in `rust/services/<svc>/tests/live.rs`.
+
+Use `OPENDAL_TEST_CAPABILITY_OVERRIDES` when a setup lacks a capability.
+For an unavoidable exception to an otherwise supported contract, set
+`OPENDAL_TEST_SKIP` in `.github/services/<svc>/<setup>/action.yml`. Shared
+setups serve multiple test harnesses, which can use the same name for different
+cases. In a Bash step, use a separate block for each affected harness. Explain
+why and link the upstream or OpenDAL GitHub issue immediately above the
+assignment. Remove the skip when the issue is fixed.
+
+```bash
+if [ "${TEST_HARNESS:-rust}" = rust ]; then
+  # COS listings can lag behind deletes https://github.com/apache/opendal/issues/7502
+  echo "OPENDAL_TEST_SKIP=test_delete_recursive_preserves_sibling_prefixes" >> "$GITHUB_ENV"
+fi
+```
+
+The Rust core job uses the default `rust`. Other CI callers set `TEST_HARNESS`
+on the step that invokes the setup, using the binding or integration name
+(e.g. `python`, `nodejs`, `object_store`) or `fuzz`. For a Python exception,
+replace `= rust` with `= python` and use the Python case names. Local runs set
+`OPENDAL_TEST_SKIP` directly for the harness under test.
+
+Use comma-separated exact case names, optionally prefixed with `behavior::`.
+List registered names with `cargo test --test behavior --features tests,services-fs -- --list`
+from `rust/` with the setup environment and corresponding service feature.
+Unknown names, duplicates, and globs fail the run. The harness summarizes selected
+setup skips and reports them as `ignored`. Use `--ignored` to retry them locally.
+CI runs the service crate's `live` test target, when present, in the same setup.
+
 ## Setup
 
 ### Install Docker

@@ -298,16 +298,12 @@ fn init_default_registry_inner(registry: &OperatorRegistry) {
     opendal_service_rocksdb::register_rocksdb_service(registry);
 
     #[cfg(feature = "services-s3")]
-    opendal_service_s3::register_s3_service(registry);
-
-    #[cfg(feature = "services-r2")]
-    opendal_service_s3::register_r2_service(registry);
-
-    #[cfg(feature = "services-oci")]
-    opendal_service_s3::register_oci_service(registry);
-
-    #[cfg(feature = "services-supabase")]
-    opendal_service_s3::register_supabase_service(registry);
+    {
+        opendal_service_s3::register_s3_service(registry);
+        opendal_service_s3::register_r2_service(registry);
+        opendal_service_s3::register_oci_service(registry);
+        opendal_service_s3::register_supabase_service(registry);
+    }
 
     #[cfg(feature = "services-seafile")]
     opendal_service_seafile::register_seafile_service(registry);
@@ -406,7 +402,7 @@ fn register_default_operator_registry() {
 ///
 /// [`Memory`](services::Memory) is always available. Other builders are
 /// re-exported when their matching facade feature is enabled; for example,
-/// `services-r2` enables the `R2` builder.
+/// `services-s3` enables the `S3`, `R2`, `Oci`, and `Supabase` builders.
 ///
 /// Pass a configured builder to [`Operator::new`]. The facade automatically
 /// registers enabled services for [`Operator::from_uri`] and
@@ -513,15 +509,11 @@ pub mod services {
     pub use opendal_service_remotestorage::*;
     #[cfg(feature = "services-rocksdb")]
     pub use opendal_service_rocksdb::*;
-    #[cfg(feature = "services-oci")]
-    pub use opendal_service_s3::{OCI_SCHEME, Oci, OciConfig, register_oci_service};
-    #[cfg(feature = "services-r2")]
-    pub use opendal_service_s3::{R2, R2_SCHEME, R2Config, register_r2_service};
     #[cfg(feature = "services-s3")]
-    pub use opendal_service_s3::{S3, S3_SCHEME, S3Config, register_s3_service, reqsign_aws_v4};
-    #[cfg(feature = "services-supabase")]
     pub use opendal_service_s3::{
-        SUPABASE_SCHEME, Supabase, SupabaseConfig, register_supabase_service,
+        OCI_SCHEME, Oci, OciConfig, R2, R2_SCHEME, R2Config, S3, S3_SCHEME, S3Config,
+        SUPABASE_SCHEME, Supabase, SupabaseConfig, register_oci_service, register_r2_service,
+        register_s3_service, register_supabase_service, reqsign_aws_v4,
     };
     #[cfg(feature = "services-seafile")]
     pub use opendal_service_seafile::*;
@@ -571,18 +563,21 @@ mod service_feature_tests {
                     "ak", "sk",
                 ))
                 .credential_provider(chain);
+            let _ = services::R2::default();
+            let _ = services::Oci::default();
+            let _ = services::Supabase::default();
             assert!(schemes.contains("s3"));
+            assert!(schemes.contains("r2"));
+            assert!(schemes.contains("oci"));
+            assert!(schemes.contains("supabase"));
         }
         #[cfg(not(feature = "services-s3"))]
-        assert!(!schemes.contains("s3"));
-
-        #[cfg(feature = "services-r2")]
         {
-            let _ = services::R2::default();
-            assert!(schemes.contains("r2"));
+            assert!(!schemes.contains("s3"));
+            assert!(!schemes.contains("r2"));
+            assert!(!schemes.contains("oci"));
+            assert!(!schemes.contains("supabase"));
         }
-        #[cfg(not(feature = "services-r2"))]
-        assert!(!schemes.contains("r2"));
 
         for scheme in [
             "akamai",
@@ -616,8 +611,6 @@ mod service_feature_tests {
             assert!(!schemes.contains(scheme), "{scheme}");
         }
         for (scheme, enabled) in [
-            ("oci", cfg!(feature = "services-oci")),
-            ("supabase", cfg!(feature = "services-supabase")),
             ("b2", cfg!(feature = "services-b2")),
             ("cos", cfg!(feature = "services-cos")),
             ("cosn", cfg!(feature = "services-cos")),

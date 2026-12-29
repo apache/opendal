@@ -654,6 +654,22 @@ fn compute_rate(count: u64, duration: Duration) -> Option<f64> {
 
 impl<I: MetricsIntercept> HttpTransport for MetricsHttpTransport<I> {
     async fn fetch(&self, req: http::Request<Buffer>) -> Result<http::Response<HttpBody>> {
+        let size = req.body().len() as u64;
+        self.observe(req, size, |req| self.inner.fetch(req)).await
+    }
+    async fn fetch_stream(&self, req: http::Request<HttpBody>) -> Result<http::Response<HttpBody>> {
+        let size = req.body().size().unwrap_or_default();
+        self.observe(req, size, |req| self.inner.fetch_stream(req))
+            .await
+    }
+}
+impl<I: MetricsIntercept> MetricsHttpTransport<I> {
+    async fn observe<B, F: std::future::Future<Output = Result<http::Response<HttpBody>>>>(
+        &self,
+        req: http::Request<B>,
+        req_size: u64,
+        send: impl FnOnce(http::Request<B>) -> F,
+    ) -> Result<http::Response<HttpBody>> {
         let mut labels = MetricLabels::new(
             self.info.clone(),
             req.extensions()
@@ -666,13 +682,12 @@ impl<I: MetricsIntercept> HttpTransport for MetricsHttpTransport<I> {
         labels.http_method = Some(http_method_label(req.method()));
 
         let start = Instant::now();
-        let req_size = req.body().len() as u64;
 
         self.interceptor
             .observe(labels.clone(), MetricValue::HttpExecuting(1));
         let mut guard = ExecutingGuard::new_http(self.interceptor.clone(), labels.clone(), start);
 
-        let res = self.inner.fetch(req).await;
+        let res = send(req).await;
         guard.complete();
         let req_duration = start.elapsed();
 
@@ -1361,6 +1376,17 @@ impl<R: oio::ReadStream, I: MetricsIntercept> oio::ReadStream for MetricsWrapper
 }
 
 impl<R: oio::Write, I: MetricsIntercept> oio::Write for MetricsWrapper<R, I> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
+    async fn resume(&mut self) -> Result<u64> {
+        self.inner
+            .resume()
+            .await
+            .inspect_err(|err| self.record_error(err))
+    }
+
     async fn write(&mut self, bs: Buffer) -> Result<()> {
         let size = bs.len();
 
@@ -1369,6 +1395,22 @@ impl<R: oio::Write, I: MetricsIntercept> oio::Write for MetricsWrapper<R, I> {
             .await
             .inspect(|_| {
                 self.size += size as u64;
+            })
+            .inspect_err(|err| self.record_error(err))
+    }
+
+    async fn write_source(
+        &mut self,
+        reader: opendal_core::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        let size = range.end - range.start;
+
+        self.inner
+            .write_source(reader, range)
+            .await
+            .inspect(|_| {
+                self.size += size;
             })
             .inspect_err(|err| self.record_error(err))
     }
@@ -1409,6 +1451,10 @@ impl<R: oio::Write, I: MetricsIntercept> oio::Write for MetricsWrapper<R, I> {
 }
 
 impl<R: oio::List, I: MetricsIntercept> oio::List for MetricsWrapper<R, I> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         self.inner
             .next()

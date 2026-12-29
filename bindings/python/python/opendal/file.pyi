@@ -20,6 +20,8 @@ import types
 import typing
 from typing import Any, SupportsIndex, final
 
+from typing_extensions import Buffer
+
 __all__ = ["AsyncFile", "File"]
 
 @final
@@ -411,14 +413,15 @@ class File:
         bool
             True if this file can be written to.
         """
-    def write(self, /, bs: bytes) -> int:
+    def write(self, /, bs: Buffer) -> int:
         """
         Write bytes to this file.
 
         Parameters
         ----------
-        bs : bytes
-            The bytes to write to the file.
+        bs : Buffer
+            The writer retains `bytes` directly and copies other buffers,
+            including strided views, in logical C order before starting I/O.
 
         Returns
         -------
@@ -427,6 +430,8 @@ class File:
 
         Raises
         ------
+        TypeError
+            If `bs` does not support the buffer protocol.
         ChecksumMismatch
             If checksum verification fails during the write. This error also
             inherits from `OSError`.

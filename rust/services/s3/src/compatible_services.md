@@ -1,5 +1,9 @@
 ## Compatible services
 
+The `provider` option requires Rust 0.61 (upcoming) or a binding built with it.
+On earlier versions, set `endpoint` and `region` explicitly. An unrecognized
+`provider` option can be ignored, sending requests to AWS instead.
+
 Use the `s3` scheme and the `services-s3` feature. For example,
 `s3://bucket/prefix?provider=oss&region=cn-hangzhou` selects the Alibaba Cloud
 OSS S3 endpoint. The native `oss` service still uses its own API and credentials.
@@ -61,6 +65,11 @@ support. MinIO and SeaweedFS do not advertise file and directory coexistence.
 | `seaweedfs` | `us-east-1` | Any and Fast select CRC64NVME. Disable append on the S3 gateway. |
 | `swift` | `us-east-1` | Swift s3api accepts Any and Fast. |
 
+Garage can ignore `versionId` and return or delete the current object. With
+`provider=garage`, OpenDAL returns [`ErrorKind::Unsupported`](opendal_core::ErrorKind::Unsupported)
+when you specify a version for `stat`, `read` or `delete`. Versioned copies,
+version and delete marker listings, and restores still surface Garage's errors.
+
 RustFS and Swift accept only Any and Fast on ordinary signed writes and reject
 checksum intents on presigned writes. Both verify CRC32C per part and omit the
 full-object checksum on multipart completion. Swift can also omit the checksum
@@ -75,7 +84,8 @@ write checksum verification. For example, use
 `s3://bucket?provider=custom&endpoint=https%3A%2F%2Fstorage.googleapis.com&region=auto`
 for the Google Cloud Storage XML API. Cloudflare R2, Oracle Cloud Infrastructure
 and Supabase retain their [`crate::R2`], [`crate::Oci`] and [`crate::Supabase`]
-builders for account, namespace and project settings.
+builders and `r2`, `oci` and `supabase` schemes for account, namespace and
+project settings; all three are enabled automatically with `services-s3`.
 
 ### Destination conditions on copy
 
@@ -108,8 +118,10 @@ The S3 service advertises `copy_with_replace_metadata` and
 enabled, single-request copy sends `x-amz-metadata-directive: REPLACE` and
 multipart copy sets the destination metadata on `CreateMultipartUpload`.
 Omit the metadata options to reset the copied metadata to service defaults.
-Content-Type and Content-Language are best effort. Stat the destination to
-verify their stored values.
+Content-Type, Content-Language, Content-Disposition, Content-Encoding,
+and Cache-Control are best effort. Stat the destination to verify their stored
+values. For both copy paths, OpenDAL omits Content-Encoding on S3 Express
+directory buckets unless the value is `aws-chunked`.
 
 Ordinary `CopyObject` uses S3's default metadata directive. Ordinary multipart
 copy creates a new upload with the service defaults.

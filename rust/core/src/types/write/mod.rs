@@ -15,6 +15,10 @@
 // specific language governing permissions and limitations
 // under the License.
 
+mod input;
+pub use input::WriteInput;
+pub(crate) use input::WriteInputInner;
+
 mod writer;
 pub use writer::Writer;
 

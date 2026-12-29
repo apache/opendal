@@ -1,0 +1,2 @@
+# Legacy occurrences only, one per line: file:Suite.Case kind
+# No C++ exceptions remain.

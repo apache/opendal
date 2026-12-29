@@ -48,7 +48,7 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
             test_list_dir_with_recursive_no_trailing_slash,
             test_list_file_with_recursive,
             test_list_root_with_recursive,
-            test_remove_all,
+            test_delete_recursive_removes_nested_files,
             test_list_files_with_versions,
             test_list_with_versions_and_limit,
             test_list_with_versions_and_start_after,
@@ -58,6 +58,12 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
 
     if cap.write() && cap.list() && cap.delete() {
         tests.extend(async_trials!(op, test_list_non_ascii_prefix));
+        if cap.list_with_resume_token() {
+            tests.extend(async_trials!(op, test_list_with_resume_token));
+            if cap.list_with_versions() && cap.delete_with_version() {
+                tests.extend(async_trials!(op, test_list_with_resume_token_versions));
+            }
+        }
     }
 
     if cap.write() && cap.list_with_glob() && matches!(op.info().scheme(), "memory" | "fs") {
@@ -146,6 +152,68 @@ pub async fn test_list_prefix(op: Operator) -> Result<()> {
     assert_eq!(obs[0].metadata().mode(), EntryMode::FILE);
 
     op.delete(&path).await.expect("delete must succeed");
+    Ok(())
+}
+
+pub async fn test_list_with_resume_token(op: Operator) -> Result<()> {
+    let prefix = format!("{}/part-", uuid::Uuid::new_v4());
+    let paths = ["a", "b", "c"].map(|key| format!("{prefix}{key}"));
+    for path in &paths {
+        op.write(path, "data").await?;
+    }
+
+    let mut stream = op.lister_with(&prefix).limit(2).await?;
+    let mut actual = Vec::new();
+    // Reopen before the first entry, within a page, at its boundary and
+    // after the last entry but before the caller has observed EOF.
+    for _ in 0..=paths.len() {
+        let saved = stream.resume_token()?.expect("checkpoint before EOF");
+        drop(stream);
+        stream = op
+            .lister_with(&prefix)
+            .limit(2)
+            .resume_token(saved.clone())
+            .await?;
+        assert!(stream.resume_token()?.as_ref() == Some(&saved));
+        match stream.try_next().await? {
+            Some(entry) => actual.push(entry.path().to_owned()),
+            None => break,
+        }
+    }
+    assert!(stream.resume_token()?.is_none());
+    assert!(stream.try_next().await?.is_none());
+    actual.sort();
+    assert_eq!(actual, paths);
+    for path in paths {
+        op.delete(&path).await?;
+    }
+    Ok(())
+}
+
+pub async fn test_list_with_resume_token_versions(op: Operator) -> Result<()> {
+    let path = format!("{}/é:key", uuid::Uuid::new_v4());
+    for value in ["a", "b", "c"] {
+        op.write(&path, value).await?;
+    }
+    let mut stream = op.lister_with(&path).versions(true).limit(1).await?;
+    let first = stream.try_next().await?.expect("first version");
+    let saved = stream.resume_token()?.expect("checkpoint between versions");
+    drop(stream);
+    let rest = op
+        .list_with(&path)
+        .versions(true)
+        .limit(1)
+        .resume_token(saved)
+        .await?;
+    let mut versions = std::collections::HashSet::new();
+    for entry in std::iter::once(first).chain(rest) {
+        assert_eq!(entry.path(), path);
+        assert!(versions.insert(entry.metadata().version().expect("version id").to_owned()));
+    }
+    assert_eq!(versions.len(), 3);
+    for version in versions {
+        op.delete_with(&path).version(&version).await?;
+    }
     Ok(())
 }
 
@@ -796,8 +864,7 @@ pub async fn test_list_file_with_recursive(op: Operator) -> Result<()> {
     Ok(())
 }
 
-// Remove all should remove all in this path.
-pub async fn test_remove_all(op: Operator) -> Result<()> {
+pub async fn test_delete_recursive_removes_nested_files(op: Operator) -> Result<()> {
     if !op.info().capability().create_dir() {
         return Ok(());
     }

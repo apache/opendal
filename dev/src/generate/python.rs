@@ -159,18 +159,16 @@ fn enabled_facade_features(workspace_dir: &Path) -> Result<Vec<String>> {
 
 pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
     let features = enabled_facade_features(&workspace_dir)?;
-    // Service keys are directory names under rust/services, which mix `-` and
-    // `_` (e.g. `aliyun-drive` vs `mini_moka`), so normalize both sides.
-    let enabled_services: HashSet<String> = features
+    let enabled_features: HashSet<String> = features
         .iter()
-        .filter_map(|name| name.strip_prefix("services-"))
-        .map(|service| service.replace('-', "_"))
+        .filter(|name| name.starts_with("services-"))
+        .cloned()
         .collect();
-    if enabled_services.is_empty() {
+    if enabled_features.is_empty() {
         bail!("no `services-*` feature enabled by the `{PLATFORM_FEATURE_PREFIX}*` features");
     }
     let srvs = sorted_services(services, |srv| {
-        enabled_services.contains(&srv.replace('-', "_"))
+        enabled_features.contains(&service_feature(srv))
     });
     let mut layers = vec!["capability_override"];
     layers.extend(
@@ -1159,6 +1157,24 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
                 "Option<String>",
             ),
             (
+                "content_disposition",
+                "content_disposition",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "content_encoding",
+                "content_encoding",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "cache_control",
+                "cache_control",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
                 "source_content_length_hint",
                 "source_content_length_hint",
                 OptionKind::OptionU64,
@@ -1395,6 +1411,9 @@ const KWARGS_ACCEPT_NONE: &[(&str, &str)] = &[
     ("CopyOptions", "user_metadata"),
     ("CopyOptions", "content_type"),
     ("CopyOptions", "content_language"),
+    ("CopyOptions", "content_disposition"),
+    ("CopyOptions", "content_encoding"),
+    ("CopyOptions", "cache_control"),
     ("CopyOptions", "source_content_length_hint"),
     ("CopyOptions", "concurrent"),
     ("CopyOptions", "chunk"),
@@ -2972,6 +2991,9 @@ print(json.dumps(docs))
                 ),
                 ("content_type", "Option<String>", "", ""),
                 ("content_language", "Option<String>", "", ""),
+                ("content_disposition", "Option<String>", "", ""),
+                ("content_encoding", "Option<String>", "", ""),
+                ("cache_control", "Option<String>", "", ""),
                 ("source_content_length_hint", "Option<u64>", "", ""),
                 ("concurrent", "Option<usize>", "", ""),
                 (
@@ -3586,7 +3608,14 @@ print(json.dumps(docs))
                 .doc
                 .join(" ")
         };
-        for key in ["user_metadata", "content_type", "content_language"] {
+        for key in [
+            "user_metadata",
+            "content_type",
+            "content_language",
+            "content_disposition",
+            "content_encoding",
+            "cache_control",
+        ] {
             assert!(doc(key).contains("Requires `replace_metadata`."), "{key}");
         }
         assert!(doc("concurrent").contains("Sets concurrent copy operations for `copy()`."));
@@ -3626,6 +3655,9 @@ print(json.dumps(docs))
                 "user_metadata: opts.user_metadata",
                 "content_type: opts.content_type",
                 "content_language: opts.content_language",
+                "content_disposition: opts.content_disposition",
+                "content_encoding: opts.content_encoding",
+                "cache_control: opts.cache_control",
                 "source_content_length_hint: opts.source_content_length_hint",
                 "concurrent: opts.concurrent.unwrap_or_default()",
                 "chunk: opts.chunk",
@@ -4002,6 +4034,9 @@ print(json.dumps(docs))
                 "user_metadata: dict[str, str] | None",
                 "content_type: str | None",
                 "content_language: str | None",
+                "content_disposition: str | None",
+                "content_encoding: str | None",
+                "cache_control: str | None",
                 "source_content_length_hint: int | None",
                 "concurrent: int | None",
                 "chunk: int | None",
@@ -4421,7 +4456,8 @@ print(json.dumps(docs))
         let copy = "if_not_exists=None if_match=None if_none_match=None \
                     if_version_match=None if_version_not_match=None if_not_changed=None \
                     source_version=None replace_metadata=None user_metadata=None content_type=None \
-                    content_language=None source_content_length_hint=None concurrent=None \
+                    content_language=None content_disposition=None content_encoding=None \
+                    cache_control=None source_content_length_hint=None concurrent=None \
                     chunk=None";
         for ty in ["Operator", "AsyncOperator"] {
             let key = (ty.to_string(), "copy".to_string());

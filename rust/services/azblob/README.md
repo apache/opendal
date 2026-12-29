@@ -45,6 +45,14 @@ Services that send HTTP requests also require an HTTP transport in
 `OperationContext`. See the
 [`opendal-core` composition example](https://crates.io/crates/opendal-core).
 
+## Resuming a listing
+
+Save `Lister::resume_token()` after processing an entry. Reopen the listing
+with the same root, prefix, page size, recursive and deleted options. Azure
+Blob uses the service's opaque `NextMarker` and replays a partially consumed
+page. Treat checkpoints as sensitive. Only reading to EOF clears the
+checkpoint. Version listing and `start_after` are unsupported.
+
 ## Documentation
 
 - [Service configuration and examples](https://opendal.apache.org/services/azblob)

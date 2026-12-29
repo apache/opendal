@@ -237,8 +237,10 @@ impl Service for RouteService {
         match self.select(path) {
             RouteSelected::Default(srv) => srv.write(ctx, path, args),
             RouteSelected::Target(target) => {
-                args.check(&target.srv.capability())
+                let capability = target.srv.capability();
+                args.check(&capability)
                     .map_err(|err| err.with_context("service", target.srv.info().scheme()))?;
+                args.route_source(&capability);
                 target.srv.write(&target.ctx, path, args)
             }
         }

@@ -118,6 +118,9 @@ upsert_prop() {
 apply_runtime_config() {
   upsert_prop "goosefs.master.hostname"        "${GOOSEFS_MASTER_HOSTNAME}"
   upsert_prop "goosefs.worker.hostname"        "${GOOSEFS_WORKER_HOSTNAME}"
+  # ConcurrentLists can reserve 100 × 64 MiB before any write commits.
+  # Leave room in the disk block store for the health check and other files.
+  upsert_prop "goosefs.worker.file.store.dirs.quota" "8GB"
   # Bind on 0.0.0.0 so the container's published ports are reachable
   # from the host namespace. Without this the JVM binds on the
   # container hostname only and `127.0.0.1:9203` on the host drops

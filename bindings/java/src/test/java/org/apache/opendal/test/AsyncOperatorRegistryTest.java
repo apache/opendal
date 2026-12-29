@@ -27,6 +27,7 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import org.apache.opendal.AsyncOperator;
+import org.apache.opendal.DeleteOptions;
 import org.apache.opendal.ListOptions;
 import org.apache.opendal.OpenDALException;
 import org.apache.opendal.ReadOptions;
@@ -69,8 +70,10 @@ class AsyncOperatorRegistryTest {
             assertThatThrownBy(() -> op.rename(null, "target")).isInstanceOf(OpenDALException.class);
             assertRegistryEmpty("rename");
 
-            assertThatThrownBy(() -> op.removeAll(null)).isInstanceOf(OpenDALException.class);
-            assertRegistryEmpty("removeAll");
+            assertThatThrownBy(() -> op.delete(
+                            null, DeleteOptions.builder().recursive(true).build()))
+                    .isInstanceOf(OpenDALException.class);
+            assertRegistryEmpty("recursive delete");
 
             final Duration duration = Duration.ofSeconds(1);
             assertThatThrownBy(() ->

@@ -292,11 +292,11 @@ impl GcsCore {
         }
 
         if let Some(if_modified_since) = args.if_modified_since() {
-            req = req.header(IF_MODIFIED_SINCE, if_modified_since.format_http_date());
+            req = req.header(IF_MODIFIED_SINCE, format_http_date(if_modified_since));
         }
 
         if let Some(if_unmodified_since) = args.if_unmodified_since() {
-            req = req.header(IF_UNMODIFIED_SINCE, if_unmodified_since.format_http_date());
+            req = req.header(IF_UNMODIFIED_SINCE, format_http_date(if_unmodified_since));
         }
         if !range.is_full() {
             req = req.header(http::header::RANGE, range.to_header());
@@ -1256,7 +1256,7 @@ impl GetObjectJsonResponse {
         }
 
         if !self.updated.is_empty() {
-            m.last_modified(self.updated.parse::<Timestamp>()?);
+            m.last_modified(parse_timestamp(&self.updated)?);
         }
 
         if !self.metadata.is_empty() {

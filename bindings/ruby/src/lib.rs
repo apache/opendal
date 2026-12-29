@@ -33,6 +33,7 @@ mod metadata;
 mod middlewares;
 mod operator;
 mod operator_info;
+mod presigned_request;
 
 static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
@@ -55,6 +56,7 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     io::include(ruby, &gem_module)?;
     lister::include(ruby, &gem_module)?;
     operator_info::include(ruby, &gem_module)?;
+    presigned_request::include(ruby, &gem_module)?;
 
     let middleware_module = gem_module.define_module("Middleware")?;
     middlewares::include(ruby, &middleware_module)?;

@@ -53,6 +53,8 @@ const sidebars = {
       items: [
         'specifications/checksum',
         'specifications/conditional-operations',
+        'specifications/list-resumption',
+        'specifications/write-resumption',
         'specifications/metadata',
         'specifications/operator-configuration',
       ],

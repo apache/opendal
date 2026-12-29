@@ -147,6 +147,20 @@ fn verify_committed_checksum(
 
 impl S3Writer {
     pub fn new(core: Arc<S3Core>, ctx: OperationContext, path: &str, op: OpWrite) -> Result<Self> {
+        if let Some((size, chunk)) = op.source() {
+            if op.append() || op.checksum().is_some() || core.checksum_algorithm.is_some() {
+                return Err(Error::new(
+                    ErrorKind::Unsupported,
+                    "S3 reader input does not support append or write checksums",
+                ));
+            }
+            if size.div_ceil(chunk) > 10_000 {
+                return Err(Error::new(
+                    ErrorKind::ConfigInvalid,
+                    "S3 upload exceeds 10000 parts, increase the chunk size",
+                ));
+            }
+        }
         let provider = core.provider.as_deref().unwrap_or_default();
         let verification = match op.checksum() {
             None => None,
@@ -237,33 +251,12 @@ impl S3Writer {
             _ => None,
         }
     }
-}
-
-impl oio::MultipartWrite for S3Writer {
-    async fn write_once(&self, size: u64, body: Buffer) -> Result<Metadata> {
-        let expected = self
-            .full_object_checksum()
-            .and_then(|checksum| checksum.expected.as_deref());
-        let checksum = self.verification.as_ref().map(|verification| {
-            let algorithm = verification.algorithm();
-            let value = match expected {
-                Some(expected) => Cow::Borrowed(expected),
-                None => Cow::Owned(algorithm.calculate(&body)),
-            };
-            (algorithm, value)
-        });
-        let req = self.core.s3_put_object_request(
-            &self.path,
-            Some(size),
-            &self.op,
-            checksum
-                .as_ref()
-                .map(|(algorithm, value)| (*algorithm, value.as_ref())),
-            body,
-        )?;
-
-        let resp = self.core.send(&self.ctx, req).await?;
-
+    fn finish_put(
+        &self,
+        resp: http::Response<Buffer>,
+        checksum: Option<(ChecksumAlgorithm, Cow<'_, str>)>,
+        expected: Option<&str>,
+    ) -> Result<Metadata> {
         let status = resp.status();
 
         let meta = S3Writer::parse_header_into_meta(&self.path, resp.headers())?;
@@ -309,64 +302,13 @@ impl oio::MultipartWrite for S3Writer {
         }
     }
 
-    async fn initiate_part(&self) -> Result<String> {
-        let resp = self
-            .core
-            .s3_initiate_multipart_upload(
-                &self.ctx,
-                &self.path,
-                &self.op,
-                self.full_object_checksum()
-                    .map(|checksum| checksum.algorithm),
-            )
-            .await?;
-
-        let status = resp.status();
-
-        match status {
-            StatusCode::OK => {
-                let bs = resp.into_body();
-
-                let result: InitiateMultipartUploadResult =
-                    quick_xml::de::from_reader(bs.reader()).map_err(new_xml_deserialize_error)?;
-
-                Ok(result.upload_id)
-            }
-            _ => Err(parse_error(
-                ErrorContext::new(ServiceOperation("CreateMultipartUpload")),
-                resp,
-            )),
-        }
-    }
-
-    async fn write_part(
+    fn finish_part(
         &self,
-        upload_id: &str,
+        resp: http::Response<Buffer>,
         part_number: usize,
         size: u64,
-        body: Buffer,
+        checksum: Option<String>,
     ) -> Result<oio::MultipartPart> {
-        // AWS S3 requires part number must between [1..=10000]
-        let part_number = part_number + 1;
-
-        let algorithm = self
-            .verification
-            .as_ref()
-            .map(WriteVerification::algorithm)
-            .or(self.core.checksum_algorithm);
-        let checksum = algorithm.map(|algorithm| algorithm.calculate(&body));
-
-        let req = self.core.s3_upload_part_request(
-            &self.path,
-            upload_id,
-            part_number,
-            size,
-            body,
-            algorithm.zip(checksum.as_deref()),
-        )?;
-
-        let resp = self.core.send(&self.ctx, req).await?;
-
         let status = resp.status();
 
         match status {
@@ -428,6 +370,214 @@ impl oio::MultipartWrite for S3Writer {
                 Err(err)
             }
         }
+    }
+}
+
+impl oio::MultipartWrite for S3Writer {
+    fn can_resume(&self) -> bool {
+        self.core.capability.write_with_resume_token()
+    }
+
+    async fn list_parts(&self) -> Result<(String, Vec<oio::MultipartPart>)> {
+        let upload_id = self
+            .op
+            .resume_token()
+            .ok_or_else(|| Error::new(ErrorKind::ConfigInvalid, "missing S3 upload session"))?;
+        let min_size = self.core.capability.write_multi_min_size().ok_or_else(|| {
+            Error::new(ErrorKind::Unsupported, "S3 multipart writes are disabled")
+        })?;
+        let algorithm = self
+            .verification
+            .as_ref()
+            .map(WriteVerification::algorithm)
+            .or(self.core.checksum_algorithm);
+        let mut parts = Vec::new();
+        let mut marker = None;
+        'pages: loop {
+            let page = self
+                .core
+                .s3_list_parts(&self.ctx, &self.path, upload_id, marker)
+                .await?;
+            for part in page.parts {
+                // A short final part cannot become an interior part after a restart.
+                if part.part_number > parts.len() + 1 || part.size < min_size {
+                    break 'pages;
+                }
+                if part.part_number != parts.len() + 1
+                    || part.part_number > 10000
+                    || part.etag.is_empty()
+                {
+                    return Err(Error::new(
+                        ErrorKind::Unexpected,
+                        "invalid S3 multipart part record",
+                    ));
+                }
+                let checksum = match algorithm {
+                    Some(ChecksumAlgorithm::Crc32c) => part.checksum_crc32c,
+                    Some(ChecksumAlgorithm::Crc64Nvme) => part.checksum_crc64nvme,
+                    _ => None,
+                };
+                if let Some(algorithm) = algorithm
+                    && checksum
+                        .as_deref()
+                        .and_then(|v| parse_s3_checksum(algorithm.checksum_algo(), v))
+                        .is_none()
+                {
+                    return Err(Error::new(
+                        ErrorKind::Unexpected,
+                        "missing or invalid S3 part checksum",
+                    ));
+                }
+                parts.push(oio::MultipartPart {
+                    part_number: part.part_number,
+                    etag: part.etag,
+                    checksum,
+                    size: Some(part.size),
+                });
+            }
+            if !page.is_truncated {
+                break;
+            }
+            if page.next_part_number_marker != Some(parts.len())
+                || parts.len() <= marker.unwrap_or_default()
+            {
+                return Err(Error::new(
+                    ErrorKind::Unexpected,
+                    "invalid S3 part number marker",
+                ));
+            }
+            marker = page.next_part_number_marker;
+        }
+        Ok((upload_id.to_owned(), parts))
+    }
+
+    fn source_size(&self) -> Option<u64> {
+        self.op.source().map(|(size, _)| size)
+    }
+
+    async fn write_once_source(
+        &self,
+        reader: Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<Metadata> {
+        let req = self.core.s3_put_object_request(
+            &self.path,
+            Some(range.end - range.start),
+            &self.op,
+            None,
+            Buffer::new(),
+        )?;
+        let resp = self.core.send_source(&self.ctx, req, reader, range).await?;
+        self.finish_put(resp, None, None)
+    }
+
+    async fn write_part_source(
+        &self,
+        upload_id: &str,
+        part_number: usize,
+        reader: Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<oio::MultipartPart> {
+        let part_number = part_number + 1;
+        let size = range.end - range.start;
+        let req = self.core.s3_upload_part_request(
+            &self.path,
+            upload_id,
+            part_number,
+            size,
+            Buffer::new(),
+            None,
+        )?;
+        let resp = self.core.send_source(&self.ctx, req, reader, range).await?;
+        self.finish_part(resp, part_number, size, None)
+    }
+
+    async fn write_once(&self, size: u64, body: Buffer) -> Result<Metadata> {
+        let expected = self
+            .full_object_checksum()
+            .and_then(|checksum| checksum.expected.as_deref());
+        let checksum = self.verification.as_ref().map(|verification| {
+            let algorithm = verification.algorithm();
+            let value = match expected {
+                Some(expected) => Cow::Borrowed(expected),
+                None => Cow::Owned(algorithm.calculate(&body)),
+            };
+            (algorithm, value)
+        });
+        let req = self.core.s3_put_object_request(
+            &self.path,
+            Some(size),
+            &self.op,
+            checksum
+                .as_ref()
+                .map(|(algorithm, value)| (*algorithm, value.as_ref())),
+            body,
+        )?;
+
+        let resp = self.core.send(&self.ctx, req).await?;
+
+        self.finish_put(resp, checksum, expected)
+    }
+
+    async fn initiate_part(&self) -> Result<String> {
+        let resp = self
+            .core
+            .s3_initiate_multipart_upload(
+                &self.ctx,
+                &self.path,
+                &self.op,
+                self.full_object_checksum()
+                    .map(|checksum| checksum.algorithm),
+            )
+            .await?;
+
+        let status = resp.status();
+
+        match status {
+            StatusCode::OK => {
+                let bs = resp.into_body();
+
+                let result: InitiateMultipartUploadResult =
+                    quick_xml::de::from_reader(bs.reader()).map_err(new_xml_deserialize_error)?;
+
+                Ok(result.upload_id)
+            }
+            _ => Err(parse_error(
+                ErrorContext::new(ServiceOperation("CreateMultipartUpload")),
+                resp,
+            )),
+        }
+    }
+
+    async fn write_part(
+        &self,
+        upload_id: &str,
+        part_number: usize,
+        size: u64,
+        body: Buffer,
+    ) -> Result<oio::MultipartPart> {
+        // AWS S3 requires part number must between [1..=10000]
+        let part_number = part_number + 1;
+
+        let algorithm = self
+            .verification
+            .as_ref()
+            .map(WriteVerification::algorithm)
+            .or(self.core.checksum_algorithm);
+        let checksum = algorithm.map(|algorithm| algorithm.calculate(&body));
+
+        let req = self.core.s3_upload_part_request(
+            &self.path,
+            upload_id,
+            part_number,
+            size,
+            body,
+            algorithm.zip(checksum.as_deref()),
+        )?;
+
+        let resp = self.core.send(&self.ctx, req).await?;
+
+        self.finish_part(resp, part_number, size, checksum)
     }
 
     fn check_copy_part(&self) -> Result<()> {
@@ -690,6 +840,80 @@ mod tests {
 
     use crate::backend::S3Builder;
 
+    struct ResumeTransport;
+
+    impl HttpTransport for ResumeTransport {
+        async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
+            let query = req.uri().query().unwrap();
+            let (status, body) = match (req.method(), query) {
+                (&Method::GET, "uploadId=private") => (
+                    200,
+                    "<ListPartsResult><IsTruncated>true</IsTruncated><NextPartNumberMarker>1</NextPartNumberMarker><Part><PartNumber>1</PartNumber><Size>5242880</Size><ETag>first</ETag></Part></ListPartsResult>",
+                ),
+                (&Method::GET, "uploadId=private&part-number-marker=1") => (
+                    200,
+                    "<ListPartsResult><IsTruncated>false</IsTruncated><Part><PartNumber>2</PartNumber><Size>5242881</Size><ETag>second</ETag></Part><Part><PartNumber>4</PartNumber><Size>5242880</Size><ETag>orphan</ETag></Part></ListPartsResult>",
+                ),
+                (&Method::GET, "uploadId=short") => (
+                    200,
+                    "<ListPartsResult><IsTruncated>false</IsTruncated><Part><PartNumber>1</PartNumber><Size>1</Size><ETag>tail</ETag></Part></ListPartsResult>",
+                ),
+                (&Method::GET, "uploadId=expired") => (
+                    404,
+                    "<Error><Code>NoSuchUpload</Code><Message>expired</Message></Error>",
+                ),
+                (&Method::PUT, "partNumber=3&uploadId=private") => (
+                    503,
+                    "<Error><Code>SlowDown</Code><Message>private</Message></Error>",
+                ),
+                (&Method::DELETE, "uploadId=private") => (204, ""),
+                _ => panic!("unexpected multipart request"),
+            };
+            Ok(Response::builder()
+                .status(status)
+                .body(HttpBody::new(
+                    futures::stream::iter([Ok(Buffer::from(body))]),
+                    Some(body.len() as u64),
+                ))
+                .unwrap())
+        }
+    }
+
+    #[tokio::test]
+    async fn resume_reconciles_pages_before_writing_and_retains_failed_sessions() -> Result<()> {
+        let op = Operator::new(
+            S3Builder::default()
+                .bucket("example")
+                .region("us-west-2")
+                .skip_signature(),
+        )?
+        .with_context(
+            OperationContext::new().with_http_transport(HttpTransporter::new(ResumeTransport)),
+        );
+        let mut w = op.writer_with("key").resume_token("private").await?;
+        assert_eq!(w.position(), 10485761);
+        w.write("tail").await?;
+        assert_eq!(w.position(), 10485765);
+        let err = w.close().await.unwrap_err();
+        assert!(err.is_temporary());
+        assert!(!format!("{err:?}").contains("private"));
+        assert_eq!(w.resume_token()?.as_deref(), Some("private"));
+        w.abort().await?;
+        assert!(w.resume_token()?.is_none());
+        let short = op.writer_with("key").resume_token("short").await?;
+        assert_eq!(short.position(), 0);
+        let resumed = op.writer_with("key").resume_token("private").await?;
+        assert_eq!(resumed.into_sink().position(), 10485761);
+        let err = op
+            .writer_with("key")
+            .resume_token("expired")
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::NotFound);
+        assert!(!format!("{err:?}").contains("expired"));
+        Ok(())
+    }
+
     #[derive(Clone)]
     struct MultipartCompleteTransport {
         complete_body: Option<&'static str>,
@@ -741,6 +965,25 @@ mod tests {
                 (method, q) => panic!("unexpected request: {method} ?{q}"),
             }
         }
+    }
+
+    #[tokio::test]
+    async fn checkpoint_follows_lazy_multipart_session_lifetime() -> Result<()> {
+        const CHUNK: usize = 5 * 1024 * 1024;
+        let op = Operator::new(S3Builder::default().bucket("example").region("us-east-1").skip_signature())?
+            .with_context(OperationContext::new().with_http_transport(HttpTransporter::new(MultipartCompleteTransport {
+                complete_body: Some("<CompleteMultipartUploadResult><ETag>final</ETag></CompleteMultipartUploadResult>"),
+                part_receipt: None,
+            })));
+        let mut w = op.writer_with("target").chunk(CHUNK).await?;
+        assert!(w.resume_token()?.is_none());
+        w.write(vec![0u8; 2 * CHUNK]).await?;
+        assert!(w.resume_token()?.is_none());
+        w.write("x").await?;
+        assert_eq!(w.resume_token()?.as_deref(), Some("u1"));
+        assert_eq!(w.close().await?.content_length(), (2 * CHUNK + 1) as u64);
+        assert!(w.resume_token()?.is_none());
+        Ok(())
     }
 
     #[tokio::test]
@@ -838,6 +1081,70 @@ mod tests {
             assert_eq!(err.kind(), expected_kind, "receipt={part_receipt:?}");
             assert!(err.is_temporary(), "receipt={part_receipt:?}");
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn reader_write_checks_plan_before_initiation_and_aborts_unsupported_transport()
+    -> Result<()> {
+        use std::sync::{Arc, Mutex};
+        #[derive(Default, Clone)]
+        struct BufferedOnly(Arc<Mutex<Vec<Method>>>);
+        impl HttpTransport for BufferedOnly {
+            async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
+                self.0.lock().unwrap().push(req.method().clone());
+                if req.method() == Method::DELETE {
+                    assert_eq!(req.uri().query(), Some("uploadId=u1"));
+                    return Ok(Response::builder()
+                        .status(StatusCode::NO_CONTENT)
+                        .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                        .unwrap());
+                }
+                MultipartCompleteTransport {
+                    complete_body: None,
+                    part_receipt: None,
+                }
+                .fetch(req)
+                .await
+            }
+        }
+        let transport = BufferedOnly::default();
+        let build = |builder: S3Builder| -> Result<_> {
+            Ok(Operator::new(
+                builder
+                    .bucket("example")
+                    .region("us-west-2")
+                    .skip_signature(),
+            )?
+            .with_context(
+                OperationContext::new()
+                    .with_http_transport(HttpTransporter::new(transport.clone())),
+            ))
+        };
+        let source = Operator::new(services::Memory::default())?
+            .reader("source")
+            .await?;
+        let op = build(S3Builder::default())?;
+        let checksum = build(S3Builder::default().checksum_algorithm("crc32c"))?;
+        let chunk = 5 * 1024 * 1024;
+        let err = op
+            .write_with("too-many", (source.clone(), 0..10_000 * chunk + 1))
+            .chunk(chunk as usize)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        let err = checksum
+            .write("verified", (source.clone(), 0..chunk + 1))
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unsupported);
+        assert!(transport.0.lock().unwrap().is_empty());
+        let err = op
+            .write("unsupported", (source, 0..chunk + 1))
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unsupported);
+        assert_eq!(*transport.0.lock().unwrap(), [Method::POST, Method::DELETE]);
         Ok(())
     }
 

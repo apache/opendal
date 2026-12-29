@@ -134,6 +134,27 @@ public final class CopyOptions {
     public final String contentLanguage;
 
     /**
+     * Request the destination's Content-Disposition when replacing metadata.
+     *
+     * <p>Use a value such as {@code inline} or {@code attachment; filename="report.pdf"}. Requires {@link #replaceMetadata}. The service applies this field on a best-effort basis. Stat the destination to verify the stored value.
+     */
+    public final String contentDisposition;
+
+    /**
+     * Request the destination's Content-Encoding when replacing metadata.
+     *
+     * <p>Use a value such as {@code gzip} or {@code br}. OpenDAL does not encode the copied bytes; the value describes the encoding the source content already has. Requires {@link #replaceMetadata}. The service applies this field on a best-effort basis. Stat the destination to verify the stored value.
+     */
+    public final String contentEncoding;
+
+    /**
+     * Request the destination's Cache-Control when replacing metadata.
+     *
+     * <p>Use a value such as {@code max-age=3600} or {@code no-store}. Requires {@link #replaceMetadata}. The service applies this field on a best-effort basis. Stat the destination to verify the stored value.
+     */
+    public final String cacheControl;
+
+    /**
      * Asserted complete content length of the source object.
      *
      * <p>The default of {@code -1L} leaves the hint unset. Use {@code 0L} for an empty source object. Values below {@code -1L} fail with {@link OpenDALException.Code#ConfigInvalid}.

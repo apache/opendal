@@ -266,7 +266,7 @@ impl Service for FtpBackend {
             EntryMode::DIR => MetadataBuilder::dir(),
             EntryMode::Unknown => MetadataBuilder::unknown(),
         };
-        meta.last_modified(Timestamp::try_from(file.modified())?);
+        meta.last_modified(Timestamp::try_from(file.modified()).map_err(new_timestamp_error)?);
 
         Ok(RpStat::new(meta.build()))
     }

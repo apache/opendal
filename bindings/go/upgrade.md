@@ -4,6 +4,16 @@
 
 ### Breaking Changes
 
+#### Consolidate S3 providers
+
+Use the `s3` scheme with `"provider"` in `OperatorOptions` (or `?provider=...`
+in `NewOperatorFromURI`) in place of removed S3-compatible schemes such as
+`minio` or `wasabi`. `r2`, `oci`, and `supabase` keep their own schemes and are
+enabled automatically by `opendal/services-s3` without separate Cargo features.
+See the
+[provider migration table](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#consolidate-s3-providers-in-061)
+for the complete mapping.
+
 #### Upgrade the native library to C ABI 3
 
 Remove `ReadWithGap` and `ReaderWithGap` from option lists. Neither changed

@@ -252,7 +252,7 @@ fn format_deprecated(
 
 fn build_service_configs(
     services: Services,
-    enabled_services: &HashSet<String>,
+    enabled_features: &HashSet<String>,
     error_kinds: &[String],
 ) -> Result<(
     Vec<TsServiceConfig>,
@@ -260,7 +260,7 @@ fn build_service_configs(
     Vec<ServiceFieldList>,
 )> {
     let filtered = sorted_services(services, |srv| {
-        enabled_services.contains(&srv.replace('-', "_"))
+        enabled_features.contains(&service_feature(srv))
     });
     let ordered: BTreeMap<_, _> = filtered
         .into_iter()
@@ -374,18 +374,18 @@ fn render_config_files(
 
 fn generate_config(workspace_dir: &Path, services: Services) -> Result<()> {
     let features = enabled_facade_features(workspace_dir)?;
-    let enabled_services: HashSet<String> = features
+    let enabled_features: HashSet<String> = features
         .iter()
-        .filter_map(|name| name.strip_prefix("services-"))
-        .map(|service| service.replace('-', "_"))
+        .filter(|name| name.starts_with("services-"))
+        .cloned()
         .collect();
-    if enabled_services.is_empty() {
+    if enabled_features.is_empty() {
         bail!("no `services-*` feature enabled for bindings/nodejs");
     }
 
     let error_kinds = error_kind_variants(&workspace_dir.join("rust/core/src/types/error.rs"))?;
     let (service_configs, map_fields, duration_fields) =
-        build_service_configs(services, &enabled_services, &error_kinds)?;
+        build_service_configs(services, &enabled_features, &error_kinds)?;
 
     let mut layer_names = vec!["capability_override"];
     layer_names.extend(
@@ -513,13 +513,10 @@ fn generate_metadata(workspace_dir: &Path) -> Result<()> {
 
 /// Precompute how one core accessor surfaces in JS.
 ///
-/// This table is the only place that maps a core return shape to its JS
-/// form. It keeps the types the binding exposed before codegen, so existing
-/// code sees no change: booleans are methods like `fs.Stats#isFile()`,
-/// everything else is a nullable getter, timestamps are RFC 3339 strings, and
-/// user metadata is a plain object, and the checksum is a [`generate_checksum`]
-/// object. The match is exhaustive, so a new shape in `metadata.rs` fails to
-/// compile here until it is mapped.
+/// Booleans are methods like `fs.Stats#isFile()`. Other fields are getters.
+/// Only optional core values are nullable in JS. Timestamps are RFC 3339
+/// strings, user metadata is a plain object, and the checksum is a
+/// [`generate_checksum`] object.
 fn metadata_field(accessor: metadata::MetadataAccessor) -> Result<MetadataField> {
     if accessor.name == "checksum" && accessor.output == syn::parse_quote!(-> Option<Checksum>) {
         return Ok(MetadataField {
@@ -546,12 +543,12 @@ fn metadata_field(accessor: metadata::MetadataAccessor) -> Result<MetadataField>
     let (napi, rs_type, rs_expr, note) = match f.kind {
         MetadataKind::Mode => (
             getter,
-            "Option<crate::EntryMode>",
-            format!("Some(self.0.{name}().into())"),
+            "crate::EntryMode",
+            format!("self.0.{name}().into()"),
             "",
         ),
         MetadataKind::Bool => (method, "bool", format!("self.0.{name}()"), ""),
-        MetadataKind::U64 => (getter, "Option<u64>", format!("Some(self.0.{name}())"), ""),
+        MetadataKind::U64 => (getter, "u64", format!("self.0.{name}()"), ""),
         MetadataKind::OptionBool => (
             method,
             "Option<bool>",
@@ -1145,6 +1142,9 @@ const COPY_OPTIONS: JsOptions = JsOptions {
         ("user_metadata", Js::StringMap),
         ("content_type", Js::String),
         ("content_language", Js::String),
+        ("content_disposition", Js::String),
+        ("content_encoding", Js::String),
+        ("cache_control", Js::String),
         ("source_content_length_hint", Js::U64BigInt),
         ("concurrent", Js::Count),
         ("chunk", Js::UsizeBigInt),
@@ -3577,7 +3577,10 @@ mod tests {
             },
         );
 
-        let enabled: HashSet<String> = ["s3", "mini_moka"].into_iter().map(String::from).collect();
+        let enabled: HashSet<String> = ["services-s3", "services-mini-moka"]
+            .into_iter()
+            .map(String::from)
+            .collect();
         let error_kinds = vec!["ConfigInvalid".to_string()];
         let (service_configs, map_fields, duration_fields) =
             build_service_configs(services, &enabled, &error_kinds).unwrap();

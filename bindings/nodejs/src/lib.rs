@@ -361,7 +361,7 @@ impl Operator {
             let r = op.reader_options(&path, options).await?;
             let inner = r.into_futures_async_read(std::ops::RangeFull).await?;
             Ok(Reader {
-                inner: Arc::new(Mutex::new(inner)),
+                inner: Arc::new(ReaderState::new(inner)),
             })
         })
     }
@@ -924,47 +924,6 @@ impl Operator {
         deleter.close().map_err(format_napi_error(env))
     }
 
-    /// Remove the path and all nested dirs and files recursively.
-    ///
-    /// ### Notes
-    /// If underlying services support delete in batch, we will use batch delete instead.
-    ///
-    /// ### Examples
-    /// ```javascript
-    /// await op.removeAll("path/to/dir/");
-    /// ```
-    #[napi(ts_return_type = "Promise<void>")]
-    pub fn remove_all<'env>(&self, env: &'env Env, path: String) -> Result<PromiseRaw<'env, ()>> {
-        let op = self.async_op.clone();
-        spawn(env, async move {
-            op.delete_with(&path)
-                .recursive(true)
-                .await
-                .map_err(Into::into)
-        })
-    }
-
-    /// Remove the path and all nested dirs and files recursively.
-    ///
-    /// ### Notes
-    /// If underlying services support delete in batch, we will use batch delete instead.
-    ///
-    /// ### Examples
-    /// ```javascript
-    /// op.removeAllSync("path/to/dir/");
-    /// ```
-    #[napi]
-    pub fn remove_all_sync(&self, env: &Env, path: String) -> Result<()> {
-        use opendal::options::DeleteOptions;
-        self.blocking_op
-            .delete_options(&path, {
-                let mut options = DeleteOptions::default();
-                options.recursive = true;
-                options
-            })
-            .map_err(format_napi_error(env))
-    }
-
     /// List the given path.
     ///
     /// This function will return an array of entries.
@@ -1361,13 +1320,75 @@ impl BlockingReader {
     }
 }
 
+struct ReaderState {
+    reader: Mutex<Option<opendal::FuturesAsyncReader>>,
+    closed: watch::Sender<bool>,
+}
+
+impl ReaderState {
+    fn new(reader: opendal::FuturesAsyncReader) -> Self {
+        let (closed, _) = watch::channel(false);
+        Self {
+            reader: Mutex::new(Some(reader)),
+            closed,
+        }
+    }
+
+    fn mark_closed(&self) {
+        self.closed
+            .send_if_modified(|closed| !std::mem::replace(closed, true));
+    }
+
+    async fn read_buffer(&self, limit: usize) -> std::result::Result<opendal::Buffer, CallError> {
+        let closed = self.closed.subscribe();
+        let read = async {
+            let mut guard = self.reader.lock().await;
+            let Some(reader) = guard.as_mut() else {
+                return Err(reader_closed_error().into());
+            };
+            Ok(reader.read_buffer(limit).await?)
+        };
+        match until_reader_closed(closed, read).await {
+            Some(result) => result,
+            None => Err(reader_closed_error().into()),
+        }
+    }
+
+    async fn close(&self) {
+        self.mark_closed();
+        let mut guard = self.reader.lock().await;
+        let _ = guard.take();
+    }
+}
+
+fn reader_closed_error() -> Error {
+    Error::new(Status::Cancelled, "reader is closed")
+}
+
+/// Polls `fut` to completion, or returns `None` once the reader is marked
+/// closed.
+///
+/// Each poll checks the closed state before polling `fut`. Once closed, `fut`
+/// is not polled again.
+async fn until_reader_closed<F: Future>(
+    mut closed: watch::Receiver<bool>,
+    fut: F,
+) -> Option<F::Output> {
+    let closed = pin!(closed.wait_for(|&closed| closed));
+    let fut = pin!(fut);
+    match future::select(closed, fut).await {
+        future::Either::Left(_) => None,
+        future::Either::Right((output, _)) => Some(output),
+    }
+}
+
 /// Reader is designed to read data from a given path in an asynchronous
 /// manner.
 #[napi]
 pub struct Reader {
     // Node can free this object while a read is pending, for example when its
     // worker terminates. Pending reads own a clone instead of borrowing `self`.
-    inner: Arc<Mutex<opendal::FuturesAsyncReader>>,
+    inner: Arc<ReaderState>,
 }
 
 #[napi]
@@ -1385,7 +1406,7 @@ impl Reader {
         // Only the JS thread may inspect the view. Keep it rooted while I/O runs.
         let requested_len = buf.len();
         spawn(env, async move {
-            let chunk = inner.lock().await.read_buffer(requested_len).await?;
+            let chunk = inner.read_buffer(requested_len).await?;
             Ok(ReadIntoBuffer {
                 target: buf,
                 requested_len,
@@ -1415,8 +1436,29 @@ impl Reader {
                 .into());
             }
 
-            let chunk = inner.lock().await.read_buffer(max_bytes as usize).await?;
+            let chunk = inner.read_buffer(max_bytes as usize).await?;
             Ok((!chunk.is_empty()).then_some(ReadChunk(chunk)))
+        })
+    }
+
+    /// Close this reader, canceling any in-flight or queued reads and
+    /// releasing the underlying reader.
+    ///
+    /// Interrupted, queued, and subsequent `read()` or `readChunk()` calls
+    /// reject with an error whose `code` is `'Cancelled'`. Repeated and
+    /// concurrent calls are idempotent and wait until the local reader has
+    /// been released.
+    ///
+    /// Wait for any in-flight `read()` promise to settle before reusing the
+    /// destination buffer. Destroying a stream returned by
+    /// `createReadStream()` does not close the reader automatically.
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn close<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, ()>> {
+        let inner = self.inner.clone();
+        inner.mark_closed();
+        spawn(env, async move {
+            inner.close().await;
+            Ok(())
         })
     }
 }
@@ -1918,14 +1960,16 @@ fn compose_source(
 
 #[cfg(test)]
 mod tests {
+    use std::pin::pin;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::task::{Context, Poll, Waker};
 
     use futures::executor::block_on;
     use tokio::sync::watch;
 
-    use super::unless_env_shutdown;
+    use super::{ReaderState, unless_env_shutdown, until_reader_closed};
 
-    // The test uses no napi types: a test binary has no Node.js to provide
+    // The tests use no napi types: a test binary has no Node.js to provide
     // N-API symbols, and dropping a `napi::Error` calls them.
     #[test]
     fn unless_env_shutdown_does_not_poll_after_shutdown() {
@@ -1939,5 +1983,63 @@ mod tests {
 
         assert_eq!(output, None);
         assert!(!polled.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn until_reader_closed_does_not_poll_after_closed() {
+        let (_sender, closed) = watch::channel(true);
+        let polled = AtomicBool::new(false);
+
+        let output = block_on(until_reader_closed(closed, async {
+            polled.store(true, Ordering::SeqCst);
+        }));
+
+        assert_eq!(output, None);
+        assert!(!polled.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn until_reader_closed_cancels_pending_future() {
+        let (sender, closed) = watch::channel(false);
+        let mut fut = pin!(until_reader_closed(closed, std::future::pending::<()>()));
+        let mut cx = Context::from_waker(Waker::noop());
+
+        assert_eq!(fut.as_mut().poll(&mut cx), Poll::Pending);
+
+        sender.send_if_modified(|closed| !std::mem::replace(closed, true));
+        assert_eq!(fut.as_mut().poll(&mut cx), Poll::Ready(None));
+    }
+
+    #[test]
+    fn reader_state_concurrent_close_waits_for_release() {
+        let state = block_on(async {
+            let op = opendal::Operator::new(opendal::services::Memory::default()).unwrap();
+            op.write("file", "hello").await.unwrap();
+            let reader = op
+                .reader("file")
+                .await
+                .unwrap()
+                .into_futures_async_read(..)
+                .await
+                .unwrap();
+            ReaderState::new(reader)
+        });
+
+        let guard = block_on(state.reader.lock());
+        let mut close_first = pin!(state.close());
+        let mut close_second = pin!(state.close());
+        let mut cx = Context::from_waker(Waker::noop());
+
+        assert_eq!(close_first.as_mut().poll(&mut cx), Poll::Pending);
+        assert_eq!(close_second.as_mut().poll(&mut cx), Poll::Pending);
+        assert!(*state.closed.borrow());
+
+        drop(guard);
+
+        assert_eq!(close_first.as_mut().poll(&mut cx), Poll::Ready(()));
+        assert_eq!(close_second.as_mut().poll(&mut cx), Poll::Ready(()));
+        assert!(block_on(state.reader.lock()).is_none());
+
+        block_on(state.close());
     }
 }

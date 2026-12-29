@@ -36,6 +36,10 @@ use crate::*;
 pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
     let cap = op.info().capability();
 
+    if cap.read() && cap.write() && cap.write_can_multi() && cap.write_with_resume_token() {
+        tests.extend(async_trials!(op, test_writer_with_resume_token));
+    }
+
     if cap.read() && cap.write() && cap.stat() {
         tests.extend(async_trials!(
             op,
@@ -523,6 +527,74 @@ pub async fn test_writer_abort_with_concurrent(op: Operator) -> Result<()> {
 
     // Aborted writer should not write actual file.
     assert!(!op.exists(&path).await?);
+    Ok(())
+}
+
+/// Spec: write-resumption#restarting-a-transfer
+/// Resume from the reusable prefix, which can lag behind accepted writes.
+pub async fn test_writer_with_resume_token(op: Operator) -> Result<()> {
+    let path = TEST_FIXTURE.new_file_path();
+    let (chunk, mut content) = multipart_checksum_content(&op)?;
+    // Interrupt after two distinct full chunks and a partial chunk.
+    let interrupted = content.len();
+    content.push(4);
+    let content = Bytes::from(content);
+
+    let mut writer = op.writer_with(&path).chunk(chunk).await?;
+    let checkpoint = async {
+        anyhow::ensure!(writer.position() == 0);
+        writer.write(content.slice(..interrupted)).await?;
+        anyhow::ensure!(writer.position() == interrupted as u64);
+        writer
+            .resume_token()?
+            .ok_or_else(|| anyhow::anyhow!("missing upload checkpoint"))
+    }
+    .await;
+    let token = match checkpoint {
+        Ok(token) => token,
+        Err(err) => {
+            writer.abort().await?;
+            return Err(err);
+        }
+    };
+    drop(writer);
+
+    let reopen = || op.writer_with(&path).chunk(chunk).resume_token(&token);
+    let mut resumed = match reopen().await {
+        Ok(writer) => writer,
+        Err(err) => {
+            // A transient open failure can leave the upload pending.
+            if let Ok(mut writer) = reopen().await {
+                writer.abort().await?;
+            }
+            return Err(err.into());
+        }
+    };
+    let finish: Result<()> = async {
+        let offset = usize::try_from(resumed.position())?;
+        anyhow::ensure!(offset <= interrupted);
+        resumed.write(content.slice(offset..)).await?;
+        anyhow::ensure!(resumed.position() == content.len() as u64);
+        resumed.close().await?;
+        Ok(())
+    }
+    .await;
+    if let Err(err) = finish {
+        resumed.abort().await?;
+        return Err(err);
+    }
+    anyhow::ensure!(resumed.resume_token()?.is_none());
+    anyhow::ensure!(
+        op.read(&path).await?.to_bytes() == content,
+        "resumed object differs from the original source"
+    );
+    match reopen().await {
+        Err(err) => assert_eq!(err.kind(), ErrorKind::NotFound),
+        Ok(mut writer) => {
+            writer.abort().await?;
+            anyhow::bail!("reopened a completed upload");
+        }
+    }
     Ok(())
 }
 

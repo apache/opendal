@@ -1397,6 +1397,80 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_path_index_eviction_preserves_recent_entries() {
+        let info = ServiceInfo::new("gdrive", "", "");
+        let auth = Arc::new(GdriveAuth::new(
+            Arc::new(reqsign_google::TokenCredentialProvider::new("test-token")),
+            crate::auth::DEFAULT_SCOPE.to_string(),
+        ));
+        let core = GdriveCore {
+            info,
+            capability: Capability::default(),
+            root: "/".to_string(),
+            drive_id: None,
+            auth: auth.clone(),
+            path_index: GdrivePathIndex::with_max_entries(GdrivePathQuery::new(auth, None), 2),
+            recent_entries: Mutex::new(GdriveRecentState::default()),
+        };
+
+        core.cache_dir_id("parent/", "parent-id").await;
+        core.record_recent_upsert("parent/", MetadataBuilder::dir().build())
+            .await;
+        core.cache_file_id("parent/file.txt", "file-id").await;
+        core.record_recent_upsert("parent/file.txt", MetadataBuilder::file(5).build())
+            .await;
+        core.record_recent_delete("parent/deleted/", EntryMode::DIR)
+            .await;
+
+        // Evict all earlier entries from path_index.
+        for i in 0..6 {
+            core.cache_file_id(&format!("other/file-{i}"), &format!("other-id-{i}"))
+                .await;
+        }
+        assert_eq!(core.path_index.len().await, 2);
+        assert!(!core.path_index.contains_cached("parent/").await);
+        assert!(!core.path_index.contains_cached("parent/file.txt").await);
+
+        // recent_entries state (presence, dir alias, tombstones, and list injection)
+        // must remain intact after path_index eviction.
+        match core.recent_entry_for_path("parent/").await {
+            GdriveRecentPathState::Present(meta) => assert_eq!(meta.mode(), EntryMode::DIR),
+            other => panic!("expected Present for parent/, got {other:?}"),
+        }
+        match core.recent_entry_for_path("parent").await {
+            GdriveRecentPathState::Present(meta) => assert_eq!(meta.mode(), EntryMode::DIR),
+            other => panic!("expected Present for parent alias, got {other:?}"),
+        }
+        match core.recent_entry_for_path("parent/file.txt").await {
+            GdriveRecentPathState::Present(meta) => assert_eq!(meta.content_length(), 5),
+            other => panic!("expected Present for parent/file.txt, got {other:?}"),
+        }
+        match core.recent_entry_for_path("parent/deleted/child.txt").await {
+            GdriveRecentPathState::Deleted => {}
+            other => panic!("expected Deleted under tombstoned dir, got {other:?}"),
+        }
+
+        let direct = core
+            .recent_entries_for_list("parent/", false)
+            .await
+            .into_iter()
+            .map(|(path, _)| path)
+            .collect::<Vec<_>>();
+        assert_eq!(direct, vec!["parent/file.txt".to_string()]);
+
+        let recursive = core
+            .recent_entries_for_list("", true)
+            .await
+            .into_iter()
+            .map(|(path, _)| path)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            recursive,
+            vec!["parent/".to_string(), "parent/file.txt".to_string()]
+        );
+    }
+
+    #[tokio::test]
     async fn test_recent_entries_for_recursive_prefix_list() {
         let core = mock_gdrive_core();
 

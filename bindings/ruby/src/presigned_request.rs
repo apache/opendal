@@ -37,7 +37,10 @@ use crate::*;
 /// Represents a presigned HTTP request returned by presign operations.
 ///
 /// Send the returned {#http_method}, {#uri}, and {#headers} with an HTTP
-/// client to perform the signed operation without sharing storage credentials.
+/// client to perform the signed operation. Treat the URI and headers as
+/// credentials and keep them out of logs. When a service is configured with a
+/// pre-generated token (such as Azure Blob `sas_token`), OpenDAL appends that
+/// token unchanged without narrowing its scope or expiry.
 #[magnus::wrap(class = "OpenDal::PresignedRequest", free_immediately, size)]
 pub struct PresignedRequest {
     http_method: String,

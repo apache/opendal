@@ -125,8 +125,8 @@ Both require a service that supports them; see
 
 ## Generate a presigned URL
 
-Give a browser or another service temporary access to one object without
-sharing your credentials:
+Generate a signed HTTP request to grant a browser or another service temporary
+access to an object without sharing long-lived storage credentials:
 
 ```ruby
 require "net/http"
@@ -137,7 +137,9 @@ response = Net::HTTP.get_response(URI(req.uri), req.headers)
 ```
 
 Treat the signed `req.uri` and `req.headers` as credentials and keep them out
-of logs and printed output.
+of logs and printed output. When Azure Blob (`azblob`) is configured with a
+pre-generated `sas_token`, OpenDAL appends that token unchanged, so passing
+`expire` does not change its expiry or narrow a broader SAS scope.
 
 `presign_write`, `presign_stat`, and `presign_delete` return signed
 `OpenDal::PresignedRequest` objects exposing `http_method`, `uri`, and

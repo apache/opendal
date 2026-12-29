@@ -157,11 +157,12 @@ impl oio::Write for AliyunDriveWriter {
                 if output.exist.is_some_and(|x| x) {
                     return Err(Error::new(ErrorKind::AlreadyExists, "file exists"));
                 }
-                self.upload_id = output.upload_id;
-                self.file_id = Some(output.file_id);
+                let upload_id = output
+                    .upload_id
+                    .ok_or_else(|| Error::new(ErrorKind::Unexpected, "cannot find upload_id"))?;
                 (
-                    self.upload_id.as_ref().expect("cannot find upload_id"),
-                    self.file_id.as_ref().expect("cannot find file_id"),
+                    self.upload_id.insert(upload_id) as &String,
+                    self.file_id.insert(output.file_id) as &String,
                 )
             }
         };

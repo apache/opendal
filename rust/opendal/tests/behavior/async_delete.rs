@@ -79,7 +79,7 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
         ),
         case!(
             test_delete_recursive_preserves_sibling_prefixes,
-            delete && cap.delete_with_recursive() && cap.list() && cap.list_with_recursive()
+            delete && cap.delete_with_recursive()
         ),
         case!(
             test_delete_recursive_with_existing_prefix_object,

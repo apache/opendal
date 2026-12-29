@@ -51,7 +51,7 @@ curl -fLO https://repo.maven.apache.org/maven2/org/apache/opendal/opendal/0.51.0
 java -cp opendal-0.51.0-all.jar Main.java
 ```
 
-For Maven or Gradle, see [Installation](./01-overview.md#installation).
+For Maven or Gradle, see [Installation](./01-overview.mdx#installation).
 `write` accepts a `String` or `byte[]` and `read` returns `byte[]`.
 
 ## Cloudflare R2 and S3-compatible storage

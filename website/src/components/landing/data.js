@@ -454,3 +454,12 @@ export const bindings = [
   { name: "D", icon: "/img/bindings/d.svg", doc: "/docs/bindings/d" },
   { name: "Zig", icon: "/img/bindings/zig.svg", doc: "/docs/bindings/zig" },
 ];
+
+// Community projects featured on the landing page, by slug in
+// data/ecosystem/. Feature published projects only; /ecosystem lists the rest.
+export const ecosystemHighlights = [
+  "opendal-java-nio",
+  "opendalfs",
+  "object_store_opendal",
+  "parquet_opendal",
+];

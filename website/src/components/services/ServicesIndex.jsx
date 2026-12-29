@@ -20,10 +20,12 @@
 import React, { useMemo, useState } from "react";
 import Layout from "@theme/Layout";
 import Link from "@docusaurus/Link";
+import { CommunityBadge, useEcosystem } from "../ecosystem/shared";
 import styles from "./styles.module.css";
 
 export default function ServicesIndex({ data }) {
   const { services, capabilityFieldCount } = data;
+  const ecosystem = useEcosystem();
   const [query, setQuery] = useState("");
 
   const filtered = useMemo(() => {
@@ -33,6 +35,16 @@ export default function ServicesIndex({ data }) {
       : services;
     return [...list].sort((a, b) => a.scheme.localeCompare(b.scheme));
   }, [services, query]);
+
+  // Community services ship as standalone crates listed under /ecosystem.
+  const communityServices = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return ecosystem.entries.filter(
+      (e) =>
+        e.kind === "service" &&
+        (!q || e.name.includes(q) || e.title.toLowerCase().includes(q))
+    );
+  }, [ecosystem, query]);
 
   return (
     <Layout
@@ -89,6 +101,36 @@ export default function ServicesIndex({ data }) {
               </li>
             ))}
           </ul>
+        )}
+
+        {communityServices.length > 0 && (
+          <section
+            className={styles.communitySection}
+            aria-labelledby="community-services"
+          >
+            <div className={styles.communityHead}>
+              <h2 id="community-services" className={styles.communityTitle}>
+                Community services
+              </h2>
+              <CommunityBadge />
+            </div>
+            <p className={styles.subtitle}>
+              Standalone crates maintained by the community outside the Apache
+              Software Foundation. Add them as separate dependencies; they are
+              not <code>services-*</code> features of the <code>opendal</code>{" "}
+              crate, and community releases are not ASF releases.
+            </p>
+            <ul className={styles.grid}>
+              {communityServices.map((e) => (
+                <li key={e.slug}>
+                  <Link to={`/ecosystem/${e.slug}`} className={styles.card}>
+                    <span className={styles.cardName}>{e.name}</span>
+                    <span className={styles.cardMeta}>{e.title}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </section>
         )}
       </div>
     </Layout>

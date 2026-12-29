@@ -46,7 +46,7 @@ requests with the cost of downloading the bytes between them.
 - **Go.** Even with `CGO_ENABLED=0`, OpenDAL loads a native C library.
   Use the [matching bundled companion or an ABI-compatible shared library](../20-bindings/go/01-overview.md#platforms).
 - **Java.** Budget for JNI. The `all` JAR for `org.apache.opendal:opendal`
-  0.51.0 is about 232 MiB. Use the [default JAR and one platform classifier](../20-bindings/java/01-overview.md#installation)
+  0.51.0 is about 232 MiB. Use the [default JAR and one platform classifier](../20-bindings/java/01-overview.mdx#installation)
   to ship fewer binaries. The standard AWS Java async client can run without CRT.
 - **Rust.** Run `cargo add opendal@0.60.0 --features services-s3`. S3 is
   optional. If you disable default features, check your HTTP transport,

@@ -202,6 +202,7 @@ Used consistently, the bar makes the minimal system unmistakably OpenDAL.
 | Value card       | `.valueCard`                               | Mono index, title, body; 1px-gap grid.           |
 | Service chip     | `.serviceChip`                             | Mono name + 15px icon, grouped by family.        |
 | Binding / layer  | `.bindingCard` / `.layerItem`              | Icon + mono label in a hairline grid.            |
+| Community badge  | `CommunityBadge` (`components/ecosystem`)  | Neutral mono outline, never the accent; marks projects maintained outside the ASF. |
 
 Layout grids use a **1px gap over a border-colored background** to render crisp
 hairline dividers between cells — a precise, technical signature.

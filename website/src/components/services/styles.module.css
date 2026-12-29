@@ -106,6 +106,28 @@
   margin-top: 2.5rem;
 }
 
+.communitySection {
+  margin-top: 3rem;
+  padding-top: 2rem;
+  border-top: 1px solid var(--odl-border);
+}
+
+.communitySection .subtitle {
+  margin-bottom: 1.25rem;
+}
+
+.communityHead {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-bottom: 0.5rem;
+}
+
+.communityTitle {
+  margin: 0;
+  font-size: var(--odl-text-lg);
+}
+
 .details {
   margin-top: 0.5rem;
 }

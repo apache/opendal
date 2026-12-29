@@ -22,6 +22,7 @@ const path = require("node:path");
 const llmsBuilder = require("docusaurus-plugin-llms-builder");
 const { addRustdocLlmSessions } = require("../config/site-helpers");
 const { publicationUrl } = require("../config/publication");
+const { KINDS, REGISTRIES, loadEcosystem } = require("./ecosystem-docs-plugin");
 
 const languages = {
   rust: ["Rust", "rust/opendal", "10-core"],
@@ -37,6 +38,32 @@ function fromSection(markdown, heading) {
   return markdown.slice(start + 1);
 }
 
+// One section per project kind (for example "## Community integrations"),
+// one line per project, so agents can find and attribute community projects
+// without mistaking them for Apache OpenDAL releases.
+function communitySections(entries, base) {
+  return Object.entries(KINDS)
+    .map(([kind, { plural }]) => {
+      const matches = entries.filter((entry) => entry.kind === kind);
+      if (matches.length === 0) return null;
+      const lines = matches.map(({ slug, name, summary, package: pkg, links }) => {
+        const release = pkg.published
+          ? `${REGISTRIES[pkg.ecosystem]} \`${pkg.coordinate}\` ${pkg.version}`
+          : `\`${pkg.coordinate}\`, not yet published; build from source`;
+        return `- [${name}](${base}ecosystem/${slug}/): Community-maintained. ${summary} Package: ${release}. Repository: ${links.repo}`;
+      });
+      return [
+        `## Community ${plural.toLowerCase()}`,
+        "",
+        "Maintained by the community outside the Apache Software Foundation. Community releases are not Apache OpenDAL releases; check each repository for supported versions.",
+        "",
+        ...lines,
+        "",
+      ].join("\n");
+    })
+    .filter(Boolean);
+}
+
 // Reuse the builder's output directory for both build and the llms CLI.
 module.exports = function llms(context, options) {
   const { siteDir, outDir, siteConfig } = context;
@@ -47,6 +74,7 @@ module.exports = function llms(context, options) {
   const read = (file) => fs.readFileSync(path.resolve(siteDir, file), "utf8");
   function prepare(ctx) {
     addRustdocLlmSessions(ctx, siteConfig.baseUrl);
+    const ecosystem = loadEcosystem();
     const items = [];
     function emit(id, title, parts) {
       const file = `llms-${id}.txt`;
@@ -70,17 +98,35 @@ module.exports = function llms(context, options) {
           .replaceAll("./05-production.md", `${url}production/`)
           .replaceAll("](#", `](${url}tasks/#`)
           .replaceAll(": /docs/", `: ${base}docs/`),
+        ...communitySections(
+          ecosystem.filter((entry) => entry.language === id),
+          base,
+        ),
       ]);
     }
     emit("uri", "Operator URIs", [
       uri,
       read("../rust/core/src/docs/specs/operator-configuration.md"),
     ]);
-    ctx.llmConfig.llmStdConfig.sessions.unshift({
-      sessionName: "Task guides",
-      source: "normal",
-      items,
-    });
+    ctx.llmConfig.llmStdConfig.sessions.unshift(
+      {
+        sessionName: "Task guides",
+        source: "normal",
+        items,
+      },
+      {
+        sessionName: "Community ecosystem",
+        source: "normal",
+        items: [
+          {
+            title: "Ecosystem",
+            link: `${base}ecosystem/`,
+            description:
+              "Community-maintained integrations and services, maintained outside the Apache Software Foundation and not Apache OpenDAL releases.",
+          },
+        ],
+      },
+    );
   }
 
   const [config] = options.llmConfigs;

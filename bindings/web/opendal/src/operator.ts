@@ -1,0 +1,185 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+import {
+  OpenDALError,
+  type BytesRange,
+  type Metadata,
+  type ReadOpenResult,
+  type ServiceAdapter,
+  type ServiceInstance,
+} from "./adapter.js";
+
+type Options = { signal?: AbortSignal };
+
+const U64_MAX = (1n << 64n) - 1n;
+
+export function checkRange(range: BytesRange) {
+  const values = range.kind === "suffix" ? [range.length] : [range.offset, range.size ?? 0n];
+  if (values.some((n) => typeof n !== "bigint" || n < 0n || n > U64_MAX)) {
+    throw new OpenDALError("RangeNotSatisfied", "read", "Expected unsigned 64-bit range");
+  }
+  if (range.kind === "forward" && range.size !== undefined && range.offset + range.size > U64_MAX) {
+    throw new OpenDALError("RangeNotSatisfied", "read", "Range end exceeds u64::MAX");
+  }
+}
+
+function checkedStream(stream: ReadableStream<Uint8Array>, size: bigint, exact: boolean) {
+  const source = stream.getReader();
+  let remaining = size;
+  return new ReadableStream<Uint8Array>(
+    {
+      start(controller) {
+        // Surface aborts and source failures even when the consumer is idle.
+        source.closed.catch((error) => controller.error(error));
+      },
+      async pull(controller) {
+        const { done, value } = await source.read();
+        if (done) {
+          if (exact && remaining !== 0n) {
+            throw new OpenDALError("Unexpected", "read", "reader got too little data");
+          }
+          controller.close();
+          return;
+        }
+        remaining -= BigInt(value.byteLength);
+        if (remaining < 0n) {
+          const error = new OpenDALError("Unexpected", "read", "reader got too much data");
+          controller.error(error);
+          await source.cancel(error);
+          return;
+        }
+        controller.enqueue(value);
+      },
+      cancel(reason) {
+        return source.cancel(reason);
+      },
+    },
+    { highWaterMark: 0 },
+  );
+}
+
+export class Operator implements AsyncDisposable {
+  #disposed = false;
+  readonly #adapter: ServiceAdapter;
+  readonly #instance: ServiceInstance;
+
+  constructor(adapter: ServiceAdapter, instance: ServiceInstance) {
+    this.#adapter = adapter;
+    this.#instance = instance;
+  }
+
+  get #service() {
+    if (this.#disposed) throw new OpenDALError("Unexpected", "operator", "Operator disposed");
+    return this.#adapter;
+  }
+
+  info() {
+    return this.#service.info();
+  }
+  capability() {
+    return this.#service.capability();
+  }
+  hints() {
+    return this.#service.hints();
+  }
+
+  async stat(path: string, { signal }: Options = {}): Promise<Metadata> {
+    signal?.throwIfAborted();
+    return this.#service.stat(path, undefined, signal);
+  }
+
+  async readStream(
+    path: string,
+    { range = { kind: "forward", offset: 0n }, signal }: Options & { range?: BytesRange } = {},
+  ): Promise<ReadOpenResult> {
+    signal?.throwIfAborted();
+    range = { ...range };
+    checkRange(range);
+    const service = this.#service;
+    if (range.kind === "suffix" && range.length > 0n && !service.capability().readWithSuffix) {
+      throw new OpenDALError("Unsupported", "read", "Suffix reads are unsupported");
+    }
+    const reader = await service.read(path, undefined, signal);
+    signal?.throwIfAborted();
+    const size = range.kind === "forward" ? range.size : range.length;
+    if (size === 0n) {
+      return {
+        size: 0n,
+        stream: new ReadableStream({
+          start(controller) {
+            controller.close();
+          },
+        }),
+      };
+    }
+    if (range.kind === "suffix") reader.checkRange(range);
+    const result = await reader.open(range, signal);
+    if (size === undefined) return result;
+
+    // Only this response's file metadata describes the full object. The
+    // response size can refer to a partial range, even for a truncated read.
+    let limit = size;
+    let exact = range.kind === "forward";
+    if (range.kind === "suffix" && result.metadata?.mode === "file") {
+      const length = result.metadata.contentLength;
+      if (length < limit) limit = length;
+      exact = true;
+    }
+    return { ...result, stream: checkedStream(result.stream, limit, exact) };
+  }
+
+  async write(
+    path: string,
+    bytes: Uint8Array,
+    options: Options & { maxSingleWriteBytes: bigint },
+  ): Promise<Metadata> {
+    const signal = options?.signal;
+    signal?.throwIfAborted();
+    const budget = options?.maxSingleWriteBytes;
+    if (typeof budget !== "bigint" || BigInt(bytes.byteLength) > budget) {
+      throw new OpenDALError("ConfigInvalid", "write", "Invalid or exceeded single-write budget");
+    }
+    const writer = await this.#service.write(path, undefined, signal);
+    try {
+      await writer.write(bytes, signal);
+      return await writer.close(signal);
+    } catch (error) {
+      await writer.abort();
+      throw error;
+    }
+  }
+
+  async delete(path: string, { signal }: Options = {}): Promise<void> {
+    signal?.throwIfAborted();
+    const deleter = await this.#service.delete();
+    await deleter.delete(path, undefined, signal);
+    await deleter.close(signal);
+  }
+
+  async [Symbol.asyncDispose]() {
+    if (this.#disposed) return;
+    this.#disposed = true;
+    try {
+      await this.#adapter[Symbol.asyncDispose]();
+    } finally {
+      await this.#instance[Symbol.asyncDispose]();
+    }
+  }
+}

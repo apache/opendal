@@ -156,17 +156,7 @@ impl RedisCore {
     }
 
     pub async fn conn(&self) -> Result<bounded::Object<RedisConnectionManager>> {
-        let fut = self.conn.get();
-
-        tokio::select! {
-            _ = tokio::time::sleep(Duration::from_secs(10)) => {
-                Err(Error::new(ErrorKind::Unexpected, "connection request: timeout").set_temporary())
-            }
-            result = fut => match result {
-                Ok(conn) => Ok(conn),
-                Err(err) => Err(err),
-            }
-        }
+        self.conn.get().await
     }
 
     pub async fn get(&self, key: &str) -> Result<Option<Buffer>> {

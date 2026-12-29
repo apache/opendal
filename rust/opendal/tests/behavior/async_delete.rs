@@ -224,13 +224,8 @@ pub async fn test_delete_stream(op: Operator) -> Result<()> {
     Ok(())
 }
 
+/// Spec: paths-and-directories#delete_withpathrecursivetrue
 pub async fn test_delete_recursive_path_boundaries(op: Operator) -> Result<()> {
-    #[cfg(feature = "services-hf")]
-    if op.info().scheme() == services::HF_SCHEME {
-        // Concurrent repository commits make recursive deletion unstable.
-        return Ok(());
-    }
-
     let coexist = op.info().hints().file_and_dir_coexist();
     let marker = op.info().capability().create_dir();
     for target in ["d", "d/"] {

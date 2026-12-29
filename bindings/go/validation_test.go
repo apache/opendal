@@ -248,6 +248,74 @@ func TestRetryFactorValidation(t *testing.T) {
 	}
 }
 
+func TestRetryOptionsValidation(t *testing.T) {
+	invalid := []struct {
+		name string
+		opt  OperatorOption
+	}{
+		{"zero max times", WithRetry(RetryMaxTimes(0))},
+		{"negative max times", WithRetry(RetryMaxTimes(-1))},
+		{"zero min delay", WithRetry(RetryMinDelay(0))},
+		{"negative min delay", WithRetry(RetryMinDelay(-time.Second))},
+		{"zero max delay", WithRetry(RetryMaxDelay(0))},
+		{"negative max delay", WithRetry(RetryMaxDelay(-time.Second))},
+		{"max delay below min delay", WithRetry(RetryMinDelay(2*time.Second), RetryMaxDelay(time.Second))},
+	}
+	for _, tc := range invalid {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &operatorConfig{}
+			if err := tc.opt.apply(cfg); err == nil {
+				t.Fatalf("%s succeeded, want error", tc.name)
+			}
+		})
+	}
+
+	cfg := &operatorConfig{}
+	if err := WithRetry(nil, RetryMaxTimes(5), RetryJitter(), RetryMinDelay(100*time.Millisecond), RetryMaxDelay(5*time.Second)).apply(cfg); err != nil {
+		t.Fatalf("valid WithRetry failed: %v", err)
+	}
+	if len(cfg.layers) != 1 {
+		t.Fatalf("expected 1 retry layer, got %d", len(cfg.layers))
+	}
+	rl := cfg.layers[0].(retryLayer)
+	if !rl.jitter || rl.maxTimes != 5 || rl.minDelay != 100*time.Millisecond || rl.maxDelay != 5*time.Second {
+		t.Fatalf("unexpected retryLayer config: %+v", rl)
+	}
+}
+
+func TestTimeoutValidation(t *testing.T) {
+	invalid := []struct {
+		name      string
+		timeout   time.Duration
+		ioTimeout time.Duration
+	}{
+		{"zero timeout", 0, time.Second},
+		{"negative timeout", -time.Second, time.Second},
+		{"zero ioTimeout", time.Second, 0},
+		{"negative ioTimeout", time.Second, -time.Second},
+	}
+	for _, tc := range invalid {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &operatorConfig{}
+			if err := WithTimeout(tc.timeout, tc.ioTimeout).apply(cfg); err == nil {
+				t.Fatalf("WithTimeout(%v, %v) succeeded, want error", tc.timeout, tc.ioTimeout)
+			}
+		})
+	}
+
+	cfg := &operatorConfig{}
+	if err := WithTimeout(2*time.Second, 3*time.Second).apply(cfg); err != nil {
+		t.Fatalf("valid WithTimeout failed: %v", err)
+	}
+	if len(cfg.layers) != 1 {
+		t.Fatalf("expected 1 timeout layer, got %d", len(cfg.layers))
+	}
+	tl := cfg.layers[0].(timeoutLayer)
+	if tl.timeout != 2*time.Second || tl.ioTimeout != 3*time.Second {
+		t.Fatalf("unexpected timeoutLayer config: %+v", tl)
+	}
+}
+
 func TestNewMetadataLastModifiedAlwaysUTC(t *testing.T) {
 	origLocal := time.Local
 	time.Local = time.FixedZone("CST", 8*3600)

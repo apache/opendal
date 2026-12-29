@@ -435,102 +435,6 @@ jobs:
           name: binding-ocaml-documentation
           path: ./bindings/ocaml/_build/default/_doc/_html
 
-  build-object-store-opendal-doc:
-    if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Setup Rust toolchain
-        uses: ./.github/actions/setup
-
-      - name: Setup Rust Nightly
-        run: |
-          rustup toolchain install ${{ env.RUST_DOC_TOOLCHAIN }}
-
-      - name: Build object-store-opendal doc
-        working-directory: "integrations/object_store"
-        run: cargo +${{ env.RUST_DOC_TOOLCHAIN }} doc --lib --no-deps --all-features
-
-      - name: Upload docs
-        uses: actions/upload-artifact@v7
-        with:
-          name: integration-object-store-opendal-documentation
-          path: ./integrations/object_store/target/doc
-
-  build-dav-server-opendalfs-doc:
-    if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Setup Rust toolchain
-        uses: ./.github/actions/setup
-
-      - name: Setup Rust Nightly
-        run: |
-          rustup toolchain install ${{ env.RUST_DOC_TOOLCHAIN }}
-
-      - name: Build dav-server-opendalfs doc
-        working-directory: "integrations/dav-server"
-        run: cargo +${{ env.RUST_DOC_TOOLCHAIN }} doc --lib --no-deps --all-features
-
-      - name: Upload docs
-        uses: actions/upload-artifact@v7
-        with:
-          name: integration-dav-server-opendalfs-documentation
-          path: ./integrations/dav-server/target/doc
-
-  build-unftp-sbe-opendal-doc:
-    if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Setup Rust toolchain
-        uses: ./.github/actions/setup
-
-      - name: Setup Rust Nightly
-        run: |
-          rustup toolchain install ${{ env.RUST_DOC_TOOLCHAIN }}
-
-      - name: Build unftp-sbe-opendal doc
-        working-directory: "integrations/unftp-sbe"
-        run: cargo +${{ env.RUST_DOC_TOOLCHAIN }} doc --lib --no-deps --all-features
-
-      - name: Upload docs
-        uses: actions/upload-artifact@v7
-        with:
-          name: integration-unftp-sbe-opendal-documentation
-          path: ./integrations/unftp-sbe/target/doc
-
-  build-parquet-opendal-doc:
-    if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Setup Rust toolchain
-        uses: ./.github/actions/setup
-
-      - name: Setup Rust Nightly
-        run: |
-          rustup toolchain install ${{ env.RUST_DOC_TOOLCHAIN }}
-
-      - name: Build parquet-opendal doc
-        working-directory: "integrations/parquet"
-        run: cargo +${{ env.RUST_DOC_TOOLCHAIN }} doc --lib --no-deps --all-features
-
-      - name: Upload docs
-        uses: actions/upload-artifact@v7
-        with:
-          name: integration-object-parquet-documentation
-          path: ./integrations/parquet/target/doc
-
   build-website:
     if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
     runs-on: ubuntu-latest
@@ -550,10 +454,6 @@ jobs:
       - build-haskell-doc
       - build-cpp-doc
       - build-ocaml-doc
-      - build-object-store-opendal-doc
-      - build-dav-server-opendalfs-doc
-      - build-unftp-sbe-opendal-doc
-      - build-parquet-opendal-doc
     defaults:
       run:
         working-directory: "website"
@@ -590,18 +490,6 @@ jobs:
           mv static/docs/binding-haskell-documentation/ static/docs/haskell/
           mv static/docs/binding-cpp-documentation/ static/docs/cpp/
           mv static/docs/binding-ocaml-documentation/ static/docs/ocaml/
-
-          mkdir -p static/docs/integrations/object_store/target
-          mv static/docs/integration-object-store-opendal-documentation/ static/docs/integrations/object_store/target/doc
-
-          mkdir -p static/docs/integrations/dav-server/target
-          mv static/docs/integration-dav-server-opendalfs-documentation/ static/docs/integrations/dav-server/target/doc
-
-          mkdir -p static/docs/integrations/unftp-sbe/target
-          mv static/docs/integration-unftp-sbe-opendal-documentation/ static/docs/integrations/unftp-sbe/target/doc
-
-          mkdir -p static/docs/integrations/parquet/target
-          mv static/docs/integration-object-parquet-documentation/ static/docs/integrations/parquet/target/doc
 
           # Useful for debugging
           ls -al static/docs/

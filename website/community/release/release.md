@@ -100,13 +100,8 @@ For example:
 
 ### Bump version in project
 
-Run `just update-version` to bump the version in the project.
-
-Before updating any files, this command compares public compatibility dependencies
-against the latest reachable final release tag. It rejects an integration target
-that uses a patch bump after `opendal` or another configured public dependency
-crosses a Cargo-incompatible version boundary. Fetch the repository tags before
-running the command.
+Fetch the repository tags so the command can find the latest reachable final
+release. Run `just update-version` to apply the configured package versions.
 
 ### Update docs
 
@@ -266,19 +261,7 @@ dist
 ├── apache-opendal-bindings-python-${python_version}-src.tar.gz.sha512
 ├── apache-opendal-rust-${core_version}-src.tar.gz
 ├── apache-opendal-rust-${core_version}-src.tar.gz.asc
-├── apache-opendal-rust-${core_version}-src.tar.gz.sha512
-├── apache-opendal-integrations-dav-server-${dav_server_version}-src.tar.gz
-├── apache-opendal-integrations-dav-server-${dav_server_version}-src.tar.gz.asc
-├── apache-opendal-integrations-dav-server-${dav_server_version}-src.tar.gz.sha512
-├── apache-opendal-integrations-object_store-${object_store_version}-src.tar.gz
-├── apache-opendal-integrations-object_store-${object_store_version}-src.tar.gz.asc
-├── apache-opendal-integrations-object_store-${object_store_version}-src.tar.gz.sha512
-├── apache-opendal-integrations-parquet-${parquet_version}-src.tar.gz
-├── apache-opendal-integrations-parquet-${parquet_version}-src.tar.gz.asc
-├── apache-opendal-integrations-parquet-${parquet_version}-src.tar.gz.sha512
-├── apache-opendal-integrations-unftp-sbe-${unftp_sbe_version}-src.tar.gz
-├── apache-opendal-integrations-unftp-sbe-${unftp_sbe_version}-src.tar.gz.asc
-└── apache-opendal-integrations-unftp-sbe-${unftp_sbe_version}-src.tar.gz.sha512
+└── apache-opendal-rust-${core_version}-src.tar.gz.sha512
 ```
 
 ### Upload artifacts to the SVN dist repo
@@ -553,8 +536,8 @@ We need to check the language binding artifacts in the language package repo to 
 - Node.js: <https://www.npmjs.com/package/opendal>
 
 For Rust crates, check both the top-level `opendal` crate and split crates that
-were added or changed in the release, such as `opendal-service-*`,
-`opendal-layer-*`, and integration crates.
+were added or changed in the release, such as `opendal-service-*` and
+`opendal-layer-*`.
 
 For Java binding, if we cannot find the latest version of artifacts in the repo,
 we need to check the `orgapacheopendal-${maven_artifact_number}` artifact status in staging repo.

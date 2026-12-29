@@ -33,9 +33,7 @@ pub fn update_version(
     breaking: &[String],
     report: Option<&Path>,
 ) -> anyhow::Result<()> {
-    let baseline = baseline
-        .map(str::to_owned)
-        .map_or_else(bump::latest_final_release_tag, Ok)?;
+    let baseline = bump::final_release_tag(baseline)?;
     let mut packages = package::all_packages();
     let configured = packages.clone();
     let mut previous = std::collections::BTreeMap::new();
@@ -56,12 +54,6 @@ pub fn update_version(
             breaking,
         )?;
     }
-    let dependency_reasons = if patch {
-        bump::prepare_public_dependencies(&mut packages, &baseline)?
-    } else {
-        std::collections::BTreeMap::new()
-    };
-    bump::validate_release_versions(&packages, Some(&baseline))?;
     if let Some(path) = report {
         let decisions = packages
             .iter()
@@ -73,7 +65,6 @@ pub fn update_version(
                     "configured": configured.version().to_string(),
                     "target": target.version().to_string(),
                     "breaking": breaking.iter().any(|name| package::current_package_name(name) == target.name()),
-                    "public_dependency_reason": dependency_reasons.get(target.name()),
                 })
             })
             .collect::<Vec<_>>();
@@ -104,7 +95,6 @@ pub fn print_packages() -> anyhow::Result<()> {
             serde_json::json!({
                 "path": p.name(), "version": p.version().to_string(),
                 "dependencies": p.dependencies().iter().map(|d| d.name()).collect::<Vec<_>>(),
-                "public_dependencies": p.public_compat_dependencies(),
             })
         })
         .collect::<Vec<_>>();

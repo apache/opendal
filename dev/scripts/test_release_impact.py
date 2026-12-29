@@ -403,7 +403,6 @@ class ImpactTests(unittest.TestCase):
                         "target": "0.2.0",
                         "configured": "0.2.0",
                         "breaking": "bindings/go" in expected_breaking,
-                        "public_dependency_reason": None,
                     }
                 ]
                 Path(args[report_index]).write_text(

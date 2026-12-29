@@ -17,7 +17,7 @@ The primary repository runbook is `website/community/release/release.md`. The sp
 - Do not use web search for repository state. Query live GitHub, SVN, Nexus, crates.io, PyPI, npm, and Maven URLs directly.
 - Do not claim any step succeeded until the external system confirms it.
 - Treat an RC as bound to its tag, target commit, and signed source artifacts. Manual RC tags are signed; weekly preparation creates a lightweight tag and compose signs the artifacts. Do not create a new RC merely because `main` advances after tagging.
-- Do not assume bindings or integrations share the top-level OpenDAL version. Each released binding or integration can have its own version.
+- Do not assume bindings share the top-level OpenDAL version. Each released binding can have its own version.
 - ATR is the authority for ATR candidates. Other builds and language package staging are optional and do not block starting the vote. Use the manual SVN checklist only for candidates outside ATR.
 - Do not conflate Nexus `Close` before voting with Nexus `Release` after the vote passes.
 - Do not over-block on unrelated/noncritical CI if the release gate is explicitly narrowed.
@@ -30,21 +30,21 @@ OpenDAL releases have multiple version scopes:
 
 - `opendal_version`: the final core OpenDAL release version, for example `0.56.0`.
 - `release_version`: the RC directory and RC tag version, for example `0.56.0-rc.4`.
-- Package versions: the versions of individual core, binding, and integration packages listed in `dev/src/release/package.rs`.
+- Package versions: the versions of individual Rust and binding packages listed in `dev/src/release/package.rs`.
 
 Rules:
 
 - Use `release_version` for RC tags, vote titles, staged website URLs, and ASF SVN `dist/dev/opendal/${release_version}/` directories.
 - Use `opendal_version` for the final release tag and ASF SVN `dist/release/opendal/${opendal_version}/`.
-- Use package-specific versions for generated source archive names, package repository checks, and language binding or integration readiness.
-- When verifying artifacts, build an explicit package-to-version map from `dev/src/release/package.rs`; do not infer binding or integration versions from `opendal_version`.
+- Use package-specific versions for generated source archive names, package repository checks, and language binding readiness.
+- When verifying artifacts, build an explicit package-to-version map from `dev/src/release/package.rs`; do not infer binding versions from `opendal_version`.
 - Weekly versions use the optional PR **Breaking changes** section and
   `breaking-changes` label. Require affected package names and migration text only
   for breaking PRs; do not ask compatible PRs to declare their impact. Follow
   `website/community/release/weekly.md#declaring-breaking-changes` for the format.
 - Inspect `.release/plan.json` at the candidate SHA for the frozen declarations,
   baseline and version decisions. Editing a PR does not change an existing RC.
-- When checking upgrade docs, only check released bindings and integrations that appear in the current package list, and only add upgrade notes for components with breaking changes.
+- When checking upgrade docs, only check released bindings that appear in the current package list, and only add upgrade notes for components with breaking changes.
 
 ## Release State Model
 

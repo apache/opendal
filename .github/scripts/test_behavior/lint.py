@@ -41,7 +41,7 @@ HARNESS_GUARD = re.compile(r'if \[ "\$\{TEST_HARNESS:-rust\}" = (\w+) \]; then')
 ACTIONS = Path(__file__).resolve().parents[2] / "actions"
 DISPATCHERS = {"fuzz_test": "fuzz"}
 for action in ACTIONS.glob("test_behavior_*"):
-    if match := re.fullmatch(r"test_behavior_(?:binding|integration)_(\w+)", action.name):
+    if match := re.fullmatch(r"test_behavior_binding_(\w+)", action.name):
         DISPATCHERS[action.name] = match[1]
 
 

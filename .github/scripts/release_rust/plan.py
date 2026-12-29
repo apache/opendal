@@ -34,7 +34,6 @@ PUBLISH_GLOBS = (
     "rust/http-transports/*/Cargo.toml",
     "rust/layers/*/Cargo.toml",
     "rust/services/*/Cargo.toml",
-    "integrations/*/Cargo.toml",
 )
 
 

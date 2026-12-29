@@ -49,8 +49,7 @@ plan increments the minor version for `0.x` packages and the major version for
 stable `1.x` and later packages. Packages at `0.0.x` follow Cargo's patch
 compatibility boundary. Multiple breaking PRs increment a package only once.
 Higher configured versions and new package versions are preserved.
-Public dependency compatibility changes also raise affected integration versions;
-a core breaking change does not automatically require an incompatible binding
+A core breaking change does not automatically require an incompatible binding
 version. Existing manifest and dependency update code applies the resulting plan.
 
 The candidate commits `.release/plan.json`, containing the baseline, source SHA,

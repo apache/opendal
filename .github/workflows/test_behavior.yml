@@ -282,21 +282,3 @@ jobs:
     secrets:
       OP_CONNECT_HOST: ${{ secrets.OP_CONNECT_HOST }}
       OP_CONNECT_TOKEN: ${{ secrets.OP_CONNECT_TOKEN }}
-
-  test_integration_object_store:
-    name: integration_object_store / ${{ matrix.os }}
-    needs: [ plan ]
-    if: fromJson(needs.plan.outputs.plan).components.integration_object_store
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJson(needs.plan.outputs.plan).integration_object_store }}
-    uses: ./.github/workflows/test_behavior_integration_object_store.yml
-    with:
-      os: ${{ matrix.os }}
-      cases: ${{ toJson(matrix.cases) }}
-      enable_secrets: ${{ needs.plan.outputs.enable_secrets == 'true' }}
-      retry_attempts: ${{ fromJson(needs.plan.outputs.retry_attempts) }}
-    secrets:
-      OP_CONNECT_HOST: ${{ secrets.OP_CONNECT_HOST }}
-      OP_CONNECT_TOKEN: ${{ secrets.OP_CONNECT_TOKEN }}

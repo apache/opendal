@@ -113,10 +113,9 @@ updates:
           - "rand"
           - "getrandom"
 
-  # Other cargo dependencies - integrations, examples
+  # Other cargo dependencies - dev tooling and examples
   - package-ecosystem: "cargo"
     directories:
-      - "/integrations/**"
       - "/dev/**"
       - "/rust/examples/fips-tls"
     open-pull-requests-limit: 5

@@ -336,7 +336,7 @@ def render_plan(plan):
         reasons = []
         if version["breaking"]:
             reasons.append("Declared breaking change")
-        if version["public_dependency_reason"]:
+        if version.get("public_dependency_reason"):
             reasons.append("Public dependency compatibility")
         if version["target"] == version["configured"]:
             reasons.append("Configured version retained")
@@ -364,7 +364,7 @@ def render_plan(plan):
     if not any(pull["breaking"] for pull in plan["pulls"]):
         lines.append("No breaking changes declared in this release range.")
     for version in plan["versions"]:
-        if version["public_dependency_reason"]:
+        if version.get("public_dependency_reason"):
             lines += [
                 "",
                 f"Public dependency adjustment for `{version['package']}`:",

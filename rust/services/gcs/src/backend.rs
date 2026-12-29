@@ -203,7 +203,7 @@ impl GcsBuilder {
         self
     }
 
-    /// Set the predefined acl for GCS.
+    /// Set the predefined ACL for GCS. An empty string leaves the setting unchanged.
     ///
     /// Available values are:
     /// - `authenticatedRead`
@@ -212,6 +212,10 @@ impl GcsBuilder {
     /// - `private`
     /// - `projectPrivate`
     /// - `publicRead`
+    ///
+    /// Presigning a PUT or initiating an XML multipart upload returns
+    /// [`ErrorKind::ConfigInvalid`] for any other nonempty value. JSON API
+    /// requests pass the configured value to GCS for validation.
     pub fn predefined_acl(mut self, acl: &str) -> Self {
         if !acl.is_empty() {
             self.config.predefined_acl = Some(acl.to_string())

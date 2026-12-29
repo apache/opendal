@@ -41,7 +41,6 @@ use libtest_mimic::Trial;
 use opendal::tests::TEST_RUNTIME;
 use opendal::tests::init_test_service;
 use opendal::*;
-use tokio::time::{Instant, sleep};
 
 impl<F: Send + 'static> Case<F> {
     fn into_trial(self, execute: impl FnOnce(F) -> anyhow::Result<()> + Send + 'static) -> Trial {

@@ -172,18 +172,6 @@ pub async fn test_copy_file_with_ascii_name(op: Operator, fixture: &mut Fixture)
 
 /// Copy a file with non ascii name and test contents.
 pub async fn test_copy_file_with_non_ascii_name(op: Operator, fixture: &mut Fixture) -> Result<()> {
-    // Koofr does not support non-ascii name.(https://github.com/apache/opendal/issues/4051)
-    #[cfg(feature = "services-koofr")]
-    if op.info().scheme() == services::KOOFR_SCHEME {
-        return Ok(());
-    }
-
-    // Baidu Netdisk rejects the emoji in these filenames before the copy.
-    #[cfg(feature = "services-baidu-netdisk")]
-    if op.info().scheme() == services::BAIDU_NETDISK_SCHEME {
-        return Ok(());
-    }
-
     let source_path = &fixture.track(format!("{}-🐂🍺中文.docx", uuid::Uuid::new_v4()));
     let target_path = &fixture.track(format!("{}-😈🐅Français.docx", uuid::Uuid::new_v4()));
     let (source_content, _) = gen_bytes(op.info().capability());

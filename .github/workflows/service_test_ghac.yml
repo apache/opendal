@@ -68,6 +68,14 @@ jobs:
             core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
             core.exportVariable('ACTIONS_CACHE_SERVICE_V2', 'on');
 
+      - name: Configure Rust behavior tests
+        shell: bash
+        run: |
+          if [ "${TEST_HARNESS:-rust}" = rust ]; then
+            # Cache entries cannot be overwritten https://github.com/apache/opendal/issues/4822
+            echo "OPENDAL_TEST_SKIP=test_writer_write_with_overwrite" >> "$GITHUB_ENV"
+          fi
+
       - name: Test
         id: test
         continue-on-error: ${{ inputs.retry_attempts > 1 }}

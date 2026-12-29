@@ -16,7 +16,6 @@
 // under the License.
 
 use std::collections::HashMap;
-use std::time::Duration;
 
 use anyhow::Result;
 use futures::StreamExt;
@@ -56,7 +55,7 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
         case!(test_list_root_with_recursive, list && cap.create_dir()),
         case!(
             test_delete_recursive_removes_nested_files,
-            list && cap.create_dir()
+            list && cap.create_dir() && cap.stat() && cap.delete() && cap.delete_with_recursive()
         ),
         case!(
             test_list_files_with_versions,
@@ -106,16 +105,6 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
         ),
         case!(test_list_only, cap.read() && !cap.write() && cap.list()),
     ]);
-}
-
-fn skip_cos_create_dir_list_check(_op: &Operator) -> bool {
-    #[cfg(feature = "services-cos")]
-    if _op.info().scheme() == services::COS_SCHEME {
-        // COS ListObjects is eventually consistent after PUT. See apache/opendal#7502.
-        return true;
-    }
-
-    false
 }
 
 /// Check should be OK.
@@ -245,16 +234,8 @@ pub async fn test_list_non_ascii_prefix(op: Operator, fixture: &mut Fixture) -> 
     let path = fixture.track(format!("{prefix}aaaaaa.jpg"));
     op.write(&path, "data").await?;
 
-    // COS ListObjects can temporarily omit a newly written key. See apache/opendal#7502.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    let entries = loop {
-        let mut entries = op.list(&prefix).await?;
-        entries.retain(|entry| entry.path() != prefix);
-        if !entries.is_empty() || tokio::time::Instant::now() >= deadline {
-            break entries;
-        }
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    };
+    let mut entries = op.list(&prefix).await?;
+    entries.retain(|entry| entry.path() != prefix);
     assert_eq!(entries.len(), 1, "expected one file under {prefix:?}");
     assert_eq!(entries[0].path(), path);
     assert_eq!(entries[0].metadata().mode(), EntryMode::FILE);
@@ -420,16 +401,6 @@ pub async fn test_etcd_recursive_list_without_simulation(
 
 /// listing a directory, which contains more objects than a single page can take.
 pub async fn test_list_rich_dir(op: Operator, fixture: &mut Fixture) -> Result<()> {
-    if skip_cos_create_dir_list_check(&op) {
-        return Ok(());
-    }
-    // Gdrive think that this test is an abuse of their service and redirect us
-    // to an infinite loop. Let's ignore this test for gdrive.
-    #[cfg(feature = "services-gdrive")]
-    if op.info().scheme() == services::GDRIVE_SCHEME {
-        return Ok(());
-    }
-
     let parent = &fixture.new_dir_path();
     op.create_dir(parent).await?;
 
@@ -459,9 +430,6 @@ pub async fn test_list_rich_dir(op: Operator, fixture: &mut Fixture) -> Result<(
 /// directory itself. Some servers hide dot entries from their parent's
 /// listing, so the directory must be confirmed without it.
 pub async fn test_list_empty_hidden_dir(op: Operator, fixture: &mut Fixture) -> Result<()> {
-    if skip_cos_create_dir_list_check(&op) {
-        return Ok(());
-    }
     let dir = fixture.track(format!(".{}/", uuid::Uuid::new_v4()));
 
     op.create_dir(&dir).await.expect("create dir must succeed");
@@ -479,9 +447,6 @@ pub async fn test_list_empty_hidden_dir(op: Operator, fixture: &mut Fixture) -> 
 
 /// List empty dir should return itself.
 pub async fn test_list_empty_dir(op: Operator, fixture: &mut Fixture) -> Result<()> {
-    if skip_cos_create_dir_list_check(&op) {
-        return Ok(());
-    }
     let dir = fixture.new_dir_path();
 
     op.create_dir(&dir).await.expect("write must succeed");
@@ -534,9 +499,6 @@ pub async fn test_list_non_exist_dir(op: Operator, _fixture: &mut Fixture) -> Re
 
 /// List dir should return correct sub dir.
 pub async fn test_list_sub_dir(op: Operator, fixture: &mut Fixture) -> Result<()> {
-    if skip_cos_create_dir_list_check(&op) {
-        return Ok(());
-    }
     let path = fixture.new_dir_path();
 
     op.create_dir(&path).await.expect("create must succeed");
@@ -564,9 +526,6 @@ pub async fn test_list_sub_dir(op: Operator, fixture: &mut Fixture) -> Result<()
 
 /// List dir should also to list nested dir.
 pub async fn test_list_nested_dir(op: Operator, fixture: &mut Fixture) -> Result<()> {
-    if skip_cos_create_dir_list_check(&op) {
-        return Ok(());
-    }
     let parent = fixture.new_dir_path();
     op.create_dir(&parent)
         .await
@@ -734,9 +693,6 @@ pub async fn test_list_root_with_recursive(op: Operator, fixture: &mut Fixture) 
 
 // Walk top down should output as expected
 pub async fn test_list_dir_with_recursive(op: Operator, fixture: &mut Fixture) -> Result<()> {
-    if skip_cos_create_dir_list_check(&op) {
-        return Ok(());
-    }
     let parent = uuid::Uuid::new_v4().to_string();
 
     let paths = [
@@ -779,9 +735,6 @@ pub async fn test_list_dir_with_recursive_no_trailing_slash(
     op: Operator,
     fixture: &mut Fixture,
 ) -> Result<()> {
-    if skip_cos_create_dir_list_check(&op) {
-        return Ok(());
-    }
     let parent = uuid::Uuid::new_v4().to_string();
 
     let paths = [
@@ -855,9 +808,6 @@ pub async fn test_delete_recursive_removes_nested_files(
     op: Operator,
     fixture: &mut Fixture,
 ) -> Result<()> {
-    if skip_cos_create_dir_list_check(&op) {
-        return Ok(());
-    }
     let parent = uuid::Uuid::new_v4().to_string();
 
     let expected = [
@@ -992,16 +942,6 @@ pub async fn test_list_files_with_deleted(op: Operator, fixture: &mut Fixture) -
 
 // listing a directory with version, which contains more object versions than a page can take
 pub async fn test_list_with_versions_and_limit(op: Operator, fixture: &mut Fixture) -> Result<()> {
-    // Gdrive think that this test is an abuse of their service and redirect us
-    // to an infinite loop. Let's ignore this test for gdrive.
-    #[cfg(feature = "services-gdrive")]
-    if op.info().scheme() == services::GDRIVE_SCHEME {
-        return Ok(());
-    }
-    if skip_cos_create_dir_list_check(&op) {
-        return Ok(());
-    }
-
     let parent = &fixture.new_dir_path();
     op.create_dir(parent).await?;
 

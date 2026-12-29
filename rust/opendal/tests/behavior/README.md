@@ -69,6 +69,24 @@ Unknown names, duplicates, and globs fail the run. The harness summarizes select
 setup skips and reports them as `ignored`. Use `--ignored` to retry them locally.
 CI runs the service crate's `live` test target, when present, in the same setup.
 
+### Local Rust exceptions
+
+Set the service variables from `.env.example` and run the matching command
+from `rust/`. Keep the exception local to that invocation.
+
+```sh
+# Koofr rejects emoji in filenames https://github.com/apache/opendal/issues/4051
+OPENDAL_TEST=koofr OPENDAL_TEST_SKIP=test_copy_file_with_non_ascii_name \
+  cargo test --test behavior --features tests,services-koofr
+
+# The special-character write case failed during Vercel Blob integration.
+OPENDAL_TEST=vercel-blob OPENDAL_TEST_SKIP=test_write_with_special_chars \
+  cargo test --test behavior --features tests,services-vercel-blob
+```
+
+See the [Baidu Netdisk setup](../../../../.github/services/baidu_netdisk/README.md)
+for its application root and filename tests.
+
 ## Setup
 
 ### Install Docker

@@ -20,37 +20,14 @@
 async_compose.rs:test_compose_with_content_type scheme()
 async_copy.rs:tests scheme()
 async_copy.rs:tests BAIDU_NETDISK_SCHEME
-async_copy.rs:test_copy_file_with_non_ascii_name scheme()
-async_copy.rs:test_copy_file_with_non_ascii_name KOOFR_SCHEME
-async_copy.rs:test_copy_file_with_non_ascii_name return Ok(())
-async_copy.rs:test_copy_file_with_non_ascii_name scheme()
-async_copy.rs:test_copy_file_with_non_ascii_name BAIDU_NETDISK_SCHEME
-async_copy.rs:test_copy_file_with_non_ascii_name return Ok(())
 async_copy.rs:test_copy_with_if_match_match return Ok(())
 async_delete.rs:tests scheme()
 async_delete.rs:tests OPENDAL_TEST_GCS_VERSION_HISTORY
 async_list.rs:tests scheme()
 async_list.rs:tests scheme()
 async_list.rs:tests scheme()
-async_list.rs:skip_cos_create_dir_list_check scheme()
-async_list.rs:skip_cos_create_dir_list_check COS_SCHEME
-async_list.rs:test_list_rich_dir return Ok(())
-async_list.rs:test_list_rich_dir scheme()
-async_list.rs:test_list_rich_dir GDRIVE_SCHEME
-async_list.rs:test_list_rich_dir return Ok(())
-async_list.rs:test_list_empty_hidden_dir return Ok(())
-async_list.rs:test_list_empty_dir return Ok(())
-async_list.rs:test_list_sub_dir return Ok(())
-async_list.rs:test_list_nested_dir return Ok(())
-async_list.rs:test_list_dir_with_recursive return Ok(())
-async_list.rs:test_list_dir_with_recursive_no_trailing_slash return Ok(())
 async_list.rs:test_list_file_with_recursive scheme()
-async_list.rs:test_delete_recursive_removes_nested_files return Ok(())
 async_list.rs:test_list_files_with_deleted scheme()
-async_list.rs:test_list_with_versions_and_limit scheme()
-async_list.rs:test_list_with_versions_and_limit GDRIVE_SCHEME
-async_list.rs:test_list_with_versions_and_limit return Ok(())
-async_list.rs:test_list_with_versions_and_limit return Ok(())
 async_presign.rs:tests scheme()
 async_presign.rs:tests scheme()
 async_read.rs:tests scheme()
@@ -70,9 +47,6 @@ async_stat.rs:test_stat_with_override_content_type scheme()
 async_stat.rs:test_stat_with_override_content_type return Ok(())
 async_write.rs:tests scheme()
 async_write.rs:tests OPENDAL_TEST_MINIO_WITHOUT_CRC64NVME
-async_write.rs:test_write_with_special_chars scheme()
-async_write.rs:test_write_with_special_chars VERCEL_BLOB_SCHEME
-async_write.rs:test_write_with_special_chars return Ok(())
 async_write.rs:check_write_presentation_header scheme()
 async_write.rs:test_write_with_content_language_multipart scheme()
 async_write.rs:test_writer_abort return Ok(())
@@ -81,9 +55,6 @@ async_write.rs:test_writer_abort return Ok(())
 async_write.rs:test_writer_abort_with_concurrent return Ok(())
 async_write.rs:test_writer_abort_with_concurrent return Ok(())
 async_write.rs:test_writer_abort_with_concurrent return Ok(())
-async_write.rs:test_writer_write_with_overwrite scheme()
-async_write.rs:test_writer_write_with_overwrite GHAC_SCHEME
-async_write.rs:test_writer_write_with_overwrite return Ok(())
 async_write.rs:s3_default_write_checksum scheme()
 main.rs:apply_setup_skips OPENDAL_TEST_SKIP
 main.rs:apply_setup_skips OPENDAL_TEST_SKIP

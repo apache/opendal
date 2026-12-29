@@ -280,13 +280,6 @@ pub async fn test_write_with_dir_path(op: Operator, fixture: &mut Fixture) -> Re
 
 /// Write a single file with special chars should succeed.
 pub async fn test_write_with_special_chars(op: Operator, fixture: &mut Fixture) -> Result<()> {
-    // Ignore test for vercel blob https://github.com/apache/opendal/pull/4103.
-    #[cfg(feature = "services-vercel-blob")]
-    if op.info().scheme() == services::VERCEL_BLOB_SCHEME {
-        log::warn!("ignore test for vercel blob https://github.com/apache/opendal/pull/4103");
-        return Ok(());
-    }
-
     let path = format!("{}/file !@#$%^&()_+-=;',.txt", uuid::Uuid::new_v4());
     let (path, content, size) = fixture.new_file_with_path(op.clone(), &path);
 
@@ -1129,12 +1122,6 @@ pub async fn test_writer_with_append(op: Operator, fixture: &mut Fixture) -> Res
 }
 
 pub async fn test_writer_write_with_overwrite(op: Operator, fixture: &mut Fixture) -> Result<()> {
-    // ghac does not support overwrite
-    #[cfg(feature = "services-ghac")]
-    if op.info().scheme() == services::GHAC_SCHEME {
-        return Ok(());
-    }
-
     let path = fixture.new_file_path();
     let (content_one, _) = gen_bytes(op.info().capability());
     let (content_two, _) = gen_bytes(op.info().capability());

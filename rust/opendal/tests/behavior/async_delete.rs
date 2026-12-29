@@ -15,8 +15,6 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use std::time::Duration;
-
 use anyhow::{Context, Result, ensure};
 use futures::TryStreamExt;
 use opendal::layers::CapabilityOverrideLayer;
@@ -33,7 +31,7 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
         case!(test_delete_empty_dir, delete && cap.create_dir()),
         case!(test_delete_with_special_chars, delete),
         case!(test_delete_not_existing, delete),
-        case!(test_delete_stream, delete && cap.create_dir()),
+        case!(test_delete_stream, delete),
         case!(test_remove_one_file, delete),
         case!(
             test_delete_with_version,
@@ -64,7 +62,7 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
         ),
         case!(
             test_delete_with_recursive_basic,
-            delete && cap.delete_with_recursive()
+            delete && cap.delete_with_recursive() && cap.list() && cap.list_with_recursive()
         ),
         case!(
             test_delete_with_recursive_preserves_versions,
@@ -81,11 +79,15 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
         ),
         case!(
             test_delete_recursive_preserves_sibling_prefixes,
-            delete && cap.list_with_recursive()
+            delete && cap.delete_with_recursive() && cap.list() && cap.list_with_recursive()
         ),
         case!(
             test_delete_recursive_with_existing_prefix_object,
-            delete && cap.list_with_recursive() && op.info().hints().file_and_dir_coexist()
+            delete
+                && cap.delete_with_recursive()
+                && cap.list()
+                && cap.list_with_recursive()
+                && op.info().hints().file_and_dir_coexist()
         ),
         case!(
             test_delete_with_if_match_match,
@@ -217,7 +219,9 @@ pub async fn test_remove_one_file(op: Operator, fixture: &mut Fixture) -> Result
 /// Delete via stream.
 pub async fn test_delete_stream(op: Operator, fixture: &mut Fixture) -> Result<()> {
     let dir = fixture.new_dir_path();
-    op.create_dir(&dir).await.expect("create must succeed");
+    if op.info().capability().create_dir() {
+        op.create_dir(&dir).await?;
+    }
 
     let mut paths = Vec::new();
     for i in 0..11 {
@@ -321,14 +325,10 @@ pub async fn test_delete_recursive_preserves_sibling_prefixes(
     assert!(op.exists(&directory).await?, "{directory} should exist");
     op.delete_with(&directory).recursive(true).await?;
 
-    // COS ListObjects is eventually consistent after deletes, so the removed
-    // directory can stay visible to existence checks that list its prefix.
-    // See apache/opendal#7502.
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while op.exists(&directory).await? {
-        assert!(Instant::now() < deadline, "{directory} should be removed");
-        sleep(Duration::from_millis(250)).await;
-    }
+    assert!(
+        !op.exists(&directory).await?,
+        "{directory} should be removed"
+    );
     for path in descendants {
         assert!(!op.exists(&path).await?, "{path} should be removed");
     }

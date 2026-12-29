@@ -1658,39 +1658,6 @@ impl S3Core {
         self.send(ctx, req).await
     }
 
-    pub(crate) async fn s3_list_parts(
-        &self,
-        ctx: &OperationContext,
-        path: &str,
-        upload_id: &str,
-        marker: Option<usize>,
-    ) -> Result<ListPartsResult> {
-        let p = build_absolute_path(&self.root, path);
-        let mut url = format!(
-            "{}/{}?uploadId={}",
-            self.endpoint,
-            percent_encode_path(&p),
-            percent_encode_path(upload_id)
-        );
-        if let Some(marker) = marker {
-            write!(url, "&part-number-marker={marker}").expect("write into string must succeed");
-        }
-        let operation = ServiceOperation("ListParts");
-        let req = self.insert_sse_headers(Request::get(&url), false);
-        let req = self
-            .insert_request_payer_header(req)
-            .extension(Operation::Write)
-            .extension(operation)
-            .body(Buffer::new())
-            .map_err(new_request_build_error)?;
-        let resp = self.send(ctx, req).await?;
-        if resp.status() != StatusCode::OK {
-            return Err(parse_error(ErrorContext::new(operation), resp));
-        }
-        de::from_reader(resp.into_body().reader())
-            .map_err(|_| Error::new(ErrorKind::Unexpected, "invalid S3 ListParts response"))
-    }
-
     /// Abort the multipart upload of a write or copy.
     pub async fn s3_abort_multipart_upload(
         &self,
@@ -1823,28 +1790,6 @@ impl S3Core {
 
         self.send(ctx, req).await
     }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "PascalCase")]
-pub(crate) struct ListPartsResult {
-    pub is_truncated: bool,
-    pub next_part_number_marker: Option<usize>,
-    #[serde(default, rename = "Part")]
-    pub parts: Vec<ListedPart>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "PascalCase")]
-pub(crate) struct ListedPart {
-    pub part_number: usize,
-    pub size: u64,
-    #[serde(rename = "ETag")]
-    pub etag: String,
-    #[serde(rename = "ChecksumCRC32C")]
-    pub checksum_crc32c: Option<String>,
-    #[serde(rename = "ChecksumCRC64NVME")]
-    pub checksum_crc64nvme: Option<String>,
 }
 
 /// Result of CreateMultipartUpload
@@ -2727,8 +2672,7 @@ pub fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
     // Multipart errors can echo the session ID in the message or resource.
     let message = if matches!(
         ctx.service_operation.0,
-        "ListParts"
-            | "UploadPart"
+        "UploadPart"
             | "UploadPartCopy"
             | "CompleteMultipartUpload"
             | "AbortMultipartUpload"
@@ -2768,9 +2712,6 @@ pub fn parse_s3_error_code(ctx: ErrorContext, code: &str) -> Option<(ErrorKind, 
         // a config invalid error, and it's not retryable from OpenDAL.
         "NoSuchBucket" => Some((ErrorKind::ConfigInvalid, false)),
         "NoSuchKey" => Some((ErrorKind::NotFound, false)),
-        "NoSuchUpload" if ctx.service_operation == ServiceOperation("ListParts") => {
-            Some((ErrorKind::NotFound, false))
-        }
         // During completion the missing session must not be mistaken for a missing target under if_match.
         "NoSuchUpload" if ctx.service_operation == ServiceOperation("CompleteMultipartUpload") => {
             Some((ErrorKind::Unexpected, false))

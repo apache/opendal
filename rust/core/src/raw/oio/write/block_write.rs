@@ -19,7 +19,6 @@ use std::sync::Arc;
 
 use futures::Future;
 use futures::FutureExt;
-use futures::TryFutureExt;
 use futures::select;
 use uuid::Uuid;
 
@@ -55,30 +54,12 @@ use crate::*;
 ///
 /// - Must be a http service that could accept `AsyncBody`.
 /// - Don't need initialization before writing.
-/// - The caller supplies block IDs, using the service’s range encoding for resumable writes.
+/// - The caller supplies a fresh ID for each block.
 /// - Complete block by an ordered block id list.
 pub trait BlockWrite: Send + Sync + Unpin + 'static {
-    /// Whether the service can recover staged blocks by session.
+    /// Whether this writer supports upload checkpoints.
     fn can_resume(&self) -> bool {
         false
-    }
-
-    /// Identify a range within a resumable session. Replaying a different
-    /// range must not overwrite a block still referenced by another attempt.
-    fn block_id(&self, _session: Uuid, _offset: u64, _size: u64) -> Result<Uuid> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "block writer cannot resume",
-        ))
-    }
-
-    /// Return the requested session and its contiguous reusable prefix in
-    /// completion order, including the byte length of each block.
-    fn list_blocks(&self) -> impl Future<Output = Result<(Uuid, Vec<(Uuid, u64)>)>> + MaybeSend {
-        std::future::ready(Err(Error::new(
-            ErrorKind::Unsupported,
-            "block writer cannot resume",
-        )))
     }
 
     /// `write_once` writes all data to storage in a single operation.
@@ -130,15 +111,15 @@ pub struct BlockWriter<W: BlockWrite> {
     w: Arc<W>,
     executor: Executor,
 
-    /// Block IDs scheduled for upload, in submission order.
+    /// Blocks scheduled for upload, in submission order.
     ///
-    /// The IDs remain here until `abort_block` succeeds, so a failed abort can
+    /// `blocks[..confirmed]` have completed and can be checkpointed.
+    /// All IDs remain here until `abort_block` succeeds, so a failed abort can
     /// be retried with the complete list.
-    scheduled_block_ids: Vec<Uuid>,
-    session: Option<Uuid>,
-    offset: u64,
+    blocks: Vec<(Uuid, u64)>,
+    confirmed: usize,
     state: State,
-    tasks: ConcurrentTasks<WriteInput<W>, Uuid>,
+    tasks: ConcurrentTasks<WriteInput<W>, ()>,
 }
 
 enum State {
@@ -156,21 +137,17 @@ impl<W: BlockWrite> BlockWriter<W> {
         Self {
             w: Arc::new(inner),
             executor: executor.clone(),
-            scheduled_block_ids: Vec::new(),
-            session: None,
-            offset: 0,
+            blocks: Vec::new(),
+            confirmed: 0,
             state: State::Open(None),
 
             tasks: ConcurrentTasks::new(executor, concurrent, 0, |input| {
                 Box::pin(async move {
-                    let fut = input
-                        .w
-                        .write_block(
-                            input.block_id,
-                            input.bytes.len() as u64,
-                            input.bytes.clone(),
-                        )
-                        .map_ok(|_| input.block_id);
+                    let fut = input.w.write_block(
+                        input.block_id,
+                        input.bytes.len() as u64,
+                        input.bytes.clone(),
+                    );
                     match input.executor.timeout() {
                         None => {
                             let result = fut.await;
@@ -195,20 +172,36 @@ impl<W: BlockWrite> BlockWriter<W> {
         }
     }
 
-    async fn schedule(&mut self, bytes: Buffer) -> Result<()> {
-        let size = bytes.len() as u64;
-        let end = self
-            .offset
-            .checked_add(size)
-            .ok_or_else(|| Error::new(ErrorKind::Unexpected, "block offset overflow"))?;
-        let block_id = if self.w.can_resume() {
-            let session = self.session.unwrap_or_else(Uuid::new_v4);
-            let id = self.w.block_id(session, self.offset, size)?;
-            self.session = Some(session);
-            id
-        } else {
-            Uuid::new_v4()
+    /// Restore confirmed block IDs and sizes from a saved checkpoint.
+    pub fn with_resume(mut self, token: Option<&WriteResumeToken>) -> Result<Self> {
+        let Some(token) = token else {
+            return Ok(self);
         };
+        if !self.w.can_resume() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "block writer cannot resume",
+            ));
+        }
+        let blocks = token.blocks()?;
+        self.confirmed = blocks.len();
+        self.blocks = blocks;
+        Ok(self)
+    }
+
+    fn finish(&mut self) {
+        self.state = State::Done;
+        self.blocks.clear();
+        self.confirmed = 0;
+    }
+
+    fn block_ids(&self) -> Vec<Uuid> {
+        self.blocks.iter().map(|(id, _)| *id).collect()
+    }
+
+    async fn schedule(&mut self, bytes: Buffer) -> Result<()> {
+        let block_id = Uuid::new_v4();
+        let size = bytes.len() as u64;
         self.tasks
             .execute(WriteInput {
                 w: self.w.clone(),
@@ -217,36 +210,25 @@ impl<W: BlockWrite> BlockWriter<W> {
                 bytes,
             })
             .await?;
-        // A rejected task must retry at the same offset and never enter the commit list.
-        self.scheduled_block_ids.push(block_id);
-        self.offset = end;
+        self.blocks.push((block_id, size));
         Ok(())
     }
 }
 
 impl<W: BlockWrite> oio::Write for BlockWriter<W> {
-    fn resume_token(&self) -> Result<Option<String>> {
+    fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
         if !self.w.can_resume() {
             return Err(Error::new(
                 ErrorKind::Unsupported,
                 "block writer cannot resume",
             ));
         }
-        Ok(self.session.map(|id| id.simple().to_string()))
-    }
-
-    async fn resume(&mut self) -> Result<u64> {
-        let (session, blocks) = self.w.list_blocks().await?;
-        let offset = blocks.iter().try_fold(0u64, |total, &(_, size)| {
-            total
-                .checked_add(size)
-                .filter(|&end| end > total)
-                .ok_or_else(|| Error::new(ErrorKind::Unexpected, "invalid block prefix length"))
-        })?;
-        self.session = Some(session);
-        self.scheduled_block_ids = blocks.into_iter().map(|(id, _)| id).collect();
-        self.offset = offset;
-        Ok(offset)
+        if matches!(self.state, State::Done) || self.confirmed == 0 {
+            return Ok(None);
+        }
+        Ok(Some(WriteResumeToken::block(
+            &self.blocks[..self.confirmed],
+        )))
     }
 
     async fn write(&mut self, bs: Buffer) -> Result<()> {
@@ -258,6 +240,9 @@ impl<W: BlockWrite> oio::Write for BlockWriter<W> {
         };
         if let Some(bytes) = cache {
             self.schedule(bytes.clone()).await?;
+            while self.tasks.pop_result().is_some() {
+                self.confirmed += 1;
+            }
         }
         self.state = State::Open(Some(bs));
         Ok(())
@@ -271,11 +256,10 @@ impl<W: BlockWrite> oio::Write for BlockWriter<W> {
                     "block writer is aborting or finished",
                 ));
             }
-            State::Open(cache) if self.scheduled_block_ids.is_empty() => {
+            State::Open(cache) if self.blocks.is_empty() => {
                 let body = cache.clone().unwrap_or_default();
                 let meta = self.w.write_once(body.len() as u64, body).await?;
-                self.state = State::Done;
-                self.session = None;
+                self.finish();
                 return Ok(meta);
             }
             State::Open(cache) => {
@@ -286,13 +270,12 @@ impl<W: BlockWrite> oio::Write for BlockWriter<W> {
             }
             State::Closing => {}
         }
-        while self.tasks.next().await.transpose()?.is_some() {}
-        let meta = self
-            .w
-            .complete_block(self.scheduled_block_ids.clone())
-            .await?;
-        self.state = State::Done;
-        self.session = None;
+        while let Some(result) = self.tasks.next().await {
+            result?;
+            self.confirmed += 1;
+        }
+        let meta = self.w.complete_block(self.block_ids()).await?;
+        self.finish();
         Ok(meta)
     }
 
@@ -303,12 +286,10 @@ impl<W: BlockWrite> oio::Write for BlockWriter<W> {
         self.tasks.clear();
         self.state = State::Aborting;
         // Keep all scheduled IDs until cleanup succeeds, including after a failed close.
-        if !self.scheduled_block_ids.is_empty() {
-            self.w.abort_block(self.scheduled_block_ids.clone()).await?;
-            self.scheduled_block_ids.clear();
+        if !self.blocks.is_empty() {
+            self.w.abort_block(self.block_ids()).await?;
         }
-        self.state = State::Done;
-        self.session = None;
+        self.finish();
         Ok(())
     }
 }
@@ -500,6 +481,10 @@ mod tests {
     }
 
     impl BlockWrite for RecordingWrite {
+        fn can_resume(&self) -> bool {
+            true
+        }
+
         async fn write_once(&self, _: u64, _: Buffer) -> Result<Metadata> {
             Ok(MetadataBuilder::unknown().build())
         }
@@ -545,6 +530,36 @@ mod tests {
             }
 
             Ok(())
+        }
+    }
+
+    #[test]
+    fn block_resume_rejects_inconsistent_ranges() {
+        let valid = WriteResumeToken::block(&[(Uuid::new_v4(), 3)]);
+        let roundtrip: WriteResumeToken =
+            serde_json::from_slice(&serde_json::to_vec(&valid).unwrap()).unwrap();
+        assert_eq!(roundtrip, valid);
+
+        let mut empty_blocks: serde_json::Value = serde_json::to_value(&valid).unwrap();
+        empty_blocks["state"]["Block"]["blocks"] = serde_json::json!([]);
+        let mut zero_size: serde_json::Value = serde_json::to_value(&valid).unwrap();
+        zero_size["state"]["Block"]["blocks"] = serde_json::json!([[Uuid::new_v4(), 0]]);
+        let mut overflow: serde_json::Value = serde_json::to_value(&valid).unwrap();
+        overflow["state"]["Block"]["blocks"] =
+            serde_json::json!([[Uuid::new_v4(), u64::MAX], [Uuid::new_v4(), 1]]);
+
+        let multipart_token = WriteResumeToken::multipart("upload", &[]);
+        for bad in [
+            serde_json::from_value::<WriteResumeToken>(empty_blocks).unwrap(),
+            serde_json::from_value::<WriteResumeToken>(zero_size).unwrap(),
+            serde_json::from_value::<WriteResumeToken>(overflow).unwrap(),
+            multipart_token,
+        ] {
+            let err = BlockWriter::new(Executor::default(), RecordingWrite::new().0, 1)
+                .with_resume(Some(&bad))
+                .err()
+                .unwrap();
+            assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
         }
     }
 

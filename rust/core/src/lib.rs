@@ -66,13 +66,14 @@ mod tests {
 
     #[test]
     fn public_types_are_send_and_sync() {
-        fn assert_send_sync<T: Send + Sync>() {}
+        fn assert_send_sync<T: Send + Sync + 'static>() {}
 
         assert_send_sync::<Entry>();
         assert_send_sync::<Capability>();
         assert_send_sync::<Error>();
         assert_send_sync::<Reader>();
         assert_send_sync::<Writer>();
+        assert_send_sync::<WriteResumeToken>();
         assert_send_sync::<Lister>();
         assert_send_sync::<Operator>();
     }

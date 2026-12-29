@@ -431,14 +431,8 @@ impl<R: oio::Write> oio::Write for FastraceWrapper<R> {
         self.inner.write(bs).in_span(span)
     }
 
-    fn resume_token(&self) -> Result<Option<String>> {
+    fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
         self.inner.resume_token()
-    }
-
-    fn resume(&mut self) -> impl Future<Output = Result<u64>> + MaybeSend {
-        let span = Span::enter_with_parent(Operation::Write.into_static(), &self.span);
-        let _guard = span.set_local_parent();
-        self.inner.resume().in_span(span)
     }
 
     fn write_source(

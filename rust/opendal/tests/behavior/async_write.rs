@@ -542,12 +542,14 @@ pub async fn test_writer_with_resume_token(op: Operator) -> Result<()> {
 
     let mut writer = op.writer_with(&path).chunk(chunk).await?;
     let checkpoint = async {
-        anyhow::ensure!(writer.position() == 0);
+        anyhow::ensure!(writer.resume_token()?.is_none());
         writer.write(content.slice(..interrupted)).await?;
-        anyhow::ensure!(writer.position() == interrupted as u64);
-        writer
+        let token = writer
             .resume_token()?
-            .ok_or_else(|| anyhow::anyhow!("missing upload checkpoint"))
+            .ok_or_else(|| anyhow::anyhow!("missing upload checkpoint"))?;
+        anyhow::ensure!((1..=interrupted as u64).contains(&token.offset()));
+        let saved = serde_json::to_vec(&token)?;
+        Ok::<_, anyhow::Error>(serde_json::from_slice::<WriteResumeToken>(&saved)?)
     }
     .await;
     let token = match checkpoint {
@@ -559,23 +561,11 @@ pub async fn test_writer_with_resume_token(op: Operator) -> Result<()> {
     };
     drop(writer);
 
-    let reopen = || op.writer_with(&path).chunk(chunk).resume_token(&token);
-    let mut resumed = match reopen().await {
-        Ok(writer) => writer,
-        Err(err) => {
-            // A transient open failure can leave the upload pending.
-            if let Ok(mut writer) = reopen().await {
-                writer.abort().await?;
-            }
-            return Err(err.into());
-        }
-    };
+    let offset = usize::try_from(token.offset())?;
+    let mut resumed = op.writer_with(&path).resume_token(token.clone()).await?;
     let finish: Result<()> = async {
-        let offset = usize::try_from(resumed.position())?;
-        anyhow::ensure!(offset <= interrupted);
         resumed.write(content.slice(offset..)).await?;
-        anyhow::ensure!(resumed.position() == content.len() as u64);
-        resumed.close().await?;
+        anyhow::ensure!(resumed.close().await?.content_length() == content.len() as u64);
         Ok(())
     }
     .await;
@@ -584,17 +574,16 @@ pub async fn test_writer_with_resume_token(op: Operator) -> Result<()> {
         return Err(err);
     }
     anyhow::ensure!(resumed.resume_token()?.is_none());
+    // Reopening is local. Only subsequent I/O can detect an already committed upload.
+    let mut stale = op.writer_with(&path).resume_token(token).await?;
+    anyhow::ensure!(
+        stale.close().await.is_err(),
+        "committed the same upload twice"
+    );
     anyhow::ensure!(
         op.read(&path).await?.to_bytes() == content,
         "resumed object differs from the original source"
     );
-    match reopen().await {
-        Err(err) => assert_eq!(err.kind(), ErrorKind::NotFound),
-        Ok(mut writer) => {
-            writer.abort().await?;
-            anyhow::bail!("reopened a completed upload");
-        }
-    }
     Ok(())
 }
 

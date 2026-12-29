@@ -988,6 +988,10 @@ impl Operator {
 
     /// Write all data to the specified path at once with additional options.
     ///
+    /// This method rejects a resume token with [`ErrorKind::Unsupported`] or,
+    /// with append, [`ErrorKind::ConfigInvalid`]. Use [`Self::writer_with`] to
+    /// resume an upload.
+    ///
     /// # Notes
     ///
     /// Read the [concurrent write guide][crate::docs::performance::concurrent_write]
@@ -1058,24 +1062,25 @@ impl Operator {
             );
         }
 
+        if opts.resume_token.is_some() {
+            if opts.append {
+                return Err(Error::new(
+                    ErrorKind::ConfigInvalid,
+                    "append and resume_token are mutually exclusive",
+                ));
+            }
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "one-shot write cannot resume an upload; use Operator::writer_with",
+            ));
+        }
+
         let bs = match bs.0 {
             WriteInputInner::Buffer(bs) => bs,
             WriteInputInner::Source(reader, range) => {
                 let size = range.end.checked_sub(range.start).ok_or_else(|| {
                     Error::new(ErrorKind::ConfigInvalid, "inverted write source range")
                 })?;
-                if opts.resume_token.is_some() {
-                    if opts.append {
-                        return Err(Error::new(
-                            ErrorKind::ConfigInvalid,
-                            "append and resume_token are mutually exclusive",
-                        ));
-                    }
-                    return Err(Error::new(
-                        ErrorKind::Unsupported,
-                        "reader input cannot resume an upload",
-                    ));
-                }
                 if opts.append || opts.checksum.is_some() || cfg!(target_arch = "wasm32") {
                     return Err(Error::new(
                         ErrorKind::Unsupported,
@@ -1155,6 +1160,12 @@ impl Operator {
 
     /// Create a writer for the specified path with additional options.
     ///
+    /// With [`Capability::write_with_resume_token`], pass a saved checkpoint to
+    /// [`FutureWriter::resume_token`] and replay from [`WriteResumeToken::offset`].
+    /// Opening validates the checkpoint locally. An incompatible checkpoint or
+    /// combining it with append returns [`ErrorKind::ConfigInvalid`]. Unsupported
+    /// services return [`ErrorKind::Unsupported`].
+    ///
     /// Streaming data in multiple writes to the service requires
     /// [`Capability::write_can_multi`]. When this capability is false, pass the
     /// complete [`Buffer`] to [`Operator::write`] or to a single [`Writer::write`]
@@ -1205,7 +1216,7 @@ impl Operator {
         )
     }
 
-    /// Create a new writer of given path with additional options.
+    /// Create a writer with the same checkpoint semantics and errors as [`Self::writer_with`].
     ///
     /// # Notes
     ///
@@ -1276,7 +1287,7 @@ impl Operator {
         let (args, opts) = OpWrite::from_options(&srv.capability(), opts)
             .map_err(|err| err.with_context("service", srv.info().scheme()))?;
         let write_context = WriteContext::new(ctx, srv, path, args, opts);
-        Writer::new(write_context).await
+        Writer::new(write_context)
     }
 
     /// Compose complete source objects into `to` in iteration order.
@@ -2802,11 +2813,10 @@ impl Operator {
         )
     }
 
-    /// Presign an operation for write with additional options.
+    /// Presign a write with additional options.
     ///
-    /// # Options
-    ///
-    /// Check [`options::WriteOptions`] for all available options.
+    /// Presigned writes reject [`options::WriteOptions::resume_token`] with
+    /// [`ErrorKind::Unsupported`].
     ///
     /// # Example
     ///

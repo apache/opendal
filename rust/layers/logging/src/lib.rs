@@ -776,20 +776,8 @@ impl<I: LoggingInterceptor> oio::Write for LoggingWriter<I> {
         }
     }
 
-    fn resume_token(&self) -> Result<Option<String>> {
+    fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
         self.inner.resume_token()
-    }
-
-    async fn resume(&mut self) -> Result<u64> {
-        self.inner.resume().await.inspect_err(|err| {
-            self.logger.log(
-                &self.info,
-                Operation::Write,
-                &[("path", &self.path)],
-                "failed",
-                Some(err),
-            )
-        })
     }
 
     async fn write_source(

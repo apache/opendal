@@ -1657,6 +1657,7 @@
         "write_can_multi": "When `checksum_algorithm` is not `md5`",
         "write_with_if_match": true,
         "write_with_if_not_exists": true,
+        "write_with_resume_token": "When `checksum_algorithm` is not `md5`",
         "write_with_user_metadata": true
       },
       "limits": {
@@ -1880,6 +1881,7 @@
         "write_can_multi": "When `checksum_algorithm` is not `md5`",
         "write_with_if_match": true,
         "write_with_if_not_exists": true,
+        "write_with_resume_token": "When `checksum_algorithm` is not `md5`",
         "write_with_user_metadata": true
       },
       "limits": {
@@ -2018,7 +2020,7 @@
         "write_with_checksum": "General-purpose S3 buckets without a provider, Ceph RGW, Garage, MinIO, RustFS, SeaweedFS, Swift S3 API, or signed non-append CRC32C writes to S3 Express One Zone directory buckets",
         "write_with_if_match": true,
         "write_with_if_not_exists": true,
-        "write_with_resume_token": "General-purpose S3 buckets without a provider or MD5 configuration",
+        "write_with_resume_token": "When `checksum_algorithm` is not `md5`",
         "write_with_user_metadata": true
       },
       "limits": {
@@ -2157,6 +2159,7 @@
         "write_can_multi": "When `checksum_algorithm` is not `md5`",
         "write_with_if_match": true,
         "write_with_if_not_exists": true,
+        "write_with_resume_token": "When `checksum_algorithm` is not `md5`",
         "write_with_user_metadata": true
       },
       "limits": {

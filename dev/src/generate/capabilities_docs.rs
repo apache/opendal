@@ -343,9 +343,7 @@ fn parse_declaration(
                     }
                     (
                         "rust/services/s3/src/backend.rs",
-                        "write_with_checksum"
-                        | "list_with_resume_token"
-                        | "write_with_resume_token",
+                        "write_with_checksum" | "list_with_resume_token",
                         preset,
                     ) if preset != "s3" => None,
                     ("rust/services/s3/src/backend.rs", "file_and_dir_coexist", "s3") => {
@@ -670,12 +668,6 @@ fn describe_bool_condition(expr: &Expr, rel_path: &str) -> Result<String> {
                 }
                 if ident == "s3_write_can_multi" {
                     return Ok("When `checksum_algorithm` is not `md5`".to_string());
-                }
-                if ident == "s3_can_resume_write" {
-                    return Ok(
-                        "General-purpose S3 buckets without a provider or MD5 configuration"
-                            .to_string(),
-                    );
                 }
                 if ident == "s3_can_resume_list" {
                     return Ok("General-purpose S3 buckets without a provider".to_string());

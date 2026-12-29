@@ -1,55 +1,51 @@
 # Write resumption
 
-A stack with `write_with_resume_token` can reopen a pending upload in a new
-process. A checkpoint identifies the upload session. The service determines
-which bytes can be reused when a writer reopens it.
+A stack with `write_with_resume_token` can reopen an interrupted upload in
+another process. A `WriteResumeToken` is an opaque serializable checkpoint.
+`token.offset()` is the exact length of the contiguous prefix the writer has
+confirmed, starting at byte zero.
 
 ## Saving a checkpoint
 
-A fresh writer starts at position zero. Reading `resume_token` performs no
-I/O. It returns no token until the service starts an upload session. Small
-writes can complete in one request without producing a checkpoint. Buffering
-can delay session creation across several writes. Save the token when it
-becomes available, including after a failed write. An adapter that takes
-ownership of the writer can prevent the caller from observing that token.
+Reading a checkpoint performs no I/O. A fresh writer returns no token until
+it has enough state to reopen the upload. A session can have a checkpoint
+at offset zero. Small writes may finish in a single request without ever
+producing a checkpoint.
 
-The position counts accepted bytes, including buffered writes and copies.
-Append counts only bytes accepted by this handle. The position of a running
-writer can exceed the durable prefix.
+Save updated tokens as writes progress. A successful write can leave bytes
+buffered or in flight. Parts that finish out of order do not advance the
+offset across a gap. A failed write or close may still leave a usable
+checkpoint. Save it before dropping the writer or handing it to an adapter
+that takes ownership.
+
+Serialize and store the checkpoint privately with the source and destination
+identity using any `serde` format. Tokens can contain sensitive upload
+identifiers and grow with the number of parts. Do not construct or inspect
+the serialized fields directly, and use only checkpoints from a trusted
+source.
 
 ## Restarting a transfer
 
-1. Stop the original writer. Keep the source unchanged and use one writer at
-   a time. Reopen the same service, root and path with the saved token and
-   matching options, including metadata, conditions and checksum intent.
-   The caller remains responsible for matching options that the service
-   cannot verify.
-2. Opening the writer queries the service. The new position is the length of
-   the contiguous, reusable prefix starting at byte zero. A gap or a short
-   final part can require replaying bytes that reached the service.
-3. Seek the source to the **new** position and write the remaining bytes.
-   Close to commit, or abort to request cleanup. Either success clears the
-   checkpoint. Dropping the writer leaves cleanup to the service or caller.
+1. Stop the previous writer. Keep the source unchanged and use one writer
+   at a time. Deserialize the saved checkpoint and reopen the same service,
+   root and path with matching metadata, conditions and checksum intent.
+2. Opening validates the checkpoint locally. It never lists remote parts or
+   discovers bytes beyond the saved prefix. Replay the source starting at
+   `token.offset()`, even if later writes had succeeded. Chunk size and
+   concurrency can change within service limits.
+3. Close to commit the complete object, or abort to request cleanup.
+   Successful close or abort clears the writer's checkpoint. Discard saved
+   copies. Dropping a writer leaves cleanup to the service or caller.
 
-Treat tokens as sensitive opaque strings. The service owns their lifetime.
-An expired or missing session returns `NotFound` during open. If the previous
-commit outcome was uncertain, check the destination before starting over.
-Unsupported stacks return `Unsupported` for checkpoint access or resumption.
-Combining append with a token returns `ConfigInvalid`. Presigning a resumed
-write returns `Unsupported`.
+A checkpoint does not guarantee that the upload still exists. An expired
+or already committed upload can fail during subsequent I/O. If the outcome
+of an earlier commit is uncertain, verify the destination before retrying.
 
-## S3 multipart boundaries
+## Errors
 
-Set a nonzero chunk size when starting a transfer to reuse multiple parts.
-The S3 checkpoint records the effective size after applying service limits.
-Omit the chunk size on restart to restore it, or specify the same effective
-size. A conflicting size, including an explicit zero for a fixed-size upload,
-returns `ConfigInvalid`. S3 reuses consecutive parts starting at part 1 only
-while each part has exactly that size. Replay from the first gap or size
-mismatch, even if later parts have the expected size.
-
-With no initial chunk size or an explicit zero, write boundaries can vary.
-Only part 1 has a known source offset after repeated restarts. S3 reuses it
-if it meets the multipart minimum (5 MiB). Otherwise replay from byte zero.
-Keep the size omitted or zero on restart. The checkpoint also lets the
-caller reopen and abort the upload even when no part can be reused.
+- An invalid or incompatible checkpoint returns `ConfigInvalid`. OpenDAL does
+  not compare destination or options across handles; the caller is responsible
+  for matching the service, root, path and options.
+- Combining append and a checkpoint returns `ConfigInvalid`.
+- Unsupported stacks return `Unsupported` for checkpoint access or resumption.
+  One-shot writes and presigned writes reject checkpoints with `Unsupported`.

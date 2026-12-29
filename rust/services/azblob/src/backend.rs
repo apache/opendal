@@ -722,6 +722,7 @@ impl Service for AzblobBackend {
             .with_operation(Operation::Write));
         }
 
+        let token = args.resume_token().cloned();
         let w = AzblobWriter::new(
             self.core.clone(),
             ctx.clone(),
@@ -731,11 +732,10 @@ impl Service for AzblobBackend {
         let w = if args.append() {
             AzblobWriters::Two(oio::AppendWriter::new(w))
         } else {
-            AzblobWriters::One(oio::BlockWriter::new(
-                ctx.executor().clone(),
-                w,
-                args.concurrent(),
-            ))
+            AzblobWriters::One(
+                oio::BlockWriter::new(ctx.executor().clone(), w, args.concurrent())
+                    .with_resume(token.as_ref())?,
+            )
         };
 
         Ok(w)

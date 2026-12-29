@@ -508,9 +508,10 @@ async fn test_stat() {
 #[tokio::test]
 async fn write_resume_requires_support_and_conflicts_with_append() -> Result<()> {
     let op = Operator::new(services::Memory::default())?;
+    let token = WriteResumeToken::multipart("private", &[]);
     let err = op
         .writer_with("path")
-        .resume_token("private")
+        .resume_token(token.clone())
         .await
         .unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Unsupported);
@@ -518,14 +519,40 @@ async fn write_resume_requires_support_and_conflicts_with_append() -> Result<()>
         op.writer("path").await?.resume_token().unwrap_err().kind(),
         ErrorKind::Unsupported
     );
+    let reader = op.reader("source").await?;
+    let op = new_test_operator(
+        Capability::new()
+            .with_write(true)
+            .with_write_with_resume_token(true),
+    );
+    for (append, expected) in [
+        (false, ErrorKind::Unsupported),
+        (true, ErrorKind::ConfigInvalid),
+    ] {
+        let options = options::WriteOptions {
+            resume_token: Some(token.clone()),
+            append,
+            ..Default::default()
+        };
+        for input in [
+            WriteInput::from_buffer("data"),
+            WriteInput::from_reader(reader.clone(), 0..4),
+        ] {
+            let err = op
+                .write_options("path", input, options.clone())
+                .await
+                .unwrap_err();
+            assert_eq!(err.kind(), expected);
+            assert!(!format!("{err:?}").contains("private"));
+        }
+    }
     let err = op
-        .write_with("path", "data")
+        .writer_with("path")
         .append(true)
-        .resume_token("private")
+        .resume_token(token)
         .await
         .unwrap_err();
     assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
-    assert!(!format!("{err:?}").contains("private"));
     Ok(())
 }
 

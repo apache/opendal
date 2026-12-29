@@ -19,6 +19,9 @@ mod input;
 pub use input::WriteInput;
 pub(crate) use input::WriteInputInner;
 
+mod resume;
+pub use resume::WriteResumeToken;
+
 mod writer;
 pub use writer::Writer;
 

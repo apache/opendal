@@ -85,8 +85,9 @@ impl Service for CompleteService {
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
         let append = args.append();
+        let size = args.resume_token().map_or(0, WriteResumeToken::offset);
         let w = self.inner.write(ctx, path, args)?;
-        Ok(CompleteWriter::new(w, append))
+        Ok(CompleteWriter::new(w, append, size))
     }
 
     fn copy(
@@ -481,10 +482,10 @@ struct CompleteWriter {
 }
 
 impl CompleteWriter {
-    fn new(inner: oio::Writer, append: bool) -> CompleteWriter {
+    fn new(inner: oio::Writer, append: bool, size: u64) -> CompleteWriter {
         CompleteWriter {
             append,
-            size: 0,
+            size,
             state: State::Open(inner),
         }
     }
@@ -555,22 +556,11 @@ impl Drop for CompleteWriter {
 }
 
 impl oio::Write for CompleteWriter {
-    fn resume_token(&self) -> Result<Option<String>> {
+    fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
         match &self.state {
             State::Open(w) | State::Written(w) | State::Failed(w) => w.resume_token(),
             State::Closed => Ok(None),
         }
-    }
-
-    async fn resume(&mut self) -> Result<u64> {
-        let State::Open(w) = &mut self.state else {
-            return Err(Error::new(
-                ErrorKind::Unexpected,
-                "writer is no longer open",
-            ));
-        };
-        self.size = w.resume().await?;
-        Ok(self.size)
     }
 
     async fn write(&mut self, bs: Buffer) -> Result<()> {
@@ -1004,7 +994,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_writer_copy_from_error_can_be_aborted() {
-        let mut writer = CompleteWriter::new(Box::new(UnsupportedCopyWriter), false);
+        let mut writer = CompleteWriter::new(Box::new(UnsupportedCopyWriter), false, 0);
 
         let err = writer
             .copy_from("source", OpRead::new(), BytesRange::new(0, Some(8)))
@@ -1022,6 +1012,7 @@ mod tests {
         let mut writer = CompleteWriter::new(
             Box::new(MockWriter::new(MetadataBuilder::unknown().build())),
             false,
+            0,
         );
         writer.write(Buffer::from("abc")).await?;
         writer.close().await?;
@@ -1038,7 +1029,7 @@ mod tests {
     async fn test_writer_failed_close_keeps_writer_for_retry() -> Result<()> {
         let mut inner = MockWriter::new(MetadataBuilder::unknown().build());
         inner.close_failures = 1;
-        let mut writer = CompleteWriter::new(Box::new(inner), false);
+        let mut writer = CompleteWriter::new(Box::new(inner), false, 0);
         writer.write(Buffer::from("abc")).await?;
 
         let err = writer.close().await.expect_err("first close must fail");
@@ -1057,7 +1048,7 @@ mod tests {
     async fn test_writer_records_failure_until_closed_or_aborted() -> Result<()> {
         let mut inner = MockWriter::new(MetadataBuilder::unknown().build());
         inner.write_failures = 1;
-        let mut writer = CompleteWriter::new(Box::new(inner), false);
+        let mut writer = CompleteWriter::new(Box::new(inner), false, 0);
 
         assert!(writer.write(Buffer::from("abc")).await.is_err());
         assert!(matches!(writer.state, State::Failed(_)));
@@ -1074,7 +1065,7 @@ mod tests {
     #[tokio::test]
     async fn test_writer_promotes_unknown_metadata_with_written_size() -> Result<()> {
         let inner = MockWriter::new(MetadataBuilder::unknown().build());
-        let mut writer = CompleteWriter::new(Box::new(inner), false);
+        let mut writer = CompleteWriter::new(Box::new(inner), false, 0);
         writer.write(Buffer::from("abc")).await?;
 
         let metadata = writer.close().await?;
@@ -1086,7 +1077,7 @@ mod tests {
     #[tokio::test]
     async fn test_writer_preserves_explicit_empty_file_length() -> Result<()> {
         let inner = MockWriter::new(MetadataBuilder::file(0).build());
-        let mut writer = CompleteWriter::new(Box::new(inner), false);
+        let mut writer = CompleteWriter::new(Box::new(inner), false, 0);
 
         let metadata = writer.close().await?;
         assert!(metadata.is_file());
@@ -1097,7 +1088,7 @@ mod tests {
     #[tokio::test]
     async fn test_writer_rejects_explicit_zero_after_writing() {
         let inner = MockWriter::new(MetadataBuilder::file(0).build());
-        let mut writer = CompleteWriter::new(Box::new(inner), false);
+        let mut writer = CompleteWriter::new(Box::new(inner), false, 0);
         writer.write(Buffer::from("a")).await.unwrap();
 
         let err = writer
@@ -1110,7 +1101,7 @@ mod tests {
     #[tokio::test]
     async fn test_append_requires_final_content_length() {
         let inner = MockWriter::new(MetadataBuilder::unknown().build());
-        let mut writer = CompleteWriter::new(Box::new(inner), true);
+        let mut writer = CompleteWriter::new(Box::new(inner), true, 0);
         writer.write(Buffer::from("a")).await.unwrap();
 
         let err = writer

@@ -589,25 +589,6 @@ impl AzblobCore {
         self.send(ctx, req).await
     }
 
-    pub async fn azblob_get_uncommitted_blocks(
-        &self,
-        ctx: &OperationContext,
-        path: &str,
-    ) -> Result<Response<Buffer>> {
-        let url = QueryPairsWriter::new(&self.build_path_url(path))
-            .push("comp", "blocklist")
-            .push("blocklisttype", "uncommitted")
-            .finish();
-        let req = self
-            .insert_sse_headers(Request::get(&url))
-            .extension(Operation::Write)
-            .extension(ServiceOperation("GetBlockList"))
-            .body(Buffer::new())
-            .map_err(new_request_build_error)?;
-        let req = self.sign(ctx, req).await?;
-        self.send(ctx, req).await
-    }
-
     pub fn azblob_put_block_request(
         &self,
         path: &str,
@@ -814,16 +795,19 @@ impl AzblobCore {
             req = req.header(IF_MATCH, v);
         }
 
-        let content = quick_xml::se::to_string(&PutBlockListRequest {
-            latest: block_ids
-                .into_iter()
-                .map(|block_id| {
-                    let encoded_block_id: String = BASE64_STANDARD.encode(block_id.as_bytes());
-                    encoded_block_id
-                })
-                .collect(),
-        })
-        .map_err(new_xml_serialize_error)?;
+        let ids = block_ids
+            .into_iter()
+            .map(|id| BASE64_STANDARD.encode(id.as_bytes()))
+            .collect();
+        // Latest also matches committed blocks. Replaying a stale checkpoint
+        // could otherwise replace the completed blob with just its prefix.
+        let mut blocks = PutBlockListRequest::default();
+        if args.resume_token().is_some() {
+            blocks.uncommitted = ids;
+        } else {
+            blocks.latest = ids;
+        }
+        let content = quick_xml::se::to_string(&blocks).map_err(new_xml_serialize_error)?;
 
         req = req.header(CONTENT_LENGTH, content.len());
 
@@ -872,6 +856,7 @@ impl AzblobCore {
                 .into_iter()
                 .map(|block_id| BASE64_STANDARD.encode(block_id.as_bytes()))
                 .collect(),
+            ..Default::default()
         })
         .map_err(new_xml_serialize_error)?;
 
@@ -1128,6 +1113,7 @@ impl AzblobCore {
 #[serde(default, rename = "BlockList", rename_all = "PascalCase")]
 pub struct PutBlockListRequest {
     pub latest: Vec<String>,
+    pub uncommitted: Vec<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -1821,6 +1807,7 @@ mod tests {
     fn test_serialize_put_block_list_request() {
         let req = PutBlockListRequest {
             latest: vec!["1".to_string(), "2".to_string(), "3".to_string()],
+            ..Default::default()
         };
 
         let actual = quick_xml::se::to_string(&req).expect("must succeed");
@@ -2020,7 +2007,7 @@ pub(crate) fn parse_error_with_code(
             parts.extensions.remove::<http::Uri>();
             "ListBlobs failed with a continuation marker".to_string()
         }
-        "PutBlock" | "PutBlockList" | "GetBlockList" => {
+        "PutBlock" | "PutBlockList" => {
             parts.extensions.remove::<http::Uri>();
             format!("{} failed ({})", ctx.service_operation.0, parts.status)
         }

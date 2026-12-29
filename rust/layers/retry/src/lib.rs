@@ -1219,18 +1219,8 @@ impl<R: oio::Write, I: RetryInterceptor> oio::Write for RetryWrapper<R, I> {
         }
     }
 
-    fn resume_token(&self) -> Result<Option<String>> {
+    fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
         self.inner.resume_token()
-    }
-
-    async fn resume(&mut self) -> Result<u64> {
-        let mut retry = self.policy.retry_loop(RetryOperation::Write);
-        loop {
-            match self.inner.resume().await {
-                Ok(offset) => return Ok(offset),
-                Err(err) => retry.sleep_or_fail(&self.executor, err).await?,
-            }
-        }
     }
 
     async fn write_source(
@@ -1649,8 +1639,11 @@ mod tests {
             })
         }
 
-        fn write(&self, _ctx: &OperationContext, _: &str, _: OpWrite) -> Result<Self::Writer> {
-            Ok(MockWriter::default())
+        fn write(&self, _ctx: &OperationContext, _: &str, args: OpWrite) -> Result<Self::Writer> {
+            Ok(MockWriter {
+                token: args.resume_token().cloned(),
+                ..Default::default()
+            })
         }
 
         fn list(&self, _ctx: &OperationContext, path: &str, _: OpList) -> Result<Self::Lister> {
@@ -1723,28 +1716,30 @@ mod tests {
 
     #[derive(Debug, Clone, Default)]
     struct MockWriter {
-        attempts: usize,
+        token: Option<WriteResumeToken>,
+        writes: usize,
+        closes: usize,
     }
 
     impl oio::Write for MockWriter {
-        fn resume_token(&self) -> Result<Option<String>> {
-            Ok(Some("checkpoint".to_string()))
-        }
-
-        async fn resume(&mut self) -> Result<u64> {
-            self.attempts += 1;
-            match self.attempts {
-                1 => Err(Error::new(ErrorKind::RateLimited, "retry listing parts").set_temporary()),
-                2 => Ok(42),
-                _ => panic!("reconciliation retried after success"),
-            }
+        fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
+            Ok(self.token.clone())
         }
 
         async fn write(&mut self, _: Buffer) -> Result<()> {
+            self.writes += 1;
+            if self.token.is_some() && self.writes == 1 {
+                return Err(Error::new(ErrorKind::RateLimited, "retry write").set_temporary());
+            }
             Ok(())
         }
 
         async fn close(&mut self) -> Result<Metadata> {
+            self.closes += 1;
+            if self.token.is_some() && self.closes == 2 {
+                assert_eq!(self.writes, 2);
+                return Ok(MetadataBuilder::file(45).build());
+            }
             Err(Error::new(ErrorKind::Unexpected, "always close failed").set_temporary())
         }
 
@@ -1947,7 +1942,48 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn retry_resume_recovers_the_offset_before_returning_the_writer() -> Result<()> {
+    async fn retry_forwards_checkpoint_and_retries_resumed_write_and_close() -> Result<()> {
+        use opendal_core::raw::oio::Write;
+
+        struct StubMultipart;
+        impl oio::MultipartWrite for StubMultipart {
+            fn can_resume(&self) -> bool {
+                true
+            }
+            async fn write_once(&self, _: u64, _: Buffer) -> Result<Metadata> {
+                unreachable!()
+            }
+            async fn initiate_part(&self) -> Result<String> {
+                Ok("upload".into())
+            }
+            async fn write_part(
+                &self,
+                _: &str,
+                part_number: usize,
+                size: u64,
+                _: Buffer,
+            ) -> Result<oio::MultipartPart> {
+                Ok(oio::MultipartPart {
+                    part_number,
+                    etag: "etag".into(),
+                    checksum: None,
+                    size: Some(size),
+                })
+            }
+            async fn complete_part(&self, _: &str, _: &[oio::MultipartPart]) -> Result<Metadata> {
+                unreachable!()
+            }
+            async fn abort_part(&self, _: &str) -> Result<()> {
+                Ok(())
+            }
+        }
+
+        let mut seed = oio::MultipartWriter::new(Executor::default(), StubMultipart, 1);
+        seed.write(Buffer::from(vec![0; 42])).await?;
+        seed.write(Buffer::from("x")).await?;
+        let token = seed.resume_token()?.unwrap();
+        assert_eq!(token.offset(), 42);
+
         let op = test_operator(MockBuilder::default())?
             .layer(
                 RetryLayer::new()
@@ -1955,12 +1991,11 @@ mod tests {
                     .with_max_times(1),
             )
             .layer(LoggingLayer::default());
-        let mut writer = op.writer_with("target").resume_token("checkpoint").await?;
-        assert_eq!(writer.position(), 42);
-        assert_eq!(writer.resume_token()?.as_deref(), Some("checkpoint"));
+        let mut writer = op.writer_with("target").resume_token(token.clone()).await?;
+        assert_eq!(writer.resume_token()?, Some(token));
         writer.write("abc").await?;
-        assert_eq!(writer.position(), 45);
-        writer.abort().await
+        assert_eq!(writer.close().await?.content_length(), 45);
+        Ok(())
     }
 
     #[tokio::test]

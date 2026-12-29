@@ -61,17 +61,10 @@ impl<ONE: oio::ReadStream, TWO: oio::ReadStream> oio::ReadStream for TwoWays<ONE
 }
 
 impl<ONE: oio::Write, TWO: oio::Write> oio::Write for TwoWays<ONE, TWO> {
-    fn resume_token(&self) -> Result<Option<String>> {
+    fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
         match self {
             Self::One(v) => v.resume_token(),
             Self::Two(v) => v.resume_token(),
-        }
-    }
-
-    async fn resume(&mut self) -> Result<u64> {
-        match self {
-            Self::One(v) => v.resume().await,
-            Self::Two(v) => v.resume().await,
         }
     }
 
@@ -181,19 +174,11 @@ impl<ONE: oio::ReadStream, TWO: oio::ReadStream, THREE: oio::ReadStream> oio::Re
 impl<ONE: oio::Write, TWO: oio::Write, THREE: oio::Write> oio::Write
     for ThreeWays<ONE, TWO, THREE>
 {
-    fn resume_token(&self) -> Result<Option<String>> {
+    fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
         match self {
             Self::One(v) => v.resume_token(),
             Self::Two(v) => v.resume_token(),
             Self::Three(v) => v.resume_token(),
-        }
-    }
-
-    async fn resume(&mut self) -> Result<u64> {
-        match self {
-            Self::One(v) => v.resume().await,
-            Self::Two(v) => v.resume().await,
-            Self::Three(v) => v.resume().await,
         }
     }
 

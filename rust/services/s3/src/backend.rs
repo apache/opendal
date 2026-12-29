@@ -28,8 +28,6 @@ use http::HeaderValue;
 use http::StatusCode;
 use log::debug;
 use log::warn;
-use md5::Digest;
-use md5::Md5;
 use reqsign_aws_v4::Credential;
 use reqsign_aws_v4::DefaultCredentialProvider;
 use reqsign_aws_v4::ECSCredentialProvider;
@@ -415,8 +413,7 @@ impl S3Builder {
     pub fn server_side_encryption_with_customer_key(mut self, algorithm: &str, key: &[u8]) -> Self {
         self.config.server_side_encryption_customer_algorithm = Some(algorithm.to_string());
         self.config.server_side_encryption_customer_key = Some(BASE64_STANDARD.encode(key));
-        let key_md5 = Md5::digest(key);
-        self.config.server_side_encryption_customer_key_md5 = Some(BASE64_STANDARD.encode(key_md5));
+        self.config.server_side_encryption_customer_key_md5 = Some(format_content_md5(key));
         self
     }
 
@@ -5677,5 +5674,33 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.kind(), reqsign_core::ErrorKind::CredentialInvalid);
         assert!(!script.marker_path.exists());
+    }
+
+    #[test]
+    fn test_server_side_encryption_with_customer_key() {
+        let key: Vec<u8> = (0u8..32).collect();
+        let builder = S3Builder::default().server_side_encryption_with_customer_key("AES256", &key);
+
+        assert_eq!(
+            builder
+                .config
+                .server_side_encryption_customer_algorithm
+                .as_deref(),
+            Some("AES256")
+        );
+        assert_eq!(
+            builder
+                .config
+                .server_side_encryption_customer_key
+                .as_deref(),
+            Some("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=")
+        );
+        assert_eq!(
+            builder
+                .config
+                .server_side_encryption_customer_key_md5
+                .as_deref(),
+            Some("tP/LI3N87DFaSk0aoqYgzg==")
+        );
     }
 }

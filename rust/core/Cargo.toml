@@ -92,7 +92,6 @@ futures = { workspace = true, features = ["std", "async-await"] }
 http = { workspace = true }
 jiff = { version = "1.0.1", features = ["serde"] }
 log = { workspace = true }
-md-5 = "0.11.0"
 percent-encoding = "2"
 quick-xml = { workspace = true, features = ["serialize", "overlapped-lists"] }
 reqsign = { version = "0.21.0", default-features = false, optional = true }

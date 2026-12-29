@@ -32,10 +32,7 @@ public sealed class PresignBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task PresignBehavior_ReadWriteStatDelete_AreGeneratedWhenSupported()
     {
-        if (!IsEnabled)
-        {
-            return;
-        }
+        Require(c => c.PresignRead || c.PresignWrite || c.PresignStat || c.PresignDelete);
 
         var path = NewPath("presign");
         var expire = TimeSpan.FromMinutes(10);

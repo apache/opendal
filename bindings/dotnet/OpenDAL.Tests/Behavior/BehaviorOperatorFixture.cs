@@ -29,18 +29,16 @@ public sealed class BehaviorOperatorFixture : IDisposable
     private readonly Capability capabilityBeforeOverrides;
     private readonly Capability capability;
 
-    public string? Scheme { get; }
-
     public BehaviorOperatorFixture()
     {
-        Scheme = Environment.GetEnvironmentVariable("OPENDAL_TEST");
-        if (string.IsNullOrWhiteSpace(Scheme))
+        var service = BehaviorSetup.Value("OPENDAL_TEST");
+        if (string.IsNullOrWhiteSpace(service))
         {
             return;
         }
 
-        var scheme = Scheme.ToLowerInvariant().Replace('_', '-');
-        var options = BuildConfigFromEnvironment(Scheme);
+        var scheme = service.ToLowerInvariant().Replace('_', '-');
+        var options = BuildConfigFromEnvironment(service);
 
         // Align with other bindings: isolate behavior tests with random roots by default.
         if (!IsRandomRootDisabled())
@@ -51,12 +49,14 @@ public sealed class BehaviorOperatorFixture : IDisposable
             options["root"] = BuildRandomRoot(baseRoot);
         }
 
-        op = new Operator(scheme, options).WithLayer(new RetryLayer());
+        using var storage = new Operator(scheme, options);
+        op = storage.WithLayer(new RetryLayer());
         capabilityBeforeOverrides = op.Info.Capability;
-        var capabilityOverrides = Environment.GetEnvironmentVariable(CapabilityOverridesEnv);
+        var capabilityOverrides = BehaviorSetup.Value(CapabilityOverridesEnv);
         if (!string.IsNullOrWhiteSpace(capabilityOverrides))
         {
-            op = op.WithLayer(new CapabilityOverrideLayer(capabilityOverrides));
+            using var beforeOverrides = op;
+            op = beforeOverrides.WithLayer(new CapabilityOverrideLayer(capabilityOverrides));
         }
 
         capability = op.Info.Capability;
@@ -78,14 +78,14 @@ public sealed class BehaviorOperatorFixture : IDisposable
     private static Dictionary<string, string> BuildConfigFromEnvironment(string service)
     {
         var variables = Environment.GetEnvironmentVariables();
-        var prefix = $"opendal_{service.ToLowerInvariant()}_";
+        var prefix = $"opendal_{service.ToLowerInvariant().Replace('-', '_')}_";
         var config = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (DictionaryEntry entry in variables)
         {
             var key = entry.Key?.ToString();
             var value = entry.Value?.ToString();
-            if (string.IsNullOrWhiteSpace(key) || value is null)
+            if (string.IsNullOrWhiteSpace(key) || value is null or BehaviorSetup.Unset)
             {
                 continue;
             }
@@ -105,7 +105,7 @@ public sealed class BehaviorOperatorFixture : IDisposable
     private static bool IsRandomRootDisabled()
     {
         return string.Equals(
-            Environment.GetEnvironmentVariable("OPENDAL_DISABLE_RANDOM_ROOT"),
+            BehaviorSetup.Value("OPENDAL_DISABLE_RANDOM_ROOT"),
             "true",
             StringComparison.OrdinalIgnoreCase);
     }

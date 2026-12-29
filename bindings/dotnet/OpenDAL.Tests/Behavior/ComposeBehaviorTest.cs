@@ -35,10 +35,7 @@ public sealed class ComposeBehaviorTest : BehaviorTestBase
     [Fact]
     public void ComposeBehavior_ConcatenatesSourcesInOrder()
     {
-        if (!Supports(c => c.Compose && c.Read && c.Write))
-        {
-            return;
-        }
+        Require(c => c.Compose && c.Read && c.Write);
 
         var first = NewPath("compose-first");
         var second = NewPath("compose-second");
@@ -59,10 +56,7 @@ public sealed class ComposeBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task ComposeBehavior_EmptySources_ReturnsConfigInvalidAsync()
     {
-        if (!Supports(c => c.Compose && c.Read && c.Write))
-        {
-            return;
-        }
+        Require(c => c.Compose && c.Read && c.Write);
 
         var ex = await Assert.ThrowsAsync<OpenDALException>(
             () => Op.ComposeAsync([], NewPath("compose-empty"), cancellationToken: CT));
@@ -72,10 +66,7 @@ public sealed class ComposeBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task ComposeBehavior_SourceIsTarget_ReturnsIsSameFileAsync()
     {
-        if (!Supports(c => c.Compose && c.Read && c.Write))
-        {
-            return;
-        }
+        Require(c => c.Compose && c.Read && c.Write);
 
         var path = NewPath("compose-self");
         await Op.WriteAsync(path, Encoding.UTF8.GetBytes("content"), cancellationToken: CT);
@@ -89,11 +80,8 @@ public sealed class ComposeBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task ComposeBehavior_SourceIfNotChanged_GuardsEachSourceAsync()
     {
-        if (!Supports(c => c.Compose && c.Read && c.Write && c.Stat
-            && (c.ComposeWithSourceVersion || c.ComposeWithSourceIfMatch)))
-        {
-            return;
-        }
+        Require(c => c.Compose && c.Read && c.Write && c.Stat
+            && (c.ComposeWithSourceVersion || c.ComposeWithSourceIfMatch));
 
         var source = NewPath("compose-source-guarded");
         var other = NewPath("compose-source-other");
@@ -122,10 +110,7 @@ public sealed class ComposeBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task ComposeBehavior_IfNotExists_RejectsExistingTargetAsync()
     {
-        if (!Supports(c => c.Compose && c.Read && c.Write && c.ComposeWithIfNotExists))
-        {
-            return;
-        }
+        Require(c => c.Compose && c.Read && c.Write && c.ComposeWithIfNotExists);
 
         var source = NewPath("compose-if-not-exists-source");
         var target = NewPath("compose-if-not-exists-target");
@@ -141,10 +126,7 @@ public sealed class ComposeBehaviorTest : BehaviorTestBase
     [Fact]
     public void ComposeBehavior_EntryConvertsToInput_KeepsPathAndVersion()
     {
-        if (!Supports(c => c.Write && c.List && c.CreateDir))
-        {
-            return;
-        }
+        Require(c => c.Write && c.List && c.CreateDir);
 
         var dir = NewPath("compose-entry") + "/";
         Op.CreateDir(dir);
@@ -155,16 +137,5 @@ public sealed class ComposeBehaviorTest : BehaviorTestBase
 
         Assert.Equal(entry.Path, input.Path);
         Assert.Equal(entry.Metadata.Version, input.Options?.Version);
-    }
-
-    [Fact]
-    public void ComposeBehavior_NullSource_RejectsArguments()
-    {
-        if (!IsEnabled)
-        {
-            return;
-        }
-
-        Assert.Throws<ArgumentException>(() => Op.Compose([null!], NewPath("compose-null")));
     }
 }

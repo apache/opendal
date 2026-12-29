@@ -1,5 +1,16 @@
 # Unreleased
 
+## Write checksum verification
+
+Set `WriteOptions.Checksum` to `WriteChecksum.Any` for native verification,
+`WriteChecksum.Algorithm("crc32c")` for full-file verification, or
+`WriteChecksum.Expected("crc32c", digest)` to require a particular digest
+before commit. `WriteChecksum.Expected` also accepts a non-null
+`Metadata.Checksum` tuple. The option defaults to `null`.
+
+Rebuild and deploy the managed assembly and native library together because
+the native write options layout now includes checksum fields.
+
 ## Consolidate S3 providers
 
 Use the `s3` scheme and `S3ServiceConfig` with `Provider` in place of the

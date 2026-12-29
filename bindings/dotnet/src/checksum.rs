@@ -19,9 +19,10 @@
 
 use std::ffi::c_char;
 
-use opendal::{Checksum, ChecksumAlgo};
+use opendal::{Checksum, ChecksumAlgo, WriteChecksum};
 
 use crate::error::OpenDALError;
+use crate::options::OpendalWriteOptions;
 use crate::utils::{config_invalid_error, into_string_ptr, release_c_string, require_cstr};
 
 const ALGORITHMS: &[(&str, ChecksumAlgo)] = &[
@@ -71,6 +72,40 @@ pub(crate) unsafe fn release_parts(
     *len = 0;
 }
 
+fn parse_algorithm(algorithm: *const c_char) -> Result<ChecksumAlgo, OpenDALError> {
+    let name = require_cstr(algorithm, "checksum algorithm")?;
+    ALGORITHMS
+        .iter()
+        .find_map(|&(listed, algo)| (listed == name).then_some(algo))
+        .ok_or_else(|| config_invalid_error("unknown checksum algorithm"))
+}
+
+pub(crate) fn write_checksum(
+    options: &OpendalWriteOptions,
+) -> Result<Option<WriteChecksum>, OpenDALError> {
+    match options.checksum_kind {
+        0 => Ok(None),
+        1 => Ok(Some(WriteChecksum::Any)),
+        2 => Ok(Some(WriteChecksum::Algo(parse_algorithm(
+            options.checksum_algorithm,
+        )?))),
+        3 => {
+            // Copy the caller's digest before async dispatch, including an
+            // empty digest so core can reject it as an invalid expectation.
+            let checksum = unsafe {
+                borrowed_parts(
+                    1,
+                    options.checksum_algorithm,
+                    options.checksum_value,
+                    options.checksum_len,
+                )
+            }?;
+            Ok(checksum.map(WriteChecksum::Expected))
+        }
+        _ => Err(config_invalid_error("unknown write checksum intent")),
+    }
+}
+
 /// Copy a checksum whose pointers are borrowed from managed options.
 ///
 /// # Safety
@@ -86,11 +121,7 @@ pub(crate) unsafe fn borrowed_parts(
     if has_value == 0 {
         return Ok(None);
     }
-    let name = require_cstr(algorithm, "checksum algorithm")?;
-    let algo = ALGORITHMS
-        .iter()
-        .find_map(|&(listed, algo)| (listed == name).then_some(algo))
-        .ok_or_else(|| config_invalid_error("unknown checksum algorithm"))?;
+    let algo = parse_algorithm(algorithm)?;
     if len > isize::MAX as usize || (len > 0 && value.is_null()) {
         return Err(config_invalid_error("invalid checksum byte buffer"));
     }
@@ -106,7 +137,56 @@ pub(crate) unsafe fn borrowed_parts(
 mod tests {
     use super::*;
     use crate::metadata::{OpendalMetadata, metadata_release_fields};
+    use crate::options::read_options;
     use opendal::MetadataBuilder;
+    use std::ffi::CString;
+
+    #[test]
+    fn write_options_preserve_checksum_intents_and_copy_the_digest() {
+        let mut native = OpendalWriteOptions::default();
+        assert_eq!(read_options(&native).unwrap().checksum, None);
+        native.checksum_kind = 1;
+        assert_eq!(
+            read_options(&native).unwrap().checksum,
+            Some(WriteChecksum::Any)
+        );
+
+        for &(name, algo) in ALGORITHMS {
+            let name = CString::new(name).unwrap();
+            let mut native = OpendalWriteOptions {
+                checksum_kind: 2,
+                checksum_algorithm: name.as_ptr(),
+                ..Default::default()
+            };
+            assert_eq!(
+                read_options(&native).unwrap().checksum,
+                Some(WriteChecksum::Algo(algo))
+            );
+
+            let mut digest = vec![0xa5; algo.digest_len()];
+            native.checksum_kind = 3;
+            native.checksum_value = digest.as_ptr();
+            native.checksum_len = digest.len();
+            let options = read_options(&native).unwrap();
+            digest.fill(0);
+            assert_eq!(
+                options.checksum,
+                Some(WriteChecksum::Expected(Checksum::new(
+                    algo,
+                    vec![0xa5; algo.digest_len()]
+                )))
+            );
+        }
+    }
+
+    #[test]
+    fn write_options_reject_an_unknown_checksum_intent() {
+        let native = OpendalWriteOptions {
+            checksum_kind: u8::MAX,
+            ..Default::default()
+        };
+        assert!(read_options(&native).is_err());
+    }
 
     #[test]
     fn metadata_checksum_roundtrips_every_algorithm_and_owns_the_digest() {

@@ -86,12 +86,12 @@ func testDeleteWithIfNotChanged(ctx context.Context, assert *require.Assertions,
 		assert.Error(err)
 		assert.Equal(opendal.CodeConfigInvalid, assertErrorCode(err))
 		assert.True(op.IsExist(ctx, path))
-		return
+	} else {
+		assert.NoError(err)
+		err = op.Delete(ctx, path, condition)
+		assert.Error(err)
+		assert.Equal(opendal.CodeConditionNotMatch, assertErrorCode(err))
 	}
-	assert.NoError(err)
-	err = op.Delete(ctx, path, condition)
-	assert.Error(err)
-	assert.Equal(opendal.CodeConditionNotMatch, assertErrorCode(err))
 }
 
 func testDeleteEmptyDir(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {

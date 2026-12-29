@@ -28,8 +28,16 @@ deleter.Close();
 
 Keep using `op.Remove(path)` for one object. To delete a directory and its
 contents, pass `opendal::DeleteOptions` with `recursive = true` to
-`op.Remove("logs/", options)`. Keep the trailing slash to limit deletion to
-that directory. On prefix-based services, `"logs"` can also match `"logs-old/"`.
+`op.Remove("logs/", options)`.
+
+Recursive deletion of `"logs"` now removes the exact entry and the `"logs/"` tree.
+Use `"logs/"` to keep a coexisting file `"logs"`. Both forms preserve `"logs-old/"`.
+Clearing `"/"` requires list access and preserves the configured root.
+
+For literal prefix cleanup, collect matching paths from a recursive listing.
+Delete files first, then directories deepest first, waiting for each level to
+finish. Skip the root and pass paths without version IDs to avoid permanently
+deleting specific versions.
 
 ## Remove the unused read gap
 
@@ -73,12 +81,32 @@ a same-path copy. Check `Capability::copy_with_replace_metadata` first.
 The new boolean is the last member of `CopyOptions`. Add a seventh name to
 structured bindings that decompose this type, or use named member access.
 
+## Full-file checksums on `opendal::Metadata`
+
+`Metadata::Checksum()` returns a const reference to the new `checksum` member.
+When the service reports a full-file checksum, `checksum->algorithm` gives
+the algorithm name and `checksum->digest` holds the raw bytes. Otherwise the
+member is `std::nullopt`. `ContentMd5()` continues to expose the separate
+Content-MD5 string.
+
+```cpp
+const auto metadata = op.Stat("file");
+if (const auto& checksum = metadata.Checksum()) {
+  // Compare checksum->algorithm and checksum->digest with the manifest.
+}
+```
+
+`checksum` follows `user_metadata`. Existing C++17 positional initializers
+keep their meaning. Add a final name to 14-name structured bindings or use
+named accessors. Rebuild all C++ objects with matching headers and libraries.
+The layout change also affects `ComposeOptions`, `ComposeSourceOptions` and
+`ComposeSource`, which contain `Metadata` by value.
+
 ## `opendal::Metadata` gains `content_language` and `user_metadata`
 
 `opendal::Metadata` is now generated from core and gains `content_language`
 (`ContentLanguage()`) and `user_metadata` (`UserMetadata()`, a
-`std::optional<std::unordered_map<std::string, std::string>>`). Core's
-`checksum` is not exposed yet.
+`std::optional<std::unordered_map<std::string, std::string>>`).
 
 The 12 members that existed before (`type` through `is_deleted`) keep their
 names, types, default values, and declaration order, so a C++17 positional
@@ -87,17 +115,5 @@ keeps its meaning. New members are appended after `is_deleted` and default to
 `std::nullopt`, so a positional initializer of all 12 existing members still
 compiles cleanly with `-Wextra -Werror`.
 
-A structured binding decomposes `opendal::Metadata` into all of its members, so
-a binding with 12 names, such as `const auto& [m1, m2, ..., m12] = metadata;`,
-no longer compiles in C++17 or C++20.
-
-The object layout changed. `sizeof(opendal::Metadata)` grew from 320 to 424
-bytes on Linux x86-64 with GCC 13, and from 264 to 344 bytes on macOS arm64
-with Apple clang. The offsets of the existing members did not change.
-
-**Migration:**
-
-Rebuild every C++ object that includes OpenDAL headers against the headers and
-library from the same OpenDAL source version. Replace a structured binding of
-`opendal::Metadata` with reads of the members you need by name or through
-their accessors, or add two names for `content_language` and `user_metadata`.
+If you previously used 12-name structured bindings, add names for
+`content_language`, `user_metadata` and `checksum`, in that order.

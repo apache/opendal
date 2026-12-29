@@ -52,8 +52,16 @@ See the [TiKV migration guide](https://github.com/apache/opendal/blob/main/rust/
 
 On `Operator` and `AsyncOperator`, replace `op.removeAll(path)` with
 `op.delete(path, DeleteOptions.builder().recursive(true).build())`.
-Keep the original path, including any trailing slash. Deletion remains
-non-recursive by default.
+Deletion remains non-recursive by default.
+
+Recursive deletion of `"a"` now removes the exact entry and the `"a/"` tree.
+Use `"a/"` to keep a coexisting file `"a"`. Both forms preserve `"ab/"`.
+Clearing `"/"` requires list access and preserves the configured root.
+
+For literal prefix cleanup, collect matching paths from a recursive listing.
+Delete files first, then directories deepest first, waiting for each level to
+finish. Skip the root and pass paths without version IDs to avoid permanently
+deleting specific versions.
 
 ## Native monoiofs service removal
 

@@ -945,7 +945,7 @@ impl HfCore {
         lfs_files: Vec<LfsFile>,
         deleted_files: Vec<DeletedFile>,
         deleted_folders: Vec<DeletedFolder>,
-    ) -> Result<CommitResponse> {
+    ) -> Result<()> {
         let url = self.repo.git_commit_url(&self.endpoint);
 
         let payload = MixedCommitPayload {
@@ -968,6 +968,18 @@ impl HfCore {
         let resp = self.send(ctx, req).await?;
         if !resp.status().is_success() {
             let (parts, _) = resp.into_parts();
+            // Repository and revision errors also return 404.
+            if parts.status == StatusCode::NOT_FOUND
+                && parts
+                    .headers
+                    .get("x-error-code")
+                    .is_some_and(|code| code == "EntryNotFound")
+                && payload.files.is_empty()
+                && payload.lfs_files.is_empty()
+                && payload.deleted_files.len() + payload.deleted_folders.len() == 1
+            {
+                return Ok(());
+            }
             return Err(parse_error(
                 ErrorContext::new(ServiceOperation("CommitGit")),
                 parts,
@@ -975,7 +987,9 @@ impl HfCore {
         }
         let (_, mut body) = resp.into_parts();
         let buffer = body.to_buffer().await?;
-        serde_json::from_reader(buffer.reader()).map_err(new_json_deserialize_error)
+        serde_json::from_reader::<_, CommitResponse>(buffer.reader())
+            .map_err(new_json_deserialize_error)?;
+        Ok(())
     }
 
     /// Commit file changes to a bucket repo via the NDJSON batch API.

@@ -363,6 +363,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_create_dir_canonical_paths() -> Result<()> {
+        let op = Operator::new(services::Memory::default())?;
+        for path in ["a/b", "a/b/"] {
+            op.create_dir(path).await?;
+            assert!(op.stat("a/b/").await?.is_dir());
+            assert!(!op.exists("a/b").await?);
+            let entries = op.list("a/").await?;
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0].path(), "a/b/");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn test_create_dir_root_and_list() -> Result<()> {
         for root in ["/", "/sub/"] {
             let builder = if root == "/" {

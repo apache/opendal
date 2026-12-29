@@ -28,6 +28,7 @@
 //! core. All four are rendered from `OPTIONS`.
 
 use super::capability;
+use super::checksum;
 use super::core_options::{self, OptionKind};
 use super::metadata::{self, MetadataKind};
 use super::rustdoc::rewrite_code_spans;
@@ -317,6 +318,7 @@ const METADATA_FROZEN_PUBLIC_ORDER: &[&str] = &[
     "is_deleted",
     "content_language",
     "user_metadata",
+    "checksum",
 ];
 
 /// Number of leading `METADATA_FROZEN_PUBLIC_ORDER` members that the
@@ -351,12 +353,23 @@ struct MetadataField {
 /// Map one core accessor to its bridge field, conversions, and public C++
 /// member and accessor.
 ///
-/// A new return type in core fails parsing in `metadata::parse`, and a new
-/// `MetadataKind` fails this exhaustive match, so an unsupported accessor
-/// cannot be rendered silently.
-fn metadata_field(f: metadata::MetadataField) -> MetadataField {
-    let name = f.name;
-    let mut doc = f.doc;
+/// Checksum has a binding-specific mapping. All other accessors must have
+/// a shared `MetadataKind`.
+fn metadata_field(accessor: metadata::MetadataAccessor) -> Result<MetadataField> {
+    enum Kind {
+        Shared(MetadataKind),
+        Checksum,
+    }
+
+    let (name, mut doc, kind) = if accessor.name == "checksum" {
+        if accessor.output != syn::parse_quote!(-> Option<Checksum>) {
+            bail!("core Metadata::checksum changed its return type; update the C++ mapping");
+        }
+        (accessor.name, accessor.doc, Kind::Checksum)
+    } else {
+        let field = accessor.into_field()?;
+        (field.name, field.doc, Kind::Shared(field.kind))
+    };
     // The binding has always exposed `mode` as the `type` member.
     let member = if name == "mode" {
         "type".to_string()
@@ -369,8 +382,16 @@ fn metadata_field(f: metadata::MetadataField) -> MetadataField {
     let parse = format!("metadata.{member} = parse_optional(meta.{name});");
     // (bridge type, public type, member initializer, returned by reference,
     // Rust conversion, C++ copy)
-    let (bridge_type, cpp_type, cpp_init, by_ref, rust_value, cpp_copy) = match f.kind {
-        MetadataKind::Mode => (
+    let (bridge_type, cpp_type, cpp_init, by_ref, rust_value, cpp_copy) = match kind {
+        Kind::Checksum => (
+            "OptionalChecksum",
+            "std::optional<opendal::Checksum>",
+            "",
+            true,
+            into,
+            parse,
+        ),
+        Kind::Shared(MetadataKind::Mode) => (
             "EntryMode",
             "EntryMode",
             "{EntryMode::UNKNOWN}",
@@ -378,10 +399,12 @@ fn metadata_field(f: metadata::MetadataField) -> MetadataField {
             into,
             format!("metadata.{member} = static_cast<EntryMode>(meta.{name});"),
         ),
-        MetadataKind::Bool => ("bool", "bool", "{false}", false, plain, copy),
-        MetadataKind::U64 => ("u64", "std::uint64_t", "{0}", false, plain, copy),
-        MetadataKind::OptionBool => ("OptionalBool", "std::optional<bool>", "", true, into, parse),
-        MetadataKind::OptionStr => (
+        Kind::Shared(MetadataKind::Bool) => ("bool", "bool", "{false}", false, plain, copy),
+        Kind::Shared(MetadataKind::U64) => ("u64", "std::uint64_t", "{0}", false, plain, copy),
+        Kind::Shared(MetadataKind::OptionBool) => {
+            ("OptionalBool", "std::optional<bool>", "", true, into, parse)
+        }
+        Kind::Shared(MetadataKind::OptionStr) => (
             "OptionalString",
             "std::optional<std::string>",
             "",
@@ -389,7 +412,7 @@ fn metadata_field(f: metadata::MetadataField) -> MetadataField {
             into,
             parse,
         ),
-        MetadataKind::OptionTimestamp => (
+        Kind::Shared(MetadataKind::OptionTimestamp) => (
             "OptionalTimestamp",
             "std::optional<std::chrono::system_clock::time_point>",
             "",
@@ -397,7 +420,7 @@ fn metadata_field(f: metadata::MetadataField) -> MetadataField {
             into,
             parse,
         ),
-        MetadataKind::OptionUserMetadata => {
+        Kind::Shared(MetadataKind::OptionUserMetadata) => {
             // Core returns a borrowed view, while C++ receives an owned copy,
             // so the core doc would be misleading here.
             doc = format!("Return this entry's {}.", name.replace('_', " "));
@@ -430,7 +453,7 @@ fn metadata_field(f: metadata::MetadataField) -> MetadataField {
         .chain(accessor_lines(&accessor_type, &to_pascal(&name), &member))
         .collect::<Vec<_>>()
         .join("\n");
-    MetadataField {
+    Ok(MetadataField {
         hpp_member: format!("{cpp_type} {member}{cpp_init};"),
         hpp_accessor,
         hpp_doc_lines,
@@ -439,7 +462,7 @@ fn metadata_field(f: metadata::MetadataField) -> MetadataField {
         rust_value,
         cpp_copy,
         name,
-    }
+    })
 }
 
 /// Lay out an inline accessor the way clang-format does for the header's
@@ -486,12 +509,15 @@ fn generate_metadata(workspace_dir: &Path) -> Result<()> {
 /// Render every metadata output as `(path relative to workspace, content)`.
 fn render_metadata(workspace_dir: &Path) -> Result<Vec<(&'static str, String)>> {
     let source = workspace_dir.join("rust/core/src/types/metadata.rs");
+    checksum::check_checksum_variants(&fs::read_to_string(
+        workspace_dir.join("rust/core/src/types/checksum.rs"),
+    )?)?;
     // Core order. The cxx bridge and the Rust conversion use this order; the
     // converter copies by name, so it does not need to match the public class.
-    let fields: Vec<MetadataField> = metadata::parse(&source)?
+    let fields = metadata::parse_accessors(&source)?
         .into_iter()
         .map(metadata_field)
-        .collect();
+        .collect::<Result<Vec<_>>>()?;
     let public_fields: Vec<&MetadataField> = public_order(
         METADATA_FROZEN_PUBLIC_ORDER,
         "METADATA_FROZEN_PUBLIC_ORDER",
@@ -526,9 +552,11 @@ fn render_metadata(workspace_dir: &Path) -> Result<Vec<(&'static str, String)>> 
     ];
     let mut rendered = Vec::with_capacity(outputs.len());
     for (template, relative) in outputs {
-        let content = env.get_template(template)?.render(
-            context! { fields => Serde(&fields), public_fields => Serde(&public_fields) },
-        )?;
+        let content = env.get_template(template)?.render(context! {
+            fields => Serde(&fields),
+            public_fields => Serde(&public_fields),
+            algorithms => Serde(checksum::CHECKSUM_ALGORITHMS),
+        })?;
         rendered.push((relative, content));
     }
     Ok(rendered)
@@ -1631,6 +1659,22 @@ mod tests {
     fn test_cpp_name_escapes_keywords() {
         assert_eq!(cpp_name("delete"), "delete_feature");
         assert_eq!(cpp_name("delete_with_version"), "delete_with_version");
+    }
+
+    #[test]
+    fn test_metadata_checksum_rejects_changed_return_type() {
+        let checksum = metadata::MetadataAccessor {
+            name: "checksum".to_string(),
+            output: syn::parse_quote!(-> Option<&str>),
+            doc: String::new(),
+        };
+        let Err(err) = metadata_field(checksum) else {
+            panic!("checksum must use the binding-specific mapping");
+        };
+        assert!(
+            err.to_string()
+                .contains("Metadata::checksum changed its return type")
+        );
     }
 
     #[test]

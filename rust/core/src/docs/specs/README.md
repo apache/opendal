@@ -37,3 +37,5 @@ documentation, and specification updates land together in the same pull request.
   owned metadata, compact construction limits, and result completion semantics.
 - [Operator configuration](https://opendal.apache.org/docs/specifications/operator-configuration/)
   defines how URI and map options select and compose services, context providers, and layers.
+- [Paths and directories](https://opendal.apache.org/docs/specifications/paths-and-directories/)
+  define portable path normalization, directory creation, prefix listing, and recursive deletion semantics.

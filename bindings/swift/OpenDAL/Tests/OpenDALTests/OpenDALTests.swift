@@ -381,13 +381,12 @@ final class OpenDALTests: XCTestCase {
         XCTAssertTrue(try op.blockingExists(path))
     }
 
-    func testBlockingCreateDirectoryRequiresTrailingSlash() throws {
+    func testBlockingCreateDirectoryWithoutTrailingSlash() throws {
         let op = try Operator(scheme: "memory")
 
-        XCTAssertThrowsError(try op.blockingCreateDirectory("logs")) { error in
-            XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_NOT_A_DIRECTORY.rawValue)
-        }
-        XCTAssertFalse(try op.blockingExists("logs/"))
+        try op.blockingCreateDirectory("logs")
+        XCTAssertTrue(try op.blockingExists("logs/"))
+        XCTAssertFalse(try op.blockingExists("logs"))
     }
 
     func testBlockingCreateDirectoryRejectsNulPath() throws {

@@ -1,5 +1,16 @@
 # Unreleased
 
+## Write checksum verification
+
+Set `WriteOptions.Checksum` to `WriteChecksum.Any` for native verification,
+`WriteChecksum.Algorithm("crc32c")` for full-file verification, or
+`WriteChecksum.Expected("crc32c", digest)` to require a particular digest
+before commit. `WriteChecksum.Expected` also accepts a non-null
+`Metadata.Checksum` tuple. The option defaults to `null`.
+
+Rebuild and deploy the managed assembly and native library together because
+the native write options layout now includes checksum fields.
+
 ## Consolidate S3 providers
 
 Use the `s3` scheme and `S3ServiceConfig` with `Provider` in place of the
@@ -43,8 +54,16 @@ functions that read a buffer now return a result that carries an error.
 Replace `op.RemoveAll(path)` with `op.Delete(path, new DeleteOptions { Recursive = true })`.
 Replace `op.RemoveAllAsync(path, token)` with
 `op.DeleteAsync(path, new DeleteOptions { Recursive = true }, token)`.
-Keep the original path, including any trailing slash. Deletion remains
-non-recursive by default.
+Deletion remains non-recursive by default.
+
+Recursive deletion of `"a"` now removes the exact entry and the `"a/"` tree.
+Use `"a/"` to keep a coexisting file `"a"`. Both forms preserve `"ab/"`.
+Clearing `"/"` requires list access and preserves the configured root.
+
+For literal prefix cleanup, collect matching paths from a recursive listing.
+Delete files first, then directories deepest first, waiting for each level to
+finish. Skip the root and pass paths without version IDs to avoid permanently
+deleting specific versions.
 
 ## Full-file checksum metadata
 

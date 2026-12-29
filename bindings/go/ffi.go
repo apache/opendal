@@ -35,7 +35,6 @@ type bindings struct {
 
 	cABIVersion                 func() uint32
 	cCapabilitySize             func() uintptr
-	cVersion                    func() *byte
 	cBytesFree                  func(b *opendalBytes)
 	cCancelTokenCancel          func(token *opendalCancelToken)
 	cCancelTokenFree            func(token *opendalCancelToken)
@@ -151,7 +150,6 @@ func (ffi *bindings) abiSymbols() []ffiSymbol {
 	return []ffiSymbol{
 		{"opendal_c_abi_version", &ffi.cABIVersion},
 		{"opendal_c_capability_size", &ffi.cCapabilitySize},
-		{"opendal_c_version", &ffi.cVersion},
 	}
 }
 

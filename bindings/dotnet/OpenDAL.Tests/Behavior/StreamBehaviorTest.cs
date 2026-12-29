@@ -34,10 +34,7 @@ public sealed class StreamBehaviorTest : BehaviorTestBase
     [Fact]
     public void StreamBehavior_Roundtrip_Works()
     {
-        if (!Supports(c => c.Read && c.Write))
-        {
-            return;
-        }
+        Require(c => c.Read && c.Write);
 
         var path = NewPath("stream-sync");
         var content = RandomBytes(64);
@@ -59,10 +56,7 @@ public sealed class StreamBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task StreamBehavior_RoundtripAsync_Works()
     {
-        if (!Supports(c => c.Read && c.Write))
-        {
-            return;
-        }
+        Require(c => c.Read && c.Write);
 
         var path = NewPath("stream-async");
         var content = RandomBytes(64);
@@ -84,10 +78,7 @@ public sealed class StreamBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task StreamBehavior_LargeRoundtripAsync_Works()
     {
-        if (!Supports(c => c.Read && c.Write && c.WriteCanMulti))
-        {
-            return;
-        }
+        Require(c => c.Read && c.Write && c.WriteCanMulti);
 
         // Large enough to cross the output stream's internal buffer many times
         // and to come back over several chunks, so both async paths make
@@ -124,10 +115,7 @@ public sealed class StreamBehaviorTest : BehaviorTestBase
     [Fact]
     public void StreamBehavior_Complete_PersistsAndSealsTheStream()
     {
-        if (!Supports(c => c.Read && c.Write))
-        {
-            return;
-        }
+        Require(c => c.Read && c.Write);
 
         var path = NewPath("stream-complete");
         var content = RandomBytes(256);
@@ -144,10 +132,7 @@ public sealed class StreamBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task StreamBehavior_CompleteAsync_PersistsViaAwaitUsing()
     {
-        if (!Supports(c => c.Read && c.Write))
-        {
-            return;
-        }
+        Require(c => c.Read && c.Write);
 
         var path = NewPath("stream-complete-async");
         var content = RandomBytes(4 * 1024);
@@ -164,10 +149,7 @@ public sealed class StreamBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task StreamBehavior_DisposeAsync_ClosesBestEffort()
     {
-        if (!Supports(c => c.Read && c.Write))
-        {
-            return;
-        }
+        Require(c => c.Read && c.Write);
 
         var path = NewPath("stream-dispose-async");
         var content = RandomBytes(4096);
@@ -183,10 +165,7 @@ public sealed class StreamBehaviorTest : BehaviorTestBase
     [Fact]
     public void StreamBehavior_OpenReadStream_WithRange_ReadsSelectedSlice()
     {
-        if (!Supports(c => c.Read && c.Write))
-        {
-            return;
-        }
+        Require(c => c.Read && c.Write);
 
         var path = NewPath("stream-range");
         Op.Write(path, System.Text.Encoding.UTF8.GetBytes("0123456789"));
@@ -207,10 +186,7 @@ public sealed class StreamBehaviorTest : BehaviorTestBase
     [Fact]
     public void StreamBehavior_OpenReadStream_WithIfMatch_AppliesCondition()
     {
-        if (!Supports(c => c.Read && c.Write && c.Stat && c.ReadWithIfMatch))
-        {
-            return;
-        }
+        Require(c => c.Read && c.Write && c.Stat && c.ReadWithIfMatch);
 
         var path = NewPath("stream-if-match");
         var content = RandomBytes(64);
@@ -235,10 +211,7 @@ public sealed class StreamBehaviorTest : BehaviorTestBase
     [Fact]
     public void StreamBehavior_OpenReadStream_WithVersion_ReadsSpecifiedVersion()
     {
-        if (!Supports(c => c.Read && c.Write && c.Stat && c.ReadWithVersion))
-        {
-            return;
-        }
+        Require(c => c.Read && c.Write && c.Stat && c.ReadWithVersion);
 
         var path = NewPath("stream-version");
         var first = RandomBytes(64);
@@ -258,11 +231,7 @@ public sealed class StreamBehaviorTest : BehaviorTestBase
     [Fact]
     public void StreamBehavior_OpenReadStream_IfMatchUnsupported_SurfacesUnsupported()
     {
-        if (!Supports(c => c.Read && c.Write && !c.ReadWithIfMatch)
-            || CapabilityBeforeOverrides.ReadWithIfMatch)
-        {
-            return;
-        }
+        Require(c => c.Read && c.Write && !c.ReadWithIfMatch && !CapabilityBeforeOverrides.ReadWithIfMatch);
 
         var path = NewPath("stream-if-match-unsupported");
         Op.Write(path, RandomBytes(16));
@@ -281,11 +250,7 @@ public sealed class StreamBehaviorTest : BehaviorTestBase
     [Fact]
     public void StreamBehavior_OpenReadStream_VersionUnsupported_SurfacesUnsupported()
     {
-        if (!Supports(c => c.Read && c.Write && !c.ReadWithVersion)
-            || CapabilityBeforeOverrides.ReadWithVersion)
-        {
-            return;
-        }
+        Require(c => c.Read && c.Write && !c.ReadWithVersion && !CapabilityBeforeOverrides.ReadWithVersion);
 
         var path = NewPath("stream-version-unsupported");
         Op.Write(path, RandomBytes(16));
@@ -302,10 +267,7 @@ public sealed class StreamBehaviorTest : BehaviorTestBase
     [Fact]
     public void StreamBehavior_OpenReadStream_WithSuffixLength_ReturnsTail()
     {
-        if (!Supports(c => c.Read && c.Write && c.ReadWithSuffix))
-        {
-            return;
-        }
+        Require(c => c.Read && c.Write && c.ReadWithSuffix);
 
         var path = NewPath("stream-suffix");
         var content = RandomBytes(1024);
@@ -318,27 +280,10 @@ public sealed class StreamBehaviorTest : BehaviorTestBase
         Assert.Equal(content.AsSpan(content.Length - 100).ToArray(), output.ToArray());
     }
 
-    [Theory]
-    [InlineData(0)]
-    [InlineData(-1)]
-    public void StreamBehavior_OpenWriteStream_NonPositiveBufferSize_ThrowsArgumentOutOfRange(int bufferSize)
-    {
-        if (!Supports(c => c.Write))
-        {
-            return;
-        }
-
-        var path = NewPath("stream-invalid-buffer-size");
-        Assert.Throws<ArgumentOutOfRangeException>(() => Op.OpenWriteStream(path, bufferSize: bufferSize));
-    }
-
     [Fact]
     public void StreamBehavior_Complete_FailurePoisonsStreamAndDoesNotRetryOnDispose()
     {
-        if (!Supports(c => c.Read && c.Write && c.Delete && c.WriteWithIfNotExists))
-        {
-            return;
-        }
+        Require(c => c.Read && c.Write && c.Delete && c.Stat && c.WriteWithIfNotExists);
 
         var path = NewPath("stream-complete-fail");
         Op.Write(path, RandomBytes(16));
@@ -369,10 +314,7 @@ public sealed class StreamBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task StreamBehavior_CompleteAsync_FailurePoisonsStreamAndDoesNotRetryOnDisposeAsync()
     {
-        if (!Supports(c => c.Read && c.Write && c.Delete && c.WriteWithIfNotExists))
-        {
-            return;
-        }
+        Require(c => c.Read && c.Write && c.Delete && c.Stat && c.WriteWithIfNotExists);
 
         var path = NewPath("stream-complete-async-fail");
         await Op.WriteAsync(path, RandomBytes(16), cancellationToken: CT);

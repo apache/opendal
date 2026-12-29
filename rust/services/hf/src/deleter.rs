@@ -37,12 +37,15 @@ impl HfDeleter {
             return Ok(());
         }
 
-        let result = if self.core.repo.is_bucket() {
+        if self.core.repo.is_bucket() {
             let ops = paths
                 .into_iter()
                 .map(|path| BucketOperation::DeleteFile { path })
                 .collect();
-            self.core.commit_bucket(&self.ctx, ops).await.map(|_| ())
+            match self.core.commit_bucket(&self.ctx, ops).await {
+                Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
+                result => result,
+            }
         } else {
             let mut deleted_files = Vec::new();
             let mut deleted_folders = Vec::new();
@@ -56,13 +59,6 @@ impl HfDeleter {
             self.core
                 .commit_git(&self.ctx, vec![], vec![], deleted_files, deleted_folders)
                 .await
-                .map(|_| ())
-        };
-
-        match result {
-            Ok(()) => Ok(()),
-            Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
-            Err(err) => Err(err),
         }
     }
 }
@@ -137,5 +133,108 @@ mod tests {
         assert!(files.contains(&"dir/b/c"));
 
         Ok(())
+    }
+
+    struct GitDelete {
+        code: &'static str,
+        requests: Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    impl HttpTransport for GitDelete {
+        async fn fetch(&self, req: http::Request<Buffer>) -> Result<http::Response<HttpBody>> {
+            assert_eq!(req.method(), http::Method::POST);
+            assert!(req.uri().path().ends_with("/commit/main"));
+            let body: Value = serde_json::from_slice(&req.body().to_bytes()).unwrap();
+            let files = body["deletedFiles"].as_array().unwrap();
+            assert_eq!(files.len(), 1);
+            let path = files[0]["path"].as_str().unwrap();
+            self.requests.lock().unwrap().push(path.to_string());
+            let mut response = http::Response::builder();
+            if path == "root/missing.txt" {
+                response = response.status(404);
+                if !self.code.is_empty() {
+                    response = response.header("x-error-code", self.code);
+                }
+            }
+            Ok(response
+                .body(HttpBody::new(
+                    futures::stream::iter([Ok(Buffer::from("{}"))]),
+                    None,
+                ))
+                .unwrap())
+        }
+    }
+
+    #[tokio::test]
+    async fn test_git_delete_iter_isolates_missing_paths() -> Result<()> {
+        for repo_type in ["model", "dataset", "space"] {
+            let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let transport = GitDelete {
+                code: "EntryNotFound",
+                requests: requests.clone(),
+            };
+            let op = delete_operator(repo_type, transport)?;
+            assert_eq!(op.info().capability().delete_max_size(), None);
+            op.delete_iter(["missing.txt", "existing.txt"]).await?;
+            assert_eq!(
+                *requests.lock().unwrap(),
+                ["root/missing.txt", "root/existing.txt"]
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_git_delete_propagates_non_entry_not_found() -> Result<()> {
+        for code in ["RevisionNotFound", "RepoNotFound", ""] {
+            let op = delete_operator(
+                "dataset",
+                GitDelete {
+                    code,
+                    requests: Default::default(),
+                },
+            )?;
+            let err = op.delete("missing.txt").await.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::NotFound);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_bucket_delete_iter_keeps_native_batch() -> Result<()> {
+        let transport = super::super::core::test_utils::MockHttpTransport::new();
+        let op = delete_operator("bucket", transport.clone())?;
+        assert_eq!(op.info().capability().delete_max_size(), Some(100));
+        op.delete_iter(["a", "b"]).await?;
+        assert_eq!(transport.request_count(), 1);
+        assert!(
+            transport
+                .get_captured_url()
+                .ends_with("/api/buckets/org/repo/batch")
+        );
+        let mut paths: Vec<_> = transport
+            .get_captured_body()
+            .lines()
+            .map(|line| {
+                let entry: Value = serde_json::from_str(line).unwrap();
+                assert_eq!(entry["type"], "deleteFile");
+                entry["path"].as_str().unwrap().to_owned()
+            })
+            .collect();
+        paths.sort();
+        assert_eq!(paths, ["root/a", "root/b"]);
+        Ok(())
+    }
+
+    fn delete_operator(repo_type: &str, transport: impl HttpTransport) -> Result<Operator> {
+        let builder = crate::Hf::default()
+            .repo_type(repo_type)
+            .repo_id("org/repo")
+            .root("root")
+            .token("test-token")
+            .disable_config_load();
+        Ok(Operator::new(builder)?.with_context(
+            OperationContext::new().with_http_transport(HttpTransporter::new(transport)),
+        ))
     }
 }

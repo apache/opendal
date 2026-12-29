@@ -95,6 +95,30 @@ the native library with `cargo build --features test-native-panics` to run it.
 For a complete guide on building, testing, and contributing, see the project's
 [CONTRIBUTING](https://github.com/apache/opendal/blob/main/CONTRIBUTING.md) guide.
 
+### Behavior tests
+
+Run `OPENDAL_TEST=memory dotnet test` from `bindings/dotnet/`. Shared tests in
+`OpenDAL.Tests/Behavior/` use `Require(c => c.Read && c.Write)` or storage hints
+and report unsupported cases as xUnit skips. Only setup reads service configuration.
+Keep binding-only contracts in ordinary tests with explicit local operators.
+Run `just lint-behavior` from the repository root.
+
+Follow the [setup skip policy](../../rust/opendal/tests/behavior/README.md#setup-specific-skips)
+with `TEST_HARNESS=dotnet`. Set `OPENDAL_TEST_SKIP` to comma-separated, exact,
+case-sensitive shared method names without spaces. Each name may start with
+`behavior::`. A theory name selects all its rows. Empty, duplicate (including
+prefixed aliases), unknown, ambiguous and wildcard names fail setup even
+when a filter selects other methods. To retry a skipped method locally, clear
+the selection and filter by its fully qualified name. Capability gates still apply.
+
+```bash
+export OPENDAL_TEST=memory
+export OPENDAL_TEST_SKIP=ReadBehavior_MissingPath_ReturnsNotFound
+dotnet test --filter FullyQualifiedName~ReadBehaviorTest
+unset OPENDAL_TEST_SKIP
+dotnet test --filter FullyQualifiedName=OpenDAL.Tests.ReadBehaviorTest.ReadBehavior_MissingPath_ReturnsNotFound
+```
+
 ## License and Trademarks
 
 Licensed under the Apache License, Version 2.0: http://www.apache.org/licenses/LICENSE-2.0

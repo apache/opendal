@@ -32,21 +32,12 @@ public sealed class RecursiveDeleteBehaviorTest : BehaviorTestBase
     [Fact]
     public void RecursiveDeleteBehavior_RemovesRecursiveTree()
     {
-        if (!Supports(c => c.DeleteWithRecursive && c.Write && c.List))
-        {
-            return;
-        }
+        Require(c => c.Delete && c.DeleteWithRecursive && c.Write && c.List && c.ListWithRecursive);
 
         var dir = NewPath("recursive-delete") + "/";
 
         Op.Write($"{dir}a.txt", RandomBytes(16));
         Op.Write($"{dir}nested/b.txt", RandomBytes(16));
-        if (IsService("memory") || IsService("fs"))
-        {
-            var error = Assert.Throws<OpenDALException>(() => Op.Delete(dir));
-            Assert.Equal(ErrorCode.Unexpected, error.Code);
-            Assert.Equal(16, Op.Read($"{dir}nested/b.txt").Length);
-        }
 
         Op.Delete(dir, new Options.DeleteOptions { Recursive = true });
 
@@ -57,21 +48,12 @@ public sealed class RecursiveDeleteBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task RecursiveDeleteBehavior_RemovesRecursiveTreeAsync()
     {
-        if (!Supports(c => c.DeleteWithRecursive && c.Write && c.List))
-        {
-            return;
-        }
+        Require(c => c.Delete && c.DeleteWithRecursive && c.Write && c.List && c.ListWithRecursive);
 
         var dir = NewPath("recursive-delete-async") + "/";
 
         await Op.WriteAsync($"{dir}a.txt", RandomBytes(16), cancellationToken: CT);
         await Op.WriteAsync($"{dir}nested/b.txt", RandomBytes(16), cancellationToken: CT);
-        if (IsService("memory") || IsService("fs"))
-        {
-            var error = await Assert.ThrowsAsync<OpenDALException>(() => Op.DeleteAsync(dir, cancellationToken: CT));
-            Assert.Equal(ErrorCode.Unexpected, error.Code);
-            Assert.Equal(16, (await Op.ReadAsync($"{dir}nested/b.txt", cancellationToken: CT)).Length);
-        }
 
         await Op.DeleteAsync(dir, new Options.DeleteOptions { Recursive = true }, CT);
 

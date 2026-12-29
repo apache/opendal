@@ -1391,7 +1391,8 @@
       },
       "limits": {
         "delete_max_size": {
-          "display": "100"
+          "display": "100",
+          "condition": "Buckets only. Git-backed repositories delete each path individually."
         }
       }
     },

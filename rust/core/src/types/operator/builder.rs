@@ -210,7 +210,7 @@ mod tests {
         assert_eq!(op.info().capability().list_with_recursive(), simulate);
         assert_eq!(op.info().capability().list_with_glob(), simulate);
         assert!(!op.info().capability().create_dir());
-        for path in ["/", "dir/"] {
+        for path in ["/", "a/b", "a/b/"] {
             assert_eq!(
                 op.create_dir(path).await.unwrap_err().kind(),
                 ErrorKind::Unsupported
@@ -221,6 +221,20 @@ mod tests {
             assert!(result?.is_dir());
         } else {
             assert_eq!(result.unwrap_err().kind(), ErrorKind::NotFound);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn create_dir_respects_disabled_capability() -> Result<()> {
+        let op = Operator::new(services::Memory::default())?.layer(CapabilityOverrideLayer::new(
+            |cap| cap.with_create_dir(false),
+        ));
+        for path in ["/", "a/b", "a/b/"] {
+            assert_eq!(
+                op.create_dir(path).await.unwrap_err().kind(),
+                ErrorKind::Unsupported
+            );
         }
         Ok(())
     }

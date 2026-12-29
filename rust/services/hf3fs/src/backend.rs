@@ -158,11 +158,29 @@ impl std::fmt::Debug for Hf3fsBackend {
     }
 }
 
+struct Hf3fsDeleter(oio::Deleter);
+
+impl oio::Delete for Hf3fsDeleter {
+    async fn delete(&mut self, path: &str, args: OpDelete) -> Result<()> {
+        if path == "/" {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "deleting the configured root is unsupported",
+            ));
+        }
+        self.0.delete(path, args).await
+    }
+
+    async fn close(&mut self) -> Result<()> {
+        self.0.close().await
+    }
+}
+
 impl Service for Hf3fsBackend {
     type Reader = oio::PositionReader<Hf3fsReader>;
     type Writer = Hf3fsWriter;
     type Lister = oio::Lister;
-    type Deleter = oio::Deleter;
+    type Deleter = Hf3fsDeleter;
     type Copier = ();
     type Composer = ();
 
@@ -233,7 +251,7 @@ impl Service for Hf3fsBackend {
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
-        self.metadata.delete(ctx)
+        self.metadata.delete(ctx).map(Hf3fsDeleter)
     }
 
     fn copy(&self, _: &OperationContext, _: &str, _: &str, _: OpCopy) -> Result<Self::Copier> {

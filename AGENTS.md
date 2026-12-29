@@ -343,6 +343,7 @@ Operation wrappers implement `raw::Service`, store the inner `Servicer`, forward
 - Apply these rules to [shared Go binding tests](bindings/go/CONTRIBUTING.md#behavior-tests). Register stable subtest names before filtering. Use `t.Skip` or `t.Skipf` for unmet prerequisites and keep service-specific cases separate.
 - Keep [C behavior cases](bindings/c/tests/README.md#setup-skips) portable. Declare required capabilities in the suite and keep service configuration in the runner. Use ordinary native tests for local ABI contracts.
 - Apply the same rules to [Ruby service tests](bindings/ruby/CONTRIBUTING.md#service-tests). Use explicit Minitest skips for missing capabilities and keep local binding tests in `bindings/ruby/test/*_test.rb`.
+- In [shared .NET tests](bindings/dotnet/README.md#behavior-tests), use `Require` for capability gates and xUnit skips for setup exceptions. Keep service selection in setup and explicit local operators outside `Behavior/`.
 - Never branch on `op.info().scheme()`, service constants, or test-only env switches in the shared behavior suite, and never silently skip a test by returning `Ok(())`.
 - Put service-specific protocol quirks, wire-header checks, and backend-only regressions in `rust/services/<service>/tests/`.
 - Only use conditional assertions when the spec explicitly allows multiple outcomes, and assert the invariant shared by all allowed outcomes.

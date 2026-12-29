@@ -17,6 +17,7 @@
  * under the License.
  */
 
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 
 namespace OpenDAL.Tests;
@@ -28,9 +29,10 @@ public abstract class BehaviorTestBase
     protected BehaviorTestBase(BehaviorOperatorFixture fixture)
     {
         this.fixture = fixture;
+        var method = TestContext.Current.TestCase!.TestMethodName!;
+        Assert.SkipWhen(BehaviorSetup.Skipped.Contains(method), $"Skipped by setup: {method}");
+        Assert.SkipUnless(fixture.IsEnabled, "No behavior service configured");
     }
-
-    protected bool IsEnabled => fixture.IsEnabled;
 
     protected Operator Op => fixture.Op;
 
@@ -38,14 +40,10 @@ public abstract class BehaviorTestBase
 
     protected Capability Capability => fixture.Capability;
 
-    protected bool IsService(string scheme)
+    protected void Require(Func<Capability, bool> predicate,
+        [CallerArgumentExpression(nameof(predicate))] string? requirement = null)
     {
-        return string.Equals(fixture.Scheme, scheme, StringComparison.OrdinalIgnoreCase);
-    }
-
-    protected bool Supports(Func<Capability, bool> predicate)
-    {
-        return IsEnabled && predicate(Capability);
+        Assert.SkipUnless(predicate(Capability), $"Requires {requirement}");
     }
 
     protected static byte[] RandomBytes(int size)
@@ -59,10 +57,4 @@ public abstract class BehaviorTestBase
     {
         return $"dotnet-behavior/{prefix}-{Guid.NewGuid():N}";
     }
-
-    protected static bool IsMissingError(OpenDALException ex)
-    {
-        return ex.Code == ErrorCode.NotFound || ex.Code == ErrorCode.NotADirectory;
-    }
-
 }

@@ -591,10 +591,7 @@ impl Operator {
     /// directories, the operation returns [`ErrorKind::Unsupported`], including
     /// for the root path `/`.
     ///
-    /// # Notes
-    ///
-    /// To specify that a path is a directory, you must include a trailing slash (/).
-    /// Omitting the trailing slash may cause OpenDAL to return a `NotADirectory` error.
+    /// Both `"a/b"` and `"a/b/"` create `"a/b/"`. The root remains `"/"`.
     ///
     /// # Behavior
     ///
@@ -612,14 +609,17 @@ impl Operator {
     /// # }
     /// ```
     pub async fn create_dir(&self, path: &str) -> Result<()> {
-        let path = normalize_path(path);
+        let mut path = normalize_path(path);
+        if !path.ends_with('/') {
+            path.push('/');
+        }
 
-        if !validate_path(&path, EntryMode::DIR) {
+        if !self.srv.capability().create_dir() {
             return Err(Error::new(
-                ErrorKind::NotADirectory,
-                "the path trying to create should end with `/`",
+                ErrorKind::Unsupported,
+                "directory creation is not supported",
             )
-            .with_operation("create_dir")
+            .with_operation(Operation::CreateDir)
             .with_context("service", self.srv.info().scheme())
             .with_context("path", &path));
         }
@@ -1931,10 +1931,13 @@ impl Operator {
     ///
     /// - Deleting a file that does not exist is a successful no-op, unless a
     ///   condition such as `if_match` fails first.
-    /// - With `recursive(true)`, use a trailing slash (for example, `"a/"`) to
-    ///   scope deletion to a directory across services. Prefix matching for
-    ///   paths without a trailing slash is service-specific and can include
-    ///   siblings such as `"ab/"` when deleting `"a"`.
+    /// - With recursion enabled, `"a"` removes the exact entry and the entire `"a/"` tree.
+    ///   Pass `"a/"` to preserve a coexisting file `"a"`. Neither form deletes `"ab/"`.
+    ///   Deleting `"/"` recursively clears the contents of the operator root.
+    ///   Clearing the root requires [`crate::Capability::list`] and returns
+    ///   [`ErrorKind::Unsupported`] for conditions or a version selector.
+    ///   Without [`crate::Capability::delete_with_recursive`], recursion returns
+    ///   [`ErrorKind::Unsupported`].
     ///
     /// # Options
     ///
@@ -1983,11 +1986,13 @@ impl Operator {
     /// - Deleting a file that does not exist is a successful no-op, unless a
     ///   condition such as `if_match` fails first. Visit
     ///   [`options::DeleteOptions`] for the conditional delete contract.
-    /// - With [`options::DeleteOptions::recursive`] enabled, use a trailing
-    ///   slash (for example, `"a/"`) to scope deletion to a directory across
-    ///   services. Prefix matching for paths without a trailing slash is
-    ///   service-specific and can include siblings such as `"ab/"` when
-    ///   deleting `"a"`.
+    /// - With recursion enabled, `"a"` removes the exact entry and the entire `"a/"` tree.
+    ///   Pass `"a/"` to preserve a coexisting file `"a"`. Neither form deletes `"ab/"`.
+    ///   Deleting `"/"` recursively clears the contents of the operator root.
+    ///   Clearing the root requires [`crate::Capability::list`] and returns
+    ///   [`ErrorKind::Unsupported`] for conditions or a version selector.
+    ///   Without [`crate::Capability::delete_with_recursive`], recursion returns
+    ///   [`ErrorKind::Unsupported`].
     ///
     /// # Examples
     ///

@@ -182,6 +182,33 @@ Its algorithm names are `crc32c`, `crc64nvme`, `crc64ecma`, `md5`, `sha1`,
 and `sha256`. `Value` holds raw digest bytes, with CRCs in big-endian order.
 Requesting metadata does not verify the object's contents.
 
+## Verify a write
+
+Pass `WriteOptions.Checksum` to `Write`, `WriteAsync`, or `OpenWriteStream`.
+For example, use a trusted CRC32C digest to check an upload before commit.
+
+```csharp
+using OpenDAL.Options;
+
+byte[] content = "123456789"u8.ToArray();
+byte[] digest = Convert.FromHexString("E3069283");
+var result = await op.WriteAsync("data.bin", content, new WriteOptions
+{
+    Checksum = WriteChecksum.Expected("crc32c", digest)
+});
+```
+
+`WriteChecksum.Expected(checksum)` also accepts the tuple from
+`Metadata.Checksum`. To have OpenDAL compute and verify the full-file digest,
+use `WriteChecksum.Algorithm("crc32c")`. Both forms require a non-append write.
+`WriteChecksum.Any` lets OpenDAL choose an algorithm and allows per-part
+verification, so the result may have a `null` checksum.
+
+An unsupported request fails with `ErrorCode.Unsupported` before I/O.
+A recognized checksum rejection before commit raises `ErrorCode.ChecksumMismatch`
+and preserves the previous contents. If verification fails after commit,
+`ErrorCode.Unexpected` can mean that the new contents are already visible.
+
 ## List a directory
 
 `List` returns the entries under a path:
@@ -219,8 +246,8 @@ op.Delete("path/to/file");   // single path
 op.Delete("a/", new DeleteOptions { Recursive = true });
 ```
 
-Pass a trailing slash to limit recursive deletion to the directory. On
-prefix-based services, `"a"` can also match entries under `"ab/"`.
+Recursive deletion of `"a"` removes the exact entry and the entire `"a/"` tree.
+Use `"a/"` to keep a coexisting file `"a"`. Both forms preserve `"ab/"`.
 
 `DeleteMany` deletes several paths and batches the requests on services that
 support batch deletion. It consumes the sequence lazily and deletes it chunk
@@ -244,7 +271,7 @@ op.DeleteMany(op.EnumerateEntries("logs/")
 ## Create a directory
 
 ```csharp
-op.CreateDir("path/to/dir/");   // the trailing slash is required
+op.CreateDir("path/to/dir/");   // the trailing slash is optional
 ```
 
 ## Copy and rename

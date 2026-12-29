@@ -178,7 +178,7 @@ impl oio::MultipartWrite for OssWriter {
         self.check_upload_open()?;
         let resp = self
             .core
-            .oss_initiate_upload(&self.ctx, &self.path, &self.op, false)
+            .oss_initiate_upload(&self.ctx, &self.path, &self.op)
             .await?;
 
         let status = resp.status();

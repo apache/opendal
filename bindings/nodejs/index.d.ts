@@ -63,16 +63,22 @@ declare module './generated' {
   interface BlockingLister {
     /** Iterate from the current position. Breaking leaves the remaining entries available to next(). */
     [Symbol.iterator](): IterableIterator<Entry>
+    /** Release the cursor. Subsequent next() calls return null. */
+    [Symbol.dispose](): void
   }
 
   interface Lister {
     /** Iterate from the current position. Breaking leaves the remaining entries available to next(). */
     [Symbol.asyncIterator](): AsyncIterableIterator<Entry>
+    /** Release the cursor after active I/O. Subsequent next() calls resolve to null. */
+    [Symbol.asyncDispose](): Promise<void>
   }
 
   interface BlockingReader {
     /** Create a readable stream from the underlying reader. */
     createReadStream(options?: ReadableOptions): Readable
+    /** Release the reader. Subsequent reads throw with code `Cancelled`. */
+    [Symbol.dispose](): void
   }
   interface Reader {
     /**
@@ -87,6 +93,9 @@ declare module './generated' {
      * Cancelling stops further reads. A pending read can still advance the cursor.
      */
     createReadableStream(): ReadableStream<Uint8Array>
+
+    /** Close the reader and cancel pending reads, just like `close()`. */
+    [Symbol.asyncDispose](): Promise<void>
   }
 
   interface BlockingWriter {
@@ -98,6 +107,12 @@ declare module './generated' {
      * call `destroy()` on the failed stream to trigger the abort attempt.
      */
     createWriteStream(options?: WritableOptions): Writable
+
+    /**
+     * Discard local buffers without contacting the service.
+     * Before leaving the scope, call `close()` to commit or `abort()` to request cleanup.
+     */
+    [Symbol.dispose](): void
   }
 
   interface Writer {
@@ -114,6 +129,12 @@ declare module './generated' {
      * If cleanup also fails, the stream reports the original write or close error.
      */
     createWritableStream(): WritableStream<Uint8Array>
+
+    /**
+     * Wait for active I/O and discard local buffers without contacting the service.
+     * Before leaving the scope, await `close()` to commit or `abort()` to request cleanup.
+     */
+    [Symbol.asyncDispose](): Promise<void>
   }
 }
 

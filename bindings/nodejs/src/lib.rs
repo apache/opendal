@@ -404,7 +404,7 @@ impl Operator {
             .reader_options(&path, options)
             .map_err(format_napi_error(env))?;
         Ok(BlockingReader {
-            inner: r.into_std_read(..).map_err(format_napi_error(env))?,
+            inner: Some(r.into_std_read(..).map_err(format_napi_error(env))?),
         })
     }
 
@@ -458,7 +458,7 @@ impl Operator {
             let options = WriteOptions::try_from(options.unwrap_or_default())?;
             let writer = op.writer_options(&path, options).await?;
             Ok(Writer {
-                inner: Arc::new(Mutex::new(writer)),
+                inner: Arc::new(Mutex::new(Some(writer))),
             })
         })
     }
@@ -478,7 +478,7 @@ impl Operator {
             .blocking_op
             .writer_options(&path, options)
             .map_err(format_napi_error(env))?;
-        Ok(BlockingWriter(writer))
+        Ok(BlockingWriter(Some(writer)))
     }
 
     /// Write bytes into a path synchronously.
@@ -1063,7 +1063,7 @@ impl Operator {
             let l = op.lister_options(&path, options).await?;
 
             Ok(Lister {
-                inner: Arc::new(Mutex::new(l)),
+                inner: Arc::new(Mutex::new(Some(l))),
             })
         })
     }
@@ -1110,7 +1110,7 @@ impl Operator {
             .lister_options(&path, options)
             .map_err(format_napi_error(env))?;
 
-        Ok(BlockingLister(l))
+        Ok(BlockingLister(Some(l)))
     }
 
     /// Get a presigned read request. On services that support response
@@ -1301,7 +1301,7 @@ impl From<opendal::EntryMode> for EntryMode {
 /// manner.
 #[napi]
 pub struct BlockingReader {
-    inner: opendal::blocking::StdReader,
+    inner: Option<opendal::blocking::StdReader>,
 }
 
 #[napi]
@@ -1315,8 +1315,15 @@ impl BlockingReader {
         // SAFETY: The synchronous call holds the destination exclusively until
         // read returns. No JavaScript runs on this thread during the read.
         self.inner
+            .as_mut()
+            .ok_or_else(reader_closed_error)?
             .read(unsafe { buf.as_mut() })
             .map_err(format_napi_error(env))
+    }
+
+    #[napi(skip_typescript, enumerable = false)]
+    pub fn dispose(&mut self) {
+        self.inner = None;
     }
 }
 
@@ -1460,6 +1467,11 @@ impl Reader {
             inner.close().await;
             Ok(())
         })
+    }
+
+    #[napi(skip_typescript, enumerable = false)]
+    pub fn dispose<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, ()>> {
+        self.close(env)
     }
 }
 
@@ -1644,10 +1656,14 @@ impl ToNapiValue for ReadChunk {
     }
 }
 
+fn writer_disposed_error() -> Error {
+    Error::new(Status::Cancelled, "writer has been disposed")
+}
+
 /// BlockingWriter is designed to write data into a given path in a blocking
 /// manner.
 #[napi]
-pub struct BlockingWriter(opendal::blocking::Writer);
+pub struct BlockingWriter(Option<opendal::blocking::Writer>);
 
 #[napi]
 impl BlockingWriter {
@@ -1669,7 +1685,8 @@ impl BlockingWriter {
             Either::A(buf) => buf.0,
             Either::B(s) => s.into_bytes(),
         };
-        self.0.write(c).map_err(format_napi_error(env))
+        let writer = self.0.as_mut().ok_or_else(writer_disposed_error)?;
+        writer.write(c).map_err(format_napi_error(env))
     }
 
     /// Close this writer.
@@ -1686,7 +1703,8 @@ impl BlockingWriter {
     /// ```
     #[napi]
     pub fn close(&mut self, env: &Env) -> Result<()> {
-        self.0.close().map(|_| ()).map_err(format_napi_error(env))
+        let writer = self.0.as_mut().ok_or_else(writer_disposed_error)?;
+        writer.close().map(|_| ()).map_err(format_napi_error(env))
     }
 
     /// Abort an unfinished write and release resources held by the service.
@@ -1709,7 +1727,15 @@ impl BlockingWriter {
     /// ```
     #[napi]
     pub fn abort(&mut self, env: &Env) -> Result<()> {
-        self.0.abort().map_err(format_napi_error(env))
+        if let Some(writer) = self.0.as_mut() {
+            writer.abort().map_err(format_napi_error(env))?;
+        }
+        Ok(())
+    }
+
+    #[napi(skip_typescript, enumerable = false)]
+    pub fn dispose(&mut self) {
+        self.0 = None;
     }
 }
 
@@ -1719,7 +1745,7 @@ impl BlockingWriter {
 pub struct Writer {
     // Node can free this object while a call is pending, for example when its
     // worker terminates. Pending calls own a clone instead of borrowing `self`.
-    inner: Arc<Mutex<opendal::Writer>>,
+    inner: Arc<Mutex<Option<opendal::Writer>>>,
 }
 
 #[napi]
@@ -1747,7 +1773,8 @@ impl Writer {
                 Either::B(s) => s.into_bytes(),
             };
             let mut inner = inner.lock().await;
-            inner.write(c).await.map_err(Into::into)
+            let writer = inner.as_mut().ok_or_else(writer_disposed_error)?;
+            writer.write(c).await.map_err(Into::into)
         })
     }
 
@@ -1768,7 +1795,8 @@ impl Writer {
         let inner = self.inner.clone();
         spawn(env, async move {
             let mut inner = inner.lock().await;
-            let metadata = inner.close().await?;
+            let writer = inner.as_mut().ok_or_else(writer_disposed_error)?;
+            let metadata = writer.close().await?;
             Ok(Metadata::new(metadata))
         })
     }
@@ -1782,8 +1810,20 @@ impl Writer {
     pub fn abort<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, ()>> {
         let inner = self.inner.clone();
         spawn(env, async move {
-            let mut inner = inner.lock().await;
-            inner.abort().await.map_err(Into::into)
+            // Stream destruction can request cleanup after the scope released the writer.
+            if let Some(writer) = inner.lock().await.as_mut() {
+                writer.abort().await?;
+            }
+            Ok(())
+        })
+    }
+
+    #[napi(skip_typescript, enumerable = false)]
+    pub fn dispose<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, ()>> {
+        let inner = self.inner.clone();
+        spawn(env, async move {
+            *inner.lock().await = None;
+            Ok(())
         })
     }
 }
@@ -1855,7 +1895,7 @@ impl BlockingDeleter {
 pub struct Lister {
     // Node can free this object while a call is pending, for example when its
     // worker terminates. Pending calls own a clone instead of borrowing `self`.
-    inner: Arc<Mutex<opendal::Lister>>,
+    inner: Arc<Mutex<Option<opendal::Lister>>>,
 }
 
 #[napi]
@@ -1868,7 +1908,19 @@ impl Lister {
         let inner = self.inner.clone();
         spawn(env, async move {
             let mut inner = inner.lock().await;
-            Ok(inner.try_next().await?.map(Entry))
+            let Some(lister) = inner.as_mut() else {
+                return Ok(None);
+            };
+            Ok(lister.try_next().await?.map(Entry))
+        })
+    }
+
+    #[napi(skip_typescript, enumerable = false)]
+    pub fn dispose<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, ()>> {
+        let inner = self.inner.clone();
+        spawn(env, async move {
+            *inner.lock().await = None;
+            Ok(())
         })
     }
 }
@@ -1876,7 +1928,7 @@ impl Lister {
 /// BlockingLister is designed to list entries at a given path in a blocking
 /// manner.
 #[napi]
-pub struct BlockingLister(opendal::blocking::Lister);
+pub struct BlockingLister(Option<opendal::blocking::Lister>);
 
 /// Method `next` can be confused for the standard trait method `std::iter::Iterator::next`.
 /// But in JavaScript, it is also customary to use the next method directly to get the next element.
@@ -1890,10 +1942,16 @@ impl BlockingLister {
     pub fn next(&mut self, env: &Env) -> Result<Option<Entry>> {
         Ok(self
             .0
-            .next()
+            .as_mut()
+            .and_then(Iterator::next)
             .transpose()
             .map_err(format_napi_error(env))?
             .map(Entry))
+    }
+
+    #[napi(skip_typescript, enumerable = false)]
+    pub fn dispose(&mut self) {
+        self.0 = None;
     }
 }
 

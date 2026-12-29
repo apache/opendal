@@ -21,7 +21,8 @@ use http::StatusCode;
 
 use super::core::parse_error;
 use super::core::{ErrorContext, WebhdfsCore};
-use opendal_core::raw::oio;
+use super::lister::WebhdfsLister;
+use opendal_core::raw::oio::{self, List};
 use opendal_core::raw::*;
 use opendal_core::*;
 
@@ -34,14 +35,9 @@ impl WebhdfsDeleter {
     pub fn new(core: Arc<WebhdfsCore>, ctx: OperationContext) -> Self {
         Self { core, ctx }
     }
-}
 
-impl oio::OneShotDelete for WebhdfsDeleter {
-    async fn delete_once(&self, path: String, args: OpDelete) -> Result<()> {
-        let resp = self
-            .core
-            .webhdfs_delete(&self.ctx, &path, args.recursive())
-            .await?;
+    async fn delete_entry(&self, path: &str, recursive: bool) -> Result<()> {
+        let resp = self.core.webhdfs_delete(&self.ctx, path, recursive).await?;
 
         match resp.status() {
             StatusCode::OK => Ok(()),
@@ -50,5 +46,32 @@ impl oio::OneShotDelete for WebhdfsDeleter {
                 resp,
             )),
         }
+    }
+}
+
+impl oio::OneShotDelete for WebhdfsDeleter {
+    async fn delete_once(&self, path: String, args: OpDelete) -> Result<()> {
+        if path != "/" {
+            return self.delete_entry(&path, args.recursive()).await;
+        }
+        if !args.recursive() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "cannot delete the configured root",
+            ));
+        }
+
+        let mut lister =
+            oio::PageLister::new(WebhdfsLister::new(self.core.clone(), self.ctx.clone(), "/"));
+        let mut children = Vec::new();
+        while let Some(entry) = lister.next().await? {
+            if entry.path() != "/" {
+                children.push(entry.into_parts().0);
+            }
+        }
+        for child in children {
+            self.delete_entry(&child, true).await?;
+        }
+        Ok(())
     }
 }

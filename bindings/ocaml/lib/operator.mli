@@ -182,12 +182,12 @@ val create_dir :
 (** [create_dir operator path] creates a directory at the given path.
 
     @param operator The blocking operator
-    @param path Directory path to create (must end with "/")
+    @param path Directory path to create, with an optional trailing slash
 
     Notes:
     - Creating existing directories succeeds
     - Creates parent directories recursively (like "mkdir -p")
-    - Path must end with "/" to indicate it's a directory
+    - Both "data" and "data/" create the directory "data/"
 
     Example:
     {[
@@ -329,8 +329,8 @@ val delete :
   (unit, string) result
 (** [delete operator path] deletes a single path and succeeds if it is missing.
     [delete ~recursive:true operator "temp_data/"] also deletes the contents of
-    the directory. Keep the trailing slash to avoid matching other paths on
-    prefix-based services. *)
+    the directory and preserves a coexisting file [temp_data]. Without the
+    slash, the operation also removes that file. Both preserve [temp_data2/]. *)
 
 val remove :
   Opendal_core.Operator.operator -> string array -> (unit, string) result

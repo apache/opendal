@@ -37,6 +37,12 @@ impl GdriveDeleter {
 
 impl oio::OneShotDelete for GdriveDeleter {
     async fn delete_once(&self, path: String, _: OpDelete) -> Result<()> {
+        if path == "/" {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "deleting the configured root is unsupported",
+            ));
+        }
         let path = build_absolute_path(&self.core.root, &path);
         let mut file_id = match self.core.resolve_path(&self.ctx, &path).await? {
             Some(id) => id,

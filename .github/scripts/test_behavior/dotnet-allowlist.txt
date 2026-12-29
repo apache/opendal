@@ -1,0 +1,2 @@
+# Wait for the comparison timestamp to pass before checking If-Modified-Since.
+StatBehaviorTest.cs:StatBehavior_WithIfModifiedSince_AppliesCondition Sleep

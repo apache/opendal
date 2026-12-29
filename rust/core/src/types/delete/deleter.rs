@@ -124,6 +124,9 @@ impl Deleter {
     /// `(String, DeleteOptions)` when this entry needs version or condition
     /// options.
     ///
+    /// Recursive deletion of the root requires list access and returns
+    /// [`ErrorKind::Unsupported`] for conditions or a version selector.
+    ///
     /// A successful call accepts the entry. Call [`Self::close`] to wait for
     /// all accepted deletions to complete. With concurrency greater than one,
     /// an error leaves the current entry unaccepted. This includes executor
@@ -135,8 +138,10 @@ impl Deleter {
         let path = normalize_path(&path);
         let op = OpDelete::from_options(&self.capability, options)
             .map_err(|err| err.with_context("service", self.scheme))?;
-        self.deleter.delete(&path, op).await?;
-        Ok(())
+        // Validate before a concurrent task can accept the entry.
+        op.check_root(&path, &self.capability)
+            .map_err(|err| err.with_context("service", self.scheme))?;
+        self.deleter.delete(&path, op).await
     }
 
     /// Delete an infallible iterator of paths.
@@ -454,6 +459,94 @@ mod tests {
         assert!(matches!(result, Poll::Ready(Ok(()))));
         let result = Pin::new(&mut sink).poll_ready(&mut cx);
         assert!(matches!(result, Poll::Ready(Err(_))));
+    }
+
+    #[tokio::test]
+    async fn recursive_root_rejects_conditions_and_versions_before_submission() -> Result<()> {
+        use crate::layers::CapabilityOverrideLayer;
+        use crate::options::DeleteOptions;
+
+        // Let each selector reach root validation. Memory would otherwise
+        // reject the option before the root could expand into child deletes.
+        let op = Operator::new(services::Memory::default())?
+            .layer(CapabilityOverrideLayer::new(|cap| {
+                cap.with_delete_with_version(true)
+                    .with_delete_with_if_match(true)
+                    .with_delete_with_if_none_match(true)
+                    .with_delete_with_if_version_match(true)
+                    .with_delete_with_if_version_not_match(true)
+            }))
+            .with_context(OperationContext::default().with_executor(crate::test_executor()));
+        op.write("child", "keep").await?;
+        let mut meta = MetadataBuilder::file(4);
+        meta.etag("etag");
+        let etag = meta.build();
+        let mut meta = MetadataBuilder::file(4);
+        meta.version("v1");
+        let version = meta.build();
+        let err = op
+            .delete_with("/")
+            .recursive(true)
+            .if_not_changed(&etag)
+            .if_match("other")
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
+        let err = op
+            .delete_with("/")
+            .recursive(true)
+            .if_not_changed(&MetadataBuilder::dir().build())
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+
+        for concurrent in [1, 2] {
+            let mut deleter = op.deleter_with().concurrent(concurrent).await?;
+            for mut opts in [
+                DeleteOptions {
+                    version: Some("v1".into()),
+                    ..Default::default()
+                },
+                DeleteOptions {
+                    if_match: Some("etag".into()),
+                    ..Default::default()
+                },
+                DeleteOptions {
+                    if_none_match: Some("etag".into()),
+                    ..Default::default()
+                },
+                DeleteOptions {
+                    if_version_match: Some("v1".into()),
+                    ..Default::default()
+                },
+                DeleteOptions {
+                    if_version_not_match: Some("v1".into()),
+                    ..Default::default()
+                },
+                DeleteOptions {
+                    if_not_changed: Some(etag.clone()),
+                    ..Default::default()
+                },
+                DeleteOptions {
+                    if_not_changed: Some(version.clone()),
+                    ..Default::default()
+                },
+            ] {
+                opts.recursive = true;
+                let args = OpDelete::from_options(&op.info().capability(), opts.clone())?;
+                let mut raw = op.base_service().delete(op.context())?;
+                assert_eq!(
+                    raw.delete("/", args).await.unwrap_err().kind(),
+                    ErrorKind::Unsupported
+                );
+                raw.close().await?;
+                let err = deleter.delete(("./".to_owned(), opts)).await.unwrap_err();
+                assert_eq!(err.kind(), ErrorKind::Unsupported);
+            }
+            deleter.close().await?;
+            assert_eq!(op.read("child").await?.to_bytes(), "keep");
+        }
+        Ok(())
     }
 
     #[tokio::test]

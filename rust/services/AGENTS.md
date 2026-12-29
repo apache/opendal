@@ -1,9 +1,13 @@
 # Service implementation
 
 Keep service crates orthogonal to layers. Translate operations into backend
-requests and map responses to OpenDAL results. Leave retries, backoff, polling
-waits, operation timeouts, concurrency limits, shared caches, and operational
-logging and metrics to layers.
+requests and map responses to OpenDAL results. Leave backoff, polling waits,
+shared caches, operational logging, and metrics to layers.
+
+A driver may synchronize access to a native resource. For example, an SFTP
+connection pool can cap concurrent SSH handshakes to respect OpenSSH's
+`MaxStartups`. Layers still own operation-level concurrency limits, timeouts,
+and retry policy.
 
 A protocol can require several requests. Keep upload IDs, page cursors, and
 other operation state on the handle that uses them. A reader can refresh an

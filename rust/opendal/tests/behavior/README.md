@@ -15,8 +15,15 @@ To support different testing backends simultaneously, we use `environment value`
 Run `just lint` from the repository root. Remove corresponding entries from
 `.github/scripts/test_behavior/rust-allowlist.txt` when migrating existing cases.
 
-Register an async case with its test function, requirements, and spec reference.
-For example, `case!(test_read_with_if_match, writable && cap.read_with_if_match(), "conditional-operations")`
+Use `covers(...)` on a representative async registration for each direct capability
+that the case exercises successfully. Setup, requirements and rejection checks alone
+do not qualify. The annotation has no effect on execution. Run
+`cargo test --manifest-path dev/Cargo.toml direct_capability_coverage -- --nocapture`
+to list gaps. Remove the corresponding gap in `dev/src/generate/behavior.rs` when
+adding coverage. This checks declarations, not which cases run on a given service.
+
+Register an async case with its test function, optional targets, requirements and spec reference.
+For example, `case!(test_read_with_if_match, covers(read_with_if_match), writable && cap.read_with_if_match(), "conditional-operations")`
 keeps the filter name `behavior::test_read_with_if_match`. Use the effective
 capabilities and hints for the operations the case needs. Keep assertions that
 depend on the response inside the case. Legacy cases without a matching
@@ -144,6 +151,22 @@ You can also run specific test(such as `test_stat_dir`) for specific backend.
 ```shell
 OPENDAL_TEST=fs cargo test behavior::test_stat_dir --features tests,services-fs
 ```
+
+### Reading the selection summary
+
+Run `OPENDAL_TEST=memory cargo test -p opendal --test behavior --features tests`
+from `rust/` to see the native runner's selection on stderr before execution.
+Each case counts once by spec document (without the `#` fragment) and once by
+registering operation. For example, async and blocking compose share the
+`compose` row. Cases without a spec reference appear under `(legacy)`.
+
+- `filtered` counts cases excluded by the command line, including `--skip` and `--ignored`.
+- `unmet` counts remaining cases whose requirements are missing, even if the setup also skips them.
+- `setup` counts supported cases ignored by `OPENDAL_TEST_SKIP`.
+- `runnable` counts cases selected to run, including supported setup skips retried with `--ignored` or `--include-ignored`.
+
+Read the runner's result for passes and failures. The summary only appears
+in normal pretty output, outside nextest and `--list`.
 
 ## Run in Chrome
 

@@ -132,6 +132,13 @@ pub(crate) struct Case<F = AsyncRun> {
 }
 
 macro_rules! case {
+    // The dev coverage test reads these targets. Only requirements affect dispatch.
+    ($test:ident, covers($($flag:ident),+), covers($($more:ident),+), $($args:tt)*) => {
+        compile_error!("use a single covers(...) group per case")
+    };
+    ($test:ident, covers($($flag:ident),+), $($args:tt)*) => {
+        case!($test, $($args)*)
+    };
     ($test:ident, $requires:expr $(,)?) => {
         case!($test, $requires, None)
     };

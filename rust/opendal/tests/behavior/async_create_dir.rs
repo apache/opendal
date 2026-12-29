@@ -22,7 +22,11 @@ use crate::*;
 pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
     let cap = op.info().capability();
 
-    tests.push(case!(test_create_dir, cap.create_dir() && cap.stat()));
+    tests.push(case!(
+        test_create_dir,
+        covers(create_dir),
+        cap.create_dir() && cap.stat()
+    ));
 }
 
 /// Create dir with dir path should succeed.

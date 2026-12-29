@@ -38,7 +38,7 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
         copy && cap.write_with_user_metadata() && cap.stat() && cap.copy_with_replace_metadata();
 
     tests.extend([
-        case!(test_copy_file_with_ascii_name, copy),
+        case!(test_copy_file_with_ascii_name, covers(copy), copy),
         case!(test_copy_file_with_non_ascii_name, copy),
         case!(test_copy_non_existing_source, copy),
         case!(test_copy_source_dir, copy && cap.create_dir()),
@@ -49,10 +49,11 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
         case!(test_copier_file, copy),
         case!(test_copier_completion, copy),
         case!(test_copier_abort, copy),
-        case!(test_copy_with_chunk, multipart),
+        case!(test_copy_with_chunk, covers(copy_can_multi), multipart),
         case!(test_copy_with_chunk_and_concurrent, multipart),
         case!(
             test_copy_with_if_not_exists_to_new_file,
+            covers(copy_with_if_not_exists),
             copy && cap.copy_with_if_not_exists(),
             "conditional-operations"
         ),
@@ -83,11 +84,13 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
         ),
         case!(
             test_copy_with_if_none_match,
+            covers(copy_with_if_none_match),
             copy && cap.copy_with_if_none_match(),
             "conditional-operations"
         ),
         case!(
             test_copy_with_version_conditions,
+            covers(copy_with_if_version_match, copy_with_if_version_not_match),
             copy && cap.copy_with_if_version_match() && cap.copy_with_if_version_not_match(),
             "conditional-operations"
         ),
@@ -98,6 +101,7 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
         ),
         case!(
             test_copy_with_source_version_to_new_file,
+            covers(copy_with_source_version),
             copy && cap.stat() && cap.copy_with_source_version()
         ),
         case!(
@@ -106,11 +110,13 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
         ),
         case!(
             test_copy_replace_metadata_in_place,
+            covers(copy_with_replace_metadata),
             replace,
             "metadata#replacing-metadata-on-copy"
         ),
         case!(
             test_copy_with_user_metadata_in_place,
+            covers(copy_with_user_metadata),
             replace && cap.copy_with_user_metadata(),
             "metadata#replacing-metadata-on-copy"
         ),

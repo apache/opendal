@@ -32,7 +32,7 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
 
     tests.extend([
         case!(test_check, list),
-        case!(test_list_dir, list),
+        case!(test_list_dir, covers(list), list),
         case!(test_list_prefix, list),
         case!(test_list_rich_dir, list && cap.create_dir()),
         case!(test_list_empty_dir, list && cap.create_dir()),
@@ -43,10 +43,15 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
         case!(test_list_dir_with_file_path, list),
         case!(
             test_list_with_start_after,
+            covers(list_with_start_after),
             list && cap.list_with_start_after()
         ),
         case!(test_list_non_exist_dir_with_recursive, list),
-        case!(test_list_dir_with_recursive, list && cap.create_dir()),
+        case!(
+            test_list_dir_with_recursive,
+            covers(list_with_recursive),
+            list && cap.create_dir()
+        ),
         case!(
             test_list_dir_with_recursive_no_trailing_slash,
             list && cap.create_dir()
@@ -59,6 +64,7 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
         ),
         case!(
             test_list_files_with_versions,
+            covers(list_with_versions),
             list && cap.list_with_versions()
         ),
         case!(
@@ -71,13 +77,19 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
         ),
         case!(
             test_list_files_with_deleted,
+            covers(list_with_deleted),
             list && cap.list_with_deleted()
         ),
         case!(
             test_list_non_ascii_prefix,
             cap.write() && cap.list() && cap.delete()
         ),
-        case!(test_list_with_resume_token, resume, "list-resumption"),
+        case!(
+            test_list_with_resume_token,
+            covers(list_with_resume_token),
+            resume,
+            "list-resumption"
+        ),
         case!(
             test_list_with_resume_token_versions,
             resume && cap.list_with_versions() && cap.delete_with_version(),
@@ -85,6 +97,7 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
         ),
         case!(
             test_list_with_glob,
+            covers(list_with_glob),
             cap.write() && cap.list_with_glob() && matches!(op.info().scheme(), "memory" | "fs")
         ),
         case!(

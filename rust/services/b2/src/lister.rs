@@ -112,11 +112,7 @@ impl oio::PageList for B2Lister {
                 continue;
             }
             let metadata = parse_file_info(&file).build();
-            let path = if file.file_name == self.core.root {
-                "/".to_string()
-            } else {
-                build_relative_path(&self.core.root, &file.file_name)
-            };
+            let path = build_relative_path(&self.core.root, &file.file_name);
 
             ctx.entries.push_back(oio::Entry::new(&path, metadata));
         }

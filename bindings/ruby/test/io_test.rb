@@ -518,15 +518,62 @@ class IOTest < ActiveSupport::TestCase
     end
   end
 
+  def with_default_encodings(external, internal = nil)
+    old_ext = Encoding.default_external
+    old_int = Encoding.default_internal
+    Encoding.default_external = external if old_ext != external
+    Encoding.default_internal = internal if old_int != internal
+    yield
+  ensure
+    Encoding.default_external = old_ext if Encoding.default_external != old_ext
+    Encoding.default_internal = old_int if Encoding.default_internal != old_int
+  end
+
   test "#gets respects multi-byte UTF-8 character boundaries with limit" do
     File.binwrite("#{@root}/utf8_limit", "abcé\n".encode("UTF-8"))
-    @op.open("utf8_limit", "r:UTF-8") do |io|
-      assert_equal "abc", io.gets(3)
-      io.rewind
-      # Byte 4 falls inside the 2-byte UTF-8 character "é", so Ruby completes it.
-      res = io.gets(4)
-      assert_equal "abcé", res
-      assert_equal Encoding::UTF_8, res.encoding
+    with_default_encodings(Encoding::UTF_8) do
+      @op.open("utf8_limit", "r") do |io|
+        assert_equal "abc", io.gets(3)
+        io.rewind
+        # Byte 4 falls inside the 2-byte UTF-8 character "é", so Ruby completes it.
+        res = io.gets(4)
+        assert_equal "abcé", res
+        assert_equal Encoding::UTF_8, res.encoding
+      end
+    end
+  end
+
+  test "#gets supports to_str, to_int, and Float argument coercion" do
+    File.binwrite("#{@root}/coerce", "alpha,beta\ngamma\n")
+
+    to_str_obj = Object.new
+    def to_str_obj.to_str
+      ","
+    end
+
+    to_int_obj = Object.new
+    def to_int_obj.to_int
+      3
+    end
+
+    fallback_to_int = Object.new
+    def fallback_to_int.to_str
+      nil
+    end
+
+    def fallback_to_int.to_int
+      4
+    end
+
+    @op.open("coerce", "r") do |io|
+      assert_equal "alpha,", io.gets(to_str_obj)
+      assert_equal "bet", io.gets(to_int_obj)
+      assert_equal "a\n", io.gets(fallback_to_int)
+      assert_equal "ga", io.gets(2.9)
+      assert_equal "mm", io.gets("\n", 2.9)
+      assert_raise(TypeError) { io.gets(Object.new) }
+      assert_raise(TypeError) { io.gets(Object.new, 2) }
+      assert_raise(TypeError) { io.gets("\n", Object.new) }
     end
   end
 
@@ -556,14 +603,16 @@ class IOTest < ActiveSupport::TestCase
   test "#getc and #readchar read characters in binary and UTF-8 modes" do
     File.binwrite("#{@root}/chars", "🦀éa".encode("UTF-8"))
 
-    @op.open("chars", "r:UTF-8") do |io|
-      ch1 = io.getc
-      assert_equal "🦀", ch1
-      assert_equal Encoding::UTF_8, ch1.encoding
-      assert_equal "é", io.readchar
-      assert_equal "a", io.getc
-      assert_nil io.getc
-      assert_raise(EOFError) { io.readchar }
+    with_default_encodings(Encoding::UTF_8) do
+      @op.open("chars", "r") do |io|
+        ch1 = io.getc
+        assert_equal "🦀", ch1
+        assert_equal Encoding::UTF_8, ch1.encoding
+        assert_equal "é", io.readchar
+        assert_equal "a", io.getc
+        assert_nil io.getc
+        assert_raise(EOFError) { io.readchar }
+      end
     end
 
     @op.open("chars", "rb") do |io|
@@ -659,14 +708,16 @@ class IOTest < ActiveSupport::TestCase
     assert_equal "Sample", @io_read.read(6)
 
     File.binwrite("#{@root}/ungetc_utf8", "x".encode("UTF-8"))
-    @op.open("ungetc_utf8", "r:UTF-8") do |io|
-      assert_nil io.ungetc("é")
-      assert_nil io.ungetc(0x1F980)
-      assert_nil io.ungetc(nil)
-      assert_equal "🦀", io.getc
-      assert_equal "é", io.getc
-      assert_equal "x", io.getc
-      assert_nil io.getc
+    with_default_encodings(Encoding::UTF_8) do
+      @op.open("ungetc_utf8", "r") do |io|
+        assert_nil io.ungetc("é")
+        assert_nil io.ungetc(0x1F980)
+        assert_nil io.ungetc(nil)
+        assert_equal "🦀", io.getc
+        assert_equal "é", io.getc
+        assert_equal "x", io.getc
+        assert_nil io.getc
+      end
     end
   end
 
@@ -688,26 +739,33 @@ class IOTest < ActiveSupport::TestCase
     assert_raise(ArgumentError) { @io_read.each_line(0).to_a }
 
     File.binwrite("#{@root}/iter_utf8", "Aé🦀".encode("UTF-8"))
-    @op.open("iter_utf8", "r:UTF-8") do |io|
-      assert_equal "Aé🦀".bytes, io.each_byte.to_a
-      io.rewind
-      assert_equal ["A", "é", "🦀"], io.each_char.to_a
-      io.rewind
-      assert_equal [65, 233, 129408], io.each_codepoint.to_a
-    end
+    with_default_encodings(Encoding::UTF_8) do
+      @op.open("iter_utf8", "r") do |io|
+        assert_equal "Aé🦀".bytes, io.each_byte.to_a
+        io.rewind
+        assert_equal ["A", "é", "🦀"], io.each_char.to_a
+        io.rewind
+        assert_equal [65, 233, 129408], io.each_codepoint.to_a
+      end
 
-    File.binwrite("#{@root}/bad_utf8", "\xFF".b)
-    @op.open("bad_utf8", "r:UTF-8") do |io|
-      assert_raise(ArgumentError) { io.each_codepoint.to_a }
+      File.binwrite("#{@root}/bad_utf8", "\xFF".b)
+      @op.open("bad_utf8", "r") do |io|
+        assert_raise(ArgumentError) { io.each_codepoint.to_a }
+      end
     end
   end
 
-  test "#write supports zero and multiple arguments including non-strings" do
+  test "#write supports zero and multiple arguments including custom #to_s objects" do
+    custom = Object.new
+    def custom.to_s
+      "!"
+    end
+
     assert_equal 0, @io_write.write
-    assert_equal 5, @io_write.write("a", 12, :bc)
+    assert_equal 6, @io_write.write("a", 12, :bc, custom)
     @io_write.close
 
-    assert_equal "a12bc", File.read("#{@root}/sample_write")
+    assert_equal "a12bc!", File.read("#{@root}/sample_write")
   end
 
   test "#<<, #putc, #puts, #print, and #printf write formatted output" do
@@ -730,248 +788,106 @@ class IOTest < ActiveSupport::TestCase
     assert_equal "hi 7éAB\n\na\nb\nx\n[...]\n\n1z=005".b, File.binread("#{@root}/sample_write")
   end
 
-  test "encodings: #external_encoding, #internal_encoding, #set_encoding, and transcoding" do
+  test "default and binary modes report Ruby IO encodings and reject explicit encodings or conversion options" do
     assert_equal Encoding.default_external, @io_read.external_encoding
-    if Encoding.default_internal.nil?
-      assert_nil @io_read.internal_encoding
-    else
-      assert_equal Encoding.default_internal, @io_read.internal_encoding
-    end
+    assert_nil @io_read.internal_encoding
     assert_nil @io_write.external_encoding
     assert_nil @io_write.internal_encoding
 
     @op.open("wb_test", "wb") do |io|
+      assert io.binmode?
       assert_equal Encoding::ASCII_8BIT, io.external_encoding
       assert_nil io.internal_encoding
+      io.write("raw\xff".b)
+    end
+    assert_equal "raw\xff".b, File.binread("#{@root}/wb_test")
+
+    @op.open("wb_test", "rb") do |io|
+      assert io.binmode?
+      assert_equal Encoding::ASCII_8BIT, io.external_encoding
+      assert_nil io.internal_encoding
+      data = io.read
+      assert_equal "raw\xff".b, data
+      assert_equal Encoding::ASCII_8BIT, data.encoding
     end
 
-    # Write UTF-8 string into an ISO-8859-1 stream, then read back transcoded to UTF-8.
-    @op.open("latin1", "w:ISO-8859-1") do |io|
-      assert_equal Encoding::ISO_8859_1, io.external_encoding
-      assert_nil io.internal_encoding
-      io.write("abcé\n")
-    end
-    assert_equal "abc\xE9\n".b, File.binread("#{@root}/latin1")
-
-    @op.open("latin1", "r:ISO-8859-1:UTF-8") do |io|
-      assert_equal Encoding::ISO_8859_1, io.external_encoding
-      assert_equal Encoding::UTF_8, io.internal_encoding
-      line = io.readline
-      assert_equal "abcé\n", line
-      assert_equal Encoding::UTF_8, line.encoding
-
-      io.rewind
-      full = io.read
-      assert_equal "abcé\n", full
-      assert_equal Encoding::UTF_8, full.encoding
-    end
-
-    # UTF-16LE line reading with transcoding.
-    File.binwrite("#{@root}/utf16", "a\nb\n".encode("UTF-16LE"))
-    @op.open("utf16", "r:UTF-16LE:UTF-8") do |io|
-      assert_equal ["a", "b"], io.readlines(chomp: true)
-    end
-
-    # #set_encoding variants
-    @op.open("latin1", "r") do |io|
-      assert_same io, io.set_encoding("ISO-8859-1:UTF-8")
-      assert_equal Encoding::ISO_8859_1, io.external_encoding
-      assert_equal Encoding::UTF_8, io.internal_encoding
-
-      io.set_encoding(Encoding::UTF_8)
-      assert_equal Encoding::UTF_8, io.external_encoding
-      assert_nil io.internal_encoding
-
-      io.set_encoding("ISO-8859-1", "UTF-8")
-      assert_equal Encoding::ISO_8859_1, io.external_encoding
-      assert_equal Encoding::UTF_8, io.internal_encoding
-
-      io.set_encoding("UTF-8", "-")
-      assert_equal Encoding::UTF_8, io.external_encoding
-      assert_nil io.internal_encoding
-
-      io.set_encoding(nil)
-      assert_equal Encoding.default_external, io.external_encoding
-      assert_nil io.internal_encoding
-
-      assert_raise(ArgumentError) { io.set_encoding("NO_SUCH_ENCODING") }
-
-      io.set_encoding("UTF-8")
+    @op.open("sample", "r") do |io|
       io.binmode
       assert_equal Encoding::ASCII_8BIT, io.external_encoding
       assert_nil io.internal_encoding
-    end
-  end
-
-  test "#set_encoding_by_bom and BOM mode flag strip Unicode BOMs" do
-    File.binwrite("#{@root}/bom_utf8", "\xEF\xBB\xBFhello".b)
-    @op.open("bom_utf8", "rb") do |io|
-      assert_equal Encoding::UTF_8, io.set_encoding_by_bom
-      assert_equal Encoding::UTF_8, io.external_encoding
-      content = io.read
-      assert_equal "hello", content
-      assert_equal Encoding::UTF_8, content.encoding
+      assert_equal Encoding::ASCII_8BIT, io.read.encoding
     end
 
-    @op.open("bom_utf8", "r:BOM|UTF-8") do |io|
-      assert_equal Encoding::UTF_8, io.external_encoding
-      assert_equal "hello", io.read
-    end
-
-    File.binwrite("#{@root}/bom_utf16le", "\xFF\xFE".b + "hi".encode("UTF-16LE").b)
-    @op.open("bom_utf16le", "rb") do |io|
-      assert_equal Encoding::UTF_16LE, io.set_encoding_by_bom
-      assert_equal "hi".encode("UTF-16LE"), io.read
-    end
-
-    File.binwrite("#{@root}/bom_utf32le", "\xFF\xFE\x00\x00".b + "hi".encode("UTF-32LE").b)
-    @op.open("bom_utf32le", "rb") do |io|
-      assert_equal Encoding::UTF_32LE, io.set_encoding_by_bom
-      assert_equal "hi".encode("UTF-32LE"), io.read
-    end
-
-    File.binwrite("#{@root}/no_bom", "plain")
-    @op.open("no_bom", "rb") do |io|
-      assert_nil io.set_encoding_by_bom
-      assert_equal "plain", io.read
-    end
-  end
-
-  test "binary mode honors explicit write encodings while preserving raw binary writes" do
-    @op.open("wb_utf16", "wb:UTF-16LE") do |io|
-      assert io.binmode?
-      assert_equal Encoding::UTF_16LE, io.external_encoding
-      assert_equal 6, io.write("abc")
-    end
-    assert_equal "abc".encode("UTF-16LE").b, File.binread("#{@root}/wb_utf16")
-
-    @op.open("wb_set_utf16", "wb") do |io|
-      io.set_encoding("UTF-16LE")
-      assert_equal 6, io.write("abc")
-    end
-    assert_equal "abc".encode("UTF-16LE").b, File.binread("#{@root}/wb_set_utf16")
-  end
-
-  test "#getc and #each_char preserve bytes following invalid UTF-8 prefixes" do
-    [
-      "a\xC3b\n".b,
-      "a\xE2\x82b\n".b,
-      "a\xF0\x9F\x98b\n".b,
-      "\xC3\xC3\xA9".b,
-      "\xE2\x82".b
-    ].each_with_index do |payload, idx|
-      name = "invalid_utf8_#{idx}"
-      full_path = "#{@root}/#{name}"
-      File.binwrite(full_path, payload)
-
-      expected = File.open(full_path, "r:UTF-8") { |f| f.each_char.map(&:bytes) }
-      actual = @op.open(name, "r:UTF-8") { |io| io.each_char.map(&:bytes) }
-      assert_equal expected, actual, "payload=#{payload.bytes.inspect}"
-    end
-  end
-
-  test "encoding conversion options work for open, #set_encoding, #read, and #write" do
-    File.binwrite("#{@root}/bad_bytes", "\xFFa".b)
-    @op.open("bad_bytes", "rb") do |io|
-      io.set_encoding("UTF-8", "ISO-8859-1", invalid: :replace)
-      res = io.read
-      assert_equal "?a", res
-      assert_equal Encoding::ISO_8859_1, res.encoding
-    end
-
-    @op.open("bad_bytes", "r:UTF-8:ISO-8859-1", invalid: :replace, replace: "_") do |io|
-      assert_equal "_a", io.read
-    end
-
-    @op.open("undef_write", "w:ISO-8859-1", undef: :replace) do |io|
-      io.write("a🦀b")
-    end
-    assert_equal "a?b".b, File.binread("#{@root}/undef_write")
-
-    @op.open("undef_write_set", "w") do |io|
-      io.set_encoding("ISO-8859-1", undef: :replace, replace: "_")
-      io.write("a🦀b")
-    end
-    assert_equal "a_b".b, File.binread("#{@root}/undef_write_set")
-
-    assert_raise(ArgumentError) do
-      @io_read.set_encoding("UTF-8", invalid: :not_a_mode)
-    end
-
-    # Bare output decorators (without explicit encoding) follow Ruby IO behavior.
-    @op.open("crlf_out", "w", crlf_newline: true) { |io| io.write("a\nb\n") }
-    assert_equal "a\r\nb\r\n".b, File.binread("#{@root}/crlf_out")
-
-    @op.open("cr_out", "w", cr_newline: true) { |io| io.write("a\nb\n") }
-    assert_equal "a\rb\r".b, File.binread("#{@root}/cr_out")
-
-    @op.open("nl_crlf_out", "w", newline: :crlf) { |io| io.write("a\nb\n") }
-    assert_equal "a\r\nb\r\n".b, File.binread("#{@root}/nl_crlf_out")
-
-    @op.open("xml_out", "w", xml: :text) { |io| io.write("a < b & c") }
-    assert_equal "a &lt; b &amp; c".b, File.binread("#{@root}/xml_out")
-
-    @op.open("xml_attr_out", "w", xml: :attr) { |io| io.write("a < b") }
-    assert_equal '"a &lt; b"'.b, File.binread("#{@root}/xml_attr_out")
-
-    # universal_newline is a read-only decorator; write leaves newlines unchanged.
-    @op.open("univ_out", "w", universal_newline: true) { |io| io.write("a\r\nb\rc\n") }
-    assert_equal "a\r\nb\rc\n".b, File.binread("#{@root}/univ_out")
-
-    # universal_newline on read normalizes CRLF, CR, and trailing CR at EOF without rejecting invalid bytes when not transcoding.
-    File.binwrite("#{@root}/univ_trailing_cr", "a\r".b)
-    assert_equal "a\n", @op.open("univ_trailing_cr", "r", universal_newline: true, &:read)
-    File.binwrite("#{@root}/univ_in", "a\xFF\r\nb\rc\n".b)
-    assert_equal (+"a\xFF\nb\nc\n").force_encoding("UTF-8"),
-      @op.open("univ_in", "r:UTF-8", universal_newline: true) { |io| io.read }
-    assert_equal [(+"a\xFF\n").force_encoding("UTF-8"), "b\n", "c\n"],
-      @op.open("univ_in", "r:UTF-8", universal_newline: true) { |io| io.readlines }
-    assert_equal ["a", (+"\xFF").force_encoding("UTF-8"), "\n", "b", "\n", "c", "\n"],
-      @op.open("univ_in", "r:UTF-8", universal_newline: true) { |io| io.each_char.to_a }
-
-    # Same-encoding write with invalid: :replace still replaces invalid bytes.
-    @op.open("utf8_invalid_out", "w:UTF-8", invalid: :replace) do |io|
-      io.write("a\xFFb".dup.force_encoding("UTF-8"))
-    end
-    assert_equal "a\uFFFD" + "b", File.read("#{@root}/utf8_invalid_out", encoding: "UTF-8")
-
-    # Newline decorators are rejected in binary mode.
-    assert_raise(ArgumentError) { @op.open("crlf_out", "wb", crlf_newline: true) }
-    @op.open("univ_in", "rb") do |io|
-      assert_raise(ArgumentError) { io.set_encoding("UTF-8", universal_newline: true) }
-    end
-  end
-
-  test "default encodings track Encoding.default_external and Encoding.default_internal" do
+    # Text-mode readers track Encoding.default_external when no internal encoding is set.
     File.binwrite("#{@root}/default_enc", "abc\xE9\n".b)
-    old_ext = Encoding.default_external
-    old_int = Encoding.default_internal
-    begin
+    with_default_encodings(Encoding::UTF_8) do
       @op.open("default_enc", "r") do |io|
-        assert_equal old_ext, io.external_encoding
+        assert_equal Encoding::UTF_8, io.external_encoding
         Encoding.default_external = Encoding::ISO_8859_1
         assert_equal Encoding::ISO_8859_1, io.external_encoding
         data = io.read
         assert_equal Encoding::ISO_8859_1, data.encoding
       end
+    end
 
-      Encoding.default_external = Encoding::ISO_8859_1
-      Encoding.default_internal = Encoding::UTF_8
-      @op.open("default_enc", "r") do |io|
-        assert_equal Encoding::ISO_8859_1, io.external_encoding
-        assert_equal Encoding::UTF_8, io.internal_encoding
-        data = io.read
-        assert_equal "abcé\n", data
-        assert_equal Encoding::UTF_8, data.encoding
-      end
-
-      @op.open("default_enc", "r:ISO-8859-1:-") do |io|
-        assert_equal Encoding::ISO_8859_1, io.external_encoding
+    # Implicit transcoding via Encoding.default_internal is rejected when it differs from
+    # Encoding.default_external, while matching default_external == default_internal succeeds.
+    with_default_encodings(Encoding::ISO_8859_1, Encoding::UTF_8) do
+      assert_raise(ArgumentError) { @op.open("default_enc", "r") }
+    end
+    with_default_encodings(Encoding::UTF_8, Encoding::UTF_8) do
+      @op.open("sample", "r") do |io|
+        assert_equal Encoding::UTF_8, io.external_encoding
         assert_nil io.internal_encoding
+        assert_equal Encoding::UTF_8, io.read.encoding
       end
-    ensure
-      Encoding.default_external = old_ext
-      Encoding.default_internal = old_int
+    end
+
+    # Explicit :ENCODING modes and encoding/conversion kwargs are clearly rejected.
+    [
+      ["sample", "r:UTF-8"],
+      ["sample", "r:ISO-8859-1:UTF-8"],
+      ["sample", "r:BOM|UTF-8"],
+      ["sample", "rb:ASCII-8BIT"],
+      ["sample", "r:-"],
+      ["out_utf16", "w:UTF-16"],
+      ["out_utf16", "wb:UTF-16LE"]
+    ].each do |path, mode|
+      assert_raise(ArgumentError, "expected ArgumentError for mode #{mode.inspect}") do
+        @op.open(path, mode)
+      end
+    end
+
+    assert_raise(ArgumentError) { @op.open("sample", nil, mode: "r:UTF-8") }
+    assert_raise(ArgumentError) { @op.open("sample", "r", external_encoding: "UTF-8") }
+    assert_raise(ArgumentError) { @op.open("sample", "r", internal_encoding: "UTF-8") }
+    assert_raise(ArgumentError) { @op.open("sample", "r", encoding: "UTF-8") }
+    assert_raise(ArgumentError) { @op.open("sample", "r", universal_newline: true) }
+    assert_raise(ArgumentError) { @op.open("out_nl", "w", crlf_newline: true) }
+    assert_raise(ArgumentError) { @op.open("out_nl", "w", cr_newline: true) }
+    assert_raise(ArgumentError) { @op.open("out_nl", "w", newline: :crlf) }
+    assert_raise(ArgumentError) { @op.open("out_xml", "w", xml: :attr) }
+    assert_raise(ArgumentError) { @op.open("sample", "r", invalid: :replace) }
+    assert_raise(ArgumentError) { @op.open("out_undef", "w", undef: :replace) }
+  end
+
+  test "#getc and #each_char preserve bytes following invalid UTF-8 prefixes" do
+    with_default_encodings(Encoding::UTF_8) do
+      [
+        "a\xC3b\n".b,
+        "a\xE2\x82b\n".b,
+        "a\xF0\x9F\x98b\n".b,
+        "\xC3\xC3\xA9".b,
+        "\xE2\x82".b
+      ].each_with_index do |payload, idx|
+        name = "invalid_utf8_#{idx}"
+        full_path = "#{@root}/#{name}"
+        File.binwrite(full_path, payload)
+
+        expected = File.open(full_path, "r") { |f| f.each_char.map(&:bytes) }
+        actual = @op.open(name, "r") { |io| io.each_char.map(&:bytes) }
+        assert_equal expected, actual, "payload=#{payload.bytes.inspect}"
+      end
     end
   end
 
@@ -1039,17 +955,6 @@ class IOTest < ActiveSupport::TestCase
     end
   end
 
-  test "#read(nil, buffer) appends transcoded bytes matching the return value" do
-    File.binwrite("#{@root}/latin1_buf", "abc\xE9".b)
-    @op.open("latin1_buf", "r:ISO-8859-1:UTF-8") do |io|
-      buf = +"X"
-      result = io.read(nil, buf)
-      assert_equal "abcé", result
-      assert_equal Encoding::UTF_8, result.encoding
-      assert_equal "Xabcé", buf
-    end
-  end
-
   test "seeded differential check against Ruby File on fs backend" do
     seed = 2026
     rnd = Random.new(seed)
@@ -1057,56 +962,58 @@ class IOTest < ActiveSupport::TestCase
     rel_path = "diff_sample"
     full_path = File.join(@root, rel_path)
 
-    100.times do |i|
-      data = Array.new(rnd.rand(0..32)) { alphabet.sample(random: rnd) }.pack("C*")
-      # Round-trip arbitrary byte streams across random write chunk boundaries.
-      @op.open(rel_path, "wb") do |io|
-        idx = 0
-        while idx < data.bytesize
-          chunk_len = rnd.rand(1..7)
-          io.write(data.byteslice(idx, chunk_len))
-          idx += chunk_len
+    with_default_encodings(Encoding::UTF_8) do
+      100.times do |i|
+        data = Array.new(rnd.rand(0..32)) { alphabet.sample(random: rnd) }.pack("C*")
+        # Round-trip arbitrary byte streams across random write chunk boundaries.
+        @op.open(rel_path, "wb") do |io|
+          idx = 0
+          while idx < data.bytesize
+            chunk_len = rnd.rand(1..7)
+            io.write(data.byteslice(idx, chunk_len))
+            idx += chunk_len
+          end
         end
-      end
-      assert_equal data, File.binread(full_path), "seed=#{seed} case=#{i} write round-trip"
+        assert_equal data, File.binread(full_path), "seed=#{seed} case=#{i} write round-trip"
 
-      check = lambda do |label, mode, &action|
-        expected = File.open(full_path, mode, &action)
-        actual = @op.open(rel_path, mode, &action)
-        assert_equal expected, actual, "seed=#{seed} case=#{i} op=#{label} data=#{data.bytes.inspect}"
-      end
+        check = lambda do |label, mode, &action|
+          expected = File.open(full_path, mode, &action)
+          actual = @op.open(rel_path, mode, &action)
+          assert_equal expected, actual, "seed=#{seed} case=#{i} op=#{label} data=#{data.bytes.inspect}"
+        end
 
-      check.call(:each_char_utf8, "r:UTF-8") { |io| io.each_char.map(&:bytes) }
+        check.call(:each_char_utf8, "r") { |io| io.each_char.map(&:bytes) }
 
-      limit = rnd.rand(1..6)
-      check.call(:readlines_limit, "rb") { |io| [io.readlines(limit), io.lineno] }
-      check.call(:readlines_chomp, "rb") { |io| [io.readlines(chomp: true), io.lineno] }
-      check.call(:paragraph_mode, "rb") { |io| [io.readlines(""), io.lineno] }
-      check.call(:readpartial_loop, "rb") do |io|
-        out = "".b
-        out << io.readpartial(limit) until io.eof?
-        out
-      end
+        limit = rnd.rand(1..6)
+        check.call(:readlines_limit, "rb") { |io| [io.readlines(limit), io.lineno] }
+        check.call(:readlines_chomp, "rb") { |io| [io.readlines(chomp: true), io.lineno] }
+        check.call(:paragraph_mode, "rb") { |io| [io.readlines(""), io.lineno] }
+        check.call(:readpartial_loop, "rb") do |io|
+          out = "".b
+          out << io.readpartial(limit) until io.eof?
+          out
+        end
 
-      next if data.empty?
+        next if data.empty?
 
-      offset = rnd.rand(0...data.bytesize)
-      check.call(:pread_and_pos, "rb") do |io|
-        io.read(limit)
-        [io.pread(limit, offset), io.tell, io.eof?, io.read]
-      end
+        offset = rnd.rand(0...data.bytesize)
+        check.call(:pread_and_pos, "rb") do |io|
+          io.read(limit)
+          [io.pread(limit, offset), io.tell, io.eof?, io.read]
+        end
 
-      push = Array.new(rnd.rand(1..4)) { [65, 66, 67, 10].sample(random: rnd) }.pack("C*")
-      read_len = rnd.rand(0..data.bytesize)
-      # Use positive seek_delta because Ruby 3.3 treated seek(0, SEEK_CUR) as a
-      # no-op without discarding pushback (fixed in Ruby 3.4+).
-      seek_delta = rnd.rand(1..data.bytesize)
-      check.call(:pushback_pos_and_seek, "rb") do |io|
-        io.read(read_len)
-        io.ungetbyte(push)
-        pos_after_unget = io.pos
-        io.seek(seek_delta, IO::SEEK_CUR)
-        [pos_after_unget, io.pos, io.read]
+        push = Array.new(rnd.rand(1..4)) { [65, 66, 67, 10].sample(random: rnd) }.pack("C*")
+        read_len = rnd.rand(0..data.bytesize)
+        # Use positive seek_delta because Ruby 3.3 treated seek(0, SEEK_CUR) as a
+        # no-op without discarding pushback (fixed in Ruby 3.4+).
+        seek_delta = rnd.rand(1..data.bytesize)
+        check.call(:pushback_pos_and_seek, "rb") do |io|
+          io.read(read_len)
+          io.ungetbyte(push)
+          pos_after_unget = io.pos
+          io.seek(seek_delta, IO::SEEK_CUR)
+          [pos_after_unget, io.pos, io.read]
+        end
       end
     end
   end

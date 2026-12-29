@@ -4,9 +4,8 @@
 
 `OpenDal::IO` now follows Ruby's `IO` default encoding and global-variable semantics instead of returning `ASCII-8BIT` unconditionally:
 
-- Opening streams in text mode (`"r"`, `"w"`) now follows Ruby's defaults (`Encoding.default_external` and `Encoding.default_internal`), and writes are transcoded when an external encoding or conversion option is configured. Use binary modes (`"rb"`, `"wb"`) or call `io.binmode` to preserve raw `ASCII-8BIT` bytes without encoding conversion.
+- Opening streams in text mode (`"r"`, `"w"`) now follows Ruby's default external encoding (`Encoding.default_external` for text reads; raw bytes for `"rb"`, `"wb"`, and `io.binmode`). Explicit `:ENCODING` modes and encoding conversion options are rejected with `ArgumentError` until streaming transcoding is implemented.
 - `OpenDal::IO#gets` and `#readline` update `$_` and `$.`; `#print` with no arguments writes `$_` and respects `$,` and `$\`.
-- Conversion options (`invalid:`, `undef:`, `replace:`, `fallback:`, `xml:`, `universal_newline:`, `cr_newline:`, `crlf_newline:`, `newline:`) are currently applied per call and reject newline decorators in binary mode. Persistent streaming conversion state across separate calls (such as single-BOM `UTF-16` writes or multi-write `xml: :attr`) is planned for a follow-up.
 - `Operator#open` with a block closes and commits on normal completion and `break` (propagating close errors), and drops uncommitted writes on block exceptions without calling backend `abort`. Rollback is not guaranteed if writes are already visible on the backend.
 
 ## Consolidate S3 providers

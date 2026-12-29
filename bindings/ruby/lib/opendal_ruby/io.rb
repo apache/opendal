@@ -112,10 +112,8 @@ module OpenDal
     def putc(obj)
       if obj.is_a?(String)
         write(obj[0]) unless obj.empty?
-      elsif obj.is_a?(Integer)
-        write((obj & 0xff).chr(Encoding::ASCII_8BIT))
-      elsif obj.respond_to?(:to_int)
-        write((obj.to_int & 0xff).chr(Encoding::ASCII_8BIT))
+      elsif (int = Integer.try_convert(obj))
+        write((int & 0xff).chr(Encoding::ASCII_8BIT))
       else
         raise TypeError, "no implicit conversion of #{obj.class} into Integer"
       end
@@ -180,12 +178,10 @@ module OpenDal
           [nil, nil]
         elsif arg.is_a?(Integer)
           [$INPUT_RECORD_SEPARATOR, arg]
-        elsif arg.is_a?(String)
-          [arg, nil]
-        elsif arg.respond_to?(:to_str)
-          [arg.to_str, nil]
-        elsif arg.respond_to?(:to_int)
-          [$INPUT_RECORD_SEPARATOR, arg.to_int]
+        elsif (str = String.try_convert(arg))
+          [str, nil]
+        elsif (int = Integer.try_convert(arg))
+          [$INPUT_RECORD_SEPARATOR, int]
         else
           raise TypeError, "no implicit conversion of #{arg.class} into String"
         end
@@ -193,20 +189,16 @@ module OpenDal
         sep_arg, limit_arg = args
         sep = if sep_arg.nil?
           nil
-        elsif sep_arg.is_a?(String)
-          sep_arg
-        elsif sep_arg.respond_to?(:to_str)
-          sep_arg.to_str
+        elsif (str = String.try_convert(sep_arg))
+          str
         else
           raise TypeError, "no implicit conversion of #{sep_arg.class} into String"
         end
 
         limit = if limit_arg.nil?
           nil
-        elsif limit_arg.is_a?(Integer)
-          limit_arg
-        elsif limit_arg.respond_to?(:to_int)
-          limit_arg.to_int
+        elsif (int = Integer.try_convert(limit_arg))
+          int
         else
           raise TypeError, "no implicit conversion of #{limit_arg.class} into Integer"
         end
@@ -223,8 +215,7 @@ module OpenDal
       elsif obj.is_a?(String)
         write(obj) unless obj.empty?
         write("\n") unless obj.end_with?("\n")
-      elsif obj.is_a?(Array) || obj.respond_to?(:to_ary)
-        ary = obj.is_a?(Array) ? obj : obj.to_ary
+      elsif (ary = Array.try_convert(obj))
         if seen[ary.object_id]
           write("[...]\n")
         else

@@ -319,16 +319,18 @@ impl Operator {
     /// original exception escapes; rollback is not guaranteed if writes are already visible
     /// on the backend.
     ///
-    /// Mode flags follow Ruby's `IO` encoding and conversion conventions: text-mode reads
-    /// (`"r"`) default to `Encoding.default_external` and `Encoding.default_internal`,
-    /// whereas binary modes (`"rb"`, `"wb"`, `"ab"`) use `ASCII-8BIT`. Supported modes
-    /// include reading (`"r"`, `"rb"`, `File::RDONLY`), overwriting writes (`"w"`, `"wb"`,
-    /// `File::WRONLY`), append (`"a"`, `File::WRONLY | File::APPEND`), and exclusive
-    /// creation (`"wx"`, `File::WRONLY | File::EXCL`). Because OpenDAL targets object
-    /// storage backends without partial in-place updates or POSIX mode bits, plain
-    /// `File::WRONLY` overwrites the full object and `perm` is parsed only for Ruby
-    /// signature compatibility. Read-write modes (`"r+"`, `"w+"`, `"a+"`, `File::RDWR`)
-    /// raise `ArgumentError` because OpenDAL exposes separate reader and writer handles.
+    /// Mode flags follow Ruby's `IO` defaults: text-mode reads (`"r"`) use
+    /// `Encoding.default_external`, text-mode writes (`"w"`, `"a"`, `"wx"`) write string
+    /// bytes as-is, and binary modes (`"rb"`, `"wb"`, `"ab"`, `"wbx"`) use `ASCII-8BIT`.
+    /// Explicit `:ENCODING` modes and encoding conversion options raise `ArgumentError`
+    /// until streaming transcoding is implemented. Supported modes include reading (`"r"`,
+    /// `"rb"`, `File::RDONLY`), overwriting writes (`"w"`, `"wb"`, `File::WRONLY`), append
+    /// (`"a"`, `File::WRONLY | File::APPEND`), and exclusive creation (`"wx"`,
+    /// `File::WRONLY | File::EXCL`). Because OpenDAL targets object storage backends
+    /// without partial in-place updates or POSIX mode bits, plain `File::WRONLY`
+    /// overwrites the full object and `perm` is parsed only for Ruby signature
+    /// compatibility. Read-write modes (`"r+"`, `"w+"`, `"a+"`, `File::RDWR`) raise
+    /// `ArgumentError` because OpenDAL exposes separate reader and writer handles.
     /// @param path [String] file path
     /// @param mode [String, Integer] operation mode, e.g., `"r"`, `"w"`, `"a"`, `"rb"`, or `File::WRONLY | File::APPEND`.
     /// @raise [ArgumentError] invalid mode, or when a read-write mode is requested

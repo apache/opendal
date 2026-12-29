@@ -8,7 +8,7 @@ Depending on its configuration and the backing system, this service can expose:
 - [x] write
 - [x] delete
 - [x] list
-- [x] copy
+- [ ] copy
 - [x] rename
 - [ ] presign
 
@@ -25,7 +25,6 @@ For write-related operations, such as:
 
 - write
 - rename
-- copy
 - create_dir
 
 OpenDAL's OneDrive service replaces the destination folder instead of rename it.

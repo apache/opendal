@@ -28,6 +28,15 @@ crates, select a release that uses the same compatible version of `opendal` or
 `opendal-core` as your application. For example, `object_store_opendal` 0.61.0
 uses `opendal` 0.60. Keep that pairing until you choose a compatible upgrade.
 
+## Migrate OneDrive copies in Rust 0.61
+
+OneDrive no longer advertises the `copy` capability. `Operator::copy` and
+`Operator::copier` return `ErrorKind::Unsupported`. To keep data on the server,
+call [Microsoft Graph driveItem copy](https://learn.microsoft.com/en-us/graph/api/driveitem-copy?view=graph-rest-1.0)
+and monitor the URL in the `Location` response header until the job finishes.
+Alternatively, read the source and write the destination through OpenDAL.
+This transfers the data through your client.
+
 ## Resume multipart writes in Rust 0.61
 
 Save the `WriteResumeToken` from `Writer::resume_token()` as writes

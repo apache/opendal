@@ -230,7 +230,7 @@ impl Operator {
     /// @yard
     /// @def create_dir(path)
     /// Creates directory recursively similar as `mkdir -p`
-    /// The ending path must be `/`. Otherwise, OpenDAL throws `NotADirectory` error.
+    /// The trailing `/` is optional.
     /// @param path [String]
     /// @return [nil]
     fn create_dir(ruby: &Ruby, rb_self: &Self, path: String) -> Result<(), Error> {

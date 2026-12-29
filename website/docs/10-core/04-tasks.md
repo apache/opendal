@@ -174,11 +174,9 @@ op.delete("path/to/file").await?;
 op.delete_with("a/").recursive(true).await?;
 ```
 
-`delete` succeeds even if the path does not exist. For recursive deletion,
-use a trailing slash to scope deletion to a directory across services.
-Prefix matching for paths without a trailing slash is service-specific.
-For example, `"a"` can also match entries under `"ab/"` on prefix-based
-services.
+`delete` succeeds even if the path does not exist.
+Recursive deletion of `"a"` removes the exact entry and the entire `"a/"` tree.
+Use `"a/"` to keep a coexisting file `"a"`. Both forms preserve `"ab/"`.
 
 ## Delete a specific version
 
@@ -198,7 +196,7 @@ remains idempotent if that version is missing.
 ## Create a directory
 
 ```rust
-op.create_dir("path/to/dir/").await?;   // the trailing slash is required
+op.create_dir("path/to/dir").await?;   // the trailing slash is optional
 ```
 
 ## Copy and rename

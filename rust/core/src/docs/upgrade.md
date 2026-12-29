@@ -158,9 +158,21 @@ its managed assembly. The native copy options layout has changed.
 ## Replace Rust `remove_all` with recursive deletion
 
 Both Rust operators have removed the `remove_all` method deprecated in 0.55.0.
-Keep the same path to preserve existing behavior. For directory cleanup, include
-the trailing slash. On prefix-based services such as `memory`, `"a"` can also
-match entries under `"ab/"`.
+Recursive deletion now respects path boundaries on Memory and services using
+simulated recursive deletion. `"a"` deletes the exact entry and the entire
+`"a/"` tree, including its directory marker. Use `"a/"` to preserve a coexisting
+file `"a"`. Neither spelling deletes `"ab/"`. A recursive delete of `"/"` clears
+the contents of the configured root and keeps the root itself. This requires
+list support. Simulated recursive deletion buffers matching paths before
+deleting them, so memory usage grows with their total length. Without list
+support, clearing the root returns `Unsupported`. It also rejects conditions
+and version selectors with `Unsupported`. To target a particular file version
+or check a condition, delete the named file directly.
+
+Native recursive delete implementations must preserve the configured root or
+reject `/` with `Unsupported`. The `azdls`, `dropbox`, `gdrive`, and `hf3fs`
+services reject root deletion. `opfs` rejects it for custom roots. On these
+services, delete named children individually.
 
 For `opendal::Operator`, enable recursion on `delete_with`.
 
@@ -177,6 +189,46 @@ For `opendal::blocking::Operator`, pass `DeleteOptions` to `delete_options`.
 +options.recursive = true;
 +op.delete_options("a/", options)?;
 ```
+
+For literal prefix cleanup, finish listing before deleting anything so that
+removing objects cannot shift later pages. Delete files first, then remove
+directory markers deepest first. Wait for each directory delete before
+removing its parent. The example buffers all matching paths.
+
+```rust
+# use opendal_core::{Operator, Result};
+# async fn example(op: Operator) -> Result<()> {
+use std::cmp::Reverse;
+use futures::TryStreamExt;
+
+let prefix = "events/2026-12-";
+let paths: Vec<_> = op.lister_with(prefix).recursive(true).await?
+    .map_ok(|e| e.path().to_owned())
+    .try_collect().await?;
+let (mut dirs, files): (Vec<_>, Vec<_>) = paths.into_iter()
+    .partition(|path| path.ends_with('/'));
+op.delete_iter(files).await?;
+dirs.sort_unstable_by_key(|path| Reverse(path.matches('/').count()));
+for dir in dirs {
+    if dir != "/" {
+        op.delete(&dir).await?;
+    }
+}
+# Ok(())
+# }
+```
+
+Passing an `Entry` directly forwards its metadata version (`meta.version()`) to
+`IntoDeleteInput`. On versioned stores this can permanently delete a specific
+version. Pass path strings to request ordinary deletes of current objects.
+For a fallible stream of file paths from a stable snapshot, you can also use
+`delete_try_stream`. Finish that operation before deleting any directories.
+
+## Directory creation accepts either spelling
+
+`create_dir("a/b")` now creates `"a/b/"` just like `create_dir("a/b/")`.
+Callers that relied on `NotADirectory` to validate a trailing slash must check
+their input explicitly. Directory entries still end in `/`.
 
 ## Python operator pickling and copying
 

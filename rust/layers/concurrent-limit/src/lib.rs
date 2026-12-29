@@ -732,6 +732,31 @@ mod tests {
     use futures::stream;
     use http::Response;
 
+    #[tokio::test]
+    async fn recursive_root_delete_with_one_permit() -> Result<()> {
+        for reuse in [false, true] {
+            let op =
+                Operator::new(services::Memory::default())?.layer(ConcurrentLimitLayer::new(1));
+            op.write("x", "value").await?;
+            timeout(Duration::from_secs(2), async {
+                if reuse {
+                    let mut deleter = op.deleter().await?;
+                    deleter.delete("first").await?;
+                    let mut options = opendal_core::options::DeleteOptions::default();
+                    options.recursive = true;
+                    deleter.delete(("/".to_owned(), options)).await?;
+                    deleter.close().await
+                } else {
+                    op.delete_with("/").recursive(true).await
+                }
+            })
+            .await
+            .expect("root delete must not acquire a second permit")?;
+            assert!(!op.exists("x").await?);
+        }
+        Ok(())
+    }
+
     #[test]
     fn registered_concurrent_limit_requires_positive_permits() {
         let registry = OperatorRegistry::get();

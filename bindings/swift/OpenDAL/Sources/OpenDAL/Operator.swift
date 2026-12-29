@@ -402,7 +402,7 @@ public class Operator {
     }
 
     /// Creates the directory and any missing parents. Succeeds if the directory already exists.
-    /// Use a trailing slash for a named directory (for example, `logs/archive/`).
+    /// Both `logs/archive` and `logs/archive/` create `logs/archive/`.
     /// The service must support directory creation. Throws `OperatorError` on failure or
     /// if the path contains a NUL character (U+0000).
     public func blockingCreateDirectory(_ path: String) throws {

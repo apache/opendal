@@ -37,7 +37,7 @@ impl oio::OneShotDelete for MemoryDeleter {
     async fn delete_once(&self, path: String, args: OpDelete) -> Result<()> {
         let key = build_absolute_path(&self.root, &path);
         if args.recursive() {
-            self.core.delete_prefix(&key)
+            self.core.delete_recursive(key, path == "/")
         } else {
             self.core.delete(&key)
         }
@@ -46,6 +46,8 @@ impl oio::OneShotDelete for MemoryDeleter {
 
 #[cfg(test)]
 mod tests {
+    use crate::raw::oio::Write as _;
+    use crate::raw::{OpWrite, Service as _};
     use crate::*;
 
     fn memory_with_directory_markers(builder: services::Memory) -> Result<Operator> {
@@ -105,18 +107,46 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_delete_recursive_uses_literal_prefix() -> Result<()> {
+    async fn test_delete_recursive_skips_siblings_before_and_after_slash() -> Result<()> {
         let op = memory_with_directory_markers(services::Memory::default())?;
         op.write("d", "file").await?;
         op.create_dir("d/").await?;
         op.write("d/a.txt", "child").await?;
+        op.write("d-foo", "sibling").await?;
         op.write("dd/a.txt", "prefix match").await?;
         op.write("other.txt", "unrelated file").await?;
 
         op.delete_with("d").recursive(true).await?;
 
-        assert!(op.list_with("d").recursive(true).await?.is_empty());
+        assert!(!op.exists("d").await?);
+        assert!(!op.exists("d/").await?);
+        assert!(!op.exists("d/a.txt").await?);
+        assert!(op.exists("d-foo").await?);
+        assert!(op.exists("dd/a.txt").await?);
         assert!(op.exists("other.txt").await?);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_delete_recursive_root() -> Result<()> {
+        for root in ["/", "/sub/"] {
+            let op = memory_with_directory_markers(services::Memory::default().root(root))?;
+            // Older versions stored a marker for the operator root.
+            let mut writer = op
+                .base_service()
+                .write(op.base_context(), "/", OpWrite::new())?;
+            writer.close().await?;
+            op.write("-first", "file").await?;
+            op.write("d", "same name").await?;
+            op.write("d-foo", "sibling").await?;
+            op.create_dir("d/").await?;
+            op.write("d/a", "child").await?;
+            op.delete_with("/").recursive(true).await?;
+            assert!(op.stat("/").await?.is_dir());
+            let entries = op.list_with("/").recursive(true).await?;
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0].path(), "/");
+        }
         Ok(())
     }
 

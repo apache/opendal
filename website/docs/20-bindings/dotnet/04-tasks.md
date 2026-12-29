@@ -246,8 +246,8 @@ op.Delete("path/to/file");   // single path
 op.Delete("a/", new DeleteOptions { Recursive = true });
 ```
 
-Pass a trailing slash to limit recursive deletion to the directory. On
-prefix-based services, `"a"` can also match entries under `"ab/"`.
+Recursive deletion of `"a"` removes the exact entry and the entire `"a/"` tree.
+Use `"a/"` to keep a coexisting file `"a"`. Both forms preserve `"ab/"`.
 
 `DeleteMany` deletes several paths and batches the requests on services that
 support batch deletion. It consumes the sequence lazily and deletes it chunk
@@ -271,7 +271,7 @@ op.DeleteMany(op.EnumerateEntries("logs/")
 ## Create a directory
 
 ```csharp
-op.CreateDir("path/to/dir/");   // the trailing slash is required
+op.CreateDir("path/to/dir/");   // the trailing slash is optional
 ```
 
 ## Copy and rename

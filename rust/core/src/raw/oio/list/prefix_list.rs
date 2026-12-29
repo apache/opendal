@@ -30,7 +30,7 @@ use crate::*;
 ///
 /// We can use `PrefixLister` to filter entries with prefix `file_`.
 pub struct PrefixLister<L> {
-    lister: L,
+    pub(crate) lister: L,
     prefix: String,
 }
 

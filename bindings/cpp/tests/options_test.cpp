@@ -321,12 +321,14 @@ TEST(OptionsTest, DeleteOptionsRecursiveScopesOnMemory) {
   EXPECT_TRUE(op.Exists("ab/z"));
   EXPECT_EQ(op.Read("ab/z"), "z");
 
-  // Without it, the memory service also matches entries under `ab/`.
+  // The bare path also removes the exact object, preserving siblings.
   write_tree();
+  op.Write("a", "single");
   op.Remove("a", recursive);
+  EXPECT_FALSE(op.Exists("a"));
   EXPECT_FALSE(op.Exists("a/x"));
   EXPECT_FALSE(op.Exists("a/sub/y"));
-  EXPECT_FALSE(op.Exists("ab/z"));
+  EXPECT_TRUE(op.Exists("ab/z"));
 }
 
 TEST(OptionsTest, DeleteOptionsErrorsStartWithErrorKind) {

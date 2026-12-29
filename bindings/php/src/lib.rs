@@ -116,9 +116,7 @@ impl Operator {
     ///
     /// # Notes
     ///
-    /// To indicate that a path is a directory, it is compulsory to include
-    /// a trailing / in the path. Failure to do so may result in
-    /// `NotADirectory` error being returned by OpenDAL.
+    /// The trailing `/` is optional.
     ///
     /// # Behavior
     ///

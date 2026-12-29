@@ -476,6 +476,7 @@ mod tests {
     struct SequenceTransport {
         responses: Mutex<VecDeque<(StatusCode, String)>>,
         requests: Arc<Mutex<Vec<http::Uri>>>,
+        deletes: Arc<Mutex<Vec<(http::Method, Buffer)>>>,
     }
 
     impl SequenceTransport {
@@ -488,12 +489,19 @@ mod tests {
                         .collect(),
                 ),
                 requests: Arc::default(),
+                deletes: Arc::default(),
             }
         }
     }
 
     impl HttpTransport for SequenceTransport {
         async fn fetch(&self, req: http::Request<Buffer>) -> Result<Response<HttpBody>> {
+            if req.uri().path().ends_with("/bulk/delete") {
+                self.deletes
+                    .lock()
+                    .unwrap()
+                    .push((req.method().clone(), req.body().clone()));
+            }
             self.requests.lock().unwrap().push(req.uri().clone());
             let (status, body_str) = self
                 .responses
@@ -602,6 +610,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn recursive_root_delete_reaches_keys_without_directory_markers() -> Result<()> {
+        let transport = SequenceTransport::new(vec![
+            (
+                StatusCode::OK,
+                r#"{"success":true,"result":[{"name":"base/implicit/file","metadata":{"etag":"child","last_modified":"2026-01-01T00:00:00Z","content_length":1,"is_dir":false}}]}"#,
+            ),
+            (StatusCode::OK, r#"{"success":true}"#),
+        ]);
+        let requests = transport.requests.clone();
+        let deletes = transport.deletes.clone();
+        let ctx = OperationContext::default().with_http_transport(HttpTransporter::new(transport));
+        let backend = CloudflareKvBuilder::default()
+            .api_token("test-token")
+            .account_id("acc123")
+            .namespace_id("ns456")
+            .root("/base/")
+            .build()?;
+        let op = Operator::from_parts(ctx, Arc::new(backend))
+            .layer(opendal_core::layers::SimulateLayer::default());
+        op.delete_with("/").recursive(true).await?;
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(requests[0].path().ends_with("/keys"));
+        assert!(requests[1].path().ends_with("/bulk/delete"));
+        let deletes = deletes.lock().unwrap();
+        assert_eq!(deletes[0].0, http::Method::POST);
+        assert_eq!(deletes[0].1.to_bytes(), r#"["base/implicit/file"]"#);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn stat_separates_file_and_directory_prefix() -> Result<()> {
         let transport = SequenceTransport::new(vec![
             (
@@ -620,9 +659,12 @@ mod tests {
         ]);
         let requests = transport.requests.clone();
         let ctx = OperationContext::default().with_http_transport(HttpTransporter::new(transport));
-        let mut backend = test_backend();
-        let core = Arc::get_mut(&mut backend.core).unwrap();
-        core.info = core.info.with_root("/root/");
+        let backend = CloudflareKvBuilder::default()
+            .api_token("test-token")
+            .account_id("acc123")
+            .namespace_id("ns456")
+            .root("/root/")
+            .build()?;
         for root in ["", "/"] {
             backend.create_dir(&ctx, root, OpCreateDir::new()).await?;
         }

@@ -37,10 +37,10 @@ impl DropboxDeleter {
 
 impl oio::OneShotDelete for DropboxDeleter {
     async fn delete_once(&self, path: String, _: OpDelete) -> Result<()> {
-        if path == "/" && self.core.root == "/" {
+        if path == "/" {
             return Err(Error::new(
                 ErrorKind::Unsupported,
-                "Dropbox cannot delete the account root",
+                "Dropbox cannot delete the configured root",
             ));
         }
 

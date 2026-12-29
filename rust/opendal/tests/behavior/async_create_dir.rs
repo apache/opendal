@@ -31,7 +31,7 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
 pub async fn test_create_dir(op: Operator) -> Result<()> {
     let path = TEST_FIXTURE.new_dir_path();
 
-    op.create_dir(&path).await?;
+    op.create_dir(path.trim_end_matches('/')).await?;
 
     let meta = op.stat(&path).await?;
     assert_eq!(meta.mode(), EntryMode::DIR);

@@ -280,6 +280,31 @@ impl OpDelete {
             || self.if_version_not_match().is_some()
     }
 
+    pub(crate) fn check_root_selectors(&self, path: &str) -> Result<()> {
+        if path == "/" && self.recursive() && (self.is_conditional() || self.version().is_some()) {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "clearing the root does not support conditions or version selectors",
+            )
+            .with_operation(Operation::Delete)
+            .with_context("path", path));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn check_root(&self, path: &str, capability: &Capability) -> Result<()> {
+        self.check_root_selectors(path)?;
+        if path == "/" && self.recursive() && !capability.list() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "clearing the root requires list support",
+            )
+            .with_operation(Operation::Delete)
+            .with_context("path", path));
+        }
+        Ok(())
+    }
+
     pub(crate) fn defer_batch_flush(&mut self) {
         self.flags |= OP_DELETE_DEFER_BATCH_FLUSH;
     }
@@ -290,12 +315,9 @@ impl OpDelete {
         deferred
     }
 
-    pub(crate) fn set_recursive(&mut self, recursive: bool) {
-        if recursive {
-            self.flags |= OP_DELETE_RECURSIVE;
-        } else {
-            self.flags &= !OP_DELETE_RECURSIVE;
-        }
+    pub(crate) fn into_non_recursive(mut self) -> Self {
+        self.flags &= !OP_DELETE_RECURSIVE;
+        self
     }
 
     #[doc(hidden)]

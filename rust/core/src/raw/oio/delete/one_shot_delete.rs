@@ -49,6 +49,8 @@ impl<D> OneShotDeleter<D> {
 
 impl<D: OneShotDelete> oio::Delete for OneShotDeleter<D> {
     async fn delete(&mut self, path: &str, args: OpDelete) -> Result<()> {
+        // Raw one-shot handles can be used without any operator layers.
+        args.check_root_selectors(path)?;
         self.inner.delete_once(path.to_string(), args).await
     }
 

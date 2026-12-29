@@ -57,6 +57,7 @@ const sidebars = {
         'specifications/write-resumption',
         'specifications/metadata',
         'specifications/operator-configuration',
+        'specifications/paths-and-directories',
       ],
     },
     {

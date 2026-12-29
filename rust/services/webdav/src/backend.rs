@@ -481,6 +481,17 @@ mod tests {
             });
 
             let (status, body) = match (method.as_str(), path.as_str()) {
+                ("PROPFIND", "/scope/") => (
+                    StatusCode::MULTI_STATUS,
+                    r#"<D:multistatus xmlns:D="DAV:">
+                        <D:response><D:href>/scope/</D:href><D:propstat>
+                            <D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop>
+                            <D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>
+                        <D:response><D:href>/scope/child/</D:href><D:propstat>
+                            <D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop>
+                            <D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>
+                    </D:multistatus>"#,
+                ),
                 ("PROPFIND", _) => (StatusCode::NOT_FOUND, ""),
                 ("MKCOL", _) | ("PUT", _) => (StatusCode::CREATED, ""),
                 ("DELETE", _) => (StatusCode::NO_CONTENT, ""),
@@ -517,6 +528,27 @@ mod tests {
 
     fn test_operator(disable_create_dir: bool) -> Result<(Operator, RecordingHttpTransport)> {
         test_operator_with_endpoint("http://localhost:8080", disable_create_dir)
+    }
+
+    #[tokio::test]
+    async fn recursive_root_delete_skips_the_collection_itself() -> Result<()> {
+        let transport = RecordingHttpTransport::default();
+        let service = WebdavBuilder::default()
+            .endpoint("http://localhost:8080")
+            .root("/scope/")
+            .build()?;
+        let ctx =
+            OperationContext::new().with_http_transport(HttpTransporter::new(transport.clone()));
+        let op = Operator::from_parts(ctx, Arc::new(service));
+        op.delete_with("/").recursive(true).await?;
+        assert_eq!(
+            transport.methods_and_paths(),
+            [
+                ("PROPFIND".into(), "/scope/".into()),
+                ("DELETE".into(), "/scope/child/".into()),
+            ]
+        );
+        Ok(())
     }
 
     #[tokio::test]

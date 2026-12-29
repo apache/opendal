@@ -43,7 +43,11 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
             test_batch_delete_with_version_keeps_newer_objects
         ));
         if cap.delete_with_recursive() {
-            tests.extend(async_trials!(op, test_delete_with_recursive_basic));
+            tests.extend(async_trials!(
+                op,
+                test_delete_with_recursive_basic,
+                test_delete_recursive_path_boundaries
+            ));
             if op.info().scheme() == "gcs"
                 && cap.list_with_recursive()
                 && cap.list_with_versions()
@@ -217,6 +221,63 @@ pub async fn test_delete_stream(op: Operator) -> Result<()> {
         )
     }
 
+    Ok(())
+}
+
+/// Spec: paths-and-directories#delete_withpathrecursivetrue
+pub async fn test_delete_recursive_path_boundaries(op: Operator) -> Result<()> {
+    let coexist = op.info().hints().file_and_dir_coexist();
+    let marker = op.info().capability().create_dir();
+    for target in ["d", "d/"] {
+        let base = uuid::Uuid::new_v4();
+        let path = |name: &str| format!("{base}/{name}");
+        let siblings = ["dd/a", "d0/a", "d_other", "d-foo"];
+        let children = ["d/a", "d/sub/b"];
+        if marker {
+            TEST_FIXTURE.add_path(path("d/"));
+            op.create_dir(&path("d/")).await?;
+        }
+        for name in children
+            .into_iter()
+            .chain(siblings)
+            .chain(coexist.then_some("d"))
+        {
+            TEST_FIXTURE.add_path(path(name));
+            op.write(&path(name), "contents").await?;
+        }
+
+        op.delete_with(&path(target)).recursive(true).await?;
+        for name in children {
+            assert!(!op.exists(&path(name)).await?, "{name} survived {target}");
+        }
+        if marker {
+            assert!(!op.exists(&path("d/")).await?);
+        }
+        if coexist {
+            assert_eq!(op.exists(&path("d")).await?, target == "d/");
+        }
+        for name in siblings {
+            assert!(
+                op.stat(&path(name)).await?.is_file(),
+                "{name} lost after {target}"
+            );
+        }
+    }
+
+    let base = uuid::Uuid::new_v4();
+    let sibling = format!("{base}-other");
+    TEST_FIXTURE.add_path(sibling.clone());
+    op.write(&sibling, "keep").await?;
+    let target = base.to_string();
+    op.delete_with(&target).recursive(true).await?;
+    assert!(op.exists(&sibling).await?);
+    for file in [target.clone(), format!("{target}/child")] {
+        TEST_FIXTURE.add_path(file.clone());
+        op.write(&file, "remove").await?;
+        op.delete_with(&target).recursive(true).await?;
+        assert!(!op.exists(&file).await?);
+        assert!(op.exists(&sibling).await?);
+    }
     Ok(())
 }
 

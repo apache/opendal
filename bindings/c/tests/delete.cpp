@@ -235,10 +235,12 @@ TEST_F(OpendalDeleteOptionsMemoryTest, DeleteRecursive)
     EXPECT_FALSE(exists("a/sub/y"));
     EXPECT_TRUE(exists("ab/z"));
 
-    // On memory, "a" also matches entries under "ab/".
+    // The bare path also removes the exact object, preserving siblings.
+    write("a");
     write("a/x");
     EXPECT_EQ(delete_code("a", opts), -1);
+    EXPECT_FALSE(exists("a"));
     EXPECT_FALSE(exists("a/x"));
-    EXPECT_FALSE(exists("ab/z"));
+    EXPECT_TRUE(exists("ab/z"));
     opendal_delete_options_free(opts);
 }

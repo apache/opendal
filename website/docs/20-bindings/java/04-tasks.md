@@ -253,8 +253,8 @@ version, or previously returned metadata. Option support depends on the service.
 A failed condition returns `ConditionNotMatch` and an unsupported option returns
 `Unsupported`.
 
-Pass a trailing slash to limit recursive deletion to the directory. On
-prefix-based services, `"a"` can also match entries under `"ab/"`.
+Recursive deletion of `"a"` removes the exact entry and the entire `"a/"` tree.
+Use `"a/"` to keep a coexisting file `"a"`. Both forms preserve `"ab/"`.
 
 ## Restore a file
 
@@ -281,7 +281,7 @@ and returns a `CompletableFuture<Void>`.
 ## Create a directory
 
 ```java
-op.createDir("path/to/dir/");   // the trailing slash is required
+op.createDir("path/to/dir/");   // the trailing slash is optional
 ```
 
 ## Copy and rename

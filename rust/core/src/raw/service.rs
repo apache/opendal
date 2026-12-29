@@ -213,6 +213,8 @@ pub trait Service: Send + Sync + Debug + Unpin + 'static {
     ///
     /// - The returned deleter handles one or more delete requests.
     /// - Deleting a missing path should succeed unless a condition requires a live target.
+    /// - Native recursive deleters must clear `/` in place or return
+    ///   [`ErrorKind::Unsupported`] without deleting the configured root.
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter>;
 
     /// Invoke the `list` operation on the specified path.

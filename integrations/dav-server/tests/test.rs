@@ -1686,6 +1686,11 @@ fn memory_with_listing(
     Ok((op, service))
 }
 
+fn memory_without_stat_dir_simulation() -> Result<Operator> {
+    let (op, _) = memory_with_listing(HashMap::new())?;
+    Ok(op.layer(opendal_core::layers::SimulateLayer::default().with_stat_dir(false)))
+}
+
 fn propfind_hrefs(xml: &[u8]) -> Result<Vec<String>> {
     let text = std::str::from_utf8(xml)?;
     let doc = roxmltree::Document::parse(text)?;
@@ -1698,7 +1703,7 @@ fn propfind_hrefs(xml: &[u8]) -> Result<Vec<String>> {
 
 #[tokio::test]
 async fn test_propfind_reuses_only_complete_file_metadata() -> Result<()> {
-    let time = opendal_core::raw::Timestamp::from_millisecond(1_700_000_000_123)?;
+    let time = "2023-11-14T22:13:20.123Z".parse()?;
     let mut file = MetadataBuilder::file(0);
     file.last_modified(time).etag("\"listed\"");
     let mut no_tag = MetadataBuilder::file(1);
@@ -1778,7 +1783,7 @@ async fn test_propfind_reuses_only_complete_file_metadata() -> Result<()> {
 #[tokio::test]
 async fn test_implicit_directories_propfind_copy_delete_without_stat_dir_simulation() -> Result<()>
 {
-    let time = opendal_core::raw::Timestamp::from_millisecond(1_700_000_000_123)?;
+    let time = "2023-11-14T22:13:20.123Z".parse()?;
     let mut file = MetadataBuilder::file(5);
     file.last_modified(time).etag("listed");
     let (op, service) = memory_with_listing(HashMap::from([("a/b/c.txt", file.build())]))?;
@@ -2112,9 +2117,7 @@ async fn test_collection_rename_fallback_rejects_existing_file_and_implicit_dir(
 
     // Also reject renaming an empty collection onto an implicit directory when
     // stat_dir simulation is disabled.
-    let (implicit_op, _) = memory_with_listing(HashMap::new())?;
-    let implicit_op =
-        implicit_op.layer(opendal_core::layers::SimulateLayer::default().with_stat_dir(false));
+    let implicit_op = memory_without_stat_dir_simulation()?;
     implicit_op.create_dir("empty/").await?;
     implicit_op.write("implicit/child.txt", "keep").await?;
     let implicit_fs = OpendalFs::new(implicit_op.clone());

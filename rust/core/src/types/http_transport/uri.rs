@@ -175,6 +175,8 @@ fn redact_uri(value: &str) -> String {
                     | "key-marker"
                     | "version-id-marker"
                     | "start-after"
+                    | "pagetoken"
+                    | "startoffset"
                     | "delegation"
                     | "googleaccessid"
                     | "id_token"
@@ -235,6 +237,10 @@ mod tests {
             "key-marker",
             "version-id-marker",
             "start-after",
+            "pageToken",
+            "PaGe%54oken",
+            "startOffset",
+            "StArT%4Fffset",
             "delegation",
             "id_token",
             "Policy",

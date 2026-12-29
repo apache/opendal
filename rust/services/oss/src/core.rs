@@ -718,9 +718,9 @@ impl OssCore {
         }
     }
 
-    fn initiate_upload_request(&self, path: &str, is_presign: bool) -> http::request::Builder {
+    fn initiate_upload_request(&self, path: &str) -> http::request::Builder {
         let path = build_absolute_path(&self.root, path);
-        let endpoint = self.get_endpoint(is_presign);
+        let endpoint = self.get_endpoint(false);
         let url = format!("{}/{}?uploads", endpoint, percent_encode_path(&path));
         self.insert_sse_headers(Request::post(&url))
     }
@@ -730,9 +730,8 @@ impl OssCore {
         ctx: &OperationContext,
         path: &str,
         args: &OpWrite,
-        is_presign: bool,
     ) -> Result<Response<Buffer>> {
-        let req = self.initiate_upload_request(path, is_presign);
+        let req = self.initiate_upload_request(path);
         // OSS checks x-oss-forbid-overwrite at both initiation and completion.
         let req = self.insert_metadata_headers(req, None, args)?;
 
@@ -783,7 +782,7 @@ impl OssCore {
         source_headers: &HeaderMap,
         tags: &str,
     ) -> Result<Response<Buffer>> {
-        let mut req = self.initiate_upload_request(path, false);
+        let mut req = self.initiate_upload_request(path);
         // UploadPartCopy copies bytes. Set the source's object metadata on initiation.
         for (name, value) in source_headers {
             if matches!(

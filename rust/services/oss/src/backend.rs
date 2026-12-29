@@ -1666,9 +1666,7 @@ mod tests {
             options
         })
         .unwrap();
-        core.oss_initiate_upload(&ctx, "data", &args, false)
-            .await
-            .unwrap();
+        core.oss_initiate_upload(&ctx, "data", &args).await.unwrap();
     }
 
     #[tokio::test]

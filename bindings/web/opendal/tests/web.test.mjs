@@ -100,3 +100,28 @@ test("aliases share lazy imports, retry failures and forward raw inputs to indep
   await a[Symbol.asyncDispose]();
   await b[Symbol.asyncDispose]();
 });
+
+test("bounded reads settle reader.closed after delivering the final chunk", async () => {
+  const op = await memoryRegistry().load("memory");
+  try {
+    const bytes = Uint8Array.of(1, 2, 3);
+    await op.write("file", bytes, { maxSingleWriteBytes: 3n });
+    for (const [range, expected] of [
+      [{ kind: "forward", offset: 0n, size: 3n }, "closed"],
+      [{ kind: "forward", offset: 0n, size: 4n }, "Unexpected"],
+      [{ kind: "suffix", length: 3n }, "closed"],
+    ]) {
+      const { stream } = await op.readStream("file", { range });
+      const reader = stream.getReader();
+      assert.deepEqual(await reader.read(), { done: false, value: bytes });
+      const outcome = reader.closed.then(
+        () => "closed",
+        (error) => error.kind,
+      );
+      const checkpoint = new Promise((resolve) => setImmediate(resolve, "pending"));
+      assert.equal(await Promise.race([outcome, checkpoint]), expected);
+    }
+  } finally {
+    await op[Symbol.asyncDispose]();
+  }
+});

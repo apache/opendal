@@ -43,31 +43,43 @@ export function checkRange(range: BytesRange) {
 function checkedStream(stream: ReadableStream<Uint8Array>, size: bigint, exact: boolean) {
   const source = stream.getReader();
   let remaining = size;
+  let pendingRead = Promise.resolve();
+  let cancelled = false;
   return new ReadableStream<Uint8Array>(
     {
       start(controller) {
-        // Surface aborts and source failures even when the consumer is idle.
-        source.closed.catch((error) => controller.error(error));
+        source.closed
+          // The source may close while the final chunk is still in flight.
+          .then(() => pendingRead)
+          .then(
+            () => {
+              if (cancelled) return;
+              if (exact && remaining !== 0n) {
+                controller.error(new OpenDALError("Unexpected", "read", "reader got too little data"));
+              } else {
+                controller.close();
+              }
+            },
+            (error) => controller.error(error),
+          );
       },
-      async pull(controller) {
-        const { done, value } = await source.read();
-        if (done) {
-          if (exact && remaining !== 0n) {
-            throw new OpenDALError("Unexpected", "read", "reader got too little data");
+      pull(controller) {
+        pendingRead = source.read().then(async ({ done, value }) => {
+          if (done || cancelled) return;
+          remaining -= BigInt(value.byteLength);
+          if (remaining < 0n) {
+            const error = new OpenDALError("Unexpected", "read", "reader got too much data");
+            cancelled = true;
+            controller.error(error);
+            await source.cancel(error);
+            return;
           }
-          controller.close();
-          return;
-        }
-        remaining -= BigInt(value.byteLength);
-        if (remaining < 0n) {
-          const error = new OpenDALError("Unexpected", "read", "reader got too much data");
-          controller.error(error);
-          await source.cancel(error);
-          return;
-        }
-        controller.enqueue(value);
+          controller.enqueue(value);
+        });
+        return pendingRead;
       },
       cancel(reason) {
+        cancelled = true;
         return source.cancel(reason);
       },
     },

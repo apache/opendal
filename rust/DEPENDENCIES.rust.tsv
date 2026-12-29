@@ -196,7 +196,7 @@ ring@0.17.14	X							X
 rsa@0.10.0	X									X			
 rust-ini@0.21.3										X			
 rustc_version@0.4.1	X									X			
-rustix@1.1.6	X	X								X			
+rustix@1.1.7	X	X								X			
 rustls@0.23.46	X							X		X			
 rustls-native-certs@0.8.5	X							X		X			
 rustls-pki-types@1.16.0	X									X			

@@ -436,6 +436,11 @@ mod tests {
         let transport = ScriptedTransport::new(
             (0..4)
                 .map(|_| created().body(Bytes::new()).unwrap())
+                .chain([Response::builder()
+                    .status(StatusCode::BAD_REQUEST)
+                    .header("x-ms-error-code", "InvalidBlockList")
+                    .body(Bytes::new())
+                    .unwrap()])
                 .collect(),
         );
         let requests = transport.requests.clone();
@@ -474,8 +479,13 @@ mod tests {
         assert_eq!(writer.close().await?.content_length(), 7);
         assert!(writer.resume_token()?.is_none());
 
+        let mut stale = op.writer_with("blob").resume_token(token.clone()).await?;
+        let err = stale.close().await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(err.is_permanent());
+
         let requests = requests.lock().unwrap();
-        assert_eq!(requests.len(), 4);
+        assert_eq!(requests.len(), 5);
         let block_id = |request: &RecordedRequest| {
             percent_decode_path(request.uri.split_once("?comp=block&blockid=").unwrap().1)
                 .to_string()
@@ -488,6 +498,11 @@ mod tests {
         assert_eq!(
             [&requests[0].body[..], &requests[2].body[..]].concat(),
             source
+        );
+        // Latest would allow an already committed block to replace the full blob.
+        assert_eq!(
+            std::str::from_utf8(&requests[4].body).unwrap(),
+            format!("<BlockList><Uncommitted>{first}</Uncommitted></BlockList>")
         );
         let commit = &requests[3];
         assert_eq!(commit.headers[IF_NONE_MATCH], "*");

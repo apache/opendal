@@ -563,27 +563,57 @@ pub async fn test_writer_with_resume_token(op: Operator) -> Result<()> {
 
     let offset = usize::try_from(token.offset())?;
     let mut resumed = op.writer_with(&path).resume_token(token.clone()).await?;
-    let finish: Result<()> = async {
+    let finish = async {
         resumed.write(content.slice(offset..)).await?;
-        anyhow::ensure!(resumed.close().await?.content_length() == content.len() as u64);
-        Ok(())
+        resumed.close().await
     }
     .await;
-    if let Err(err) = finish {
-        resumed.abort().await?;
-        return Err(err);
-    }
+    let committed = match finish {
+        Ok(meta) => meta,
+        Err(err) => {
+            resumed.abort().await?;
+            return Err(err.into());
+        }
+    };
+    assert_eq!(committed.content_length(), content.len() as u64);
     anyhow::ensure!(resumed.resume_token()?.is_none());
-    // Reopening is local. Only subsequent I/O can detect an already committed upload.
-    let mut stale = op.writer_with(&path).resume_token(token).await?;
+    let before = op.reader(&path).await?;
     anyhow::ensure!(
-        stale.close().await.is_err(),
-        "committed the same upload twice"
-    );
-    anyhow::ensure!(
-        op.read(&path).await?.to_bytes() == content,
+        before.read(..).await?.to_bytes() == content,
         "resumed object differs from the original source"
     );
+
+    // Saved tokens must be discarded after success. A prefix-only close can get
+    // the original completion back. Its local byte count describes only the prefix.
+    let mut stale = op.writer_with(&path).resume_token(token).await?;
+    let outcome = stale.close().await;
+    let after = op.reader(&path).await?;
+    anyhow::ensure!(
+        after.read(..).await?.to_bytes() == content,
+        "stale close changed the resumed object"
+    );
+    let before = before.metadata();
+    let after = after.metadata();
+    assert_eq!(
+        after.and_then(Metadata::version),
+        before.and_then(Metadata::version)
+    );
+    assert_eq!(
+        after.and_then(Metadata::etag),
+        before.and_then(Metadata::etag)
+    );
+    assert_eq!(
+        after.and_then(Metadata::last_modified),
+        before.and_then(Metadata::last_modified)
+    );
+    match outcome {
+        Ok(ack) => {
+            assert_eq!(ack.version(), committed.version());
+            assert_eq!(ack.etag(), committed.etag());
+            anyhow::ensure!(stale.resume_token()?.is_none());
+        }
+        Err(err) => anyhow::ensure!(err.is_permanent(), "stale close failed transiently: {err}"),
+    }
     Ok(())
 }
 

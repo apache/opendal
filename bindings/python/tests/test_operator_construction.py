@@ -44,3 +44,21 @@ async def test_async_operator_new_with_path(tmp_path, path_like):
 def test_constructor_rejects_non_string_root(operator_type, root):
     with pytest.raises(TypeError):
         operator_type("fs", root=root)
+
+
+@pytest.mark.parametrize("operator_type", [opendal.Operator, opendal.AsyncOperator])
+def test_constructor_rejects_unknown_scheme_and_layer(operator_type):
+    with pytest.raises(opendal.exceptions.Unsupported):
+        operator_type("unknown-scheme")
+
+    with pytest.raises(opendal.exceptions.Unsupported):
+        operator_type("memory", layers="unknown-layer")
+
+
+@pytest.mark.parametrize("operator_type", [opendal.Operator, opendal.AsyncOperator])
+def test_from_uri_memory_and_unknown_backend(operator_type):
+    op = operator_type.from_uri("memory://")
+    assert op.capability().read
+
+    with pytest.raises(opendal.exceptions.Unsupported):
+        operator_type.from_uri("unknown-scheme://")

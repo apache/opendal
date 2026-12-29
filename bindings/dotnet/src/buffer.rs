@@ -29,7 +29,8 @@ use std::ptr;
 
 use crate::chunk::OpendalChunk;
 use crate::error::OpenDALError;
-use crate::result::OpendalWriteResult;
+use crate::panic::{catch_panic, catch_release_panic};
+use crate::result::{OpendalSizeResult, OpendalWriteResult};
 use crate::utils::config_invalid_error;
 
 #[repr(C)]
@@ -68,8 +69,8 @@ impl OpendalReadBuffer {
     }
 }
 
-/// Copy the payload from `src_offset` onwards into `dest`, returning the
-/// number of bytes written.
+/// Copy the payload from `src_offset` onwards into `dest`. The result holds the
+/// number of bytes written, or an error if the copy panics.
 ///
 /// Copies at most `dest_len` bytes. An `opendal::Buffer` may be split across
 /// several chunks, so this walks them and writes each one directly into the
@@ -81,6 +82,21 @@ impl OpendalReadBuffer {
 /// - `dest` must be valid for writes of `dest_len` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn read_buffer_copy_to(
+    handle: *const c_void,
+    src_offset: usize,
+    dest: *mut u8,
+    dest_len: usize,
+) -> OpendalSizeResult {
+    match catch_panic(|| {
+        // SAFETY: forwards this function's own contract.
+        Ok(unsafe { read_buffer_copy_to_inner(handle, src_offset, dest, dest_len) })
+    }) {
+        Ok(written) => OpendalSizeResult::ok(written),
+        Err(error) => OpendalSizeResult::from_error(error),
+    }
+}
+
+unsafe fn read_buffer_copy_to_inner(
     handle: *const c_void,
     src_offset: usize,
     dest: *mut u8,
@@ -117,15 +133,30 @@ pub unsafe extern "C" fn read_buffer_copy_to(
 
 /// Enumerate the chunks of a read payload without copying.
 ///
-/// Fills `out` with up to `cap` descriptors and returns the total number of
-/// chunks; call with `cap` 0 first to size the array. Descriptor pointers
-/// stay valid until the owning handle is released.
+/// Fills `out` with up to `cap` descriptors. The result holds the total number
+/// of chunks, or an error if the enumeration panics; call with `cap` 0 first to
+/// size the array. Descriptor pointers stay valid until the owning handle is
+/// released.
 /// # Safety
 ///
 /// - `handle` must be null or come from `OpendalReadBuffer::from_buffer`.
 /// - When `cap > 0`, `out` must be valid for writes of `cap` descriptors.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn read_buffer_chunks(
+    handle: *const c_void,
+    out: *mut OpendalChunk,
+    cap: usize,
+) -> OpendalSizeResult {
+    match catch_panic(|| {
+        // SAFETY: forwards this function's own contract.
+        Ok(unsafe { read_buffer_chunks_inner(handle, out, cap) })
+    }) {
+        Ok(count) => OpendalSizeResult::ok(count),
+        Err(error) => OpendalSizeResult::from_error(error),
+    }
+}
+
+unsafe fn read_buffer_chunks_inner(
     handle: *const c_void,
     out: *mut OpendalChunk,
     cap: usize,
@@ -318,8 +349,15 @@ pub(crate) fn take_payload(
 /// The returned handle must eventually be released with `write_buffer_free`.
 #[unsafe(no_mangle)]
 pub extern "C" fn write_buffer_create(capacity: usize) -> OpendalWriteResult {
+    match catch_panic(|| write_buffer_create_inner(capacity)) {
+        Ok(buffer) => OpendalWriteResult::ok(buffer),
+        Err(error) => OpendalWriteResult::from_error(error),
+    }
+}
+
+fn write_buffer_create_inner(capacity: usize) -> Result<OpendalWriteBuffer, OpenDALError> {
     if capacity == 0 {
-        return OpendalWriteResult::from_error(config_invalid_error(
+        return Err(config_invalid_error(
             "write buffer capacity must be greater than 0",
         ));
     }
@@ -332,7 +370,7 @@ pub extern "C" fn write_buffer_create(capacity: usize) -> OpendalWriteResult {
     });
     let handle = Box::into_raw(Box::new(slot)) as *mut c_void;
 
-    OpendalWriteResult::ok(OpendalWriteBuffer {
+    Ok(OpendalWriteBuffer {
         handle,
         data,
         capacity,
@@ -357,7 +395,7 @@ pub unsafe extern "C" fn write_buffer_add_segment(
     }
 
     let slot = unsafe { &mut *(handle as *mut WriteBufferSlot) };
-    match grow(slot, committed_in_current, min_capacity) {
+    match catch_panic(|| grow(slot, committed_in_current, min_capacity)) {
         Ok((data, capacity)) => OpendalWriteResult::ok(OpendalWriteBuffer {
             handle,
             data,
@@ -380,12 +418,14 @@ pub unsafe extern "C" fn write_buffer_free(handle: *mut c_void) {
         return;
     }
 
-    drop(unsafe { Box::from_raw(handle as *mut WriteBufferSlot) });
+    catch_release_panic(|| drop(unsafe { Box::from_raw(handle as *mut WriteBufferSlot) }));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::ErrorCode;
+    use crate::result::{OpendalReadResult, opendal_error_release, opendal_read_result_release};
 
     /// Three parts, so the copy has to advance the destination across chunks.
     /// Backends that hand back a single contiguous buffer never exercise this.
@@ -400,7 +440,8 @@ mod tests {
     fn copy_at(buffer: &opendal::Buffer, src_offset: usize, dest: &mut [u8]) -> usize {
         let owned = OpendalReadBuffer::from_buffer(buffer.clone());
         let written =
-            unsafe { read_buffer_copy_to(owned.handle, src_offset, dest.as_mut_ptr(), dest.len()) };
+            unsafe { read_buffer_copy_to(owned.handle, src_offset, dest.as_mut_ptr(), dest.len()) }
+                .value;
         unsafe { read_buffer_free(owned.handle) };
         written
     }
@@ -463,7 +504,7 @@ mod tests {
         let owned = OpendalReadBuffer::from_buffer(split_buffer());
 
         // Sizing call: no output array, just the count.
-        let count = unsafe { read_buffer_chunks(owned.handle, std::ptr::null_mut(), 0) };
+        let count = unsafe { read_buffer_chunks(owned.handle, std::ptr::null_mut(), 0) }.value;
         assert_eq!(count, 3);
 
         let mut chunks = vec![
@@ -480,7 +521,8 @@ mod tests {
                 len: 0,
             },
         ];
-        let filled = unsafe { read_buffer_chunks(owned.handle, chunks.as_mut_ptr(), chunks.len()) };
+        let filled =
+            unsafe { read_buffer_chunks(owned.handle, chunks.as_mut_ptr(), chunks.len()) }.value;
         assert_eq!(filled, 3);
 
         let collected: Vec<u8> = chunks
@@ -608,5 +650,49 @@ mod tests {
             &mut result.error,
             OpenDALError::ok(),
         ));
+    }
+
+    #[test]
+    fn oversized_segments_report_the_allocation_panic() {
+        let created = write_buffer_create(usize::MAX);
+        assert_eq!(created.error.has_error, 1);
+        assert_eq!(created.error.code, ErrorCode::Panic as i32);
+        assert!(created.buffer.handle.is_null());
+        opendal_error_release(created.error);
+
+        let created = write_buffer_create(4);
+        assert_eq!(created.error.has_error, 0);
+        let handle = created.buffer.handle;
+        let grown = unsafe { write_buffer_add_segment(handle, 0, usize::MAX) };
+        assert_eq!(grown.error.has_error, 1);
+        assert_eq!(grown.error.code, ErrorCode::Panic as i32);
+        opendal_error_release(grown.error);
+
+        // The failed growth left the current segment in place.
+        unsafe { ptr::copy_nonoverlapping(b"abcd".as_ptr(), created.buffer.data, 4) };
+        let slot = unsafe { &mut *(handle as *mut WriteBufferSlot) };
+        let payload = take_payload(slot, 4).expect("take payload");
+        assert_eq!(payload.to_vec(), b"abcd");
+        unsafe { write_buffer_free(handle) };
+    }
+
+    #[test]
+    fn releasing_a_payload_contains_a_panicking_owner() {
+        struct Owner;
+        impl AsRef<[u8]> for Owner {
+            fn as_ref(&self) -> &[u8] {
+                b"data"
+            }
+        }
+        impl Drop for Owner {
+            fn drop(&mut self) {
+                panic!("panic during drop");
+            }
+        }
+
+        let buffer = opendal::Buffer::from(bytes::Bytes::from_owner(Owner));
+        opendal_read_result_release(OpendalReadResult::ok(OpendalReadBuffer::from_buffer(
+            buffer,
+        )));
     }
 }

@@ -70,10 +70,7 @@ def _serve_coordinated_http(
     server.serve_forever(poll_interval=0.01)
 
 
-def test_blocking_operator_releases_gil(service_name, operator) -> None:
-    if service_name != "memory":
-        pytest.skip("run the standalone GIL regression test once")
-
+def test_blocking_operator_releases_gil() -> None:
     context = multiprocessing.get_context("spawn")
     first_request_started = context.Event()
     two_requests_active = context.Event()
@@ -195,10 +192,7 @@ def _serve_file_http(
     "operation",
     ["read", "readline", "readinto", "seek", "close", "exit", "close_error"],
 )
-def test_blocking_file_releases_gil(operation, service_name):
-    if service_name != "memory":
-        pytest.skip("run the standalone GIL regression test once")
-
+def test_blocking_file_releases_gil(operation):
     context = multiprocessing.get_context("spawn")
     request_started = context.Event()
     release_response = context.Event()
@@ -336,10 +330,7 @@ def _serve_paged_list(control) -> None:
         server.serve_forever()
 
 
-def test_blocking_lister_releases_gil(service_name):
-    if service_name != "memory":
-        pytest.skip("run the standalone GIL regression test once")
-
+def test_blocking_lister_releases_gil():
     context = multiprocessing.get_context("spawn")
     control, server_control = context.Pipe()
     server = context.Process(target=_serve_paged_list, args=(server_control,))
@@ -378,8 +369,13 @@ def test_blocking_lister_releases_gil(service_name):
 
         denied = iter(op.list("denied/"))
         assert next(denied).path == "denied/first"
-        with pytest.raises(opendal.exceptions.PermissionDenied, match="Listing denied"):
+        # Listing errors redact the response body and continuation token.
+        with pytest.raises(
+            opendal.exceptions.PermissionDenied, match="S3 listing failed"
+        ) as caught:
             next(denied)
+        assert "Listing denied" not in str(caught.value)
+        assert "page-two" not in str(caught.value)
         with pytest.raises(StopIteration):
             next(denied)
     finally:

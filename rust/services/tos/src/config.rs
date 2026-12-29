@@ -41,14 +41,11 @@ pub struct TosConfig {
     ///
     /// required.
     pub bucket: String,
-    /// endpoint of this backend.
+    /// The TOS endpoint.
     ///
-    /// Endpoint must be full uri, e.g.
-    /// - TOS: `https://tos-cn-beijing.volces.com`
-    /// - TOS with region: `https://tos-{region}.volces.com`
-    ///
-    /// If user inputs endpoint without scheme like "tos-cn-beijing.volces.com", we
-    /// will prepend "https://" before it.
+    /// Requests and presigned URLs use HTTPS by default, including when the
+    /// endpoint omits the scheme. An explicit `http://` uses plaintext HTTP.
+    /// To keep TLS, change `http://` to `https://` before upgrading to Rust 0.61.
     pub endpoint: Option<String>,
     /// Region represent the signing region of this endpoint.
     ///

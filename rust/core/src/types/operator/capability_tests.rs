@@ -288,7 +288,7 @@ async fn test_stat_honors_capability_override() -> Result<()> {
     )
     .await?;
 
-    let timestamp = Timestamp::from_second(1)?;
+    let timestamp = Timestamp::from_second(1).unwrap();
     assert_override_rejects(
         Capability::new()
             .with_stat(true)
@@ -506,6 +506,30 @@ async fn test_stat() {
 }
 
 #[tokio::test]
+async fn write_resume_requires_support_and_conflicts_with_append() -> Result<()> {
+    let op = Operator::new(services::Memory::default())?;
+    let err = op
+        .writer_with("path")
+        .resume_token("private")
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Unsupported);
+    assert_eq!(
+        op.writer("path").await?.resume_token().unwrap_err().kind(),
+        ErrorKind::Unsupported
+    );
+    let err = op
+        .write_with("path", "data")
+        .append(true)
+        .resume_token("private")
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    assert!(!format!("{err:?}").contains("private"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn test_write_with() {
     let op = new_test_operator(
         Capability::new()
@@ -641,6 +665,30 @@ async fn test_delete() {
 #[tokio::test]
 async fn test_list() {
     let op = new_test_operator(Capability::new().with_list(true));
+    let err = op
+        .list_with("path/")
+        .resume_token("private")
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Unsupported);
+    let err = op
+        .list_with("path/")
+        .start_after("key")
+        .resume_token("private")
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    assert!(!format!("{err:?}").contains("private"));
+    let mut stream = op.lister("path/").await.unwrap();
+    assert_eq!(
+        stream.resume_token().unwrap_err().kind(),
+        ErrorKind::Unsupported
+    );
+    assert!(futures::StreamExt::next(&mut stream).await.is_none());
+    assert_eq!(
+        stream.resume_token().unwrap_err().kind(),
+        ErrorKind::Unsupported
+    );
     let err = op.list_with("path/").recursive(true).await.unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Unsupported);
     assert!(err.message().contains("recursive"));
@@ -891,6 +939,18 @@ async fn test_copy_metadata_options_and_error_order() -> Result<()> {
             content_language: Some("en".to_owned()),
             ..Default::default()
         },
+        options::CopyOptions {
+            content_disposition: Some("attachment".to_owned()),
+            ..Default::default()
+        },
+        options::CopyOptions {
+            content_encoding: Some("gzip".to_owned()),
+            ..Default::default()
+        },
+        options::CopyOptions {
+            cache_control: Some("no-cache".to_owned()),
+            ..Default::default()
+        },
     ] {
         for to in ["same", "other"] {
             let copy = op.copy_options("/same", to, options.clone()).await;
@@ -935,6 +995,9 @@ async fn test_copy_metadata_options_and_error_order() -> Result<()> {
         .replace_metadata(true)
         .content_type("text/plain")
         .content_language("en")
+        .content_disposition("attachment")
+        .content_encoding("gzip")
+        .cache_control("no-cache")
         .await?;
     op.copier_with("same", "same")
         .replace_metadata(true)

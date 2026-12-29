@@ -224,7 +224,7 @@ impl GcsCore {
                             Error::new(ErrorKind::Unexpected, "invalid restore generation")
                                 .set_source(err)
                         })?,
-                        deleted_at: deleted_at.parse()?,
+                        deleted_at: parse_timestamp(deleted_at)?,
                         soft_deleted,
                         requires_restore_token: item.restore_token.is_some(),
                     };

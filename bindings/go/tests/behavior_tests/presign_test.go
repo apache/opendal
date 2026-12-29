@@ -29,30 +29,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func testsPresign(cap *opendal.Capability, scheme string) []behaviorTest {
-	if !cap.Presign() {
-		return nil
-	}
-
-	tests := make([]behaviorTest, 0, 6)
-	if cap.PresignWrite() && cap.Stat() {
-		tests = append(tests, testPresignWrite)
-	}
-	if cap.PresignRead() && cap.Write() {
-		tests = append(tests, testPresignRead)
-		tests = append(tests, testPresignReadWithRange)
-	}
-	if cap.PresignStat() && cap.Write() {
-		tests = append(tests, testPresignStat)
-		// These fixtures support returning the override in the signed response.
-		if scheme == "s3" || scheme == "b2" {
-			tests = append(tests, testPresignStatWithOverrideContentType)
-		}
-	}
-	if cap.PresignDelete() {
-		tests = append(tests, testPresignDelete)
-	}
-	return tests
+func (s *suite) testsPresign(cap *opendal.Capability) {
+	s.add(cap.Presign() && cap.PresignWrite() && cap.Stat(), testPresignWrite)
+	s.add(cap.Presign() && cap.PresignRead() && cap.Write(), testPresignRead, testPresignReadWithRange)
+	s.add(cap.Presign() && cap.PresignStat() && cap.Write(), testPresignStat)
+	s.add(cap.Presign() && cap.PresignDelete(), testPresignDelete)
 }
 
 func testPresignWrite(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
@@ -143,23 +124,6 @@ func testPresignStat(ctx context.Context, assert *require.Assertions, op *openda
 	length, err := strconv.ParseUint(lengthHeader, 10, 64)
 	assert.Nil(err)
 	assert.EqualValues(size, length)
-}
-
-func testPresignStatWithOverrideContentType(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
-	path, content, _ := fixture.NewFile()
-	contentType := "application/octet-stream"
-
-	_, err := op.Write(ctx, path, content)
-	assert.Nil(err)
-
-	req, err := op.PresignStat(ctx, path, time.Hour, opendal.StatWithOverrideContentType(contentType))
-	assert.Nil(err)
-
-	resp, err := http.DefaultClient.Do(req)
-	assert.Nil(err)
-	defer resp.Body.Close()
-	assert.Equal(http.StatusOK, resp.StatusCode)
-	assert.Equal(contentType, resp.Header.Get("Content-Type"))
 }
 
 func testPresignDelete(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {

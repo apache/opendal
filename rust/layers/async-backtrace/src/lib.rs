@@ -88,6 +88,10 @@ impl HttpTransport for AsyncBacktraceHttpTransport {
     async fn fetch(&self, req: http::Request<Buffer>) -> Result<http::Response<HttpBody>> {
         self.inner.fetch(req).await
     }
+    #[async_backtrace::framed]
+    async fn fetch_stream(&self, req: http::Request<HttpBody>) -> Result<http::Response<HttpBody>> {
+        self.inner.fetch_stream(req).await
+    }
 }
 
 struct AsyncBacktraceExecutor {
@@ -268,6 +272,24 @@ impl<R: oio::Write> oio::Write for AsyncBacktraceWrapper<R> {
         self.inner.write(bs).await
     }
 
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
+    #[async_backtrace::framed]
+    async fn resume(&mut self) -> Result<u64> {
+        self.inner.resume().await
+    }
+
+    #[async_backtrace::framed]
+    async fn write_source(
+        &mut self,
+        reader: opendal_core::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        self.inner.write_source(reader, range).await
+    }
+
     #[async_backtrace::framed]
     async fn copy_from(&mut self, path: &str, args: OpRead, range: BytesRange) -> Result<()> {
         self.inner.copy_from(path, args, range).await
@@ -285,6 +307,10 @@ impl<R: oio::Write> oio::Write for AsyncBacktraceWrapper<R> {
 }
 
 impl<R: oio::List> oio::List for AsyncBacktraceWrapper<R> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     #[async_backtrace::framed]
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         self.inner.next().await

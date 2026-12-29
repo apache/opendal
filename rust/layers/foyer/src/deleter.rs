@@ -117,7 +117,7 @@ impl<D: oio::Delete> oio::Delete for Deleter<D> {
         let delete_guard =
             self.inner
                 .deleted_keys
-                .begin_delete(&self.inner.cache, &self.keys, &self.evict_keys);
+                .begin_mutation(&self.inner.cache, &self.keys, &self.evict_keys);
         let close_res = self.deleter.close().await;
         let clear_res = if self.recursive {
             // Buffered deleters may not remove objects until close, so clear

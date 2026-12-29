@@ -46,23 +46,26 @@ await op.write("hello.txt", "Hello from OpenDAL!");
 console.log((await op.read("hello.txt")).toString("utf8"));
 ```
 
-For Cloudflare R2, replace `ACCOUNT_ID` and `my-bucket` with your account ID
-and bucket name. Set `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` to your
+For Cloudflare R2, use the `r2` scheme and replace `ACCOUNT_ID` and `my-bucket`
+with your account ID and bucket name. Set `R2_ACCESS_KEY_ID` and
+`R2_SECRET_ACCESS_KEY` to your
 [R2 S3 credentials](https://developers.cloudflare.com/r2/api/tokens/).
 Replace the operator definition above and keep the same write and read calls.
 
 ```javascript
-const op = Operator.fromUri("s3://my-bucket/reports", {
-  region: "auto",
-  endpoint: "https://ACCOUNT_ID.r2.cloudflarestorage.com",
+const op = Operator.fromUri("r2://my-bucket/reports", {
+  account_id: "ACCOUNT_ID",
   access_key_id: process.env.R2_ACCESS_KEY_ID,
   secret_access_key: process.env.R2_SECRET_ACCESS_KEY,
 });
 ```
 
-For MinIO, use your server's S3 API endpoint (for example,
-`http://127.0.0.1:9000`), signing region, and access keys. Keep the bucket
-name in the URI and omit it from `endpoint`.
+For MinIO, use `s3` with your server's access keys, `endpoint` (for example,
+`https://minio.example.com`) and signing `region` (often `us-east-1`). Keep the
+bucket name out of the endpoint.
+
+Bindings built with the upcoming Rust 0.61 also support the `provider` option.
+See [Compatible providers](https://opendal.apache.org/services/s3#compatible-providers).
 
 For tests, use `Operator.fromUri("memory://")` and reuse the
 same operator to share data without credentials.
@@ -104,6 +107,25 @@ Pass precomputed checksum bytes as a `Uint8Array` or `Buffer` in
 `checksum.value` for writes and `presignWrite`. Checksums returned in metadata
 still contain a `Buffer`.
 
+## Web Streams
+
+Use `createReadableStream()` and `createWritableStream()` with Web APIs such
+as `Response` and `pipeTo()`. Both adapters use `Uint8Array` chunks.
+
+```javascript
+const reader = await op.reader("hello.txt");
+const writer = await op.writer("copy.txt");
+await reader.createReadableStream().pipeTo(writer.createWritableStream());
+```
+
+The stream reads on demand from the reader's current cursor. Cancelling stops
+further reads, but a pending read can still advance the cursor.
+
+By default, `pipeTo()` closes the destination and waits for the write to
+commit. Aborting the stream or failing a write or close triggers an abort
+attempt. Some services can leave partial data. When writing chunks manually,
+keep each chunk unchanged until its write promise settles.
+
 ## Incremental listing
 
 ```javascript
@@ -138,9 +160,10 @@ Call `close()` to commit. Leaving the scope with an unfinished write calls
 writes directly to the destination may leave partial data. Cleanup errors
 propagate, and you can retry a failed abort.
 
-Disposing a reader releases it and makes later reads fail with code `Cancelled`.
+Disposing an async reader calls `close()` and cancels pending reads.
+Later reads on either kind of disposed reader fail with code `Cancelled`.
 Disposing a lister releases its cursor and makes `next()` return `null`.
-Repeated disposal after success is safe. Async disposal waits for active I/O.
+Repeated disposal after success is safe. Async writers and listers wait for active I/O.
 Await each operation before leaving the scope.
 
 ## Incremental deletion

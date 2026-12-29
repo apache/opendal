@@ -74,6 +74,77 @@ Common codes include `NotFound`, `PermissionDenied`, `AlreadyExists`,
 `ConditionNotMatch`, `RateLimited`, and `Unsupported`. Unknown native codes are
 normalized to `ErrorCode.Unexpected`.
 
+### Native panics {#native-panics}
+
+A native panic that reaches the binding throws `OpenDALPanicException`. It usually
+indicates a bug instead of a storage error, so it derives from `Exception`, not from
+`OpenDALException`, and has no `Code`. A handler for `OpenDALException` does not catch
+it, so handle the two separately:
+
+```csharp
+try
+{
+    await op.WriteAsync("report.txt", data);
+}
+catch (OpenDALException)
+{
+    // Handle or retry the storage error.
+}
+catch (OpenDALPanicException)
+{
+    // Log it and do not retry. Standard error names the location of the panic.
+}
+```
+
+Cleanup must run for both. For example, if reading the source of a copy fails,
+disposing the write stream commits a partial object, so abort the stream first:
+
+```csharp
+await using var reader = op.OpenReadStream("source.bin");
+await using var writer = op.OpenWriteStream("copy.bin");
+try
+{
+    await reader.CopyToAsync(writer);
+    await writer.CompleteAsync();
+}
+catch // Any failure needs the same cleanup.
+{
+    try
+    {
+        await writer.AbortAsync();
+    }
+    catch (OpenDALException)
+    {
+        // Log it. Without this handler, an error from the abort, such as
+        // Unsupported, would replace the original exception.
+    }
+
+    throw;
+}
+```
+
+After a panic:
+
+- Check the state of storage, since the failed operation may have already made
+  changes.
+- Create a new operator with `new Operator(...)`, since `WithLayer` and `Duplicate()`
+  share the service that panicked. Dispose the old operator after its other
+  operations complete. An embedded database, such as `redb`, locks its file, so
+  dispose every old operator and stream first. A new operator for an in-process
+  service, such as `memory`, starts empty.
+- Call `Abort` or `AbortAsync` on a write stream that panicked, so that the service
+  can remove what it already received. Data that an append already added remains.
+  Both methods throw `OpenDALException` with `ErrorCode.Unsupported` if the service
+  cannot abort a write.
+
+Some native failures do not throw this exception:
+
+- Disposal discards every panic. For a write stream that you did not complete, it
+  also discards every other error.
+- A panic in a background thread or task of a service can surface as an ordinary
+  `OpenDALException`.
+- A failed memory allocation or a second panic during cleanup terminates the process.
+
 ## Capability checks {#capability-checks}
 
 Not every service supports every operation. Query what a backend can do through

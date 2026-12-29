@@ -73,9 +73,10 @@ impl HdfsNativeCore {
         } else {
             MetadataBuilder::dir()
         };
-        metadata.last_modified(Timestamp::from_millisecond(
-            status.modification_time as i64,
-        )?);
+        metadata.last_modified(
+            Timestamp::from_millisecond(status.modification_time as i64)
+                .map_err(new_timestamp_error)?,
+        );
 
         Ok(metadata.build())
     }

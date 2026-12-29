@@ -35,8 +35,8 @@ impl Metadata {
 impl Metadata {
     /// Return this entry's mode.
     #[napi(getter)]
-    pub fn mode(&self) -> Option<crate::EntryMode> {
-        Some(self.0.mode().into())
+    pub fn mode(&self) -> crate::EntryMode {
+        self.0.mode().into()
     }
 
     /// Return `true` if this metadata is for a file.
@@ -73,8 +73,8 @@ impl Metadata {
 
     /// Return the full content length of this entry.
     #[napi(getter)]
-    pub fn content_length(&self) -> Option<u64> {
-        Some(self.0.content_length())
+    pub fn content_length(&self) -> u64 {
+        self.0.content_length()
     }
 
     /// Return this entry's Content-MD5 value.

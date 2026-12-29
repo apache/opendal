@@ -35,6 +35,8 @@ use syn::{
 use super::capability::{self, ManifestEntry, ManifestKind};
 use super::parser::Services;
 
+const STANDARD_S3_BUCKETS: &str = "Standard S3 buckets (not S3 Express One Zone)";
+
 const SUMMARY_FIELDS: &[&str] = &[
     "stat",
     "read",
@@ -181,7 +183,7 @@ pub fn generate(workspace_dir: &Path, services: &Services) -> Result<()> {
 
 pub fn extract_all(workspace_dir: &Path, services: &Services) -> Result<CapabilitiesOutput> {
     let manifest =
-        capability::parse_manifest(&workspace_dir.join("rust/core/src/types/capability.rs"))?;
+        capability::parse_core_manifest(&workspace_dir.join("rust/core/src/types/capability.rs"))?;
     let fields = manifest
         .fields
         .iter()
@@ -326,11 +328,24 @@ fn parse_declaration(
             ManifestKind::Bit { index } => {
                 debug_assert!(*index < 128);
                 let doc = match (rel_path, field, service) {
-                    ("rust/services/s3/src/backend.rs", "write_with_checksum", preset)
-                        if preset != "s3" =>
+                    ("rust/services/s3/src/backend.rs", _, scheme)
+                        if extract_field_or_ident(value).as_deref()
+                            == Some("s3_can_target_version") =>
                     {
-                        None
+                        let condition = if scheme == "s3" {
+                            "General-purpose S3 buckets except Garage"
+                        } else {
+                            STANDARD_S3_BUCKETS
+                        };
+                        Some(NativeBoolDoc::Conditional(condition.to_string()))
                     }
+                    (
+                        "rust/services/s3/src/backend.rs",
+                        "write_with_checksum"
+                        | "list_with_resume_token"
+                        | "write_with_resume_token",
+                        preset,
+                    ) if preset != "s3" => None,
                     ("rust/services/s3/src/backend.rs", "file_and_dir_coexist", "s3") => {
                         Some(NativeBoolDoc::Conditional(
                             "General-purpose S3 buckets except MinIO and SeaweedFS".to_string(),
@@ -604,7 +619,7 @@ fn describe_bool_condition(expr: &Expr, rel_path: &str) -> Result<String> {
                 );
             };
             match ident.as_str() {
-                "is_s3_express" => Ok("Standard S3 buckets (not S3 Express One Zone)".to_string()),
+                "is_s3_express" => Ok(STANDARD_S3_BUCKETS.to_string()),
                 "is_bucket" => Ok("Git-backed Hugging Face repositories".to_string()),
                 _ => Ok(format!("When `{ident}` is disabled")),
             }
@@ -658,6 +673,15 @@ fn describe_bool_condition(expr: &Expr, rel_path: &str) -> Result<String> {
                 }
                 if ident == "s3_write_can_multi" {
                     return Ok("When `checksum_algorithm` is not `md5`".to_string());
+                }
+                if ident == "s3_can_resume_write" {
+                    return Ok(
+                        "General-purpose S3 buckets without a provider or MD5 configuration"
+                            .to_string(),
+                    );
+                }
+                if ident == "s3_can_resume_list" {
+                    return Ok("General-purpose S3 buckets without a provider".to_string());
                 }
                 if ident == "s3_can_checksum" {
                     return Ok(
@@ -930,7 +954,7 @@ mod tests {
         let out = extract_all(&workspace, &services).expect("all service capabilities must parse");
         assert_eq!(out.services.len(), services.len());
         let manifest =
-            capability::parse_manifest(&workspace.join("rust/core/src/types/capability.rs"))
+            capability::parse_core_manifest(&workspace.join("rust/core/src/types/capability.rs"))
                 .unwrap();
         assert_eq!(
             out.fields.len(),
@@ -951,8 +975,21 @@ mod tests {
             s3.native.get("shared"),
             Some(&NativeBoolDoc::Supported(true))
         );
+        for field in [
+            "stat_with_version",
+            "read_with_version",
+            "delete_with_version",
+        ] {
+            assert_eq!(
+                s3.native.get(field),
+                Some(&NativeBoolDoc::Conditional(
+                    "General-purpose S3 buckets except Garage".to_string()
+                )),
+                "{field}"
+            );
+        }
         assert_eq!(
-            s3.native.get("stat_with_version"),
+            s3.native.get("copy_with_source_version"),
             Some(&NativeBoolDoc::Conditional(
                 "Standard S3 buckets (not S3 Express One Zone)".to_string()
             ))

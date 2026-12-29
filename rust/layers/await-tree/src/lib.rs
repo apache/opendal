@@ -93,11 +93,19 @@ struct AwaitTreeHttpTransport {
 
 impl HttpTransport for AwaitTreeHttpTransport {
     async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
-        let response = self
-            .inner
-            .fetch(req)
-            .instrument_await("opendal::http::fetch")
-            .await?;
+        self.observe(req, |req| self.inner.fetch(req)).await
+    }
+    async fn fetch_stream(&self, req: Request<HttpBody>) -> Result<Response<HttpBody>> {
+        self.observe(req, |req| self.inner.fetch_stream(req)).await
+    }
+}
+impl AwaitTreeHttpTransport {
+    async fn observe<B, F: std::future::Future<Output = Result<Response<HttpBody>>>>(
+        &self,
+        req: Request<B>,
+        send: impl FnOnce(Request<B>) -> F,
+    ) -> Result<Response<HttpBody>> {
+        let response = send(req).instrument_await("opendal::http::fetch").await?;
 
         Ok(response.map(|body| {
             body.map_inner(|stream| {
@@ -314,6 +322,25 @@ impl<R: oio::Write> oio::Write for AwaitTreeWrapper<R> {
             .await
     }
 
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
+    async fn resume(&mut self) -> Result<u64> {
+        self.inner.resume().instrument_await("opendal::write").await
+    }
+
+    async fn write_source(
+        &mut self,
+        reader: opendal_core::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        self.inner
+            .write_source(reader, range)
+            .instrument_await("opendal::write")
+            .await
+    }
+
     async fn copy_from(&mut self, path: &str, args: OpRead, range: BytesRange) -> Result<()> {
         self.inner
             .copy_from(path, args, range)
@@ -331,6 +358,10 @@ impl<R: oio::Write> oio::Write for AwaitTreeWrapper<R> {
 }
 
 impl<R: oio::List> oio::List for AwaitTreeWrapper<R> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         self.inner.next().instrument_await("opendal::list").await
     }

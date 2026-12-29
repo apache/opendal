@@ -26,7 +26,6 @@ use crate::*;
     module = "opendal.services",
     from_py_object
 )]
-#[pyo3(rename_all = "PascalCase")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Scheme {
 {%- for name in srvs %}

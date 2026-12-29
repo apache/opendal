@@ -19,16 +19,7 @@
 
 #include "test_framework.h"
 
-#include <algorithm>
-#include <array>
-#include <chrono>
 #include <memory>
-#include <string_view>
-#include <thread>
-
-#ifdef OPENDAL_B2_BEHAVIOR
-#include <nlohmann/json.hpp>
-#endif
 
 typedef struct presign_header_context {
     size_t content_length;
@@ -574,60 +565,14 @@ void test_presign_read_with_range(opendal_test_context* ctx)
     OPENDAL_ASSERT(mismatch == 0, "Downloaded range content should match");
 }
 
-static constexpr size_t max_b2_error_body = 4096;
-
-struct presign_upload_response {
-    std::array<char, max_b2_error_body + 1> data;
-    size_t len = 0;
-};
-
-static size_t collect_upload_response(char* data, size_t size, size_t count, void* userdata)
-{
-    auto& response = *static_cast<presign_upload_response*>(userdata);
-    const size_t len = size * count;
-    const size_t saved = std::min(len, response.data.size() - response.len);
-    memcpy(response.data.data() + response.len, data, saved);
-    response.len += saved;
-    return len;
-}
-
-static bool b2_upload_rejected(const presign_upload_response& response)
-{
-#ifdef OPENDAL_B2_BEHAVIOR
-    const std::string_view body(response.data.data(), response.len);
-    if (body.size() > max_b2_error_body || body.find('\0') != body.npos) {
-        return false;
-    }
-
-    unsigned status_fields = 0;
-    unsigned code_fields = 0;
-    const auto record_key = [&](int depth, nlohmann::json::parse_event_t event, nlohmann::json& key) {
-        if (depth == 1 && event == nlohmann::json::parse_event_t::key) {
-            status_fields += key == "status";
-            code_fields += key == "code";
-        }
-        return true;
-    };
-    const auto error = nlohmann::json::parse(body, record_key, false);
-    return error.is_object() && status_fields == 1 && code_fields == 1
-        && error["status"].is_number_integer() && error["status"] == 503
-        && error["code"] == "service_unavailable";
-#else
-    (void)response;
-    return false;
-#endif
-}
-
 // Test: Presign write operation
 void test_presign_write(opendal_test_context* ctx)
 {
     const char* path = "test_presign_write.txt";
     const char* content = "Presign write content";
     const size_t content_len = strlen(content);
-    const bool b2 = strcmp(ctx->config->scheme, "b2") == 0;
-    constexpr std::array retry_delays{2, 4, 8, 8};
 
-    for (size_t attempt = 0;; ++attempt) {
+    {
         opendal_presigned_request* req = NULL;
         opendal_error* error = opendal_operator_presign_write(ctx->config->operator_instance, path, 3600, &req);
         std::unique_ptr<opendal_presigned_request, decltype(&opendal_presigned_request_free)> request(req, opendal_presigned_request_free);
@@ -653,9 +598,9 @@ void test_presign_write(opendal_test_context* ctx)
         const auto cleanup = [chunk](CURL* handle) { presign_cleanup_curl(handle, chunk); };
         std::unique_ptr<CURL, decltype(cleanup)> transfer(curl, cleanup);
 
-        // An authorized retry creates a new request and starts reading at byte zero.
-        presign_upload_context upload_ctx{content, content_len, 0, !b2};
-        presign_upload_response response;
+        // A POST grant may be single-use. Never replay its body on a redirect.
+        const bool post = presign_str_ieq(method, "POST");
+        presign_upload_context upload_ctx{content, content_len, 0, !post};
         CURLcode opt_res = curl_easy_setopt(curl, CURLOPT_UPLOAD, 1L);
         OPENDAL_ASSERT_EQ(CURLE_OK, opt_res, "Enabling CURL upload should succeed");
         opt_res = curl_easy_setopt(curl, CURLOPT_READFUNCTION, presign_upload_callback);
@@ -668,14 +613,11 @@ void test_presign_write(opendal_test_context* ctx)
         OPENDAL_ASSERT_EQ(CURLE_OK, opt_res, "Setting CURL seek data should succeed");
         opt_res = curl_easy_setopt(curl, CURLOPT_INFILESIZE_LARGE, (curl_off_t)content_len);
         OPENDAL_ASSERT_EQ(CURLE_OK, opt_res, "Setting CURL upload size should succeed");
-        if (b2) {
-            OPENDAL_ASSERT(presign_str_ieq(method, "POST"), "B2 presign should return POST");
+        if (post) {
             opt_res = curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
-            OPENDAL_ASSERT_EQ(CURLE_OK, opt_res, "Disabling B2 upload redirects should succeed");
-            opt_res = curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response);
-            OPENDAL_ASSERT_EQ(CURLE_OK, opt_res, "Setting B2 response data should succeed");
+            OPENDAL_ASSERT_EQ(CURLE_OK, opt_res, "Disabling POST upload redirects should succeed");
         }
-        opt_res = curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, b2 ? collect_upload_response : presign_sink_callback);
+        opt_res = curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, presign_sink_callback);
         OPENDAL_ASSERT_EQ(CURLE_OK, opt_res, "Setting CURL sink callback should succeed");
 
         CURLcode res = curl_easy_perform(curl);
@@ -683,24 +625,12 @@ void test_presign_write(opendal_test_context* ctx)
         CURLcode info_res = curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &response_code);
         transfer.reset();
 
-        if (b2) {
-            // The binding reports the allocation for this presign before curl sends it.
-            fprintf(stderr, "B2 upload attempt=%zu http=%ld curl=%d getinfo=%d\n",
-                attempt + 1, response_code, (int)res, (int)info_res);
-            if (res == CURLE_OK && info_res == CURLE_OK && response_code == 503
-                && attempt < retry_delays.size() && b2_upload_rejected(response)) {
-                std::this_thread::sleep_for(std::chrono::seconds(retry_delays[attempt]));
-                continue;
-            }
-        }
-
         OPENDAL_ASSERT_EQ(CURLE_OK, res, "CURL perform should succeed");
         OPENDAL_ASSERT_EQ(CURLE_OK, info_res, "Retrieving response code should succeed");
         char status_message[96];
         snprintf(status_message, sizeof(status_message),
             "Presigned upload returned HTTP %ld (expected 2xx)", response_code);
         OPENDAL_ASSERT(response_code >= 200 && response_code < 300, status_message);
-        break;
     }
 
     opendal_metadata* meta = NULL;
@@ -809,14 +739,6 @@ void test_presign_stat(opendal_test_context* ctx)
 // Test: Presign delete operation
 void test_presign_delete(opendal_test_context* ctx)
 {
-    opendal_operator_info* info = opendal_operator_info_new(ctx->config->operator_instance);
-    OPENDAL_ASSERT_NOT_NULL(info, "Operator info should not be null");
-    opendal_capability cap;
-    opendal_operator_info_get_capability(info, &cap, sizeof(cap));
-    opendal_operator_info_free(info);
-    if (!opendal_capability_has(&cap, OPENDAL_CAP_PRESIGN_DELETE)) {
-        return;
-    }
     const char* path = "test_presign_delete.txt";
     const char* content = "Presign delete content";
     size_t content_len = strlen(content);
@@ -879,7 +801,11 @@ opendal_test_case presign_tests[] = {
     { "presign_read_with_range", test_presign_read_with_range, make_capability_presign() },
     { "presign_write", test_presign_write, make_capability_presign() },
     { "presign_stat", test_presign_stat, make_capability_presign() },
-    { "presign_delete", test_presign_delete, make_capability_presign() },
+    { "presign_delete", test_presign_delete, [] {
+        auto cap = make_capability_presign();
+        cap.presign_delete = true;
+        return cap;
+    }() },
 };
 
 opendal_test_suite presign_suite = {

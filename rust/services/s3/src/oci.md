@@ -1,5 +1,6 @@
 Builds an Oracle Cloud Infrastructure Object Storage operator using the shared
-S3 implementation.
+S3 implementation. On the `opendal` facade, enable `services-oci` in
+Rust 0.60 or `services-s3` in the upcoming 0.61 release.
 
 The preset uses
 `https://<namespace>.compat.objectstorage.<region>.oci.customer-oci.com` by

@@ -339,6 +339,8 @@ capability_manifest! {
                 /// and full-object verification depends on the service and write mode.
                 /// OpenDAL rejects unsupported explicit checksum requests before performing I/O.
                 36: write_with_checksum, with_write_with_checksum;
+                /// Writers can reopen an upload and recover its contiguous prefix.
+                37: write_with_resume_token, with_write_with_resume_token;
             }
             limits {
                 /// Minimum size required for multipart uploads (except for the last part).
@@ -470,6 +472,8 @@ capability_manifest! {
                 104: list_with_deleted, with_list_with_deleted;
                 /// Indicates if listing with a glob pattern is supported by this service stack.
                 105: list_with_glob, with_list_with_glob;
+                /// Supports opaque list checkpoints for native listing modes.
+                106: list_with_resume_token, with_list_with_resume_token;
             }
         }
 

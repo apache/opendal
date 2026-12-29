@@ -159,7 +159,10 @@ impl oio::PageList for WebhdfsLister {
                 FileStatusType::Directory => MetadataBuilder::dir().build(),
                 FileStatusType::File => {
                     let mut metadata = MetadataBuilder::file(status.length);
-                    metadata.last_modified(Timestamp::from_millisecond(status.modification_time)?);
+                    metadata.last_modified(
+                        Timestamp::from_millisecond(status.modification_time)
+                            .map_err(new_timestamp_error)?,
+                    );
                     metadata.build()
                 }
                 FileStatusType::Symlink => MetadataBuilder::unknown().build(),

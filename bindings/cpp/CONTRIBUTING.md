@@ -101,6 +101,20 @@ To run the tests. (Note that you need to install GTest)
 ninja test
 ```
 
+Keep `tests/behavior/` portable. Gate cases on capabilities and use
+`GTEST_SKIP()` for unsupported operations. Put binding-only checks with
+explicit local operators in ordinary tests outside that directory.
+
+For [setup-specific skips](../../rust/opendal/tests/behavior/README.md#setup-specific-skips),
+guard the setup with `TEST_HARNESS` set to `cpp`. Use comma-separated, unique
+GoogleTest case names without the suite name. An optional `behavior::` prefix
+is accepted. Validation uses all registered behavior suites before filtering.
+Use `--ignored` to run only those cases within the current GoogleTest filter.
+
+```sh
+OPENDAL_TEST_SKIP=ReadSmallFile ./opendal_cpp_test --ignored --gtest_filter='ReadBehaviorTest.*'
+```
+
 ## Documentation
 
 To build the documentation. (Note that you need to install doxygen, graphviz)

@@ -118,7 +118,7 @@ namespace OpenDAL.ServiceConfig
         /// </summary>
         public string? Profile { get; init; }
         /// <summary>
-        /// S3-compatible provider. Omit for AWS, or use `custom` with an explicit endpoint and region. Named providers derive regional endpoints or select verified protocol behavior. Provider credentials use direct keys, environment keys and shared profile keys only.
+        /// S3-compatible provider. Omit for AWS, or use `custom` with an explicit endpoint and region. Regional providers: `b2`, `cos`, `exoscale`, `hetzner`, `ionos`, `obs`, `oss`, `ovhcloud`, `qingstor`, `scaleway`, `spaces`, `wasabi`. Protocol-specific providers (explicit endpoint required): `minio`, `ceph-rgw`, `garage`, `rustfs`, `seaweedfs`, `swift`. Provider credentials use direct keys, environment keys and shared profile keys only. For Cloudflare R2, Oracle Cloud Infrastructure, and Supabase Storage, use the `r2`, `oci`, and `supabase` schemes (included in `services-s3`).
         /// </summary>
         public string? Provider { get; init; }
         /// <summary>

@@ -91,7 +91,7 @@ impl CloudflareKvLister {
             let mut result = MetadataBuilder::file(metadata.content_length as u64);
             result
                 .etag(&metadata.etag)
-                .last_modified(metadata.last_modified.parse::<Timestamp>()?);
+                .last_modified(parse_timestamp(&metadata.last_modified)?);
             result.build()
         };
 

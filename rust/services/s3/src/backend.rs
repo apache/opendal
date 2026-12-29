@@ -1236,6 +1236,13 @@ impl S3Builder {
         // S3 CreateMultipartUpload does not support MD5 checksum_algorithm;
         // only single-shot PutObject supports Content-MD5.
         let s3_write_can_multi = !matches!(checksum_algorithm, Some(ChecksumAlgorithm::Md5));
+        let s3_can_resume_write = scheme == S3_SCHEME
+            && config.provider.is_none()
+            && !is_s3_express
+            && s3_write_can_multi;
+        let s3_can_resume_list = scheme == S3_SCHEME && config.provider.is_none() && !is_s3_express;
+        // Garage can ignore versionId on HEAD, GET and DELETE and use the current object.
+        let s3_can_target_version = !is_s3_express && config.provider.as_deref() != Some("garage");
         let s3_can_checksum = if is_s3_express {
             scheme == S3_SCHEME && !config.skip_signature
         } else {
@@ -1252,18 +1259,19 @@ impl S3Builder {
             .with_stat_with_if_none_match(true)
             .with_stat_with_if_modified_since(true)
             .with_stat_with_if_unmodified_since(true)
-            .with_stat_with_version(!is_s3_express)
+            .with_stat_with_version(s3_can_target_version)
             .with_read(true)
             .with_read_with_if_match(true)
             .with_read_with_if_none_match(true)
             .with_read_with_if_modified_since(true)
             .with_read_with_if_unmodified_since(true)
-            .with_read_with_version(!is_s3_express)
+            .with_read_with_version(s3_can_target_version)
             .with_read_with_suffix(true)
             .with_write(true)
             .with_create_dir(true)
             .with_write_can_empty(true)
             .with_write_can_multi(s3_write_can_multi)
+            .with_write_with_resume_token(s3_can_resume_write)
             .with_write_can_append(true)
             .with_write_can_copy_from(checksum_algorithm.is_none())
             .with_write_with_if_match(true)
@@ -1284,7 +1292,7 @@ impl S3Builder {
             .with_write_total_max_size(Some(10_000 * 5 * 1024 * 1024 * 1024))
             .with_delete(true)
             .with_delete_max_size(Some(DEFAULT_BATCH_MAX_OPERATIONS as u64))
-            .with_delete_with_version(!is_s3_express)
+            .with_delete_with_version(s3_can_target_version)
             .with_delete_with_if_match(true)
             .with_copy(true)
             .with_copy_can_multi(true)
@@ -1306,6 +1314,7 @@ impl S3Builder {
             .with_restore_with_if_not_exists(!is_s3_express)
             .with_list(true)
             .with_list_with_start_after(!is_s3_express)
+            .with_list_with_resume_token(s3_can_resume_list)
             .with_list_with_recursive(!is_s3_express)
             .with_list_with_versions(!is_s3_express)
             .with_list_with_deleted(!is_s3_express)
@@ -1455,30 +1464,41 @@ impl Service for S3Backend {
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        let l = if args.versions() || args.deleted() {
-            ThreeWays::Three(oio::PageLister::new(S3ObjectVersionsLister::new(
-                self.core.clone(),
-                ctx.clone(),
-                path,
-                args,
-            )))
+        let start = args
+            .start_after()
+            .map(|key| build_absolute_path(&self.core.root, key));
+        let capability = self.core.capability;
+        if args.versions() || args.deleted() {
+            let initial = start
+                .map(|key| format!("{}:{key}", key.len()))
+                .unwrap_or_default();
+            let inner = S3ObjectVersionsLister::new(self.core.clone(), ctx.clone(), path, &args);
+            Ok(ThreeWays::Three(oio::PageLister::from_options(
+                inner,
+                initial,
+                &capability,
+                &args,
+            )?))
         } else if self.core.disable_list_objects_v2 {
-            ThreeWays::One(oio::PageLister::new(S3ListerV1::new(
-                self.core.clone(),
-                ctx.clone(),
-                path,
-                args,
-            )))
+            let inner = S3ListerV1::new(self.core.clone(), ctx.clone(), path, &args);
+            Ok(ThreeWays::One(oio::PageLister::from_options(
+                inner,
+                start.unwrap_or_default(),
+                &capability,
+                &args,
+            )?))
         } else {
-            ThreeWays::Two(oio::PageLister::new(S3ListerV2::new(
-                self.core.clone(),
-                ctx.clone(),
-                path,
-                args,
-            )))
-        };
-
-        Ok(l)
+            // First-page checkpoints must distinguish start-after from the
+            // opaque continuation tokens returned by ListObjectsV2.
+            let initial = start.map(|key| format!("start:{key}")).unwrap_or_default();
+            let inner = S3ListerV2::new(self.core.clone(), ctx.clone(), path, &args);
+            Ok(ThreeWays::Two(oio::PageLister::from_options(
+                inner,
+                initial,
+                &capability,
+                &args,
+            )?))
+        }
     }
 
     fn copy(
@@ -1697,7 +1717,7 @@ mod tests {
     #[tokio::test]
     async fn test_stat_with_if_match_and_if_unmodified_since() -> Result<()> {
         const LAST_MODIFIED: &str = "Thu, 01 Jan 1970 00:00:00 GMT";
-        let epoch = Timestamp::from_second(0)?;
+        let epoch = Timestamp::UNIX_EPOCH;
         let op = Operator::new(
             S3Builder::default()
                 .bucket("example")
@@ -1726,7 +1746,7 @@ mod tests {
             let result = with_response(last_modified)
                 .stat_with("file")
                 .if_match("\"etag\"")
-                .if_unmodified_since(Timestamp::from_millisecond(cutoff_millis)?)
+                .if_unmodified_since(Timestamp::from_millisecond(cutoff_millis).unwrap())
                 .await;
             assert_eq!(
                 result.as_ref().err().map(Error::kind),
@@ -1780,7 +1800,7 @@ mod tests {
             let result = with_response(last_modified)
                 .read_with("file")
                 .if_match("\"etag\"")
-                .if_unmodified_since(Timestamp::from_millisecond(cutoff_millis)?)
+                .if_unmodified_since(Timestamp::from_millisecond(cutoff_millis).unwrap())
                 .await;
             assert_eq!(
                 result.as_ref().err().map(Error::kind),
@@ -3194,6 +3214,9 @@ mod tests {
             .user_metadata([("mtime".to_owned(), "42".to_owned())])
             .content_type("text/plain")
             .content_language("fr-CA, en")
+            .content_disposition("attachment")
+            .content_encoding("gzip")
+            .cache_control("max-age=60")
             .source_content_length_hint(7)
             .await
             .expect("same-key copy with new metadata must succeed");
@@ -3207,6 +3230,9 @@ mod tests {
         assert_eq!(header(&requests[0], "x-amz-meta-mtime"), "42");
         assert_eq!(header(&requests[0], "content-type"), "text/plain");
         assert_eq!(header(&requests[0], "content-language"), "fr-CA, en");
+        assert_eq!(header(&requests[0], "content-disposition"), "attachment");
+        assert_eq!(header(&requests[0], "content-encoding"), "gzip");
+        assert_eq!(header(&requests[0], "cache-control"), "max-age=60");
 
         op.copy_with("source", "target")
             .source_content_length_hint(7)
@@ -3229,6 +3255,9 @@ mod tests {
             .replace_metadata(true)
             .user_metadata([("mtime".to_owned(), "42".to_owned())])
             .content_language("es-MX")
+            .content_disposition("attachment")
+            .content_encoding("gzip")
+            .cache_control("max-age=60")
             .source_content_length_hint(5 * 1024 * 1024 + 1)
             .chunk(5 * 1024 * 1024)
             .await
@@ -3241,6 +3270,9 @@ mod tests {
             .expect("CreateMultipartUpload request must be captured");
         assert_eq!(header(create, "x-amz-meta-mtime"), "42");
         assert_eq!(header(create, "content-language"), "es-MX");
+        assert_eq!(header(create, "content-disposition"), "attachment");
+        assert_eq!(header(create, "content-encoding"), "gzip");
+        assert_eq!(header(create, "cache-control"), "max-age=60");
     }
 
     #[tokio::test]
@@ -3272,6 +3304,61 @@ mod tests {
                 header(request, constants::X_AMZ_COPY_SOURCE_IF_MATCH),
                 "\"source-etag\""
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_copy_with_replace_content_encoding_respects_bucket_type() {
+        const PART_SIZE: usize = 5 * 1024 * 1024;
+        for (build_operator, encoding, expected) in [
+            (
+                s3_express_operator as fn(S3ExpressMockTransport) -> Operator,
+                "gzip",
+                None,
+            ),
+            (s3_express_operator, "aws-chunked, gzip", None),
+            (s3_express_operator, "aws-chunked", Some("aws-chunked")),
+            (s3_general_operator, "gzip", Some("gzip")),
+        ] {
+            let transport = S3ExpressMockTransport::new(CreateSessionOutcome::Success);
+            let op = build_operator(transport.clone());
+
+            op.copy_with("source", "single")
+                .source_content_length_hint(5)
+                .replace_metadata(true)
+                .content_encoding(encoding)
+                .await
+                .unwrap();
+            op.copy_with("source", "multipart")
+                .source_content_length_hint(PART_SIZE as u64 + 1)
+                .chunk(PART_SIZE)
+                .replace_metadata(true)
+                .content_encoding(encoding)
+                .await
+                .unwrap();
+
+            let requests = transport.requests();
+            let copy = requests
+                .iter()
+                .find(|request| request.method == Method::PUT && request.uri.query().is_none())
+                .expect("CopyObject must be captured");
+            let initiate = requests
+                .iter()
+                .find(|request| request.uri.query() == Some("uploads"))
+                .expect("CreateMultipartUpload must be captured");
+
+            for (operation, headers) in [
+                ("CopyObject", &copy.headers),
+                ("CreateMultipartUpload", &initiate.headers),
+            ] {
+                assert_eq!(
+                    headers
+                        .get(http::header::CONTENT_ENCODING)
+                        .map(|value| value.to_str().unwrap()),
+                    expected,
+                    "{operation} with {encoding:?}"
+                );
+            }
         }
     }
 
@@ -4789,6 +4876,31 @@ mod tests {
     }
 
     #[test]
+    fn test_s3_version_capabilities_by_provider() -> Result<()> {
+        for provider in ["garage", "minio"] {
+            let op = Operator::new(
+                crate::S3::default()
+                    .provider(provider)
+                    .bucket("test")
+                    .endpoint("http://127.0.0.1:3900")
+                    .region("garage"),
+            )?;
+            let capability = op.info().capability();
+            let supports_version = provider != "garage";
+            assert_eq!(capability.stat_with_version(), supports_version);
+            assert_eq!(capability.read_with_version(), supports_version);
+            assert_eq!(capability.delete_with_version(), supports_version);
+            assert!(capability.copy_with_source_version());
+            assert!(capability.list_with_versions());
+            assert!(capability.list_with_deleted());
+            assert!(capability.restore());
+            assert!(capability.restore_with_version());
+            assert!(capability.restore_with_if_not_exists());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn test_s3_express_capabilities() {
         let backend = S3Builder::default()
             .bucket("example--usw2-az1--x-s3")
@@ -4808,6 +4920,7 @@ mod tests {
         assert!(!capability.restore_with_version());
         assert!(!capability.restore_with_if_not_exists());
         assert!(!capability.list_with_start_after());
+        assert!(!capability.list_with_resume_token());
         assert!(!capability.list_with_recursive());
         assert!(!capability.list_with_versions());
         assert!(!capability.list_with_deleted());

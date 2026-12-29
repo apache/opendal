@@ -26,7 +26,7 @@ export function run(capability, { mode, bind }) {
   const write = bind('write')
   const list = bind('list')
   const openLister = bind('lister')
-  const removeAll = bind('removeAll')
+  const del = bind('delete')
 
   function next(lister) {
     const entry = lister.next()
@@ -57,7 +57,7 @@ export function run(capability, { mode, bind }) {
 
         expect(actual.sort()).toEqual(expected.sort())
 
-        await removeAll(dirname)
+        await del(dirname, { recursive: true })
       })
 
       test('test lister returns same results as list', async () => {
@@ -101,7 +101,7 @@ export function run(capability, { mode, bind }) {
 
         expect(listerPaths.filter((item) => item !== dirname)).toEqual(listPaths)
 
-        await removeAll(dirname)
+        await del(dirname, { recursive: true })
       })
 
       test.runIf(capability.listWithRecursive)('lister with recursive', async () => {
@@ -129,7 +129,7 @@ export function run(capability, { mode, bind }) {
         expect(actual.length).toEqual(3)
         expect(actual.sort()).toEqual(['x/x/x/y', 'x/x/y', 'x/y'])
 
-        await removeAll(dirname)
+        await del(dirname, { recursive: true })
       })
 
       test.runIf(capability.listWithStartAfter)('lister with start after', async () => {
@@ -153,7 +153,7 @@ export function run(capability, { mode, bind }) {
         const expected = given.slice(3)
         expect(actual).toEqual(expected)
 
-        await removeAll(dirname)
+        await del(dirname, { recursive: true })
       })
 
       test('page size hint returns all lister files', async () => {
@@ -174,7 +174,7 @@ export function run(capability, { mode, bind }) {
 
         expect(actual.filter((entry) => entry !== dirname).sort()).toEqual(given.sort())
 
-        await removeAll(dirname)
+        await del(dirname, { recursive: true })
       })
 
       test('test empty directory lister', async () => {
@@ -192,7 +192,7 @@ export function run(capability, { mode, bind }) {
 
         expect(count).toEqual(0)
 
-        await removeAll(dirname)
+        await del(dirname, { recursive: true })
       })
 
       test('test lister metadata', async () => {
@@ -217,7 +217,7 @@ export function run(capability, { mode, bind }) {
 
         expect(found).toBe(true)
 
-        await removeAll(dirname)
+        await del(dirname, { recursive: true })
       })
     },
   )

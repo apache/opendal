@@ -26,11 +26,38 @@ pub type Writer = Box<dyn WriteDyn>;
 
 /// Write is the async sink used by services and layers.
 pub trait Write: Unpin + Send + Sync {
+    /// Return the active session, if initiated and still open.
+    fn resume_token(&self) -> Result<Option<String>> {
+        Err(Error::new(ErrorKind::Unsupported, "writer cannot resume"))
+    }
+
+    /// Reconcile a saved session before the first write. Safe to retry on error.
+    fn resume(&mut self) -> impl Future<Output = Result<u64>> + MaybeSend {
+        std::future::ready(Err(Error::new(
+            ErrorKind::Unsupported,
+            "writer cannot resume",
+        )))
+    }
+
     /// Write the entire buffer into the writer.
     ///
     /// `Ok(())` means all bytes from `bs` have been accepted. Implementations
     /// must return an error instead of treating a partial write as success.
     fn write(&mut self, bs: Buffer) -> impl Future<Output = Result<()>> + MaybeSend;
+
+    /// Accept one complete absolute range. Retries resubmit only this range.
+    fn write_source(
+        &mut self,
+        _reader: crate::Reader,
+        _range: std::ops::Range<u64>,
+    ) -> impl Future<Output = Result<()>> + MaybeSend {
+        async {
+            Err(Error::new(
+                ErrorKind::Unsupported,
+                "writer does not support reader input",
+            ))
+        }
+    }
 
     /// Copy one absolute bounded source range into this writer.
     ///
@@ -83,8 +110,26 @@ impl Write for () {
 
 /// WriteDyn is the object-safe version of [`Write`] used by [`Writer`].
 pub trait WriteDyn: Unpin + Send + Sync {
+    /// Return the active session through the type-erased writer.
+    fn resume_token_dyn(&self) -> Result<Option<String>>;
+    /// Reconcile the session through the type-erased writer.
+    fn resume_dyn(&mut self) -> BoxedFuture<'_, Result<u64>>;
+
     /// The dyn version of [`Write::write`].
     fn write_dyn(&mut self, bs: Buffer) -> BoxedFuture<'_, Result<()>>;
+    /// Object-safe counterpart to [`Write::write_source`].
+    fn write_source_dyn(
+        &mut self,
+        _reader: crate::Reader,
+        _range: std::ops::Range<u64>,
+    ) -> BoxedFuture<'_, Result<()>> {
+        Box::pin(async {
+            Err(Error::new(
+                ErrorKind::Unsupported,
+                "writer does not support reader input",
+            ))
+        })
+    }
 
     /// The dyn version of [`Write::copy_from`].
     fn copy_from_dyn<'a>(
@@ -102,8 +147,22 @@ pub trait WriteDyn: Unpin + Send + Sync {
 }
 
 impl<T: Write + ?Sized> WriteDyn for T {
+    fn resume_token_dyn(&self) -> Result<Option<String>> {
+        self.resume_token()
+    }
+    fn resume_dyn(&mut self) -> BoxedFuture<'_, Result<u64>> {
+        Box::pin(self.resume())
+    }
+
     fn write_dyn(&mut self, bs: Buffer) -> BoxedFuture<'_, Result<()>> {
         Box::pin(self.write(bs))
+    }
+    fn write_source_dyn(
+        &mut self,
+        reader: crate::Reader,
+        range: std::ops::Range<u64>,
+    ) -> BoxedFuture<'_, Result<()>> {
+        Box::pin(self.write_source(reader, range))
     }
 
     fn copy_from_dyn<'a>(
@@ -125,8 +184,22 @@ impl<T: Write + ?Sized> WriteDyn for T {
 }
 
 impl<T: WriteDyn + ?Sized> Write for Box<T> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        (**self).resume_token_dyn()
+    }
+    async fn resume(&mut self) -> Result<u64> {
+        (**self).resume_dyn().await
+    }
+
     async fn write(&mut self, bs: Buffer) -> Result<()> {
         self.deref_mut().write_dyn(bs).await
+    }
+    async fn write_source(
+        &mut self,
+        reader: crate::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        self.deref_mut().write_source_dyn(reader, range).await
     }
 
     async fn copy_from(&mut self, path: &str, args: OpRead, range: BytesRange) -> Result<()> {

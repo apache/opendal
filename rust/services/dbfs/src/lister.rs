@@ -64,12 +64,18 @@ impl oio::PageList for DbfsLister {
                 true => {
                     let normalized_path = format!("{path}/");
                     let mut meta = MetadataBuilder::dir();
-                    meta.last_modified(Timestamp::from_millisecond(status.modification_time)?);
+                    meta.last_modified(
+                        Timestamp::from_millisecond(status.modification_time)
+                            .map_err(new_timestamp_error)?,
+                    );
                     oio::Entry::new(&normalized_path, meta.build())
                 }
                 false => {
                     let mut meta = MetadataBuilder::file(status.file_size as u64);
-                    meta.last_modified(Timestamp::from_millisecond(status.modification_time)?);
+                    meta.last_modified(
+                        Timestamp::from_millisecond(status.modification_time)
+                            .map_err(new_timestamp_error)?,
+                    );
                     oio::Entry::new(&path, meta.build())
                 }
             };

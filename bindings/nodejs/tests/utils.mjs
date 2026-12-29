@@ -42,14 +42,21 @@ export const CHECK_DIGESTS = {
   sha256: '15e2b0d3c33891ebb0f1ef609ec419420c20e320ce94c65fbc8c3312448eb225',
 }
 
+const UNSET = '__OPENDAL_TEST_UNSET__'
+
+export function setupValue(key) {
+  const value = process.env[key]
+  return value === UNSET ? undefined : value
+}
+
 export function loadTestSchemeFromEnv() {
-  const scheme = process.env.OPENDAL_TEST
+  const scheme = setupValue('OPENDAL_TEST')
   // Normalize scheme by replacing underscores with hyphens
   return scheme ? scheme.replace(/_/g, '-') : scheme
 }
 
 export function checkRandomRootEnabled() {
-  return process.env.OPENDAL_DISABLE_RANDOM_ROOT !== 'true'
+  return setupValue('OPENDAL_DISABLE_RANDOM_ROOT') !== 'true'
 }
 
 export function generateRandomRoot(baseRoot) {
@@ -66,7 +73,7 @@ export function loadConfigFromEnv(scheme) {
   return Object.fromEntries(
     Object.entries(process.env)
       .map(([key, value]) => [key.toLowerCase(), value])
-      .filter(([key]) => key.startsWith(prefix))
+      .filter(([key, value]) => key.startsWith(prefix) && value !== UNSET)
       .map(([key, value]) => [key.replace(prefix, ''), value]),
   )
 }

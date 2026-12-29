@@ -75,6 +75,18 @@ pub fn parse(path: &Path) -> Result<Vec<CapabilityField>> {
 }
 
 pub fn parse_manifest(path: &Path) -> Result<CapabilityManifest> {
+    let mut manifest = parse_core_manifest(path)?;
+    // Binding handles cannot return list or write checkpoints yet.
+    manifest.fields.retain(|entry| {
+        !matches!(
+            entry.name.as_str(),
+            "list_with_resume_token" | "write_with_resume_token"
+        )
+    });
+    Ok(manifest)
+}
+
+pub fn parse_core_manifest(path: &Path) -> Result<CapabilityManifest> {
     let content =
         fs::read_to_string(path).with_context(|| format!("failed to read {}", path.display()))?;
     for item in syn::parse_file(&content)?.items {

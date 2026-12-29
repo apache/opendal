@@ -162,7 +162,7 @@ async def test_async_list_with_start_after(service_name, operator, async_operato
         f"Expected {expected_files_after} after {start_after_file}, got {entries_after}"
     )
     # 6. Cleanup
-    await async_operator.remove_all(test_dir)
+    await async_operator.delete(test_dir, recursive=True)
 
 
 @pytest.mark.asyncio
@@ -179,4 +179,4 @@ async def test_async_list_with_glob(service_name, operator, async_operator):
     with pytest.raises(opendal.exceptions.ConfigInvalid):
         await async_operator.list(test_dir, glob="")
 
-    await async_operator.remove_all(test_dir)
+    await async_operator.delete(test_dir, recursive=True)

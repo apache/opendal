@@ -301,6 +301,10 @@ TEST(OptionsTest, DeleteOptionsRecursiveScopesOnMemory) {
 
   // The default deletes a single object.
   write_tree();
+  op.Write("a", "single");
+  op.Remove("a");
+  EXPECT_FALSE(op.Exists("a"));
+  EXPECT_EQ(op.Read("a/x"), "x");
   op.Remove("a/x", opendal::DeleteOptions{});
   EXPECT_FALSE(op.Exists("a/x"));
   EXPECT_TRUE(op.Exists("a/sub/y"));
@@ -315,6 +319,7 @@ TEST(OptionsTest, DeleteOptionsRecursiveScopesOnMemory) {
   EXPECT_FALSE(op.Exists("a/x"));
   EXPECT_FALSE(op.Exists("a/sub/y"));
   EXPECT_TRUE(op.Exists("ab/z"));
+  EXPECT_EQ(op.Read("ab/z"), "z");
 
   // Without it, the memory service also matches entries under `ab/`.
   write_tree();

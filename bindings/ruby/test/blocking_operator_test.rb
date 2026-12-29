@@ -100,11 +100,33 @@ class BlockingOperatorTest < ActiveSupport::TestCase
     assert File.exist?("#{@root}/new_name")
   end
 
-  test "remove_all removes files" do
+  test "delete only removes descendants when recursive is true" do
+    op = OpenDal::Operator.new("memory", {})
+    op.write("dir/child", "content")
+    op.write("dir2/child", "keep")
+
+    assert_raises(RuntimeError) { op.delete("dir/") }
+    assert_equal "content", op.read("dir/child")
+    assert_raises(RuntimeError) { op.delete("dir/", recursive: false) }
+    assert_equal "content", op.read("dir/child")
+
+    op.delete("dir/", recursive: true)
+    assert_not op.exist?("dir/child")
+    assert_equal "keep", op.read("dir2/child")
+  end
+
+  test "delete rejects invalid arguments before deleting" do
+    assert_raises(ArgumentError) { @op.delete("sample", true) }
+    assert_raises(ArgumentError) { @op.delete("sample", unknown: true) }
+    assert_raises(TypeError) { @op.delete("sample", recursive: "false") }
+    assert @op.exist?("sample")
+  end
+
+  test "recursive delete removes files" do
     @op.create_dir("/nested/directory/")
     @op.write("/nested/directory/text", "content")
 
-    @op.remove_all("/")
+    @op.delete("/", recursive: true)
 
     assert_empty Dir.children(@root)
   end

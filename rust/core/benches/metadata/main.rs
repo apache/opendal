@@ -26,11 +26,11 @@ use opendal_core::Capability;
 use opendal_core::EntryMode;
 use opendal_core::Metadata;
 use opendal_core::MetadataBuilder;
+use opendal_core::Timestamp;
 use opendal_core::options::ReadOptions;
 use opendal_core::options::WriteOptions;
 use opendal_core::raw::OpRead;
 use opendal_core::raw::OpWrite;
-use opendal_core::raw::Timestamp;
 use opendal_core::raw::oio::Entry;
 
 #[global_allocator]

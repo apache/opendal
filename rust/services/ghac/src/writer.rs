@@ -119,7 +119,7 @@ impl GhacWriter {
                 Ok(GhacWriter(TwoWays::Two(GhacWriterV2 {
                     core,
                     ctx,
-                    writer,
+                    state: UploadState::Uploading(Box::new(writer)),
                     path: write_path,
                     url,
                     size: 0,
@@ -248,10 +248,16 @@ impl oio::Write for GhacWriterV1 {
     }
 }
 
+enum UploadState {
+    Uploading(Box<oio::BlockWriter<AzblobWriter>>),
+    Finalizing,
+    Done,
+}
+
 pub struct GhacWriterV2 {
     core: Arc<GhacCore>,
     ctx: OperationContext,
-    writer: oio::BlockWriter<AzblobWriter>,
+    state: UploadState,
 
     path: String,
     url: String,
@@ -262,16 +268,29 @@ impl oio::Write for GhacWriterV2 {
     async fn write(&mut self, bs: Buffer) -> Result<()> {
         let size = bs.len() as u64;
 
-        self.writer.write(bs).await?;
+        let UploadState::Uploading(writer) = &mut self.state else {
+            return Err(Error::new(ErrorKind::Unexpected, "ghac upload is closed"));
+        };
+        writer.write(bs).await?;
         self.size += size;
         Ok(())
     }
 
     async fn close(&mut self) -> Result<Metadata> {
-        self.writer.close().await?;
+        match &mut self.state {
+            UploadState::Uploading(writer) => {
+                writer.close().await?;
+                self.state = UploadState::Finalizing;
+            }
+            UploadState::Finalizing => {}
+            UploadState::Done => {
+                return Err(Error::new(ErrorKind::Unexpected, "ghac writer is finished"));
+            }
+        }
         self.core
             .ghac_finalize_upload(&self.ctx, &self.path, &self.url, self.size)
             .await?;
+        self.state = UploadState::Done;
         Ok({
             let mut metadata = MetadataBuilder::unknown();
             metadata.set_file(self.size);
@@ -280,7 +299,11 @@ impl oio::Write for GhacWriterV2 {
     }
 
     async fn abort(&mut self) -> Result<()> {
-        self.writer.abort().await
+        if let UploadState::Uploading(writer) = &mut self.state {
+            writer.abort().await?;
+        }
+        self.state = UploadState::Done;
+        Ok(())
     }
 }
 
@@ -561,6 +584,7 @@ mod tests {
             cancelled_rx
                 .await
                 .expect("abort() must cancel in-flight BlockWriter upload tasks");
+            assert_eq!(writer.close().await.unwrap_err().kind(), ErrorKind::Unexpected);
             drop(writer);
         })
         .await
@@ -611,6 +635,68 @@ mod tests {
                 rendered.contains(redacted_marker),
                 "error missing redaction marker `{redacted_marker}` in {rendered}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_ghac_v2_retry_close_only_retries_finalize() {
+        for chunks in [2, 1] {
+            let requests = Arc::new(Mutex::new(Vec::new()));
+            let first = std::sync::atomic::AtomicBool::new(true);
+            let transport = RecordingTransport {
+                requests: requests.clone(),
+                responder: Box::new(move |req| {
+                    if !req.uri().path().ends_with("FinalizeCacheEntryUpload") {
+                        return (StatusCode::CREATED, Bytes::new());
+                    }
+                    if first.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                        return (StatusCode::SERVICE_UNAVAILABLE, Bytes::new());
+                    }
+                    let response = ghac_types::FinalizeCacheEntryUploadResponse {
+                        ok: true,
+                        entry_id: 99,
+                    };
+                    (StatusCode::OK, response.encode_to_vec().into())
+                }),
+            };
+            let ctx = OperationContext::from_parts(
+                HttpTransporter::new(transport),
+                Executor::with(TokioExecutor),
+            );
+            let mut writer = GhacWriter::new(
+                test_core(GhacVersion::V2),
+                ctx.clone(),
+                ctx.executor().clone(),
+                "cache-key".to_string(),
+                "https://account.blob.core.windows.net/cache-container/archive.tzst?sv=2023-01-03&sig=test-sig"
+                    .to_string(),
+            )
+            .unwrap();
+            for _ in 0..chunks {
+                writer.write(Buffer::from("abc")).await.unwrap();
+            }
+
+            let err = writer.close().await.unwrap_err();
+            assert!(err.is_temporary(), "{err:?}");
+            writer.write(Buffer::from("late")).await.unwrap_err();
+            let size = chunks * 3;
+            assert_eq!(writer.close().await.unwrap().content_length(), size);
+            writer.write(Buffer::from("late")).await.unwrap_err();
+            writer.close().await.unwrap_err();
+
+            let recorded = requests.lock().unwrap();
+            let puts = if chunks == 1 { 1 } else { 3 };
+            assert_eq!(recorded.len(), puts + 2);
+            assert!(recorded[..puts].iter().all(|r| r.method == Method::PUT));
+            if chunks == 2 {
+                assert!(recorded[2].uri.contains("comp=blocklist"));
+            }
+            for req in &recorded[puts..] {
+                assert!(req.uri.ends_with("FinalizeCacheEntryUpload"));
+                let body =
+                    ghac_types::FinalizeCacheEntryUploadRequest::decode(req.body.clone()).unwrap();
+                assert_eq!(body.size_bytes, size as i64);
+            }
         }
     }
 

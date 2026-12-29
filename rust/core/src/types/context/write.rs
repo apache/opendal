@@ -85,32 +85,8 @@ impl WriteContext {
         &self.options
     }
 
-    /// Calculate the chunk size for this write process.
-    ///
-    /// Returns the chunk size and if the chunk size is exact.
     fn calculate_chunk_size(&self) -> (Option<usize>, bool) {
-        let cap = self.srv.capability();
-        let min_size = cap
-            .write_multi_min_size()
-            .map(|size| usize::try_from(size).unwrap_or(usize::MAX));
-        let max_size = cap
-            .write_multi_max_size()
-            .map(|size| usize::try_from(size).unwrap_or(usize::MAX));
-        let option_chunk = self.options().chunk();
-
-        let exact = option_chunk.is_some();
-        let chunk_size = option_chunk.or(min_size).map(|mut size| {
-            if let Some(v) = max_size {
-                size = size.min(v);
-            }
-            if let Some(v) = min_size {
-                size = size.max(v);
-            }
-
-            size
-        });
-
-        (chunk_size, exact)
+        self.options.calculate_chunk_size(&self.srv.capability())
     }
 
     fn read_context(&self, path: &str, args: OpRead, options: OpReader) -> Result<ReadContext> {
@@ -160,6 +136,7 @@ impl PendingCopy {
 /// continuation state. Every writer front-end hands its calls to this state so
 /// that chunking and abort rules stay identical across them.
 pub struct WriteState {
+    pub(crate) position: u64,
     w: oio::Writer,
 
     /// The size for buffer, we will flush the underlying storage at the size of this buffer.
@@ -181,6 +158,15 @@ pub struct WriteState {
 }
 
 impl WriteState {
+    pub(crate) async fn resume(&mut self) -> Result<()> {
+        self.position = self.w.resume().await?;
+        Ok(())
+    }
+
+    pub(crate) fn resume_token(&self) -> Result<Option<String>> {
+        self.w.resume_token()
+    }
+
     /// Create the write state for the given write context.
     pub fn create(ctx: &WriteContext) -> Result<Self> {
         let (chunk_size, exact) = ctx.calculate_chunk_size();
@@ -193,6 +179,7 @@ impl WriteState {
         let w = ctx.srv.write(&ctx.ctx, ctx.path(), ctx.args().clone())?;
 
         Ok(Self {
+            position: 0,
             w,
             chunk_size,
             exact,
@@ -209,6 +196,7 @@ impl WriteState {
     #[cfg(test)]
     pub(crate) fn new(w: oio::Writer, chunk_size: Option<usize>, exact: bool) -> Self {
         Self {
+            position: 0,
             w,
             chunk_size,
             exact,
@@ -243,6 +231,7 @@ impl WriteState {
                 .write_chunk(bs.clone())
                 .await
                 .map_err(|err| err.with_persistent(self.requires_abort))?;
+            self.position += n as u64;
             bs.advance(n);
             // A partial write means the inner writer already accepted a chunk of
             // this input. Keep the writer abortable if a later chunk fails.
@@ -381,6 +370,7 @@ impl WriteState {
             .pending_copy
             .as_mut()
             .expect("copy progress must belong to a pending copy");
+        self.position += n;
         copy.offset += n;
         debug_assert!(copy.offset <= copy.end);
     }
@@ -1913,6 +1903,7 @@ mod tests {
             .await?;
         writer.write("XYZ").await?;
         writer.copy_from("source", 0..20).await?;
+        assert_eq!(writer.position(), 23);
         writer.close().await?;
 
         assert_eq!(

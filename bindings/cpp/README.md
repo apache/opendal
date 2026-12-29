@@ -8,7 +8,8 @@ local filesystem, and 50+ more services through one API.
 > **Note** This binding is experimental. The API may change without notice.
 
 Build the C++ binding from source. In this checkout, the default build
-includes the blocking API, `memory`, S3, and Cloudflare R2.
+includes the blocking API, `memory`, and `services-s3` (covering S3, Cloudflare
+R2, OCI, and Supabase).
 
 ## Useful Links
 
@@ -58,9 +59,11 @@ where you can write and read objects. This example overwrites
 OpenDAL reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the
 environment. For temporary AWS credentials, also set `AWS_SESSION_TOKEN`.
 
-For S3-compatible storage such as MinIO, use your provider's keys, region,
-and S3 API URL. For example, add
-`{"endpoint", "https://minio.example.com"}` to the configuration map.
+For MinIO, use your server's keys and signing region and add its S3 API
+endpoint. For example, add `{"endpoint", "https://minio.example.com"}` to the configuration map.
+
+Bindings built with the upcoming Rust 0.61 also support the `provider` option.
+See [Compatible providers](https://opendal.apache.org/services/s3#compatible-providers).
 
 ```cpp
 #include "opendal.hpp"

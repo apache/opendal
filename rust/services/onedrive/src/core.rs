@@ -235,7 +235,7 @@ impl OneDriveCore {
         meta.etag(decoded_response.e_tag);
 
         let last_modified = decoded_response.last_modified_date_time;
-        let date_utc_last_modified = last_modified.parse::<Timestamp>()?;
+        let date_utc_last_modified = parse_timestamp(&last_modified)?;
         meta.last_modified(date_utc_last_modified);
 
         Ok(meta.build())

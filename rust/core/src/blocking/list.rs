@@ -34,6 +34,12 @@ pub struct Lister {
 }
 
 impl Lister {
+    /// Return the checkpoint synchronously, with the same semantics and errors
+    /// as [`crate::Lister::resume_token`].
+    pub fn resume_token(&self) -> Result<Option<String>> {
+        self.lister.as_ref().expect("live lister").resume_token()
+    }
+
     /// Create a new lister.
     pub(crate) fn new(handle: tokio::runtime::Handle, lister: AsyncLister) -> Self {
         Self {

@@ -112,9 +112,31 @@ impl fmt::Debug for Writer {
 }
 
 impl Writer {
+    /// Return the accepted byte count, including buffered bytes and any recovered
+    /// prefix. Append starts at zero. After interruption, seek to the reopened
+    /// writer's position since pending data can be lost.
+    pub fn position(&self) -> u64 {
+        self.inner.position
+    }
+
+    /// Return an opaque checkpoint once the service starts an upload session.
+    /// Fresh writers and successfully closed or aborted sessions return
+    /// `None`. Failed writes can still expose the session for recovery.
+    /// Requires [`crate::Capability::write_with_resume_token`]. Unsupported writers
+    /// return [`ErrorKind::Unsupported`]. Keep the token private.
+    pub fn resume_token(&self) -> Result<Option<String>> {
+        if !self.ctx.service().capability().write_with_resume_token() {
+            return Err(Error::new(ErrorKind::Unsupported, "writer cannot resume"));
+        }
+        self.inner.resume_token()
+    }
+
     /// Create a new writer from an `oio::Writer`.
-    pub(crate) fn new(ctx: WriteContext) -> Result<Self> {
-        let inner = WriteState::create(&ctx)?;
+    pub(crate) async fn new(ctx: WriteContext) -> Result<Self> {
+        let mut inner = WriteState::create(&ctx)?;
+        if ctx.args().resume_token().is_some() {
+            inner.resume().await?;
+        }
 
         Ok(Self { ctx, inner })
     }
@@ -515,6 +537,7 @@ mod tests {
     use crate::OperationContext;
     use crate::Operator;
     use crate::Result;
+    use crate::Timestamp;
     use crate::options;
     use crate::raw::*;
     use crate::services;
@@ -638,6 +661,7 @@ mod tests {
             let target = format!("target-{idx}");
             let mut writer = op.writer(&target).await?;
             writer.copy_from_options("source", options).await?;
+            assert_eq!(writer.position(), expected.len() as u64);
             writer.close().await?;
             assert_eq!(
                 op.read(&target).await?.to_vec(),

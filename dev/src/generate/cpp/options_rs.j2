@@ -93,15 +93,21 @@ fn optional_u64(v: ffi::OptionalU64) -> Option<u64> {
 
 fn optional_timestamp(
     v: ffi::OptionalTimestamp,
-) -> opendal::Result<Option<opendal::raw::Timestamp>> {
-    if v.has_value {
-        Ok(Some(opendal::raw::Timestamp::new(
-            v.seconds,
-            v.nanoseconds as i32,
-        )?))
-    } else {
-        Ok(None)
+) -> opendal::Result<Option<opendal::Timestamp>> {
+    if !v.has_value {
+        return Ok(None);
     }
+    let second = v.seconds;
+    let nanosecond = v.nanoseconds as i32;
+    opendal::Timestamp::new(second, nanosecond)
+        .map(Some)
+        .map_err(|err| {
+            opendal::Error::new(
+                opendal::ErrorKind::Unexpected,
+                format!("create timestamp from '{second}' seconds and '{nanosecond}' nanoseconds failed"),
+            )
+            .set_source(err)
+        })
 }
 
 fn optional_string_map(

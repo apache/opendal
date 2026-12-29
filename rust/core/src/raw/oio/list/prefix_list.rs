@@ -48,6 +48,10 @@ impl<L> oio::List for PrefixLister<L>
 where
     L: oio::List,
 {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.lister.resume_token()
+    }
+
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         loop {
             match self.lister.next().await {

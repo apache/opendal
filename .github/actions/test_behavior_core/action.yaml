@@ -56,6 +56,15 @@ runs:
           steps:
         EOF
 
+        # Fixture names use underscores, while Cargo packages use hyphens.
+        service_crate=${TEST_SERVICE//_/-}
+        service_dir=$service_crate
+        if [ -d "rust/services/$TEST_SERVICE" ]; then
+          service_dir=$TEST_SERVICE
+        fi
+        printf 'RUST_TEST_THREADS=%s\nRUST_BACKTRACE=%s\nRUST_LOG=%s\n' \
+          "${RUST_TEST_THREADS:-}" "${RUST_BACKTRACE:-}" "${RUST_LOG:-}" >"$RUNNER_TEMP/opendal-rust-env"
+
         index=0
         IFS=',' read -r -a setups <<<"$TEST_SETUPS"
         for setup in "${setups[@]}"; do
@@ -82,16 +91,18 @@ runs:
           using: composite
           steps:
           - name: Record existing Docker resources for $setup
+            id: docker_$index
             if: always()
             shell: bash
             run: |
-              : >"\$RUNNER_TEMP/opendal-containers-$index"
-              : >"\$RUNNER_TEMP/opendal-networks-$index"
-              : >"\$RUNNER_TEMP/opendal-volumes-$index"
-              if docker info >/dev/null 2>&1; then
-                docker ps -aq | sort >"\$RUNNER_TEMP/opendal-containers-$index"
-                docker network ls -q | sort >"\$RUNNER_TEMP/opendal-networks-$index"
-                docker volume ls -q | sort >"\$RUNNER_TEMP/opendal-volumes-$index"
+              # Only a dedicated runner can attribute resource changes to this setup.
+              if [ "\${RUNNER_ENVIRONMENT:-}" = github-hosted ] && docker info >/dev/null 2>&1; then
+                set -eo pipefail
+                snapshot=\$(mktemp -d "\$RUNNER_TEMP/opendal-docker.XXXXXXXX")
+                docker ps -aq | sort >"\$snapshot/containers"
+                docker network ls -q | sort >"\$snapshot/networks"
+                docker volume ls -q | sort >"\$snapshot/volumes"
+                echo "snapshot=\$snapshot" >>"\$GITHUB_OUTPUT"
               fi
           - name: Setup Test Core - $setup
             id: setup_$index
@@ -103,8 +114,13 @@ runs:
             shell: bash
             working-directory: rust
             run: |
+              # GITHUB_ENV can only reset an absent thread limit to an empty value.
+              if [ -z "\${RUST_TEST_THREADS:-}" ]; then unset RUST_TEST_THREADS; fi
               # libtest-mimic requires an argument for the configured thread limit.
               cargo test behavior --features tests,$TEST_FEATURE -- \${RUST_TEST_THREADS:+--test-threads="\$RUST_TEST_THREADS"}
+              if [ -f "services/$service_dir/tests/live.rs" ]; then
+                cargo test -p "opendal-service-$service_crate" --test live
+              fi
               if [ "$TEST_SERVICE/$setup" = remotestorage/armadietto ]; then
                 export OPENDAL_DISABLE_RANDOM_ROOT=false
                 export OPENDAL_TEST_CAPABILITY_OVERRIDES=__OPENDAL_TEST_UNSET__
@@ -116,36 +132,41 @@ runs:
               OPENDAL_TEST: $TEST_SERVICE
           - name: Cleanup Test Core - $setup
             if: always()
+            env:
+              SNAPSHOT: ${dollar}{{ steps.docker_$index.outputs.snapshot }}
             shell: bash
             run: |
-              if docker info >/dev/null 2>&1; then
+              service_prefix=\$(printf '%s' "$TEST_SERVICE" | tr '[:lower:]-' '[:upper:]_')
+              while read -r name; do
+                case "\$name" in
+                  "OPENDAL_\${service_prefix}_"* | OPENDAL_DISABLE_RANDOM_ROOT | OPENDAL_TEST_*)
+                    echo "\$name=__OPENDAL_TEST_UNSET__" >>"\$GITHUB_ENV"
+                    ;;
+                esac
+              done < <(compgen -e)
+              cat "\$RUNNER_TEMP/opendal-rust-env" >>"\$GITHUB_ENV"
+
+              if [ "\${RUNNER_ENVIRONMENT:-}" = github-hosted ] && [ -n "\${SNAPSHOT:-}" ] &&
+                 [ -f "\$SNAPSHOT/containers" ] && [ -f "\$SNAPSHOT/networks" ] && [ -f "\$SNAPSHOT/volumes" ] &&
+                 docker info >/dev/null 2>&1; then
                 current_containers=\$(docker ps -aq | sort)
-                new_containers=\$(comm -13 "\$RUNNER_TEMP/opendal-containers-$index" <(printf '%s\n' "\$current_containers"))
+                new_containers=\$(comm -13 "\$SNAPSHOT/containers" <(printf '%s\n' "\$current_containers"))
                 if [ -n "\$new_containers" ]; then
                   docker rm -f \$new_containers
                 fi
 
                 current_networks=\$(docker network ls -q | sort)
-                new_networks=\$(comm -13 "\$RUNNER_TEMP/opendal-networks-$index" <(printf '%s\n' "\$current_networks"))
+                new_networks=\$(comm -13 "\$SNAPSHOT/networks" <(printf '%s\n' "\$current_networks"))
                 if [ -n "\$new_networks" ]; then
                   docker network rm \$new_networks
                 fi
 
                 current_volumes=\$(docker volume ls -q | sort)
-                new_volumes=\$(comm -13 "\$RUNNER_TEMP/opendal-volumes-$index" <(printf '%s\n' "\$current_volumes"))
+                new_volumes=\$(comm -13 "\$SNAPSHOT/volumes" <(printf '%s\n' "\$current_volumes"))
                 if [ -n "\$new_volumes" ]; then
                   docker volume rm \$new_volumes
                 fi
               fi
-
-              service_prefix=\$(printf '%s' "$TEST_SERVICE" | tr '[:lower:]-' '[:upper:]_')
-              while IFS='=' read -r name _; do
-                case "\$name" in
-                  "OPENDAL_\${service_prefix}_"* | OPENDAL_DISABLE_RANDOM_ROOT | OPENDAL_TEST_CAPABILITY_OVERRIDES | OPENDAL_TEST_IO_TIMEOUT | OPENDAL_TEST_MINIO_WITHOUT_CRC64NVME | OPENDAL_TEST_REMOTESTORAGE_IGNORES_RANGE)
-                    echo "\$name=__OPENDAL_TEST_UNSET__" >>"\$GITHUB_ENV"
-                    ;;
-                esac
-              done < <(env)
         EOF
 
           cat <<EOF >>./dynamic_test_core/action.yml

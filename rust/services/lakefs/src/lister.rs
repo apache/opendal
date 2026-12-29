@@ -111,8 +111,15 @@ impl LakefsListResponse {
                 EntryMode::Unknown => MetadataBuilder::unknown(),
             };
 
-            if status.mtime != 0 {
-                meta.last_modified(Timestamp::from_second(status.mtime)?);
+            let mtime = status.mtime;
+            if mtime != 0 {
+                meta.last_modified(Timestamp::from_second(mtime).map_err(|err| {
+                    Error::new(
+                        ErrorKind::Unexpected,
+                        format!("convert '{mtime}' seconds into timestamp failed"),
+                    )
+                    .set_source(err)
+                })?);
             }
 
             ctx.entries.push_back(oio::Entry::new(

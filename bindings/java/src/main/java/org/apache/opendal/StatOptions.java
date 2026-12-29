@@ -121,4 +121,11 @@ public class StatOptions {
      * Request a {@code content-disposition} response header override from services that support it, including for presigned stat requests.
      */
     private String overrideContentDisposition;
+
+    /**
+     * Request full-file checksum metadata when the service can provide it.
+     *
+     * <p>This hint defaults to {@code false}. Services can ignore it or return checksum metadata by default. OpenDAL does not read object data to obtain it.
+     */
+    private boolean checksum;
 }

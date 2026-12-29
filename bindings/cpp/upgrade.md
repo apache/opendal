@@ -2,10 +2,34 @@
 
 ## Default services
 
-The default build now includes S3 and Cloudflare R2. To keep a memory-only
-build, use `-DOPENDAL_DEFAULT_FEATURES=OFF` with CMake or pass
-`--no-default-features` to Cargo. `OPENDAL_FEATURES` still adds services
-to either build, for example `-DOPENDAL_FEATURES=opendal/services-fs`.
+The default build now includes `opendal/services-s3` (covering S3, Cloudflare
+R2, OCI, and Supabase; the separate `services-r2`, `services-oci`, and
+`services-supabase` features have been removed). To keep a memory-only build,
+use `-DOPENDAL_DEFAULT_FEATURES=OFF` with CMake or pass `--no-default-features`
+to Cargo. `OPENDAL_FEATURES` still adds services to either build, for example
+`-DOPENDAL_FEATURES=opendal/services-fs`.
+
+For S3-compatible services that previously used standalone schemes (such as
+`minio` or `wasabi`), use the `s3` scheme with the `provider` option. See the
+[provider migration table](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#consolidate-s3-providers-in-061).
+
+## Delete multiple paths
+
+`Operator::RemoveAll(paths)` deleted the listed paths without recursion. Replace
+it with a single deleter and call `Close()` to flush pending deletions.
+
+```cpp
+auto deleter = op.GetDeleter();
+for (const auto &path : paths) {
+  deleter.Remove(path);
+}
+deleter.Close();
+```
+
+Keep using `op.Remove(path)` for one object. To delete a directory and its
+contents, pass `opendal::DeleteOptions` with `recursive = true` to
+`op.Remove("logs/", options)`. Keep the trailing slash to limit deletion to
+that directory. On prefix-based services, `"logs"` can also match `"logs-old/"`.
 
 ## Remove the unused read gap
 

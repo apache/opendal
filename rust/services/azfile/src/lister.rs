@@ -121,7 +121,7 @@ impl oio::PageList for AzfileLister {
             })?;
             let mut meta = MetadataBuilder::file(content_length);
             meta.etag(file.properties.etag)
-                .last_modified(Timestamp::parse_rfc2822(&file.properties.last_modified)?);
+                .last_modified(parse_rfc2822(&file.properties.last_modified)?);
             ctx.entries.push_back(oio::Entry::with(path, meta.build()));
         }
 
@@ -132,7 +132,7 @@ impl oio::PageList for AzfileLister {
             }
             let mut meta = MetadataBuilder::dir();
             meta.etag(dir.properties.etag)
-                .last_modified(Timestamp::parse_rfc2822(&dir.properties.last_modified)?);
+                .last_modified(parse_rfc2822(&dir.properties.last_modified)?);
             ctx.entries.push_back(oio::Entry::with(path, meta.build()));
         }
 

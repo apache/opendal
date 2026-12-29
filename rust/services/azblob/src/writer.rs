@@ -15,11 +15,16 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 
+use base64::Engine;
+use base64::prelude::BASE64_STANDARD;
 use http::StatusCode;
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::core::AzblobCore;
@@ -254,7 +259,130 @@ impl oio::AppendWrite for AzblobWriter {
     }
 }
 
+#[derive(Deserialize)]
+struct BlockList {
+    #[serde(rename = "UncommittedBlocks", default)]
+    uncommitted: UncommittedBlocks,
+}
+
+#[derive(Default, Deserialize)]
+struct UncommittedBlocks {
+    #[serde(rename = "Block", default)]
+    blocks: Vec<Block>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Block {
+    name: String,
+    size: u64,
+}
+
+// Azure accepts 50,000 blocks of up to 4,000 MiB. Six bytes cover every
+// start offset while preserving the existing 16-byte block ID width.
+const MAX_BLOCK_SIZE: u64 = 4000 * 1024 * 1024;
+const MAX_BLOCKS: usize = 50_000;
+
+fn range_id(session: Uuid, offset: u64, size: u64) -> Result<Uuid> {
+    if !(1..=MAX_BLOCK_SIZE).contains(&size) || offset > MAX_BLOCK_SIZE * MAX_BLOCKS as u64 - size {
+        return Err(Error::new(
+            ErrorKind::Unexpected,
+            "invalid Azure block range",
+        ));
+    }
+    // Include length so a late upload cannot replace a replay at the
+    // same offset with different bytes. This tag only identifies a range.
+    let tag = Sha256::new()
+        .chain_update(session.as_bytes())
+        .chain_update(offset.to_be_bytes())
+        .chain_update(size.to_be_bytes())
+        .finalize();
+    let mut id = [0; 16];
+    id[..6].copy_from_slice(&offset.to_be_bytes()[2..]);
+    id[6..].copy_from_slice(&tag[..10]);
+    Ok(Uuid::from_bytes(id))
+}
+
+fn reusable_blocks(session: Uuid, blocks: Vec<Block>) -> Result<Vec<(Uuid, u64)>> {
+    let mut ranges = Vec::new();
+    for block in blocks {
+        let Some(id) = BASE64_STANDARD
+            .decode(block.name)
+            .ok()
+            .and_then(|bytes| Uuid::from_slice(&bytes).ok())
+        else {
+            continue;
+        };
+        let start = (id.as_u128() >> 80) as u64;
+        if range_id(session, start, block.size).is_ok_and(|expected| expected == id) {
+            ranges.push((start, start + block.size, id));
+        }
+    }
+    if ranges.is_empty() {
+        return Err(Error::new(
+            ErrorKind::NotFound,
+            "no uncommitted blocks for this upload",
+        ));
+    }
+
+    // Replays can leave several ranges at one offset. In start order all
+    // paths to that offset are known. Keep the shortest path to each end
+    // so a longer first block cannot hide a farther reachable prefix.
+    ranges.sort_unstable();
+    let mut paths = BTreeMap::new();
+    paths.insert(0, (0, Uuid::nil(), 0));
+    for (start, end, id) in ranges {
+        let Some(&(_, _, count)) = paths.get(&start) else {
+            continue;
+        };
+        if count < MAX_BLOCKS && paths.get(&end).is_none_or(|&(_, _, best)| count + 1 < best) {
+            paths.insert(end, (start, id, count + 1));
+        }
+    }
+    let mut end = *paths.last_key_value().unwrap().0;
+    let mut prefix = Vec::new();
+    while end > 0 {
+        let (start, id, _) = paths[&end];
+        prefix.push((id, end - start));
+        end = start;
+    }
+    prefix.reverse();
+    Ok(prefix)
+}
+
 impl oio::BlockWrite for AzblobWriter {
+    fn can_resume(&self) -> bool {
+        self.core.capability.write_with_resume_token()
+    }
+
+    fn block_id(&self, session: Uuid, offset: u64, size: u64) -> Result<Uuid> {
+        range_id(session, offset, size)
+    }
+
+    async fn list_blocks(&self) -> Result<(Uuid, Vec<(Uuid, u64)>)> {
+        let session = self
+            .op
+            .resume_token()
+            .and_then(|token| Uuid::try_parse(token).ok())
+            .ok_or_else(|| {
+                Error::new(ErrorKind::ConfigInvalid, "invalid Azure upload checkpoint")
+            })?;
+        let resp = self
+            .core
+            .azblob_get_uncommitted_blocks(&self.ctx, &self.path)
+            .await?;
+        if resp.status() != StatusCode::OK {
+            return Err(parse_error(
+                ErrorContext::new(ServiceOperation("GetBlockList")),
+                resp,
+            ));
+        }
+        let bytes = resp.into_body().to_bytes();
+        let list: BlockList = quick_xml::de::from_reader(bytes.as_ref())
+            .map_err(|_| Error::new(ErrorKind::Unexpected, "invalid Azure block list"))?;
+        Ok((session, reusable_blocks(session, list.uncommitted.blocks)?))
+    }
+
     async fn write_once(&self, size: u64, body: Buffer) -> Result<Metadata> {
         let resp = self
             .core
@@ -425,6 +553,115 @@ mod tests {
         RetryLayer::new()
             .with_min_delay(Duration::from_millis(1))
             .with_max_times(1)
+    }
+
+    #[test]
+    fn block_ranges_fit_azure_limits() {
+        use super::{MAX_BLOCK_SIZE, MAX_BLOCKS, range_id};
+        let session = uuid::Uuid::new_v4();
+        let limit = MAX_BLOCK_SIZE * MAX_BLOCKS as u64;
+        assert!(range_id(session, limit - MAX_BLOCK_SIZE, MAX_BLOCK_SIZE).is_ok());
+        for (start, size) in [(0, 0), (0, MAX_BLOCK_SIZE + 1), (limit, 1), (u64::MAX, 2)] {
+            assert!(range_id(session, start, size).is_err());
+        }
+    }
+
+    #[test]
+    fn interrupted_replays_follow_only_contiguous_ranges() -> Result<()> {
+        use super::{Block, range_id, reusable_blocks};
+        use uuid::Uuid;
+
+        let session = Uuid::new_v4();
+        let source = b"abcdefghij";
+        let mut staged = std::collections::HashMap::new();
+        let list = |staged: &std::collections::HashMap<Uuid, &[u8]>| {
+            reusable_blocks(
+                session,
+                staged
+                    .iter()
+                    .map(|(id, bytes)| Block {
+                        name: BASE64_STANDARD.encode(id.as_bytes()),
+                        size: bytes.len() as u64,
+                    })
+                    .collect(),
+            )
+        };
+        // The first interruption loses def but leaves a later block and
+        // an unrelated session's block at the gap.
+        staged.insert(range_id(session, 0, 3)?, &source[..3]);
+        staged.insert(range_id(session, 6, 4)?, &source[6..]);
+        staged.insert(range_id(Uuid::new_v4(), 3, 3)?, b"XXX");
+        assert_eq!(list(&staged)?.iter().map(|b| b.1).sum::<u64>(), 3);
+
+        // Replay only de before the second interruption. The old suffix
+        // still starts at six and must not count toward the restart offset.
+        staged.insert(range_id(session, 3, 2)?, &source[3..5]);
+        assert_eq!(list(&staged)?.iter().map(|b| b.1).sum::<u64>(), 5);
+
+        // A late, longer upload at offset three reaches a dead end at seven.
+        staged.insert(range_id(session, 5, 1)?, &source[5..6]);
+        staged.insert(range_id(session, 3, 4)?, &source[3..7]);
+        let bytes: Vec<_> = list(&staged)?
+            .into_iter()
+            .flat_map(|(id, _)| staged[&id].iter().copied())
+            .collect();
+        assert_eq!(bytes, source);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn resume_retries_listing_and_commits_only_the_selected_prefix() -> Result<()> {
+        let session = uuid::Uuid::new_v4();
+        let token = session.simple().to_string();
+        let name = |offset, size| {
+            BASE64_STANDARD.encode(super::range_id(session, offset, size).unwrap().as_bytes())
+        };
+        let mut xml = String::from("<BlockList><UncommittedBlocks>");
+        for (offset, size) in [(5, 2), (0, 3), (0, 2), (2, 2)] {
+            xml.push_str(&format!(
+                "<Block><Name>{}</Name><Size>{size}</Size></Block>",
+                name(offset, size)
+            ));
+        }
+        xml.push_str("</UncommittedBlocks></BlockList>");
+        let transport = ScriptedTransport::new(vec![
+            Response::builder()
+                .status(StatusCode::SERVICE_UNAVAILABLE)
+                .body(Bytes::new())
+                .unwrap(),
+            Response::new(Bytes::from(xml)),
+            created().body(Bytes::new()).unwrap(),
+        ]);
+        let requests = transport.requests.clone();
+        let op = test_operator(transport).layer(retry_once());
+        let mut writer = op
+            .writer_with("blob")
+            .resume_token(&token)
+            .if_not_exists(true)
+            .await?;
+        assert_eq!(writer.position(), 4);
+        assert!(writer.resume_token()?.as_deref() == Some(&token));
+        writer.close().await?;
+        assert!(writer.resume_token()?.is_none());
+        let requests = requests.lock().unwrap();
+        for req in &requests[..2] {
+            assert_eq!(req.method, Method::GET);
+            assert!(
+                req.uri
+                    .ends_with("?comp=blocklist&blocklisttype=uncommitted")
+            );
+            assert!(!req.headers.contains_key(IF_NONE_MATCH));
+        }
+        let commit = &requests[2];
+        assert_eq!(commit.headers[IF_NONE_MATCH], "*");
+        let body = std::str::from_utf8(&commit.body).unwrap();
+        assert!(body.contains(&format!(
+            "<Latest>{}</Latest><Latest>{}</Latest>",
+            name(0, 2),
+            name(2, 2)
+        )));
+        assert_eq!(body.matches("<Latest>").count(), 2);
+        Ok(())
     }
 
     fn crc64_mismatch() -> Response<Bytes> {

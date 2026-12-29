@@ -210,7 +210,7 @@ mod tests {
             let mut meta = MetadataBuilder::unknown();
             meta.set_file(state.length);
             meta.etag(format!("etag-{}", state.length));
-            meta.last_modified(Timestamp::new(1_700_000_000, 0)?);
+            meta.last_modified(Timestamp::new(1_700_000_000, 0).unwrap());
             Ok(meta.build())
         }
     }

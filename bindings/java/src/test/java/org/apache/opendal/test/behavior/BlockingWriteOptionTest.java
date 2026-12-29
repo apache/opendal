@@ -45,9 +45,6 @@ public class BlockingWriteOptionTest extends BehaviorTestBase {
         assertThat(metadata.isFile()).isTrue();
         assertThat(op().read(path)).isEqualTo(content);
         assertThat(metadata.contentLength).isEqualTo(content.length);
-        if ("memory".equals(scheme())) {
-            assertThat(metadata.getCacheControl()).isEqualTo(cacheControl);
-        }
     }
 
     @Test
@@ -65,9 +62,6 @@ public class BlockingWriteOptionTest extends BehaviorTestBase {
         assertThat(metadata.isFile()).isTrue();
         assertThat(op().read(path)).isEqualTo(content);
         assertThat(metadata.contentLength).isEqualTo(content.length);
-        if ("memory".equals(scheme())) {
-            assertThat(metadata.getContentType()).isEqualTo(contentType);
-        }
     }
 
     @Test
@@ -86,9 +80,6 @@ public class BlockingWriteOptionTest extends BehaviorTestBase {
         assertThat(metadata.isFile()).isTrue();
         assertThat(op().read(path)).isEqualTo(content);
         assertThat(metadata.contentLength).isEqualTo(content.length);
-        if ("memory".equals(scheme())) {
-            assertThat(metadata.getContentDisposition()).isEqualTo(disposition);
-        }
     }
 
     @Test

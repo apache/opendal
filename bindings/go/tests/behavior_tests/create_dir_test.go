@@ -23,14 +23,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func testsCreateDir(cap *opendal.Capability) []behaviorTest {
-	if !cap.CreateDir() || !cap.Stat() {
-		return nil
-	}
-	return []behaviorTest{
+func (s *suite) testsCreateDir(cap *opendal.Capability) {
+	enabled := cap.CreateDir() && cap.Stat()
+	s.add(enabled,
 		testCreateDir,
 		testCreateDirExisting,
-	}
+	)
 }
 
 func testCreateDir(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {

@@ -55,7 +55,7 @@ def test_sync_list_with_start_after(service_name, operator, async_operator):
         f"Expected {expected_files_after} after {start_after_file}, got {entries_after}"
     )
     # 6. Cleanup
-    operator.remove_all(test_dir)
+    operator.delete(test_dir, recursive=True)
 
 
 @pytest.mark.need_capability("write", "list", "list_with_glob")
@@ -70,4 +70,4 @@ def test_sync_list_with_glob(service_name, operator, async_operator):
     with pytest.raises(opendal.exceptions.ConfigInvalid):
         operator.list(test_dir, glob="")
 
-    operator.remove_all(test_dir)
+    operator.delete(test_dir, recursive=True)

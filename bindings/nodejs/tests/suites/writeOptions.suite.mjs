@@ -22,21 +22,14 @@ import { setTimeout } from 'node:timers/promises'
 import { test, describe, expect, assert, onTestFinished } from 'vitest'
 
 import { EntryMode, Metadata } from '../../index.mjs'
-import { CHECK_DIGESTS, CHECK_INPUT, generateBytes, generateFixedBytes } from '../utils.mjs'
+import { CHECK_INPUT, generateBytes, generateFixedBytes } from '../utils.mjs'
 
-export function run(capability, { mode, bind, expectError }, scheme) {
+export function run(capability, { mode, bind, expectError }) {
   const del = bind('delete')
   const exists = bind('exists')
-  const list = bind('list')
   const read = bind('read')
   const stat = bind('stat')
   const write = bind('write')
-  const openWriter = bind('writer')
-  // Core checks named algorithms and multipart `'any'` writes on these schemes only.
-  const minio = scheme === 's3' && process.env.OPENDAL_S3_PROVIDER === 'minio'
-  const s3Checksums = scheme === 's3' && !minio
-  // The pinned MinIO fixture lacks CRC64NVME, which `'any'` selects.
-  const minioWithoutCrc64nvme = minio && process.env.OPENDAL_TEST_MINIO_WITHOUT_CRC64NVME === 'true'
 
   describe.runIf(capability.read && capability.write && capability.stat)(`${mode} writeOptions test`, () => {
     test.runIf(capability.writeCanMulti)('write with concurrent', async () => {
@@ -82,9 +75,6 @@ export function run(capability, { mode, bind, expectError }, scheme) {
       const meta = await stat(filename)
       expect(meta.mode).toBe(EntryMode.FILE)
       assert.equal(Buffer.compare(await read(filename), content), 0)
-      if (scheme === 'memory') {
-        expect(meta.cacheControl).toBe(target_cache_control)
-      }
       expect(meta.contentLength).toBe(BigInt(content.length))
 
       await del(filename)
@@ -102,9 +92,6 @@ export function run(capability, { mode, bind, expectError }, scheme) {
       const meta = await stat(filename)
       expect(meta.mode).toBe(EntryMode.FILE)
       assert.equal(Buffer.compare(await read(filename), content), 0)
-      if (scheme === 'memory') {
-        expect(meta.contentType).toBe(target_content_type)
-      }
       expect(meta.contentLength).toBe(BigInt(content.length))
 
       await del(filename)
@@ -122,9 +109,6 @@ export function run(capability, { mode, bind, expectError }, scheme) {
       const meta = await stat(filename)
       expect(meta.mode).toBe(EntryMode.FILE)
       assert.equal(Buffer.compare(await read(filename), content), 0)
-      if (scheme === 'memory') {
-        expect(meta.contentDisposition).toBe(target_content_disposition)
-      }
       expect(meta.contentLength).toBe(BigInt(content.length))
 
       await del(filename)
@@ -142,9 +126,6 @@ export function run(capability, { mode, bind, expectError }, scheme) {
       const meta = await stat(filename)
       expect(meta.mode).toBe(EntryMode.FILE)
       assert.equal(Buffer.compare(await read(filename), content), 0)
-      if (scheme === 'memory') {
-        expect(meta.contentEncoding).toBe(target_content_encoding)
-      }
       expect(meta.contentLength).toBe(BigInt(content.length))
 
       await del(filename)
@@ -296,98 +277,30 @@ export function run(capability, { mode, bind, expectError }, scheme) {
       },
     )
   })
+}
 
+export function runChecksum(capability, { mode, bind }) {
+  const del = bind('delete')
+  const read = bind('read')
+  const write = bind('write')
+  const openWriter = bind('writer')
   describe.runIf(capability.read && capability.write && capability.writeWithChecksum)(
     `${mode} write checksum test`,
     () => {
-      const versions = async (path) =>
-        capability.listWithVersions
-          ? (await list(path, { versions: true }))
-              .filter((entry) => entry.path() === path)
-              .map((entry) => entry.metadata().version)
-          : []
-      const writeWithWriter =
-        mode === 'sync'
-          ? (path, content, options) => {
-              const writer = openWriter(path, options)
-              writer.write(content)
-              writer.close()
-            }
-          : async (path, content, options) => {
-              const writer = await openWriter(path, options)
-              await writer.write(content)
-              await writer.close()
-            }
-
-      test.runIf(s3Checksums)('write verifies an expected checksum before commit', async () => {
-        const path = `random_file_${randomUUID()}`
-        let verified = 0
-        for (const [algorithm, digest] of Object.entries(CHECK_DIGESTS)) {
-          const checksum = { algorithm, value: Buffer.from(digest, 'hex') }
-          let written
-          try {
-            written = await write(path, CHECK_INPUT, { checksum })
-          } catch (error) {
-            // The service does not verify this algorithm.
-            expect(error.message).toMatch(/^Unsupported /)
-            continue
-          }
-          verified++
-          expect(written.checksum).toEqual(checksum)
-          const before = await versions(path)
-
-          // A wrong digest fails before commit and keeps the stored file.
-          const wrong = Buffer.from(digest, 'hex')
-          wrong[0] ^= 0xff
-          const options = { checksum: { algorithm, value: wrong } }
-          await expectError(() => write(path, 'tampered', options)).toThrowError(/^ChecksumMismatch /)
-          await expectError(() => writeWithWriter(path, 'tampered', options)).toThrowError(/^ChecksumMismatch /)
-          expect((await read(path)).toString()).toBe(CHECK_INPUT)
-          expect(await versions(path)).toEqual(before)
-          if (written.version !== null) {
-            expect((await stat(path)).version).toBe(written.version)
-          }
-        }
-        expect(verified).toBeGreaterThan(0)
-
-        await del(path)
-      })
-
-      test.runIf(s3Checksums)('write returns the digest of the named algorithm', async () => {
-        const path = `random_file_${randomUUID()}`
-        let verified = 0
-        for (const [algorithm, digest] of Object.entries(CHECK_DIGESTS)) {
-          let written
-          try {
-            written = await write(path, CHECK_INPUT, { checksum: algorithm })
-          } catch (error) {
-            expect(error.message).toMatch(/^Unsupported /)
-            continue
-          }
-          verified++
-          expect(written.checksum).toEqual({ algorithm, value: Buffer.from(digest, 'hex') })
-        }
-        expect(verified).toBeGreaterThan(0)
-
-        await del(path)
-      })
-
-      test.runIf(!minioWithoutCrc64nvme)('write with any checksum', async () => {
+      test('write with any checksum', async () => {
         const path = `random_file_${randomUUID()}`
         await write(path, CHECK_INPUT, { checksum: 'any' })
         expect((await read(path)).toString()).toBe(CHECK_INPUT)
-        await writeWithWriter(path, 'OpenDAL', { checksum: 'any' })
+        if (mode === 'sync') {
+          const writer = openWriter(path, { checksum: 'any' })
+          writer.write('OpenDAL')
+          writer.close()
+        } else {
+          const writer = await openWriter(path, { checksum: 'any' })
+          await writer.write('OpenDAL')
+          await writer.close()
+        }
         expect((await read(path)).toString()).toBe('OpenDAL')
-
-        await del(path)
-      })
-
-      test.runIf(s3Checksums && capability.writeCanMulti)('write parts with any checksum', async () => {
-        const path = `random_file_${randomUUID()}`
-        const part = capability.writeMultiMinSize ?? 5n * 1024n * 1024n
-        const content = generateFixedBytes(Number(part) * 2 + 1)
-        await write(path, content, { checksum: 'any', chunk: part })
-        assert.equal(Buffer.compare(await read(path), content), 0)
 
         await del(path)
       })

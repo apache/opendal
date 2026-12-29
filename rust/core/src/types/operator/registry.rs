@@ -203,7 +203,10 @@ impl OperatorRegistry {
     /// specify context and layers even when extra options are supplied. See the
     /// [operator configuration specification][crate::docs::specs::operator_configuration].
     pub fn load(&self, uri: impl IntoOperatorUri) -> Result<Operator> {
-        let mut uri = uri.into_operator_uri()?;
+        self.load_uri(uri.into_operator_uri()?)
+    }
+
+    fn load_uri(&self, mut uri: OperatorUri) -> Result<Operator> {
         let mut context_options = BTreeMap::<_, HashMap<_, _>>::new();
         let mut layer_options = HashMap::<_, HashMap<_, _>>::new();
         let mut layer_names = Vec::new();

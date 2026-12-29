@@ -56,42 +56,41 @@ impl OperatorUri {
         base: &str,
         extra_options: impl IntoIterator<Item = (String, String)>,
     ) -> Result<Self> {
-        let extra_opts = extra_options
-            .into_iter()
-            .map(|(k, v)| (k.to_ascii_lowercase(), v))
-            .collect::<Vec<_>>();
+        let extra_options = extra_options.into_iter().map(|(mut key, value)| {
+            key.make_ascii_lowercase();
+            (key, value)
+        });
 
-        let mut options = HashMap::<String, String>::new();
-
-        // Allow pure scheme (e.g. "s3") to align with from_iter semantics.
-        if !base.contains("://") {
-            for (key, value) in &extra_opts {
-                options.insert(key.clone(), value.clone());
-            }
-            return Ok(Self {
-                scheme: base.to_ascii_lowercase(),
-                authority: None,
-                name: None,
-                username: None,
-                password: None,
-                root: None,
-                options,
-            });
+        // A fixed-size byte comparison lets the compiler fold this check for
+        // literal schemes and drop the URL parser and its IDNA tables on Wasm.
+        if base.as_bytes().windows(3).any(|window| window == b"://") {
+            return Self::parse_url(base, extra_options.collect());
         }
 
+        let mut options = HashMap::new();
+        options.extend(extra_options);
+        Ok(Self {
+            scheme: base.to_ascii_lowercase(),
+            authority: None,
+            name: None,
+            username: None,
+            password: None,
+            root: None,
+            options,
+        })
+    }
+
+    fn parse_url(base: &str, extra_options: Vec<(String, String)>) -> Result<Self> {
         let url = Url::parse(base).map_err(|err| {
             Error::new(ErrorKind::ConfigInvalid, "failed to parse uri").set_source(err)
         })?;
 
         let scheme = url.scheme().to_ascii_lowercase();
-
+        let mut options = HashMap::new();
         for (key, value) in url.query_pairs() {
             options.insert(key.to_ascii_lowercase(), value.into_owned());
         }
-
-        for (key, value) in extra_opts {
-            options.insert(key, value);
-        }
+        options.extend(extra_options);
 
         // `Url` reports userinfo in percent-encoded form, so decode it the same
         // way as `root` and query options.
@@ -245,11 +244,7 @@ where
     fn into_operator_uri(self) -> Result<OperatorUri> {
         let (uri, extra) = self;
         let serialized = uri.to_string();
-        let opts = extra
-            .into_iter()
-            .map(|(k, v)| (k.into(), v.into()))
-            .collect::<Vec<_>>();
-        OperatorUri::new(&serialized, opts)
+        (serialized, extra).into_operator_uri()
     }
 }
 
@@ -262,11 +257,7 @@ where
     fn into_operator_uri(self) -> Result<OperatorUri> {
         let (uri, extra) = self;
         let serialized = uri.to_string();
-        let opts = extra
-            .into_iter()
-            .map(|(k, v)| (k.into(), v.into()))
-            .collect::<Vec<_>>();
-        OperatorUri::new(&serialized, opts)
+        (serialized, extra).into_operator_uri()
     }
 }
 
@@ -278,10 +269,7 @@ where
 {
     fn into_operator_uri(self) -> Result<OperatorUri> {
         let (base, extra) = self;
-        let opts = extra
-            .into_iter()
-            .map(|(k, v)| (k.into(), v.into()))
-            .collect::<Vec<_>>();
+        let opts = extra.into_iter().map(|(k, v)| (k.into(), v.into()));
         OperatorUri::new(base, opts)
     }
 }
@@ -341,6 +329,41 @@ mod tests {
         assert_eq!(uri.name(), Some("example-bucket"));
         assert_eq!(uri.root(), Some("photos/2024"));
         assert!(uri.options().is_empty());
+    }
+
+    #[test]
+    fn scheme_and_uri_apply_extra_options_in_order() -> Result<()> {
+        for base in ["MeMory", "memory:///", "memory:///?root=query"] {
+            let uri = (base, [("ROOT", "first"), ("Root", "a+b%20")]).into_operator_uri()?;
+            assert_eq!(uri.scheme(), "memory");
+            assert_eq!(uri.authority(), None);
+            assert_eq!(uri.root(), None);
+            assert_eq!(uri.option("root"), Some("a+b%20"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn parse_uri_without_authority_decodes_path_and_query() -> Result<()> {
+        let uri = "fs:///tmp/data%2Bset?key=first&%4Bey=a+b%2Bc&flag".into_operator_uri()?;
+        assert_eq!(uri.authority(), None);
+        assert_eq!(uri.name(), None);
+        assert_eq!(uri.root(), Some("tmp/data+set"));
+        assert_eq!(uri.option("key"), Some("a b+c"));
+        assert_eq!(uri.option("flag"), Some(""));
+        Ok(())
+    }
+
+    #[test]
+    fn parse_uri_normalizes_host_and_port_by_scheme() -> Result<()> {
+        let https = "https://bücher.example:443/".into_operator_uri()?;
+        assert_eq!(https.name(), Some("xn--bcher-kva.example"));
+        assert_eq!(https.authority(), Some("xn--bcher-kva.example"));
+
+        let s3 = "s3://bücher.example:443/".into_operator_uri()?;
+        assert_eq!(s3.name(), Some("b%C3%BCcher.example"));
+        assert_eq!(s3.authority(), Some("b%C3%BCcher.example:443"));
+        Ok(())
     }
 
     #[test]

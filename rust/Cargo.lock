@@ -720,7 +720,7 @@ dependencies = [
  "hyper-util",
  "pin-project-lite",
  "rustls 0.21.12",
- "rustls 0.23.46",
+ "rustls 0.23.49",
  "rustls-native-certs",
  "rustls-pki-types",
  "tokio",
@@ -992,14 +992,31 @@ dependencies = [
  "cexpr",
  "clang-sys",
  "itertools 0.13.0",
- "log",
- "prettyplease 0.2.37",
  "proc-macro2",
  "quote",
  "regex",
  "rustc-hash 2.1.3",
  "shlex 1.3.0",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "bindgen"
+version = "0.73.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "787ef8ef523575546b106a58213d6e6b06198a05c2f757258c68a74273670cfa"
+dependencies = [
+ "bitflags 2.13.2",
+ "cexpr",
+ "clang-sys",
+ "log",
+ "prettyplease 0.3.0",
+ "proc-macro2",
+ "quote",
+ "regex",
+ "rustc-hash 2.1.3",
+ "shlex 2.0.1",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -1592,7 +1609,7 @@ dependencies = [
  "once_cell",
  "pastey",
  "polling",
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "smallvec",
  "socket2 0.6.5",
  "synchrony",
@@ -1627,7 +1644,7 @@ dependencies = [
  "futures-util",
  "libc",
  "pin-project-lite",
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "widestring",
  "windows-sys 0.61.2",
 ]
@@ -1644,7 +1661,7 @@ dependencies = [
  "libc",
  "pastey",
  "pin-project-lite",
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "synchrony",
  "windows-sys 0.61.2",
 ]
@@ -1696,7 +1713,7 @@ dependencies = [
  "libc",
  "quinn-proto",
  "rustc-hash 2.1.3",
- "rustls 0.23.46",
+ "rustls 0.23.49",
  "rustls-platform-verifier",
  "synchrony",
  "thiserror 2.0.21",
@@ -1745,7 +1762,7 @@ dependencies = [
  "futures-util",
  "native-tls",
  "pin-project-lite",
- "rustls 0.23.46",
+ "rustls 0.23.49",
 ]
 
 [[package]]
@@ -3056,61 +3073,60 @@ dependencies = [
 
 [[package]]
 name = "foundationdb"
-version = "0.11.0"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c9a0b9e89be4942ad3c6cf76789e7eaf9489fcca2b06b1449b2d9eb015424793"
+checksum = "3c71a3a9a6af8af4b0b6dcb4a796902744e26788d721d0d0ec556d74d0846bc2"
 dependencies = [
  "async-recursion",
  "async-trait",
+ "ctor",
  "foundationdb-gen",
  "foundationdb-macros",
  "foundationdb-sys",
  "foundationdb-tuple",
  "futures",
+ "libc",
  "rand 0.10.5",
- "serde",
- "serde_bytes",
- "serde_json",
  "static_assertions",
  "uuid",
 ]
 
 [[package]]
 name = "foundationdb-gen"
-version = "0.11.0"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "db58c729fca985f56d347e5f8df5c1d3135cc8211e5688eacf695e1365449594"
+checksum = "72f00cc8081a8fbdb66fd4444541851f743485f84b62cc0a35fb779df4b6b260"
 dependencies = [
  "xml-rs",
 ]
 
 [[package]]
 name = "foundationdb-macros"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0f51be872cad567c58cf475749b25b9bb96e9ab6063af8bbe4f965ecf40e13cb"
+checksum = "973d462517e40694a59ab20ed7ddc93c9757f2012f38b3c441aa1077cef236f8"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 2.0.119",
+ "syn 3.0.10",
  "try_map",
 ]
 
 [[package]]
 name = "foundationdb-sys"
-version = "0.11.0"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0bac3aa47fdd7af6ac1b2a8ee4684fe4ed3d6c663c7ff5888e1846a790e6601a"
+checksum = "f6adc8681d3d82f252de83df12bdd8031996708c5320b1c8ff58fecbe2632d4f"
 dependencies = [
- "bindgen",
+ "bindgen 0.73.2",
  "libc",
 ]
 
 [[package]]
 name = "foundationdb-tuple"
-version = "0.11.0"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3c5262f7a16bddd129d31d96d09de25dee2295ce7cccaa7ed6b212f391819c64"
+checksum = "8913e6f142c7946cddeca7de199ba3bdbec2f44f73db630bfb36b555184974f4"
 dependencies = [
  "memchr",
  "uuid",
@@ -3243,7 +3259,7 @@ version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8640e34b88f7652208ce9e88b1a37a2ae95227d84abec377ccd3c5cfeb141ed4"
 dependencies = [
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "windows-sys 0.59.0",
 ]
 
@@ -3346,7 +3362,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a8f2f12607f92c69b12ed746fabf9ca4f5c482cba46679c1a75b874ed7c26adb"
 dependencies = [
  "futures-io",
- "rustls 0.23.46",
+ "rustls 0.23.49",
  "rustls-pki-types",
 ]
 
@@ -4035,7 +4051,7 @@ dependencies = [
  "itoa",
  "libc",
  "memmap2 0.9.12",
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "smallvec",
 ]
 
@@ -4263,7 +4279,7 @@ dependencies = [
  "gix-config-value",
  "gix-error",
  "parking_lot 0.13.0",
- "rustix 1.1.6",
+ "rustix 1.1.7",
 ]
 
 [[package]]
@@ -4859,9 +4875,9 @@ dependencies = [
 
 [[package]]
 name = "hdfs-native"
-version = "0.16.0"
+version = "0.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7d8ea9b9b6096d0ea4517616b156aac736a01adcfa2a5c824389c627eef78d3e"
+checksum = "71e798a907d455ddf2c26c5f29d5244003f3b371810124a0a1d94934e81a79e9"
 dependencies = [
  "aes",
  "base64 0.23.1",
@@ -5125,18 +5141,18 @@ dependencies = [
 
 [[package]]
 name = "hotpath"
-version = "0.33.1"
+version = "0.34.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e68c67280a589200540a7da751fc2dff99501655ff59623c0fba299a68abcd8b"
+checksum = "507173c0702681c9daff7043fc9f3f3530e22868e7718978b2f28af505e52f9c"
 dependencies = [
  "hotpath-macros",
 ]
 
 [[package]]
 name = "hotpath-macros"
-version = "0.33.1"
+version = "0.34.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b4db3c637c6c3cf7120ab641f12f83aa19dfa015679ac1b29e16b15684c7a3e3"
+checksum = "d13f20e1d1444098f8ebe8e21344c88cd782e00f0976581b6cc395b0634e859f"
 
 [[package]]
 name = "http"
@@ -5299,7 +5315,7 @@ dependencies = [
  "http 1.6.0",
  "hyper 1.13.1",
  "hyper-util",
- "rustls 0.23.46",
+ "rustls 0.23.49",
  "rustls-native-certs",
  "tokio",
  "tokio-rustls 0.26.6",
@@ -5912,7 +5928,7 @@ version = "0.19.0+11.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4f45e86edad8e88efe97dbf384b4e48e1ff0f111eabf154c7b09d7a1e5fb573c"
 dependencies = [
- "bindgen",
+ "bindgen 0.72.1",
  "bzip2-sys",
  "cc",
  "libc",
@@ -6521,9 +6537,9 @@ checksum = "851fac73f7fe22f6a3ab87f720ce509cae7c9fd08e7dd27866cc232dee07ccf4"
 
 [[package]]
 name = "mongodb"
-version = "3.10.2"
+version = "3.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "526a3c2997c705268a415b470c16f97566dbe50ddf7e3bbe546d2f6f6b3782fc"
+checksum = "60938225c35a391e1664afbfcfcf597959a6b0deaf55e9c7a32cd10944b21ec1"
 dependencies = [
  "base64 0.22.1",
  "bitflags 2.13.2",
@@ -6545,7 +6561,7 @@ dependencies = [
  "percent-encoding",
  "rand 0.9.5",
  "rustc_version_runtime",
- "rustls 0.23.46",
+ "rustls 0.23.49",
  "serde",
  "serde_bytes",
  "serde_with",
@@ -6566,9 +6582,9 @@ dependencies = [
 
 [[package]]
 name = "mongodb-internal-macros"
-version = "3.10.2"
+version = "3.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3c017252390a069993944881e7c411c2cc68a614cadb12a92a3da6f56b2f8da8"
+checksum = "e2a953048c019cf1e50d772dc82555b6ca2b5d11e7c76c437563fa3ce3e6a8f8"
 dependencies = [
  "macro_magic",
  "proc-macro2",
@@ -7098,7 +7114,7 @@ dependencies = [
  "http 1.6.0",
  "opendal-core",
  "opendal-service-http",
- "rustls 0.23.46",
+ "rustls 0.23.49",
  "rustls-platform-verifier",
 ]
 
@@ -7111,7 +7127,7 @@ dependencies = [
  "http 1.6.0",
  "opendal-core",
  "reqwest",
- "rustls 0.23.46",
+ "rustls 0.23.49",
  "serde",
  "tokio",
 ]
@@ -7639,7 +7655,7 @@ dependencies = [
  "compio",
  "opendal-core",
  "rand 0.10.5",
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "serde",
  "tempfile",
  "tokio",
@@ -7767,7 +7783,7 @@ dependencies = [
  "log",
  "opendal-core",
  "opendal-executor-tokio",
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "serde",
  "tempfile",
  "tokio",
@@ -9092,7 +9108,7 @@ dependencies = [
  "concurrent-queue",
  "hermit-abi",
  "pin-project-lite",
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "windows-sys 0.61.2",
 ]
 
@@ -9476,7 +9492,7 @@ dependencies = [
  "quinn-proto",
  "quinn-udp",
  "rustc-hash 2.1.3",
- "rustls 0.23.46",
+ "rustls 0.23.49",
  "socket2 0.6.5",
  "thiserror 2.0.21",
  "tokio",
@@ -9498,7 +9514,7 @@ dependencies = [
  "rand_pcg",
  "ring",
  "rustc-hash 2.1.3",
- "rustls 0.23.46",
+ "rustls 0.23.49",
  "rustls-pki-types",
  "slab",
  "thiserror 2.0.21",
@@ -9712,7 +9728,7 @@ dependencies = [
  "percent-encoding",
  "pin-project-lite",
  "rand 0.10.5",
- "rustls 0.23.46",
+ "rustls 0.23.49",
  "rustls-native-certs",
  "ryu",
  "sha1_smol",
@@ -9770,7 +9786,7 @@ checksum = "20d23b61573e4e96a48e3196327eedc4d50e30ba1ea1eae3f08187b44542e642"
 dependencies = [
  "cfg-if",
  "libc",
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "windows-sys 0.61.2",
 ]
 
@@ -10227,7 +10243,7 @@ dependencies = [
  "percent-encoding",
  "pin-project-lite",
  "quinn",
- "rustls 0.23.46",
+ "rustls 0.23.49",
  "rustls-pki-types",
  "rustls-platform-verifier",
  "serde",
@@ -10467,9 +10483,9 @@ checksum = "342e1478a6e1c839e7405033eabfdc954d4d5dabd39f34e83420a43a95acfb04"
 
 [[package]]
 name = "russh"
-version = "0.66.2"
+version = "0.67.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "25af06e8bdcf60aef54e1aae1f26aa586eabdd7692c5167e15f7d5906c9963ec"
+checksum = "40833aaf5f9a97e05238fc541e7439389c61588b5b9249bc74bf93e13821b50f"
 dependencies = [
  "aes",
  "aws-lc-rs",
@@ -10498,6 +10514,7 @@ dependencies = [
  "hmac 0.13.0",
  "inout",
  "keccak",
+ "libc",
  "log",
  "md5",
  "ml-kem",
@@ -10658,9 +10675,9 @@ dependencies = [
 
 [[package]]
 name = "rustix"
-version = "1.1.6"
+version = "1.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa"
+checksum = "78fc28619c8989d5a51b5e9d2aa50debdfbb0ede0659b117f31a1bf800072f51"
 dependencies = [
  "bitflags 2.13.2",
  "errno",
@@ -10683,9 +10700,9 @@ dependencies = [
 
 [[package]]
 name = "rustls"
-version = "0.23.46"
+version = "0.23.49"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
+checksum = "4f50569e424c72a5b49c9f321ca3ecde65f8eb362d4e4c97d651575eb6bec11f"
 dependencies = [
  "aws-lc-rs",
  "log",
@@ -10730,7 +10747,7 @@ dependencies = [
  "jni",
  "log",
  "once_cell",
- "rustls 0.23.46",
+ "rustls 0.23.49",
  "rustls-native-certs",
  "rustls-platform-verifier-android",
  "rustls-webpki 0.103.17",
@@ -11375,7 +11392,7 @@ dependencies = [
  "log",
  "memchr",
  "percent-encoding",
- "rustls 0.23.46",
+ "rustls 0.23.49",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -11666,9 +11683,9 @@ dependencies = [
 
 [[package]]
 name = "surrealdb"
-version = "4.1.2"
+version = "4.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "185407b6e5f478751ad542efc726f53793481bfc765ab98e16a2914210dc9a8d"
+checksum = "d391010684dcbac3263e5aedbdab900ce86f806e3da6080de5a9eb0534211a33"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -11682,7 +11699,7 @@ dependencies = [
  "path-clean",
  "reqwest",
  "ring",
- "rustls 0.23.46",
+ "rustls 0.23.49",
  "rustls-pki-types",
  "semver",
  "serde",
@@ -12055,7 +12072,7 @@ dependencies = [
  "fastrand",
  "getrandom 0.4.4",
  "once_cell",
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "windows-sys 0.61.2",
 ]
 
@@ -12065,7 +12082,7 @@ version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "230a1b821ccbd75b185820a1f1ff7b14d21da1e442e22c0863ea5f08771a8874"
 dependencies = [
- "rustix 1.1.6",
+ "rustix 1.1.7",
  "windows-sys 0.61.2",
 ]
 
@@ -12266,7 +12283,7 @@ version = "0.26.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c9cc2678c2cdd569ef8215e2afd7954ada2ae20b4fdd2c5fe6139a3b02d105db"
 dependencies = [
- "rustls 0.23.46",
+ "rustls 0.23.49",
  "tokio",
 ]
 
@@ -12289,7 +12306,7 @@ checksum = "8f72a05e828585856dacd553fba484c242c46e391fb0e58917c942ee9202915c"
 dependencies = [
  "futures-util",
  "log",
- "rustls 0.23.46",
+ "rustls 0.23.49",
  "rustls-pki-types",
  "tokio",
  "tokio-rustls 0.26.6",
@@ -12671,7 +12688,7 @@ dependencies = [
  "log",
  "native-tls",
  "rand 0.9.5",
- "rustls 0.23.46",
+ "rustls 0.23.49",
  "rustls-pki-types",
  "sha1 0.10.7",
  "thiserror 2.0.21",
@@ -13563,7 +13580,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "963d6fab92d5504b971dc8bd90ca743c2575e590bc8071ea5bc571598667ae08"
 dependencies = [
  "libc",
- "rustix 1.1.6",
+ "rustix 1.1.7",
 ]
 
 [[package]]

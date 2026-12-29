@@ -21,6 +21,12 @@ Use [`crate::TosConfig`] for serializable configuration and this builder's
 methods for direct construction. The field and method documentation defines
 accepted values, defaults, and environment interaction.
 
+## Batch deletion
+
+OpenDAL maps a per-object `AccessDenied` error in a batch response to a
+non-temporary `PermissionDenied` error. TOS may have already deleted other
+objects in the same batch.
+
 ## Restore
 
 Enable versioning on the TOS bucket before deleting objects you intend to

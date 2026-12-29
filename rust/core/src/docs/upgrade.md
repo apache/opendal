@@ -109,7 +109,10 @@ In Rust, apply `TimeoutLayer::new().with_timeout(limit).with_io_timeout(limit)`
 with a `Duration` that covers the whole call, including checkout and setup.
 For retries, apply `RetryLayer` after the timeout layer so each attempt gets
 its own deadline. Without a timeout, a stalled call may wait indefinitely.
-
+Async retries require an executor with a timer. If you disable default
+features, enable `executors-tokio` and call `opendal::install_default()`
+before constructing the operator, or set a timer-capable executor on its
+operation context.
 ## Consolidate S3 providers in 0.61
 
 Replace the following standalone schemes, `services-<scheme>` features,

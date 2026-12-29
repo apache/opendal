@@ -26,7 +26,8 @@ use std::time::Duration;
 use futures::TryStreamExt;
 use opendal::layers::{RetryEvent, RetryLayer, TimeoutLayer};
 use opendal::services::Sftp;
-use opendal::{ErrorKind, Operator};
+use opendal::{ErrorKind, Executor, Operator};
+use opendal_executor_tokio::TokioExecutor;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
@@ -65,6 +66,14 @@ fn fixture_builder(endpoint: &str) -> Sftp {
         .user("foo")
         .key(&std::env::var("OPENDAL_SFTP_KEY").unwrap())
         .known_hosts_strategy("accept")
+}
+
+fn retry_operator(builder: Sftp) -> Operator {
+    let op = Operator::new(builder).unwrap();
+    let ctx = op
+        .base_context()
+        .with_executor(Executor::with(TokioExecutor::default()));
+    op.with_context(ctx)
 }
 
 fn unique_path(name: &str) -> String {
@@ -181,8 +190,7 @@ async fn sshd_replaces_stalled_pooled_connection() {
     assert!(!error.is_temporary(), "{error:?}");
     assert!(error.to_string().contains("host key verification failed"));
 
-    let op = Operator::new(fixture_builder(&endpoint))
-        .unwrap()
+    let op = retry_operator(fixture_builder(&endpoint))
         .layer(TimeoutLayer::new().with_timeout(Duration::from_secs(1)))
         .layer(
             RetryLayer::new()
@@ -234,8 +242,7 @@ async fn sshd_retries_the_same_directory_batch_after_timeout() {
         setup.write(&path, "data").await.unwrap();
         expected.push(path);
     }
-    let op = Operator::new(fixture_builder(&proxied).root("/upload"))
-        .unwrap()
+    let op = retry_operator(fixture_builder(&proxied).root("/upload"))
         .layer(TimeoutLayer::new().with_io_timeout(Duration::from_secs(1)))
         .layer(
             RetryLayer::new()

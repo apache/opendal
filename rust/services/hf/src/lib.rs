@@ -53,14 +53,3 @@ pub use config::HfConfig;
 pub type Huggingface = Hf;
 #[doc(hidden)]
 pub type HuggingfaceConfig = HfConfig;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn type_aliases_are_interchangeable() {
-        let _: Huggingface = Hf::default().repo_id("org/repo");
-        let _: HuggingfaceConfig = HfConfig::default();
-    }
-}

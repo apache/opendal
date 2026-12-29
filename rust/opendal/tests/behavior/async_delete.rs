@@ -42,6 +42,9 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
             test_batch_delete_with_version,
             test_batch_delete_with_version_keeps_newer_objects
         ));
+        if cap.delete_max_size().unwrap_or(1) > 1 {
+            tests.extend(async_trials!(op, test_batch_delete_with_missing_path));
+        }
         if cap.delete_with_recursive() {
             tests.extend(async_trials!(
                 op,
@@ -665,6 +668,25 @@ async fn cleanup_recursive_delete_versions(op: &Operator, prefix: &str, path: &s
         )),
     }
     ensure!(failures.is_empty(), "{}", failures.join("\n"));
+    Ok(())
+}
+
+/// A missing path must not prevent deletion of another file in the same batch.
+pub async fn test_batch_delete_with_missing_path(op: Operator) -> Result<()> {
+    let existing = TEST_FIXTURE.new_file_path();
+    let missing = TEST_FIXTURE.new_file_path();
+    op.write(&existing, "batch delete").await?;
+    assert!(op.exists(&existing).await?, "{existing} should exist");
+    assert!(!op.exists(&missing).await?, "{missing} should be absent");
+
+    op.delete_iter([existing.as_str(), missing.as_str()])
+        .await?;
+
+    assert!(!op.exists(&existing).await?, "{existing} should be removed");
+    assert!(
+        !op.exists(&missing).await?,
+        "{missing} should remain absent"
+    );
     Ok(())
 }
 

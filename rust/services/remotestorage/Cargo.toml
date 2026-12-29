@@ -42,5 +42,7 @@ serde_json = { workspace = true }
 [dev-dependencies]
 futures = { workspace = true }
 opendal-executor-tokio = { path = "../../executors/tokio", version = "0.60.0" }
+opendal-http-transport-reqwest = { path = "../../http-transports/reqwest", version = "0.60.0" }
 opendal-layer-retry = { path = "../../layers/retry", version = "0.60.0" }
+opendal-testkit = { path = "../../testkit", version = "0.60.0" }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

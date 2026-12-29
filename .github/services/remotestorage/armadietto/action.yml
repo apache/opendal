@@ -45,6 +45,9 @@ runs:
         OPENDAL_REMOTESTORAGE_ORIGIN=$origin
         OPENDAL_REMOTESTORAGE_ROOT=/opendal/
         OPENDAL_DISABLE_RANDOM_ROOT=true
-        OPENDAL_TEST_REMOTESTORAGE_IGNORES_RANGE=true
         OPENDAL_TEST_CAPABILITY_OVERRIDES=write=false,delete=false
         EOF
+        if [ "${TEST_HARNESS:-rust}" = rust ]; then
+          # Armadietto returns the whole document for ranged reads https://github.com/apache/opendal/issues/10513
+          echo "OPENDAL_TEST_SKIP=test_read_only_read_with_range,test_read_only_read_with_suffix" >> "$GITHUB_ENV"
+        fi

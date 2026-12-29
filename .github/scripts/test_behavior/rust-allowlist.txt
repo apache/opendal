@@ -24,8 +24,6 @@ async_list.rs:test_list_file_with_recursive scheme()
 async_list.rs:test_list_files_with_deleted scheme()
 async_presign.rs:tests scheme()
 async_presign.rs:tests scheme()
-async_read.rs:tests scheme()
-async_read.rs:tests OPENDAL_TEST_REMOTESTORAGE_IGNORES_RANGE
 async_read.rs:test_read_with_override_cache_control scheme()
 async_read.rs:test_read_with_override_cache_control return Ok(())
 async_read.rs:test_read_with_override_content_disposition scheme()

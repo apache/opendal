@@ -30,10 +30,6 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
     let cap = op.info().capability();
     let writable = cap.read() && cap.write();
     let read_only = cap.read() && !cap.write();
-    // armadietto ignores Range, so its setup asserts the explicit error
-    // instead of the shared range assertions.
-    let remotestorage_ignores_range = op.info().scheme() == "remotestorage"
-        && std::env::var("OPENDAL_TEST_REMOTESTORAGE_IGNORES_RANGE").as_deref() == Ok("true");
 
     tests.extend([
         case!(test_read_not_exist, cap.read()),
@@ -141,17 +137,10 @@ pub fn tests(op: &Operator, tests: &mut Vec<Case>) {
             read_only && cap.read_with_if_none_match(),
             "conditional-operations"
         ),
-        case!(
-            test_remotestorage_read_only_ignored_range_fails,
-            read_only && remotestorage_ignores_range
-        ),
-        case!(
-            test_read_only_read_with_range,
-            read_only && !remotestorage_ignores_range
-        ),
+        case!(test_read_only_read_with_range, read_only),
         case!(
             test_read_only_read_with_suffix,
-            read_only && cap.read_with_suffix() && !remotestorage_ignores_range
+            read_only && cap.read_with_suffix()
         ),
     ]);
 }
@@ -969,30 +958,6 @@ pub async fn test_read_only_read_with_suffix(
         "cc9312c869238ea9410b6716e0fc3f48056f2bfb2fe06ccf5f96f2c3bf39e71b",
         "read content"
     );
-
-    Ok(())
-}
-
-/// A remoteStorage server that ignores Range answers with the whole document.
-/// Offset and suffix reads must fail with a permanent `Unexpected` error.
-pub async fn test_remotestorage_read_only_ignored_range_fails(
-    op: Operator,
-    _fixture: &mut Fixture,
-) -> anyhow::Result<()> {
-    let offset = op.read_with("normal_file.txt").range(1024..2048).await;
-    let suffix = op
-        .read_with("normal_file.txt")
-        .range(BytesRange::suffix(1024))
-        .await;
-
-    for (name, result) in [("offset", offset), ("suffix", suffix)] {
-        let err = result.expect_err("ranged read must fail when the server ignores Range");
-        assert_eq!(err.kind(), ErrorKind::Unexpected, "{name} range");
-        assert!(
-            !err.is_temporary(),
-            "{name} range error must not be retried"
-        );
-    }
 
     Ok(())
 }

@@ -26,7 +26,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from release_inventory import current_package_name, parse_package_versions, rust_package
+from release_inventory import current_package_name, parse_package_versions
 
 PLAN_PATH = ".release/plan.json"
 INVENTORY_PATH = "dev/src/release/package.rs"
@@ -62,9 +62,17 @@ ARCHIVED_COMPATIBLE_PULLS = {
 }
 
 
-def package_names():
-    inventory = Path(INVENTORY_PATH).read_text(encoding="utf-8")
-    return {current_package_name(name) for name in parse_package_versions(inventory)}
+def package_versions(ref=None):
+    if ref:
+        from release_lifecycle import command
+
+        inventory = command("git", "show", f"{ref}:{INVENTORY_PATH}")
+    else:
+        inventory = Path(INVENTORY_PATH).read_text(encoding="utf-8")
+    return {
+        current_package_name(name): version
+        for name, version in parse_package_versions(inventory).items()
+    }
 
 
 def parse_version(value):
@@ -85,17 +93,6 @@ def next_incompatible_version(version):
 
 def format_version(version):
     return ".".join(str(part) for part in version)
-
-
-def configured_core_version(ref=None):
-    if ref:
-        from release_lifecycle import command
-
-        inventory = command("git", "show", f"{ref}:{INVENTORY_PATH}")
-    else:
-        inventory = Path(INVENTORY_PATH).read_text(encoding="utf-8")
-    versions = parse_package_versions(inventory)
-    return versions[rust_package(versions)]
 
 
 def core_breaking_allowed(configured, baseline):
@@ -267,13 +264,13 @@ def prepare(baseline, source):
 
     path = Path(PLAN_PATH)
     source = command("git", "rev-parse", f"{source}^{{commit}}")
-    packages = package_names()
-    if path.exists():
-        plan = json.loads(path.read_text(encoding="utf-8"))
-        if (plan["baseline"], plan["source"]) != (baseline, source):
-            plan = collect_plan(baseline, source, packages)
-    else:
-        plan = collect_plan(baseline, source, packages)
+    current = package_versions()
+    packages = set(current)
+    plan = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+    if plan is None or (plan["baseline"], plan["source"]) != (baseline, source):
+        # Removed packages still need migration notes for this release range.
+        allowed = packages | package_versions(baseline).keys()
+        plan = collect_plan(baseline, source, allowed)
     breaking = set()
     for pull in plan["pulls"]:
         if pull["breaking"]:
@@ -282,7 +279,7 @@ def prepare(baseline, source):
                 raise ValueError("duplicate affected packages in frozen plan")
             breaking.update(packages.intersection(names))
     if "rust" in breaking:
-        ensure_core_breaking_allowed(configured_core_version(), baseline)
+        ensure_core_breaking_allowed(current["rust"], baseline)
     with tempfile.TemporaryDirectory(prefix="opendal-release-plan-") as directory:
         report = Path(directory) / "versions.json"
         args = [
@@ -426,13 +423,14 @@ def semver_targets(base_ref, baseline=None, pull=None):
             "need_wasm": False,
         }
 
-    configured = configured_core_version(base_ref)
+    base = package_versions(base_ref)
+    configured = base["rust"]
     resolved_baseline = resolve_baseline(baseline)
     allowed = core_breaking_allowed(configured, resolved_baseline)
     core_declared = False
     if pull is not None:
         try:
-            declaration = breaking_declaration(pull, package_names())
+            declaration = breaking_declaration(pull, package_versions().keys() | base.keys())
         except ValueError:
             declaration = None
         core_declared = bool(declaration and "rust" in declaration["packages"])
@@ -548,10 +546,12 @@ def run_semver(base_ref, packages, allowed=False, core_declared=False):
 
 
 def check_pull(pull, baseline=None, base_ref=None):
-    declaration = breaking_declaration(pull, package_names())
+    current = package_versions()
+    base = package_versions(base_ref) if base_ref else current
+    declaration = breaking_declaration(pull, current.keys() | base.keys())
     if declaration and "rust" in declaration["packages"]:
         resolved_baseline = resolve_baseline(baseline)
-        configured = configured_core_version(base_ref)
+        configured = base["rust"]
         print(
             f"Core breaking window uses final release {resolved_baseline} and configured core {configured}.",
             flush=True,

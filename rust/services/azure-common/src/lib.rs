@@ -321,7 +321,8 @@ fn censor_sas_uri(uri: &Uri) -> String {
         // There is a large set of query parameters specified for SAS URIs.
         // Some of them may be useful to an attacker, but the most important part is the signature.
         // Without a signature, an attacker will not be able to replay the request.
-        // For now, just remove the signature.
+        // For now, just remove the signature. Query parameter names are
+        // case-insensitive, so match `sig` regardless of casing.
         //
         // https://learn.microsoft.com/en-us/rest/api/storageservices/create-account-sas
         // https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas
@@ -330,11 +331,20 @@ fn censor_sas_uri(uri: &Uri) -> String {
         let path = uri.path();
         let new_query: String = query
             .split("&")
-            .filter(|p| !p.starts_with("sig="))
+            .filter(|p| {
+                p.split_once('=')
+                    .map(|(k, _)| !k.eq_ignore_ascii_case("sig"))
+                    .unwrap_or(true)
+            })
             .collect::<Vec<_>>()
             .join("&");
         let mut parts = uri.clone().into_parts();
-        parts.path_and_query = Some(format!("{path}?{new_query}").try_into().unwrap());
+        let path_and_query = if new_query.is_empty() {
+            path.to_string()
+        } else {
+            format!("{path}?{new_query}")
+        };
+        parts.path_and_query = Some(path_and_query.try_into().unwrap());
         Uri::from_parts(parts).unwrap().to_string()
     } else {
         uri.to_string()
@@ -636,6 +646,22 @@ mod tests {
             .parse()
             .unwrap();
         let expected = "https://foo.bar/path?foo=foo&bar=bar";
+        assert_eq!(censor_sas_uri(&uri), expected);
+    }
+
+    #[test]
+    fn test_azure_uri_context_removes_case_insensitive_sig() {
+        let uri: Uri = "https://foo.bar/path?SIG=SENSITIVE&foo=foo"
+            .parse()
+            .unwrap();
+        let expected = "https://foo.bar/path?foo=foo";
+        assert_eq!(censor_sas_uri(&uri), expected);
+    }
+
+    #[test]
+    fn test_azure_uri_context_drops_empty_query() {
+        let uri: Uri = "https://foo.bar/path?sig=SENSITIVE".parse().unwrap();
+        let expected = "https://foo.bar/path";
         assert_eq!(censor_sas_uri(&uri), expected);
     }
 }

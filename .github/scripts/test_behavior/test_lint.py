@@ -207,6 +207,48 @@ func testCase() {
             )],
         )
 
+    def test_ruby_guards(self):
+        source = '''
+# OPENDAL_TEST_COMMENT
+test "read data" do
+  return if @op.info.scheme == "fs" || SERVICE == "memory"
+  next if service_is?("s3") || s3? || ENV.fetch("OPENDAL_S3_PROVIDER")
+  sleep(1) until visible?
+  wait_for_listing if uses_s3?
+end
+
+def service_is?(name)
+  current_service == name
+end
+
+test "portable" do
+  skip("Not supported") unless @op.capability.read
+  assert_equal "scheme", @op.read("service")
+end
+'''
+        self.assertCountEqual(
+            lint.ruby_sites(source),
+            [("test_read_data", kind) for kind in (
+                "return", "scheme", "SERVICE", "next", "service_is?", "s3?",
+                "ENV", "OPENDAL_S3_PROVIDER", "sleep", "wait_for_listing", "uses_s3?",
+            )] + [("service_is?", "current_service")],
+        )
+
+    def test_ruby_environment_reads(self):
+        source = '''
+test "ENV controls" do
+  skip "slow on CI" if ENV["CI"]
+  skip if ENV.fetch("SKIP_FLAKY", "false") == "true"
+end
+
+test "portable" do
+  # ENV.fetch("CI")
+  skip("Not supported") unless @op.capability.read
+  assert_equal 'ENV["CI"]', @op.read("ENV")
+end
+'''
+        self.assertEqual(list(lint.ruby_sites(source)), [("test_ENV_controls", "ENV")] * 2)
+
     def test_multiline_guards(self):
         source = '''
         fn case() {

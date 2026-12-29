@@ -149,6 +149,15 @@ public sealed class WriteOptions : IOptions<OpenDALWriteOptions>
     /// <seealso cref="Capability.WriteMultiMaxSize"/>
     public long? Chunk { get; init; }
 
+    /// <summary>
+    /// Request native checksum verification for this write.
+    /// </summary>
+    /// <remarks>
+    /// The default is <see langword="null"/>. Unsupported requests fail before I/O with <see cref="ErrorCode.Unsupported"/>. The write result includes <see cref="Metadata.Checksum"/> when the service verifies a full-file digest.
+    /// </remarks>
+    /// <seealso cref="Capability.WriteWithChecksum"/>
+    public WriteChecksum? Checksum { get; init; }
+
     void IOptions<OpenDALWriteOptions>.Validate()
     {
         OptionValidators.RequireNullableGreaterThanZero(Expires?.Ticks, nameof(Expires));
@@ -183,6 +192,7 @@ public sealed class WriteOptions : IOptions<OpenDALWriteOptions>
             native.ChunkHasValue = 1;
             native.Chunk = (nuint)chunk;
         }
+        Checksum?.WriteTo(ref native, ref writer);
         return native;
     }
 }
@@ -215,4 +225,8 @@ internal struct OpenDALWriteOptions
     public nuint Concurrent;
     public byte ChunkHasValue;
     public nuint Chunk;
+    public byte ChecksumKind;
+    public IntPtr ChecksumAlgorithm;
+    public IntPtr ChecksumValue;
+    public nuint ChecksumLen;
 }

@@ -258,6 +258,10 @@ pub struct OpendalWriteOptions {
     pub concurrent: usize,
     pub chunk_has_value: u8,
     pub chunk: usize,
+    pub checksum_kind: u8,
+    pub checksum_algorithm: *const c_char,
+    pub checksum_value: *const u8,
+    pub checksum_len: usize,
 }
 
 impl NativeOptions for OpendalWriteOptions {
@@ -302,6 +306,7 @@ impl NativeOptions for OpendalWriteOptions {
             validate_positive_integer(self.chunk, "write chunk")?;
             options.chunk = Some(self.chunk);
         }
+        options.checksum = crate::checksum::write_checksum(self)?;
 
         Ok(options)
     }
@@ -333,6 +338,10 @@ impl Default for OpendalWriteOptions {
             concurrent: 1,
             chunk_has_value: 0,
             chunk: 0,
+            checksum_kind: 0,
+            checksum_algorithm: std::ptr::null(),
+            checksum_value: std::ptr::null(),
+            checksum_len: 0,
         }
     }
 }

@@ -47,7 +47,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::capability;
-use super::checksum;
+use super::checksum::{self, WriteChecksumForm};
 use super::core_options::{self, OptionField, OptionKind, OptionsStruct};
 use super::metadata::{self, MetadataKind};
 use super::parser::{Config, ConfigType, Services, sorted_services};
@@ -217,6 +217,7 @@ const EXPOSED_OPTIONS: &[(&str, &str)] = &[
 
 pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
     generate_capability(&workspace_dir)?;
+    generate_checksum(&workspace_dir)?;
     generate_metadata(&workspace_dir)?;
     generate_options(&workspace_dir)?;
     generate_service_configs(&workspace_dir, services)
@@ -278,9 +279,6 @@ fn generate_capability(workspace_dir: &Path) -> Result<()> {
 
 fn generate_metadata(workspace_dir: &Path) -> Result<()> {
     let source = workspace_dir.join("rust/core/src/types/metadata.rs");
-    let checksum_source =
-        fs::read_to_string(workspace_dir.join("rust/core/src/types/checksum.rs"))?;
-    checksum::check_checksum_variants(&checksum_source)?;
     let fields: Vec<MetadataField> = metadata::parse_accessors(&source)?
         .into_iter()
         .map(metadata_accessor)
@@ -315,18 +313,47 @@ fn generate_metadata(workspace_dir: &Path) -> Result<()> {
         write_rendered(&workspace_dir.join(relative), rendered)?;
     }
 
-    env.add_template_owned(
-        "checksum_rs",
-        include_str!("dotnet/checksum_rs.j2").replace("\r\n", "\n"),
-    )?;
-    let rendered = env.get_template("checksum_rs")?.render(context! {
-        algorithms => Serde(checksum::CHECKSUM_ALGORITHMS),
-    })?;
-    write_rendered(
-        &workspace_dir.join("bindings/dotnet/src/checksum.rs"),
-        rendered,
-    )?;
+    Ok(())
+}
 
+fn generate_checksum(workspace_dir: &Path) -> Result<()> {
+    checksum::check_checksum_variants(&fs::read_to_string(
+        workspace_dir.join("rust/core/src/types/checksum.rs"),
+    )?)?;
+
+    // Zero is the default (no request) in both options mirrors.
+    let mut intents = std::collections::BTreeMap::new();
+    for &(variant, form) in checksum::WRITE_CHECKSUMS {
+        let (name, tag) = match form {
+            WriteChecksumForm::Name("any") => ("any", 1),
+            WriteChecksumForm::Algorithm => ("algorithm", 2),
+            WriteChecksumForm::Digest => ("expected", 3),
+            WriteChecksumForm::Deferred => continue,
+            WriteChecksumForm::Name(name) => bail!("unmapped .NET write checksum intent: {name}"),
+        };
+        if intents.insert(name, context! { tag, variant }).is_some() {
+            bail!("duplicate .NET write checksum intent: {name}");
+        }
+    }
+    let mut env = Environment::new();
+    env.set_undefined_behavior(minijinja::UndefinedBehavior::Strict);
+    let context = context! {
+        algorithms => Serde(checksum::CHECKSUM_ALGORITHMS),
+        intents,
+    };
+    for (template, path) in [
+        (
+            include_str!("dotnet/checksum_rs.j2"),
+            "bindings/dotnet/src/checksum.rs",
+        ),
+        (
+            include_str!("dotnet/write_checksum_cs.j2"),
+            "bindings/dotnet/OpenDAL/Options/WriteChecksum.cs",
+        ),
+    ] {
+        let rendered = env.render_str(&template.replace("\r\n", "\n"), &context)?;
+        write_rendered(&workspace_dir.join(path), rendered)?;
+    }
     Ok(())
 }
 
@@ -588,7 +615,7 @@ fn generate_options(workspace_dir: &Path) -> Result<()> {
         let Some(options) = structs.iter().find(|s| s.name == *name) else {
             bail!("options struct {name} not found in {}", source.display());
         };
-        classes.push(options_class(options, operation));
+        classes.push(options_class(options, operation)?);
     }
 
     let mut env = Environment::new();
@@ -630,7 +657,7 @@ fn generate_options(workspace_dir: &Path) -> Result<()> {
 ///
 /// Counts (`usize` and `Option<usize>`) must be positive, matching every
 /// count core exposes today.
-fn options_class(options: &OptionsStruct, operation: &str) -> OptionsClass {
+fn options_class(options: &OptionsStruct, operation: &str) -> Result<OptionsClass> {
     let ctx = DocContext {
         fields: &options.fields,
     };
@@ -641,6 +668,17 @@ fn options_class(options: &OptionsStruct, operation: &str) -> OptionsClass {
     let mut cs_writes = Vec::new();
     let mut rs_convert = Vec::new();
 
+    let part = |name: &str, rs_type: &str, cs_type: &str| OptionPart {
+        name: name.to_string(),
+        pascal: heck::AsUpperCamelCase(name).to_string(),
+        rs_type: rs_type.to_string(),
+        cs_type: cs_type.to_string(),
+        rs_default: if rs_type.starts_with('*') {
+            "std::ptr::null()".to_string()
+        } else {
+            "0".to_string()
+        },
+    };
     for f in &options.fields {
         let key = f.name.as_str();
         let pascal = heck::AsUpperCamelCase(key).to_string();
@@ -652,17 +690,6 @@ fn options_class(options: &OptionsStruct, operation: &str) -> OptionsClass {
             summary: ctx.summary(&f.doc),
             remarks: None,
             see_also: capability_refs(&f.doc),
-        };
-        let part = |name: &str, rs_type: &str, cs_type: &str| OptionPart {
-            name: name.to_string(),
-            pascal: heck::AsUpperCamelCase(name).to_string(),
-            rs_type: rs_type.to_string(),
-            cs_type: cs_type.to_string(),
-            rs_default: if rs_type.starts_with('*') {
-                "std::ptr::null()".to_string()
-            } else {
-                "0".to_string()
-            },
         };
         let has_value = format!("{key}_has_value");
 
@@ -853,12 +880,39 @@ fn options_class(options: &OptionsStruct, operation: &str) -> OptionsClass {
         }
     }
 
+    // Append the binding-specific fields to preserve the existing field offsets.
+    if options.name == "WriteOptions" {
+        let Some(field) = options.unmirrored.iter().find(|f| f.name == "checksum") else {
+            bail!("missing core WriteOptions::checksum for the .NET binding");
+        };
+        properties.push(OptionProperty {
+            pascal: "Checksum".to_string(),
+            cs_type: "WriteChecksum?".to_string(),
+            initializer: String::new(),
+            summary: ctx.summary(&field.doc),
+            remarks: Some(
+                "The default is <see langword=\"null\"/>. Unsupported requests fail before I/O with \
+                 <see cref=\"ErrorCode.Unsupported\"/>. The write result includes \
+                 <see cref=\"Metadata.Checksum\"/> when the service verifies a full-file digest.",
+            ),
+            see_also: capability_refs(&field.doc),
+        });
+        parts.extend([
+            part("checksum_kind", "u8", "byte"),
+            part("checksum_algorithm", "*const c_char", "IntPtr"),
+            part("checksum_value", "*const u8", "IntPtr"),
+            part("checksum_len", "usize", "nuint"),
+        ]);
+        cs_writes.push("Checksum?.WriteTo(ref native, ref writer);".to_string());
+        rs_convert.push("options.checksum = crate::checksum::write_checksum(self)?;".to_string());
+    }
+
     let summary = match ctx.summary(&options.doc) {
         s if s.is_empty() => format!("Options for {operation} operations."),
         s => s,
     };
 
-    OptionsClass {
+    Ok(OptionsClass {
         name: options.name.clone(),
         operation: operation.to_string(),
         summary,
@@ -867,7 +921,7 @@ fn options_class(options: &OptionsStruct, operation: &str) -> OptionsClass {
         parts,
         cs_writes,
         rs_convert,
-    }
+    })
 }
 
 /// Renders rustdoc of one options struct as C# XML doc text.
@@ -1184,6 +1238,28 @@ fn write_rendered(output: &std::path::Path, mut rendered: String) -> Result<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn write_checksum_extends_the_options_abi() {
+        let source = crate::workspace_dir().join("rust/core/src/types/options.rs");
+        let mut options = core_options::parse(&source)
+            .unwrap()
+            .into_iter()
+            .find(|options| options.name == "WriteOptions")
+            .unwrap();
+        let class = options_class(&options, "write").unwrap();
+        let fields: Vec<_> = class.parts.iter().map(|part| part.name.as_str()).collect();
+        assert!(fields.ends_with(&[
+            "chunk",
+            "checksum_kind",
+            "checksum_algorithm",
+            "checksum_value",
+            "checksum_len",
+        ]));
+
+        options.unmirrored.retain(|field| field.name != "checksum");
+        assert!(options_class(&options, "write").is_err());
+    }
 
     #[test]
     fn test_options_doc_inline() {

@@ -119,6 +119,36 @@ void test_portable(opendal_test_context* ctx) {
             )],
         )
 
+    def test_dotnet_guards(self):
+        source = '''
+public async Task Shared()
+{
+    if (IsService("gcs") || Op.Info.Scheme == "fs" || IsMemory()) return;
+    if (Environment.GetEnvironmentVariable("OPENDAL_S3_PROVIDER") != null)
+        await Task.Delay(100);
+    Thread.Sleep(10);
+    while (!Op.Exists(path)) await Task.Yield();
+    WaitForVisibility();
+    var value = Op.Info.Name;
+    BehaviorSetup.Value(key);
+}
+private Task Helper() { return Task.CompletedTask; }
+public void Portable()
+{
+    // IsService("memory") and OPENDAL_TEST are forbidden.
+    Require(c => c.Read && c.Write);
+    Assert.SkipUnless(Op.Info.Hints.DirStat, "requires directory stat");
+    Assert.Equal(ErrorCode.NotFound, error.Code);
+}
+'''
+        self.assertEqual(list(lint.dotnet_sites(source)), [
+            ("Shared", kind) for kind in (
+                "IsService", '"gcs"', "Scheme", '"fs"', "IsMemory", "return;",
+                "GetEnvironmentVariable", "OPENDAL_S3_PROVIDER", "Delay", "Sleep",
+                "Task.Yield", "WaitForVisibility", "Info.Name", "BehaviorSetup.Value",
+            )
+        ] + [("Helper", "returnTask.CompletedTask;")])
+
     def test_python_guards(self):
         source = '''
 # OPENDAL_TEST_COMMENT

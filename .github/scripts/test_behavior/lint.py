@@ -296,6 +296,43 @@ def check_ruby_suite():
     yield from check_sites(suite, ALLOWLIST.with_name("ruby-allowlist.txt"), suite.rglob("*.rb"), ruby_sites)
 
 
+DOTNET_SITE = re.compile(
+    r"\b(?:public|private|protected|internal)\s+(?:static\s+)?(?:async\s+)?"
+    r"[\w.<>?\[\]]+\s+(?P<method>\w+)\s*\("
+    r"|\bOPENDAL_\w+"
+    r"|\b(?:Scheme|ServiceName|BehaviorSetup\s*\.\s*Value|Info\s*\.\s*Name|GetEnvironmentVariables?|Sleep|Delay|SpinUntil)\b"
+    r"|\b(?:Is|Uses|For|Get|Has)(?:Service|Scheme|Memory|Fs|Gcs|S3|Azure|Backend|Provider)\w*\b"
+    r"|\b(?:Task|Thread)\s*\.\s*Yield\s*(?=\()"
+    r"|\b(?:Poll|WaitFor|RetryUntil)\w*\s*(?=\()"
+    r"|\breturn\s*(?:;|(?:Value)?Task\s*\.\s*CompletedTask\s*;)"
+    r"|\bnew\s+Operator\s*(?=\()"
+    r'|"(?:memory|fs|gcs|s3|azblob|oss|cos|b2|tos)"',
+    re.IGNORECASE,
+)
+
+
+def dotnet_sites(source):
+    method = "<module>"
+    source = re.sub(
+        r'("(?:\\.|[^"\\])*")|//[^\n]*|/\*.*?\*/',
+        lambda match: match[1] or " ",
+        source,
+        flags=re.S,
+    )
+    for match in DOTNET_SITE.finditer(source):
+        if match["method"]:
+            method = match["method"]
+        else:
+            yield method, re.sub(r"\s+", "", match[0])
+
+
+def check_dotnet_suite():
+    suite = Path("bindings/dotnet/OpenDAL.Tests/Behavior")
+    setup = {suite / "BehaviorOperatorFixture.cs", suite / "BehaviorSetup.cs"}
+    paths = (path for path in suite.rglob("*.cs") if path not in setup)
+    yield from check_sites(suite, ALLOWLIST.with_name("dotnet-allowlist.txt"), paths, dotnet_sites)
+
+
 def check_suite():
     yield from check_sites(SUITE, ALLOWLIST, SUITE.rglob("*.rs"), sites)
 
@@ -355,7 +392,7 @@ def check_setup(lines):
 
 
 def main():
-    errors = [*check_suite(), *check_python_suite(), *check_java_suite(), *check_go_suite(), *check_c_suite(), *check_cpp_suite(), *check_ruby_suite()]
+    errors = [*check_suite(), *check_python_suite(), *check_java_suite(), *check_go_suite(), *check_c_suite(), *check_cpp_suite(), *check_ruby_suite(), *check_dotnet_suite()]
     for name, harness in sorted(DISPATCHERS.items()):
         for path in (ACTIONS / name).glob("action.y*ml"):
             for error in check_dispatch(path.read_text().splitlines(), harness):

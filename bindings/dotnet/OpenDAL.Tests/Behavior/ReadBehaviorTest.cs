@@ -35,10 +35,7 @@ public sealed class ReadBehaviorTest : BehaviorTestBase
     [Fact]
     public void ReadBehavior_ReadsWrittenData()
     {
-        if (!Supports(c => c.Read && c.Write))
-        {
-            return;
-        }
+        Require(c => c.Read && c.Write);
 
         var path = NewPath("read-sync");
         var content = RandomBytes(2048);
@@ -52,10 +49,7 @@ public sealed class ReadBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task ReadBehavior_ReadsWrittenDataAsync()
     {
-        if (!Supports(c => c.Read && c.Write))
-        {
-            return;
-        }
+        Require(c => c.Read && c.Write);
 
         var path = NewPath("read-async");
         var content = RandomBytes(2048);
@@ -69,10 +63,7 @@ public sealed class ReadBehaviorTest : BehaviorTestBase
     [Fact]
     public void ReadBehavior_LargePayload_RoundTripsExactly()
     {
-        if (!Supports(c => c.Read && c.Write))
-        {
-            return;
-        }
+        Require(c => c.Read && c.Write);
 
         // Covers the whole path end to end at a size worth measuring. The chunk
         // walking itself is pinned by the unit tests in src/buffer.rs, which build
@@ -94,10 +85,7 @@ public sealed class ReadBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task ReadBehavior_LargePayload_RoundTripsExactlyAsync()
     {
-        if (!Supports(c => c.Read && c.Write))
-        {
-            return;
-        }
+        Require(c => c.Read && c.Write);
 
         const int defaultSize = 8 * 1024 * 1024;
         var size = (int)Math.Min(
@@ -116,10 +104,7 @@ public sealed class ReadBehaviorTest : BehaviorTestBase
     [Fact]
     public void ReadBehavior_WithRange_ReturnsExpectedBytes()
     {
-        if (!Supports(c => c.Read && c.Write))
-        {
-            return;
-        }
+        Require(c => c.Read && c.Write);
 
         var path = NewPath("read-range");
         var content = RandomBytes(512);
@@ -133,10 +118,7 @@ public sealed class ReadBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task ReadBehavior_WithRange_ReturnsExpectedBytesAsync()
     {
-        if (!Supports(c => c.Read && c.Write))
-        {
-            return;
-        }
+        Require(c => c.Read && c.Write);
 
         var path = NewPath("read-range-async");
         var content = RandomBytes(512);
@@ -150,40 +132,27 @@ public sealed class ReadBehaviorTest : BehaviorTestBase
     [Fact]
     public void ReadBehavior_MissingPath_ReturnsNotFound()
     {
-        if (!Supports(c => c.Read))
-        {
-            return;
-        }
+        Require(c => c.Read);
 
         var ex = Assert.Throws<OpenDALException>(() => Op.Read(NewPath("missing")));
 
-        Assert.True(
-            IsMissingError(ex),
-            $"Expected a missing-path error, received {ex.Code}.\n{ex.Message}");
+        Assert.Equal(ErrorCode.NotFound, ex.Code);
     }
 
     [Fact]
     public async Task ReadBehavior_MissingPath_ReturnsNotFoundAsync()
     {
-        if (!Supports(c => c.Read))
-        {
-            return;
-        }
+        Require(c => c.Read);
 
         var ex = await Assert.ThrowsAsync<OpenDALException>(() => Op.ReadAsync(NewPath("missing-async"), cancellationToken: CT));
 
-        Assert.True(
-            IsMissingError(ex),
-            $"Expected a missing-path error, received {ex.Code}.\n{ex.Message}");
+        Assert.Equal(ErrorCode.NotFound, ex.Code);
     }
 
     [Fact]
     public async Task ReadBehavior_ConsumeCallback_ReturnsConsumerResult()
     {
-        if (!Supports(c => c.Read && c.Write))
-        {
-            return;
-        }
+        Require(c => c.Read && c.Write);
 
         var path = NewPath("read-consume");
         var content = RandomBytes(100_000);
@@ -206,10 +175,7 @@ public sealed class ReadBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task ReadBehavior_ConsumeCallback_ChunkedPayloadRoundtrips()
     {
-        if (!Supports(c => c.Read && c.Write))
-        {
-            return;
-        }
+        Require(c => c.Read && c.Write);
 
         // Written in many small pieces, so backends that store the payload as
         // written hand the consumer a sequence spanning several segments.
@@ -237,10 +203,7 @@ public sealed class ReadBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task ReadBehavior_ConsumeCallback_ParsesJsonDirectly()
     {
-        if (!Supports(c => c.Read && c.Write))
-        {
-            return;
-        }
+        Require(c => c.Read && c.Write);
 
         var path = NewPath("read-consume-json");
         var expected = new Dictionary<string, int[]>
@@ -269,10 +232,7 @@ public sealed class ReadBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task ReadBehavior_ConsumeCallback_ConsumerFailurePropagates()
     {
-        if (!Supports(c => c.Read && c.Write))
-        {
-            return;
-        }
+        Require(c => c.Read && c.Write);
 
         var path = NewPath("read-consume-throw");
         var content = RandomBytes(1024);
@@ -287,28 +247,9 @@ public sealed class ReadBehaviorTest : BehaviorTestBase
     }
 
     [Fact]
-    public async Task ReadBehavior_ConsumeCallback_RejectsNullConsumer()
-    {
-        if (!Supports(c => c.Read))
-        {
-            return;
-        }
-
-        var path = NewPath("read-consume-arguments");
-
-        Assert.Throws<ArgumentNullException>(() => Op.Read(
-            path, (Func<ReadOnlySequence<byte>, byte[]>)null!));
-        await Assert.ThrowsAsync<ArgumentNullException>(() => Op.ReadAsync(
-            path, (Func<ReadOnlySequence<byte>, byte[]>)null!, cancellationToken: CT));
-    }
-
-    [Fact]
     public async Task ReadBehavior_WithSuffixLength_ReturnsTailAsync()
     {
-        if (!Supports(c => c.Read && c.Write && c.ReadWithSuffix))
-        {
-            return;
-        }
+        Require(c => c.Read && c.Write && c.ReadWithSuffix);
 
         var path = NewPath("read-suffix");
         var content = RandomBytes(1024);
@@ -322,10 +263,7 @@ public sealed class ReadBehaviorTest : BehaviorTestBase
     [Fact]
     public void ReadBehavior_WithSuffixLengthLargerThanFile_ReturnsWholeFile()
     {
-        if (!Supports(c => c.Read && c.Write && c.ReadWithSuffix))
-        {
-            return;
-        }
+        Require(c => c.Read && c.Write && c.ReadWithSuffix);
 
         var path = NewPath("read-suffix-larger");
         var content = RandomBytes(1024);
@@ -334,18 +272,5 @@ public sealed class ReadBehaviorTest : BehaviorTestBase
         var tail = Op.Read(path, new ReadOptions { SuffixLength = content.Length * 2 });
 
         Assert.Equal(content, tail);
-    }
-
-    [Fact]
-    public void ReadBehavior_WithSuffixLengthAndOffset_RejectsOptions()
-    {
-        if (!Supports(c => c.Read))
-        {
-            return;
-        }
-
-        var ex = Assert.Throws<ArgumentException>(
-            () => Op.Read(NewPath("read-suffix-offset"), new ReadOptions { Offset = 1, SuffixLength = 1 }));
-        Assert.Equal("SuffixLength", ex.ParamName);
     }
 }

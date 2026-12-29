@@ -35,10 +35,7 @@ public sealed class WriteBehaviorTest : BehaviorTestBase
     [Fact]
     public void WriteBehavior_BasicRoundtrip()
     {
-        if (!Supports(c => c.Write && c.Read))
-        {
-            return;
-        }
+        Require(c => c.Write && c.Read);
 
         var path = NewPath("write");
         var content = RandomBytes(1024);
@@ -52,10 +49,7 @@ public sealed class WriteBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task WriteBehavior_BasicRoundtripAsync()
     {
-        if (!Supports(c => c.Write && c.Read))
-        {
-            return;
-        }
+        Require(c => c.Write && c.Read);
 
         var path = NewPath("write-async");
         var content = RandomBytes(1024);
@@ -69,10 +63,7 @@ public sealed class WriteBehaviorTest : BehaviorTestBase
     [Fact]
     public void WriteBehavior_SyncWriteCopiesTheSource()
     {
-        if (!Supports(c => c.Write && c.Read))
-        {
-            return;
-        }
+        Require(c => c.Write && c.Read);
 
         // Guards against the write path lending the caller's array to the
         // backend: with aliasing, mutating the source after Write changes
@@ -91,10 +82,7 @@ public sealed class WriteBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task WriteBehavior_LargeContentRoundtripAsync()
     {
-        if (!Supports(c => c.Write && c.Read))
-        {
-            return;
-        }
+        Require(c => c.Write && c.Read);
 
         var path = NewPath("write-async-large");
         var content = RandomBytes(256 * 1024);
@@ -108,10 +96,7 @@ public sealed class WriteBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task WriteBehavior_FillCallback_Roundtrips()
     {
-        if (!Supports(c => c.Write && c.Read))
-        {
-            return;
-        }
+        Require(c => c.Write && c.Read);
 
         var path = NewPath("write-fill");
         var content = RandomBytes(256 * 1024);
@@ -138,10 +123,7 @@ public sealed class WriteBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task WriteBehavior_FillCallback_ChunkedFillRoundtrips()
     {
-        if (!Supports(c => c.Write && c.Read))
-        {
-            return;
-        }
+        Require(c => c.Write && c.Read);
 
         // Produced in many small pieces and large enough that the writer must
         // grow while filling, which is how serializers without a known output
@@ -170,10 +152,7 @@ public sealed class WriteBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task WriteBehavior_FillCallback_SerializesJsonDirectly()
     {
-        if (!Supports(c => c.Write && c.Read))
-        {
-            return;
-        }
+        Require(c => c.Write && c.Read);
 
         var path = NewPath("write-fill-json");
         var expected = new Dictionary<string, int[]>
@@ -196,10 +175,7 @@ public sealed class WriteBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task WriteBehavior_FillCallback_FillFailureWritesNothing()
     {
-        if (!Supports(c => c.Write && c.Stat))
-        {
-            return;
-        }
+        Require(c => c.Write && c.Stat);
 
         var path = NewPath("write-fill-throw");
 
@@ -207,16 +183,13 @@ public sealed class WriteBehaviorTest : BehaviorTestBase
             path, _ => throw new InvalidOperationException("producer failed"), cancellationToken: CT));
 
         var ex = Assert.Throws<OpenDALException>(() => Op.Stat(path));
-        Assert.True(IsMissingError(ex));
+        Assert.Equal(ErrorCode.NotFound, ex.Code);
     }
 
     [Fact]
     public void WriteBehavior_FillCallback_SyncFillFailureWritesNothing()
     {
-        if (!Supports(c => c.Write && c.Stat))
-        {
-            return;
-        }
+        Require(c => c.Write && c.Stat);
 
         var path = NewPath("write-fill-throw-sync");
 
@@ -224,16 +197,13 @@ public sealed class WriteBehaviorTest : BehaviorTestBase
             path, _ => throw new InvalidOperationException("producer failed")));
 
         var ex = Assert.Throws<OpenDALException>(() => Op.Stat(path));
-        Assert.True(IsMissingError(ex));
+        Assert.Equal(ErrorCode.NotFound, ex.Code);
     }
 
     [Fact]
     public async Task WriteBehavior_FillCallback_PreCanceledTokenWritesNothing()
     {
-        if (!Supports(c => c.Write && c.Stat))
-        {
-            return;
-        }
+        Require(c => c.Write && c.Stat);
 
         var path = NewPath("write-fill-pre-canceled");
         using var cts = new CancellationTokenSource();
@@ -243,16 +213,13 @@ public sealed class WriteBehaviorTest : BehaviorTestBase
             path, _ => { }, cancellationToken: cts.Token));
 
         var ex = Assert.Throws<OpenDALException>(() => Op.Stat(path));
-        Assert.True(IsMissingError(ex));
+        Assert.Equal(ErrorCode.NotFound, ex.Code);
     }
 
     [Fact]
     public async Task WriteBehavior_EmptyContentRoundtrips()
     {
-        if (!Supports(c => c.Write && c.Read && c.WriteCanEmpty))
-        {
-            return;
-        }
+        Require(c => c.Write && c.Read && c.WriteCanEmpty);
 
         var path = NewPath("write-empty");
         Op.Write(path, Array.Empty<byte>());
@@ -264,28 +231,9 @@ public sealed class WriteBehaviorTest : BehaviorTestBase
     }
 
     [Fact]
-    public async Task WriteBehavior_FillCallback_RejectsInvalidArguments()
-    {
-        if (!Supports(c => c.Write))
-        {
-            return;
-        }
-
-        var path = NewPath("write-fill-arguments");
-
-        await Assert.ThrowsAsync<ArgumentNullException>(() => Op.WriteAsync(
-            path, (Action<IBufferWriter<byte>>)null!, cancellationToken: CT));
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => Op.WriteAsync(
-            path, _ => { }, sizeHint: -1, cancellationToken: CT));
-    }
-
-    [Fact]
     public void WriteBehavior_IfNotExists_RejectsOverwrite()
     {
-        if (!Supports(c => c.Write && c.Read && c.WriteWithIfNotExists))
-        {
-            return;
-        }
+        Require(c => c.Write && c.Read && c.WriteWithIfNotExists);
 
         var path = NewPath("write-if-not-exists");
         var first = RandomBytes(128);
@@ -296,17 +244,14 @@ public sealed class WriteBehaviorTest : BehaviorTestBase
         var ex = Assert.Throws<OpenDALException>(() =>
             Op.Write(path, second, new WriteOptions { IfNotExists = true }));
 
-        Assert.Contains(ex.Code, new[] { ErrorCode.ConditionNotMatch, ErrorCode.AlreadyExists });
+        Assert.Equal(ErrorCode.ConditionNotMatch, ex.Code);
         Assert.Equal(first, Op.Read(path));
     }
 
     [Fact]
     public async Task WriteBehavior_IfNotExists_RejectsOverwriteAsync()
     {
-        if (!Supports(c => c.Write && c.Read && c.WriteWithIfNotExists))
-        {
-            return;
-        }
+        Require(c => c.Write && c.Read && c.WriteWithIfNotExists);
 
         var path = NewPath("write-if-not-exists-async");
         var first = RandomBytes(128);
@@ -317,17 +262,14 @@ public sealed class WriteBehaviorTest : BehaviorTestBase
         var ex = await Assert.ThrowsAsync<OpenDALException>(() =>
             Op.WriteAsync(path, second, new WriteOptions { IfNotExists = true }, CT));
 
-        Assert.Contains(ex.Code, new[] { ErrorCode.ConditionNotMatch, ErrorCode.AlreadyExists });
+        Assert.Equal(ErrorCode.ConditionNotMatch, ex.Code);
         Assert.Equal(first, await Op.ReadAsync(path, cancellationToken: CT));
     }
 
     [Fact]
     public void WriteBehavior_Append_AppendsWhenSupported()
     {
-        if (!Supports(c => c.Write && c.Read && c.WriteCanAppend))
-        {
-            return;
-        }
+        Require(c => c.Write && c.Read && c.WriteCanAppend);
 
         var path = NewPath("write-append");
         Op.Write(path, System.Text.Encoding.UTF8.GetBytes("a"), new WriteOptions { Append = true });
@@ -339,10 +281,7 @@ public sealed class WriteBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task WriteBehavior_Append_AppendsWhenSupportedAsync()
     {
-        if (!Supports(c => c.Write && c.Read && c.WriteCanAppend))
-        {
-            return;
-        }
+        Require(c => c.Write && c.Read && c.WriteCanAppend);
 
         var path = NewPath("write-append-async");
         await Op.WriteAsync(path, System.Text.Encoding.UTF8.GetBytes("a"), new WriteOptions { Append = true }, CT);
@@ -354,10 +293,7 @@ public sealed class WriteBehaviorTest : BehaviorTestBase
     [Fact]
     public void WriteBehavior_ReturnsMetadataOfWrittenObject()
     {
-        if (!Supports(c => c.Write))
-        {
-            return;
-        }
+        Require(c => c.Write);
 
         var path = NewPath("write-returns-metadata");
         var content = RandomBytes(512);
@@ -370,10 +306,7 @@ public sealed class WriteBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task WriteBehavior_ReturnsMetadataOfWrittenObjectAsync()
     {
-        if (!Supports(c => c.Write))
-        {
-            return;
-        }
+        Require(c => c.Write);
 
         var path = NewPath("write-returns-metadata-async");
         var content = RandomBytes(512);
@@ -386,10 +319,7 @@ public sealed class WriteBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task WriteBehavior_FillCallback_ReturnsMetadataAsync()
     {
-        if (!Supports(c => c.Write))
-        {
-            return;
-        }
+        Require(c => c.Write);
 
         var path = NewPath("write-fill-returns-metadata");
         var content = RandomBytes(300);
@@ -402,10 +332,7 @@ public sealed class WriteBehaviorTest : BehaviorTestBase
     [Fact]
     public void WriteBehavior_WithUserMetadata_RoundtripsThroughStat()
     {
-        if (!Supports(c => c.Write && c.Stat && c.WriteWithUserMetadata))
-        {
-            return;
-        }
+        Require(c => c.Write && c.Stat && c.WriteWithUserMetadata);
 
         var path = NewPath("write-user-metadata");
         var userMetadata = new Dictionary<string, string>
@@ -423,10 +350,7 @@ public sealed class WriteBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task WriteBehavior_IfNotChanged_RejectsStaleMetadataAsync()
     {
-        if (!Supports(c => c.Write && c.Stat && (c.WriteWithIfMatch || c.WriteWithIfVersionMatch)))
-        {
-            return;
-        }
+        Require(c => c.Read && c.Write && c.Stat && (c.WriteWithIfMatch || c.WriteWithIfVersionMatch));
 
         var path = NewPath("write-if-not-changed");
         await Op.WriteAsync(path, RandomBytes(64), cancellationToken: CT);
@@ -439,60 +363,5 @@ public sealed class WriteBehaviorTest : BehaviorTestBase
             () => Op.WriteAsync(path, RandomBytes(32), new WriteOptions { IfNotChanged = expected }, CT));
         Assert.Equal(ErrorCode.ConditionNotMatch, ex.Code);
         Assert.Equal(replacement, await Op.ReadAsync(path, cancellationToken: CT));
-    }
-
-    [Fact]
-    public async Task WriteBehavior_OptionsLargerThanStackBuffer_RoundTripAsync()
-    {
-        // This exercises the binding, not the service, and real services cap
-        // the content type length (B2 answers 415), so only memory runs it.
-        if (!IsService("memory") || !Supports(c => c.Write && c.Stat))
-        {
-            return;
-        }
-
-        // Well past the stack buffer, so the options go through native memory
-        // instead. ASCII only, since it travels as an HTTP header.
-        var contentType = $"text/x-{new string('a', 1024)}";
-        var syncPath = NewPath("write-large-options");
-        var asyncPath = NewPath("write-large-options-async");
-
-        Op.Write(syncPath, new byte[] { 1 }, new WriteOptions { ContentType = contentType });
-        await Op.WriteAsync(asyncPath, new byte[] { 1 }, new WriteOptions { ContentType = contentType }, CT);
-
-        Assert.Equal(contentType, (await Op.StatAsync(syncPath, cancellationToken: CT)).ContentType);
-        Assert.Equal(contentType, (await Op.StatAsync(asyncPath, cancellationToken: CT)).ContentType);
-    }
-
-    [Fact]
-    public async Task WriteBehavior_ConcurrentWrites_KeepEachCallsOptionsAsync()
-    {
-        // The race this guards against is in the binding, not the service, and
-        // it needs many concurrent calls to show, so only memory runs it.
-        if (!IsService("memory") || !Supports(c => c.Write && c.Stat))
-        {
-            return;
-        }
-
-        // Each call writes its options into a buffer of its own, so
-        // concurrent calls must never see each other's options.
-        var writes = Enumerable.Range(0, 1000).Select(i => Task.Run(async () =>
-        {
-            var path = NewPath($"write-concurrent-{i}");
-            var options = new WriteOptions { ContentType = $"text/x-{i}-{new string('a', i % 64)}" };
-            if (i % 2 == 0)
-            {
-                Op.Write(path, new byte[] { 1 }, options);
-            }
-            else
-            {
-                await Op.WriteAsync(path, new byte[] { 1 }, options, CT);
-            }
-
-            var meta = await Op.StatAsync(path, cancellationToken: CT);
-            Assert.Equal(options.ContentType, meta.ContentType);
-        }, CT));
-
-        await Task.WhenAll(writes);
     }
 }

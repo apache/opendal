@@ -34,10 +34,7 @@ public sealed class ListBehaviorTest : BehaviorTestBase
     [Fact]
     public void ListBehavior_Check_Succeeds()
     {
-        if (!Supports(c => c.Read && c.Write && c.List))
-        {
-            return;
-        }
+        Require(c => c.Read && c.Write && c.List);
 
         Op.Check();
     }
@@ -45,10 +42,7 @@ public sealed class ListBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task ListBehavior_Check_SucceedsAsync()
     {
-        if (!Supports(c => c.Read && c.Write && c.List))
-        {
-            return;
-        }
+        Require(c => c.Read && c.Write && c.List);
 
         await Op.CheckAsync(CT);
     }
@@ -56,10 +50,7 @@ public sealed class ListBehaviorTest : BehaviorTestBase
     [Fact]
     public void ListBehavior_ListsEntriesUnderPrefix()
     {
-        if (!Supports(c => c.List && c.Write && c.CreateDir))
-        {
-            return;
-        }
+        Require(c => c.List && c.ListWithRecursive && c.Write && c.CreateDir);
 
         var dir = NewPath("list") + "/";
         var a = $"{dir}a.txt";
@@ -78,10 +69,7 @@ public sealed class ListBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task ListBehavior_ListsEntriesUnderPrefixAsync()
     {
-        if (!Supports(c => c.List && c.Write && c.CreateDir))
-        {
-            return;
-        }
+        Require(c => c.List && c.ListWithRecursive && c.Write && c.CreateDir);
 
         var dir = NewPath("list-async") + "/";
         var a = $"{dir}a.txt";
@@ -100,10 +88,7 @@ public sealed class ListBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task ListBehavior_WithLimit_ReturnsAllPagesAsync()
     {
-        if (!Supports(c => c.List && c.ListWithRecursive && c.Write))
-        {
-            return;
-        }
+        Require(c => c.List && c.ListWithRecursive && c.Write);
 
         var dir = NewPath("list-limit") + "/";
         var files = new List<string>();
@@ -124,10 +109,7 @@ public sealed class ListBehaviorTest : BehaviorTestBase
     [Fact]
     public void ListBehavior_WithLimit_ReturnsAllPages()
     {
-        if (!Supports(c => c.List && c.ListWithRecursive && c.Write))
-        {
-            return;
-        }
+        Require(c => c.List && c.ListWithRecursive && c.Write);
 
         var dir = NewPath("list-limit-sync") + "/";
         var files = new List<string>();
@@ -148,10 +130,7 @@ public sealed class ListBehaviorTest : BehaviorTestBase
     [Fact]
     public void ListBehavior_WithVersions_ReportsVersionMetadata()
     {
-        if (!Supports(c => c.List && c.ListWithVersions && c.Write))
-        {
-            return;
-        }
+        Require(c => c.List && c.ListWithVersions && c.Write);
 
         var dir = NewPath("list-versions") + "/";
         var path = $"{dir}file.txt";
@@ -183,10 +162,7 @@ public sealed class ListBehaviorTest : BehaviorTestBase
     [Fact]
     public void ListBehavior_WithDeleted_ReportsDeleteMarker()
     {
-        if (!Supports(c => c.List && c.ListWithDeleted && c.Write && c.Delete))
-        {
-            return;
-        }
+        Require(c => c.List && c.ListWithDeleted && c.Write && c.Delete);
 
         var dir = NewPath("list-deleted") + "/";
         var path = $"{dir}file.txt";
@@ -195,30 +171,44 @@ public sealed class ListBehaviorTest : BehaviorTestBase
         var options = new ListOptions { Deleted = true };
         Assert.Contains(Op.List(dir, options), e => e.Path == path && !e.Metadata.IsDeleted);
 
-        var generation = IsService("gcs") ? Op.Stat(path).Version : null;
-        if (IsService("gcs"))
+        string? generation = null;
+        if (Capability.Stat && Capability.StatWithVersion && Capability.ListWithVersions && Capability.DeleteWithVersion)
         {
+            generation = Op.Stat(path).Version;
             Assert.False(string.IsNullOrEmpty(generation));
         }
+
         Op.Delete(path);
-        if (generation != null && Op.List(path, new ListOptions { Versions = true })
-                .Any(e => e.Path == path && e.Metadata.Version == generation))
+        var separateMarker = false;
+        if (generation != null)
         {
-            Op.Delete(path, new DeleteOptions { Version = generation });
+            var archived = Op.List(path, new ListOptions { Versions = true })
+                .SingleOrDefault(e => e.Path == path && e.Metadata.Version == generation);
+            // A non-current version survives behind a separate current delete marker.
+            // Otherwise delete any archived generation explicitly to observe soft deletion.
+            separateMarker = archived?.Metadata.IsCurrent == false;
+            if (archived != null && !separateMarker)
+            {
+                Op.Delete(path, new DeleteOptions { Version = generation });
+            }
         }
 
-        var entries = Op.List(dir, options);
-        Assert.Contains(entries, e => e.Path == path && e.Metadata.IsDeleted
-            && (generation == null || e.Metadata.Version == generation));
+        var deleted = Op.List(dir, options).Where(e => e.Path == path && e.Metadata.IsDeleted).ToList();
+        Assert.NotEmpty(deleted);
+        if (separateMarker)
+        {
+            Assert.Contains(deleted, e => e.Metadata.IsCurrent == true);
+        }
+        else if (generation != null)
+        {
+            Assert.Contains(deleted, e => e.Metadata.Version == generation);
+        }
     }
 
     [Fact]
     public void ListBehavior_EnumerateEntries_CrossesBatchBoundaries()
     {
-        if (!Supports(c => c.List && c.Write && c.CreateDir))
-        {
-            return;
-        }
+        Require(c => c.List && c.Write && c.CreateDir);
 
         // More files than one native batch holds, so enumeration must fetch
         // several batches.
@@ -244,10 +234,7 @@ public sealed class ListBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task ListBehavior_EnumerateEntriesAsync_ListsRecursively()
     {
-        if (!Supports(c => c.List && c.Write && c.CreateDir))
-        {
-            return;
-        }
+        Require(c => c.List && c.ListWithRecursive && c.Write && c.CreateDir);
 
         var dir = NewPath("enumerate-async") + "/";
         await Op.CreateDirAsync(dir, CT);
@@ -267,10 +254,7 @@ public sealed class ListBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task ListBehavior_EnumerateEntries_StopsEarlyAndRestartsAsync()
     {
-        if (!Supports(c => c.List && c.Write && c.CreateDir))
-        {
-            return;
-        }
+        Require(c => c.List && c.Write && c.CreateDir);
 
         var dir = NewPath("enumerate-early") + "/";
         await Op.CreateDirAsync(dir, CT);
@@ -300,10 +284,7 @@ public sealed class ListBehaviorTest : BehaviorTestBase
     [Fact]
     public async Task ListBehavior_EnumerateEntriesAsync_HonorsCancellation()
     {
-        if (!Supports(c => c.List && c.Write && c.CreateDir))
-        {
-            return;
-        }
+        Require(c => c.List && c.Write && c.CreateDir);
 
         var dir = NewPath("enumerate-cancel") + "/";
         await Op.CreateDirAsync(dir, CT);

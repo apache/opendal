@@ -172,7 +172,7 @@ describe('entrypoint exports parity', () => {
 
   test.each(['mts', 'cts'])('public handle types work in .%s consumers', (extension) => {
     const source = `
-      import { Entry, Operator } from 'opendal'
+      import { Entry, Metadata, Operator } from 'opendal'
       import type { ReadableStream, WritableStream } from 'node:stream/web'
 
       async function consume(op: Operator) {
@@ -208,7 +208,10 @@ describe('entrypoint exports parity', () => {
         await op.presignWrite('file', 60, { checksum })
         // @ts-expect-error presigning requires a precomputed digest
         await op.presignWrite('file', 60, { checksum: 'crc32c' })
-        await (await op.writer('file')).write(bytes)
+        const fileWriter = await op.writer('file')
+        await fileWriter.write(bytes)
+        const committed: Promise<Metadata> = fileWriter.close()
+        await committed
         op.writerSync('file').write(bytes)
         const reader = await op.reader('file')
         await reader.read(bytes)

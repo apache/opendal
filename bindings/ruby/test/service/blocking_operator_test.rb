@@ -21,17 +21,10 @@ require "net/http"
 require "securerandom"
 require "test_helper"
 require "uri"
-
-SERVICE = ENV["OPENDAL_TEST"]
+require_relative "../service_test_case"
 
 module Service
-  class BlockingOperatorTest < ActiveSupport::TestCase
-    setup do
-      config = config_from_env(SERVICE)
-
-      @op = OpenDal::Operator.new(SERVICE, config)
-    end
-
+  class BlockingOperatorTest < TestCase
     test "stat empty path" do
       skip("Not supported") if !@op.capability.stat
 
@@ -232,25 +225,6 @@ module Service
       Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == "https") do |http|
         http.request(request)
       end
-    end
-
-    def config_from_env(service)
-      prefix = "OPENDAL_#{service.upcase}_"
-      config = {}
-      ENV.each do |key, value|
-        if key.start_with?(prefix)
-          config[key[prefix.length..].downcase] = value
-        end
-      end
-
-      disable_random_root = ENV["OPENDAL_DISABLE_RANDOM_ROOT"] == "true"
-      unless disable_random_root
-        root = config.fetch("root", "/")
-        uuid = SecureRandom.uuid
-        config["root"] = "#{root}/#{uuid}/"
-      end
-
-      config
     end
   end
 end

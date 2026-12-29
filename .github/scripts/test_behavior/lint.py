@@ -268,6 +268,34 @@ def check_cpp_suite():
     yield from check_sites(suite, ALLOWLIST.with_name("cpp-allowlist.txt"), paths, cpp_sites)
 
 
+def ruby_sites(source):
+    function = "<module>"
+    tokens = re.compile(
+        r'''\btest\s+['"](?P<test>[^'"]+)['"]|\bdef\s+(?:self\.)?(?P<method>\w+[?!]?)'''
+        r'''|(?P<string>"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?P<comment>\#[^\n]*)'''
+        r"|\b(?:\w+_)?(?:azblob|azdls|azfile|cos|fs|gcs|ghac|http|memory|obs|oss|s3|webdav|webhdfs)\?"
+        r"|\b(?:ENV|OPENDAL_\w+|\w+_SCHEME|SERVICE|SERVICE_NAME"
+        r"|(?:\w+_)?(?:scheme|service|backend)(?:_\w+)?"
+        r"|return|next|break|sleep|retry|(?:poll|wait_for|wait_until|eventually)(?:_\w+)?)\b\??"
+        r"|\bOpenDal::Operator\.new\b"
+    )
+    for match in tokens.finditer(source):
+        if match["test"]:
+            function = "test_" + re.sub(r"\s+", "_", match["test"])
+        elif match["method"]:
+            function = match["method"]
+        elif match["string"]:
+            for key in re.findall(r"\bOPENDAL_\w+", match[0]):
+                yield function, key
+        elif not match["comment"]:
+            yield function, match[0]
+
+
+def check_ruby_suite():
+    suite = Path("bindings/ruby/test/service")
+    yield from check_sites(suite, ALLOWLIST.with_name("ruby-allowlist.txt"), suite.rglob("*.rb"), ruby_sites)
+
+
 def check_suite():
     yield from check_sites(SUITE, ALLOWLIST, SUITE.rglob("*.rs"), sites)
 
@@ -327,7 +355,7 @@ def check_setup(lines):
 
 
 def main():
-    errors = [*check_suite(), *check_python_suite(), *check_java_suite(), *check_go_suite(), *check_c_suite(), *check_cpp_suite()]
+    errors = [*check_suite(), *check_python_suite(), *check_java_suite(), *check_go_suite(), *check_c_suite(), *check_cpp_suite(), *check_ruby_suite()]
     for name, harness in sorted(DISPATCHERS.items()):
         for path in (ACTIONS / name).glob("action.y*ml"):
             for error in check_dispatch(path.read_text().splitlines(), harness):

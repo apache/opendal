@@ -1778,7 +1778,7 @@ impl Writer {
         })
     }
 
-    /// Close this writer.
+    /// Commit the write and return the object's metadata.
     ///
     /// A failed close can leave an unfinished upload, such as an S3 multipart
     /// upload. Call `abort()` to release it.
@@ -1787,16 +1787,17 @@ impl Writer {
     /// ```javascript
     /// const writer = await op.writer("path/to/file");
     /// await writer.write(Buffer.from("hello world"));
-    /// await writer.close();
+    /// const metadata = await writer.close();
+    /// console.log(metadata.contentLength);
     /// ```
-    #[napi(ts_return_type = "Promise<void>")]
-    pub fn close<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, ()>> {
+    #[napi(ts_return_type = "Promise<Metadata>")]
+    pub fn close<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, Metadata>> {
         let inner = self.inner.clone();
         spawn(env, async move {
             let mut inner = inner.lock().await;
             let writer = inner.as_mut().ok_or_else(writer_disposed_error)?;
-            writer.close().await?;
-            Ok(())
+            let metadata = writer.close().await?;
+            Ok(Metadata::new(metadata))
         })
     }
 

@@ -152,6 +152,7 @@ demonstrated problem or meet a concrete use case.
 - Keep [C behavior cases](bindings/c/tests/README.md#setup-skips) portable and report setup and capability skips through the runner.
 - Follow the same portability rules in [Python binding tests](bindings/python/CONTRIBUTING.md#running-tests) and [C++ behavior tests](bindings/cpp/CONTRIBUTING.md#test). Run `just lint-behavior` before submitting changes.
 - Apply the same rules to [Go binding tests](bindings/go/CONTRIBUTING.md#behavior-tests). Report unmet prerequisites with Go test skips and keep local binding checks independent of the selected service.
+- Keep [Ruby service tests](bindings/ruby/CONTRIBUTING.md#service-tests) portable. Only the harness reads setup configuration.
 - Verify a bug before fixing it, and add tests that demonstrate the failure and
   protect the intended behavior when practical.
 - Explain the user-facing, correctness, or maintenance value of the change.

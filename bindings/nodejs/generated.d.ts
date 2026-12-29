@@ -1296,7 +1296,7 @@ export declare class Writer {
    */
   write(content: Uint8Array | string): Promise<void>
   /**
-   * Close this writer.
+   * Commit the write and return the object's metadata.
    *
    * A failed close can leave an unfinished upload, such as an S3 multipart
    * upload. Call `abort()` to release it.
@@ -1305,10 +1305,11 @@ export declare class Writer {
    * ```javascript
    * const writer = await op.writer("path/to/file");
    * await writer.write(Buffer.from("hello world"));
-   * await writer.close();
+   * const metadata = await writer.close();
+   * console.log(metadata.contentLength);
    * ```
    */
-  close(): Promise<void>
+  close(): Promise<Metadata>
   /**
    * Abort an unfinished write and release resources held by the service.
    *

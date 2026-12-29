@@ -985,6 +985,7 @@ impl GcsCore {
         &self,
         path: &str,
         page_token: &str,
+        start_after: Option<&str>,
         args: &OpList,
         soft_deleted: bool,
     ) -> Result<Request<Buffer>> {
@@ -1007,7 +1008,7 @@ impl GcsCore {
             url = url.push("maxResults", &limit.to_string());
         }
         if page_token.is_empty() {
-            if let Some(start_after) = args.start_after() {
+            if let Some(start_after) = start_after {
                 let start_after = build_absolute_path(&self.root, start_after);
                 url = url.push("startOffset", &gcs_percent_encode_path(&start_after));
             }
@@ -1027,10 +1028,12 @@ impl GcsCore {
         ctx: &OperationContext,
         path: &str,
         page_token: &str,
+        start_after: Option<&str>,
         args: &OpList,
         soft_deleted: bool,
     ) -> Result<Response<Buffer>> {
-        let req = self.gcs_build_list_objects_request(path, page_token, args, soft_deleted)?;
+        let req =
+            self.gcs_build_list_objects_request(path, page_token, start_after, args, soft_deleted)?;
         let req = self.sign(ctx, req).await?;
         self.send(ctx, req).await
     }
@@ -1562,9 +1565,9 @@ mod tests {
                     .unwrap(),
                 core.gcs_head_object_request("object", &OpStat::new())
                     .unwrap(),
-                core.gcs_build_list_objects_request("dir/", "", &OpList::new(), false)
+                core.gcs_build_list_objects_request("dir/", "", None, &OpList::new(), false)
                     .unwrap(),
-                core.gcs_build_list_objects_request("dir/", "page+/=", &OpList::new(), true)
+                core.gcs_build_list_objects_request("dir/", "page+/=", None, &OpList::new(), true)
                     .unwrap(),
                 core.gcs_delete_object_request("object", &OpDelete::new())
                     .unwrap(),
@@ -1683,7 +1686,7 @@ mod tests {
     fn test_list_request_defaults() {
         let core = test_core();
         let request = core
-            .gcs_build_list_objects_request("dir/", "", &OpList::default(), false)
+            .gcs_build_list_objects_request("dir/", "", None, &OpList::default(), false)
             .unwrap();
         let query = request.uri().query().unwrap();
         assert!(query.contains(&format!("prefix={}", gcs_percent_encode_path("dir/"))));
@@ -1704,7 +1707,7 @@ mod tests {
         options.start_after = Some("after one/".to_owned());
         let args = OpList::from(options);
         let first = core
-            .gcs_build_list_objects_request("dir/", "", &args, false)
+            .gcs_build_list_objects_request("dir/", "", args.start_after(), &args, false)
             .unwrap();
         let query = first.uri().query().unwrap();
         assert!(query.contains("versions=true"));
@@ -1717,7 +1720,7 @@ mod tests {
         assert!(!query.contains("pageToken="));
 
         let next = core
-            .gcs_build_list_objects_request("dir/", "page+/=", &args, false)
+            .gcs_build_list_objects_request("dir/", "page+/=", args.start_after(), &args, false)
             .unwrap();
         let query = next.uri().query().unwrap();
         assert!(query.contains(&format!("prefix={}", gcs_percent_encode_path("dir/"))));
@@ -2683,6 +2686,7 @@ mod tests {
 
 #[derive(Clone, Copy, Debug)]
 pub struct ErrorContext {
+    redact_list_cursor: bool,
     service_operation: ServiceOperation,
     caller_condition: bool,
     delete_match_condition: bool,
@@ -2693,9 +2697,17 @@ impl ErrorContext {
     pub const fn new(service_operation: ServiceOperation) -> Self {
         Self {
             service_operation,
+            redact_list_cursor: false,
             caller_condition: false,
             delete_match_condition: false,
             internal_condition: false,
+        }
+    }
+
+    pub(super) fn for_list(redact_list_cursor: bool) -> Self {
+        Self {
+            redact_list_cursor,
+            ..Self::new(ServiceOperation("ListObjects"))
         }
     }
 
@@ -2751,7 +2763,7 @@ struct GcsErrorDetail {
 
 /// Parse error response into Error.
 pub fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
-    let (parts, body) = resp.into_parts();
+    let (mut parts, body) = resp.into_parts();
     let bs = body.to_bytes();
 
     let gcs_error = de::from_slice::<GcsErrorResponse>(&bs).ok();
@@ -2826,6 +2838,10 @@ pub fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
     }
 
     let message = match gcs_error {
+        _ if ctx.redact_list_cursor => {
+            parts.extensions.remove::<http::Uri>();
+            "ListObjects failed with a continuation cursor".to_string()
+        }
         Some(gcs_err) => format!("{gcs_err:?}"),
         None => String::from_utf8_lossy(&bs).into_owned(),
     };
@@ -2845,6 +2861,21 @@ pub fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
 #[cfg(test)]
 mod error_tests {
     use super::*;
+
+    #[test]
+    fn list_error_hides_cursor_and_preserves_retryability() {
+        let resp = Response::builder()
+            .status(StatusCode::TOO_MANY_REQUESTS)
+            .extension(http::Uri::from_static(
+                "https://storage.googleapis.com/b/o?pageToken=opaque-marker",
+            ))
+            .body(Buffer::from("Failed to list with opaque-marker"))
+            .unwrap();
+        let err = parse_error(ErrorContext::for_list(true), resp);
+        assert_eq!(err.kind(), ErrorKind::RateLimited);
+        assert!(err.is_temporary());
+        assert!(!format!("{err:?}").contains("opaque-marker"));
+    }
 
     #[test]
     fn test_parse_error_range_not_satisfiable() {

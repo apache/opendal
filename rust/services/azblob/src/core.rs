@@ -589,6 +589,25 @@ impl AzblobCore {
         self.send(ctx, req).await
     }
 
+    pub async fn azblob_get_uncommitted_blocks(
+        &self,
+        ctx: &OperationContext,
+        path: &str,
+    ) -> Result<Response<Buffer>> {
+        let url = QueryPairsWriter::new(&self.build_path_url(path))
+            .push("comp", "blocklist")
+            .push("blocklisttype", "uncommitted")
+            .finish();
+        let req = self
+            .insert_sse_headers(Request::get(&url))
+            .extension(Operation::Write)
+            .extension(ServiceOperation("GetBlockList"))
+            .body(Buffer::new())
+            .map_err(new_request_build_error)?;
+        let req = self.sign(ctx, req).await?;
+        self.send(ctx, req).await
+    }
+
     pub fn azblob_put_block_request(
         &self,
         path: &str,
@@ -1995,14 +2014,19 @@ pub(crate) fn parse_error_with_code(
         }
     }
 
-    // Azure can echo the marker in both the request URI and the error body.
-    let message = if ctx.redact_marker {
-        parts.extensions.remove::<http::Uri>();
-        "ListBlobs failed with a continuation marker".to_string()
-    } else {
-        azblob_error
+    // Block IDs can appear in both the request URI and Azure's error body.
+    let message = match ctx.service_operation.0 {
+        _ if ctx.redact_marker => {
+            parts.extensions.remove::<http::Uri>();
+            "ListBlobs failed with a continuation marker".to_string()
+        }
+        "PutBlock" | "PutBlockList" | "GetBlockList" => {
+            parts.extensions.remove::<http::Uri>();
+            format!("{} failed ({})", ctx.service_operation.0, parts.status)
+        }
+        _ => azblob_error
             .map(|err| format!("{err:?}"))
-            .unwrap_or_else(|| String::from_utf8_lossy(&bs).into_owned())
+            .unwrap_or_else(|| String::from_utf8_lossy(&bs).into_owned()),
     };
 
     let mut err =
@@ -2116,6 +2140,21 @@ fn parse_azblob_error_code(
 #[cfg(test)]
 mod error_tests {
     use super::*;
+
+    #[test]
+    fn block_errors_omit_ids_from_response_and_uri() {
+        let resp = Response::builder()
+            .status(StatusCode::BAD_REQUEST)
+            .extension(http::Uri::from_static(
+                "https://example.com/blob?comp=block&blockid=private",
+            ))
+            .body(Buffer::from(
+                "<Error><Code>InvalidBlockId</Code><Message>private</Message></Error>",
+            ))
+            .unwrap();
+        let err = parse_error(ErrorContext::new(ServiceOperation("PutBlock")), resp);
+        assert!(!format!("{err:?} {err}").contains("private"));
+    }
 
     #[test]
     fn test_parse_error_range_not_satisfiable() {

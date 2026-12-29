@@ -198,6 +198,7 @@ fn redact_uri(value: &str) -> String {
                     | "token"
                     | "upload_id"
                     | "uploadid"
+                    | "blockid"
                     | "x-amz-s3session-token"
                     | "x-amz-credential"
                     | "x-amz-security-token"
@@ -292,6 +293,7 @@ mod tests {
             "sktid",
             "upload_id",
             "uploadId",
+            "blockid",
             "X-Amz-Credential",
             "X-Goog-%43redential",
             "x-oss-access-key-id",

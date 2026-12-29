@@ -35,6 +35,7 @@ opendal = { path = "../../opendal", default-features = false, features = [
 opendal-core = { path = "../../core", default-features = false, features = [
   "reqsign-default-crypto",
 ] }
+opendal-http-transport-reqwest = { path = "../../http-transports/reqwest", default-features = false }
 wasm-bindgen = "0.2.89"
 wasm-bindgen-futures = "0.4.39"
 

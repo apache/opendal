@@ -24,7 +24,8 @@ use crate::reqsign_google::StaticCredentialProvider;
 use futures::TryStreamExt;
 use http::{Method, Request, Response, StatusCode};
 use opendal_core::{
-    Buffer, Executor, HttpBody, HttpTransport, HttpTransporter, OperationContext, Operator, Result,
+    Buffer, ErrorKind, Executor, HttpBody, HttpTransport, HttpTransporter, OperationContext,
+    Operator, Result, WriteChecksum,
 };
 use opendal_executor_tokio::TokioExecutor;
 use percent_encoding::percent_decode_str;
@@ -157,6 +158,27 @@ fn assert_json_project(req: &http::request::Parts, project: Option<&str>) {
 }
 
 #[tokio::test]
+async fn json_writes_reject_multipart_checkpoints() -> Result<()> {
+    let (op, _) = operator(None);
+    let chunk = 5 * 1024 * 1024;
+    let mut writer = op.writer_with("key").chunk(chunk).await?;
+    writer.write(vec![1; 2 * chunk + 1]).await?;
+    let token = writer.resume_token()?.unwrap();
+    drop(writer);
+
+    let (op, transport) = operator(None);
+    for options in [
+        op.writer_with("key").if_not_exists(true),
+        op.writer_with("key").checksum(WriteChecksum::Fast),
+    ] {
+        let err = options.resume_token(token.clone()).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unsupported);
+    }
+    assert!(transport.0.lock().unwrap().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn multipart_upload_complete_and_abort_carry_billing_headers() -> Result<()> {
     for project in [None, Some("billing-project")] {
         let (op, transport) = operator(project);
@@ -217,6 +239,10 @@ async fn resumable_upload_and_abort_preserve_session_uri() -> Result<()> {
         writer.write(vec![7; 9 * 1024 * 1024]).await?;
         writer.write(vec![7; 9 * 1024 * 1024]).await?;
         writer.write(vec![7; 9 * 1024 * 1024]).await?;
+        assert_eq!(
+            writer.resume_token().unwrap_err().kind(),
+            ErrorKind::Unsupported
+        );
         writer.abort().await?;
         let requests = transport.0.lock().unwrap();
         assert_eq!(

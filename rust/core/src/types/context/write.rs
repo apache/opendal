@@ -158,8 +158,12 @@ pub struct WriteState {
 }
 
 impl WriteState {
-    pub(crate) async fn resume(&mut self) -> Result<()> {
+    pub(crate) async fn resume(&mut self, args: &OpWrite) -> Result<()> {
         self.position = self.w.resume().await?;
+        if let Some(chunk) = args.resume_chunk().filter(|&n| n != 0) {
+            self.chunk_size = Some(chunk);
+            self.exact = true;
+        }
         Ok(())
     }
 

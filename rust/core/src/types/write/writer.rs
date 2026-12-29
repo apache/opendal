@@ -135,7 +135,7 @@ impl Writer {
     pub(crate) async fn new(ctx: WriteContext) -> Result<Self> {
         let mut inner = WriteState::create(&ctx)?;
         if ctx.args().resume_token().is_some() {
-            inner.resume().await?;
+            inner.resume(ctx.args()).await?;
         }
 
         Ok(Self { ctx, inner })

@@ -726,6 +726,9 @@ pub struct WriteOptions {
     /// Opaque checkpoint from [`crate::Writer::resume_token`]. Keep it private.
     /// Reopen the same path with matching options and seek the source to the
     /// new writer's position. A buffered single-shot write supplies the suffix.
+    /// S3 restores the original chunk size when omitted. A conflicting effective
+    /// size returns [`crate::ErrorKind::ConfigInvalid`]. Only uploads started
+    /// with a nonzero chunk can reuse more than the first S3 part.
     /// Requires [`crate::Capability::write_with_resume_token`]. Missing sessions
     /// return [`crate::ErrorKind::NotFound`]. Append conflicts with this option
     /// ([`crate::ErrorKind::ConfigInvalid`]). Presigning and reader inputs
@@ -965,7 +968,7 @@ pub struct WriteOptions {
     /// - If not supported, falls back to sequential writes
     ///
     /// [`crate::Operator::write_with`] and [`crate::Operator::write_options`]
-    /// without `chunk` pass the whole buffer to the service writer as one
+    /// without `chunk` or a checkpoint pass the whole buffer to the service writer as one
     /// write. A service that splits the buffer internally, such as `fs` with
     /// `direct_io` on Linux, can write the parts concurrently.
     ///
@@ -994,7 +997,9 @@ pub struct WriteOptions {
     ///   [`crate::Capability::write_multi_min_size`] and then writes everything
     ///   buffered at once; a service without that minimum receives each write
     ///   as it arrives
-    /// - `Some(0)` has the same behavior as `None`
+    /// - For fresh writes, `Some(0)` has the same behavior as `None`. On S3
+    ///   restart, `None` restores the saved setting and `Some(0)` requests
+    ///   variable parts, which conflicts with a fixed-size checkpoint.
     /// - When chunk size is set:
     ///   - Data will be buffered until reaching chunk size
     ///   - Each chunk reaches the service writer as one write; a service may

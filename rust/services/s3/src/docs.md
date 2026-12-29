@@ -66,9 +66,18 @@ can save a checkpoint.
 
 Save the token once `Writer::resume_token()` returns one. Reopen with the same
 path, options and stable source. S3 lists the uploaded parts before the writer
-returns. Seek to the new writer's `position()` and replay the rest, including
-any part smaller than 5 MiB and all parts after a gap. A position of zero
-requires replay from the beginning. To discard the upload, call `abort()`.
+returns. Seek to the new writer's `position()` and replay the rest. To discard
+the upload, call `abort()`.
+
+- Set a nonzero `chunk` on the original writer to reuse consecutive full
+  parts from part 1. Replay starts at the first gap or part whose size differs
+  from the effective chunk size, even if the part is at least 5 MiB.
+- With the default settings or `chunk(0)`, only part 1 can be reused, and
+  only if it is at least 5 MiB. Later parts may have shifted source offsets.
+
+Omit `chunk` when reopening to restore the original setting. A different
+effective size or a switch between fixed and variable parts returns
+`ConfigInvalid`. A raw S3 upload ID is not a valid checkpoint.
 
 ## Write verification
 

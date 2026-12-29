@@ -18,6 +18,7 @@
  */
 
 #include "test_framework.h"
+#include <string_view>
 
 // External test suite declarations
 extern opendal_test_suite basic_suite;
@@ -43,9 +44,11 @@ void print_usage(const char* program_name)
     printf("  --list-suites            List all available test suites\n");
     printf("  --suite <name>           Run only the specified test suite\n");
     printf("  --test <suite::test>     Run only the specified test case\n");
+    printf("  --ignored                Run only OPENDAL_TEST_SKIP cases\n");
     printf("  --verbose                Accepted for compatibility (output is always verbose)\n");
     printf("\nEnvironment Variables:\n");
     printf("  OPENDAL_TEST                     Service to test (default: memory)\n");
+    printf("  OPENDAL_TEST_SKIP                Comma-separated exact case names\n");
     printf("  OPENDAL_DISABLE_RANDOM_ROOT      Set to 'true' to disable random root generation\n");
     printf("  OPENDAL_<SERVICE>_<KEY>          Service-specific configuration\n");
     printf("\nExamples:\n");
@@ -107,10 +110,48 @@ void run_all_suites(opendal_test_config* config)
     }
 }
 
+static bool parse_setup_skips(std::set<std::string>& names)
+{
+    const char* value = setup_value("OPENDAL_TEST_SKIP");
+    if (!value) {
+        return true;
+    }
+    std::string_view remaining(value);
+    while (true) {
+        const auto comma = remaining.find(',');
+        auto name = remaining.substr(0, comma);
+        constexpr std::string_view prefix = "behavior::";
+        if (name.substr(0, prefix.size()) == prefix) {
+            name.remove_prefix(prefix.size());
+        }
+        size_t matches = 0;
+        for (const auto* suite : all_suites) {
+            for (size_t i = 0; i < suite->test_count; ++i) {
+                matches += name == suite->tests[i].name;
+            }
+        }
+        if (matches != 1 || !names.emplace(name).second) {
+            fprintf(stderr, "Invalid, ambiguous or duplicate OPENDAL_TEST_SKIP case: '%.*s'\n",
+                (int)name.size(), name.data());
+            return false;
+        }
+        if (comma == remaining.npos) {
+            return true;
+        }
+        remaining.remove_prefix(comma + 1);
+    }
+}
+
 int main(int argc, char* argv[])
 {
     const char* suite_to_run = nullptr;
     const char* test_to_run = nullptr;
+
+    bool ignored = false;
+    std::set<std::string> setup_skips;
+    if (!parse_setup_skips(setup_skips)) {
+        return 1;
+    }
 
     // Parse command line arguments
     for (int i = 1; i < argc; i++) {
@@ -120,6 +161,8 @@ int main(int argc, char* argv[])
         } else if (strcmp(argv[i], "--list-suites") == 0) {
             list_suites();
             return 0;
+        } else if (strcmp(argv[i], "--ignored") == 0) {
+            ignored = true;
         } else if (strcmp(argv[i], "--verbose") == 0) {
             continue;
         } else if (strcmp(argv[i], "--suite") == 0) {
@@ -153,10 +196,9 @@ int main(int argc, char* argv[])
         return 1;
     }
 
+    config->setup_skips.swap(setup_skips);
+    config->ignored = ignored;
     printf("Service: %s\n", config->scheme);
-    if (config->random_root && strcmp(config->scheme, "b2") != 0) {
-        printf("Random root: %s\n", config->random_root);
-    }
 
     // Check operator capabilities first
     opendal_operator_info* info = opendal_operator_info_new(config->operator_instance);

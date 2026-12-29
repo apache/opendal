@@ -31,6 +31,8 @@ documentation, and specification updates land together in the same pull request.
   behavior when the file does not exist.
 - [List resumption](https://opendal.apache.org/docs/specifications/list-resumption/)
   defines checkpoint lifetime, progress, and replay under concurrent changes.
+- [Write resumption](https://opendal.apache.org/docs/specifications/write-resumption/)
+  defines upload session lifetime, recovery and byte positions.
 - [Metadata](https://opendal.apache.org/docs/specifications/metadata/) defines
   owned metadata, compact construction limits, and result completion semantics.
 - [Operator configuration](https://opendal.apache.org/docs/specifications/operator-configuration/)

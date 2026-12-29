@@ -51,6 +51,18 @@ version available as a previous version. Azure lists previous versions and
 snapshots through separate list options.
 [Azure Blob soft-delete behavior](https://learn.microsoft.com/en-us/azure/storage/blobs/soft-delete-blob-overview)
 
+### Resuming block uploads
+
+Save the writer's resume token after it starts staging blocks. Reopen the same
+blob with the same options and seek the unchanged source to the returned
+position. Reopening requires permission to read the uncommitted block list.
+Azure checks write conditions when committing the block list. Append writes
+cannot resume.
+
+Aborting clears the local checkpoint. Azure has no per-session abort operation
+and garbage collects uncommitted blocks after a week without a successful
+Put Block or Put Block List on the blob.
+
 ### Write checksums
 
 On standard Azure Blob endpoints (`https://<account>.blob.core.windows.net`),

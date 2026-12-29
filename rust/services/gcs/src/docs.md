@@ -118,6 +118,16 @@ even with `reqsign-rustcrypto` enabled. To use a service-account key for
 these flows, run them on a native target or install a process-wide provider
 that supports this operation on your Wasm target before building the operator.
 
+## Resuming a listing
+
+Save the token returned by `Lister::resume_token()` and pass it to
+`lister_with(path).resume_token(token)` to continue from the next entry.
+Use the same bucket, root, path, limit, recursive and version settings.
+Omit `start_after` when resuming. The checkpoint preserves the original
+exclusion even though GCS includes the object at `startOffset`.
+
+Listings with `deleted(true)` combine two streams and cannot be resumed.
+
 ## Example
 
 ### Via Builder

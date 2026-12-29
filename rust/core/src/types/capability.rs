@@ -339,6 +339,8 @@ capability_manifest! {
                 /// and full-object verification depends on the service and write mode.
                 /// OpenDAL rejects unsupported explicit checksum requests before performing I/O.
                 36: write_with_checksum, with_write_with_checksum;
+                /// Writers can reopen an upload and recover its contiguous prefix.
+                37: write_with_resume_token, with_write_with_resume_token;
             }
             limits {
                 /// Minimum size required for multipart uploads (except for the last part).

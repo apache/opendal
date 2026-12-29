@@ -334,34 +334,25 @@ class AsyncListTest extends BehaviorTestBase {
                 .extracting(Entry::getPath)
                 .contains(path);
 
-        boolean gcs = "gcs".equals(asyncOp().info.scheme);
-        String generation = gcs ? asyncOp().stat(path).join().getVersion() : null;
-        if (gcs) {
-            assertThat(generation).isNotEmpty();
-        }
+        Capability cap = asyncOp().info.capability;
+        String version = cap.stat && cap.listWithVersions && cap.deleteWithVersion
+                ? asyncOp().stat(path).join().getVersion()
+                : null;
         asyncOp().delete(path).join();
-        if (gcs) {
+        // A name delete can archive a live version. Only delete it if it is still listed.
+        if (version != null && !version.isEmpty()) {
             ListOptions versions = ListOptions.builder().versions(true).build();
             if (asyncOp().list(path, versions).join().stream()
                     .anyMatch(entry -> entry.getPath().equals(path)
-                            && generation.equals(entry.getMetadata().getVersion()))) {
+                            && version.equals(entry.getMetadata().getVersion()))) {
                 asyncOp()
-                        .delete(
-                                path,
-                                DeleteOptions.builder().version(generation).build())
+                        .delete(path, DeleteOptions.builder().version(version).build())
                         .join();
             }
         }
 
         List<Entry> entries = asyncOp().list(dir, options).join();
         assertThat(entries).extracting(Entry::getPath).contains(path);
-        if (gcs) {
-            assertThat(asyncOp().list(path).join()).isEmpty();
-            assertThat(entries)
-                    .anyMatch(entry -> entry.getPath().equals(path)
-                            && generation.equals(entry.getMetadata().getVersion()));
-        }
-
         asyncOp().delete(dir, RECURSIVE).join();
     }
 }

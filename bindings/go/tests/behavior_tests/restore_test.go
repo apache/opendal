@@ -24,13 +24,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func testsRestore(cap *opendal.Capability) []behaviorTest {
-	if !cap.Restore() || !cap.Read() || !cap.Write() || !cap.Delete() || !cap.Stat() || !cap.StatWithVersion() ||
-		!isCapEnabled(cap.RestoreWithVersion, "restore_with_version") ||
-		!isCapEnabled(cap.RestoreWithIfNotExists, "restore_with_if_not_exists") {
-		return nil
-	}
-	return []behaviorTest{testRestoreWithIfNotExists}
+func (s *suite) testsRestore(cap *opendal.Capability) {
+	enabled := cap.Restore() && cap.Read() && cap.Write() && cap.Delete() && cap.Stat() && cap.StatWithVersion() &&
+		isCapEnabled(cap.RestoreWithVersion, "restore_with_version") &&
+		isCapEnabled(cap.RestoreWithIfNotExists, "restore_with_if_not_exists")
+	s.add(enabled, testRestoreWithIfNotExists)
 }
 
 func testRestoreWithIfNotExists(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {

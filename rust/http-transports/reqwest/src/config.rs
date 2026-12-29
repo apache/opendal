@@ -71,7 +71,7 @@ pub fn register_http_context(registry: &OperatorRegistry) {
     });
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct ReqwestConfig {
     ca_path: Option<String>,
     proxy: Option<String>,
@@ -116,22 +116,13 @@ impl ReqwestConfig {
     }
 
     fn apply(self, ctx: OperationContext) -> Result<OperationContext> {
-        let Self {
-            ca_path,
-            proxy,
-            no_proxy,
-            connect_timeout,
-            read_timeout,
-            timeout,
-            user_agent,
-        } = self;
-        let has_native_options = ca_path.is_some()
-            || proxy.is_some()
-            || no_proxy.is_some()
-            || connect_timeout.is_some()
-            || read_timeout.is_some()
-            || timeout.is_some();
-        if !has_native_options && user_agent.is_none() {
+        let has_native_options = self.ca_path.is_some()
+            || self.proxy.is_some()
+            || self.no_proxy.is_some()
+            || self.connect_timeout.is_some()
+            || self.read_timeout.is_some()
+            || self.timeout.is_some();
+        if !has_native_options && self.user_agent.is_none() {
             return Ok(ctx);
         }
         #[cfg(target_arch = "wasm32")]
@@ -141,6 +132,30 @@ impl ReqwestConfig {
                 "HTTP context ca_path, proxy and timeout options are unavailable on Wasm",
             ));
         }
+        let client = crate::build_client(
+            self.clone().builder()?,
+            "failed to build reqwest client for HTTP context",
+        )?;
+        let transport = ReqwestTransport {
+            client: Some(client),
+            #[cfg(not(target_arch = "wasm32"))]
+            stream_client: Some(crate::build_client(
+                self.builder()?.redirect(reqwest::redirect::Policy::none()),
+                "failed to build streaming client for HTTP context",
+            )?),
+        };
+        Ok(ctx.with_http_transport(HttpTransporter::new(transport)))
+    }
+    fn builder(self) -> Result<reqwest::ClientBuilder> {
+        let Self {
+            ca_path,
+            proxy,
+            no_proxy,
+            connect_timeout,
+            read_timeout,
+            timeout,
+            user_agent,
+        } = self;
 
         let mut builder = reqwest::Client::builder();
         #[cfg(not(target_arch = "wasm32"))]
@@ -192,9 +207,7 @@ impl ReqwestConfig {
             builder = builder.user_agent(header);
         }
 
-        let client =
-            crate::build_client(builder, "failed to build reqwest client for HTTP context")?;
-        Ok(ctx.with_http_transport(HttpTransporter::new(ReqwestTransport::new(client))))
+        Ok(builder)
     }
 }
 

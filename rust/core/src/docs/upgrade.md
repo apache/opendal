@@ -1,5 +1,28 @@
 # Unreleased
 
+## Resume multipart writes in Rust 0.61
+
+Save the opaque value from `Writer::resume_token()` once available. Reopen the
+same path with `writer_with(path).resume_token(token)` and seek the source to
+that new writer's `position()`. Existing writes need no changes. General-purpose
+S3 buckets with no provider set and multipart enabled support resumption.
+
+Direct implementations of `raw::oio::WriteDyn` must implement `resume_token_dyn`
+and `resume_dyn`. Typed `raw::oio::Write` implementations inherit unsupported
+defaults. Forward `resume_token` and `resume` in transparent wrappers or clear
+`write_with_resume_token`. Reconciliation may be retried. Account for the
+recovered prefix in length checks and count only new bytes in transfer metrics.
+
+## Stream writes from Rust readers
+
+Operator write methods now accept `impl Into<WriteInput>`. Existing `Into<Buffer>` arguments still work. Code naming the underlying `FutureWrite` argument tuple must replace `(WriteOptions, Buffer)` with `(WriteOptions, WriteInput)`. Incremental writers still accept buffers.
+
+Native WebDAV accepts `(reader, start..end)` as one PUT regardless of chunk settings. Native S3 sends one PUT up to the effective chunk size and schedules larger inputs as independent multipart ranges. Choose a chunk size large enough for at most 10,000 parts. Streamed input rejects append, explicit or required write checksums and S3 `checksum_algorithm` before I/O. Pin the source version or ETag, or keep it unchanged until completion. Use separate source and destination concurrency pools. Replaying an ambiguous write can create another version or fail a condition after an earlier successful commit. Metadata updates can fail after the PUT has committed.
+
+`RouteLayer` uses the selected destination’s part sizes and total upload limit for reader input. Custom routing layers must call `OpWrite::route_source` with the target capability before forwarding the write. Dropping a write future can leave an unfinished multipart upload.
+
+Custom HTTP transports must implement single-hop `fetch_stream` for pull writes. Custom raw writers and wrapping layers must implement or forward `write_source` (`write_source_dyn` for direct dynamic implementations). The defaults return `Unsupported`. Browser streaming and prebuilt reqwest clients with opaque redirect policies are unsupported.
+
 ## Forward list checkpoints in custom services and layers
 
 In Rust 0.61, direct implementations of `raw::oio::ListDyn` must implement

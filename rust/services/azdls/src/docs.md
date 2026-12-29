@@ -6,6 +6,13 @@ This service will visit the [ABFS](https://learn.microsoft.com/en-us/azure/stora
 
 `azdls` is different from `azfile` service which used to visit [Azure File Storage](https://azure.microsoft.com/en-us/services/storage/files/).
 
+## Rename
+
+Renaming a file to an existing directory leaves the source and directory
+contents untouched. Azdls returns `IsADirectory` when it can confirm the
+destination is a directory. If the destination lookup fails, Azdls preserves
+the original rename error.
+
 ## Conditional append
 
 With `append(true)`, use `if_not_exists(true)` or `if_none_match("*")` to

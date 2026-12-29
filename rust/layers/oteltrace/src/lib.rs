@@ -105,13 +105,25 @@ struct OtelTraceHttpTransport {
 
 impl HttpTransport for OtelTraceHttpTransport {
     async fn fetch(&self, req: http::Request<Buffer>) -> Result<http::Response<HttpBody>> {
+        self.observe(req, |req| self.inner.fetch(req)).await
+    }
+    async fn fetch_stream(&self, req: http::Request<HttpBody>) -> Result<http::Response<HttpBody>> {
+        self.observe(req, |req| self.inner.fetch_stream(req)).await
+    }
+}
+impl OtelTraceHttpTransport {
+    async fn observe<B, F: std::future::Future<Output = Result<http::Response<HttpBody>>>>(
+        &self,
+        req: http::Request<B>,
+        send: impl FnOnce(http::Request<B>) -> F,
+    ) -> Result<http::Response<HttpBody>> {
         let tracer = global::tracer("opendal");
         let span = tracer
             .span_builder("http::fetch")
             .with_kind(SpanKind::Client)
             .start(&tracer);
         let cx = TraceContext::current_with_span(span);
-        let response = self.inner.fetch(req).with_context(cx.clone()).await?;
+        let response = send(req).with_context(cx.clone()).await?;
 
         Ok(response.map(|body| body.map_inner(|stream| Box::new(stream.with_context(cx)))))
     }
@@ -365,6 +377,25 @@ impl<R: oio::Read> oio::Read for OtelTraceWrapper<R> {
 impl<R: oio::Write> oio::Write for OtelTraceWrapper<R> {
     async fn write(&mut self, bs: Buffer) -> Result<()> {
         self.inner.write(bs).with_context(self.cx.clone()).await
+    }
+
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
+    async fn resume(&mut self) -> Result<u64> {
+        self.inner.resume().with_context(self.cx.clone()).await
+    }
+
+    async fn write_source(
+        &mut self,
+        reader: opendal_core::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        self.inner
+            .write_source(reader, range)
+            .with_context(self.cx.clone())
+            .await
     }
 
     async fn copy_from(&mut self, path: &str, args: OpRead, range: BytesRange) -> Result<()> {

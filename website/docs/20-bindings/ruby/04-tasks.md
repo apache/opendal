@@ -1,7 +1,7 @@
 ---
 title: Common tasks
 sidebar_label: Common tasks
-description: Task-oriented recipes for OpenDAL in Ruby — read, write, stream, list, delete, copy, and rename.
+description: Task-oriented recipes for OpenDAL in Ruby — read, write, stream, list, delete, copy, rename, and presign.
 ---
 
 # Common tasks
@@ -122,6 +122,42 @@ op.rename("old.txt", "new.txt")
 
 Both require a service that supports them; see
 [capability checks](./05-production.md#capability-checks).
+
+## Generate a presigned URL
+
+Generate a signed HTTP request to grant a browser or another service temporary
+access to an object without sharing long-lived storage credentials:
+
+```ruby
+require "net/http"
+require "uri"
+
+req = op.presign_read("reports/latest.csv", 3600) # expires in 3600 seconds
+response = Net::HTTP.get_response(URI(req.uri), req.headers)
+```
+
+Treat the signed `req.uri` and `req.headers` as credentials and keep them out
+of logs and printed output. When Azure Blob (`azblob`) is configured with a
+pre-generated `sas_token`, OpenDAL appends that token unchanged, so passing
+`expire` does not change its expiry or narrow a broader SAS scope.
+
+`presign_write`, `presign_stat`, and `presign_delete` return signed
+`OpenDal::PresignedRequest` objects exposing `http_method`, `uri`, and
+`headers`. Pass keyword options such as `override_content_disposition:` on
+`presign_read` or `content_type:` and `user_metadata:` on `presign_write`, and
+send `req.headers` with your HTTP request:
+
+```ruby
+upload = op.presign_write(
+  "reports/latest.csv",
+  3600,
+  content_type: "text/csv",
+  cache_control: "private, max-age=60"
+)
+```
+
+Presigning requires a service with the corresponding `presign_*` capability;
+see [capability checks](./05-production.md#capability-checks).
 
 ## Inspect the operator
 

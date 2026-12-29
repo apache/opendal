@@ -1149,6 +1149,20 @@ export declare class Reader {
    * resolves to a writable Buffer, or `null` at the end of the input.
    */
   readChunk(maxBytes: number): Promise<Buffer | null>
+  /**
+   * Close this reader, canceling any in-flight or queued reads and
+   * releasing the underlying reader.
+   *
+   * Interrupted, queued, and subsequent `read()` or `readChunk()` calls
+   * reject with an error whose `code` is `'Cancelled'`. Repeated and
+   * concurrent calls are idempotent and wait until the local reader has
+   * been released.
+   *
+   * Wait for any in-flight `read()` promise to settle before reusing the
+   * destination buffer. Destroying a stream returned by
+   * `createReadStream()` does not close the reader automatically.
+   */
+  close(): Promise<void>
 }
 
 /**
@@ -1282,7 +1296,7 @@ export declare class Writer {
    */
   write(content: Uint8Array | string): Promise<void>
   /**
-   * Close this writer.
+   * Commit the write and return the object's metadata.
    *
    * A failed close can leave an unfinished upload, such as an S3 multipart
    * upload. Call `abort()` to release it.
@@ -1291,10 +1305,11 @@ export declare class Writer {
    * ```javascript
    * const writer = await op.writer("path/to/file");
    * await writer.write(Buffer.from("hello world"));
-   * await writer.close();
+   * const metadata = await writer.close();
+   * console.log(metadata.contentLength);
    * ```
    */
-  close(): Promise<void>
+  close(): Promise<Metadata>
   /**
    * Abort an unfinished write and release resources held by the service.
    *

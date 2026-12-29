@@ -76,10 +76,13 @@ pub fn parse(path: &Path) -> Result<Vec<CapabilityField>> {
 
 pub fn parse_manifest(path: &Path) -> Result<CapabilityManifest> {
     let mut manifest = parse_core_manifest(path)?;
-    // Binding handles cannot return list checkpoints yet.
-    manifest
-        .fields
-        .retain(|entry| entry.name != "list_with_resume_token");
+    // Binding handles cannot return list or write checkpoints yet.
+    manifest.fields.retain(|entry| {
+        !matches!(
+            entry.name.as_str(),
+            "list_with_resume_token" | "write_with_resume_token"
+        )
+    });
     Ok(manifest)
 }
 

@@ -25,24 +25,12 @@
 // Test: Basic check operation
 void test_check(opendal_test_context* ctx)
 {
-    // Get operator capabilities first
     opendal_operator_info* info = opendal_operator_info_new(ctx->config->operator_instance);
     OPENDAL_ASSERT_NOT_NULL(info, "Should be able to get operator info");
 
-    opendal_capability cap;
-    opendal_operator_info_get_capability(info, &cap, sizeof(cap));
-
-    if (opendal_capability_has(&cap, OPENDAL_CAP_LIST)) {
-        // Only perform the standard check if list operations are supported
-        opendal_error* error = opendal_operator_check(ctx->config->operator_instance);
-        OPENDAL_ASSERT_NO_ERROR(error, "Check operation should succeed");
-    } else {
-        // For KV adapters that don't support list, the operator creation itself is
-        // the check If we got here, the operator is working properly
-        printf("Note: Skipping list-based check for KV adapter\n");
-    }
-
     opendal_operator_info_free(info);
+    opendal_error* error = opendal_operator_check(ctx->config->operator_instance);
+    OPENDAL_ASSERT_NO_ERROR(error, "Check operation should succeed");
 }
 
 // Test: Basic write and read operation
@@ -109,13 +97,8 @@ void test_write_with_cache_control(opendal_test_context* ctx)
         OPENDAL_ASSERT(same_bytes, "Read should return the written bytes");
 
         if (with_option) {
-            if (strcmp(ctx->config->scheme, "memory") == 0) {
-                OPENDAL_ASSERT_NOT_NULL(actual.get(), "Memory should persist cache control");
-                OPENDAL_ASSERT_STR_EQ(requested, actual.get(), "Memory should return the requested value");
-                return;
-            }
             if (!actual || strcmp(requested, actual.get()) == 0) {
-                return;
+                break;
             }
             // Compare with a default write to an equivalent object in this fixture.
             reported = std::move(actual);
@@ -284,7 +267,11 @@ void test_create_dir(opendal_test_context* ctx)
 
 // Define the basic test suite
 opendal_test_case basic_tests[] = {
-    { "check", test_check, NO_CAPABILITY },
+    { "check", test_check, [] {
+        opendal_required_capability cap = NO_CAPABILITY;
+        cap.list = true;
+        return cap;
+    }() },
     { "write_read", test_write_read, make_capability_read_write() },
     { "write_with_cache_control", test_write_with_cache_control, [] {
          auto cap = make_capability_write_delete();

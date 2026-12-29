@@ -54,6 +54,30 @@ With `fs` selected, this target also runs the Go binding's unit and FFI tests.
 For other services, configure the test fixture using the corresponding
 [behavior test action](../../.github/services/).
 
+Keep shared `TestBehavior` cases portable. Register every case with its capability
+requirements, use `t.Skip` for unavailable metadata or size limits, and keep
+service selection and retry configuration in `setup_test.go`. Put service-specific
+assertions in `service_test.go`. Local binding tests create their own operators.
+The Makefile enables the `opendal_test_fs` build tag with the fs fixture.
+
+For an unavoidable [setup-specific skip](../../rust/opendal/tests/behavior/README.md#setup-specific-skips),
+use the `if [ "${TEST_HARNESS:-rust}" = go ]; then` guard in the setup action.
+Set `OPENDAL_TEST_SKIP` to comma-separated exact subtest names such as
+`ReadFull,WriteOnly`, without the `TestBehavior/` prefix. Each name can use the
+optional `behavior::` prefix. `ReadFull` and `behavior::ReadFull` select the
+same case, so listing both is an error. Validation runs before `-run` filtering.
+To rerun just those cases with the matching library built above, run the
+following from the repository root on Linux.
+
+```bash
+export OPENDAL_C_LIB_PATH="$PWD/bindings/c/target/debug/libopendal_c.so"
+cd bindings/go/tests/behavior_tests
+OPENDAL_TEST_SKIP=ReadFull,WriteOnly go test -tags opendal_external_lib -v -run '^TestBehavior$' -args -ignored
+```
+
+Run `just lint-behavior` from the repository root and remove obsolete entries
+from `.github/scripts/test_behavior/go-allowlist.txt`.
+
 ### Benchmarks
 
 Set up the [local Silo S3 fixture](../../.github/services/s3/0_silo_s3/action.yml)

@@ -248,8 +248,10 @@ impl AzdlsCore {
         let source = build_absolute_path(&self.root, from);
         let target = build_absolute_path(&self.root, to);
 
+        // POSIX mode moves the source inside an existing destination directory.
+        // Legacy mode rejects that case while still replacing existing files.
         let url = format!(
-            "{}/{}/{}",
+            "{}/{}/{}?mode=legacy",
             self.endpoint,
             self.filesystem,
             percent_encode_path(&target)
@@ -264,11 +266,14 @@ impl AzdlsCore {
             .body(Buffer::new())
             .map_err(new_request_build_error)?;
 
-        let had_query = req.uri().query().is_some();
         let mut req = self.sign(ctx, req).await?;
-        // Header-mode signing adds a query only for SAS. Use the same token
-        // for the source to avoid resolving credentials twice for one rename.
-        if !had_query && let Some(sas) = req.uri().query() {
+        // Signing appends the SAS after the destination-only rename mode.
+        // Reuse that token without resolving credentials a second time.
+        if let Some(sas) = req
+            .uri()
+            .query()
+            .and_then(|q| q.strip_prefix("mode=legacy&"))
+        {
             let mut rename_source = build_header_value(&format!("{source_path}?{sas}"))?;
             rename_source.set_sensitive(true);
             req.headers_mut()
@@ -965,7 +970,10 @@ mod tests {
         let uri: http::Uri = request.uri.parse().unwrap();
         let source = &request.headers[X_MS_RENAME_SOURCE];
         assert_eq!(loads.load(Ordering::SeqCst), 1);
-        assert!(uri.query() == Some(SAS), "destination must use the SAS");
+        assert!(
+            uri.query() == Some(format!("mode=legacy&{SAS}").as_str()),
+            "destination must use legacy mode and the SAS"
+        );
         assert!(source == &format!("/test/source%20file?{SAS}"));
         assert!(source.is_sensitive());
         assert!(!request.headers.contains_key(http::header::AUTHORIZATION));

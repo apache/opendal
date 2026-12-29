@@ -363,7 +363,14 @@ impl ListingTransport {
         for pair in query.split('&') {
             let key = pair.split('=').next().unwrap();
             assert!(
-                ["prefix", "delimiter", "pageToken", "softDeleted"].contains(&key),
+                [
+                    "prefix",
+                    "delimiter",
+                    "pageToken",
+                    "softDeleted",
+                    "startOffset"
+                ]
+                .contains(&key),
                 "unsupported query parameter: {query}"
             );
         }
@@ -384,7 +391,13 @@ impl ListingTransport {
                 None => entries.insert((name.to_string(), false)),
             };
         }
-        let start: usize = param("pageToken").map_or(0, |token| token.parse().unwrap());
+        let start = if let Some(token) = param("pageToken") {
+            token.parse().unwrap()
+        } else if let Some(offset) = param("startOffset") {
+            entries.iter().take_while(|(key, _)| key < &offset).count()
+        } else {
+            0
+        };
         let end = (start + self.page_size).min(entries.len());
         let page = entries.iter().skip(start).take(end - start);
         let (prefixes, items): (Vec<_>, Vec<_>) = page.partition(|(_, is_prefix)| *is_prefix);
@@ -506,6 +519,54 @@ async fn glob_matches_siblings_across_pages() -> Result<()> {
     );
     let queries = transport.queries();
     assert!(queries.iter().all(|query| query.contains("delimiter=")));
+    Ok(())
+}
+
+#[tokio::test]
+async fn resume_listing_after_inclusive_offset_and_across_pages() -> Result<()> {
+    let transport = ListingTransport::new(&["a", "b:é", "c", "d", "e"], 3);
+    let op = listing_operator(&transport);
+    let mut list = op.lister_with("").start_after("b:é").await?;
+    for expected in ["c", "d", "e"] {
+        let saved = list.resume_token()?.unwrap();
+        list = op.lister_with("").resume_token(saved).await?;
+        assert_eq!(list.try_next().await?.unwrap().path(), expected);
+    }
+    let saved = list.resume_token()?.unwrap();
+    let mut end = op.lister_with("").resume_token(saved).await?;
+    assert!(end.try_next().await?.is_none());
+    assert!(end.resume_token()?.is_none());
+
+    let queries = transport.queries();
+    assert_eq!(queries.len(), 4);
+    assert!(queries[..2].iter().all(|q| q.contains("startOffset=")));
+    assert!(
+        queries[2..]
+            .iter()
+            .all(|q| q.contains("pageToken=4") && !q.contains("startOffset="))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn deleted_listing_cannot_resume_one_of_its_two_streams() -> Result<()> {
+    let transport = ListingTransport::new(&["a"], 1);
+    let op = listing_operator(&transport);
+    let saved = op.lister("").await?.resume_token()?.unwrap();
+    let list = op.lister_with("").deleted(true).await?;
+    assert_eq!(
+        list.resume_token().unwrap_err().kind(),
+        opendal_core::ErrorKind::Unsupported
+    );
+    let error = op
+        .lister_with("")
+        .deleted(true)
+        .resume_token(saved)
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(error.kind(), opendal_core::ErrorKind::Unsupported);
+    assert!(transport.queries().is_empty());
     Ok(())
 }
 

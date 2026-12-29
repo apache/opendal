@@ -36,11 +36,12 @@ use opendal_core::raw::{
 use opendal_core::{
     Buffer, Capability, Error, ErrorKind, Metadata, MetadataBuilder, OperationContext,
 };
+use std::collections::HashMap;
 use std::fs;
 use std::io::SeekFrom;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[tokio::test]
@@ -1184,16 +1185,10 @@ async fn test_put_and_open_on_implicit_collection_rejected() -> Result<()> {
         .filesystem(OpendalFs::new(op.clone()))
         .build_handler();
 
-    // Create only a nested file without MKCOL /implicit/ to form an implicit prefix.
-    let (status, _) = dav_request(
-        &dav,
-        Request::builder()
-            .method(Method::PUT)
-            .uri("/implicit/child.txt")
-            .body(Body::from(Bytes::from_static(b"keep")))?,
-    )
-    .await?;
-    assert_eq!(status, StatusCode::CREATED);
+    // Seed a nested object directly in the backend without a directory marker
+    // to form an implicit prefix.
+    op.write("implicit/child.txt", Bytes::from_static(b"keep"))
+        .await?;
 
     let (status, _) = dav_request(
         &dav,
@@ -1380,18 +1375,11 @@ async fn test_delete_collection_depth_zero_and_missing() -> Result<()> {
 async fn test_delete_implicit_collection_depth_zero_and_infinity() -> Result<()> {
     let op = Operator::new(opendal::services::Memory::default())?;
     let dav = DavHandler::builder()
-        .filesystem(OpendalFs::new(op))
+        .filesystem(OpendalFs::new(op.clone()))
         .build_handler();
 
-    let (status, _) = dav_request(
-        &dav,
-        Request::builder()
-            .method(Method::PUT)
-            .uri("/implicit/child.txt")
-            .body(Body::from(Bytes::from_static(b"keep")))?,
-    )
-    .await?;
-    assert_eq!(status, StatusCode::CREATED);
+    op.write("implicit/child.txt", Bytes::from_static(b"keep"))
+        .await?;
 
     // Depth: 0 must refuse an implicit non-empty collection.
     let (status, _) = dav_request(
@@ -1448,15 +1436,8 @@ async fn test_delete_implicit_collection_depth_zero_and_infinity() -> Result<()>
     )
     .await?;
     assert_eq!(status, StatusCode::CREATED);
-    let (status, _) = dav_request(
-        &dav,
-        Request::builder()
-            .method(Method::PUT)
-            .uri("/outer/sub/child.txt")
-            .body(Body::from(Bytes::from_static(b"deep")))?,
-    )
-    .await?;
-    assert_eq!(status, StatusCode::CREATED);
+    op.write("outer/sub/child.txt", Bytes::from_static(b"deep"))
+        .await?;
 
     let (status, _) = dav_request(
         &dav,
@@ -1513,6 +1494,33 @@ impl oio::Copy for CopyFromInnerCopier {
 #[derive(Debug)]
 struct MemoryWithCopyService {
     inner: Servicer,
+    listed_metadata: HashMap<&'static str, Metadata>,
+    stats: Mutex<Vec<String>>,
+}
+
+impl MemoryWithCopyService {
+    fn stat_count(&self, path: &str) -> usize {
+        let stats = self.stats.lock().unwrap();
+        stats.iter().filter(|p| *p == path).count()
+    }
+}
+
+// Keep the live directory contents while supplying metadata that Memory omits.
+struct TestLister {
+    inner: oio::Lister,
+    listed_metadata: HashMap<&'static str, Metadata>,
+}
+
+impl oio::List for TestLister {
+    async fn next(&mut self) -> opendal_core::Result<Option<oio::Entry>> {
+        let Some(entry) = self.inner.next_dyn().await? else {
+            return Ok(None);
+        };
+        if let Some(metadata) = self.listed_metadata.remove(entry.path()) {
+            return Ok(Some(oio::Entry::new(entry.path(), metadata)));
+        }
+        Ok(Some(entry))
+    }
 }
 
 impl Service for MemoryWithCopyService {
@@ -1552,6 +1560,7 @@ impl Service for MemoryWithCopyService {
         path: &str,
         args: OpStat,
     ) -> opendal_core::Result<RpStat> {
+        self.stats.lock().unwrap().push(path.to_owned());
         self.inner.stat_dyn(ctx, path, args).await
     }
 
@@ -1583,7 +1592,10 @@ impl Service for MemoryWithCopyService {
         path: &str,
         args: OpList,
     ) -> opendal_core::Result<Self::Lister> {
-        self.inner.list_dyn(ctx, path, args)
+        Ok(Box::new(TestLister {
+            inner: self.inner.list_dyn(ctx, path, args)?,
+            listed_metadata: self.listed_metadata.clone(),
+        }))
     }
 
     fn copy(
@@ -1639,13 +1651,24 @@ impl Service for MemoryWithCopyService {
     }
 }
 
-fn memory_without_stat_dir_simulation() -> Result<Operator> {
+fn memory_with_listing(
+    listed_metadata: HashMap<&'static str, Metadata>,
+) -> Result<(Operator, Arc<MemoryWithCopyService>)> {
     let raw_mem = Arc::new(opendal_core::Builder::build(
         opendal::services::Memory::default(),
     )?) as Servicer;
-    let service = Arc::new(MemoryWithCopyService { inner: raw_mem }) as Servicer;
-    Ok(Operator::from_parts(OperationContext::default(), service)
-        .layer(opendal_core::layers::SimulateLayer::default().with_stat_dir(false)))
+    let service = Arc::new(MemoryWithCopyService {
+        inner: raw_mem,
+        listed_metadata,
+        stats: Mutex::default(),
+    });
+    let op = Operator::from_parts(OperationContext::default(), service.clone());
+    Ok((op, service))
+}
+
+fn memory_without_stat_dir_simulation() -> Result<Operator> {
+    let (op, _) = memory_with_listing(HashMap::new())?;
+    Ok(op.layer(opendal_core::layers::SimulateLayer::default().with_stat_dir(false)))
 }
 
 fn propfind_hrefs(xml: &[u8]) -> Result<Vec<String>> {
@@ -1659,9 +1682,92 @@ fn propfind_hrefs(xml: &[u8]) -> Result<Vec<String>> {
 }
 
 #[tokio::test]
+async fn test_propfind_reuses_only_complete_file_metadata() -> Result<()> {
+    let time = "2023-11-14T22:13:20.123Z".parse()?;
+    let mut file = MetadataBuilder::file(0);
+    file.last_modified(time).etag("\"listed\"");
+    let mut no_tag = MetadataBuilder::file(1);
+    no_tag.last_modified(time);
+    let mut no_time = MetadataBuilder::file(1);
+    no_time.etag("tag");
+    let mut weak = MetadataBuilder::file(1);
+    weak.last_modified(time).etag("W/\"weak\"");
+    let (op, service) = memory_with_listing(HashMap::from([
+        ("empty file", file.build()),
+        ("no-tag", no_tag.build()),
+        ("no-time", no_time.build()),
+        ("weak", weak.build()),
+    ]))?;
+    for path in ["empty file", "implicit/child", "no-tag", "no-time", "weak"] {
+        op.write(path, "abc").await?;
+    }
+
+    // hide_symlinks selects ReadDirMeta::DataSymlink for directory listings.
+    for hide_symlinks in [false, true] {
+        service.stats.lock().unwrap().clear();
+        let dav = DavHandler::builder()
+            .filesystem(OpendalFs::new(op.clone()))
+            .hide_symlinks(hide_symlinks)
+            .build_handler();
+        let req = Request::builder()
+            .method("PROPFIND")
+            .uri("/")
+            .header("Depth", "1")
+            .body(Body::empty())?;
+        let (status, body) = dav_request(&dav, req).await?;
+        assert_eq!(status, StatusCode::MULTI_STATUS);
+        assert_eq!(
+            propfind_hrefs(&body)?,
+            [
+                "/",
+                "/empty%20file",
+                "/implicit/",
+                "/no-tag",
+                "/no-time",
+                "/weak"
+            ]
+        );
+        let xml = std::str::from_utf8(&body)?;
+        assert!(xml.contains("<D:getetag>\"listed\"</D:getetag>"), "{xml}");
+        assert!(
+            xml.contains("<D:getlastmodified>Tue, 14 Nov 2023 22:13:20 GMT</D:getlastmodified>"),
+            "{xml}"
+        );
+        assert!(
+            xml.contains("<D:getcontentlength>0</D:getcontentlength>"),
+            "{xml}"
+        );
+        assert_eq!(
+            xml.matches("<D:getcontentlength>3</D:getcontentlength>")
+                .count(),
+            3
+        );
+        assert_eq!(
+            *service.stats.lock().unwrap(),
+            ["/", "implicit/", "no-tag", "no-time", "weak"]
+        );
+    }
+
+    // A direct lookup still checks storage even when an entry has list-time values.
+    let fs = OpendalFs { op };
+    let root = DavPath::new("/")?;
+    let mut entries = fs.read_dir(&root, ReadDirMeta::None).await?;
+    let entry = entries.try_next().await?.unwrap();
+    fs.op.delete("empty file").await?;
+    assert_eq!(entry.metadata().await?.len(), 0);
+    let path = DavPath::new("/empty%20file")?;
+    assert_eq!(fs.metadata(&path).await.unwrap_err(), FsError::NotFound);
+    Ok(())
+}
+
+#[tokio::test]
 async fn test_implicit_directories_propfind_copy_delete_without_stat_dir_simulation() -> Result<()>
 {
-    let op = memory_without_stat_dir_simulation()?;
+    let time = "2023-11-14T22:13:20.123Z".parse()?;
+    let mut file = MetadataBuilder::file(5);
+    file.last_modified(time).etag("listed");
+    let (op, service) = memory_with_listing(HashMap::from([("a/b/c.txt", file.build())]))?;
+    let op = op.layer(opendal_core::layers::SimulateLayer::default().with_stat_dir(false));
     op.write("a/b/c.txt", "hello").await?;
     op.write("foo", "file").await?;
 
@@ -1788,6 +1894,7 @@ async fn test_implicit_directories_propfind_copy_delete_without_stat_dir_simulat
     assert_eq!(status, StatusCode::CREATED);
 
     // Recursive COPY of an implicit directory must copy nested entries.
+    service.stats.lock().unwrap().clear();
     let (status, _) = dav_request(
         &dav,
         Request::builder()
@@ -1798,6 +1905,8 @@ async fn test_implicit_directories_propfind_copy_delete_without_stat_dir_simulat
     )
     .await?;
     assert_eq!(status, StatusCode::CREATED);
+    // COPY still looks up the source directly after classifying the listed entry.
+    assert_eq!(service.stat_count("a/b/c.txt"), 1);
 
     let (status, body) = dav_request(
         &dav,
@@ -1811,6 +1920,7 @@ async fn test_implicit_directories_propfind_copy_delete_without_stat_dir_simulat
     assert_eq!(body.as_ref(), b"hello");
 
     // Recursive DELETE of an implicit directory must remove its entire subtree.
+    service.stats.lock().unwrap().clear();
     let (status, _) = dav_request(
         &dav,
         Request::builder()
@@ -1820,6 +1930,7 @@ async fn test_implicit_directories_propfind_copy_delete_without_stat_dir_simulat
     )
     .await?;
     assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(service.stat_count("a/b/c.txt"), 0);
 
     let (status, _) = dav_request(
         &dav,
@@ -2173,5 +2284,112 @@ async fn test_move_replaces_file_but_not_its_own_parent_or_child() -> Result<()>
     );
     assert_content(&op, "dst.txt", "new").await?;
     assert!(!op.exists("dir/src.txt").await?);
+    Ok(())
+}
+
+async fn assert_put_missing_parent_returns_conflict(op: Operator, label: &str) -> Result<()> {
+    let dav = DavHandler::builder()
+        .filesystem(OpendalFs::new(op.clone()))
+        .build_handler();
+
+    for uri in ["/missing/file.txt", "/x/y/z.txt"] {
+        let (status, _) = dav_request(
+            &dav,
+            Request::builder()
+                .method(Method::PUT)
+                .uri(uri)
+                .body(Body::from(Bytes::from_static(b"content")))?,
+        )
+        .await?;
+        assert_eq!(
+            status,
+            StatusCode::CONFLICT,
+            "{label}: PUT {uri} with missing parent must return 409 Conflict"
+        );
+    }
+
+    assert!(
+        !op.exists("missing/").await?,
+        "{label}: missing/ collection must not be created"
+    );
+    assert!(
+        !op.exists("missing/file.txt").await?,
+        "{label}: missing/file.txt must not be created"
+    );
+    assert!(
+        !op.exists("x/").await?,
+        "{label}: x/ collection must not be created"
+    );
+
+    // Once the parent collection exists, PUT succeeds normally.
+    let (status, _) = dav_request(
+        &dav,
+        Request::builder()
+            .method("MKCOL")
+            .uri("/present/")
+            .body(Body::empty())?,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::CREATED, "{label}: MKCOL /present/");
+
+    let (status, _) = dav_request(
+        &dav,
+        Request::builder()
+            .method(Method::PUT)
+            .uri("/present/file.txt")
+            .body(Body::from(Bytes::from_static(b"ok")))?,
+    )
+    .await?;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "{label}: PUT /present/file.txt"
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_put_under_missing_parent_returns_conflict() -> Result<()> {
+    let memory = Operator::new(opendal::services::Memory::default())?;
+    assert_put_missing_parent_returns_conflict(memory, "memory").await?;
+
+    let root = tempfile::tempdir()?;
+    let fs_op = Operator::new(Fs::default().root(root.path().to_str().unwrap()))?;
+    assert_put_missing_parent_returns_conflict(fs_op, "fs").await?;
+    assert!(
+        !root.path().join("missing").exists(),
+        "fs: missing directory must not exist on disk"
+    );
+    assert!(
+        !root.path().join("x").exists(),
+        "fs: x directory must not exist on disk"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_put_overwrites_existing_nested_file() -> Result<()> {
+    // Replacing an existing nested resource must keep working even when the
+    // backend cannot detect the parent collection (no directory marker and no
+    // list support, as on Memcached).
+    let op = memory_without_stat_dir_simulation()?.layer(
+        opendal_core::layers::CapabilityOverrideLayer::new(|cap| cap.with_list(false)),
+    );
+    op.write("p/file.txt", Bytes::from_static(b"old")).await?;
+    let dav = DavHandler::builder()
+        .filesystem(OpendalFs::new(op.clone()))
+        .build_handler();
+
+    let (status, _) = dav_request(
+        &dav,
+        Request::builder()
+            .method(Method::PUT)
+            .uri("/p/file.txt")
+            .body(Body::from(Bytes::from_static(b"new")))?,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NO_CONTENT, "PUT /p/file.txt overwrite");
+    assert_eq!(op.read("p/file.txt").await?.to_bytes(), "new");
     Ok(())
 }

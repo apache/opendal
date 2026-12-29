@@ -26,20 +26,30 @@ from opendal.exceptions import ConditionNotMatch, Unsupported
 
 
 @pytest.fixture
-def local_operator(service_name, tmp_path):
-    if service_name == "memory":
-        return opendal.Operator("memory")
-    if service_name == "fs":
-        return opendal.Operator("fs", root=str(tmp_path))
-    pytest.skip("requires the memory or fs service")
+def memory_operator():
+    return opendal.Operator("memory")
 
 
 @pytest.fixture
-def abortable_operator(local_operator, service_name, tmp_path):
-    if service_name == "fs":
-        staging = tmp_path / "staging"
-        return opendal.Operator("fs", root=str(tmp_path), atomic_write_dir=str(staging))
-    return local_operator
+def fs_operator(tmp_path):
+    return opendal.Operator("fs", root=str(tmp_path))
+
+
+@pytest.fixture
+def staged_operator(tmp_path):
+    return opendal.Operator(
+        "fs", root=str(tmp_path), atomic_write_dir=str(tmp_path / "staging")
+    )
+
+
+@pytest.fixture(params=["memory_operator", "fs_operator"])
+def local_operator(request):
+    return request.getfixturevalue(request.param)
+
+
+@pytest.fixture(params=["memory_operator", "staged_operator"])
+def abortable_operator(request):
+    return request.getfixturevalue(request.param)
 
 
 EXIT_OPTIONS = [
@@ -146,10 +156,8 @@ async def test_async_explicit_abort(abortable_operator, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_unsupported_abort(local_operator, service_name):
-    if service_name != "fs":
-        pytest.skip("requires a filesystem writer without a staging directory")
-    op = local_operator
+async def test_unsupported_abort(fs_operator):
+    op = fs_operator
     error = _failed_export(op.open("data", "wb", chunk=4, abort_on_error=True))
     assert not getattr(error, "__notes__", None)
 
@@ -183,12 +191,8 @@ async def test_unsupported_abort(local_operator, service_name):
     await file.close()
 
 
-def test_abort_failure_preserves_source_error(
-    abortable_operator, service_name, tmp_path
-):
-    if service_name != "fs":
-        pytest.skip("requires a staged filesystem writer")
-    file = abortable_operator.open("data", "wb", chunk=4, abort_on_error=True)
+def test_abort_failure_preserves_source_error(staged_operator, tmp_path):
+    file = staged_operator.open("data", "wb", chunk=4, abort_on_error=True)
     error = OSError("source failed")
 
     def export() -> None:
@@ -275,9 +279,7 @@ def test_sync_open_create_mode(local_operator, mode):
     assert op.read("new") == b"first"
 
 
-def test_sync_open_create_existing_file_large_write(service_name, tmp_path):
-    if service_name != "fs":
-        pytest.skip("requires the fs service")
+def test_sync_open_create_existing_file_large_write(tmp_path):
     op = opendal.Operator("fs", root=str(tmp_path))
     if not op.capability().write_with_if_not_exists:
         pytest.skip("requires write_with_if_not_exists")
@@ -357,9 +359,7 @@ async def test_async_open_create_mode(local_operator, mode):
 
 
 @pytest.mark.asyncio
-async def test_async_open_create_existing_file_large_write(service_name, tmp_path):
-    if service_name != "fs":
-        pytest.skip("requires the fs service")
+async def test_async_open_create_existing_file_large_write(tmp_path):
     op = opendal.AsyncOperator("fs", root=str(tmp_path))
     if not op.capability().write_with_if_not_exists:
         pytest.skip("requires write_with_if_not_exists")

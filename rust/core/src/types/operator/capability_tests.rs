@@ -506,6 +506,30 @@ async fn test_stat() {
 }
 
 #[tokio::test]
+async fn write_resume_requires_support_and_conflicts_with_append() -> Result<()> {
+    let op = Operator::new(services::Memory::default())?;
+    let err = op
+        .writer_with("path")
+        .resume_token("private")
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Unsupported);
+    assert_eq!(
+        op.writer("path").await?.resume_token().unwrap_err().kind(),
+        ErrorKind::Unsupported
+    );
+    let err = op
+        .write_with("path", "data")
+        .append(true)
+        .resume_token("private")
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    assert!(!format!("{err:?}").contains("private"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn test_write_with() {
     let op = new_test_operator(
         Capability::new()

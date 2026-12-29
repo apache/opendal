@@ -335,6 +335,19 @@ Operation wrappers implement `raw::Service`, store the inner `Servicer`, forward
 
 ## Testing Expectations
 
+- Keep `bindings/nodejs/tests/suites/` portable. Gate on capabilities, use Vitest skips, and keep service checks, environment switches, silent returns, and backend polling out of shared cases. See [Node.js testing](bindings/nodejs/CONTRIBUTING.md#test).
+
+- Behavior tests in `rust/opendal/tests/behavior/` verify only portable contracts defined in `rust/core/src/docs/specs/`, gated strictly by `Capability` and `Hints`.
+- In [Java behavior tests](bindings/java/CONTRIBUTING.md#run-behavior-tests), use JUnit assumptions for capability and hint gates. Keep service regressions in the `service` package and local JNI assertions in ordinary tests with explicit operators.
+- Apply the same rules to [shared Python binding tests](bindings/python/CONTRIBUTING.md#running-tests) and [C++ behavior tests](bindings/cpp/CONTRIBUTING.md#test). Use explicit local operators for binding-only contracts and keep backend polling out of shared cases. Run `just lint-behavior` and shrink the allowlists as cases migrate.
+- Apply these rules to [shared Go binding tests](bindings/go/CONTRIBUTING.md#behavior-tests). Register stable subtest names before filtering. Use `t.Skip` or `t.Skipf` for unmet prerequisites and keep service-specific cases separate.
+- Keep [C behavior cases](bindings/c/tests/README.md#setup-skips) portable. Declare required capabilities in the suite and keep service configuration in the runner. Use ordinary native tests for local ABI contracts.
+- Apply the same rules to [Ruby service tests](bindings/ruby/CONTRIBUTING.md#service-tests). Use explicit Minitest skips for missing capabilities and keep local binding tests in `bindings/ruby/test/*_test.rb`.
+- Never branch on `op.info().scheme()`, service constants, or test-only env switches in the shared behavior suite, and never silently skip a test by returning `Ok(())`.
+- Put service-specific protocol quirks, wire-header checks, and backend-only regressions in `rust/services/<service>/tests/`.
+- Only use conditional assertions when the spec explicitly allows multiple outcomes, and assert the invariant shared by all allowed outcomes.
+- For unavoidable setup exceptions, follow the [`OPENDAL_TEST_SKIP` workflow](rust/opendal/tests/behavior/README.md#setup-specific-skips).
+
 - Put portable storage guarantees in `rust/opendal/tests/behavior/`. Keep focused tests for contracts that suite cannot isolate, such as service request encoding, retries after a partial transfer, and native error conversion in a language binding.
 - Before adding another fixture, check whether an existing test can exercise the new input or assertion through the same entry point and capability gates. When merging tests, preserve distinct inputs, error kinds, and platform or feature coverage.
 - Assert what a caller can observe. A private representation, generated source fragment, or debug string needs an independent contract to justify an assertion, such as a stable ABI or credential redaction.

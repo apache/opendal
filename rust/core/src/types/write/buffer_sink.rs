@@ -60,6 +60,7 @@ impl BufferSink {
     /// Create a new sink from a [`oio::Writer`].
     #[inline]
     pub(crate) fn new(w: WriteState) -> Self {
+        let position = w.position;
         let state = if w.is_terminal() {
             State::Closed(Some(w))
         } else {
@@ -68,7 +69,7 @@ impl BufferSink {
         BufferSink {
             state,
             buf: Buffer::new(),
-            position: 0,
+            position,
         }
     }
 

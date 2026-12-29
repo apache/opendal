@@ -132,8 +132,8 @@ fn parse_struct(struct_: &ItemStruct) -> Result<OptionsStruct> {
             .as_ref()
             .expect("named field always has an ident")
             .to_string();
-        // Keep checkpoints Rust-only until binding listers can return them.
-        if name == "ListOptions" && field_name == "resume_token" {
+        // Keep checkpoints Rust-only until binding handles can return them.
+        if matches!(name.as_str(), "ListOptions" | "WriteOptions") && field_name == "resume_token" {
             continue;
         }
         if NOT_MIRRORED.contains(&(name.as_str(), field_name.as_str())) {

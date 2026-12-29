@@ -61,10 +61,35 @@ impl<ONE: oio::ReadStream, TWO: oio::ReadStream> oio::ReadStream for TwoWays<ONE
 }
 
 impl<ONE: oio::Write, TWO: oio::Write> oio::Write for TwoWays<ONE, TWO> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        match self {
+            Self::One(v) => v.resume_token(),
+            Self::Two(v) => v.resume_token(),
+        }
+    }
+
+    async fn resume(&mut self) -> Result<u64> {
+        match self {
+            Self::One(v) => v.resume().await,
+            Self::Two(v) => v.resume().await,
+        }
+    }
+
     async fn write(&mut self, bs: Buffer) -> Result<()> {
         match self {
             Self::One(v) => v.write(bs).await,
             Self::Two(v) => v.write(bs).await,
+        }
+    }
+
+    async fn write_source(
+        &mut self,
+        reader: crate::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        match self {
+            Self::One(v) => v.write_source(reader, range).await,
+            Self::Two(v) => v.write_source(reader, range).await,
         }
     }
 
@@ -156,11 +181,39 @@ impl<ONE: oio::ReadStream, TWO: oio::ReadStream, THREE: oio::ReadStream> oio::Re
 impl<ONE: oio::Write, TWO: oio::Write, THREE: oio::Write> oio::Write
     for ThreeWays<ONE, TWO, THREE>
 {
+    fn resume_token(&self) -> Result<Option<String>> {
+        match self {
+            Self::One(v) => v.resume_token(),
+            Self::Two(v) => v.resume_token(),
+            Self::Three(v) => v.resume_token(),
+        }
+    }
+
+    async fn resume(&mut self) -> Result<u64> {
+        match self {
+            Self::One(v) => v.resume().await,
+            Self::Two(v) => v.resume().await,
+            Self::Three(v) => v.resume().await,
+        }
+    }
+
     async fn write(&mut self, bs: Buffer) -> Result<()> {
         match self {
             Self::One(v) => v.write(bs).await,
             Self::Two(v) => v.write(bs).await,
             Self::Three(v) => v.write(bs).await,
+        }
+    }
+
+    async fn write_source(
+        &mut self,
+        reader: crate::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        match self {
+            Self::One(v) => v.write_source(reader, range).await,
+            Self::Two(v) => v.write_source(reader, range).await,
+            Self::Three(v) => v.write_source(reader, range).await,
         }
     }
 

@@ -519,6 +519,44 @@ mod tests {
         test_operator_with_endpoint("http://localhost:8080", disable_create_dir)
     }
 
+    #[tokio::test]
+    async fn reader_input_validates_before_mkcol_and_never_falls_back_to_buffer() -> Result<()> {
+        let (op, transport) = test_operator(false)?;
+        let source = Operator::new(services::Memory::default())?;
+        source.write("source", "abc").await?;
+        let reader = source.reader("source").await?;
+        let path = "parent/file";
+        let inverted = std::ops::Range { start: 2, end: 1 };
+        assert_eq!(
+            op.write(path, (reader.clone(), inverted))
+                .await
+                .unwrap_err()
+                .kind(),
+            ErrorKind::ConfigInvalid
+        );
+        assert_eq!(
+            op.write_with(path, (reader.clone(), 0..3))
+                .checksum(WriteChecksum::Fast)
+                .await
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Unsupported
+        );
+        assert!(transport.requests().is_empty());
+        assert_eq!(
+            op.write(path, (reader, 0..3)).await.unwrap_err().kind(),
+            ErrorKind::Unsupported
+        );
+        assert_eq!(
+            transport.methods_and_paths(),
+            [
+                ("PROPFIND".into(), "/parent/".into()),
+                ("MKCOL".into(), "/parent/".into())
+            ]
+        );
+        Ok(())
+    }
+
     #[test]
     fn endpoint_rejects_queries_and_fragments() -> Result<()> {
         WebdavBuilder::default()

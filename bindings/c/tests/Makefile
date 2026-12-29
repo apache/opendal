@@ -19,9 +19,6 @@
 CXX = g++
 CXXFLAGS = -std=c++17 -Wall -Wextra -O2 -g
 INCLUDES = -I../include -I.
-ifeq ($(OPENDAL_TEST),b2)
-test_suites_presign.o: CXXFLAGS += -DOPENDAL_B2_BEHAVIOR
-endif
 LIBS = -lopendal_c -lcurl
 ifneq ($(shell uname), Darwin)
 LIBS += -luuid
@@ -48,6 +45,9 @@ LIBPATH = -L../target/debug -L../build
 all: $(TARGET)
 
 $(TARGET): $(OBJECTS)
+	$(CXX) $(CXXFLAGS) -o $@ $^ $(LIBPATH) $(LIBS)
+
+b2_behavior/presign: b2_behavior/presign.o test_framework.o
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LIBPATH) $(LIBS)
 
 $(EXAMPLE_TARGET): example_test.o test_framework.o
@@ -80,7 +80,7 @@ list-suites: $(TARGET)
 	LD_LIBRARY_PATH=../target/debug:$$LD_LIBRARY_PATH ./$(TARGET) --list-suites
 
 clean:
-	rm -f $(OBJECTS) $(TARGET) $(EXAMPLE_TARGET) example_test.o
+	rm -f b2_behavior/presign b2_behavior/presign.o $(OBJECTS) $(TARGET) $(EXAMPLE_TARGET) example_test.o
 
 help:
 	@echo "Available targets:"
@@ -107,5 +107,6 @@ help:
 test_framework.o: test_framework.h
 test_suites_basic.o: test_framework.h
 test_suites_list.o: test_framework.h
+test_suites_presign.o b2_behavior/presign.o: test_framework.h
 test_suites_reader_writer.o: test_framework.h
 test_runner.o: test_framework.h

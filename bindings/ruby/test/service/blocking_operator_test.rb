@@ -17,18 +17,14 @@
 
 # frozen_string_literal: true
 
+require "net/http"
+require "securerandom"
 require "test_helper"
-
-SERVICE = ENV["OPENDAL_TEST"]
+require "uri"
+require_relative "../service_test_case"
 
 module Service
-  class BlockingOperatorTest < ActiveSupport::TestCase
-    setup do
-      config = config_from_env(SERVICE)
-
-      @op = OpenDal::Operator.new(SERVICE, config)
-    end
-
+  class BlockingOperatorTest < TestCase
     test "stat empty path" do
       skip("Not supported") if !@op.capability.stat
 
@@ -154,25 +150,81 @@ module Service
       assert_equal @op.info.root, layered.info.root
     end
 
+    test "presign write uploads content" do
+      skip("Not supported") if !(@op.capability.presign_write && @op.capability.stat)
+
+      path = "presign_write_#{SecureRandom.uuid}"
+      content = "OpenDAL Ruby presign write."
+      signed = @op.presign_write(path, 3600)
+
+      response = execute_presigned_request(signed, body: content)
+      assert_includes 200..299, response.code.to_i
+
+      stat = @op.stat(path)
+      assert_equal content.bytesize, stat.content_length
+    end
+
+    test "presign read downloads content" do
+      skip("Not supported") if !(@op.capability.presign_read && @op.capability.write)
+
+      path = "presign_read_#{SecureRandom.uuid}"
+      content = "OpenDAL Ruby presign read."
+      @op.write(path, content)
+
+      signed = @op.presign_read(path, 3600)
+      response = execute_presigned_request(signed)
+
+      assert_includes 200..299, response.code.to_i
+      assert_equal content, response.body
+    end
+
+    test "presign stat checks metadata" do
+      skip("Not supported") if !(@op.capability.presign_stat && @op.capability.write)
+
+      path = "presign_stat_#{SecureRandom.uuid}"
+      content = "OpenDAL Ruby presign stat."
+      @op.write(path, content)
+
+      signed = @op.presign_stat(path, 3600)
+      response = execute_presigned_request(signed)
+
+      assert_equal 200, response.code.to_i
+      assert_equal content.bytesize, response["content-length"].to_i
+    end
+
+    test "presign delete removes file" do
+      skip("Not supported") if !(@op.capability.presign_delete && @op.capability.write && @op.capability.stat)
+
+      path = "presign_delete_#{SecureRandom.uuid}"
+      @op.write(path, "OpenDAL Ruby presign delete.")
+
+      signed = @op.presign_delete(path, 3600)
+      response = execute_presigned_request(signed)
+
+      assert_includes 200..299, response.code.to_i
+      assert !@op.exist?(path)
+    end
+
     private
 
-    def config_from_env(service)
-      prefix = "OPENDAL_#{service.upcase}_"
-      config = {}
-      ENV.each do |key, value|
-        if key.start_with?(prefix)
-          config[key[prefix.length..].downcase] = value
-        end
-      end
+    def execute_presigned_request(signed, body: nil)
+      uri = URI.parse(signed.uri)
+      request = Net::HTTPGenericRequest.new(
+        signed.http_method,
+        !body.nil?,
+        signed.http_method != "HEAD",
+        uri.request_uri
+      )
+      signed.headers.each do |key, value|
+        next if key.casecmp?("content-length")
 
-      disable_random_root = ENV["OPENDAL_DISABLE_RANDOM_ROOT"] == "true"
-      unless disable_random_root
-        root = config.fetch("root", "/")
-        uuid = SecureRandom.uuid
-        config["root"] = "#{root}/#{uuid}/"
+        request[key] = value
       end
+      request.body = body unless body.nil?
 
-      config
+      Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == "https") do |http|
+        http.request(request)
+      end
     end
   end
 end

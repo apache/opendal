@@ -25,7 +25,7 @@ import pytest
 
 @pytest.mark.need_capability("read", "write", "delete")
 @pytest.mark.need_hint("shared")
-def test_operator_pickle(service_name, operator, async_operator):
+def test_sync_operator_pickle(service_name, operator, async_operator):
     """Test Operator's pickle serialization and deserialization."""
     size = randint(1, 1024)
     filename = f"random_file_{str(uuid4())}"

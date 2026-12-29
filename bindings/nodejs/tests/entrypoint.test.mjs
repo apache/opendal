@@ -172,7 +172,7 @@ describe('entrypoint exports parity', () => {
 
   test.each(['mts', 'cts'])('public handle types work in .%s consumers', (extension) => {
     const source = `
-      import { Entry, Operator } from 'opendal'
+      import { Entry, Metadata, Operator } from 'opendal'
       import type { ReadableStream, WritableStream } from 'node:stream/web'
 
       async function consume(op: Operator) {
@@ -201,9 +201,15 @@ describe('entrypoint exports parity', () => {
         await op.presignWrite('file', 60, { checksum })
         // @ts-expect-error presigning requires a precomputed digest
         await op.presignWrite('file', 60, { checksum: 'crc32c' })
-        await (await op.writer('file')).write(bytes)
+        const fileWriter = await op.writer('file')
+        await fileWriter.write(bytes)
+        const committed: Promise<Metadata> = fileWriter.close()
+        await committed
         op.writerSync('file').write(bytes)
-        await (await op.reader('file')).read(bytes)
+        const reader = await op.reader('file')
+        await reader.read(bytes)
+        const readerClosed: Promise<void> = reader.close()
+        await readerClosed
         op.readerSync('file').read(bytes)
         const source: ReadableStream<Uint8Array> = (await op.reader('file')).createReadableStream()
         const sink: WritableStream<Uint8Array> = (await op.writer('copy')).createWritableStream()
@@ -305,7 +311,7 @@ describe('entrypoint exports parity', () => {
       const require = createRequire(import.meta.url)
       const methods = ({ Reader, BlockingReader, Writer, BlockingWriter, Lister, BlockingLister }) => [
         Lister.prototype[Symbol.asyncIterator], BlockingLister.prototype[Symbol.iterator],
-        Reader.prototype.createReadStream, BlockingReader.prototype.createReadStream,
+        Reader.prototype.close, Reader.prototype.createReadStream, BlockingReader.prototype.createReadStream,
         Writer.prototype.createWriteStream, BlockingWriter.prototype.createWriteStream,
       ]
       const importFirst = ${first === 'import'}

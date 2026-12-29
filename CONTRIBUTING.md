@@ -146,6 +146,13 @@ OpenDAL welcomes AI-assisted bug fixes and feature implementations that solve a
 demonstrated problem or meet a concrete use case.
 
 - Link the change to an Issue that establishes the problem or requirement.
+- Keep [Node.js behavior tests](bindings/nodejs/CONTRIBUTING.md#test) portable. Use Vitest capability gates, keep local and service-specific tests separate, and run `just lint-behavior`.
+- Keep `rust/opendal/tests/behavior/` portable: gate cases on `Capability` / `Hints` (not service schemes), never silently return `Ok(())` to skip, and place service-specific regressions in `rust/services/<service>/tests/`.
+- Keep [Java behavior tests](bindings/java/CONTRIBUTING.md#run-behavior-tests) portable. Use JUnit assumptions, keep service regressions separate, and run `just lint-behavior`.
+- Keep [C behavior cases](bindings/c/tests/README.md#setup-skips) portable and report setup and capability skips through the runner.
+- Follow the same portability rules in [Python binding tests](bindings/python/CONTRIBUTING.md#running-tests) and [C++ behavior tests](bindings/cpp/CONTRIBUTING.md#test). Run `just lint-behavior` before submitting changes.
+- Apply the same rules to [Go binding tests](bindings/go/CONTRIBUTING.md#behavior-tests). Report unmet prerequisites with Go test skips and keep local binding checks independent of the selected service.
+- Keep [Ruby service tests](bindings/ruby/CONTRIBUTING.md#service-tests) portable. Only the harness reads setup configuration.
 - Verify a bug before fixing it, and add tests that demonstrate the failure and
   protect the intended behavior when practical.
 - Explain the user-facing, correctness, or maintenance value of the change.

@@ -343,6 +343,22 @@ mod tests {
     }
 
     #[test]
+    fn debug_omits_password() {
+        let config = MysqlConfig {
+            connection_string: Some(
+                "mysql://root:fixture-secret@127.0.0.1:3306/testdb".to_string(),
+            ),
+            key_field: Some("fixture_key".to_string()),
+            ..valid_config()
+        };
+        let op = opendal_core::Operator::new(config.into_builder()).unwrap();
+        for rendered in [format!("{op:?}"), format!("{op:#?}")] {
+            assert!(!rendered.contains("fixture-secret"), "{rendered}");
+            assert!(rendered.contains("fixture_key"), "{rendered}");
+        }
+    }
+
+    #[test]
     fn build_preserves_unquoted_table_name_in_service_info() {
         let config = MysqlConfig {
             table: Some("my`table".to_string()),

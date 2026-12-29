@@ -1,0 +1,6 @@
+# The middleware contract compares identities without selecting a service.
+blocking_operator_test.rb:test_middleware_preserves_the_service_and_root scheme
+blocking_operator_test.rb:test_middleware_preserves_the_service_and_root scheme
+# Skip Content-Length when copying headers and select TLS from the signed URI.
+blocking_operator_test.rb:execute_presigned_request next
+blocking_operator_test.rb:execute_presigned_request scheme

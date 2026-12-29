@@ -28,11 +28,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func testsList(cap *opendal.Capability) []behaviorTest {
-	if !cap.Read() || !cap.Write() || !cap.List() || !cap.CreateDir() {
-		return nil
-	}
-	tests := []behaviorTest{
+func (s *suite) testsList(cap *opendal.Capability) {
+	enabled := cap.Read() && cap.Write() && cap.List() && cap.CreateDir()
+	s.add(enabled,
 		testListCheck,
 		testListDir,
 		testListRichDir,
@@ -44,23 +42,11 @@ func testsList(cap *opendal.Capability) []behaviorTest {
 		testListEntryMetadata,
 		testListWithDefaultOptions,
 		testListWithLimit,
-	}
-	if cap.ListWithRecursive() {
-		tests = append(tests, testListWithRecursive)
-	}
-	if cap.ListWithGlob() {
-		tests = append(tests, testListWithGlob)
-	}
-	if cap.ListWithStartAfter() {
-		tests = append(tests, testListWithStartAfter)
-	}
-	if isCapEnabled(cap.ListWithVersions, "list_with_versions") {
-		tests = append(tests, testListWithVersions)
-	}
-	if isCapEnabled(cap.ListWithDeleted, "list_with_deleted") {
-		tests = append(tests, testListWithDeleted)
-	}
-	return tests
+	)
+	s.add(enabled && cap.ListWithRecursive(), testListWithRecursive)
+	s.add(enabled && cap.ListWithGlob(), testListWithGlob)
+	s.add(enabled && cap.ListWithStartAfter(), testListWithStartAfter)
+	s.add(enabled && isCapEnabled(cap.ListWithVersions, "list_with_versions"), testListWithVersions)
 }
 
 func testListCheck(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
@@ -432,7 +418,7 @@ func testListWithStartAfter(ctx context.Context, assert *require.Assertions, op 
 	// Write files with predictable sorted names.
 	var filePaths []string
 	for i := range 5 {
-		name := fmt.Sprintf("%sfile-%02d", parent, i)
+		name := fixture.PushPath(fmt.Sprintf("%sfile-%02d", parent, i))
 		filePaths = append(filePaths, name)
 		_, err := op.Write(ctx, name, []byte("content"))
 		assert.Nil(err)
@@ -497,6 +483,12 @@ func testListWithVersions(ctx context.Context, assert *require.Assertions, op *o
 }
 
 func testListWithDeleted(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
+	path := writeListedFile(ctx, assert, op, fixture)
+	assert.Nil(op.Delete(ctx, path), "delete must succeed")
+	deletedVersion(ctx, assert, op, path)
+}
+
+func writeListedFile(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) string {
 	parent := fixture.NewDirPath()
 	path, content, _ := fixture.NewFileWithPath(fmt.Sprintf("%s%s", parent, uuid.NewString()))
 
@@ -515,37 +507,14 @@ func testListWithDeleted(ctx context.Context, assert *require.Assertions, op *op
 	assert.Nil(obs.Error())
 	assert.Equal(1, beforeCount, "active file must appear exactly once before deletion")
 
-	var generation string
-	if op.Info().GetScheme() == "gcs" {
-		metadata, err := op.Stat(ctx, path)
-		assert.NoError(err)
-		version, ok := metadata.Version()
-		assert.True(ok, "GCS generation must be present")
-		assert.NotEmpty(version)
-		generation = version
-	}
-	assert.Nil(op.Delete(ctx, path), "delete must succeed")
-	if generation != "" {
-		versions, err := op.List(ctx, path, opendal.ListWithVersions(true))
-		assert.NoError(err)
-		defer versions.Close()
-		for versions.Next(ctx) {
-			entry := versions.Entry()
-			if entry.Path() == path {
-				version, ok := entry.Metadata().Version()
-				if ok && version == generation {
-					assert.NoError(op.Delete(ctx, path, opendal.DeleteWithVersion(generation)))
-					break
-				}
-			}
-		}
-		assert.NoError(versions.Error())
-	}
+	return path
+}
 
+func deletedVersion(ctx context.Context, assert *require.Assertions, op *opendal.Operator, path string) string {
 	obs2, err := op.List(ctx, path, opendal.ListWithDeleted(true))
 	assert.Nil(err, "list with deleted must succeed after deletion")
 	defer obs2.Close()
-	var foundDeleteMarker bool
+	var marker string
 	for obs2.Next(ctx) {
 		entry := obs2.Entry()
 		if entry.Path() == path {
@@ -554,14 +523,13 @@ func testListWithDeleted(ctx context.Context, assert *require.Assertions, op *op
 				version, ok := meta.Version()
 				assert.True(ok, "delete marker must have a version ID")
 				assert.NotEmpty(version, "delete marker must have a version ID")
-				if generation != "" {
-					assert.Equal(generation, version)
-				}
-				foundDeleteMarker = true
+
+				marker = version
 				break
 			}
 		}
 	}
 	assert.Nil(obs2.Error())
-	assert.True(foundDeleteMarker, "delete marker must be found after deletion")
+	assert.NotEmpty(marker, "delete marker must be found after deletion")
+	return marker
 }

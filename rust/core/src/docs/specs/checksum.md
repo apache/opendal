@@ -7,6 +7,8 @@ capability availability depends on the service and language binding.
 
 ## Write intents
 
+Write checksum capabilities cover buffered writes, including incremental buffers. A pull write from a reader range rejects explicit write verification, required layer policies and service-configured write checksums with `Unsupported` before I/O. An optional write policy can fall back to an unverified upload. Independent source ranges do not provide full-object read verification.
+
 An explicit write checksum requires verification by the service.
 
 | Intent | Required verification |

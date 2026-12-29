@@ -460,7 +460,10 @@ impl Operator {
     ///
     /// # Notes
     ///
-    /// - Write will make sure all bytes has been written, or an error will be returned.
+    /// Accepts a buffer or a stable `(reader, start..end)` from a blocking or async operator.
+    /// Empty ranges write zero bytes. Inverted ranges return `ConfigInvalid`. Reader inputs
+    /// require native streaming support and independent concurrency limits. Unsupported
+    /// services, transports, append or write checksums return `Unsupported`.
     ///
     /// # Examples
     ///
@@ -477,7 +480,7 @@ impl Operator {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn write(&self, path: &str, bs: impl Into<Buffer>) -> Result<Metadata> {
+    pub fn write(&self, path: &str, bs: impl Into<crate::WriteInput>) -> Result<Metadata> {
         self.write_options(path, bs, options::WriteOptions::default())
     }
 
@@ -485,11 +488,14 @@ impl Operator {
     ///
     /// # Notes
     ///
-    /// - Write will make sure all bytes has been written, or an error will be returned.
+    /// Accepts a buffer or a stable `(reader, start..end)` from a blocking or async operator.
+    /// Empty ranges write zero bytes. Inverted ranges return `ConfigInvalid`. Reader inputs
+    /// require native streaming support and independent concurrency limits. Unsupported
+    /// services, transports, append or write checksums return `Unsupported`.
     pub fn write_options(
         &self,
         path: &str,
-        bs: impl Into<Buffer>,
+        bs: impl Into<crate::WriteInput>,
         opts: options::WriteOptions,
     ) -> Result<Metadata> {
         let op = self.op.clone();

@@ -46,6 +46,14 @@ async fn test() -> Result<()> {
 }
 ```
 
+By default, `PROPFIND` and directory indexes use the file length, modification
+time and strong ETag from the listing when it provides all three. Callers can
+see list-time values even if a file later changes or disappears. Directories,
+incomplete entries and direct lookups still use `stat`.
+
+Enforce access control on the listing itself. Relying on a failed per-file
+`stat` to hide entries is unsupported.
+
 ## Branding
 
 The first and most prominent mentions must use the full form: **Apache OpenDAL™** of the name for any individual usage (webpage, handout, slides, etc.) Depending on the context and writing style, you should use the full form of the name sufficiently often to ensure that readers clearly understand the association of both the OpenDAL project and the OpenDAL software product to the ASF as the parent organization.

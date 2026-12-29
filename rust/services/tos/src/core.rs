@@ -1104,6 +1104,7 @@ pub(super) fn parse_tos_error(bs: &bytes::Bytes) -> Option<TosError> {
 /// TOS error codes: https://www.volcengine.com/docs/6349/74874
 pub fn parse_tos_error_code(code: &str) -> Option<(ErrorKind, bool)> {
     match code {
+        "AccessDenied" => Some((ErrorKind::PermissionDenied, false)),
         "NoSuchBucket" => Some((ErrorKind::ConfigInvalid, false)),
         "NoSuchKey" => Some((ErrorKind::NotFound, false)),
         "DuplicateObject" => Some((ErrorKind::ConditionNotMatch, false)),

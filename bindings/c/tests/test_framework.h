@@ -20,6 +20,8 @@
 #ifndef _OPENDAL_TEST_FRAMEWORK_H
 #define _OPENDAL_TEST_FRAMEWORK_H
 
+#include <set>
+#include <string>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -50,6 +52,8 @@ typedef struct opendal_test_config {
     opendal_operator_options* options;
     const opendal_operator* operator_instance;
     char* random_root;
+    std::set<std::string> setup_skips;
+    bool ignored = false;
 } opendal_test_config;
 
 // Test context structure
@@ -234,6 +238,7 @@ inline opendal_required_capability make_capability_presign() {
 }
 
 // Function declarations
+const char* setup_value(const char* name);
 opendal_test_config* opendal_test_config_new();
 void opendal_test_config_free(opendal_test_config* config);
 bool opendal_check_capability(const opendal_operator* op, opendal_required_capability required);

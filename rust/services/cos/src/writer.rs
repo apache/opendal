@@ -342,34 +342,30 @@ impl oio::MultipartWrite for CosWriter {
         }
 
         let body = resp.body().clone().reader();
-        let result = if self.verify_checksum {
-            let result = quick_xml::de::from_reader(body).map_err(|err| {
-                Error::new(
-                    ErrorKind::Unexpected,
-                    "COS returned invalid multipart completion XML; the object may already be visible",
-                )
-                .set_source(err)
-            })?;
-            match result {
-                CompleteMultipartUploadResponse::Published(result)
-                    if !result.etag.trim().is_empty() =>
-                {
-                    result
-                }
-                CompleteMultipartUploadResponse::Error { code } if !code.trim().is_empty() => {
-                    // An explicit rejection in the XML body leaves the upload uncommitted.
-                    self.publication_observed.store(false, Ordering::Relaxed);
-                    return Err(parse_error(error_context, resp));
-                }
-                _ => {
-                    return Err(Error::new(
-                        ErrorKind::Unexpected,
-                        "COS returned an incomplete multipart completion result; the object may already be visible",
-                    ));
-                }
+        let result = quick_xml::de::from_reader(body).map_err(|err| {
+            Error::new(
+                ErrorKind::Unexpected,
+                "COS returned invalid multipart completion XML; the object may already be visible",
+            )
+            .set_source(err)
+        })?;
+        let result = match result {
+            CompleteMultipartUploadResponse::Published(result)
+                if !result.etag.trim().is_empty() =>
+            {
+                result
             }
-        } else {
-            quick_xml::de::from_reader(body).map_err(new_xml_deserialize_error)?
+            CompleteMultipartUploadResponse::Error { code } if !code.trim().is_empty() => {
+                // An explicit rejection in the XML body leaves the upload uncommitted.
+                self.publication_observed.store(false, Ordering::Relaxed);
+                return Err(parse_error(error_context, resp));
+            }
+            _ => {
+                return Err(Error::new(
+                    ErrorKind::Unexpected,
+                    "COS returned an incomplete multipart completion result; the object may already be visible",
+                ));
+            }
         };
         let mut meta = Self::parse_metadata(resp.headers())?;
         meta.etag(&result.etag);
@@ -497,7 +493,10 @@ mod tests {
         }
     }
 
-    fn test_writer(replies: impl IntoIterator<Item = Reply>) -> impl Write {
+    fn test_writer(
+        checksum: Option<WriteChecksum>,
+        replies: impl IntoIterator<Item = Reply>,
+    ) -> impl Write {
         let ctx = OperationContext::default().with_http_transport(HttpTransporter::new(
             ScriptedTransport(Mutex::new(replies.into_iter().collect())),
         ));
@@ -511,7 +510,7 @@ mod tests {
             .unwrap();
         let args = OpWrite::from_options(&service.capability(), {
             let mut options = WriteOptions::default();
-            options.checksum = Some(WriteChecksum::Fast);
+            options.checksum = checksum;
             options.content_encoding = Some("gzip".to_owned());
             options
         })
@@ -548,15 +547,15 @@ mod tests {
             ("PutObject", Vec::new()),
             ("CompleteMultipartUpload", Vec::from(staged_parts())),
         ] {
-            let mut writer =
-                test_writer(
-                    parts.into_iter().chain([Reply {
-                        operation,
-                        crc: Some("11051210869376104954"),
-                        body: Err(Error::new(ErrorKind::Unexpected, "response body truncated")
-                            .set_temporary()),
-                    }]),
-                );
+            let mut writer = test_writer(
+                Some(WriteChecksum::Fast),
+                parts.into_iter().chain([Reply {
+                    operation,
+                    crc: Some("11051210869376104954"),
+                    body: Err(Error::new(ErrorKind::Unexpected, "response body truncated")
+                        .set_temporary()),
+                }]),
+            );
             if operation == "PutObject" {
                 writer.write(Buffer::from("123456789")).await.unwrap();
             } else {
@@ -576,32 +575,38 @@ mod tests {
 
     #[tokio::test]
     async fn a_completion_error_body_reports_rejection_before_publication() {
-        let mut writer = test_writer(staged_parts().into_iter().chain([
-            Reply {
-                operation: "CompleteMultipartUpload",
-                crc: None,
-                body: Ok(Buffer::from("<Error><Code>BadDigest</Code><Message>digest rejected</Message></Error>")),
-            },
-            Reply {
-                operation: "CompleteMultipartUpload",
-                crc: Some("11051210869376104954"),
-                body: Ok(Buffer::from("<CompleteMultipartUploadResult><ETag>&quot;complete&quot;</ETag></CompleteMultipartUploadResult>")),
-            },
-        ]));
-        writer.write(Buffer::from("1234")).await.unwrap();
-        writer.write(Buffer::from("56789")).await.unwrap();
+        for (checksum, expected_error) in [
+            (None, ErrorKind::Unexpected),
+            (Some(WriteChecksum::Fast), ErrorKind::ChecksumMismatch),
+        ] {
+            let replies = staged_parts().into_iter().chain([
+                Reply {
+                    operation: "CompleteMultipartUpload",
+                    crc: None,
+                    body: Ok(Buffer::from("<Error><Code>BadDigest</Code><Message>digest rejected</Message></Error>")),
+                },
+                Reply {
+                    operation: "CompleteMultipartUpload",
+                    crc: Some("11051210869376104954"),
+                    body: Ok(Buffer::from("<CompleteMultipartUploadResult><ETag>&quot;complete&quot;</ETag></CompleteMultipartUploadResult>")),
+                },
+            ]);
+            let mut writer = test_writer(checksum.clone(), replies);
+            writer.write(Buffer::from("1234")).await.unwrap();
+            writer.write(Buffer::from("56789")).await.unwrap();
 
-        let error = writer.close().await.unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::ChecksumMismatch);
-        assert!(error.is_permanent());
-        let meta = writer.close().await.unwrap();
-        assert_eq!(meta.etag(), Some("\"complete\""));
-        assert_eq!(
-            meta.checksum(),
-            Some(Checksum::new(
-                ChecksumAlgo::Crc64Ecma,
-                0x995d_c9bb_df19_39fa_u64.to_be_bytes()
-            ))
-        );
+            let error = writer.close().await.unwrap_err();
+            assert_eq!(error.kind(), expected_error);
+            assert!(error.is_permanent());
+            let meta = writer.close().await.unwrap();
+            assert_eq!(meta.etag(), Some("\"complete\""));
+            assert_eq!(
+                meta.checksum(),
+                checksum.map(|_| Checksum::new(
+                    ChecksumAlgo::Crc64Ecma,
+                    0x995d_c9bb_df19_39fa_u64.to_be_bytes()
+                ))
+            );
+        }
     }
 }

@@ -304,6 +304,19 @@ impl<T: oio::ReadStream> oio::ReadStream for ErrorContextWrapper<T> {
 }
 
 impl<T: oio::Write> oio::Write for ErrorContextWrapper<T> {
+    fn resume_token(&self) -> Result<Option<String>> {
+        self.inner.resume_token()
+    }
+
+    async fn resume(&mut self) -> Result<u64> {
+        self.processed = self.inner.resume().await.map_err(|err| {
+            err.with_operation(Operation::Write)
+                .with_context("service", self.scheme)
+                .with_context("path", &self.path)
+        })?;
+        Ok(self.processed)
+    }
+
     async fn write(&mut self, bs: Buffer) -> Result<()> {
         let size = bs.len();
         self.inner
@@ -311,6 +324,27 @@ impl<T: oio::Write> oio::Write for ErrorContextWrapper<T> {
             .await
             .map(|_| {
                 self.processed += size as u64;
+            })
+            .map_err(|err| {
+                err.with_operation(Operation::Write)
+                    .with_context("service", self.scheme)
+                    .with_context("path", &self.path)
+                    .with_context("size", size.to_string())
+                    .with_context("written", self.processed.to_string())
+            })
+    }
+
+    async fn write_source(
+        &mut self,
+        reader: crate::Reader,
+        range: std::ops::Range<u64>,
+    ) -> Result<()> {
+        let size = range.end - range.start;
+        self.inner
+            .write_source(reader, range)
+            .await
+            .map(|_| {
+                self.processed += size;
             })
             .map_err(|err| {
                 err.with_operation(Operation::Write)

@@ -89,20 +89,19 @@ impl DavDirEntry for OpendalDirEntry {
 
     fn metadata(&self) -> dav_server::fs::FsFuture<'_, Box<dyn DavMetaData>> {
         async move {
-            match self.op.stat(self.dir_entry.path()).await {
-                Ok(metadata) => {
-                    Ok(Box::new(OpendalMetaData::new(metadata)) as Box<dyn DavMetaData>)
+            let listed = self.dir_entry.metadata();
+            let metadata = if OpendalMetaData::can_use_listing(listed) {
+                listed.clone()
+            } else {
+                match self.op.stat(self.dir_entry.path()).await {
+                    Ok(metadata) => metadata,
+                    Err(err) if err.kind() == ErrorKind::NotFound && listed.is_dir() => {
+                        listed.clone()
+                    }
+                    Err(err) => return Err(convert_error(err)),
                 }
-                Err(err)
-                    if err.kind() == ErrorKind::NotFound && self.dir_entry.metadata().is_dir() =>
-                {
-                    Ok(
-                        Box::new(OpendalMetaData::new(self.dir_entry.metadata().clone()))
-                            as Box<dyn DavMetaData>,
-                    )
-                }
-                Err(err) => Err(convert_error(err)),
-            }
+            };
+            Ok(Box::new(OpendalMetaData::new(metadata)) as Box<dyn DavMetaData>)
         }
         .boxed()
     }

@@ -149,10 +149,20 @@ fn parse_struct(struct_: &ItemStruct) -> Result<OptionsStruct> {
                  teach dev/src/generate/core_options.rs about it before regenerating"
             );
         };
+        let mut doc = doc_lines(&field.attrs);
+        // Bindings cannot resume writes, so these defaults always apply.
+        if name == "WriteOptions" && matches!(field_name.as_str(), "concurrent" | "chunk") {
+            let qualifier = "Without [`Self::resume_token`], ";
+            let line = doc
+                .iter_mut()
+                .find(|line| line.contains(qualifier))
+                .with_context(|| format!("expected `{qualifier}` in {name}::{field_name} docs"))?;
+            *line = line.replacen(qualifier, "", 1);
+        }
         fields.push(OptionField {
             name: field_name,
             kind,
-            doc: doc_lines(&field.attrs),
+            doc,
         });
     }
 

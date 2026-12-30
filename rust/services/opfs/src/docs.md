@@ -19,9 +19,10 @@ Inspect the effective capability set with [`opendal_core::Operator::info`] and
 
 Deleting a missing path succeeds, including when an ancestor directory is missing.
 Recursive delete removes the named file or directory and its contents. For
-directories, the trailing slash is optional. When the operator targets the
-origin root directly, recursively deleting `/` removes its children and keeps
-the root directory.
+directories, the trailing slash is optional. Recursively deleting `/` clears
+the operator root in place, whether it is the origin root or a configured
+subdirectory. Non-recursive deletion of a configured subdirectory root returns
+`Unsupported`.
 
 ## Configuration
 

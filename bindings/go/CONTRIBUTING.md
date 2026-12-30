@@ -75,7 +75,7 @@ cd bindings/go/tests/behavior_tests
 OPENDAL_TEST_SKIP=ReadFull,WriteOnly go test -tags opendal_external_lib -v -run '^TestBehavior$' -args -ignored
 ```
 
-Run `just lint-behavior` from the repository root and remove obsolete entries
+Run `just lint` from the repository root and remove obsolete entries
 from `.github/scripts/test_behavior/go-allowlist.txt`.
 
 ### Benchmarks

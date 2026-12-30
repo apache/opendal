@@ -542,19 +542,6 @@ impl CompleteWriter {
     }
 }
 
-/// Check if the writer has been closed or aborted while debug_assertions
-/// enabled. This code will never be executed in release mode.
-#[cfg(debug_assertions)]
-impl Drop for CompleteWriter {
-    fn drop(&mut self) {
-        if matches!(self.state, State::Written(_)) {
-            log::warn!(
-                "writer has not been closed or aborted after successful write operation, must be a bug"
-            )
-        }
-    }
-}
-
 impl oio::Write for CompleteWriter {
     fn resume_token(&self) -> Result<Option<WriteResumeToken>> {
         match &self.state {

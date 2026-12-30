@@ -129,6 +129,20 @@ pub fn map_upload_stream<R: ReadStream + 'static>(
     reader
 }
 
+impl Reader {
+    pub(crate) async fn open_upload_stream(mut self, range: Range<u64>) -> Result<HttpBody> {
+        let map = self.upload_map.take();
+        let input = HttpBody::new(
+            UploadStream(Mutex::new(self.into_stream(range).await?)),
+            None,
+        );
+        Ok(match map {
+            Some(map) => map(input),
+            None => input,
+        })
+    }
+}
+
 async fn source_body(
     reader: Reader,
     range: Range<u64>,
@@ -138,16 +152,9 @@ async fn source_body(
     if size == 0 {
         Ok(HttpBody::empty())
     } else {
-        let mut reader = reader;
-        let map = reader.upload_map.take();
-        let input = reader.into_stream(range).await?;
         // Count bytes after any adapter has split its pending buffer. A successful
         // source read alone does not mean the transport has consumed the request.
-        let mut input = HttpBody::new(UploadStream(Mutex::new(input)), None);
-        if let Some(map) = map {
-            input = map(input);
-        }
-
+        let input = reader.open_upload_stream(range).await?;
         Ok(HttpBody::new(
             ExactUpload {
                 input: input.into_stream(),

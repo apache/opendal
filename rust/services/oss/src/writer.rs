@@ -188,8 +188,9 @@ impl oio::MultipartWrite for OssWriter {
                 let bs = resp.into_body();
 
                 let result: InitiateMultipartUploadResult =
-                    quick_xml::de::from_reader(bytes::Buf::reader(bs))
-                        .map_err(new_xml_deserialize_error)?;
+                    quick_xml::de::from_reader(bytes::Buf::reader(bs)).map_err(|e| {
+                        Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e)
+                    })?;
 
                 Ok(result.upload_id)
             }

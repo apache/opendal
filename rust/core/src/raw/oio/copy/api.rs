@@ -25,6 +25,8 @@ use crate::*;
 pub type Copier = Box<dyn CopyDyn>;
 
 /// Copy is the trait that OpenDAL returns for stateful copy operations.
+/// Service implementations advance protocol state in [`Self::next`] without
+/// sleeping. Never replay a request whose side effects are uncertain.
 pub trait Copy: Unpin + Send + Sync {
     /// Drive the copy operation forward.
     ///

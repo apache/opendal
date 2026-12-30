@@ -79,8 +79,8 @@ impl oio::PageList for AzblobLister {
 
         let bs = resp.into_body();
 
-        let output: ListBlobsOutput =
-            de::from_reader(bs.reader()).map_err(new_xml_deserialize_error)?;
+        let output: ListBlobsOutput = de::from_reader(bs.reader())
+            .map_err(|e| Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e))?;
 
         ctx.done = output.next_marker.as_deref().is_none_or(str::is_empty);
         ctx.token = output.next_marker.unwrap_or_default();

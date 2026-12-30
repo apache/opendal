@@ -20,10 +20,10 @@ use std::time::Duration;
 
 use asyncband::event::ManualResetEvent;
 use asyncband::mutex::Mutex as AsyncMutex;
-use opendal_core::raw::{Instant, Operation};
+use opendal_core::raw::Operation;
 use opendal_core::{Error, ErrorKind, Execute, Result};
 
-use crate::{AimdConfig, monotonic_now};
+use crate::{AimdConfig, Instant, monotonic_now};
 
 // Browser timers use a signed 32-bit millisecond delay. Long cooldowns can
 // use several timer intervals without changing the admission deadline.

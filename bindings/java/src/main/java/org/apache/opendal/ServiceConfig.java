@@ -4185,14 +4185,6 @@ public interface ServiceConfig {
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Sftp implements ServiceConfig {
         /**
-         * <p>Time limit for waiting for an SFTP connection pool slot. Defaults to 10 seconds. Zero disables the limit.</p>
-         */
-        public final Duration acquireTimeout;
-        /**
-         * <p>Time limit for each SFTP connection setup stage and each pooled connection health check. Defaults to 10 seconds. Zero disables the limit.</p>
-         */
-        public final Duration connectTimeout;
-        /**
          * <p>endpoint of this backend</p>
          */
         public final String endpoint;
@@ -4232,12 +4224,6 @@ public interface ServiceConfig {
         @Override
         public Map<String, String> configMap() {
             final HashMap<String, String> map = new HashMap<>();
-            if (acquireTimeout != null) {
-                map.put("acquire_timeout", acquireTimeout.toString());
-            }
-            if (connectTimeout != null) {
-                map.put("connect_timeout", connectTimeout.toString());
-            }
             if (endpoint != null) {
                 map.put("endpoint", endpoint);
             }

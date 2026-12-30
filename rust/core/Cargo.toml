@@ -47,10 +47,7 @@ futures = ["dep:futures-core", "dep:futures-io", "dep:futures-sink"]
 auto-simulate = []
 
 # Enable opendal's blocking support.
-blocking = ["internal-tokio-rt"]
-
-# Enable tokio runtime.
-internal-tokio-rt = ["dep:tokio"]
+blocking = ["dep:tokio"]
 
 # Expose Reqsign types and adapt OpenDAL HTTP transports for credential providers.
 reqsign = ["dep:reqsign-core"]
@@ -95,7 +92,6 @@ asyncband = { workspace = true, features = [
   "oneshot",
   "event",
 ] }
-base64 = { workspace = true }
 bytes = { workspace = true }
 futures-core = { workspace = true, features = ["alloc"], optional = true }
 futures-io = { workspace = true, features = ["std"], optional = true }
@@ -105,9 +101,7 @@ jiff = { version = "1.0.1", default-features = false, features = [
   "std",
   "serde",
 ] }
-log = { workspace = true }
 percent-encoding = "2"
-quick-xml = { workspace = true, features = ["serialize", "overlapped-lists"] }
 reqsign = { version = "0.21.0", default-features = false, optional = true }
 reqsign-core = { version = "4.0.0", default-features = false, optional = true }
 reqsign-crypto-rustcrypto = { version = "1.0.0", optional = true }
@@ -125,22 +119,10 @@ jiff = { version = "1.0.1", default-features = false, features = [
 ] }
 uuid = { workspace = true, features = ["v4", "js", "serde"] }
 
-[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
-web-time = { version = "1.1.0" }
-
 [dev-dependencies]
 divan = "0.1"
 futures = { workspace = true, features = ["std", "async-await"] }
-logforth = { workspace = true }
-# The types bench uses the executor before it can be published against this core.
-opendal-executor-tokio = { path = "../executors/tokio" }
 pretty_assertions = "1"
 rand = { workspace = true }
 sha2 = { workspace = true }
-tokio = { workspace = true, features = [
-  "fs",
-  "macros",
-  "rt-multi-thread",
-  "sync",
-  "time",
-] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }

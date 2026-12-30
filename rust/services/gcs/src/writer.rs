@@ -106,8 +106,8 @@ impl oio::MultipartWrite for GcsWriter {
         }
 
         let buf = resp.into_body();
-        let upload_id: InitiateMultipartUploadResult =
-            quick_xml::de::from_reader(buf.reader()).map_err(new_xml_deserialize_error)?;
+        let upload_id: InitiateMultipartUploadResult = quick_xml::de::from_reader(buf.reader())
+            .map_err(|e| Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e))?;
         Ok(upload_id.upload_id)
     }
 
@@ -425,7 +425,8 @@ impl GcsResumableWriter {
                 Ok(ResumableUploadStatus::Complete(Box::new(metadata)))
             }
             _ => Err(session_error(parse_error(
-                ErrorContext::new(ServiceOperation("QueryResumableUpload")),
+                ErrorContext::new(ServiceOperation("QueryResumableUpload"))
+                    .with_caller_condition(self.op.is_conditional()),
                 resp,
             ))),
         }
@@ -741,6 +742,7 @@ mod tests {
     enum MockFinalResponse {
         Committed(Option<&'static str>),
         BadRequest(&'static str),
+        PreconditionFailed,
     }
 
     #[derive(Clone)]
@@ -853,6 +855,9 @@ mod tests {
                     state.generation.unwrap(),
                     crc32c,
                 ),
+                MockFinalResponse::PreconditionFailed => {
+                    Self::response(StatusCode::PRECONDITION_FAILED, None, None)
+                }
                 MockFinalResponse::BadRequest(error) => {
                     Self::response(StatusCode::BAD_REQUEST, None, Some(error.to_owned()))
                 }
@@ -1249,6 +1254,25 @@ mod tests {
                 format!("bytes */{total}"),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn retry_close_reports_lost_precondition_failure() {
+        let transport = MockResumableTransport {
+            final_response: MockFinalResponse::PreconditionFailed,
+            ..Default::default()
+        };
+        transport.fail_final_response();
+        let mut writer = test_writer(transport);
+        writer
+            .write(Buffer::from(multi_chunk_body()))
+            .await
+            .unwrap();
+
+        assert!(writer.close().await.unwrap_err().is_temporary());
+        let err = writer.close().await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
+        assert!(!err.is_temporary());
     }
 
     #[tokio::test]

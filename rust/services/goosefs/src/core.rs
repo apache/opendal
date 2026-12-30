@@ -53,7 +53,8 @@ use opendal_core::*;
 ///
 /// The context is built on **first** RPC (not at `build()` time) because
 /// [`raw::Builder::build`] is synchronous but `FileSystemContext::connect` is
-/// async.  Subsequent RPCs are zero-cost `Arc` clones — no extra TCP+SASL.
+/// async. A reader open that reports an authentication failure invalidates its
+/// context so the next operation reconnects. `RetryLayer` controls retries.
 ///
 /// # Cross-process safety
 ///
@@ -98,7 +99,7 @@ impl GoosefsCore {
     /// Create a new `GoosefsCore`.
     ///
     /// The [`FileSystemContext`] is **not** connected here; it is established
-    /// on the first RPC and then reused for the lifetime of this core.
+    /// on the first RPC and reused until invalidated.
     pub fn new(
         info: ServiceInfo,
         capability: Capability,
@@ -125,8 +126,7 @@ impl GoosefsCore {
     /// - Initial worker-list fetch
     /// - Spawning the background worker-refresh and config-refresh tasks
     ///
-    /// All of this happens **once per process per `GoosefsCore`**; subsequent
-    /// calls within the same process are O(1) `Arc` clones.
+    /// Calls that reuse a valid context only clone the shared `Arc`.
     ///
     /// # Cross-process reconnection
     ///
@@ -162,11 +162,6 @@ impl GoosefsCore {
 
         // If we had a stale context from a different process, drop it.
         if pid_now != 0 && pid_now != current_pid {
-            log::info!(
-                "GoosefsCore: PID changed {} -> {}, re-establishing FileSystemContext",
-                pid_now,
-                current_pid,
-            );
             *guard = None;
         }
 
@@ -186,17 +181,13 @@ impl GoosefsCore {
         Ok(self.ctx().await?.acquire_master())
     }
 
-    /// Reset the shared [`FileSystemContext`], forcing the next `ctx()` call
-    /// to establish a fresh connection.
-    ///
-    /// This is used as a last-resort recovery when an authentication failure
-    /// propagates up from the goosefs-sdk layer, indicating that the entire
-    /// context (including all cached gRPC channels and SASL streams) is stale.
-    async fn reset_ctx(&self) {
+    async fn invalidate_ctx(&self, failed: &Arc<FileSystemContext>) {
         let mut guard = self.ctx.write().await;
-        *guard = None;
-        self.ctx_pid.store(0, Ordering::Relaxed);
-        log::info!("GoosefsCore: context reset, will re-establish on next use");
+        // Another open may already have replaced the failed context.
+        if guard.as_ref().is_some_and(|ctx| Arc::ptr_eq(ctx, failed)) {
+            *guard = None;
+            self.ctx_pid.store(0, Ordering::Relaxed);
+        }
     }
 
     /// Build the full GooseFS path from a relative OpenDAL path.
@@ -379,38 +370,24 @@ impl GoosefsCore {
     }
 
     /// Create a streaming file reader (full-file) via the shared context.
-    ///
-    /// If opening the reader fails with an authentication error, reset the
-    /// cached [`FileSystemContext`] and retry once with a fresh context.
     pub async fn open_reader(&self, path: &str) -> Result<GoosefsFileReader> {
         let full = self.full_path(path);
         let ctx = self.ctx().await?;
-        match GoosefsFileReader::open_with_context(ctx, &full).await {
-            Ok(r) => Ok(r),
-            Err(e) if e.is_authentication_failed() => {
-                log::warn!(
-                    "GoosefsCore::open_reader: authentication failed for {}, resetting context and retrying: {}",
-                    full,
-                    e
-                );
-                self.reset_ctx().await;
-                let fresh_ctx = self.ctx().await?;
-                GoosefsFileReader::open_with_context(fresh_ctx, &full)
-                    .await
-                    .map_err(|err| {
-                        parse_error(ErrorContext::new(ServiceOperation("OpenFile")), err)
-                    })
+        match GoosefsFileReader::open_with_context(ctx.clone(), &full).await {
+            Ok(reader) => Ok(reader),
+            Err(err) => {
+                if err.is_authentication_failed() {
+                    self.invalidate_ctx(&ctx).await;
+                }
+                Err(parse_error(
+                    ErrorContext::new(ServiceOperation("OpenFile")),
+                    err,
+                ))
             }
-            Err(e) => Err(parse_error(
-                ErrorContext::new(ServiceOperation("OpenFile")),
-                e,
-            )),
         }
     }
 
     /// Open a range reader via the shared context.
-    ///
-    /// Same auth-reset-and-retry semantics as [`Self::open_reader`].
     pub async fn open_range_reader(
         &self,
         path: &str,
@@ -419,28 +396,17 @@ impl GoosefsCore {
     ) -> Result<GoosefsFileReader> {
         let full = self.full_path(path);
         let ctx = self.ctx().await?;
-        match GoosefsFileReader::open_range_with_context(ctx, &full, offset, length).await {
-            Ok(r) => Ok(r),
-            Err(e) if e.is_authentication_failed() => {
-                log::warn!(
-                    "GoosefsCore::open_range_reader: authentication failed for {} [{}..+{}], resetting context and retrying: {}",
-                    full,
-                    offset,
-                    length,
-                    e
-                );
-                self.reset_ctx().await;
-                let fresh_ctx = self.ctx().await?;
-                GoosefsFileReader::open_range_with_context(fresh_ctx, &full, offset, length)
-                    .await
-                    .map_err(|err| {
-                        parse_error(ErrorContext::new(ServiceOperation("OpenRange")), err)
-                    })
+        match GoosefsFileReader::open_range_with_context(ctx.clone(), &full, offset, length).await {
+            Ok(reader) => Ok(reader),
+            Err(err) => {
+                if err.is_authentication_failed() {
+                    self.invalidate_ctx(&ctx).await;
+                }
+                Err(parse_error(
+                    ErrorContext::new(ServiceOperation("OpenRange")),
+                    err,
+                ))
             }
-            Err(e) => Err(parse_error(
-                ErrorContext::new(ServiceOperation("OpenRange")),
-                e,
-            )),
         }
     }
 

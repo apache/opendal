@@ -247,6 +247,40 @@ mod tests {
     }
 
     #[wasm_bindgen_test]
+    async fn test_delete_recursive_configured_root() {
+        let prefix = format!("delete-root-{}/", web_sys::js_sys::Math::random());
+        let parent = Operator::new(Opfs::default().root(&prefix)).expect("parent");
+        let op = Operator::new(Opfs::default().root(&format!("{prefix}root/"))).expect("root");
+        parent.write("root-other", "keep").await.expect("sibling");
+        op.delete_with("/")
+            .recursive(true)
+            .await
+            .expect("missing root");
+        assert!(!parent.exists("root/").await.expect("missing root"));
+
+        op.write("nested/file", "delete")
+            .await
+            .expect("nested file");
+        op.write("file", "delete").await.expect("file");
+        for _ in 0..2 {
+            op.delete_with("/")
+                .recursive(true)
+                .await
+                .expect("clear root");
+            assert_eq!(
+                op.delete("/").await.unwrap_err().kind(),
+                ErrorKind::Unsupported
+            );
+            assert!(parent.exists("root/").await.expect("root directory"));
+            assert!(parent.list("root/").await.expect("list root").is_empty());
+            assert_eq!(
+                parent.read("root-other").await.expect("sibling").to_bytes(),
+                "keep"
+            );
+        }
+    }
+
+    #[wasm_bindgen_test]
     async fn test_delete_recursive_origin_root() {
         let op = new_operator();
         op.write("delete-root/nested/file", "delete")

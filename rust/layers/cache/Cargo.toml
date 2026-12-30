@@ -41,6 +41,9 @@ tokio = { workspace = true, features = ["sync"] }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tokio = { workspace = true, features = ["rt"] }
 
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+web-time = "1.1.0"
+
 [dev-dependencies]
 http = { workspace = true }
 # The FS origin tests use suffix reads provided by the default operator stack.

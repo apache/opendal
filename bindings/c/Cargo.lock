@@ -3367,24 +3367,19 @@ version = "0.60.0"
 dependencies = [
  "anyhow",
  "asyncband 0.9.0",
- "base64 0.23.1",
  "bytes",
  "futures-core",
  "futures-io",
  "futures-sink",
  "http",
  "jiff",
- "log",
  "percent-encoding",
- "quick-xml 0.43.0",
  "reqsign",
  "reqsign-core",
  "serde",
  "serde_json",
- "tokio",
  "url",
  "uuid",
- "web-time",
 ]
 
 [[package]]
@@ -3888,7 +3883,6 @@ dependencies = [
  "reqsign-onedrive",
  "serde",
  "serde_json",
- "tokio",
 ]
 
 [[package]]

@@ -198,8 +198,9 @@ pub enum TimeoutOperation {
 ///
 /// This introduces a small amount of overhead for IO operations, but it is needed
 /// to implement timeouts correctly. OpenDAL used to implement this as a
-/// zero-cost deadline check that only stored an [`Instant`] and compared it with
-/// the current time. However, that approach does not work for all cases.
+/// zero-cost deadline check that only stored an [`Instant`](std::time::Instant)
+/// and compared it with the current time. However, that approach does not work
+/// for all cases.
 ///
 /// For example, a user's TCP connection could enter the
 /// [Busy ESTAB](https://blog.cloudflare.com/when-tcp-sockets-refuse-to-die)

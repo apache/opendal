@@ -19,13 +19,12 @@ use std::borrow::Cow;
 use std::fmt::Debug;
 use std::future::Future;
 use std::io;
-use std::ops::Deref;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use asyncband::pool::{ManageObject, ObjectStatus, unbounded};
-use asyncband::semaphore::{OwnedSemaphorePermit, Semaphore};
+use asyncband::pool::{ManageObject, ObjectStatus, bounded};
+use asyncband::semaphore::Semaphore;
 use log::debug;
 use opendal_core::raw::*;
 use opendal_core::*;
@@ -61,10 +60,6 @@ const COPY_DATA: &str = "copy-data";
 
 /// The only SFTP protocol version that the client implements.
 const SFTP_VERSION: u32 = 3;
-
-/// How long a request that no caller waits for can keep its connection, such
-/// as the close of a dropped handle. After that the connection is retired.
-pub(crate) const ABANDONED_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// SSH server address and login user parsed from the `endpoint` option.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,9 +148,7 @@ pub struct SftpCore {
     pub info: ServiceInfo,
     pub capability: Capability,
     pub root: String,
-    client: Arc<unbounded::Pool<SftpClient, Manager>>,
-    capacity: Arc<Semaphore>,
-    acquire_timeout: Option<Duration>,
+    client: Arc<bounded::Pool<Manager>>,
 }
 
 impl Debug for SftpCore {
@@ -167,32 +160,17 @@ impl Debug for SftpCore {
 }
 
 impl SftpCore {
-    pub fn new(
-        info: ServiceInfo,
-        capability: Capability,
-        manager: Manager,
-        acquire_timeout: Option<Duration>,
-    ) -> Self {
+    pub fn new(info: ServiceInfo, capability: Capability, manager: Manager) -> Self {
         Self {
             info,
             capability,
             root: manager.root.clone(),
-            client: unbounded::Pool::new(unbounded::PoolConfig::default(), manager),
-            capacity: Arc::new(Semaphore::new(POOL_CAPACITY)),
-            acquire_timeout,
+            client: bounded::Pool::new(bounded::PoolConfig::new(POOL_CAPACITY), manager),
         }
     }
 
-    pub async fn connect(&self) -> Result<SftpConnection> {
-        let permit = connection_stage(self.acquire_timeout, "waiting for pool capacity", async {
-            Ok(self.capacity.clone().acquire_owned(1).await)
-        })
-        .await?;
-        let object = self.client.get().await?;
-        Ok(SftpConnection {
-            object,
-            _permit: permit,
-        })
+    pub async fn connect(&self) -> Result<bounded::Object<Manager>> {
+        self.client.get().await
     }
 
     /// Returns the server path for an OpenDAL path.
@@ -219,20 +197,6 @@ fn remote_path(root: &str, path: &str) -> String {
     }
 }
 
-pub struct SftpConnection {
-    // Return the connection to the pool before another checkout can take its slot.
-    object: unbounded::Object<SftpClient, Manager>,
-    _permit: OwnedSemaphorePermit,
-}
-
-impl Deref for SftpConnection {
-    type Target = SftpClient;
-
-    fn deref(&self) -> &Self::Target {
-        &self.object
-    }
-}
-
 /// An authenticated SSH connection with an open SFTP session.
 pub struct SftpClient {
     pub sftp: RawSftpSession,
@@ -242,8 +206,6 @@ pub struct SftpClient {
     pub write_len: u32,
     pub posix_rename: bool,
     pub copy_data: bool,
-    /// The runtime of the SSH connection tasks.
-    pub runtime: tokio::runtime::Handle,
     /// Set when a request or handle on this connection is left in an unknown
     /// state. The pool then discards the connection instead of reusing it.
     retired: AtomicBool,
@@ -251,6 +213,33 @@ pub struct SftpClient {
 }
 
 impl SftpClient {
+    /// A cancelled request can leave a pending reply on the session. Only a
+    /// server status confirms that the channel still works.
+    pub async fn request<T>(
+        &self,
+        request: impl Future<Output = Result<T, SftpClientError>>,
+    ) -> Result<T, SftpClientError> {
+        let pending = RetireOnCancel::new(self);
+        let result = request.await;
+        if let Err(err) = &result {
+            self.retire_on_transport_error(err);
+        }
+        pending.disarm();
+        result
+    }
+
+    pub fn retire_on_transport_error(&self, error: &SftpClientError) {
+        if let SftpClientError::Status(status) = error
+            && !matches!(
+                status.status_code,
+                StatusCode::NoConnection | StatusCode::ConnectionLost
+            )
+        {
+            return;
+        }
+        self.retire();
+    }
+
     /// Closes the SFTP session, which releases its handles on the server, and
     /// keeps the pool from reusing the connection.
     pub fn retire(&self) {
@@ -295,38 +284,35 @@ impl Drop for RetireOnCancel<'_> {
 /// An open file or directory handle on a pooled connection.
 ///
 /// The connection stays checked out while a handle is open. Dropping the
-/// handle without [`OpenHandle::close`] closes it in the background.
+/// handle without [`OpenHandle::close`] retires the connection immediately.
 pub struct OpenHandle {
-    conn: Arc<SftpConnection>,
+    conn: Arc<bounded::Object<Manager>>,
     handle: Option<SftpHandle>,
 }
 
 impl OpenHandle {
     /// Opens a file with `flags`.
     pub async fn open(
-        conn: Arc<SftpConnection>,
+        conn: Arc<bounded::Object<Manager>>,
         path: SftpString,
         flags: OpenFlags,
     ) -> Result<Self, SftpClientError> {
-        // A cancelled open can leave a handle on the server that nothing closes.
-        let pending = RetireOnCancel::new(&conn);
-        let result = conn.sftp.open(path, flags, FileAttributes::empty()).await;
-        pending.disarm();
+        let result = conn
+            .request(conn.sftp.open(path, flags, FileAttributes::empty()))
+            .await;
         Ok(Self::new(conn, result?.handle))
     }
 
     /// Opens a directory to list.
     pub async fn open_dir(
-        conn: Arc<SftpConnection>,
+        conn: Arc<bounded::Object<Manager>>,
         path: SftpString,
     ) -> Result<Self, SftpClientError> {
-        let pending = RetireOnCancel::new(&conn);
-        let result = conn.sftp.opendir(path).await;
-        pending.disarm();
+        let result = conn.request(conn.sftp.opendir(path)).await;
         Ok(Self::new(conn, result?.handle))
     }
 
-    fn new(conn: Arc<SftpConnection>, handle: SftpHandle) -> Self {
+    fn new(conn: Arc<bounded::Object<Manager>>, handle: SftpHandle) -> Self {
         Self {
             conn,
             handle: Some(handle),
@@ -358,24 +344,9 @@ impl OpenHandle {
 
 impl Drop for OpenHandle {
     fn drop(&mut self) {
-        let Some(handle) = self.handle.take() else {
-            return;
-        };
-        let conn = self.conn.clone();
-        self.conn.runtime.spawn(async move {
-            match tokio::time::timeout(ABANDONED_REQUEST_TIMEOUT, conn.sftp.close(handle)).await {
-                Ok(Ok(_)) => {}
-                // The handle can still be open on the server.
-                Ok(Err(err)) => {
-                    debug!("failed to close dropped SFTP handle: {err}");
-                    conn.retire();
-                }
-                Err(_) => {
-                    debug!("timed out closing dropped SFTP handle");
-                    conn.retire();
-                }
-            }
-        });
+        if self.handle.is_some() {
+            self.conn.retire();
+        }
     }
 }
 
@@ -390,14 +361,19 @@ pub struct Manager {
     pub(super) user: String,
     pub(super) authentication: Authentication,
     pub(super) host_keys: HostKeyVerifier,
-    pub(super) connect_timeout: Option<Duration>,
     pub(super) handshakes: Semaphore,
 }
 
 impl Manager {
     async fn connect_ssh(&self) -> Result<client::Handle<SshHandler>> {
         let host = self.endpoint.known_hosts_name();
-        let mut config = client::Config::default();
+        // Probe idle sessions twice a minute and tolerate three missed
+        // replies so brief network pauses don't force a new handshake.
+        let mut config = client::Config {
+            keepalive_interval: Some(Duration::from_secs(30)),
+            keepalive_max: 3,
+            ..Default::default()
+        };
         config.preferred.key = Cow::Owned(prefer_recorded_algorithms(
             &config.preferred.key,
             &self.host_keys.recorded_algorithms(&host),
@@ -494,9 +470,9 @@ impl Manager {
         }
     }
 
-    async fn initialize_root(&self, sftp: &RawSftpSession) -> Result<()> {
+    async fn initialize_root(&self, client: &SftpClient) -> Result<()> {
         match self.root.strip_prefix('/') {
-            Some(root) => create_dir_all(sftp, "/", root).await,
+            Some(root) => create_dir_all(client, "/", root).await,
             None => Ok(()),
         }
     }
@@ -736,7 +712,6 @@ async fn open_sftp(ssh: client::Handle<SshHandler>) -> Result<SftpClient> {
         posix_rename: has_extension(extensions::POSIX_RENAME),
         copy_data: has_extension(COPY_DATA),
         sftp,
-        runtime: tokio::runtime::Handle::current(),
         retired: AtomicBool::new(false),
         _ssh: ssh,
     })
@@ -753,11 +728,14 @@ fn payload_len_u32(len: u64) -> Result<u32> {
     }
 }
 
-pub(crate) async fn create_dir_all(sftp: &RawSftpSession, root: &str, path: &str) -> Result<()> {
+pub(crate) async fn create_dir_all(client: &SftpClient, root: &str, path: &str) -> Result<()> {
     let mut current = root.to_string();
     for segment in path.split('/').filter(|v| !v.is_empty() && *v != ".") {
         current.push_str(segment);
-        if let Err(error) = sftp.mkdir(current.as_str(), FileAttributes::empty()).await {
+        if let Err(error) = client
+            .request(client.sftp.mkdir(current.as_str(), FileAttributes::empty()))
+            .await
+        {
             // Servers may reject mkdir even when an existing directory can be used.
             if !matches!(
                 &error,
@@ -766,7 +744,7 @@ pub(crate) async fn create_dir_all(sftp: &RawSftpSession, root: &str, path: &str
             ) {
                 return Err(parse_sftp_error(error));
             }
-            match sftp.stat(current.as_str()).await {
+            match client.request(client.sftp.stat(current.as_str())).await {
                 Ok(attrs) if attrs.attrs.file_type().is_dir() => {}
                 Ok(_) => {
                     return Err(Error::new(
@@ -791,34 +769,18 @@ impl ManageObject for Manager {
 
     async fn create(&self) -> Result<Self::Object, Self::Error> {
         let ssh = {
-            let _handshake = connection_stage(
-                self.connect_timeout,
-                "waiting for an SSH handshake slot",
-                async { Ok(self.handshakes.acquire(1).await) },
-            )
-            .await?;
-            connection_stage(
-                self.connect_timeout,
-                "SSH connection and authentication",
-                self.connect_ssh(),
-            )
-            .await?
+            let _handshake = self.handshakes.acquire(1).await;
+            self.connect_ssh()
+                .await
+                .map_err(|err| err.with_context("stage", "SSH connection and authentication"))?
         };
-
-        let client = connection_stage(
-            self.connect_timeout,
-            "SFTP subsystem initialization",
-            open_sftp(ssh),
-        )
-        .await?;
-
-        connection_stage(
-            self.connect_timeout,
-            "SFTP root initialization",
-            self.initialize_root(&client.sftp),
-        )
-        .await
-        .map_err(|err| err.with_context("root", &self.root))?;
+        let client = open_sftp(ssh)
+            .await
+            .map_err(|err| err.with_context("stage", "SFTP subsystem initialization"))?;
+        self.initialize_root(&client).await.map_err(|err| {
+            err.with_context("stage", "SFTP root initialization")
+                .with_context("root", &self.root)
+        })?;
 
         debug!("sftp connection created at {}", self.root);
         Ok(client)
@@ -829,30 +791,14 @@ impl ManageObject for Manager {
         o: &mut Self::Object,
         _: &ObjectStatus,
     ) -> Result<(), Self::Error> {
-        if o.is_retired() {
-            debug!("discarding retired SFTP connection");
-            return Err(Error::new(
+        if !o.is_retired() && !o._ssh.is_closed() {
+            Ok(())
+        } else {
+            Err(Error::new(
                 ErrorKind::Unexpected,
-                "sftp connection is retired",
-            ));
+                "SFTP connection is closed or retired",
+            ))
         }
-        let result = connection_stage(
-            self.connect_timeout,
-            "SFTP connection health check",
-            async {
-                o.sftp
-                    .stat(remote_path(&self.root, "/"))
-                    .await
-                    .map_err(parse_sftp_error)?;
-                Ok(())
-            },
-        )
-        .await;
-        if let Err(err) = &result {
-            // The pool discards the failed connection and tries another checkout.
-            debug!("discarding pooled SFTP connection: {err:?}");
-        }
-        result
     }
 }
 
@@ -905,26 +851,6 @@ impl SshClientError {
             Self::HostKey(err) => err,
         }
     }
-}
-
-async fn connection_stage<T>(
-    timeout: Option<Duration>,
-    stage: &'static str,
-    future: impl Future<Output = Result<T>>,
-) -> Result<T> {
-    let result = match timeout {
-        Some(timeout) => tokio::time::timeout(timeout, future)
-            .await
-            .unwrap_or_else(|err| {
-                Err(
-                    Error::new(ErrorKind::Unexpected, "SFTP connection timed out")
-                        .set_temporary()
-                        .set_source(err),
-                )
-            }),
-        None => future.await,
-    };
-    result.map_err(|err| err.with_context("stage", stage))
 }
 
 pub fn parse_sftp_error(e: SftpClientError) -> Error {
@@ -1041,20 +967,7 @@ mod tests {
 
     use super::*;
     use crate::Sftp;
-    use crate::known_hosts::KnownHostsStrategy;
     use crate::test_server::{Faults, TEST_PASSWORD, TestServer};
-
-    fn manager(endpoint: &str) -> Manager {
-        Manager {
-            endpoint: SshEndpoint::parse(endpoint).unwrap(),
-            root: String::new(),
-            user: "user".to_string(),
-            authentication: Authentication::PublicKey(None),
-            host_keys: HostKeyVerifier::new(KnownHostsStrategy::Strict),
-            connect_timeout: None,
-            handshakes: Semaphore::new(MAX_CONCURRENT_HANDSHAKES),
-        }
-    }
 
     #[tokio::test]
     async fn password_authentication_refusal_is_permanent() {
@@ -1122,114 +1035,6 @@ mod tests {
         assert!(op.info().capability().write_can_empty());
     }
 
-    #[tokio::test]
-    async fn checkout_times_out_when_capacity_is_reserved_without_idle_connections() {
-        let core = SftpCore::new(
-            ServiceInfo::new("sftp", "", ""),
-            Capability::default(),
-            manager("127.0.0.1"),
-            Some(Duration::from_millis(10)),
-        );
-        let _reserved = core.capacity.clone().acquire_owned(POOL_CAPACITY).await;
-
-        let error = tokio::time::timeout(Duration::from_secs(3), core.connect())
-            .await
-            .expect("checkout should respect the pool wait limit")
-            .err()
-            .expect("all pool slots are reserved");
-        assert!(error.is_temporary(), "{error:?}");
-        assert!(error.to_string().contains("waiting for pool capacity"));
-        assert!(error.source().unwrap().is::<tokio::time::error::Elapsed>());
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn build_applies_the_pool_wait_timeout() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let endpoint = listener.local_addr().unwrap().to_string();
-        for (configured, override_timeout, expected) in [
-            (None, None, Some(Duration::from_secs(10))),
-            (Some("0s"), None, None),
-            (
-                Some("5s"),
-                Some(Duration::from_millis(500)),
-                Some(Duration::from_millis(500)),
-            ),
-        ] {
-            let options = [("endpoint".to_string(), endpoint.clone())]
-                .into_iter()
-                .chain(configured.map(|value| ("acquire_timeout".to_string(), value.to_string())));
-            let config = crate::SftpConfig::from_iter(options).unwrap();
-            let mut builder = config.into_builder().connect_timeout(Duration::ZERO);
-            if let Some(timeout) = override_timeout {
-                builder = builder.acquire_timeout(timeout);
-            }
-            let op = Operator::new(builder).unwrap();
-
-            // The listener never answers the SSH handshake. Poll the checkouts once to
-            // reserve the pool slots, then hold them while the extra checkout waits.
-            let mut checkouts: Vec<_> = (0..POOL_CAPACITY)
-                .map(|_| Box::pin(op.stat("file")))
-                .collect();
-            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
-            for checkout in &mut checkouts {
-                assert!(checkout.as_mut().poll(&mut cx).is_pending());
-            }
-
-            assert_checkout_timeout(op.stat("file"), expected, "waiting for pool capacity").await;
-        }
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn build_applies_the_connection_setup_timeout() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let endpoint = listener.local_addr().unwrap().to_string();
-        for (configured, override_timeout, expected) in [
-            (None, None, Some(Duration::from_secs(10))),
-            (Some("5s"), Some(Duration::ZERO), None),
-            (Some("500ms"), None, Some(Duration::from_millis(500))),
-        ] {
-            let options = [("endpoint".to_string(), endpoint.clone())]
-                .into_iter()
-                .chain(configured.map(|value| ("connect_timeout".to_string(), value.to_string())));
-            let config = crate::SftpConfig::from_iter(options).unwrap();
-            let mut builder = config.into_builder();
-            if let Some(timeout) = override_timeout {
-                builder = builder.connect_timeout(timeout);
-            }
-            let op = Operator::new(builder).unwrap();
-
-            assert_checkout_timeout(
-                op.stat("file"),
-                expected,
-                "SSH connection and authentication",
-            )
-            .await;
-        }
-    }
-
-    async fn assert_checkout_timeout(
-        checkout: impl Future<Output = Result<Metadata>>,
-        expected: Option<Duration>,
-        stage: &str,
-    ) {
-        let start = tokio::time::Instant::now();
-        let result = tokio::time::timeout(Duration::from_secs(11), checkout).await;
-        if let Some(expected) = expected {
-            let error = result.expect("checkout deadline").expect_err("timeout");
-            assert!(error.to_string().contains(stage), "{error:?}");
-            let elapsed = start.elapsed();
-            assert!(
-                elapsed >= expected && elapsed < expected + Duration::from_millis(10),
-                "expected {expected:?}, elapsed {elapsed:?}"
-            );
-        } else {
-            assert!(
-                result.is_err(),
-                "checkout should have no deadline: {result:?}"
-            );
-        }
-    }
-
     #[test]
     fn endpoint_accepts_openssh_and_url_forms() {
         for (endpoint, user, host, port) in [
@@ -1270,7 +1075,7 @@ mod tests {
         })
         .await;
 
-        let err = server.core(None).connect().await.err().unwrap();
+        let err = server.core().connect().await.err().unwrap();
         assert_eq!(err.kind(), ErrorKind::Unsupported, "{err:?}");
         assert!(err.to_string().contains("SFTP subsystem initialization"));
     }
@@ -1282,7 +1087,7 @@ mod tests {
             ..Default::default()
         })
         .await;
-        let conn = Arc::new(server.core(None).connect().await.unwrap());
+        let conn = Arc::new(server.core().connect().await.unwrap());
 
         let open = OpenHandle::open(conn.clone(), "file".into(), OpenFlags::READ);
         let result = tokio::time::timeout(Duration::from_millis(100), open).await;
@@ -1297,7 +1102,7 @@ mod tests {
             ..Default::default()
         })
         .await;
-        let core = server.core(None);
+        let core = server.core();
         let conn = Arc::new(core.connect().await.unwrap());
         let file = OpenHandle::open(conn.clone(), "file".into(), OpenFlags::READ)
             .await
@@ -1317,7 +1122,7 @@ mod tests {
             ..Default::default()
         })
         .await;
-        let conn = Arc::new(server.core(None).connect().await.unwrap());
+        let conn = Arc::new(server.core().connect().await.unwrap());
         let file = OpenHandle::open(conn.clone(), "file".into(), OpenFlags::READ)
             .await
             .unwrap();
@@ -1328,23 +1133,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn dropped_handle_retires_the_connection_when_close_does_not_finish() {
-        let server = TestServer::start(Faults {
-            stall_close: true,
-            ..Default::default()
-        })
-        .await;
-        let conn = Arc::new(server.core(None).connect().await.unwrap());
+    async fn dropped_handle_retires_the_connection_synchronously() {
+        let server = TestServer::start(Faults::default()).await;
+        let conn = Arc::new(server.core().connect().await.unwrap());
         let file = OpenHandle::open(conn.clone(), "file".into(), OpenFlags::READ)
             .await
             .unwrap();
-
-        tokio::time::pause();
         drop(file);
-        tokio::time::sleep(ABANDONED_REQUEST_TIMEOUT / 2).await;
-        assert!(!conn.is_retired());
-        tokio::time::sleep(ABANDONED_REQUEST_TIMEOUT).await;
         assert!(conn.is_retired());
+        assert_eq!(Arc::strong_count(&conn), 1);
     }
 
     #[test]

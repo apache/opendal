@@ -24,6 +24,8 @@ use crate::*;
 ///
 /// [`OneShotDeleter`] forwards each `delete` directly to [`Self::delete_once`].
 /// Its `close` method does nothing.
+/// Treat an absent target as success unless a condition fails first.
+/// Propagate errors for a missing container or revision.
 pub trait OneShotDelete: Send + Sync + Unpin + 'static {
     /// delete_once delete one path at once.
     ///

@@ -192,6 +192,7 @@ export class Operator implements AsyncDisposable {
     }
     const writer = await this.#service.write(path, undefined, signal);
     try {
+      signal?.throwIfAborted();
       await writer.write(bytes, signal);
       return await writer.close(signal);
     } catch (error) {
@@ -207,6 +208,7 @@ export class Operator implements AsyncDisposable {
   async delete(path: string, { signal }: Options = {}): Promise<void> {
     signal?.throwIfAborted();
     const deleter = await this.#service.delete();
+    signal?.throwIfAborted();
     await deleter.delete(path, undefined, signal);
     await deleter.close(signal);
   }

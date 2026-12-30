@@ -132,8 +132,8 @@ impl S3Deleter {
 
         let bs = resp.into_body();
 
-        let result: DeleteObjectsResult =
-            quick_xml::de::from_reader(bs.reader()).map_err(new_xml_deserialize_error)?;
+        let result: DeleteObjectsResult = quick_xml::de::from_reader(bs.reader())
+            .map_err(|e| Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e))?;
 
         let mut errors = result.error;
         let mut batched_result = BatchDeleteResult {

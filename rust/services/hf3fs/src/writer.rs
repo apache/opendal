@@ -61,7 +61,9 @@ impl Hf3fsWriter {
                 RegisteredFile::new(api, file)
             })
             .await
-            .map_err(new_task_join_error)??;
+            .map_err(|e| {
+                Error::new(ErrorKind::Unexpected, "tokio task join failed").set_source(e)
+            })??;
             self.inner = Some(oio::PositionWriter::new(
                 self.executor.clone(),
                 Hf3fsWriteHandle {
@@ -127,7 +129,7 @@ impl oio::PositionWrite for Hf3fsWriteHandle {
             Ok(metadata.build())
         })
         .await
-        .map_err(new_task_join_error)?
+        .map_err(|e| Error::new(ErrorKind::Unexpected, "tokio task join failed").set_source(e))?
     }
 
     async fn abort(&self) -> Result<()> {

@@ -19,7 +19,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use opendal_core::raw::*;
-use opendal_core::{Buffer, Result};
+use opendal_core::{Buffer, Error, ErrorKind, Result};
 
 use crate::backend::Hf3fsCore;
 use crate::driver::{IoDriver, RegisteredFile};
@@ -44,7 +44,7 @@ impl oio::PositionRead for Hf3fsReader {
             RegisteredFile::new(api, std::fs::File::open(path).map_err(new_std_io_error)?)
         })
         .await
-        .map_err(new_task_join_error)??;
+        .map_err(|e| Error::new(ErrorKind::Unexpected, "tokio task join failed").set_source(e))??;
         Ok(Hf3fsReadHandle {
             file,
             driver: self.core.read.clone(),

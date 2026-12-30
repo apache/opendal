@@ -326,7 +326,9 @@ impl PositionFile {
         if let SetLenState::InFlight(handle) = &mut *state {
             let res = handle.await;
             *state = SetLenState::Idle;
-            res.map_err(new_task_join_error)??;
+            res.map_err(|e| {
+                Error::new(ErrorKind::Unexpected, "tokio task join failed").set_source(e)
+            })??;
         }
         Ok(())
     }
@@ -340,7 +342,9 @@ impl PositionFile {
         if let SetLenState::InFlight(handle) = &mut *state {
             let res = handle.await;
             *state = SetLenState::Idle;
-            res.map_err(new_task_join_error)??;
+            res.map_err(|e| {
+                Error::new(ErrorKind::Unexpected, "tokio task join failed").set_source(e)
+            })??;
         }
 
         // Wait for every spawned direct-I/O write (including any detached by a
@@ -358,7 +362,7 @@ impl PositionFile {
         };
         let res = handle.await;
         *state = SetLenState::Idle;
-        res.map_err(new_task_join_error)?
+        res.map_err(|e| Error::new(ErrorKind::Unexpected, "tokio task join failed").set_source(e))?
     }
 }
 
@@ -398,7 +402,9 @@ fn finish_sync(
             Err(err)
         }
         Err(join_err) => {
-            let err = new_task_join_error(join_err).set_permanent();
+            let err = Error::new(ErrorKind::Unexpected, "tokio task join failed")
+                .set_source(join_err)
+                .set_permanent();
             *state = SyncState::Failed(err.to_string());
             sync_dirty.store(true, Ordering::Release);
             Err(err)
@@ -576,7 +582,9 @@ impl FsWriter<Arc<PositionFile>> {
                 DirectIoAlignment::open_for_write(&open_path, operation, create_new)
             })
             .await
-            .map_err(new_task_join_error)??;
+            .map_err(|e| {
+                Error::new(ErrorKind::Unexpected, "tokio task join failed").set_source(e)
+            })??;
             return Ok(Self {
                 target_path: prepared.target_path,
                 temp_path: prepared.temp_path,
@@ -717,7 +725,9 @@ impl<F> FsWriter<F> {
             let target_path = self.target_path.clone();
             tokio::task::spawn_blocking(move || publish_staged_file(&temp_path, &target_path))
                 .await
-                .map_err(new_task_join_error)?
+                .map_err(|e| {
+                    Error::new(ErrorKind::Unexpected, "tokio task join failed").set_source(e)
+                })?
         } else {
             match tokio::fs::rename(temp_path, &self.target_path).await {
                 Ok(()) => Ok(()),
@@ -858,7 +868,7 @@ impl oio::PositionWrite for FsWriter<Arc<PositionFile>> {
             Ok(())
         })
         .await
-        .map_err(new_task_join_error)?
+        .map_err(|e| Error::new(ErrorKind::Unexpected, "tokio task join failed").set_source(e))?
     }
 
     async fn close(&self, size: u64) -> Result<Metadata> {

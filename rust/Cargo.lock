@@ -2696,6 +2696,7 @@ dependencies = [
  "uuid",
  "wasm-bindgen-futures",
  "wasm-bindgen-test",
+ "web-time",
 ]
 
 [[package]]
@@ -6984,18 +6985,13 @@ version = "0.60.0"
 dependencies = [
  "anyhow",
  "asyncband 0.9.0",
- "base64 0.23.1",
  "bytes",
  "divan",
  "futures",
  "http 1.6.0",
  "jiff",
- "log",
- "logforth",
- "opendal-executor-tokio",
  "percent-encoding",
  "pretty_assertions",
- "quick-xml 0.43.0",
  "rand 0.10.5",
  "reqsign",
  "reqsign-core",
@@ -7006,7 +7002,6 @@ dependencies = [
  "tokio",
  "url",
  "uuid",
- "web-time",
 ]
 
 [[package]]
@@ -7153,6 +7148,7 @@ dependencies = [
  "opendal-layer-retry",
  "opendal-service-http",
  "tokio",
+ "web-time",
 ]
 
 [[package]]
@@ -7193,6 +7189,7 @@ dependencies = [
  "sha2 0.11.3",
  "tempfile",
  "tokio",
+ "web-time",
 ]
 
 [[package]]
@@ -7356,6 +7353,7 @@ dependencies = [
  "http 1.6.0",
  "opendal-core",
  "tokio",
+ "web-time",
 ]
 
 [[package]]
@@ -7447,6 +7445,7 @@ version = "0.60.0"
 dependencies = [
  "opendal-core",
  "tokio",
+ "web-time",
 ]
 
 [[package]]

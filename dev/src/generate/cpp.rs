@@ -593,6 +593,16 @@ struct OptionsSpec {
     cpp_rewrites: &'static [(&'static str, &'static str)],
 }
 
+/// Optional members appended to an already-released options struct.
+///
+/// They receive `{}` as a default member initializer so existing C++17
+/// positional aggregate initializers of the earlier members stay complete
+/// under `-Wmissing-field-initializers`.
+const APPENDED_OPTIONALS: &[(&str, &str)] = &[
+    ("StatOptions", "if_version_match"),
+    ("StatOptions", "if_version_not_match"),
+];
+
 /// Options structs generated into `include/options.hpp`.
 const OPTIONS: &[OptionsSpec] = {
     use OptionKind::*;
@@ -624,6 +634,9 @@ const OPTIONS: &[OptionsSpec] = {
                 ("override_content_type", OptionString),
                 ("override_cache_control", OptionString),
                 ("override_content_disposition", OptionString),
+                ("if_version_match", OptionString),
+                ("if_version_not_match", OptionString),
+                ("checksum", Bool),
             ],
             cpp_doc: &[],
             cpp_member_docs: &[],
@@ -1092,6 +1105,11 @@ fn option_member(
             format!("optional_metadata_condition({bridge_field})"),
         ),
         _ => bail!("the C++ bridge cannot carry `{options}::{name}` of kind {kind:?} yet"),
+    };
+    let cpp_init = if cpp_init.is_empty() && APPENDED_OPTIONALS.contains(&(options, name)) {
+        "{}"
+    } else {
+        cpp_init
     };
     Ok(OptionMember {
         name: name.to_string(),
@@ -2035,6 +2053,64 @@ mod tests {
                  A service can use multiple requests to process a single task.",
             ]
         );
+        let stat_body = header.split_once("\nstruct StatOptions {\n").unwrap().1;
+        let stat_body = stat_body.split_once("\n};\n").unwrap().0;
+        let stat_members: Vec<&str> = stat_body
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with("///"))
+            .collect();
+        assert_eq!(
+            stat_members,
+            [
+                "std::optional<std::string> version;",
+                "std::optional<std::string> if_match;",
+                "std::optional<std::string> if_none_match;",
+                "std::optional<std::chrono::system_clock::time_point> if_modified_since;",
+                "std::optional<std::chrono::system_clock::time_point> if_unmodified_since;",
+                "std::optional<std::string> override_content_type;",
+                "std::optional<std::string> override_cache_control;",
+                "std::optional<std::string> override_content_disposition;",
+                "std::optional<std::string> if_version_match{};",
+                "std::optional<std::string> if_version_not_match{};",
+                "bool checksum{false};",
+            ]
+        );
+        assert_eq!(
+            paragraphs(member_comment(&header, "StatOptions", "if_version_match")),
+            [
+                "Stat only when the file has this exact version.",
+                "The condition succeeds when the file exists and its version equals this value. \
+                 A file with a different version returns `ConditionNotMatch`; a missing file \
+                 returns `NotFound`.",
+                "The operation returns `Unsupported` when the service does not advertise \
+                 `opendal::Capability::stat_with_if_version_match`.",
+            ]
+        );
+        assert_eq!(
+            paragraphs(member_comment(
+                &header,
+                "StatOptions",
+                "if_version_not_match"
+            )),
+            [
+                "Stat only when the file does not have this version.",
+                "The condition succeeds when the file exists with a different version. A file \
+                 whose version equals this value returns `ConditionNotMatch`; a missing file \
+                 returns `NotFound`.",
+                "The operation returns `Unsupported` when the service does not advertise \
+                 `opendal::Capability::stat_with_if_version_not_match`.",
+            ]
+        );
+        assert_eq!(
+            paragraphs(member_comment(&header, "StatOptions", "checksum")),
+            [
+                "Request full-file checksum metadata when the service can provide it.",
+                "This hint defaults to `false`. Services can ignore it or return checksum \
+                 metadata by default. OpenDAL does not read object data to obtain it.",
+                "See the checksum specification.",
+            ]
+        );
         let deleter_body = header.split_once("\nstruct DeleterOptions {\n").unwrap().1;
         let deleter_body = deleter_body.split_once("\n};\n").unwrap().0;
         let deleter_members: Vec<&str> = deleter_body
@@ -2097,6 +2173,12 @@ mod tests {
         );
         let bridge = rendered_options("bindings/cpp/src/options.rs");
         assert!(bridge.contains(
+            "    struct FfiStatOptions {\n        version: OptionalString,\n        if_match: OptionalString,\n        if_none_match: OptionalString,\n        if_modified_since: OptionalTimestamp,\n        if_unmodified_since: OptionalTimestamp,\n        override_content_type: OptionalString,\n        override_cache_control: OptionalString,\n        override_content_disposition: OptionalString,\n        if_version_match: OptionalString,\n        if_version_not_match: OptionalString,\n        checksum: bool,\n    }\n"
+        ));
+        assert!(bridge.contains(
+            "        options.if_version_match = optional_string(opts.if_version_match);\n        options.if_version_not_match = optional_string(opts.if_version_not_match);\n        options.checksum = opts.checksum;\n        Ok(options)"
+        ));
+        assert!(bridge.contains(
             "    struct FfiRestoreOptions {\n        version: OptionalString,\n        if_not_exists: bool,\n    }\n"
         ));
         assert!(bridge.contains(
@@ -2107,6 +2189,9 @@ mod tests {
             "ffi::options::FfiRestoreOptions ToFfiOptions(const RestoreOptions &options);"
         ));
         let converter_cpp = rendered_options("bindings/cpp/src/utils/options_converter.cpp");
+        assert!(converter_cpp.contains(
+            "      ToFfiOptionalString(options.override_content_disposition),\n      ToFfiOptionalString(options.if_version_match),\n      ToFfiOptionalString(options.if_version_not_match),\n      options.checksum,\n  };"
+        ));
         assert!(converter_cpp.contains(
             "ffi::options::FfiRestoreOptions ToFfiOptions(const RestoreOptions &options) {\n  return ffi::options::FfiRestoreOptions{\n      ToFfiOptionalString(options.version),\n      options.if_not_exists,\n  };\n}"
         ));
@@ -2682,6 +2767,32 @@ class Operator {
     fn test_unexposed_lists_unmirrored_fields() {
         let parsed = parsed_options();
         let models = options_models(&parsed, OPTIONS, &core_names()).unwrap();
+        let stat = models.iter().find(|m| m.name == "StatOptions").unwrap();
+        let stat_fields: Vec<&str> = stat.members.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(
+            stat_fields,
+            [
+                "version",
+                "if_match",
+                "if_none_match",
+                "if_modified_since",
+                "if_unmodified_since",
+                "override_content_type",
+                "override_cache_control",
+                "override_content_disposition",
+                "if_version_match",
+                "if_version_not_match",
+                "checksum",
+            ]
+        );
+        assert!(stat.unexposed.is_empty());
+        assert!(
+            !parsed
+                .iter()
+                .find(|s| s.name == stat.name)
+                .unwrap()
+                .has_unmirrored_fields
+        );
         let write = models.iter().find(|m| m.name == "WriteOptions").unwrap();
         assert_eq!(
             write.unexposed,
@@ -2834,6 +2945,24 @@ class Operator {
                 "if_modified_since",
                 OptionString,
                 "core `StatOptions::if_modified_since` has kind OptionString, but OPTIONS lists OptionTimestamp",
+            ),
+            (
+                "StatOptions",
+                "if_version_match",
+                Bool,
+                "core `StatOptions::if_version_match` has kind Bool, but OPTIONS lists OptionString",
+            ),
+            (
+                "StatOptions",
+                "if_version_not_match",
+                Bool,
+                "core `StatOptions::if_version_not_match` has kind Bool, but OPTIONS lists OptionString",
+            ),
+            (
+                "StatOptions",
+                "checksum",
+                OptionString,
+                "core `StatOptions::checksum` has kind OptionString, but OPTIONS lists Bool",
             ),
             (
                 "DeleteOptions",
@@ -3029,6 +3158,9 @@ class Operator {
         }
         let names = core_names();
         for (name, missing) in [
+            ("StatOptions", "if_version_match"),
+            ("StatOptions", "if_version_not_match"),
+            ("StatOptions", "checksum"),
             ("DeleteOptions", "recursive"),
             ("ReadOptions", "range"),
             ("ReaderOptions", "prefetch"),

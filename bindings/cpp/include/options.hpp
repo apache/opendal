@@ -177,6 +177,31 @@ struct StatOptions {
   /// Request a `content-disposition` response header override from services
   /// that support it, including for presigned stat requests.
   std::optional<std::string> override_content_disposition;
+  /// Stat only when the file has this exact version.
+  ///
+  /// The condition succeeds when the file exists and its version equals this
+  /// value. A file with a different version returns `ConditionNotMatch`; a
+  /// missing file returns `NotFound`.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::stat_with_if_version_match`.
+  std::optional<std::string> if_version_match{};
+  /// Stat only when the file does not have this version.
+  ///
+  /// The condition succeeds when the file exists with a different version. A
+  /// file whose version equals this value returns `ConditionNotMatch`; a
+  /// missing file returns `NotFound`.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::stat_with_if_version_not_match`.
+  std::optional<std::string> if_version_not_match{};
+  /// Request full-file checksum metadata when the service can provide it.
+  ///
+  /// This hint defaults to `false`. Services can ignore it or return checksum
+  /// metadata by default. OpenDAL does not read object data to obtain it.
+  ///
+  /// See the checksum specification.
+  bool checksum{false};
 };
 
 /**

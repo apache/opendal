@@ -247,6 +247,7 @@ if (OPENDAL_ENABLE_TESTING)
     # Behavior tests
     list(APPEND TEST_SOURCE_FILE tests/behavior/compose_test.cpp)
     list(APPEND TEST_SOURCE_FILE tests/behavior/read_test.cpp)
+    list(APPEND TEST_SOURCE_FILE tests/behavior/stat_test.cpp)
     list(APPEND TEST_SOURCE_FILE tests/behavior/write_test.cpp)
     list(APPEND TEST_SOURCE_FILE tests/behavior/delete_test.cpp)
     list(APPEND TEST_SOURCE_FILE tests/behavior/list_test.cpp)

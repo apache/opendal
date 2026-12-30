@@ -575,7 +575,7 @@ mod tests {
         for (input, expected) in [
             (&b""[..], ""),
             (b"f", "Zg=="),
-            (b"fo", "Zm8="),
+            (&b"foobar"[..2], "Zm8="),
             (b"foo", "Zm9v"),
             (b"foob", "Zm9vYg=="),
             (b"fooba", "Zm9vYmE="),

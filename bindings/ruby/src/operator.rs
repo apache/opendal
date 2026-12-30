@@ -34,6 +34,7 @@ use magnus::Ruby;
 use magnus::Symbol;
 use magnus::TryConvert;
 use magnus::Value;
+use magnus::error::ErrorType;
 use magnus::method;
 use magnus::prelude::*;
 use magnus::r_hash::ForEach;
@@ -309,13 +310,32 @@ impl Operator {
     }
 
     /// @yard
-    /// @def open(path, mode)
-    /// Opens a `IO`-like reader for the given path.
+    /// @def open(path, mode = "r", perm = nil, **opts)
+    /// Opens a unidirectional {OpenDal::IO} stream for the given path.
+    ///
+    /// When called with a block, yields the stream to the block. Normal exit and `break`
+    /// close and commit the stream (propagating any close error). If the block raises an
+    /// exception, the stream is closed without committing or calling backend `abort` so the
+    /// original exception escapes; rollback is not guaranteed if writes are already visible
+    /// on the backend.
+    ///
+    /// Mode flags follow Ruby's `IO` defaults: text-mode reads (`"r"`) use
+    /// `Encoding.default_external`, text-mode writes (`"w"`, `"a"`, `"wx"`) write string
+    /// bytes as-is, and binary modes (`"rb"`, `"wb"`, `"ab"`, `"wbx"`) use `ASCII-8BIT`.
+    /// Explicit `:ENCODING` modes and encoding conversion options raise `ArgumentError`
+    /// until streaming transcoding is implemented. Supported modes include reading (`"r"`,
+    /// `"rb"`, `File::RDONLY`), overwriting writes (`"w"`, `"wb"`, `File::WRONLY`), append
+    /// (`"a"`, `File::WRONLY | File::APPEND`), and exclusive creation (`"wx"`,
+    /// `File::WRONLY | File::EXCL`). Because OpenDAL targets object storage backends
+    /// without partial in-place updates or POSIX mode bits, plain `File::WRONLY`
+    /// overwrites the full object and `perm` is parsed only for Ruby signature
+    /// compatibility. Read-write modes (`"r+"`, `"w+"`, `"a+"`, `File::RDWR`) raise
+    /// `ArgumentError` because OpenDAL exposes separate reader and writer handles.
     /// @param path [String] file path
-    /// @param mode [String] operation mode, e.g., `r`, `w`, or `rb`.
-    /// @raise [ArgumentError] invalid mode, or when the mode is not unique
-    /// @return [OpenDal::IO]
-    fn open(ruby: &Ruby, rb_self: &Self, args: &[Value]) -> Result<Io, Error> {
+    /// @param mode [String, Integer] operation mode, e.g., `"r"`, `"w"`, `"a"`, `"rb"`, or `File::WRONLY | File::APPEND`.
+    /// @raise [ArgumentError] invalid mode, or when a read-write mode is requested
+    /// @return [OpenDal::IO, Object]
+    fn open(ruby: &Ruby, rb_self: &Self, args: &[Value]) -> Result<Value, Error> {
         let args = scan_args::<(String,), (Option<Value>, Option<Value>), (), (), RHash, ()>(args)?;
         let (path,) = args.required;
         let (option_mode, option_permission) = args.optional;
@@ -326,7 +346,32 @@ impl Operator {
         let permission = option_permission.unwrap_or(ruby.qnil().as_value());
 
         let operator = rb_self.blocking_op.clone();
-        Io::new(ruby, operator, path, mode, permission, kwargs)
+        let io = Io::new(ruby, operator, path, mode, permission, kwargs)?;
+        let io_val = ruby.obj_wrap(io);
+
+        if !ruby.block_given() {
+            return Ok(io_val.as_value());
+        }
+
+        let block_result: Result<Value, Error> = ruby.yield_value(io_val);
+        match block_result {
+            Ok(val) => {
+                io_val.close_stream(ruby)?;
+                Ok(val)
+            }
+            Err(err) if matches!(err.error_type(), ErrorType::Jump(_)) => {
+                // Non-local jumps such as `break` or `return` still commit the stream
+                // and surface any close error before resuming the jump.
+                io_val.close_stream(ruby)?;
+                Err(err)
+            }
+            Err(err) => {
+                // Drop uncommitted writes without calling `close` or backend `abort`
+                // so a failing block does not publish partial data.
+                io_val.discard_stream();
+                Err(err)
+            }
+        }
     }
 
     /// @yard

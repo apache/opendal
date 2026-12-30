@@ -188,6 +188,31 @@ const JAVA_OPTIONS_FIELDS: &[OptionsSpec] = {
 
     &[
         OptionsSpec {
+            name: "ComposeOptions",
+            fields: &[
+                ("cache_control", OptionString),
+                ("content_type", OptionString),
+                ("content_disposition", OptionString),
+                ("content_encoding", OptionString),
+                ("user_metadata", OptionStringMap),
+                ("if_match", OptionString),
+                ("if_none_match", OptionString),
+                ("if_version_match", OptionString),
+                ("if_version_not_match", OptionString),
+                ("if_not_exists", Bool),
+                ("if_not_changed", OptionMetadata),
+                ("concurrent", Usize),
+            ],
+        },
+        OptionsSpec {
+            name: "ComposeSourceOptions",
+            fields: &[
+                ("version", OptionString),
+                ("if_match", OptionString),
+                ("if_not_changed", OptionMetadata),
+            ],
+        },
+        OptionsSpec {
             name: "CopyOptions",
             fields: &[
                 ("if_not_exists", Bool),
@@ -808,6 +833,25 @@ const INSTANT_RANGE_JAVADOC: &str = concat!(
 
 fn option_class_details(name: &str) -> Vec<String> {
     let mut details = match name {
+        "ComposeOptions" => vec![
+            "Metadata fields apply only to the destination. Conditions check the destination object and follow the matching {@link WriteOptions} contracts.",
+            concat!(
+                "All supplied conditions must hold for the composition to proceed. ",
+                "Unsupported options or {@link #userMetadata} fail with {@link OpenDALException.Code#Unsupported}. ",
+                "Failed conditions fail with {@link OpenDALException.Code#ConditionNotMatch}. ",
+                "Invalid execution values or {@link #ifNotChanged} without identity fail with ",
+                "{@link OpenDALException.Code#ConfigInvalid}."
+            ),
+        ],
+        "ComposeSourceOptions" => vec![
+            "These options select or constrain the source object. They do not apply to the destination object.",
+            concat!(
+                "All supplied conditions must hold for the source object to be composed. ",
+                "Unsupported source options fail with {@link OpenDALException.Code#Unsupported}. ",
+                "Failed source conditions fail with {@link OpenDALException.Code#ConditionNotMatch}. ",
+                "{@link #ifNotChanged} without identity fails with {@link OpenDALException.Code#ConfigInvalid}."
+            ),
+        ],
         "CopyOptions" => vec![
             concat!(
                 "All supplied conditions must hold for the copy to proceed, and each checks the destination file, never the source. ",
@@ -1048,10 +1092,19 @@ fn option_field_javadoc(
         | ("RestoreOptions", _)
         | ("CopyOptions", "replace_metadata" | "user_metadata" | "content_type" | "content_language"
             | "content_disposition" | "content_encoding" | "cache_control")
-        | ("CopyOptions" | "DeleteOptions" | "WriteOptions", "if_not_changed") => details.extend(paragraphs()
+        | ("ComposeOptions" | "ComposeSourceOptions" | "CopyOptions" | "DeleteOptions" | "WriteOptions", "if_not_changed") => details.extend(paragraphs()
             .skip(1)
             .filter(|paragraph| !paragraph.is_empty())
             .map(render)),
+        ("ComposeOptions", "user_metadata") => details.push(concat!(
+            "Supplying a map, including an empty one, requires {@link Capability#composeWithUserMetadata}. ",
+            "Otherwise the composition fails with {@link OpenDALException.Code#Unsupported}."
+        ).to_owned()),
+        ("ComposeOptions", "concurrent") => details.push(concat!(
+            "Defaults to {@code 1}. Services that use one atomic request may ignore values greater than {@code 1}. ",
+            "Values less than or equal to {@code 0}, or too large for the native platform's unsigned ",
+            "pointer-sized integer, fail with {@link OpenDALException.Code#ConfigInvalid}."
+        ).to_owned()),
         ("CopyOptions", "source_version")
         | ("StatOptions", "checksum")
         | ("DeleteOptions", "recursive")
@@ -1545,6 +1598,11 @@ mod tests {
     fn test_options_fields_follow_java_order() {
         let expected = [
             (
+                "ComposeOptions",
+                "cacheControl contentType contentDisposition contentEncoding userMetadata ifMatch ifNoneMatch ifVersionMatch ifVersionNotMatch ifNotExists ifNotChanged concurrent",
+            ),
+            ("ComposeSourceOptions", "version ifMatch ifNotChanged"),
+            (
                 "CopyOptions",
                 "ifNotExists ifMatch ifNoneMatch ifVersionMatch ifVersionNotMatch ifNotChanged sourceVersion replaceMetadata userMetadata contentType contentLanguage contentDisposition contentEncoding cacheControl sourceContentLengthHint concurrent chunk",
             ),
@@ -1605,9 +1663,12 @@ mod tests {
             let rendered = template.render(context! { class => Serde(class) }).unwrap();
             let (declaration, modifiers) = match name {
                 "StatOptions" => ("public class", "private"),
-                "CopyOptions" | "ReaderOptions" | "RenameOptions" | "RestoreOptions" => {
-                    ("public final class", "public final")
-                }
+                "ComposeOptions"
+                | "ComposeSourceOptions"
+                | "CopyOptions"
+                | "ReaderOptions"
+                | "RenameOptions"
+                | "RestoreOptions" => ("public final class", "public final"),
                 _ => ("public class", "public final"),
             };
             assert!(rendered.contains(&format!("{declaration} {name} {{")));
@@ -1743,6 +1804,82 @@ mod tests {
             }
 
             match class.name {
+                "ComposeOptions" => {
+                    assert_doc(
+                        "class",
+                        class_doc,
+                        &[
+                            "Options for composing complete source objects into one destination object.",
+                            "Metadata fields apply only to the destination. Conditions check the destination object and follow the matching {@link WriteOptions} contracts.",
+                            "for the composition to proceed.",
+                            "Invalid execution values or {@link #ifNotChanged} without identity fail with {@link OpenDALException.Code#ConfigInvalid}.",
+                        ],
+                    );
+                    assert!(rendered.contains("import java.util.Map;"));
+                    assert!(rendered.contains("public final int concurrent = 1;"));
+                    assert_field(
+                        "userMetadata",
+                        &[
+                            "Sets user metadata on the destination object.",
+                            "requires {@link Capability#composeWithUserMetadata}",
+                            "fails with {@link OpenDALException.Code#Unsupported}",
+                        ],
+                    );
+                    assert_field(
+                        "ifNotChanged",
+                        &[
+                            "OpenDAL derives a version match when the service supports version conditions and the metadata contains a version.",
+                            "{@link OpenDALException.Code#Unsupported} when the service does not support the derived primitive condition",
+                            "{@link OpenDALException.Code#ConfigInvalid} when the metadata contains neither a version nor a non-weak ETag.",
+                        ],
+                    );
+                    assert_field(
+                        "concurrent",
+                        &[
+                            "Maximum number of independent backend composition tasks.",
+                            "Defaults to {@code 1}.",
+                            "Services that use one atomic request may ignore values greater than {@code 1}.",
+                            "fail with {@link OpenDALException.Code#ConfigInvalid}.",
+                        ],
+                    );
+                }
+                "ComposeSourceOptions" => {
+                    assert_doc(
+                        "class",
+                        class_doc,
+                        &[
+                            "Options for one complete source object in a composition.",
+                            "These options select or constrain the source object. They do not apply to the destination object.",
+                            "for the source object to be composed.",
+                            "{@link #ifNotChanged} without identity fails with {@link OpenDALException.Code#ConfigInvalid}.",
+                        ],
+                    );
+                    assert_field(
+                        "version",
+                        &[
+                            "Compose this version of the source object.",
+                            "selects which stored version the composition reads; it is not a condition on the destination object.",
+                            "@see Capability#composeWithSourceVersion",
+                        ],
+                    );
+                    assert_field(
+                        "ifMatch",
+                        &[
+                            "Compose only when the selected source has this exact ETag.",
+                            "{@link OpenDALException.Code#Unsupported} when the service does not advertise {@link Capability#composeWithSourceIfMatch}.",
+                            "@see Capability#composeWithSourceIfMatch",
+                        ],
+                    );
+                    assert_field(
+                        "ifNotChanged",
+                        &[
+                            "Compose only when the selected source retains this metadata identity.",
+                            "OpenDAL selects the metadata version when the service supports source versions.",
+                            "{@link OpenDALException.Code#Unsupported} when the service does not support the derived source option",
+                            "{@link OpenDALException.Code#ConfigInvalid} when the metadata contains neither a version nor a non-weak ETag.",
+                        ],
+                    );
+                }
                 "CopyOptions" => {
                     assert_doc(
                         "class",
@@ -2334,7 +2471,7 @@ mod tests {
             "Use [`Self::start_after`] & [`crate::Capability::list_with_recursive`]",
             "or [the guide](https://example.com/list?a=b&c=d).",
             "See [`Self::glob`], [`ReadOptions::chunk`], [`ReadOptions::checksum`],",
-            "[`CopyOptions`], [`ComposeOptions`], [`crate::Reader::fetch`], and [`Metadata::checksum`].",
+            "[`CopyOptions`], [`ComposeOptions`], [`DeleterOptions`], [`crate::Reader::fetch`], and [`Metadata::checksum`].",
             "",
             "Check `Capability::list_with_recursive` and `Capability::list_with_versions`.",
         ]
@@ -2345,7 +2482,7 @@ mod tests {
                 "Use {@link #startAfter} &amp; {@link Capability#listWithRecursive} ",
                 "or <a href=\"https://example.com/list?a=b&amp;c=d\">the guide</a>. ",
                 "See {@link #glob}, {@link ReadOptions#chunk}, {@code ReadOptions::checksum}, ",
-                "{@link CopyOptions}, {@code ComposeOptions}, {@code Reader::fetch}, and {@link Metadata#checksum}."
+                "{@link CopyOptions}, {@link ComposeOptions}, {@code DeleterOptions}, {@code Reader::fetch}, and {@link Metadata#checksum}."
             )
         );
         assert_eq!(
@@ -2401,6 +2538,8 @@ mod tests {
         assert!(rendered.contains("Ok(Some(WriteChecksum::Expected(Checksum::new("));
 
         let expected: &[(&str, &[&str])] = &[
+            ("compose", &[]),
+            ("compose_source", &[]),
             ("copy", &[]),
             ("delete", &[]),
             ("list", &[]),
@@ -2444,6 +2583,31 @@ mod tests {
                         "{name} must propagate errors reading {field}"
                     );
                 }
+            }
+            if name == "compose" {
+                assert!(converter.contains(
+                    "convert::read_positive_jint_to_usize(env, options, \"concurrent\", ErrorKind::ConfigInvalid)?;"
+                ));
+                assert!(converter.contains(
+                    "convert::read_metadata_condition_field(env, options, \"ifNotChanged\")?;"
+                ));
+                assert!(converter.contains(
+                    "result.user_metadata = convert::read_map_field(env, options, \"userMetadata\")?;"
+                ));
+                assert!(converter.contains(
+                    "result.if_not_exists = convert::read_bool_field(env, options, \"ifNotExists\")?;"
+                ));
+            }
+            if name == "compose_source" {
+                assert!(converter.contains(
+                    "convert::read_metadata_condition_field(env, options, \"ifNotChanged\")?;"
+                ));
+                assert!(converter.contains(
+                    "result.version = convert::read_string_field(env, options, \"version\")?;"
+                ));
+                assert!(converter.contains(
+                    "result.if_match = convert::read_string_field(env, options, \"ifMatch\")?;"
+                ));
             }
             if name == "copy" {
                 assert!(converter.contains(

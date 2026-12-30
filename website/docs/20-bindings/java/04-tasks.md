@@ -336,6 +336,54 @@ An existing `report.csv` causes `ConditionNotMatch`. If
 `op.info.capability.renameWithIfNotExists` is false, the request fails with
 `Unsupported`. The two-argument call and the default options allow replacement.
 
+## Compose objects
+
+On services that advertise `op.info.capability.compose` (such as GCS),
+`Operator.compose` and `AsyncOperator.compose` concatenate complete source
+objects server-side into a single destination object and return its `Metadata`:
+
+```java
+import java.util.Arrays;
+import java.util.Collections;
+import org.apache.opendal.ComposeOptions;
+import org.apache.opendal.ComposeSource;
+import org.apache.opendal.ComposeSourceOptions;
+import org.apache.opendal.Metadata;
+
+ComposeOptions options = ComposeOptions.builder()
+        .ifNotExists(true)
+        .contentType("application/x-ndjson")
+        .userMetadata(Collections.singletonMap("pipeline", "daily-rollup"))
+        .concurrent(4)
+        .build();
+Metadata composed = op.compose(
+        Arrays.asList("staging/part-0.ndjson", "staging/part-1.ndjson"),
+        "published/2026-12-30.ndjson",
+        options);
+```
+
+When individual source objects need pinned versions or preconditions, use
+`composeSources` with `ComposeSource` and `ComposeSourceOptions`:
+
+```java
+Metadata firstMeta = op.stat("staging/part-0.ndjson");
+Metadata composed = op.composeSources(
+        Arrays.asList(
+                ComposeSource.of(
+                        "staging/part-0.ndjson",
+                        ComposeSourceOptions.builder().ifNotChanged(firstMeta).build()),
+                ComposeSource.of("staging/part-1.ndjson")),
+        "published/2026-12-30.ndjson",
+        options);
+```
+
+Destination metadata fields and conditions on `ComposeOptions` apply only to
+the target object. Source options on `ComposeSourceOptions` apply only to that
+source object. Unsupported composition or options fail with `Unsupported`,
+failed conditions fail with `ConditionNotMatch`, and invalid options (such as
+`concurrent <= 0` or `ifNotChanged` without a version or non-weak ETag) fail
+with `ConfigInvalid`.
+
 ## Generate a presigned URL
 
 Hand a time-limited URL to a third party so they can access an object without

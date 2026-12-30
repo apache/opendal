@@ -1189,6 +1189,7 @@
         "write_with_if_not_exists": true,
         "write_with_if_version_match": true,
         "write_with_if_version_not_match": true,
+        "write_with_resume_token": true,
         "write_with_user_metadata": true
       },
       "limits": {

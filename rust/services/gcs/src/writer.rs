@@ -55,6 +55,10 @@ impl GcsWriter {
 }
 
 impl oio::MultipartWrite for GcsWriter {
+    fn can_resume(&self) -> bool {
+        true
+    }
+
     async fn write_once(&self, _: u64, body: Buffer) -> Result<Metadata> {
         let size = body.len() as u64;
         // Request builders own percent-encoding; writers pass logical paths unchanged.

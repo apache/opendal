@@ -380,6 +380,7 @@ impl GcsBuilder {
             .with_create_dir(true)
             .with_write_can_empty(true)
             .with_write_can_multi(true)
+            .with_write_with_resume_token(true)
             .with_write_with_user_metadata(true)
             .with_write_with_if_not_exists(true)
             .with_write_with_if_version_match(true)
@@ -540,6 +541,12 @@ impl Service for GcsBackend {
             || args.if_version_match().is_some()
             || args.if_version_not_match().is_some();
         let output: GcsWriters = if conditional || args.checksum().is_some() {
+            if args.resume_token().is_some() {
+                return Err(Error::new(
+                    ErrorKind::Unsupported,
+                    "GCS conditional and checksum writes do not support write checkpoints",
+                ));
+            }
             TwoWays::Two(GcsResumableWriter::new(
                 self.core.clone(),
                 ctx.clone(),
@@ -548,10 +555,12 @@ impl Service for GcsBackend {
             )?)
         } else {
             let concurrent = args.concurrent();
+            let token = args.resume_token().cloned();
             let w = GcsWriter::new(self.core.clone(), ctx.clone(), path, args);
             // Multipart uploads schedule work through the operation executor
             // supplied by the caller.
-            let w = oio::MultipartWriter::new(ctx.executor().clone(), w, concurrent);
+            let w = oio::MultipartWriter::new(ctx.executor().clone(), w, concurrent)
+                .with_resume(token.as_ref())?;
             TwoWays::One(w)
         };
 

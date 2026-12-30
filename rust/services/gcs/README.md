@@ -53,6 +53,16 @@ Services that send HTTP requests also require an HTTP transport in
 `OperationContext`. See the
 [`opendal-core` composition example](https://crates.io/crates/opendal-core).
 
+## Write checkpoints
+
+GCS supports write checkpoints for XML multipart uploads. Store the serialized
+checkpoint privately with the source and destination. Reopen the same object
+with matching options and replay from `token.offset()`. Reopening uses the saved
+part receipts without listing remote parts. Chunk size and concurrency can change.
+
+Conditional writes and writes with a checksum use the JSON API. These writers
+return `Unsupported` when you request a checkpoint or supply one on open.
+
 ## Documentation
 
 - [Service configuration and examples](https://opendal.apache.org/services/gcs)

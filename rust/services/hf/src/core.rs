@@ -222,16 +222,6 @@ impl XetTokenScope {
     }
 }
 
-#[derive(serde::Deserialize, Debug)]
-pub(super) struct CommitResponse {
-    #[allow(dead_code)]
-    #[serde(rename = "commitOid")]
-    pub commit_oid: Option<String>,
-    #[allow(dead_code)]
-    #[serde(rename = "commitUrl")]
-    pub commit_url: Option<String>,
-}
-
 #[derive(Deserialize, Eq, PartialEq, Debug)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct PathInfo {
@@ -1110,10 +1100,6 @@ impl HfCore {
                 parts,
             ));
         }
-        let (_, mut body) = resp.into_parts();
-        let buffer = body.to_buffer().await?;
-        serde_json::from_reader::<_, CommitResponse>(buffer.reader())
-            .map_err(new_json_deserialize_error)?;
         Ok(())
     }
 

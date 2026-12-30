@@ -15,8 +15,8 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use crate::Copier as AsyncCopier;
-use crate::*;
+use opendal_core::Copier as AsyncCopier;
+use opendal_core::*;
 
 /// BlockingCopier is designed to drive long-running copy operations in a
 /// blocking manner.
@@ -77,7 +77,7 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     use super::*;
-    use crate::raw::*;
+    use opendal_core::raw::*;
 
     #[derive(Default)]
     struct MockCalls {
@@ -263,8 +263,8 @@ mod tests {
             // would run inside an entered runtime instead of exercising
             // `Handle::block_on` from a synchronous thread.
             let _guard = rt.enter();
-            let op = crate::Operator::new(MockCopyService::new(mock)).unwrap();
-            crate::blocking::Operator::new(op).unwrap()
+            let op = opendal_core::Operator::new(MockCopyService::new(mock)).unwrap();
+            crate::Operator::new(op).unwrap()
         };
         let copier = blocking_op.copier("from", "to").unwrap();
         (rt, copier)

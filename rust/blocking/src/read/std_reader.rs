@@ -25,9 +25,9 @@ use futures::AsyncBufReadExt;
 use futures::AsyncReadExt;
 use futures::AsyncSeekExt;
 
-use crate::*;
+use opendal_core::*;
 
-/// `StdReader` adapts a [`crate::blocking::Reader`] to [`Read`], [`Seek`], and
+/// `StdReader` adapts a [`crate::Reader`] to [`Read`], [`Seek`], and
 /// [`BufRead`].
 ///
 /// Users can use this adapter in cases where they need to use [`Read`] or [`BufRead`] trait.

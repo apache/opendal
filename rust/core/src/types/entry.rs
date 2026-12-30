@@ -20,7 +20,7 @@ use crate::*;
 
 /// `Entry` represents an entry's path and metadata.
 ///
-/// [`Lister`] and [`crate::blocking::Lister`] return `Entry` values.
+/// [`Lister`] and its blocking counterpart return `Entry` values.
 #[derive(Clone, Debug)]
 pub struct Entry {
     /// Metadata of this entry.

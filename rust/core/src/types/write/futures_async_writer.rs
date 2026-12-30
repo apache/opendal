@@ -60,12 +60,6 @@ impl FuturesAsyncWriter {
             buf: oio::FlexBuf::new(256 * 1024),
         }
     }
-
-    /// Return whether the underlying sink has been closed.
-    #[cfg(feature = "blocking")]
-    pub(crate) fn is_closed(&self) -> bool {
-        self.sink.is_closed()
-    }
 }
 
 impl AsyncWrite for FuturesAsyncWriter {

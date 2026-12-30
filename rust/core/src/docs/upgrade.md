@@ -1,5 +1,18 @@
 # Unreleased
 
+## Use the separate blocking crate in Rust 0.61
+
+If you enable the `blocking` feature on `opendal`, keep using
+`opendal::blocking`. The facade now re-exports `opendal-blocking`.
+
+If you depend directly on `opendal-core`, remove its `blocking` feature and
+add `opendal-blocking` at the same version. Replace the old module import
+with `use opendal_blocking as blocking;`. Construct `blocking::Operator`
+while a Tokio runtime is entered and keep the runtime alive during use.
+
+Blocking writes continue to accept `impl Into<opendal_core::WriteInput>`,
+including buffers, async or blocking reader ranges, and `WriteInput`.
+
 ## `FastmetricsLayer` uses `fastmetrics` 0.8 in Rust 0.61
 
 If you pass a `Registry` to `FastmetricsLayerBuilder::register`, update your
@@ -513,8 +526,9 @@ Import these types from `std::time` on native targets. For browser clocks on
 `wasm32-unknown-unknown`, depend on `web-time` and import them from `web_time`.
 
 Remove `internal-tokio-rt` from the features you request on `opendal-core`
-or `opendal`. Enable `blocking` for the blocking API. If your code uses the
-Tokio runtime directly, add `tokio` with the runtime features you need.
+or `opendal`. For the blocking API, enable `blocking` on `opendal` or add
+`opendal-blocking` if you use `opendal-core` directly. If your code uses
+the Tokio runtime directly, add `tokio` with the runtime features you need.
 
 ## S3 custom endpoints in path-style mode
 

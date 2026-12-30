@@ -15,41 +15,45 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::io;
+
+use bytes::Bytes;
 use futures::StreamExt;
 
-use crate::Buffer;
-use crate::*;
+use opendal_core::*;
 
-/// BufferIterator is an iterator of buffers.
+/// `StdBytesIterator` adapts a [`crate::Reader`] into an
+/// [`Iterator`].
 ///
-/// # TODO
+/// Users can use this adapter in cases where they need to use [`Iterator`] trait.
 ///
-/// We can support chunked reader for concurrent read in the future.
-pub struct BufferIterator {
+/// StdIterator also implements [`Send`] and [`Sync`].
+pub struct StdBytesIterator {
     handle: tokio::runtime::Handle,
-    inner: Option<BufferStream>,
+    inner: Option<FuturesBytesStream>,
 }
 
-impl BufferIterator {
-    /// Create a new buffer iterator.
+impl StdBytesIterator {
+    /// NOTE: don't allow users to create StdIterator directly.
     #[inline]
-    pub(crate) fn new(handle: tokio::runtime::Handle, inner: BufferStream) -> Self {
-        Self {
+    pub(crate) fn new(handle: tokio::runtime::Handle, inner: FuturesBytesStream) -> Self {
+        StdBytesIterator {
             handle,
             inner: Some(inner),
         }
     }
 }
 
-impl Iterator for BufferIterator {
-    type Item = Result<Buffer>;
+impl Iterator for StdBytesIterator {
+    type Item = io::Result<Bytes>;
 
     fn next(&mut self) -> Option<Self::Item> {
         let Some(inner) = self.inner.as_mut() else {
             return Some(Err(Error::new(
                 ErrorKind::Unexpected,
                 "reader has been dropped",
-            )));
+            )
+            .into()));
         };
 
         self.handle.block_on(inner.next())
@@ -57,7 +61,7 @@ impl Iterator for BufferIterator {
 }
 
 /// Make sure the inner reader is dropped in async context.
-impl Drop for BufferIterator {
+impl Drop for StdBytesIterator {
     fn drop(&mut self) {
         if let Some(v) = self.inner.take() {
             self.handle.block_on(async move { drop(v) });

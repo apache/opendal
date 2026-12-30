@@ -20,8 +20,8 @@ use bytes::BufMut;
 use super::BufferIterator;
 use super::StdBytesIterator;
 use super::StdReader;
-use crate::Reader as AsyncReader;
-use crate::*;
+use opendal_core::Reader as AsyncReader;
+use opendal_core::*;
 
 /// BlockingReader is designed to read data from given path in an blocking
 /// manner.
@@ -121,8 +121,8 @@ impl Drop for Reader {
     }
 }
 
-impl From<(Reader, std::ops::Range<u64>)> for crate::WriteInput {
-    fn from((mut reader, range): (Reader, std::ops::Range<u64>)) -> Self {
-        Self::from_reader(reader.inner.take().expect("reader is live"), range)
+impl From<Reader> for AsyncReader {
+    fn from(mut reader: Reader) -> Self {
+        reader.inner.take().expect("reader is live")
     }
 }

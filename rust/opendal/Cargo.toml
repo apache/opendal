@@ -50,7 +50,7 @@ reqsign-rustcrypto = ["opendal-core/reqsign-rustcrypto"]
 # application needs to install its own process-wide HTTP transport.
 auto-register-services = ["dep:ctor"]
 auto-simulate = ["opendal-core/auto-simulate"]
-blocking = ["opendal-core/blocking"]
+blocking = ["dep:opendal-blocking"]
 default = [
   "auto-register-services",
   "auto-simulate",
@@ -200,6 +200,7 @@ required-features = ["tests"]
 
 [dependencies]
 ctor = { workspace = true, optional = true }
+opendal-blocking = { path = "../blocking", version = "0.60.0", optional = true }
 opendal-core = { path = "../core", version = "0.60.0", default-features = false }
 opendal-executor-tokio = { path = "../executors/tokio", version = "0.60.0", optional = true }
 opendal-http-transport-reqwest = { path = "../http-transports/reqwest", version = "0.60.0", optional = true, default-features = false }

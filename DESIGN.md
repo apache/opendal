@@ -10,12 +10,13 @@ OpenDAL separates storage access into explicit layers of ownership so each conce
 | :------- | :--- | :------- |
 | `opendal-core` | Public API types, `raw` extension traits, default core layers, the built-in `memory` service, and portable storage semantics | Provider wire protocols, optional layers, concrete HTTP clients, and async runtimes |
 | `opendal` facade | Re-exporting core, feature-gated wiring of services and layers, and opt-in process defaults | Core storage semantics and backend protocol logic |
-| Services (`rust/services/*`) | Provider protocols, request construction, response and error parsing, native limits, and typed builders and configs | Shared path normalization, capability gating, credential chains, and request-signing algorithms |
+| Services (`rust/services/*`) | Provider protocols, request construction, response and error parsing, native limits, and typed builders and configs | Shared path normalization, capability gating, credential chains, request signing, and cross-cutting policies (retries, backoff, polling waits, timeouts, concurrency limits, caching, and operational logging/metrics) |
 | Layers (`rust/layers/*`) | Independently composable cross-cutting policy over operations and runtime resources | Provider-specific protocol quirks |
 | Transports & Executors | Concrete HTTP client and task-spawning adapters behind core transport and executor traits, including `rust/http-transports/web/` and `rust/executors/web/` | Storage semantics |
 | Web binding (`bindings/web/`) | Package registration, request-scoped adapters, Web Streams and the standalone JavaScript memory service | Provider protocols and Rust service configuration parsing |
 | Bindings (`bindings/*`) | Target-language idiomatic APIs, native types, and resource lifecycles over the Rust core | Divergent storage contracts |
 
+- Keep services stateless protocol adapters: map one OpenDAL operation onto the backend protocol and translate errors faithfully (including `ErrorKind` and retryability). Never add retry loops, sleeps, timeouts, semaphores, caches, or multi-request failure recovery inside a service; if a backend endpoint cannot satisfy a capability natively without client-side recovery orchestration, withhold that capability rather than emulating it.
 - Authentication, credential chains, profile and environment loading, and request signing belong to `reqsign`. Services only wire in what `reqsign` provides and never re-implement credential discovery, token exchange, or signing locally.
 - `opendal::*` is the public API surface; `opendal::raw::*` is the internal extension seam for service and layer authors. Public APIs must never expose `raw` types directly.
 - Object storage workloads guide core representations and optimizations, while leaving room for file systems, key-value stores, and databases to execute the same operations cleanly.

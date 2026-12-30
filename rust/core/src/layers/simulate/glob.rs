@@ -211,7 +211,6 @@ impl List for GuidedLister {
                     continue;
                 }
                 Err(err) if directory.discovered && is_directory_permission_denied(&err) => {
-                    log::warn!("glob listing skipped directory {}: {err}", directory.path);
                     self.directories.pop();
                     continue;
                 }

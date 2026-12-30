@@ -90,6 +90,10 @@ attention and uphold project quality.
   and redirect contributors constructively toward real-workload feedback in
   Discussions, grounded Issues or Proposals, and
   [Becoming a Committer](https://opendal.apache.org/community/committers/becoming-a-committer).
+- **Service boundaries:** During triage, propose withholding a `Capability`
+  when the backend protocol cannot meet its contract. Stop review of
+  `rust/services/*` changes that add layer policy or multi-step failure
+  recovery, such as probing after a failed mutation and resending it.
 - **High-signal comments:** Post review comments only for concrete defects,
   contract or capability mismatches, missing evidence, security risks, or
   maintainability regressions backed by specific code references. Omit filler,
@@ -311,6 +315,8 @@ When adding or changing a service:
 6. Obtain runtime resources from the operation's `OperationContext` rather than caching them in the service constructed by the builder.
 7. Run focused clippy/tests first, then broaden validation based on the blast radius.
 
+- Keep service crates orthogonal to layers: do not add retry loops, backoff/sleep waits, operation timeouts, concurrency semaphores, read/metadata caches, `warn!`/`info!`/`error!` operational logging, or catch-and-retry recovery inside `rust/services/*`. Return accurate `ErrorKind` and `set_temporary()` so `RetryLayer` and other layers own recovery; if a backend API cannot satisfy a `Capability` natively (for example, an atomic commit API that cannot satisfy idempotent batch delete), withhold the capability instead of orchestrating fallback RPCs.
+
 ### Capabilities and Upstream Bug Workarounds
 
 - Expose standard capabilities a service declares directly through `capability()` without gating them behind `enable_*` configuration switches. Letting an individual server reject an unsupported request is valid.
@@ -338,7 +344,7 @@ Operation wrappers implement `raw::Service`, store the inner `Servicer`, forward
 
 - Behavior tests in `rust/opendal/tests/behavior/` verify only portable contracts defined in `rust/core/src/docs/specs/`, gated strictly by `Capability` and `Hints`.
 - In [Java behavior tests](bindings/java/CONTRIBUTING.md#run-behavior-tests), use JUnit assumptions for capability and hint gates. Keep service regressions in the `service` package and local JNI assertions in ordinary tests with explicit operators.
-- Apply the same rules to [shared Python binding tests](bindings/python/CONTRIBUTING.md#running-tests) and [C++ behavior tests](bindings/cpp/CONTRIBUTING.md#test). Use explicit local operators for binding-only contracts and keep backend polling out of shared cases. Run `just lint-behavior` and shrink the allowlists as cases migrate.
+- Apply the same rules to [shared Python binding tests](bindings/python/CONTRIBUTING.md#running-tests) and [C++ behavior tests](bindings/cpp/CONTRIBUTING.md#test). Use explicit local operators for binding-only contracts and keep backend polling out of shared cases. Run `just lint` and shrink the allowlists as cases migrate.
 - Apply these rules to [shared Go binding tests](bindings/go/CONTRIBUTING.md#behavior-tests). Register stable subtest names before filtering. Use `t.Skip` or `t.Skipf` for unmet prerequisites and keep service-specific cases separate.
 - Keep [C behavior cases](bindings/c/tests/README.md#setup-skips) portable. Declare required capabilities in the suite and keep service configuration in the runner. Use ordinary native tests for local ABI contracts.
 - Apply the same rules to [Ruby service tests](bindings/ruby/CONTRIBUTING.md#service-tests). Use explicit Minitest skips for missing capabilities and keep local binding tests in `bindings/ruby/test/*_test.rb`.

@@ -17,7 +17,6 @@
 
 use std::time::Duration;
 
-use futures::TryStreamExt;
 use opendal_core::{Configurator, ErrorKind, Operator, OperatorUri};
 use opendal_service_sftp::{Sftp, SftpConfig};
 
@@ -152,112 +151,9 @@ async fn from_uri_connects_with_port_and_embedded_username() {
 
 #[tokio::test]
 #[ignore = "requires the real OpenSSH SFTP fixture"]
-async fn open_writers_and_listers_hold_pool_capacity_until_closed() {
-    let endpoint = std::env::var("OPENDAL_SFTP_ENDPOINT").unwrap();
-    let op = Operator::new(
-        fixture_builder(&endpoint)
-            .acquire_timeout(Duration::from_millis(200))
-            .connect_timeout(Duration::from_secs(10)),
-    )
-    .unwrap();
-
-    let base = unique_path("pool-capacity-test");
-    op.create_dir(&format!("{base}/")).await.unwrap();
-
-    // Open POOL_CAPACITY writers sequentially so every pool slot is checked out.
-    let mut writers = Vec::with_capacity(POOL_CAPACITY);
-    let mut paths = Vec::with_capacity(POOL_CAPACITY);
-    for i in 0..POOL_CAPACITY {
-        let path = format!("{base}/w-{i}.txt");
-        let mut writer = op.writer(&path).await.unwrap();
-        writer.write("a").await.unwrap();
-        writers.push(writer);
-        paths.push(path);
-    }
-
-    let err = op
-        .stat(&paths[0])
-        .await
-        .expect_err("pool must be exhausted while all writers are open");
-    assert!(err.is_temporary(), "{err:?}");
-    assert!(err.to_string().contains("waiting for pool capacity"));
-
-    // Closing one writer must synchronously close its file and release its pool slot.
-    let mut last_writer = writers.pop().unwrap();
-    last_writer.close().await.unwrap();
-    assert_eq!(op.read(paths.last().unwrap()).await.unwrap().to_vec(), b"a");
-    drop(last_writer);
-
-    for mut writer in writers {
-        writer.close().await.unwrap();
-    }
-
-    // Open POOL_CAPACITY listers sequentially so every pool slot is checked out.
-    let mut listers = Vec::with_capacity(POOL_CAPACITY);
-    for _ in 0..POOL_CAPACITY {
-        let mut lister = op.lister(&format!("{base}/")).await.unwrap();
-        assert!(lister.try_next().await.unwrap().is_some());
-        listers.push(lister);
-    }
-
-    let err = op
-        .stat(&paths[0])
-        .await
-        .expect_err("pool must be exhausted while all listers are open");
-    assert!(err.is_temporary(), "{err:?}");
-    assert!(err.to_string().contains("waiting for pool capacity"));
-
-    drop(listers);
-    assert!(op.stat(&paths[0]).await.unwrap().is_file());
-
-    for path in paths {
-        op.delete(&path).await.unwrap();
-    }
-    op.delete(&format!("{base}/")).await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "requires the real OpenSSH SFTP fixture"]
-async fn conditional_rename_distinguishes_file_and_directory_collisions() {
-    let endpoint = std::env::var("OPENDAL_SFTP_ENDPOINT").unwrap();
-    let op = Operator::new(fixture_builder(&endpoint)).unwrap();
-    let src = unique_path("rename-src");
-    let dir = unique_path("rename-dir");
-    let dst = format!("{dir}/file");
-    op.write(&src, "new").await.unwrap();
-    op.write(&dst, "old").await.unwrap();
-
-    for (path, kind) in [
-        (&dst, ErrorKind::ConditionNotMatch),
-        (&dir, ErrorKind::IsADirectory),
-    ] {
-        let err = op
-            .rename_with(&src, path)
-            .if_not_exists(true)
-            .await
-            .unwrap_err();
-        assert_eq!(err.kind(), kind, "{err:?}");
-        assert_eq!(op.read(&src).await.unwrap().to_vec(), b"new");
-        assert_eq!(op.read(&dst).await.unwrap().to_vec(), b"old");
-    }
-
-    // Ordinary rename still uses the OpenSSH replacement extension.
-    op.rename(&src, &dst).await.unwrap();
-    assert_eq!(op.read(&dst).await.unwrap().to_vec(), b"new");
-    op.delete(&dst).await.unwrap();
-    op.delete(&format!("{dir}/")).await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "requires the real OpenSSH SFTP fixture"]
 async fn concurrent_nested_renames_do_not_deadlock_pool() {
     let endpoint = std::env::var("OPENDAL_SFTP_ENDPOINT").unwrap();
-    let op = Operator::new(
-        fixture_builder(&endpoint)
-            .acquire_timeout(Duration::from_secs(5))
-            .connect_timeout(Duration::from_secs(15)),
-    )
-    .unwrap();
+    let op = Operator::new(fixture_builder(&endpoint)).unwrap();
 
     let base = unique_path("concurrent-rename");
     op.create_dir(&format!("{base}/")).await.unwrap();
@@ -287,7 +183,11 @@ async fn concurrent_nested_renames_do_not_deadlock_pool() {
     }
 
     for handle in handles {
-        handle.await.unwrap().unwrap();
+        tokio::time::timeout(Duration::from_secs(20), handle)
+            .await
+            .expect("rename must not deadlock")
+            .unwrap()
+            .unwrap();
     }
 
     for (i, dst) in dsts.iter().enumerate() {

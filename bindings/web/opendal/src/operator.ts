@@ -29,6 +29,7 @@ import {
 type Options = { signal?: AbortSignal };
 
 const U64_MAX = (1n << 64n) - 1n;
+const TYPED_ARRAY_PROTOTYPE = Object.getPrototypeOf(Uint8Array.prototype);
 
 export function checkRange(range: BytesRange) {
   if (range.kind !== "forward" && range.kind !== "suffix") {
@@ -181,6 +182,10 @@ export class Operator implements AsyncDisposable {
   ): Promise<Metadata> {
     const signal = options?.signal;
     signal?.throwIfAborted();
+    // Read the native tag so Uint8Arrays from other realms are accepted.
+    if (Reflect.get(TYPED_ARRAY_PROTOTYPE, Symbol.toStringTag, bytes) !== "Uint8Array") {
+      throw new OpenDALError("ConfigInvalid", "write", "Expected a Uint8Array");
+    }
     const budget = options?.maxSingleWriteBytes;
     if (typeof budget !== "bigint" || BigInt(bytes.byteLength) > budget) {
       throw new OpenDALError("ConfigInvalid", "write", "Invalid or exceeded single-write budget");

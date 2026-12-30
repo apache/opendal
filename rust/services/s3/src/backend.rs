@@ -27,7 +27,6 @@ use bytes::Buf;
 use http::HeaderValue;
 use http::StatusCode;
 use log::debug;
-use log::warn;
 use reqsign_aws_v4::Credential;
 use reqsign_aws_v4::DefaultCredentialProvider;
 use reqsign_aws_v4::ECSCredentialProvider;
@@ -927,7 +926,7 @@ impl S3Builder {
         let res = client
             .send(req)
             .await
-            .map_err(|err| warn!("detect region failed for: {err:?}"))
+            .map_err(|err| debug!("detect region failed for: {err:?}"))
             .ok()?;
 
         debug!(

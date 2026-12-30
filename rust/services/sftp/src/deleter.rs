@@ -39,9 +39,9 @@ impl oio::OneShotDelete for SftpDeleter {
         let remote_path = self.core.remote_path(&path);
 
         let res = if path.ends_with('/') {
-            client.sftp.rmdir(remote_path).await
+            client.request(client.sftp.rmdir(remote_path)).await
         } else {
-            client.sftp.remove(remote_path).await
+            client.request(client.sftp.remove(remote_path)).await
         };
 
         match res {

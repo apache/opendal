@@ -11,6 +11,12 @@ enabled automatically with `services-s3`. See the
 [provider migration table](https://github.com/apache/opendal/blob/main/rust/core/src/docs/upgrade.md#consolidate-s3-providers-in-061)
 for the complete mapping.
 
+## SFTP timeouts
+
+Remove `acquireTimeout` and `connectTimeout` calls from
+`ServiceConfig.Sftp.builder()`. To set operation and I/O deadlines, apply
+`new TimeoutLayer(timeout, ioTimeout)` to the operator.
+
 ## Write checksum intents
 
 Use `WriteOptions.builder().checksum(...).build()` with `Operator.write`,

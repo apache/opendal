@@ -59,6 +59,12 @@ before commit. `WriteChecksum.Expected` also accepts a non-null
 Rebuild and deploy the managed assembly and native library together because
 the native write options layout now includes checksum fields.
 
+## SFTP timeouts
+
+Remove `AcquireTimeout` and `ConnectTimeout` from `SftpServiceConfig`
+initializers. To set operation and I/O deadlines, configure `Timeout` and
+`IoTimeout` on `TimeoutLayer` and apply it to the operator.
+
 ## Consolidate S3 providers
 
 Use the `s3` scheme and `S3ServiceConfig` with `Provider` in place of the

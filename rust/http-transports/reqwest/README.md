@@ -267,13 +267,14 @@ mode for your deployment.
 
 Reqsign selects a separate crypto provider for request signing. To use S3
 with the TLS configuration above, keep OpenDAL's default features disabled,
-enable `services-s3`, and add `reqsign-crypto-boring = "1.0"` under
-`[dependencies]`. Install the signing provider before constructing the operator
+enable `services-s3`, and add `opendal-reqsign` at the same version as `opendal`
+and `reqsign-crypto-boring = "1.0"` under `[dependencies]`.
+Install the signing provider before constructing the operator
 and attach the `OperationContext` containing your configured transport.
 
 ```rust,ignore
 use opendal::Operator;
-use opendal::reqsign_core::crypto::install_default;
+use opendal_reqsign::reqsign_core::crypto::install_default;
 use opendal::services::S3;
 use reqsign_crypto_boring::BoringCryptoProvider;
 

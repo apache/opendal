@@ -24,15 +24,28 @@ RustCrypto crates from default native builds.
 - On `wasm32`, `default-crypto` continues to use `reqsign-crypto-rustcrypto`
   with only the algorithms required by enabled services.
 - A process-wide provider installed with
-  `opendal::reqsign_core::crypto::install_default` before building operators
-  still takes precedence over the default provider.
+  `opendal_reqsign::reqsign_core::crypto::install_default` before building
+  operators still takes precedence over the default provider.
 
 ## Use `opendal-reqsign` for request signing in Rust 0.61
 
-The `opendal` facade re-exports `opendal::reqsign_core` when you enable a
-signing service, `reqsign-aws-lc`, or `reqsign-rustcrypto`. If you use that
-re-export without them, enable the facade's `reqsign` feature. Default builds
-without a signing service no longer depend on Reqsign.
+The `opendal` facade no longer re-exports `opendal::reqsign_core`. Add
+`opendal-reqsign` at the same version as `opendal` and import
+`opendal_reqsign::reqsign_core`, or depend directly on `reqsign-core` 4.
+
+With default features, `opendal` supplies the default signing crypto provider
+(AWS-LC on native targets, RustCrypto on `wasm32`) when you enable a signing
+service such as `services-s3`. Builds without signing services no longer pull
+in Reqsign by default. With defaults disabled, enable `reqsign-aws-lc` (native)
+or `reqsign-rustcrypto`, or install a process-wide provider before building the
+operator.
+
+If you combine default `opendal` with a direct dependency on `opendal-service-s3`,
+the service alone no longer activates the facade's fallback. Enable `services-s3`,
+`reqsign-aws-lc`, or `reqsign-rustcrypto` on `opendal`, enable
+`opendal-reqsign/aws-lc` or `opendal-reqsign/rustcrypto`, or call
+`opendal_reqsign::reqsign_core::crypto::install_default` before building the
+operator.
 
 For split crates, replace `opendal_core::reqsign_core` with
 `opendal_reqsign::reqsign_core`. The new crate provides the former

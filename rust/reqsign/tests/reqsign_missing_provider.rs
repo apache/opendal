@@ -45,7 +45,7 @@ fn missing_crypto_provider_is_config_invalid_with_remedies() {
     assert!(message.contains("`reqsign-aws-lc`"), "{message}");
     assert!(message.contains("`reqsign-rustcrypto`"), "{message}");
     assert!(
-        message.contains("`opendal::reqsign_core::crypto::install_default`"),
+        message.contains("`opendal_reqsign::reqsign_core::crypto::install_default`"),
         "{message}"
     );
 }

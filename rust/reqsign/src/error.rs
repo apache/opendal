@@ -80,7 +80,7 @@ pub fn new_crypto_provider_missing_error(err: &reqsign_core::Error) -> Option<Er
         ErrorKind::ConfigInvalid,
         "no reqsign CryptoProvider is available to sign requests; enable `reqsign-aws-lc` \
          (or `reqsign-rustcrypto`) on `opendal`, or call \
-         `opendal::reqsign_core::crypto::install_default` before building the operator",
+         `opendal_reqsign::reqsign_core::crypto::install_default` before building the operator",
     ))
 }
 

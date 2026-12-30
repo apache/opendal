@@ -148,6 +148,11 @@ export class Operator implements AsyncDisposable {
     }
     if (range.kind === "suffix") reader.checkRange(range);
     const result = await reader.open(range, signal);
+    if (signal?.aborted) {
+      // Report cancellation promptly even if cleanup fails or takes time.
+      void result.stream.cancel(signal.reason).catch(() => {});
+      signal.throwIfAborted();
+    }
     if (size === undefined) return result;
 
     // Only this response's file metadata describes the full object. The

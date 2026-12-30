@@ -257,22 +257,15 @@ impl Service for SqliteBackend {
                     };
                     Ok(RpStat::new(metadata.build()))
                 }
-                None => {
-                    // Check if this might be a directory by looking for keys with this prefix
-                    let dir_path = if p.ends_with('/') {
-                        p.clone()
-                    } else {
-                        format!("{}/", p)
-                    };
-                    let count = self.core.count_under(&dir_path).await?;
-
+                None if p.ends_with('/') => {
+                    let count = self.core.count_under(&p).await?;
                     if count > 0 {
-                        // Directory exists (has children)
                         Ok(RpStat::new(MetadataBuilder::dir().build()))
                     } else {
                         Err(Error::new(ErrorKind::NotFound, "key not found in sqlite"))
                     }
                 }
+                None => Err(Error::new(ErrorKind::NotFound, "key not found in sqlite")),
             }
         }
     }
@@ -1055,8 +1048,10 @@ mod test {
                     // Deleting a plain file with the same name deletes only the file
                     // row and keeps directory entries intact.
                     op.delete("d").await.unwrap();
+                    assert!(!op.exists("d").await.unwrap());
+                    assert_eq!(op.stat("d").await.unwrap_err().kind(), ErrorKind::NotFound);
                     assert_eq!(op.read("d").await.unwrap_err().kind(), ErrorKind::NotFound);
-                    assert_eq!(op.stat("d").await.unwrap().mode(), EntryMode::DIR);
+                    assert_eq!(op.stat("d/").await.unwrap().mode(), EntryMode::DIR);
                     assert!(op.exists("d/a.txt").await.unwrap());
 
                     // A nested empty subdirectory also keeps the parent non-empty.
@@ -1432,5 +1427,53 @@ mod test {
         })
         .await
         .expect("test timed out");
+    }
+
+    #[tokio::test]
+    async fn test_sqlite_stat_and_exists_distinguish_file_from_same_name_dir() {
+        for root in ["/", "/sub/"] {
+            for explicit_only in [true, false] {
+                let backend = build_backend().await.with_normalized_root(root.to_string());
+                let pool = backend.core.get_client().await.unwrap();
+                sqlx::query("CREATE TABLE test_table (key TEXT PRIMARY KEY, value BLOB)")
+                    .execute(pool)
+                    .await
+                    .unwrap();
+
+                let op = Operator::from_parts(OperationContext::new(), Arc::new(backend));
+
+                if explicit_only {
+                    op.create_dir("d/").await.unwrap();
+                } else {
+                    op.write("d/child", "keep").await.unwrap();
+                }
+
+                // A directory alone must not make file path `d` appear to exist.
+                assert!(!op.exists("d").await.unwrap(), "root {root}");
+                assert_eq!(
+                    op.stat("d").await.unwrap_err().kind(),
+                    ErrorKind::NotFound,
+                    "root {root}"
+                );
+                assert_eq!(op.stat("d/").await.unwrap().mode(), EntryMode::DIR);
+
+                // Writing file `d` makes `d` resolve as a file alongside `d/`.
+                op.write("d", "file").await.unwrap();
+                assert!(op.exists("d").await.unwrap());
+                assert_eq!(op.stat("d").await.unwrap().mode(), EntryMode::FILE);
+                assert_eq!(op.stat("d/").await.unwrap().mode(), EntryMode::DIR);
+
+                // Deleting file `d` returns `exists("d")` to false while keeping `d/`.
+                op.delete("d").await.unwrap();
+                assert!(!op.exists("d").await.unwrap(), "root {root}");
+                assert_eq!(
+                    op.stat("d").await.unwrap_err().kind(),
+                    ErrorKind::NotFound,
+                    "root {root}"
+                );
+                assert_eq!(op.read("d").await.unwrap_err().kind(), ErrorKind::NotFound);
+                assert_eq!(op.stat("d/").await.unwrap().mode(), EntryMode::DIR);
+            }
+        }
     }
 }

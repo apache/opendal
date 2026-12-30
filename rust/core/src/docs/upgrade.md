@@ -1,5 +1,21 @@
 # Unreleased
 
+## Use the separate blocking crate in Rust 0.61
+
+If you enable the `blocking` feature on `opendal`, keep using
+`opendal::blocking`. The facade now re-exports `opendal-blocking`.
+
+If you depend directly on `opendal-core`, remove its `blocking` feature and
+add `opendal-blocking` at the same version. Replace the old module import
+with `use opendal_blocking as blocking;`. Construct `blocking::Operator`
+while a Tokio runtime is entered and keep the runtime alive during use.
+
+Blocking writes still accept buffers, async or blocking reader ranges, and
+`opendal_core::WriteInput`. For helpers that forward generic inputs to
+`blocking::Operator::write` or `write_options`, use
+`impl Into<blocking::WriteInput>`. Call `into_inner()` to pass a
+`blocking::WriteInput` to an async operator.
+
 ## Share asyncband 0.9 semaphores with `ConcurrentLimitLayer` in Rust 0.61
 
 If you pass an `Arc<Semaphore>` to `ConcurrentLimitLayer::with_semaphore` or

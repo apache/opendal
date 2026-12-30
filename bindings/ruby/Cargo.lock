@@ -1269,6 +1269,7 @@ name = "opendal"
 version = "0.60.0"
 dependencies = [
  "ctor",
+ "opendal-blocking",
  "opendal-core",
  "opendal-executor-tokio",
  "opendal-http-transport-reqwest",
@@ -1290,6 +1291,16 @@ dependencies = [
  "opendal-service-s3",
  "opendal-service-webdav",
  "opendal-service-webhdfs",
+]
+
+[[package]]
+name = "opendal-blocking"
+version = "0.60.0"
+dependencies = [
+ "bytes",
+ "futures",
+ "opendal-core",
+ "tokio",
 ]
 
 [[package]]

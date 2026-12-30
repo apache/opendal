@@ -15,8 +15,8 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use crate::Deleter as AsyncDeleter;
-use crate::*;
+use opendal_core::Deleter as AsyncDeleter;
+use opendal_core::*;
 
 /// BlockingDeleter is designed to continuously remove content from storage.
 ///
@@ -81,9 +81,9 @@ impl Deleter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Entry;
-    use crate::blocking::Operator;
-    use crate::services;
+    use crate::Operator;
+    use opendal_core::Entry;
+    use opendal_core::services;
 
     fn new_runtime() -> tokio::runtime::Runtime {
         tokio::runtime::Builder::new_multi_thread()
@@ -96,7 +96,7 @@ mod tests {
         // The guard must not outlive construction, or calls on the operator
         // would nest a `block_on` inside the entered runtime.
         let _guard = rt.enter();
-        let op = crate::Operator::new(services::Memory::default()).unwrap();
+        let op = opendal_core::Operator::new(services::Memory::default()).unwrap();
         Operator::new(op).unwrap()
     }
 
@@ -139,9 +139,9 @@ mod tests {
         op.write("dir/a", "a").unwrap();
         op.write("dir/b", "b").unwrap();
 
-        let mut deleter = op
-            .deleter_options(options::DeleterOptions { concurrent: 0 })
-            .unwrap();
+        let mut options = options::DeleterOptions::default();
+        options.concurrent = 0;
+        let mut deleter = op.deleter_options(options).unwrap();
         deleter.delete_iter(["dir/a", "dir/b"]).unwrap();
         deleter.close().unwrap();
 

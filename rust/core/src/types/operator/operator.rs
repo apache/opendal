@@ -3115,28 +3115,6 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(feature = "blocking")]
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn test_blocking_read_options_limit() -> Result<()> {
-        let op = Operator::new(services::Memory::default())?;
-        op.write("file", "data").await?;
-        let op = blocking::Operator::new(op)?;
-        let buf = tokio::task::spawn_blocking(move || {
-            op.read_options(
-                "file",
-                options::ReadOptions {
-                    range: BytesRange::from(2..),
-                    limit: Some(u64::MAX),
-                    ..Default::default()
-                },
-            )
-        })
-        .await
-        .expect("blocking read task must complete")?;
-        assert_eq!(buf.to_bytes(), "ta");
-        Ok(())
-    }
-
     #[derive(Debug)]
     struct AbortRecordingService {
         fail_on_write: Option<usize>,

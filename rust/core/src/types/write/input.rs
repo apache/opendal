@@ -53,8 +53,8 @@ impl<T: Into<Buffer>> From<T> for WriteInput {
     }
 }
 
-impl From<(Reader, Range<u64>)> for WriteInput {
-    fn from((reader, range): (Reader, Range<u64>)) -> Self {
-        Self::from_reader(reader, range)
+impl<R: Into<Reader>> From<(R, Range<u64>)> for WriteInput {
+    fn from((reader, range): (R, Range<u64>)) -> Self {
+        Self::from_reader(reader.into(), range)
     }
 }

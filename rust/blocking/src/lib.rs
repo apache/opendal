@@ -15,8 +15,26 @@
 // specific language governing permissions and limitations
 // under the License.
 
-mod writer;
-pub use writer::Writer;
+#![doc = include_str!("../README.md")]
+#![deny(missing_docs)]
 
-mod std_writer;
-pub use std_writer::StdWriter;
+#[cfg(test)]
+mod tests;
+
+mod copy;
+pub use copy::*;
+
+mod delete;
+pub use delete::*;
+
+mod list;
+pub use list::*;
+
+mod read;
+pub use read::*;
+
+mod write;
+pub use write::*;
+
+mod operator;
+pub use operator::*;

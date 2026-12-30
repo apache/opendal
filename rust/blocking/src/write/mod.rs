@@ -15,22 +15,11 @@
 // specific language governing permissions and limitations
 // under the License.
 
-//! blocking module provides blocking APIs for OpenDAL.
+mod input;
+pub use input::WriteInput;
 
-mod copy;
-pub use copy::*;
+mod writer;
+pub use writer::Writer;
 
-mod delete;
-pub use delete::*;
-
-mod list;
-pub use list::*;
-
-mod read;
-pub use read::*;
-
-mod write;
-pub use write::*;
-
-mod operator;
-pub use operator::*;
+mod std_writer;
+pub use std_writer::StdWriter;

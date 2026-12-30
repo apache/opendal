@@ -38,16 +38,13 @@ unused_async = "warn"
 all-features = true
 
 [features]
-default = ["auto-simulate", "futures-compat"]
+default = ["auto-simulate"]
 
 # Automatically install SimulateLayer when constructing operators.
 auto-simulate = []
 
 # Enable opendal's blocking support.
-blocking = ["internal-tokio-rt", "futures-compat"]
-
-# Enable compatibility adapters and trait implementations for the futures ecosystem.
-futures-compat = ["dep:futures-core", "dep:futures-io", "dep:futures-sink"]
+blocking = ["internal-tokio-rt"]
 
 # Enable tokio runtime.
 internal-tokio-rt = ["dep:tokio"]
@@ -91,9 +88,9 @@ anyhow = { version = "1.0.100", features = ["std"] }
 asyncband = { workspace = true, features = ["mutex", "once-cell"] }
 base64 = { workspace = true }
 bytes = { workspace = true }
-futures-core = { workspace = true, features = ["std"], optional = true }
-futures-io = { workspace = true, features = ["std"], optional = true }
-futures-sink = { workspace = true, features = ["std"], optional = true }
+futures-core = { workspace = true, features = ["alloc"] }
+futures-io = { workspace = true, features = ["std"] }
+futures-sink = { workspace = true, features = ["std"] }
 http = { workspace = true }
 jiff = { version = "1.0.1", default-features = false, features = [
   "std",

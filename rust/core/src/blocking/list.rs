@@ -15,6 +15,8 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use neostream::StreamExt;
+
 use crate::Lister as AsyncLister;
 use crate::*;
 

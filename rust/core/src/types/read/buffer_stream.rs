@@ -531,7 +531,6 @@ enum State {
 
 impl BufferStream {
     /// Create a new buffer stream with an already calculated offset and size.
-    #[cfg(feature = "futures-compat")]
     pub(crate) fn new(
         ctx: Arc<ReadContext>,
         offset: u64,
@@ -559,7 +558,6 @@ impl BufferStream {
 
     /// Create a new buffer stream for a suffix range resolved via `stat`,
     /// revalidating the object size on the first read open.
-    #[cfg(feature = "futures-compat")]
     pub(crate) fn new_suffix(ctx: Arc<ReadContext>, reval: SuffixRevalidation) -> Self {
         let resolved = reval.resolved_range();
         let revalidation =
@@ -667,12 +665,10 @@ impl BufferStream {
         }
     }
 
-    #[cfg(feature = "futures-compat")]
     pub(crate) fn take_revalidated_range(&mut self) -> Option<Range<u64>> {
         self.revalidated_range.take()
     }
 
-    #[cfg(feature = "futures-compat")]
     pub(crate) fn suffix_length(&self) -> Option<u64> {
         self.suffix_size
             .zip(self.suffix_object_length)
@@ -721,16 +717,12 @@ impl BufferStream {
         self.state = State::Idle(Some(reader));
         result
     }
+}
 
-    /// Return the next buffer chunk, or `None` once the stream ends.
-    pub async fn next(&mut self) -> Option<Result<Buffer>> {
-        std::future::poll_fn(|cx| Pin::new(&mut *self).poll_next_buffer(cx)).await
-    }
+impl neostream::Stream for BufferStream {
+    type Item = Result<Buffer>;
 
-    fn poll_next_buffer(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-    ) -> Poll<Option<Result<Buffer>>> {
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let this = self.get_mut();
         if matches!(this.state, State::Done) {
             return Poll::Ready(None);
@@ -819,23 +811,6 @@ impl BufferStream {
                 State::Done => return Poll::Ready(None),
             }
         }
-    }
-}
-
-impl neostream::Stream for BufferStream {
-    type Item = Result<Buffer>;
-
-    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        self.poll_next_buffer(cx)
-    }
-}
-
-#[cfg(feature = "futures-compat")]
-impl futures_core::Stream for BufferStream {
-    type Item = Result<Buffer>;
-
-    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        self.poll_next_buffer(cx)
     }
 }
 
@@ -982,7 +957,7 @@ mod tests {
         let mut stream = BufferStream::create(ctx, 4..8, None).await?;
 
         {
-            let mut next = std::pin::pin!(StreamExt::next(&mut stream));
+            let mut next = std::pin::pin!(stream.next());
             assert!(poll_once(&mut next).is_pending());
         }
 

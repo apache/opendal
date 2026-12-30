@@ -30,6 +30,7 @@ use futures_io::AsyncBufRead;
 use futures_io::AsyncRead;
 use futures_io::AsyncSeek;
 use neostream::Stream as _;
+use neostream::StreamExt as _;
 
 use crate::raw::*;
 use crate::*;

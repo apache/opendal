@@ -26,12 +26,8 @@ pub use buffer_stream::BufferStream;
 #[cfg(test)]
 pub(crate) mod test_utils;
 
-#[cfg(feature = "futures-compat")]
 mod futures_async_reader;
-#[cfg(feature = "futures-compat")]
 pub use futures_async_reader::FuturesAsyncReader;
 
-#[cfg(feature = "futures-compat")]
 mod futures_bytes_stream;
-#[cfg(feature = "futures-compat")]
 pub use futures_bytes_stream::FuturesBytesStream;

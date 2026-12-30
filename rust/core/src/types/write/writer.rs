@@ -54,8 +54,6 @@ use crate::*;
 /// ### Write like `Sink`
 ///
 /// ```
-/// # #[cfg(feature = "futures-compat")]
-/// # {
 /// use anyhow::Result;
 /// use futures::SinkExt;
 /// use opendal_core::Operator;
@@ -67,14 +65,11 @@ use crate::*;
 ///     w.close().await?;
 ///     Ok(())
 /// }
-/// # }
 /// ```
 ///
 /// ### Write like `AsyncWrite`
 ///
 /// ```
-/// # #[cfg(feature = "futures-compat")]
-/// # {
 /// use anyhow::Result;
 /// use futures::AsyncWriteExt;
 /// use opendal_core::Operator;
@@ -86,7 +81,6 @@ use crate::*;
 ///     w.close().await?;
 ///     Ok(())
 /// }
-/// # }
 /// ```
 ///
 /// ### Write with append enabled
@@ -391,7 +385,6 @@ impl Writer {
     ///     Ok(())
     /// }
     /// ```
-    #[cfg(feature = "futures-compat")]
     pub fn into_sink(self) -> BufferSink {
         BufferSink::new(self.inner)
     }
@@ -452,7 +445,6 @@ impl Writer {
     ///     Ok(())
     /// }
     /// ```
-    #[cfg(feature = "futures-compat")]
     pub fn into_futures_async_write(self) -> FuturesAsyncWriter {
         FuturesAsyncWriter::new(self.inner)
     }
@@ -515,7 +507,6 @@ impl Writer {
     ///     Ok(())
     /// }
     /// ```
-    #[cfg(feature = "futures-compat")]
     pub fn into_bytes_sink(self) -> FuturesBytesSink {
         FuturesBytesSink::new(self.inner)
     }
@@ -973,7 +964,6 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(feature = "futures-compat")]
     #[tokio::test]
     async fn test_writer_terminal_state_rejects_writes_across_chunking_and_adapters() -> Result<()>
     {

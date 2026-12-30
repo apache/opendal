@@ -21,6 +21,8 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use neostream::StreamExt as _;
+
 use crate::Capability;
 use crate::Hints;
 

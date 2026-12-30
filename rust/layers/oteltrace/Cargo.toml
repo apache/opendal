@@ -33,9 +33,7 @@ all-features = true
 
 [dependencies]
 http = { workspace = true }
-opendal-core = { path = "../../core", version = "0.60.0", default-features = false, features = [
-  "futures-compat",
-] }
+opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
 opentelemetry = { version = "0.33.1", default-features = false, features = [
   "trace",
 ] }

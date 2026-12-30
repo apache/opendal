@@ -22,7 +22,5 @@ mod concurrent;
 mod deleter;
 pub use deleter::Deleter;
 
-#[cfg(feature = "futures-compat")]
 mod futures_delete_sink;
-#[cfg(feature = "futures-compat")]
 pub use futures_delete_sink::FuturesDeleteSink;

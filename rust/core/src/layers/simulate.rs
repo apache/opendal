@@ -1046,6 +1046,8 @@ mod tests {
     use std::task::Poll;
     use std::time::Duration;
 
+    use neostream::StreamExt as _;
+
     use super::*;
 
     #[derive(Debug, Default)]
@@ -3240,7 +3242,6 @@ mod tests {
             )
             .await?;
         let stream = reader.read(range).await;
-        #[cfg(feature = "futures-compat")]
         let future = match reader.into_futures_async_read(range).await {
             Ok(mut reader) => reader.read_to_end_buffer().await.map_err(|err| {
                 Error::new(
@@ -3254,7 +3255,6 @@ mod tests {
         for (entry, result) in [
             ("Operator", read),
             ("BufferStream", stream),
-            #[cfg(feature = "futures-compat")]
             ("FuturesAsyncReader", future),
         ] {
             match expected {
@@ -3304,7 +3304,6 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(feature = "futures-compat")]
     #[tokio::test]
     async fn native_suffix_reader_without_metadata_supports_relative_seeks() -> Result<()> {
         use futures::{AsyncReadExt, AsyncSeekExt};
@@ -3418,7 +3417,6 @@ mod tests {
                     [
                         Some("v1".into()),
                         Some("v1".into()),
-                        #[cfg(feature = "futures-compat")]
                         Some("v1".into()),
                         Some("v1".into()),
                     ]

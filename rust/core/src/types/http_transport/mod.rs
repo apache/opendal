@@ -316,7 +316,7 @@ mod tests {
             let body = Buffer::from("{}");
             let size = body.len() as u64;
             let stream = neostream::from_iter(vec![Ok(body)]);
-            Ok(Response::new(HttpBody::from_stream(stream, Some(size))))
+            Ok(Response::new(HttpBody::new(stream, Some(size))))
         }
     }
 

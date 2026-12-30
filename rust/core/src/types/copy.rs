@@ -250,8 +250,12 @@ impl Copier {
             }
         }
     }
+}
 
-    fn poll_next_step(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Result<usize>>> {
+impl neostream::Stream for Copier {
+    type Item = Result<usize>;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let this = self.get_mut();
         this.start_step();
 
@@ -266,23 +270,6 @@ impl Copier {
             Ok(None) => Poll::Ready(None),
             Err(err) => Poll::Ready(Some(Err(err))),
         }
-    }
-}
-
-impl neostream::Stream for Copier {
-    type Item = Result<usize>;
-
-    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        self.poll_next_step(cx)
-    }
-}
-
-#[cfg(feature = "futures-compat")]
-impl futures_core::Stream for Copier {
-    type Item = Result<usize>;
-
-    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        self.poll_next_step(cx)
     }
 }
 

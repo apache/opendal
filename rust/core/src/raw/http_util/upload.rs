@@ -65,7 +65,7 @@ fn upload_body(
     size: Option<u64>,
 ) -> HttpBody {
     let mut stream = Mutex::new(Box::pin(stream));
-    HttpBody::from_stream(
+    HttpBody::new(
         poll_fn(move |cx| stream.get_mut().unwrap().as_mut().poll_next(cx)),
         size,
     )
@@ -102,7 +102,7 @@ async fn source_body(
     state: Arc<Mutex<Result<bool>>>,
 ) -> Result<HttpBody> {
     if size == 0 {
-        Ok(HttpBody::from_stream(from_iter([]), Some(0)))
+        Ok(HttpBody::new(from_iter([]), Some(0)))
     } else {
         let mut reader = reader;
         let map = reader.upload_map.take();
@@ -228,10 +228,7 @@ mod tests {
                 Ok(Buffer::from("def")),
                 Err(Error::new(self.0, "source verification")),
             ]);
-            Ok((
-                RpRead::default(),
-                Box::new(HttpBody::from_stream(chunks, Some(6))),
-            ))
+            Ok((RpRead::default(), Box::new(HttpBody::new(chunks, Some(6)))))
         }
     }
     struct Transport;

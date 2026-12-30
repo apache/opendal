@@ -91,16 +91,12 @@ impl Lister {
             resumable,
         }
     }
+}
 
-    /// Return the next entry, or `None` once listing completes or fails.
-    pub async fn next(&mut self) -> Option<Result<Entry>> {
-        std::future::poll_fn(|cx| Pin::new(&mut *self).poll_next_entry(cx)).await
-    }
+impl neostream::Stream for Lister {
+    type Item = Result<Entry>;
 
-    fn poll_next_entry(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-    ) -> Poll<Option<Result<Entry>>> {
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         self.state = match std::mem::replace(&mut self.state, State::Failed) {
             State::Idle(mut lister) => State::Next(Box::pin(async move {
                 let entry = lister.next_dyn().await;
@@ -132,23 +128,6 @@ impl Lister {
     }
 }
 
-impl neostream::Stream for Lister {
-    type Item = Result<Entry>;
-
-    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        self.poll_next_entry(cx)
-    }
-}
-
-#[cfg(feature = "futures-compat")]
-impl futures_core::Stream for Lister {
-    type Item = Result<Entry>;
-
-    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        self.poll_next_entry(cx)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::error::Error as _;
@@ -157,6 +136,7 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
+    use neostream::StreamExt as _;
     use tokio::sync::oneshot;
 
     use super::*;

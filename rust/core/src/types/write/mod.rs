@@ -25,15 +25,9 @@ pub use resume::WriteResumeToken;
 mod writer;
 pub use writer::Writer;
 
-#[cfg(feature = "futures-compat")]
 mod buffer_sink;
-#[cfg(feature = "futures-compat")]
 pub use buffer_sink::BufferSink;
-#[cfg(feature = "futures-compat")]
 mod futures_async_writer;
-#[cfg(feature = "futures-compat")]
 pub use futures_async_writer::FuturesAsyncWriter;
-#[cfg(feature = "futures-compat")]
 mod futures_bytes_sink;
-#[cfg(feature = "futures-compat")]
 pub use futures_bytes_sink::FuturesBytesSink;

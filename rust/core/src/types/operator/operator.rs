@@ -18,8 +18,8 @@
 use std::future::Future;
 use std::sync::Arc;
 
-#[cfg(feature = "futures-compat")]
-use futures_core::Stream;
+use neostream::Stream;
+use neostream::StreamExt;
 use neostream::TryStreamExt;
 
 #[cfg(feature = "auto-simulate")]
@@ -154,7 +154,7 @@ use crate::*;
 /// - [`Operator::reader_options`]: Creates a reader with extra options provided via a [`options::ReadOptions`] struct.
 ///
 /// The [`Reader`] created by [`Operator`] supports custom read control methods and can be converted
-/// into `futures::AsyncRead` or `futures::Stream` with the `futures-compat` feature.
+/// into [`futures_io::AsyncRead`] or [`neostream::Stream`].
 ///
 /// ```no_run
 /// use opendal_core::options;
@@ -1120,7 +1120,7 @@ impl Operator {
     /// Create a writer for the specified path.
     ///
     /// Streaming data in multiple writes to the service requires
-    /// [`Capability::write_can_multi`]. This includes `FuturesAsyncWriter`
+    /// [`Capability::write_can_multi`]. This includes [`FuturesAsyncWriter`]
     /// when its 256 KiB buffer or calls to `flush()` produce multiple chunks.
     ///
     /// When this capability is false, pass the complete [`Buffer`] to
@@ -2034,8 +2034,8 @@ impl Operator {
     /// Also see:
     ///
     /// - [`Operator::delete_try_iter`]: delete a fallible iterator of paths.
-    /// - `Operator::delete_stream`: delete an infallible stream of paths.
-    /// - `Operator::delete_try_stream`: delete a fallible stream of paths.
+    /// - [`Operator::delete_stream`]: delete an infallible stream of paths.
+    /// - [`Operator::delete_try_stream`]: delete a fallible stream of paths.
     pub async fn delete_iter<I, D>(&self, iter: I) -> Result<()>
     where
         I: IntoIterator<Item = D>,
@@ -2052,8 +2052,8 @@ impl Operator {
     /// Also see:
     ///
     /// - [`Operator::delete_iter`]: delete an infallible iterator of paths.
-    /// - `Operator::delete_stream`: delete an infallible stream of paths.
-    /// - `Operator::delete_try_stream`: delete a fallible stream of paths.
+    /// - [`Operator::delete_stream`]: delete an infallible stream of paths.
+    /// - [`Operator::delete_try_stream`]: delete a fallible stream of paths.
     pub async fn delete_try_iter<I, D>(&self, try_iter: I) -> Result<()>
     where
         I: IntoIterator<Item = Result<D>>,
@@ -2071,8 +2071,7 @@ impl Operator {
     ///
     /// - [`Operator::delete_iter`]: delete an infallible iterator of paths.
     /// - [`Operator::delete_try_iter`]: delete a fallible iterator of paths.
-    /// - [`Operator::delete_try_stream`]: delete a fallible stream of paths.
-    #[cfg(feature = "futures-compat")]
+    /// - [[`Operator::delete_try_stream`]]: delete a fallible stream of paths.
     pub async fn delete_stream<S, D>(&self, stream: S) -> Result<()>
     where
         S: Stream<Item = D>,
@@ -2090,8 +2089,7 @@ impl Operator {
     ///
     /// - [`Operator::delete_iter`]: delete an infallible iterator of paths.
     /// - [`Operator::delete_try_iter`]: delete a fallible iterator of paths.
-    /// - [`Operator::delete_stream`]: delete an infallible stream of paths.
-    #[cfg(feature = "futures-compat")]
+    /// - [[`Operator::delete_stream`]]: delete an infallible stream of paths.
     pub async fn delete_try_stream<S, D>(&self, try_stream: S) -> Result<()>
     where
         S: Stream<Item = Result<D>>,

@@ -783,6 +783,7 @@ mod tests {
     use std::future::pending;
     use std::sync::atomic::AtomicUsize;
 
+    use futures::StreamExt;
     use opendal_layer_retry::{RetryEvent, RetryLayer};
     use tokio::time::{Instant, sleep, timeout};
 

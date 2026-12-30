@@ -408,7 +408,7 @@ impl HttpTransport for EchoTransport {
             .collect();
         let body = Buffer::from(values.join(",").into_bytes());
         let size = body.len() as u64;
-        Ok(Response::new(HttpBody::from_stream(
+        Ok(Response::new(HttpBody::new(
             neostream::from_iter([Ok(body)]),
             Some(size),
         )))

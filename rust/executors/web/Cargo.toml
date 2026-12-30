@@ -42,9 +42,6 @@ wasm-bindgen-futures = "0.4.50"
 futures = { workspace = true, features = ["alloc"] }
 http = { workspace = true }
 js-sys = "0.3.77"
-opendal-core = { path = "../../core", version = "0.60.0", default-features = false, features = [
-  "futures-compat",
-] }
 opendal-layer-retry = { path = "../../layers/retry", version = "0.60.0" }
 opendal-layer-timeout = { path = "../../layers/timeout", version = "0.60.0" }
 opendal-service-http = { path = "../../services/http", version = "0.60.0" }

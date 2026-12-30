@@ -15,8 +15,10 @@
 // specific language governing permissions and limitations
 // under the License.
 
-#[cfg(feature = "futures-compat")]
 use std::pin::pin;
+
+use neostream::Stream;
+use neostream::StreamExt;
 
 use super::concurrent::ConcurrentDeleter;
 use crate::raw::oio::Delete;
@@ -50,8 +52,6 @@ use crate::*;
 /// Delete multiple files via a stream:
 ///
 /// ```rust
-/// # #[cfg(feature = "futures-compat")]
-/// # {
 /// use futures::stream;
 /// use opendal_core::Operator;
 /// use opendal_core::Result;
@@ -62,7 +62,6 @@ use crate::*;
 ///     d.close().await?;
 ///     Ok(())
 /// }
-/// # }
 /// ```
 ///
 /// ## Using as a Sink
@@ -70,8 +69,6 @@ use crate::*;
 /// Deleter can be used as a Sink for file deletion:
 ///
 /// ```rust
-/// # #[cfg(feature = "futures-compat")]
-/// # {
 /// use futures::stream;
 /// use futures::Sink;
 /// use futures::SinkExt;
@@ -84,7 +81,6 @@ use crate::*;
 ///     sink.close().await?;
 ///     Ok(())
 /// }
-/// # }
 /// ```
 pub struct Deleter {
     deleter: oio::Deleter,
@@ -153,8 +149,8 @@ impl Deleter {
     /// Also see:
     ///
     /// - [`Deleter::delete_try_iter`]: delete a fallible iterator of paths.
-    /// - `Deleter::delete_stream`: delete an infallible stream of paths.
-    /// - `Deleter::delete_try_stream`: delete a fallible stream of paths.
+    /// - [`Deleter::delete_stream`]: delete an infallible stream of paths.
+    /// - [`Deleter::delete_try_stream`]: delete a fallible stream of paths.
     pub async fn delete_iter<I, D>(&mut self, iter: I) -> Result<()>
     where
         I: IntoIterator<Item = D>,
@@ -171,8 +167,8 @@ impl Deleter {
     /// Also see:
     ///
     /// - [`Deleter::delete_iter`]: delete an infallible iterator of paths.
-    /// - `Deleter::delete_stream`: delete an infallible stream of paths.
-    /// - `Deleter::delete_try_stream`: delete a fallible stream of paths.
+    /// - [`Deleter::delete_stream`]: delete an infallible stream of paths.
+    /// - [`Deleter::delete_try_stream`]: delete a fallible stream of paths.
     pub async fn delete_try_iter<I, D>(&mut self, try_iter: I) -> Result<()>
     where
         I: IntoIterator<Item = Result<D>>,
@@ -192,16 +188,13 @@ impl Deleter {
     /// - [`Deleter::delete_iter`]: delete an infallible iterator of paths.
     /// - [`Deleter::delete_try_iter`]: delete a fallible iterator of paths.
     /// - [`Deleter::delete_try_stream`]: delete a fallible stream of paths.
-    #[cfg(feature = "futures-compat")]
     pub async fn delete_stream<S, D>(&mut self, stream: S) -> Result<()>
     where
-        S: futures_core::Stream<Item = D>,
+        S: Stream<Item = D>,
         D: IntoDeleteInput,
     {
         let mut stream = pin!(stream);
-        while let Some(entry) =
-            std::future::poll_fn(|cx| futures_core::Stream::poll_next(stream.as_mut(), cx)).await
-        {
+        while let Some(entry) = stream.next().await {
             self.delete(entry).await?;
         }
 
@@ -215,18 +208,13 @@ impl Deleter {
     /// - [`Deleter::delete_iter`]: delete an infallible iterator of paths.
     /// - [`Deleter::delete_try_iter`]: delete a fallible iterator of paths.
     /// - [`Deleter::delete_stream`]: delete an infallible stream of paths.
-    #[cfg(feature = "futures-compat")]
     pub async fn delete_try_stream<S, D>(&mut self, try_stream: S) -> Result<()>
     where
-        S: futures_core::Stream<Item = Result<D>>,
+        S: Stream<Item = Result<D>>,
         D: IntoDeleteInput,
     {
         let mut stream = pin!(try_stream);
-        while let Some(entry) =
-            std::future::poll_fn(|cx| futures_core::Stream::poll_next(stream.as_mut(), cx))
-                .await
-                .transpose()?
-        {
+        while let Some(entry) = stream.next().await.transpose()? {
             self.delete(entry).await?;
         }
 
@@ -250,14 +238,13 @@ impl Deleter {
     }
 
     /// Convert the deleter into a sink.
-    #[cfg(feature = "futures-compat")]
     pub fn into_sink<T: IntoDeleteInput>(self) -> FuturesDeleteSink<T> {
         FuturesDeleteSink::new(self)
     }
 }
 
-#[cfg(all(test, feature = "futures-compat"))]
-mod sink_tests {
+#[cfg(test)]
+mod tests {
     use std::future::poll_fn;
     use std::pin::Pin;
     use std::sync::Arc;
@@ -473,12 +460,6 @@ mod sink_tests {
         let result = Pin::new(&mut sink).poll_ready(&mut cx);
         assert!(matches!(result, Poll::Ready(Err(_))));
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::raw::OpDelete;
 
     #[tokio::test]
     async fn recursive_root_rejects_conditions_and_versions_before_submission() -> Result<()> {

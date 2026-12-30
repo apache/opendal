@@ -48,7 +48,6 @@ http = { workspace = true }
 # The FS origin tests use suffix reads provided by the default operator stack.
 opendal-core = { path = "../../core", version = "0.60.0", default-features = false, features = [
   "auto-simulate",
-  "futures-compat",
 ] }
 opendal-executor-tokio = { path = "../../executors/tokio", version = "0.60.0" }
 opendal-layer-checksum = { path = "../checksum", version = "0.60.0" }

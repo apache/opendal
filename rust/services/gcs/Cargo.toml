@@ -59,7 +59,6 @@ asyncband = { workspace = true, features = ["latch", "mutex"] }
 futures = { workspace = true }
 opendal-core = { path = "../../core", version = "0.60.0", default-features = false, features = [
   "auto-simulate",
-  "futures-compat",
   "reqsign-rustcrypto",
 ] }
 opendal-executor-tokio = { path = "../../executors/tokio", version = "0.60.0" }

@@ -61,8 +61,6 @@ use crate::*;
 /// ## Read like `Stream`
 ///
 /// ```
-/// # #[cfg(feature = "futures-compat")]
-/// # {
 /// use anyhow::Result;
 /// use bytes::Bytes;
 /// use futures::TryStreamExt;
@@ -77,14 +75,11 @@ use crate::*;
 ///     let bs: Vec<Bytes> = s.try_collect().await?;
 ///     Ok(())
 /// }
-/// # }
 /// ```
 ///
 /// ## Read like `AsyncRead` and `AsyncBufRead`
 ///
 /// ```
-/// # #[cfg(feature = "futures-compat")]
-/// # {
 /// use anyhow::Result;
 /// use bytes::Bytes;
 /// use futures::AsyncReadExt;
@@ -100,7 +95,6 @@ use crate::*;
 ///     let n = r.read_to_end(&mut bs).await?;
 ///     Ok(())
 /// }
-/// # }
 /// ```
 #[derive(Clone)]
 pub struct Reader {
@@ -638,7 +632,6 @@ impl Reader {
     /// }
     /// ```
     #[inline]
-    #[cfg(feature = "futures-compat")]
     pub async fn into_futures_async_read(
         self,
         range: impl Into<BytesRange>,
@@ -646,7 +639,7 @@ impl Reader {
         FuturesAsyncReader::new(self.ctx, range).await
     }
 
-    /// Convert reader into [`FuturesBytesStream`] which implements [`futures_core::Stream`].
+    /// Convert reader into [`FuturesBytesStream`] which implements [`neostream::Stream`].
     ///
     /// # Inputs
     ///
@@ -702,7 +695,6 @@ impl Reader {
     /// }
     /// ```
     #[inline]
-    #[cfg(feature = "futures-compat")]
     pub async fn into_bytes_stream(
         self,
         range: impl Into<BytesRange>,
@@ -1078,7 +1070,6 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(feature = "futures-compat")]
     #[tokio::test]
     async fn test_reader_into_futures_async_read_suffix() -> Result<()> {
         let op = Operator::via_iter(services::MEMORY_SCHEME, [])?;

@@ -202,14 +202,12 @@ impl WriteState {
     }
 
     /// Return whether this writer has already reached a terminal state via close or abort.
-    #[cfg(feature = "futures-compat")]
     #[inline]
     pub(crate) fn is_terminal(&self) -> bool {
         self.closed || self.abort_started
     }
 
     /// Write as much of the buffer as the next chunk can accept.
-    #[cfg(any(test, feature = "futures-compat"))]
     pub async fn write(&mut self, bs: Buffer) -> Result<usize> {
         self.check_writable()?;
         self.write_chunk(bs).await
@@ -2214,7 +2212,6 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(feature = "futures-compat")]
     #[tokio::test]
     async fn test_sink_position_after_partial_write() -> Result<()> {
         use futures::SinkExt;

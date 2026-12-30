@@ -39,8 +39,6 @@ use bytes::BufMut;
 use bytes::Bytes;
 use bytes::BytesMut;
 
-use crate::*;
-
 /// Buffer is a wrapper of contiguous `Bytes` and non-contiguous `[Bytes]`.
 ///
 /// Buffer supports non-contiguous bytes that a storage service returns. For example,
@@ -727,19 +725,6 @@ impl Iterator for Buffer {
                 (remaining, Some(remaining))
             }
         }
-    }
-}
-
-#[cfg(feature = "futures-compat")]
-impl futures_core::Stream for Buffer {
-    type Item = Result<Bytes, Infallible>;
-
-    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        neostream::Stream::poll_next(self, cx)
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        Iterator::size_hint(self)
     }
 }
 

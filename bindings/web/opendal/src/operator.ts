@@ -31,7 +31,12 @@ type Options = { signal?: AbortSignal };
 const U64_MAX = (1n << 64n) - 1n;
 
 export function checkRange(range: BytesRange) {
-  const values = range.kind === "suffix" ? [range.length] : [range.offset, range.size ?? 0n];
+  if (range.kind !== "forward" && range.kind !== "suffix") {
+    throw new OpenDALError("RangeNotSatisfied", "read", "Expected a forward or suffix range");
+  }
+  const values = range.kind === "suffix"
+    ? [range.length]
+    : [range.offset, range.size === undefined ? 0n : range.size];
   if (values.some((n) => typeof n !== "bigint" || n < 0n || n > U64_MAX)) {
     throw new OpenDALError("RangeNotSatisfied", "read", "Expected unsigned 64-bit range");
   }

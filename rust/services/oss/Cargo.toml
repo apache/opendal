@@ -61,5 +61,5 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 uuid = { workspace = true, features = ["v4"] }
 
 [[test]]
-name = "live"
 harness = false
+name = "live"

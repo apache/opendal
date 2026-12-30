@@ -69,5 +69,5 @@ serde_json = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 
 [[test]]
-name = "live"
 harness = false
+name = "live"

@@ -182,24 +182,68 @@ fn test_delete_options_carry_every_field() {
     let opts = ffi::FfiDeleteOptions {
         version: bridge_string(Some("version")),
         recursive: true,
+        if_match: bridge_string(Some("\"match\"")),
+        if_none_match: bridge_string(Some("\"none-match\"")),
+        if_version_match: bridge_string(Some("v1")),
+        if_version_not_match: bridge_string(Some("v2")),
+        if_not_changed: bridge_metadata_condition(true, Some("snap-v1"), Some("\"snap-etag\"")),
     };
 
-    // The conditions that C++ does not expose stay unset, as on `main`.
+    let mut expected_meta = MetadataBuilder::unknown();
+    expected_meta.version("snap-v1").etag("\"snap-etag\"");
     let mut expected = DeleteOptions::default();
     expected.version = Some("version".to_string());
     expected.recursive = true;
+    expected.if_match = Some("\"match\"".to_string());
+    expected.if_none_match = Some("\"none-match\"".to_string());
+    expected.if_version_match = Some("v1".to_string());
+    expected.if_version_not_match = Some("v2".to_string());
+    expected.if_not_changed = Some(expected_meta.build());
     assert_eq!(DeleteOptions::from(opts), expected);
+}
+
+fn absent_delete_options() -> ffi::FfiDeleteOptions {
+    ffi::FfiDeleteOptions {
+        version: bridge_string(None),
+        recursive: false,
+        if_match: bridge_string(None),
+        if_none_match: bridge_string(None),
+        if_version_match: bridge_string(None),
+        if_version_not_match: bridge_string(None),
+        if_not_changed: bridge_metadata_condition(false, Some("ignored-ver"), Some("\"ignored\"")),
+    }
+}
+
+#[test]
+fn test_delete_options_preserve_weak_and_empty_if_not_changed() {
+    let weak_opts = ffi::FfiDeleteOptions {
+        if_not_changed: bridge_metadata_condition(true, None, Some("W/\"weak-etag\"")),
+        ..absent_delete_options()
+    };
+    let weak = DeleteOptions::from(weak_opts);
+    let weak_meta = weak.if_not_changed.expect("present metadata condition");
+    assert_eq!(weak_meta.version(), None);
+    assert_eq!(weak_meta.etag(), Some("W/\"weak-etag\""));
+
+    let empty_opts = ffi::FfiDeleteOptions {
+        if_not_changed: bridge_metadata_condition(true, None, None),
+        ..absent_delete_options()
+    };
+    let empty = DeleteOptions::from(empty_opts);
+    let empty_meta = empty
+        .if_not_changed
+        .expect("empty metadata condition stays Some so core rejects ConfigInvalid");
+    assert_eq!(empty_meta.version(), None);
+    assert_eq!(empty_meta.etag(), None);
 }
 
 #[test]
 fn test_delete_options_keep_absent_values_absent() {
-    // C++ sends a value behind `has_value == false`; it must not reach core.
-    let opts = ffi::FfiDeleteOptions {
-        version: bridge_string(None),
-        recursive: false,
-    };
-
-    assert_eq!(DeleteOptions::from(opts), DeleteOptions::default());
+    // Payloads that C++ sends behind `has_value == false` must not reach core.
+    assert_eq!(
+        DeleteOptions::from(absent_delete_options()),
+        DeleteOptions::default()
+    );
 }
 
 fn bridge_usize(value: Option<usize>) -> ffi::OptionalUsize {

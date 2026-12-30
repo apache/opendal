@@ -145,6 +145,11 @@ ffi::options::FfiDeleteOptions ToFfiOptions(const DeleteOptions &options) {
   return ffi::options::FfiDeleteOptions{
       ToFfiOptionalString(options.version),
       options.recursive,
+      ToFfiOptionalString(options.if_match),
+      ToFfiOptionalString(options.if_none_match),
+      ToFfiOptionalString(options.if_version_match),
+      ToFfiOptionalString(options.if_version_not_match),
+      ToFfiOptionalMetadataCondition(options.if_not_changed),
   };
 }
 

@@ -183,11 +183,6 @@ struct StatOptions {
  * @struct DeleteOptions
  * @brief Options for delete operations.
  */
-/// C++ exposes only `version` and `recursive`. Neither is a condition, so the
-/// conditions below cannot be set from C++ yet. Setting `version` fails with
-/// `Unsupported` when the operator's `opendal::Capability::delete_with_version`
-/// is false, even if the path is missing.
-///
 /// Each condition checks the file currently stored at the delete path, and
 /// every condition must hold for the delete to proceed:
 ///
@@ -206,8 +201,8 @@ struct StatOptions {
 /// contract.
 ///
 /// When the operation fails with an error kind that these docs name, such as
-/// `Unsupported`, it throws a `std::exception` whose `what()` starts with that
-/// kind.
+/// `ConditionNotMatch`, it throws a `std::exception` whose `what()` starts with
+/// that kind.
 struct DeleteOptions {
   /// Delete the given version of the file instead of the current one.
   ///
@@ -228,6 +223,60 @@ struct DeleteOptions {
   /// With `true`, the operation returns `Unsupported` when the service does not
   /// advertise `opendal::Capability::delete_with_recursive`.
   bool recursive{false};
+  /// Delete only when the file at the delete path has this exact ETag.
+  ///
+  /// The condition succeeds when the file exists and its ETag equals this
+  /// value. A file with a different ETag, or a missing file, fails the delete
+  /// with `ConditionNotMatch`. Only concrete ETag values are portable; a
+  /// wildcard such as `"*"` has no portable meaning here.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::delete_with_if_match`.
+  std::optional<std::string> if_match{};
+  /// Delete only when the file at the delete path does not have this ETag.
+  ///
+  /// With a concrete ETag value, the condition succeeds when the file has a
+  /// different ETag or does not exist; deleting a missing file is then a
+  /// successful no-op. A file whose ETag equals this value fails the delete
+  /// with `ConditionNotMatch`. Only concrete ETag values are portable; a
+  /// wildcard such as `"*"` has no portable meaning here.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::delete_with_if_none_match`.
+  std::optional<std::string> if_none_match{};
+  /// Delete only when the file at the delete path has this exact version.
+  ///
+  /// The condition succeeds when the file exists and its version equals this
+  /// value. A file with a different version, or a missing file, fails the
+  /// delete with `ConditionNotMatch`.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::delete_with_if_version_match`.
+  std::optional<std::string> if_version_match{};
+  /// Delete only when the file at the delete path does not have this version.
+  ///
+  /// The condition succeeds when the file exists with a different version. A
+  /// file whose version equals this value fails the delete with
+  /// `ConditionNotMatch`. When no file exists at the delete path, no portable
+  /// behavior is defined.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::delete_with_if_version_not_match`.
+  std::optional<std::string> if_version_not_match{};
+  /// Delete only when the file at the delete path still has the identity
+  /// recorded in this metadata.
+  ///
+  /// Pass metadata previously returned by OpenDAL for the same path. OpenDAL
+  /// derives a version match when the service supports version conditions and
+  /// the metadata contains a version. Otherwise it uses a non-weak ETag if
+  /// present. A changed or missing file fails the delete with
+  /// `ConditionNotMatch`, as does combining this option with a conflicting
+  /// `if_match` or `if_version_match` value.
+  ///
+  /// The operation returns `Unsupported` when the service does not support the
+  /// derived primitive condition, and `ConfigInvalid` when the metadata
+  /// contains neither a version nor a non-weak ETag.
+  std::optional<Metadata> if_not_changed{};
 };
 
 /**

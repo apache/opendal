@@ -256,11 +256,36 @@ TEST(OptionsTest, StatOptionsErrorsStartWithErrorKind) {
 }
 
 TEST(OptionsTest, DeleteOptionsPositionalInitializerReachesBridge) {
-  // Every member in the order `data_structure.hpp` declared them before
-  // `DeleteOptions` was generated.
+  // Intentionally omit all five conditions to check the two-member initializer.
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic error "-Wmissing-field-initializers"
+#endif
+  const opendal::DeleteOptions positional{"version", true};
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+  const auto partial = opendal::utils::ToFfiOptions(positional);
+  EXPECT_TRUE(partial.version.has_value);
+  EXPECT_EQ(std::string(partial.version.value), "version");
+  EXPECT_TRUE(partial.recursive);
+  EXPECT_FALSE(partial.if_match.has_value);
+  EXPECT_FALSE(partial.if_none_match.has_value);
+  EXPECT_FALSE(partial.if_version_match.has_value);
+  EXPECT_FALSE(partial.if_version_not_match.has_value);
+  EXPECT_FALSE(partial.if_not_changed.has_value);
+
+  opendal::Metadata snapshot;
+  snapshot.version = "snap-v1";
+  snapshot.etag = "W/\"weak-etag\"";
   const opendal::DeleteOptions options{
       /*version=*/"version",
       /*recursive=*/true,
+      /*if_match=*/"\"match\"",
+      /*if_none_match=*/"\"none-match\"",
+      /*if_version_match=*/"v1",
+      /*if_version_not_match=*/"v2",
+      /*if_not_changed=*/snapshot,
   };
 
   const auto ffi = opendal::utils::ToFfiOptions(options);
@@ -268,18 +293,42 @@ TEST(OptionsTest, DeleteOptionsPositionalInitializerReachesBridge) {
   EXPECT_TRUE(ffi.version.has_value);
   EXPECT_EQ(std::string(ffi.version.value), "version");
   EXPECT_TRUE(ffi.recursive);
+  EXPECT_TRUE(ffi.if_match.has_value);
+  EXPECT_EQ(std::string(ffi.if_match.value), "\"match\"");
+  EXPECT_TRUE(ffi.if_none_match.has_value);
+  EXPECT_EQ(std::string(ffi.if_none_match.value), "\"none-match\"");
+  EXPECT_TRUE(ffi.if_version_match.has_value);
+  EXPECT_EQ(std::string(ffi.if_version_match.value), "v1");
+  EXPECT_TRUE(ffi.if_version_not_match.has_value);
+  EXPECT_EQ(std::string(ffi.if_version_not_match.value), "v2");
+  EXPECT_TRUE(ffi.if_not_changed.has_value);
+  EXPECT_TRUE(ffi.if_not_changed.version.has_value);
+  EXPECT_EQ(std::string(ffi.if_not_changed.version.value), "snap-v1");
+  EXPECT_TRUE(ffi.if_not_changed.etag.has_value);
+  EXPECT_EQ(std::string(ffi.if_not_changed.etag.value), "W/\"weak-etag\"");
 }
 
 TEST(OptionsTest, DeleteOptionsStructuredBindingsKeepMemberOrder) {
   opendal::DeleteOptions options;
-  auto &[version, recursive] = options;
+  auto &[version, recursive, if_match, if_none_match, if_version_match,
+         if_version_not_match, if_not_changed] = options;
 
   static_assert(
-      std::is_same_v<std::tuple<decltype(version), decltype(recursive)>,
-                     std::tuple<OptionalString, bool>>);
+      std::is_same_v<
+          std::tuple<decltype(version), decltype(recursive), decltype(if_match),
+                     decltype(if_none_match), decltype(if_version_match),
+                     decltype(if_version_not_match), decltype(if_not_changed)>,
+          std::tuple<OptionalString, bool, OptionalString, OptionalString,
+                     OptionalString, OptionalString,
+                     std::optional<opendal::Metadata>>>);
 
   EXPECT_EQ(&version, &options.version);
   EXPECT_EQ(&recursive, &options.recursive);
+  EXPECT_EQ(&if_match, &options.if_match);
+  EXPECT_EQ(&if_none_match, &options.if_none_match);
+  EXPECT_EQ(&if_version_match, &options.if_version_match);
+  EXPECT_EQ(&if_version_not_match, &options.if_version_not_match);
+  EXPECT_EQ(&if_not_changed, &options.if_not_changed);
 }
 
 TEST(OptionsTest, DefaultDeleteOptionsReachBridgeAbsent) {
@@ -289,6 +338,13 @@ TEST(OptionsTest, DefaultDeleteOptionsReachBridgeAbsent) {
 
   EXPECT_FALSE(ffi.version.has_value);
   EXPECT_FALSE(ffi.recursive);
+  EXPECT_FALSE(ffi.if_match.has_value);
+  EXPECT_FALSE(ffi.if_none_match.has_value);
+  EXPECT_FALSE(ffi.if_version_match.has_value);
+  EXPECT_FALSE(ffi.if_version_not_match.has_value);
+  EXPECT_FALSE(ffi.if_not_changed.has_value);
+  EXPECT_FALSE(ffi.if_not_changed.version.has_value);
+  EXPECT_FALSE(ffi.if_not_changed.etag.has_value);
 }
 
 TEST(OptionsTest, DeleteOptionsRecursiveScopesOnMemory) {
@@ -331,6 +387,56 @@ TEST(OptionsTest, DeleteOptionsRecursiveScopesOnMemory) {
   EXPECT_TRUE(op.Exists("ab/z"));
 }
 
+namespace {
+
+template <typename Remover>
+void ExpectDeleteConditionErrorsOnMemory(Remover &remover, const char *path) {
+  const auto check = [&](const char *condition,
+                         const opendal::DeleteOptions &options,
+                         const char *kind) {
+    EXPECT_THAT(
+        [&] { remover.Remove(path, options); },
+        ::testing::ThrowsMessage<std::exception>(::testing::StartsWith(kind)))
+        << condition;
+  };
+
+  opendal::DeleteOptions match;
+  match.if_match = "\"etag\"";
+  check("if_match", match, "Unsupported");
+
+  opendal::DeleteOptions none_match;
+  none_match.if_none_match = "\"etag\"";
+  check("if_none_match", none_match, "Unsupported");
+
+  opendal::DeleteOptions version_match;
+  version_match.if_version_match = "v1";
+  check("if_version_match", version_match, "Unsupported");
+
+  opendal::DeleteOptions version_not_match;
+  version_not_match.if_version_not_match = "v1";
+  check("if_version_not_match", version_not_match, "Unsupported");
+
+  opendal::DeleteOptions unchanged;
+  unchanged.if_not_changed = opendal::Metadata{};
+  check("empty snapshot", unchanged, "ConfigInvalid");
+  unchanged.if_not_changed->etag = "W/\"weak\"";
+  check("weak ETag", unchanged, "ConfigInvalid");
+  unchanged.if_not_changed->etag = "\"etag\"";
+  check("strong ETag", unchanged, "Unsupported");
+  unchanged.if_not_changed->etag.reset();
+  unchanged.if_not_changed->version = "v1";
+  check("version", unchanged, "Unsupported");
+
+  // Core rejects conflicting equality conditions before checking capabilities.
+  match.if_not_changed = opendal::Metadata{};
+  match.if_not_changed->etag = "\"other\"";
+  check("conflicting if_match", match, "ConditionNotMatch");
+  unchanged.if_version_match = "v2";
+  check("conflicting if_version_match", unchanged, "ConditionNotMatch");
+}
+
+}  // namespace
+
 TEST(OptionsTest, DeleteOptionsErrorsStartWithErrorKind) {
   using ::testing::AllOf;
   using ::testing::HasSubstr;
@@ -361,6 +467,9 @@ TEST(OptionsTest, DeleteOptionsErrorsStartWithErrorKind) {
         << path;
   }
   EXPECT_TRUE(op.Exists("delete_errors"));
+
+  ExpectDeleteConditionErrorsOnMemory(op, "delete_errors");
+  EXPECT_EQ(op.Read("delete_errors"), "hello");
 }
 
 TEST(OptionsTest, ReadOptionsPositionalInitializerReachesBridge) {
@@ -1622,6 +1731,10 @@ TEST(OptionsTest, DeleterRemoveOptionsRecursiveAndUnsupportedOnMemory) {
                   AllOf(StartsWith("Unsupported"),
                         HasSubstr("with the arguments version."))));
   EXPECT_TRUE(op.Exists("ab/z"));
+
+  ExpectDeleteConditionErrorsOnMemory(deleter, "ab/z");
+  deleter.Close();
+  EXPECT_EQ(op.Read("ab/z"), "z");
 
   deleter.Remove("ab/z");
   deleter.Close();

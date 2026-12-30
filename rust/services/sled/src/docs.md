@@ -9,11 +9,15 @@ Depending on its configuration and the backing system, this service can expose:
 - [x] delete
 - [x] list
 - [ ] copy
-- [ ] rename
+- [x] rename
 - [ ] ~~presign~~
 
 Inspect the effective capability set with [`opendal_core::Operator::info`] and
 [`opendal_core::OperatorInfo::capability`] after building an operator.
+
+When the destination exists, `rename` replaces it by default, while
+`rename_with(...).if_not_exists(true)` returns `ConditionNotMatch` and leaves
+both files unchanged.
 
 ## Configuration
 

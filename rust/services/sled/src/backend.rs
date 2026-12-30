@@ -126,6 +126,8 @@ impl SledBackend {
             .with_create_dir(true)
             .with_write_can_empty(true)
             .with_delete(true)
+            .with_rename(true)
+            .with_rename_with_if_not_exists(true)
             .with_list(true)
             .with_list_with_recursive(true);
 
@@ -234,14 +236,14 @@ impl Service for SledBackend {
     async fn rename(
         &self,
         _ctx: &OperationContext,
-        _from: &str,
-        _to: &str,
-        _args: OpRename,
+        from: &str,
+        to: &str,
+        args: OpRename,
     ) -> Result<RpRename> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
+        let from = build_absolute_path(&self.root, from);
+        let to = build_absolute_path(&self.root, to);
+        self.core.rename(&from, &to, args.if_not_exists())?;
+        Ok(RpRename::default())
     }
 
     async fn presign(
@@ -260,6 +262,7 @@ impl Service for SledBackend {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::sync::Barrier;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
@@ -399,6 +402,121 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
 
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_service_rename_same_path_preserves_value() -> Result<()> {
+        let dir = TempDir::new("rename-same-path");
+        let service = Arc::new(SledBuilder::default().datadir(dir.path_str()).build()?);
+        let op = Operator::from_parts(OperationContext::default(), service.clone());
+        op.write("k", "value").await?;
+
+        Service::rename(
+            service.as_ref(),
+            op.context(),
+            "k",
+            "k",
+            OpRename::default(),
+        )
+        .await?;
+        assert_eq!(op.read("k").await?.to_bytes().as_ref(), b"value");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_rename_with_if_not_exists_race() -> Result<()> {
+        let dir = TempDir::new("rename-race");
+        let op = Operator::new(SledBuilder::default().datadir(dir.path_str()))?;
+        let runtime = tokio::runtime::Handle::current();
+        let sources = ["a", "b", "c", "d"];
+        let barrier = Barrier::new(sources.len());
+
+        for round in 0..8 {
+            let target = format!("target-{round}");
+            for source in sources {
+                op.write(source, source).await?;
+            }
+
+            // Sled runs synchronously, so polling the renames in one task would serialize them.
+            let rename = |source: &str| {
+                let request = op.rename_with(source, &target).if_not_exists(true);
+                barrier.wait();
+                runtime.block_on(request.into_future())
+            };
+            let results = std::thread::scope(|scope| {
+                let handles = sources.map(|source| scope.spawn(move || rename(source)));
+                handles.map(|handle| handle.join().unwrap())
+            });
+
+            assert_eq!(
+                results.iter().filter(|r| r.is_ok()).count(),
+                1,
+                "{results:?}"
+            );
+            for (source, result) in sources.into_iter().zip(results) {
+                match result {
+                    Ok(()) => {
+                        assert!(!op.exists(source).await?);
+                        assert_eq!(
+                            op.read(&target).await?.to_bytes().as_ref(),
+                            source.as_bytes()
+                        );
+                    }
+                    Err(err) => {
+                        assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
+                        assert_eq!(
+                            op.read(source).await?.to_bytes().as_ref(),
+                            source.as_bytes()
+                        );
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_rename_overwrite_after_reopen() -> Result<()> {
+        let dir = TempDir::new("rename-overwrite");
+        let builder = || SledBuilder::default().datadir(dir.path_str()).root("/sub/");
+        {
+            let op = Operator::new(builder())?;
+            op.write("from", "new").await?;
+            op.write("to", "old").await?;
+            op.create_dir("from/").await?;
+            op.create_dir("to/").await?;
+            op.rename("from", "to").await?;
+        }
+
+        let op = Operator::new(builder())?;
+        assert!(!op.exists("from").await?);
+        assert_eq!(op.read("to").await?.to_bytes().as_ref(), b"new");
+        assert!(op.stat("from/").await?.is_dir());
+        assert!(op.stat("to/").await?.is_dir());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_rename_isolated_to_selected_tree() -> Result<()> {
+        let dir = TempDir::new("rename-tree");
+        let open = |tree| Operator::new(SledBuilder::default().datadir(dir.path_str()).tree(tree));
+        {
+            let op = open("b")?;
+            op.write("from", "b-source").await?;
+            op.write("to", "b-destination").await?;
+        }
+        {
+            let op = open("a")?;
+            op.write("from", "a-source").await?;
+            op.rename_with("from", "to").if_not_exists(true).await?;
+            assert!(!op.exists("from").await?);
+            assert_eq!(op.read("to").await?.to_bytes().as_ref(), b"a-source");
+        }
+
+        let op = open("b")?;
+        assert_eq!(op.read("from").await?.to_bytes().as_ref(), b"b-source");
+        assert_eq!(op.read("to").await?.to_bytes().as_ref(), b"b-destination");
         Ok(())
     }
 

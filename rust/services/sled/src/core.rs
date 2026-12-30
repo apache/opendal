@@ -19,6 +19,7 @@ use std::fmt::Debug;
 
 use opendal_core::raw::ServiceOperation;
 use opendal_core::*;
+use sled::transaction::{ConflictableTransactionError, TransactionError};
 
 /// Context needed to classify an error from this service.
 #[derive(Clone, Copy, Debug)]
@@ -67,6 +68,35 @@ impl SledCore {
             .remove(path)
             .map_err(|err| parse_error(ErrorContext::new(ServiceOperation("Remove")), err))?;
         Ok(())
+    }
+
+    pub fn rename(&self, from: &str, to: &str, if_not_exists: bool) -> Result<()> {
+        self.tree
+            .transaction(|tree| {
+                let Some(value) = tree.get(from)? else {
+                    return Err(ConflictableTransactionError::Abort(Error::new(
+                        ErrorKind::NotFound,
+                        "rename source not found",
+                    )));
+                };
+                if if_not_exists && tree.get(to)?.is_some() {
+                    return Err(ConflictableTransactionError::Abort(Error::new(
+                        ErrorKind::ConditionNotMatch,
+                        "rename destination already exists",
+                    )));
+                }
+
+                // Remove first so that a same-path rename keeps the value.
+                tree.remove(from)?;
+                tree.insert(to, value)?;
+                Ok(())
+            })
+            .map_err(|err| match err {
+                TransactionError::Abort(err) => err,
+                TransactionError::Storage(err) => {
+                    parse_error(ErrorContext::new(ServiceOperation("Transaction")), err)
+                }
+            })
     }
 
     pub fn list(&self, path: &str) -> Result<Vec<(String, u64)>> {

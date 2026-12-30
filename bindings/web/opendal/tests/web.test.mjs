@@ -405,3 +405,55 @@ test("a failed adapter open keeps its original error when disposal also fails", 
   await assert.rejects(registry.load("memory"), (error) => error === original);
   assert.equal(disposals, 1);
 });
+
+test("concurrent operator disposals wait for the same cleanup", async () => {
+  const instance = await memory.instantiate({});
+  const adapter = await instance.createAdapter("memory", [], fetch);
+  const release = Promise.withResolvers();
+  let adapterDisposals = 0;
+  let instanceDisposals = 0;
+  adapter[Symbol.asyncDispose] = async () => {
+    adapterDisposals++;
+    await release.promise;
+  };
+  instance[Symbol.asyncDispose] = async () => {
+    instanceDisposals++;
+  };
+
+  const op = new Operator(adapter, instance);
+  const first = op[Symbol.asyncDispose]();
+  const second = op[Symbol.asyncDispose]();
+  try {
+    assert.throws(() => op.info(), { kind: "Unexpected" });
+    const checkpoint = new Promise((resolve) => setImmediate(resolve, "pending"));
+    assert.equal(await Promise.race([second.then(() => "finished"), checkpoint]), "pending");
+    assert.equal(instanceDisposals, 0);
+  } finally {
+    release.resolve();
+    await Promise.all([first, second]);
+  }
+  assert.equal(adapterDisposals, 1);
+  assert.equal(instanceDisposals, 1);
+});
+
+test("concurrent operator disposals observe the same failure", async () => {
+  const instance = await memory.instantiate({});
+  const adapter = await instance.createAdapter("memory", [], fetch);
+  const failure = new Error("adapter cleanup failed");
+  let instanceDisposals = 0;
+  adapter[Symbol.asyncDispose] = async () => {
+    throw failure;
+  };
+  instance[Symbol.asyncDispose] = async () => {
+    instanceDisposals++;
+  };
+
+  const op = new Operator(adapter, instance);
+  const results = await Promise.allSettled([op[Symbol.asyncDispose](), op[Symbol.asyncDispose]()]);
+  for (const result of results) {
+    assert.equal(result.status, "rejected");
+    assert.equal(result.reason, failure);
+  }
+  assert.equal(instanceDisposals, 1);
+  await op[Symbol.asyncDispose]();
+});

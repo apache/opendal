@@ -45,19 +45,21 @@ use opendal::options::WriteOptions;
 
 use crate::options::ffi;
 
-fn bridge_list_options(limit: Option<usize>, start_after: Option<&str>) -> ffi::FfiListOptions {
+fn bridge_list_options(
+    limit: Option<usize>,
+    start_after: Option<&str>,
+    glob: Option<&str>,
+) -> ffi::FfiListOptions {
     ffi::FfiListOptions {
         limit: ffi::OptionalUsize {
             has_value: limit.is_some(),
             value: limit.unwrap_or(7),
         },
-        start_after: ffi::OptionalString {
-            has_value: start_after.is_some(),
-            value: start_after.unwrap_or("ignored").to_string(),
-        },
+        start_after: bridge_string(start_after),
         recursive: false,
         versions: false,
         deleted: false,
+        glob: bridge_string(glob),
     }
 }
 
@@ -67,7 +69,7 @@ fn test_list_options_carry_every_field() {
         recursive: true,
         versions: true,
         deleted: true,
-        ..bridge_list_options(Some(16), Some("start_after"))
+        ..bridge_list_options(Some(16), Some("start_after"), Some("*.txt"))
     };
 
     let mut expected = ListOptions::default();
@@ -76,20 +78,28 @@ fn test_list_options_carry_every_field() {
     expected.recursive = true;
     expected.versions = true;
     expected.deleted = true;
+    expected.glob = Some("*.txt".to_string());
     assert_eq!(ListOptions::from(opts), expected);
 }
 
 #[test]
 fn test_list_options_keep_explicit_zero_limit() {
-    let opts = bridge_list_options(Some(0), None);
+    let opts = bridge_list_options(Some(0), None, None);
 
     assert_eq!(ListOptions::from(opts).limit, Some(0));
 }
 
 #[test]
+fn test_list_options_keep_explicit_empty_glob() {
+    let opts = bridge_list_options(None, None, Some(""));
+
+    assert_eq!(ListOptions::from(opts).glob.as_deref(), Some(""));
+}
+
+#[test]
 fn test_list_options_keep_absent_values_absent() {
     // C++ sends a value behind `has_value == false`; it must not reach core.
-    let opts = bridge_list_options(None, None);
+    let opts = bridge_list_options(None, None, None);
 
     assert_eq!(ListOptions::from(opts), ListOptions::default());
 }

@@ -272,8 +272,9 @@ impl oio::MultipartCopy for OssMultipartCopy {
         match resp.status() {
             StatusCode::OK => {
                 let result: InitiateMultipartUploadResult =
-                    quick_xml::de::from_reader(resp.into_body().reader())
-                        .map_err(new_xml_deserialize_error)?;
+                    quick_xml::de::from_reader(resp.into_body().reader()).map_err(|e| {
+                        Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e)
+                    })?;
                 Ok(result.upload_id)
             }
             _ => Err(parse_error(
@@ -312,7 +313,9 @@ impl oio::MultipartCopy for OssMultipartCopy {
         match resp.status() {
             StatusCode::OK => {
                 let result: CopyResult = quick_xml::de::from_reader(resp.into_body().reader())
-                    .map_err(new_xml_deserialize_error)?;
+                    .map_err(|e| {
+                        Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e)
+                    })?;
                 Ok(oio::MultipartPart {
                     part_number,
                     etag: result.etag,
@@ -361,7 +364,9 @@ impl oio::MultipartCopy for OssMultipartCopy {
             StatusCode::OK => {
                 let (parts, body) = resp.into_parts();
                 let result: CopyResult =
-                    quick_xml::de::from_reader(body.reader()).map_err(new_xml_deserialize_error)?;
+                    quick_xml::de::from_reader(body.reader()).map_err(|e| {
+                        Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e)
+                    })?;
                 let mut metadata = MetadataBuilder::unknown();
                 metadata.etag(result.etag);
                 if let Some(version) =

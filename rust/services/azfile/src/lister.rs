@@ -90,8 +90,8 @@ impl oio::PageList for AzfileLister {
 
         let bs = resp.into_body();
 
-        let results: EnumerationResults =
-            de::from_reader(bs.reader()).map_err(new_xml_deserialize_error)?;
+        let results: EnumerationResults = de::from_reader(bs.reader())
+            .map_err(|e| Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e))?;
 
         // Return self at the first page when listing a directory directly.
         if directory == self.path && ctx.token.is_empty() && !ctx.done {

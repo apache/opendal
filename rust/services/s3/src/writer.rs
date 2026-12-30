@@ -464,8 +464,10 @@ impl oio::MultipartWrite for S3Writer {
             StatusCode::OK => {
                 let bs = resp.into_body();
 
-                let result: InitiateMultipartUploadResult =
-                    quick_xml::de::from_reader(bs.reader()).map_err(new_xml_deserialize_error)?;
+                let result: InitiateMultipartUploadResult = quick_xml::de::from_reader(bs.reader())
+                    .map_err(|e| {
+                        Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e)
+                    })?;
 
                 Ok(result.upload_id)
             }
@@ -551,8 +553,9 @@ impl oio::MultipartWrite for S3Writer {
         match resp.status() {
             StatusCode::OK => {
                 let result: CopyObjectResult =
-                    quick_xml::de::from_reader(resp.body().clone().reader())
-                        .map_err(new_xml_deserialize_error)?;
+                    quick_xml::de::from_reader(resp.body().clone().reader()).map_err(|e| {
+                        Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e)
+                    })?;
 
                 // S3 may return 200 OK with an <Error> body for UploadPartCopy.
                 if result.etag.is_empty() {
@@ -630,8 +633,9 @@ impl oio::MultipartWrite for S3Writer {
                 // still check if there is any error because S3 might return error for status code 200
                 // https://docs.aws.amazon.com/AmazonS3/latest/API/API_CompleteMultipartUpload.html#API_CompleteMultipartUpload_Example_4
                 let ret: CompleteMultipartUploadResult =
-                    quick_xml::de::from_reader(resp.body().clone().reader())
-                        .map_err(new_xml_deserialize_error)?;
+                    quick_xml::de::from_reader(resp.body().clone().reader()).map_err(|e| {
+                        Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e)
+                    })?;
                 if !ret.code.is_empty() || ret.etag.is_empty() {
                     let err = parse_error(
                         self.error_context(ServiceOperation("CompleteMultipartUpload")),

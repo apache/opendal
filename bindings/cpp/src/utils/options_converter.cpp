@@ -141,6 +141,7 @@ ffi::options::FfiListOptions ToFfiOptions(const ListOptions &options) {
       options.recursive,
       options.versions,
       options.deleted,
+      ToFfiOptionalString(options.glob),
   };
 }
 

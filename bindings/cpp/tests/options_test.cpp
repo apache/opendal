@@ -42,9 +42,12 @@
 using OptionalString = std::optional<std::string>;
 using OptionalTimestamp = std::optional<std::chrono::system_clock::time_point>;
 
+// Omitting `glob` must keep five-member positional initializers warning-free.
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic error "-Wmissing-field-initializers"
+#endif
 TEST(OptionsTest, ListOptionsPositionalInitializerReachesBridge) {
-  // Every member in the order `data_structure.hpp` declared them before
-  // `ListOptions` was generated.
   const opendal::ListOptions options{
       /*limit=*/16,
       /*start_after=*/"start_after",
@@ -62,24 +65,41 @@ TEST(OptionsTest, ListOptionsPositionalInitializerReachesBridge) {
   EXPECT_TRUE(ffi.recursive);
   EXPECT_TRUE(ffi.versions);
   EXPECT_TRUE(ffi.deleted);
+  EXPECT_EQ(options.glob, std::nullopt);
+  EXPECT_FALSE(ffi.glob.has_value);
+}
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+
+TEST(OptionsTest, ListOptionsPositionalGlobReachesBridge) {
+  const opendal::ListOptions options{16,    "start_after", true,
+                                     false, true,          "*.txt"};
+  const auto ffi = opendal::utils::ToFfiOptions(options);
+
+  EXPECT_TRUE(ffi.start_after.has_value);
+  EXPECT_EQ(std::string(ffi.start_after.value), "start_after");
+  EXPECT_TRUE(ffi.glob.has_value);
+  EXPECT_EQ(std::string(ffi.glob.value), "*.txt");
 }
 
 TEST(OptionsTest, ListOptionsStructuredBindingsKeepMemberOrder) {
   opendal::ListOptions options;
-  auto &[limit, start_after, recursive, versions, deleted] = options;
+  auto &[limit, start_after, recursive, versions, deleted, glob] = options;
 
   static_assert(
       std::is_same_v<std::tuple<decltype(limit), decltype(start_after),
                                 decltype(recursive), decltype(versions),
-                                decltype(deleted)>,
+                                decltype(deleted), decltype(glob)>,
                      std::tuple<std::optional<std::size_t>, OptionalString,
-                                bool, bool, bool>>);
+                                bool, bool, bool, OptionalString>>);
 
   EXPECT_EQ(&limit, &options.limit);
   EXPECT_EQ(&start_after, &options.start_after);
   EXPECT_EQ(&recursive, &options.recursive);
   EXPECT_EQ(&versions, &options.versions);
   EXPECT_EQ(&deleted, &options.deleted);
+  EXPECT_EQ(&glob, &options.glob);
 }
 
 TEST(OptionsTest, ListOptionsKeepExplicitZeroLimit) {
@@ -104,6 +124,7 @@ TEST(OptionsTest, DefaultListOptionsReachBridgeAbsent) {
   EXPECT_FALSE(ffi.recursive);
   EXPECT_FALSE(ffi.versions);
   EXPECT_FALSE(ffi.deleted);
+  EXPECT_FALSE(ffi.glob.has_value);
 }
 
 TEST(OptionsTest, StatOptionsPositionalInitializerReachesBridge) {

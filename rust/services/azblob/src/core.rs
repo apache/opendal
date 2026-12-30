@@ -807,7 +807,8 @@ impl AzblobCore {
         } else {
             blocks.latest = ids;
         }
-        let content = quick_xml::se::to_string(&blocks).map_err(new_xml_serialize_error)?;
+        let content = quick_xml::se::to_string(&blocks)
+            .map_err(|e| Error::new(ErrorKind::Unexpected, "serialize xml").set_source(e))?;
 
         req = req.header(CONTENT_LENGTH, content.len());
 
@@ -858,7 +859,7 @@ impl AzblobCore {
                 .collect(),
             ..Default::default()
         })
-        .map_err(new_xml_serialize_error)?;
+        .map_err(|e| Error::new(ErrorKind::Unexpected, "serialize xml").set_source(e))?;
 
         req = req.header(CONTENT_LENGTH, content.len());
 

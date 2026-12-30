@@ -37,7 +37,7 @@ Rake runs `test/service/*_test.rb` against the selected setup. Inherit from
 `Service::TestCase`, use `@op`, and call `skip` for missing capabilities. Keep
 service selectors, setup variables, silent returns and polling out of these
 cases. Use `test/*_test.rb` and explicit local operators for binding-only tests.
-Run `just lint-behavior` from the repository root.
+Run `just lint` from the repository root.
 
 For a [setup-specific skip](../../rust/opendal/tests/behavior/README.md#setup-specific-skips),
 guard the setup with `TEST_HARNESS` set to `ruby`. List exact Minitest method

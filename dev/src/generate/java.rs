@@ -222,6 +222,10 @@ const JAVA_OPTIONS_FIELDS: &[OptionsSpec] = {
             ],
         },
         OptionsSpec {
+            name: "DeleterOptions",
+            fields: &[("concurrent", Usize)],
+        },
+        OptionsSpec {
             name: "ListOptions",
             fields: &[
                 ("recursive", Bool),
@@ -1014,6 +1018,7 @@ fn options_class<'a>(
     OptionsClass {
         name: &options.name,
         summary: match spec.name {
+            "DeleterOptions" => "Options for creating an {@link OperatorDeleter}.".to_owned(),
             "ReadOptions" => "Options for a single read or a compatibility {@link OperatorInputStream}.".to_owned(),
             "ReaderOptions" => "Configures version selection, read conditions, and execution options for an {@link OperatorReader}.".to_owned(),
             _ => option_javadoc(&options.doc, spec, None, metadata_fields),
@@ -1023,6 +1028,11 @@ fn options_class<'a>(
                 .filter(|paragraph| !paragraph.is_empty())
                 .map(|paragraph| option_javadoc(paragraph, spec, None, metadata_fields))
                 .collect()
+        } else if spec.name == "DeleterOptions" {
+            vec![
+                "Invalid execution values fail with {@link OpenDALException.Code#ConfigInvalid}."
+                    .to_owned(),
+            ]
         } else {
             option_class_details(spec.name)
         },
@@ -1075,6 +1085,19 @@ fn option_field_javadoc(
                     .map(render),
             );
         }
+        ("DeleterOptions", "concurrent") => details.extend([
+            concat!(
+                "Each task handles an individual deletion or one batch when the service ",
+                "supports batching. A service can use multiple requests to process a single task."
+            )
+            .to_owned(),
+            concat!(
+                "Defaults to {@code 1}. Values less than or equal to {@code 0}, or too large for the ",
+                "native platform's unsigned pointer-sized integer, fail with ",
+                "{@link OpenDALException.Code#ConfigInvalid}."
+            )
+            .to_owned(),
+        ]),
         ("CopyOptions", "concurrent") => details.extend([
             concat!(
                 "This is a best-effort execution option. Services that cannot split copy into concurrent ",
@@ -1552,6 +1575,7 @@ mod tests {
                 "DeleteOptions",
                 "version recursive ifMatch ifNoneMatch ifVersionMatch ifVersionNotMatch ifNotChanged",
             ),
+            ("DeleterOptions", "concurrent"),
             (
                 "ListOptions",
                 "recursive limit startAfter versions deleted glob",
@@ -1605,9 +1629,8 @@ mod tests {
             let rendered = template.render(context! { class => Serde(class) }).unwrap();
             let (declaration, modifiers) = match name {
                 "StatOptions" => ("public class", "private"),
-                "CopyOptions" | "ReaderOptions" | "RenameOptions" | "RestoreOptions" => {
-                    ("public final class", "public final")
-                }
+                "CopyOptions" | "DeleterOptions" | "ReaderOptions" | "RenameOptions"
+                | "RestoreOptions" => ("public final class", "public final"),
                 _ => ("public class", "public final"),
             };
             assert!(rendered.contains(&format!("{declaration} {name} {{")));
@@ -1696,6 +1719,27 @@ mod tests {
                         "{@link OpenDALException.Code#ConfigInvalid}",
                         "{@link OpenDALException.Code#Unsupported}",
                         "@see Capability#restoreWithIfNotExists",
+                    ],
+                );
+                continue;
+            }
+
+            if class.name == "DeleterOptions" {
+                assert_doc(
+                    "class",
+                    class_doc,
+                    &[
+                        "Options for creating an {@link OperatorDeleter}.",
+                        "Invalid execution values fail with {@link OpenDALException.Code#ConfigInvalid}.",
+                    ],
+                );
+                assert!(rendered.contains("public final int concurrent = 1;"));
+                assert_field(
+                    "concurrent",
+                    &[
+                        "Maximum number of in-flight backend tasks.",
+                        "Each task handles an individual deletion or one batch when the service supports batching. A service can use multiple requests to process a single task.",
+                        "Defaults to {@code 1}. Values less than or equal to {@code 0}, or too large for the native platform's unsigned pointer-sized integer, fail with {@link OpenDALException.Code#ConfigInvalid}.",
                     ],
                 );
                 continue;
@@ -2403,6 +2447,7 @@ mod tests {
         let expected: &[(&str, &[&str])] = &[
             ("copy", &[]),
             ("delete", &[]),
+            ("deleter", &[]),
             ("list", &[]),
             ("read", &["result.checksum = false;"]),
             ("reader", &["result.checksum = false;"]),
@@ -2464,6 +2509,12 @@ mod tests {
                 assert!(converter.contains(
                     "result.replace_metadata = convert::read_bool_field(env, options, \"replaceMetadata\")?;"
                 ));
+            }
+            if name == "deleter" {
+                assert!(converter.contains(
+                    "convert::read_positive_jint_to_usize(env, options, \"concurrent\", ErrorKind::ConfigInvalid)?;"
+                ));
+                assert!(converter.contains("result.concurrent = concurrent;"));
             }
             if name == "restore" {
                 assert!(converter.contains(

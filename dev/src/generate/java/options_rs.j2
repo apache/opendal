@@ -121,7 +121,7 @@ pub(crate) fn make_{{ class.rs_name }}(
     let limit = convert::read_non_negative_jlong_to_u64(env, options, "limit")?;
 {%- endif %}
 
-{%- elif class.name == "WriteOptions" %}
+{%- elif class.name == "DeleterOptions" or class.name == "WriteOptions" %}
     let concurrent =
         convert::read_positive_jint_to_usize(env, options, "concurrent", ErrorKind::ConfigInvalid)?;
 

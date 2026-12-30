@@ -65,6 +65,7 @@ class OperatorCloseTest {
             assertThatIllegalStateException().isThrownBy(() -> op.createReader(PATH));
             assertThatIllegalStateException().isThrownBy(() -> op.createInputStream(PATH));
             assertThatIllegalStateException().isThrownBy(() -> op.createOutputStream(PATH));
+            assertThatIllegalStateException().isThrownBy(op::createDeleter);
         }
     }
 

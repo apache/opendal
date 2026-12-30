@@ -256,6 +256,41 @@ A failed condition returns `ConditionNotMatch` and an unsupported option returns
 Recursive deletion of `"a"` removes the exact entry and the entire `"a/"` tree.
 Use `"a/"` to keep a coexisting file `"a"`. Both forms preserve `"ab/"`.
 
+## Delete many files incrementally
+
+To delete a stream of paths — such as entries coming from `OperatorLister` — without
+issuing one standalone `op.delete` call at a time, open an `OperatorDeleter` with
+`Operator.createDeleter` and configure concurrency through `DeleterOptions`:
+
+```java
+import org.apache.opendal.DeleterOptions;
+import org.apache.opendal.Entry;
+import org.apache.opendal.ListOptions;
+import org.apache.opendal.OperatorDeleter;
+import org.apache.opendal.OperatorLister;
+
+ListOptions listOptions = ListOptions.builder().recursive(true).glob("**/*.tmp").build();
+DeleterOptions deleterOptions = DeleterOptions.builder().concurrent(4).build();
+try (OperatorLister lister = op.createLister("staging/", listOptions);
+        OperatorDeleter deleter = op.createDeleter(deleterOptions)) {
+    while (lister.hasNext()) {
+        Entry entry = lister.next();
+        if (entry.getMetadata().isFile()) {
+            deleter.delete(entry.getPath());
+        }
+    }
+    deleter.flush();
+}
+```
+
+`OperatorDeleter` batches deletions when the service supports it and runs up to
+`concurrent` backend tasks in flight. Pass `DeleteOptions` to
+`deleter.delete(path, options)` when an individual entry needs a version selector
+or condition. Call `flush()` to wait for accepted deletions while keeping the
+deleter open so you can retry on failure; `close()` flushes any remaining
+deletions and always releases the native handle. Closing the operator leaves an
+open deleter usable.
+
 ## Restore a file
 
 On services with `op.info.capability.restore`, `op.restore("report.csv")`

@@ -15,18 +15,32 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::env;
+
+use libtest_mimic::{Arguments, Completion, Trial};
 use opendal_core::BytesRange;
 use opendal_core::ErrorKind;
 use opendal_core::OperatorRegistry;
-use opendal_service_remotestorage::register_remotestorage_service;
+use opendal_service_remotestorage::{REMOTESTORAGE_SCHEME, register_remotestorage_service};
 
-#[tokio::test]
+fn main() {
+    let selected = env::var("OPENDAL_TEST").as_deref() == Ok(REMOTESTORAGE_SCHEME)
+        && env::var("OPENDAL_TEST_SETUP").as_deref() == Ok("armadietto");
+    let test = Trial::ignorable_test("ignored_ranges_fail_on_armadietto", move || {
+        if !selected {
+            return Ok(Completion::ignored_with(
+                "requires OPENDAL_TEST=remotestorage and OPENDAL_TEST_SETUP=armadietto",
+            ));
+        }
+        ignored_ranges_fail_on_armadietto()?;
+        Ok(Completion::Completed)
+    })
+    .with_ignored_flag(!selected);
+    libtest_mimic::run(&Arguments::from_args(), vec![test]).exit();
+}
+
+#[tokio::main(flavor = "current_thread")]
 async fn ignored_ranges_fail_on_armadietto() -> opendal_core::Result<()> {
-    if std::env::var("OPENDAL_TEST_SETUP").as_deref() != Ok("armadietto") {
-        eprintln!("Skipping ignored range checks outside the Armadietto setup");
-        return Ok(());
-    }
-
     opendal_executor_tokio::install_default();
     opendal_http_transport_reqwest::install_default();
     register_remotestorage_service(OperatorRegistry::get());

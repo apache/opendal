@@ -9,7 +9,7 @@ Depending on its configuration and the backing system, this service can expose:
 - [x] delete
 - [x] list (standalone connections)
 - [ ] ~~copy~~
-- [ ] ~~rename~~
+- [x] rename (standalone connections)
 - [ ] ~~presign~~
 
 Inspect the effective capability set with [`opendal_core::Operator::info`] and
@@ -36,6 +36,16 @@ needs `SCAN`, `TYPE`, and `STRLEN` to list entries.
 
 Redis Cluster connections do not support listing because scan cursors are
 local to each node.
+
+## Rename
+
+Standalone connections use `RENAME` to replace a destination and `RENAMENX` for
+`rename_with(...).if_not_exists(true)`. Both commands preserve the source key's
+expiration. If the destination exists, a conditional rename returns
+[`opendal_core::ErrorKind::ConditionNotMatch`] and leaves both keys unchanged.
+
+Redis Cluster connections do not advertise rename because the two keys may
+belong to different hash slots.
 
 ## Redis Cluster replica reads
 

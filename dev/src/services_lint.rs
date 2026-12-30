@@ -15,7 +15,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -102,9 +102,26 @@ struct Source {
     lines: Vec<usize>,
     module_dir: PathBuf,
     test_modules: Vec<PathBuf>,
+    production_modules: Vec<PathBuf>,
 }
 
 impl Source {
+    // Inline test modules can contain out-of-line children. Only exclude those
+    // children, since another configuration may use the same directory.
+    fn collect_test_modules(&mut self, module: &syn::ItemMod) {
+        self.module_dir.push(module.ident.to_string());
+        if let Some((_, items)) = &module.content {
+            for item in items {
+                if let syn::Item::Mod(child) = item {
+                    self.collect_test_modules(child);
+                }
+            }
+        } else {
+            self.test_modules.push(self.module_dir.clone());
+        }
+        self.module_dir.pop();
+    }
+
     fn import(&mut self, tree: &UseTree, prefix: &str, aliases: &mut Aliases) {
         let (name, alias, span) = match tree {
             UseTree::Group(group) => {
@@ -128,6 +145,8 @@ impl Source {
         };
         let path = if name == "self" {
             prefix.trim_end_matches("::").to_string()
+        } else if prefix.is_empty() {
+            aliases.get(&name).cloned().unwrap_or(name)
         } else {
             format!("{prefix}{name}")
         };
@@ -175,11 +194,8 @@ impl Source {
                     let item_input = input.fork();
                     if let Ok(stmt) = item_input.parse::<syn::Stmt>() {
                         input.advance_to(&item_input);
-                        if let syn::Stmt::Item(syn::Item::Mod(module)) = stmt
-                            && module.content.is_none()
-                        {
-                            self.test_modules
-                                .push(self.module_dir.join(module.ident.to_string()));
+                        if let syn::Stmt::Item(syn::Item::Mod(module)) = stmt {
+                            self.collect_test_modules(&module);
                         }
                         continue;
                     }
@@ -196,10 +212,18 @@ impl Source {
                 }
                 continue;
             }
-            if input.peek(Token![mod]) && input.peek2(syn::Ident) && input.peek3(syn::token::Brace)
+            if input.peek(Token![mod])
+                && input.peek2(syn::Ident)
+                && (input.peek3(syn::token::Brace) || input.peek3(Token![;]))
             {
                 input.parse::<Token![mod]>()?;
                 let name = input.parse::<syn::Ident>()?;
+                if input.peek(Token![;]) {
+                    input.parse::<Token![;]>()?;
+                    self.production_modules
+                        .push(self.module_dir.join(name.to_string()));
+                    continue;
+                }
                 let body;
                 syn::braced!(body in input);
                 self.module_dir.push(name.to_string());
@@ -255,6 +279,7 @@ fn check_service(root: &Path, workspace_deps: &toml_edit::Table) -> Result<Vec<S
         .map(|v| format!("{}/Cargo.toml: {v}", root.display()))
         .collect();
     let mut tests = Vec::new();
+    let mut production = HashSet::new();
     let mut files = Vec::new();
     let src = root.join("src");
     for entry in ignore::WalkBuilder::new(&src)
@@ -278,6 +303,7 @@ fn check_service(root: &Path, workspace_deps: &toml_edit::Table) -> Result<Vec<S
             .parse_str(&source)
             .with_context(|| path.display().to_string())?;
         tests.extend(scan.test_modules);
+        production.extend(scan.production_modules);
         if !scan.lines.is_empty() {
             let lines: Vec<_> = source.lines().collect();
             for line in scan.lines {
@@ -285,6 +311,7 @@ fn check_service(root: &Path, workspace_deps: &toml_edit::Table) -> Result<Vec<S
             }
         }
     }
+    tests.retain(|dir| !production.contains(dir));
     for (path, line, snippet) in files {
         if !tests
             .iter()
@@ -377,17 +404,20 @@ mod tests {
         let src = root.join("src");
         fs::create_dir(&root)?;
         fs::create_dir_all(src.join("nested"))?;
+        fs::create_dir_all(src.join("tests"))?;
         fs::write(
             root.join("Cargo.toml"),
             r#"[dependencies]
-            runtime = { package = "tokio", version = "1" }"#,
+            runtime = { package = "tokio", version = "1" }
+            logger = { package = "log", version = "1" }"#,
         )?;
         fs::write(
             src.join("lib.rs"),
             r##"
             #[cfg(all(unix, test))]
             mod fixtures;
-            #[cfg(test)] mod tests { use backon::Retryable; }
+            #[cfg(test)] mod tests { use backon::Retryable; mod helper; mod shared; }
+            #[cfg(not(test))] mod tests { mod shared; }
             mod nested { #[cfg(test)] mod helper; pub mod tests; }
             pub mod helper;
             #[tokio::test] async fn example() { log::error!("test"); }
@@ -404,7 +434,20 @@ mod tests {
         "##,
         )?;
         fs::write(src.join("fixtures.rs"), "use tracing::info;")?;
-        fs::write(src.join("helper.rs"), "use metrics::counter;")?;
+        fs::write(src.join("tests/helper.rs"), "const MAX_RETRIES: usize = 5;")?;
+        fs::write(src.join("tests/shared.rs"), "const MAX_RETRIES: usize = 6;")?;
+        fs::write(
+            src.join("helper.rs"),
+            r#"use metrics::counter;
+            use runtime as rt;
+            use logger as diag;
+            async fn run() {
+                rt::time::sleep(delay).await;
+                rt::time::timeout(delay, future).await;
+                diag::warn!("warning");
+                diag::debug!("ok");
+            }"#,
+        )?;
         fs::write(src.join("nested/helper.rs"), "use tracing::debug;")?;
         fs::write(
             src.join("nested/tests.rs"),
@@ -431,12 +474,15 @@ mod tests {
             lines,
             [
                 "use metrics::counter;",
+                "rt::time::sleep(delay).await;",
+                r#"diag::warn!("warning");"#,
                 "fn run() { tokio::time::sleep(delay); }",
                 r#"fn shared() { log::error!("production"); }"#,
                 "use log::{debug, warn as report};",
                 "tokio::select! { _ = clock::sleep(delay) => {} }",
                 "clock::timeout_at(deadline, future);",
                 r#"report!("error");"#,
+                "const MAX_RETRIES: usize = 6;",
             ]
         );
         Ok(())

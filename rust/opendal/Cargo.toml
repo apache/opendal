@@ -111,14 +111,23 @@ layers-tail-cut = ["dep:opendal-layer-tail-cut"]
 layers-throttle = ["dep:opendal-layer-throttle"]
 layers-timeout = ["dep:opendal-layer-timeout"]
 layers-tracing = ["dep:opendal-layer-tracing"]
-services-aliyun-drive = ["dep:opendal-service-aliyun-drive", "dep:opendal-reqsign"]
+services-aliyun-drive = [
+  "dep:opendal-service-aliyun-drive",
+  "dep:opendal-reqsign",
+]
 services-azblob = ["dep:opendal-service-azblob", "dep:opendal-reqsign"]
 services-azdls = ["dep:opendal-service-azdls", "dep:opendal-reqsign"]
 services-azfile = ["dep:opendal-service-azfile", "dep:opendal-reqsign"]
 services-b2 = ["dep:opendal-service-b2", "dep:opendal-reqsign"]
-services-baidu-netdisk = ["dep:opendal-service-baidu-netdisk", "dep:opendal-reqsign"]
+services-baidu-netdisk = [
+  "dep:opendal-service-baidu-netdisk",
+  "dep:opendal-reqsign",
+]
 services-cacache = ["dep:opendal-service-cacache"]
-services-cloudflare-kv = ["dep:opendal-service-cloudflare-kv", "dep:opendal-reqsign"]
+services-cloudflare-kv = [
+  "dep:opendal-service-cloudflare-kv",
+  "dep:opendal-reqsign",
+]
 services-compfs = ["dep:opendal-service-compfs"]
 services-cos = ["dep:opendal-service-cos", "dep:opendal-reqsign"]
 services-d1 = ["dep:opendal-service-d1"]
@@ -177,11 +186,20 @@ services-surrealdb = ["dep:opendal-service-surrealdb"]
 services-swift = ["dep:opendal-service-swift", "dep:opendal-reqsign"]
 services-tos = ["dep:opendal-service-tos", "dep:opendal-reqsign"]
 services-upyun = ["dep:opendal-service-upyun", "dep:opendal-reqsign"]
-services-vercel-artifacts = ["dep:opendal-service-vercel-artifacts", "dep:opendal-reqsign"]
-services-vercel-blob = ["dep:opendal-service-vercel-blob", "dep:opendal-reqsign"]
+services-vercel-artifacts = [
+  "dep:opendal-service-vercel-artifacts",
+  "dep:opendal-reqsign",
+]
+services-vercel-blob = [
+  "dep:opendal-service-vercel-blob",
+  "dep:opendal-reqsign",
+]
 services-webdav = ["dep:opendal-service-webdav"]
 services-webhdfs = ["dep:opendal-service-webhdfs"]
-services-yandex-disk = ["dep:opendal-service-yandex-disk", "dep:opendal-reqsign"]
+services-yandex-disk = [
+  "dep:opendal-service-yandex-disk",
+  "dep:opendal-reqsign",
+]
 tests = ["blocking", "opendal-testkit"]
 
 [lib]

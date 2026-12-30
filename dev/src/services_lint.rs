@@ -1,0 +1,475 @@
+// Licensed to the Apache Software Foundation (ASF) under one
+// or more contributor license agreements.  See the NOTICE file
+// distributed with this work for additional information
+// regarding copyright ownership.  The ASF licenses this file
+// to you under the Apache License, Version 2.0 (the
+// "License"); you may not use this file except in compliance
+// with the License.  You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, ensure};
+use proc_macro2::TokenTree;
+use syn::parse::{ParseStream, Parser, discouraged::Speculative};
+use syn::{Attribute, Meta, Token, UseTree};
+use toml_edit::DocumentMut;
+
+const POLICY_CRATES: &[&str] = &["backon", "governor", "tracing", "metrics"];
+type Aliases = HashMap<String, String>;
+
+fn manifest(source: &str, violations: &mut Vec<String>) -> Result<Aliases> {
+    let doc = source.parse::<DocumentMut>()?;
+    let mut aliases = Aliases::new();
+    let targets = doc
+        .get("target")
+        .and_then(|t| t.as_table())
+        .into_iter()
+        .flat_map(|t| t.iter());
+    for (target, table) in std::iter::once(("", doc.as_item())).chain(targets) {
+        for section in ["dependencies", "build-dependencies"] {
+            let Some(deps) = table.get(section).and_then(|t| t.as_table_like()) else {
+                continue;
+            };
+            for (name, dep) in deps.iter() {
+                let package = dep.get("package").and_then(|p| p.as_str()).unwrap_or(name);
+                if POLICY_CRATES.contains(&package) {
+                    violations.push(format!("{target}[{section}] {name} ({package})"));
+                }
+                if name != package {
+                    aliases.insert(name.replace('-', "_"), package.to_string());
+                }
+            }
+        }
+    }
+    Ok(aliases)
+}
+
+fn forbidden(path: &str) -> bool {
+    path.split_once("::")
+        .is_some_and(|(root, _)| POLICY_CRATES.contains(&root))
+        || path.split("::").any(|part| part == "RateLimiter")
+        || matches!(path, "tokio::time::sleep" | "tokio::time::timeout_at")
+}
+
+fn log_macro(path: &str) -> bool {
+    matches!(path, "log::info" | "log::warn" | "log::error")
+}
+
+fn test_only(meta: &Meta) -> bool {
+    if meta.path().is_ident("test") {
+        return true;
+    }
+    let Meta::List(list) = meta else { return false };
+    let Ok(args) =
+        list.parse_args_with(syn::punctuated::Punctuated::<Meta, Token![,]>::parse_terminated)
+    else {
+        return false;
+    };
+    if list.path.is_ident("cfg") || list.path.is_ident("all") {
+        args.iter().any(test_only)
+    } else {
+        list.path.is_ident("any") && args.iter().all(test_only)
+    }
+}
+
+#[derive(Default)]
+struct Source {
+    lines: Vec<usize>,
+    module_dir: PathBuf,
+    test_modules: Vec<PathBuf>,
+}
+
+impl Source {
+    fn import(&mut self, tree: &UseTree, prefix: &str, aliases: &mut Aliases) {
+        let (name, alias, span) = match tree {
+            UseTree::Group(group) => {
+                for item in &group.items {
+                    self.import(item, prefix, aliases);
+                }
+                return;
+            }
+            UseTree::Path(path) => {
+                let root = path.ident.to_string();
+                let part = if prefix.is_empty() {
+                    aliases.get(&root).unwrap_or(&root)
+                } else {
+                    &root
+                };
+                return self.import(&path.tree, &format!("{prefix}{part}::"), aliases);
+            }
+            UseTree::Name(n) => (n.ident.to_string(), n.ident.to_string(), n.ident.span()),
+            UseTree::Rename(r) => (r.ident.to_string(), r.rename.to_string(), r.ident.span()),
+            UseTree::Glob(g) => ("*".into(), "*".into(), g.star_token.span),
+        };
+        let path = if name == "self" {
+            prefix.trim_end_matches("::").to_string()
+        } else {
+            format!("{prefix}{name}")
+        };
+        let alias = if alias == "self" {
+            path.rsplit("::").next().unwrap().to_string()
+        } else {
+            alias
+        };
+        if forbidden(&path)
+            || log_macro(&path)
+            || POLICY_CRATES.contains(&path.as_str())
+            || matches!(path.as_str(), "tokio::time::*" | "log::*")
+        {
+            self.lines.push(span.start().line);
+        }
+        if alias != path && alias != "*" {
+            aliases.insert(alias, path);
+        }
+    }
+
+    // Walk token groups so calls inside macros such as tokio::select! stay visible.
+    fn scan(&mut self, input: ParseStream, inherited: &Aliases) -> syn::Result<()> {
+        let mut aliases = std::borrow::Cow::Borrowed(inherited);
+        if input.peek(Token![#])
+            && input.peek2(Token![!])
+            && input
+                .call(Attribute::parse_inner)?
+                .iter()
+                .any(|a| test_only(&a.meta))
+        {
+            input.parse::<proc_macro2::TokenStream>()?;
+            return Ok(());
+        }
+        while !input.is_empty() {
+            let fork = input.fork();
+            if input.peek(Token![#])
+                && input.peek2(syn::token::Bracket)
+                && let Ok(attrs) = fork.call(Attribute::parse_outer)
+            {
+                input.advance_to(&fork);
+                if attrs.iter().any(|a| {
+                    test_only(&a.meta)
+                        || a.path().segments.last().is_some_and(|s| s.ident == "test")
+                }) {
+                    let item_input = input.fork();
+                    if let Ok(stmt) = item_input.parse::<syn::Stmt>() {
+                        input.advance_to(&item_input);
+                        if let syn::Stmt::Item(syn::Item::Mod(module)) = stmt
+                            && module.content.is_none()
+                        {
+                            self.test_modules
+                                .push(self.module_dir.join(module.ident.to_string()));
+                        }
+                        continue;
+                    }
+                }
+                for attr in attrs {
+                    if attr
+                        .path()
+                        .segments
+                        .first()
+                        .is_some_and(|s| s.ident == "tracing")
+                    {
+                        self.lines.push(attr.pound_token.span.start().line);
+                    }
+                }
+                continue;
+            }
+            if input.peek(Token![mod]) && input.peek2(syn::Ident) && input.peek3(syn::token::Brace)
+            {
+                input.parse::<Token![mod]>()?;
+                let name = input.parse::<syn::Ident>()?;
+                let body;
+                syn::braced!(body in input);
+                self.module_dir.push(name.to_string());
+                self.scan(&body, &aliases)?;
+                self.module_dir.pop();
+                continue;
+            }
+            if input.peek(Token![use])
+                && let Ok(item) = fork.parse::<syn::ItemUse>()
+            {
+                input.advance_to(&fork);
+                self.import(&item.tree, "", aliases.to_mut());
+                continue;
+            }
+            match input.parse::<TokenTree>()? {
+                TokenTree::Group(group) => {
+                    (|inner: ParseStream| self.scan(inner, &aliases)).parse2(group.stream())?;
+                }
+                TokenTree::Ident(ident) => {
+                    let name = ident.to_string();
+                    let mut path = aliases.get(&name).cloned().unwrap_or(name);
+                    while input.peek(Token![::]) && input.peek3(syn::Ident) {
+                        input.parse::<Token![::]>()?;
+                        path.push_str("::");
+                        path.push_str(&input.parse::<syn::Ident>()?.to_string());
+                    }
+                    if forbidden(&path)
+                        || (log_macro(&path) || matches!(path.as_str(), "info" | "warn" | "error"))
+                            && input.peek(Token![!])
+                            && (input.peek2(syn::token::Paren)
+                                || input.peek2(syn::token::Brace)
+                                || input.peek2(syn::token::Bracket))
+                    {
+                        self.lines.push(ident.span().start().line);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+fn check_service(root: &Path) -> Result<Vec<String>> {
+    let mut violations = Vec::new();
+    let aliases = manifest(
+        &fs::read_to_string(root.join("Cargo.toml"))?,
+        &mut violations,
+    )?;
+    let mut sites: Vec<_> = violations
+        .into_iter()
+        .map(|v| format!("{}/Cargo.toml: {v}", root.display()))
+        .collect();
+    let mut tests = Vec::new();
+    let mut files = Vec::new();
+    let src = root.join("src");
+    for entry in ignore::WalkBuilder::new(&src)
+        .standard_filters(false)
+        .build()
+    {
+        let path = entry?.into_path();
+        if path.extension().is_none_or(|ext| ext != "rs") {
+            continue;
+        }
+        let source = fs::read_to_string(&path)?;
+        let mut scan = Source {
+            module_dir: match path.file_name().unwrap().to_str() {
+                Some("lib.rs" | "main.rs") if path.parent() == Some(&src) => src.clone(),
+                Some("mod.rs") => path.parent().unwrap().to_path_buf(),
+                _ => path.with_extension(""),
+            },
+            ..Source::default()
+        };
+        (|input: ParseStream| scan.scan(input, &aliases))
+            .parse_str(&source)
+            .with_context(|| path.display().to_string())?;
+        tests.extend(scan.test_modules);
+        if !scan.lines.is_empty() {
+            let lines: Vec<_> = source.lines().collect();
+            for line in scan.lines {
+                files.push((path.clone(), line, lines[line - 1].trim().to_owned()));
+            }
+        }
+    }
+    for (path, line, snippet) in files {
+        if !tests
+            .iter()
+            .any(|dir| path.starts_with(dir) || path == dir.with_extension("rs"))
+        {
+            sites.push(format!("{}:{line}: {snippet}", path.display()));
+        }
+    }
+    Ok(sites)
+}
+
+pub fn run() -> Result<()> {
+    let mut sites = Vec::new();
+    for entry in fs::read_dir("rust/services")? {
+        let root = entry?.path();
+        if root.join("Cargo.toml").is_file() {
+            sites.extend(check_service(&root)?);
+        }
+    }
+    sites.sort();
+    sites.dedup();
+    ensure!(
+        sites.is_empty(),
+        "service policy violations:\n{}",
+        sites.join("\n")
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn production_dependencies() -> Result<()> {
+        let mut violations = Vec::new();
+        manifest(
+            r#"
+            [dependencies]
+            retry = { package = "backon", version = "1" }
+            log.workspace = true
+            [target.'cfg(unix)'.dependencies.governor]
+            version = "1"
+            [build-dependencies]
+            metrics = "1"
+            [dev-dependencies]
+            tracing = "1"
+            [target.'cfg(unix)'.dev-dependencies]
+            backon = "1"
+        "#,
+            &mut violations,
+        )?;
+        assert_eq!(
+            violations,
+            [
+                "[dependencies] retry (backon)",
+                "[build-dependencies] metrics (metrics)",
+                "cfg(unix)[dependencies] governor (governor)"
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn service_sources() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("odev-services-{}", std::process::id()));
+        let src = root.join("src");
+        fs::create_dir(&root)?;
+        fs::create_dir_all(src.join("nested"))?;
+        fs::write(
+            root.join("Cargo.toml"),
+            r#"[dependencies]
+            runtime = { package = "tokio", version = "1" }"#,
+        )?;
+        fs::write(
+            src.join("lib.rs"),
+            r##"
+            #[cfg(all(unix, test))]
+            mod fixtures;
+            #[cfg(test)] mod tests { use backon::Retryable; }
+            mod nested { #[cfg(test)] mod helper; pub mod tests; }
+            pub mod helper;
+            #[tokio::test] async fn example() { log::error!("test"); }
+            // governor::RateLimiter
+            const DOC: &str = r#"log::info!("ignored")"#;
+            fn ok() {
+                #[cfg(test)] let gate = RateLimiter::direct(q);
+                log::debug!("ok"); client.timeout(None);
+            }
+            #[cfg(not(test))]
+            fn run() { tokio::time::sleep(delay); }
+            #[cfg(any(test, unix))]
+            fn shared() { log::error!("production"); }
+        "##,
+        )?;
+        fs::write(src.join("fixtures.rs"), "use tracing::info;")?;
+        fs::write(src.join("helper.rs"), "use metrics::counter;")?;
+        fs::write(src.join("nested/helper.rs"), "use tracing::debug;")?;
+        fs::write(
+            src.join("nested/tests.rs"),
+            r#"
+            use runtime::time::{self as clock, timeout as limit};
+            use log::{debug, warn as report};
+            fn run() {
+                tokio::select! { _ = clock::sleep(delay) => {} }
+                limit(delay, future);
+                clock::timeout_at(deadline, future);
+                report!("error");
+                debug!("ok");
+            }
+        "#,
+        )?;
+        let mut sites = check_service(&root)?;
+        fs::remove_dir_all(&root)?;
+        sites.sort();
+        let lines: Vec<_> = sites
+            .iter()
+            .map(|site| site.split_once(": ").unwrap().1)
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "use metrics::counter;",
+                "fn run() { tokio::time::sleep(delay); }",
+                r#"fn shared() { log::error!("production"); }"#,
+                "use log::{debug, warn as report};",
+                "tokio::select! { _ = clock::sleep(delay) => {} }",
+                "clock::timeout_at(deadline, future);",
+                r#"report!("error");"#,
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn grouped_self_binds_the_module_name() -> Result<()> {
+        let source = r#"use std::thread::{self, Thread};
+            use tokio::time::{self, Duration};
+            fn f() -> Thread { thread::sleep(Duration::ZERO); thread::current() }
+            async fn wait() {
+                time::sleep(Duration::ZERO).await;
+                time::timeout(Duration::ZERO, async {}).await.unwrap();
+            }"#;
+        let mut scan = Source::default();
+        (|input: ParseStream| scan.scan(input, &Aliases::new())).parse_str(source)?;
+        assert_eq!(scan.lines, [5]);
+        Ok(())
+    }
+
+    #[test]
+    fn log_macro_imports_do_not_capture_value_bindings() -> Result<()> {
+        let source = r#"use log::warn;
+            use log::{error, info};
+            use log::info as report;
+            fn review_probe(warn: bool) -> bool { warn }
+            fn run(error: bool, report: bool, info: bool) {
+                warn!("warning");
+                if error { error!("error"); }
+                if report != error { report!("info"); }
+                if info { info!("info"); }
+            }"#;
+        let mut scan = Source::default();
+        (|input: ParseStream| scan.scan(input, &Aliases::new())).parse_str(source)?;
+        assert_eq!(scan.lines, [1, 2, 2, 3, 6, 7, 8, 9]);
+        Ok(())
+    }
+
+    #[test]
+    fn policy_paths() -> Result<()> {
+        for source in [
+            "backon::Retryable",
+            "governor::Quota",
+            "RateLimiter::direct(q)",
+            "log::info!()",
+            "log::error!()",
+            "tracing::debug!()",
+            "metrics::counter!()",
+            "#[tracing::instrument] fn f() {}",
+        ] {
+            let mut scan = Source::default();
+            (|input: ParseStream| scan.scan(input, &Aliases::new())).parse_str(source)?;
+            assert_eq!(scan.lines, [1], "{source}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn driver_primitives_are_allowed() -> Result<()> {
+        let source = r#"use tokio::{sync::Semaphore, time::timeout};
+            use std::thread::sleep;
+            async fn driver() {
+                let permits = Semaphore::new(4);
+                timeout(delay, permits.acquire()).await;
+                sleep(delay);
+                std::thread::sleep(delay);
+                tokio::time::timeout(delay, future).await;
+            }"#;
+        let mut scan = Source::default();
+        (|input: ParseStream| scan.scan(input, &Aliases::new())).parse_str(source)?;
+        assert!(scan.lines.is_empty());
+        Ok(())
+    }
+}

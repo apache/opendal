@@ -1,5 +1,49 @@
 # Unreleased
 
+## Remove retired `FoyerLayer` in Rust 0.61
+
+OpenDAL 0.61 removes the deprecated `opendal-layer-foyer` crate, the
+`layers-foyer` feature on `opendal`, and the `opendal::layers::{FoyerLayer,
+FoyerKey, FoyerValue}` re-exports (previously deprecated in
+[Deprecation of `FoyerLayer`](#deprecation-of-foyerlayer)). The
+`services-foyer` feature (`opendal-service-foyer` / `services::Foyer`) remains
+available.
+
+Migrate to `CacheLayer` (`layers-cache`) backed by `services::Foyer`
+(`services-foyer`):
+
+```rust,ignore
+use opendal::{layers::CacheLayer, services, Operator};
+
+let cache = Operator::new(services::Foyer::new().cache(hybrid_cache))?;
+let op = source.layer(CacheLayer::new(cache)?);
+```
+
+Review these differences before upgrading:
+
+- **Separate key and value types:** `services::Foyer::cache` takes a
+  `foyer::HybridCache<FoyerKey, FoyerValue>` using
+  `opendal_service_foyer::{FoyerKey, FoyerValue}` (also re-exported from
+  `opendal::services`). Unlike the removed layer's key, `services::FoyerKey`
+  keys only on `path`.
+- **Chunked reads and invalidation:** `CacheLayer` caches aligned read chunks
+  (1 MiB by default) and source metadata (60 s TTL by default) instead of
+  buffering entire objects on read misses or write-through caching on `write`.
+  Single-path mutations invalidate cached metadata on completion rather than
+  clearing the entire Foyer cache on recursive delete. For unversioned reads,
+  external writes and recursive deletes rely on metadata TTL revalidation
+  (`CacheLayer::with_ttl(Duration::ZERO)` forces metadata revalidation before
+  each unversioned read), while explicit immutable `version` reads skip TTL
+  revalidation until invalidated or evicted. When a backend lacks an immutable
+  `version` or strong `etag` and falls back to `last_modified` +
+  `content_length`, an equal-length overwrite with an unchanged `last_modified`
+  timestamp can keep the same chunk identity and still serve cached chunks
+  after revalidation.
+- **No 1:1 `with_size_limit` equivalent:** `CacheLayer::with_policy` passes a
+  `CacheReadRequest` exposing `path()` only, not object size. Replace
+  `FoyerLayer::with_size_limit` with `CacheLayer::with_chunk_size`, path-based
+  `CachePolicy`, and Foyer's capacity eviction.
+
 ## Share asyncband 0.9 semaphores with `ConcurrentLimitLayer` in Rust 0.61
 
 If you pass an `Arc<Semaphore>` to `ConcurrentLimitLayer::with_semaphore` or

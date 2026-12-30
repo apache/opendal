@@ -34,16 +34,10 @@ pub use http_send::WeakHttpSendAdapter;
 ///
 /// A [`reqsign_core::crypto::CryptoProvider`] installed with
 /// [`reqsign_core::crypto::install_default`] before the operator is built takes
-/// precedence. Otherwise:
-///
-/// - On native targets (`not(target_arch = "wasm32")`), OpenDAL uses AWS-LC
-///   (`reqsign-crypto-aws-lc-rs`) when `default-crypto` or `aws-lc` is enabled,
-///   matching `reqwest`'s default Rustls crypto provider. When neither
-///   `default-crypto` nor `aws-lc` is enabled, `rustcrypto` selects
-///   `reqsign-crypto-rustcrypto` with RSA, P-256, and AES-GCM on supported
-///   targets.
-/// - On `wasm32`, OpenDAL uses `reqsign-crypto-rustcrypto` when `default-crypto`
-///   or `rustcrypto` is enabled.
+/// precedence. When `default-crypto` is enabled and no process-wide provider is
+/// installed, OpenDAL binds AWS-LC (`reqsign-crypto-aws-lc-rs`) on native
+/// targets (`not(target_arch = "wasm32")`), matching `reqwest`'s default Rustls
+/// crypto provider, and `reqsign-crypto-rustcrypto` on `wasm32`.
 ///
 /// Without a provider, [`Context::crypto_provider`] returns
 /// [`reqsign_core::ErrorKind::ConfigInvalid`]. If that error reaches
@@ -54,66 +48,20 @@ pub use http_send::WeakHttpSendAdapter;
 /// local signing.
 pub fn context() -> Context {
     let ctx = Context::new();
-    #[cfg(any(
-        all(
-            not(target_arch = "wasm32"),
-            any(feature = "default-crypto", feature = "aws-lc", feature = "rustcrypto")
-        ),
-        all(
-            target_arch = "wasm32",
-            any(feature = "default-crypto", feature = "rustcrypto")
-        )
-    ))]
+    #[cfg(feature = "default-crypto")]
     let ctx = if reqsign_core::crypto::get_default().is_none() {
-        bind_default_crypto(ctx)
+        #[cfg(not(target_arch = "wasm32"))]
+        let ctx = ctx.with_crypto(reqsign_crypto_aws_lc_rs::AwsLcCryptoProvider::new());
+        #[cfg(target_arch = "wasm32")]
+        let ctx = ctx.with_crypto(reqsign_crypto_rustcrypto::RustCryptoProvider::new());
+        ctx
     } else {
         ctx
     };
     ctx
 }
 
-#[cfg(all(
-    not(target_arch = "wasm32"),
-    any(feature = "default-crypto", feature = "aws-lc")
-))]
-fn bind_default_crypto(ctx: Context) -> Context {
-    ctx.with_crypto(reqsign_crypto_aws_lc_rs::AwsLcCryptoProvider::new())
-}
-
-#[cfg(any(
-    all(
-        not(target_arch = "wasm32"),
-        not(any(feature = "default-crypto", feature = "aws-lc")),
-        feature = "rustcrypto"
-    ),
-    all(target_arch = "wasm32", feature = "rustcrypto")
-))]
-fn bind_default_crypto(ctx: Context) -> Context {
-    ctx.with_crypto(reqsign_crypto_rustcrypto::RustCryptoProvider::new())
-}
-
-#[cfg(all(
-    target_arch = "wasm32",
-    not(feature = "rustcrypto"),
-    feature = "default-crypto"
-))]
-fn bind_default_crypto(ctx: Context) -> Context {
-    ctx.with_crypto(reqsign::RustCryptoProvider::new())
-}
-
-#[cfg(all(
-    test,
-    any(
-        all(
-            not(target_arch = "wasm32"),
-            any(feature = "default-crypto", feature = "aws-lc", feature = "rustcrypto")
-        ),
-        all(
-            target_arch = "wasm32",
-            any(feature = "default-crypto", feature = "rustcrypto")
-        )
-    )
-))]
+#[cfg(all(test, feature = "default-crypto"))]
 mod tests {
     use super::*;
 
@@ -139,45 +87,5 @@ mod tests {
 
         let err = provider.md5(b"abc").unwrap_err();
         assert_eq!(err.kind(), reqsign_core::ErrorKind::ConfigInvalid);
-    }
-
-    #[cfg(all(
-        not(target_arch = "wasm32"),
-        any(feature = "default-crypto", feature = "aws-lc"),
-        feature = "rustcrypto"
-    ))]
-    #[test]
-    fn aws_lc_matches_rustcrypto_outputs() {
-        use reqsign_core::crypto::CryptoProvider;
-
-        let aws_lc = reqsign_crypto_aws_lc_rs::AwsLcCryptoProvider::new();
-        let rustcrypto = reqsign_crypto_rustcrypto::RustCryptoProvider::new();
-
-        let msg = b"opendal-reqsign-parity-check";
-        let key = b"secret-signing-key";
-
-        assert_eq!(aws_lc.sha1(msg).unwrap(), rustcrypto.sha1(msg).unwrap());
-        assert_eq!(aws_lc.sha256(msg).unwrap(), rustcrypto.sha256(msg).unwrap());
-        assert_eq!(
-            aws_lc.hmac_sha1(key, msg).unwrap(),
-            rustcrypto.hmac_sha1(key, msg).unwrap()
-        );
-        assert_eq!(
-            aws_lc.hmac_sha256(key, msg).unwrap(),
-            rustcrypto.hmac_sha256(key, msg).unwrap()
-        );
-        assert_eq!(
-            aws_lc.hmac_sha512(key, msg).unwrap(),
-            rustcrypto.hmac_sha512(key, msg).unwrap()
-        );
-
-        let aes_key = [0x42u8; 16];
-        let nonce = [0x24u8; 12];
-        assert_eq!(
-            aws_lc.aes_gcm_encrypt(&aes_key, &nonce, key, msg).unwrap(),
-            rustcrypto
-                .aes_gcm_encrypt(&aes_key, &nonce, key, msg)
-                .unwrap()
-        );
     }
 }

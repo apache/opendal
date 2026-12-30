@@ -429,7 +429,6 @@ reflink-copy@0.1.33		X										X
 regex@1.13.2		X										X					
 regex-automata@0.4.19		X										X					
 regex-syntax@0.8.12		X										X					
-reqsign@0.22.0		X															
 reqsign-aliyun-drive@1.0.0		X															
 reqsign-aliyun-oss@4.0.0		X															
 reqsign-aws-core@4.1.0		X															

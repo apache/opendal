@@ -113,10 +113,10 @@ OpenDAL tries these sources in order.
 
 Locally signed URLs and RS256 assertions for OAuth token exchange use the
 service-account private key with RSA PKCS#1 v1.5 and SHA-256. Reqsign's
-RustCrypto provider lacks this operation on `wasm32-unknown-unknown`
-even with `reqsign-rustcrypto` enabled. To use a service-account key for
-these flows, run them on a native target or install a process-wide provider
-that supports this operation on your Wasm target before building the operator.
+RustCrypto provider lacks this operation on `wasm32-unknown-unknown`. To use a
+service-account key for these flows, run them on a native target or install a
+process-wide provider that supports this operation on your Wasm target before
+building the operator.
 
 ## Resuming a listing
 

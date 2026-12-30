@@ -87,11 +87,10 @@ Access tokens and refresh tokens retain their existing grants.
 
 The `opendal` facade's default features enable RSA signing for service-account
 keys on native targets. Without the facade defaults, native builds can enable
-`opendal/reqsign-aws-lc` or `opendal/reqsign-rustcrypto` (or
-`opendal-reqsign/aws-lc` / `opendal-reqsign/rustcrypto` for split-crate
-builds). You can also install a process-wide Reqsign crypto provider that
-supports RSA. WebAssembly builds require such a provider for service-account
-key signing.
+`opendal/reqsign-default-crypto` (or `opendal-reqsign/default-crypto` for
+split-crate builds). You can also install a process-wide Reqsign crypto provider
+that supports RSA. WebAssembly builds require such a provider for
+service-account key signing.
 
 ### Shared drives
 

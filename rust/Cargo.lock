@@ -7484,7 +7484,6 @@ dependencies = [
  "futures",
  "http 1.6.0",
  "opendal-core",
- "reqsign",
  "reqsign-core",
  "reqsign-crypto-aws-lc-rs",
  "reqsign-crypto-rustcrypto",
@@ -9841,16 +9840,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
-name = "reqsign"
-version = "0.22.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "102fbc871c0cef75c9ead30bf329ee8714fd295b96d648f9cec3e442bb26fb10"
-dependencies = [
- "reqsign-core",
- "reqsign-crypto-rustcrypto",
-]
-
-[[package]]
 name = "reqsign-aliyun-drive"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10019,13 +10008,9 @@ version = "2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "10b74319c9c9b23ebe489fc883f033238d7a353fa3e0d0fd8a06707e9c0992f0"
 dependencies = [
- "aes-gcm",
- "getrandom 0.4.4",
  "hmac 0.13.0",
  "md-5",
- "p256",
  "reqsign-core",
- "rsa",
  "sha1 0.11.0",
  "sha2 0.11.3",
 ]

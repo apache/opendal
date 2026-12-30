@@ -15,16 +15,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-#![cfg(any(
-    all(
-        not(target_arch = "wasm32"),
-        any(feature = "default-crypto", feature = "aws-lc", feature = "rustcrypto")
-    ),
-    all(
-        target_arch = "wasm32",
-        any(feature = "default-crypto", feature = "rustcrypto")
-    )
-))]
+#![cfg(feature = "default-crypto")]
 
 use std::sync::Arc;
 

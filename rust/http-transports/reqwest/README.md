@@ -283,9 +283,9 @@ let op = Operator::new(S3::default().bucket("bucket").region("us-east-1"))?
     .with_context(context);
 ```
 
-With OpenDAL's default features disabled, enable `reqsign-aws-lc` (native) or
-`reqsign-rustcrypto` to use a built-in signing provider. When using a custom
-provider, inspect your resolved dependency graph if you need to exclude
+With OpenDAL's default features disabled, enable `reqsign-default-crypto` to
+use OpenDAL's default signing provider. When using a custom provider, inspect
+your resolved dependency graph if you need to exclude
 `reqsign-crypto-aws-lc-rs` and `reqsign-crypto-rustcrypto`.
 
 With the dependencies shown, Rustls uses its FIPS provider for TLS and BoringSSL

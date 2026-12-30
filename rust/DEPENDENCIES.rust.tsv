@@ -153,7 +153,6 @@ rand_chacha@0.9.0	X									X
 rand_core@0.10.1	X									X			
 rand_core@0.9.5	X									X			
 redox_syscall@0.5.18										X			
-reqsign@0.22.0	X												
 reqsign-aws-core@4.1.0	X												
 reqsign-aws-v4@4.1.0	X												
 reqsign-command-execute-tokio@4.0.0	X												

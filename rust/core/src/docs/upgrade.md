@@ -1,17 +1,45 @@
 # Unreleased
 
+## Switch the default Reqsign crypto provider to AWS-LC in Rust 0.61
+
+OpenDAL now uses Reqsign 0.22 (`reqsign-core` 4.1) and selects AWS-LC
+(`reqsign-crypto-aws-lc-rs`) as the default signing `CryptoProvider` on native
+targets (`not(target_arch = "wasm32")`). This reuses the `aws-lc-rs`
+dependency already pulled in by `reqwest`'s default Rustls provider and removes
+RustCrypto crates from default native builds.
+
+- On native targets, facade defaults and `opendal/reqsign-aws-lc` (or
+  `opendal-reqsign/aws-lc` for split crates) bind AWS-LC. Upyun keeps working
+  out of the box because `opendal-service-upyun` enables MD5 support on the
+  default provider through OpenDAL's built-in RFC 1321 MD5 implementation.
+  Without `services-upyun`, AWS-LC rejects MD5 with `ErrorKind::ConfigInvalid`.
+  AWS-LC also requires 2048–8192-bit RSA keys.
+- To use RustCrypto on native targets without AWS-LC, disable `opendal`'s
+  default features and enable `reqsign-rustcrypto` (or `opendal-reqsign/rustcrypto`
+  for split crates). With `reqsign-crypto-rustcrypto` 2.0, `reqsign-rustcrypto`
+  enables RSA, P-256, and AES-GCM on supported targets, and Upyun selects MD5
+  separately. If you use `opendal_reqsign::context` for your own MD5 signing
+  without Upyun, enable `reqsign-crypto-rustcrypto/md5` or install a provider
+  that supports MD5.
+- On `wasm32`, `default-crypto` continues to use `reqsign-crypto-rustcrypto`
+  with only the algorithms required by enabled services.
+- A process-wide provider installed with
+  `opendal::reqsign_core::crypto::install_default` before building operators
+  still takes precedence over the default provider.
+
 ## Use `opendal-reqsign` for request signing in Rust 0.61
 
 The `opendal` facade re-exports `opendal::reqsign_core` when you enable a
-signing service or `reqsign-rustcrypto`. If you use that re-export without
-either, enable the facade's `reqsign` feature. Default builds without
-a signing service no longer depend on Reqsign.
+signing service, `reqsign-aws-lc`, or `reqsign-rustcrypto`. If you use that
+re-export without them, enable the facade's `reqsign` feature. Default builds
+without a signing service no longer depend on Reqsign.
 
 For split crates, replace `opendal_core::reqsign_core` with
 `opendal_reqsign::reqsign_core`. The new crate provides the former
 `opendal-core/reqsign` support without any features. Move the other
 `reqsign-*` features from `opendal-core` to `opendal-reqsign` and drop the
-prefix. For example, use `opendal-reqsign/rustcrypto` for RustCrypto.
+prefix. For example, use `opendal-reqsign/aws-lc` for AWS-LC on native targets
+or `opendal-reqsign/rustcrypto` for RustCrypto.
 
 Service authors should replace `raw::reqsign_context()` with
 `opendal_reqsign::context()` and import `new_request_sign_error`,

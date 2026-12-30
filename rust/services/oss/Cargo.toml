@@ -50,7 +50,7 @@ serde = { workspace = true, features = ["derive"] }
 [dev-dependencies]
 futures = { workspace = true }
 opendal-reqsign = { path = "../../reqsign", version = "0.60.0", default-features = false, features = [
-  "rustcrypto",
+  "default-crypto",
 ] }
 pretty_assertions = "1"
 serde_json = { workspace = true }

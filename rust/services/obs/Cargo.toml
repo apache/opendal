@@ -47,6 +47,6 @@ serde = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
 opendal-reqsign = { path = "../../reqsign", version = "0.60.0", default-features = false, features = [
-  "rustcrypto",
+  "default-crypto",
 ] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

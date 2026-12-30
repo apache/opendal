@@ -37,16 +37,16 @@ http = { workspace = true }
 log = { workspace = true }
 opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
 opendal-reqsign = { path = "../../reqsign", version = "0.60.0", default-features = false, features = [
-  "service",
+  "upyun",
 ] }
 quick-xml = { workspace = true, features = ["serialize", "overlapped-lists"] }
-reqsign-upyun = { version = "1.0.0", default-features = false }
+reqsign-upyun = { version = "1.0.1", default-features = false }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 
 [dev-dependencies]
 futures = { workspace = true }
 opendal-reqsign = { path = "../../reqsign", version = "0.60.0", default-features = false, features = [
-  "rustcrypto",
+  "default-crypto",
 ] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

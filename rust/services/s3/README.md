@@ -24,15 +24,16 @@ their `r2`, `oci`, and `supabase` URI schemes.
 
 ## Use with `opendal-core`
 
-Enable `rustcrypto` on `opendal-reqsign` to sign S3 requests with RustCrypto.
+Enable `aws-lc` on `opendal-reqsign` to sign S3 requests with AWS-LC on native
+targets, or `rustcrypto` for RustCrypto (including `wasm32`).
 
 ```shell
 cargo add opendal-core
-cargo add opendal-reqsign --features rustcrypto
+cargo add opendal-reqsign --features aws-lc
 cargo add opendal-service-s3
 ```
 
-To choose your own crypto provider, omit `rustcrypto` and call
+To choose your own crypto provider, omit `aws-lc` and `rustcrypto` and call
 `opendal_reqsign::reqsign_core::crypto::install_default(provider)` once before
 building operators.
 

@@ -17,16 +17,16 @@ service builder, then pass it to `opendal::Operator::new`.
 
 ## Use with `opendal-core`
 
-Enable `rustcrypto` on `opendal-reqsign` to sign with a GCS service-account
-key on native targets.
+Enable `aws-lc` (or `rustcrypto`) on `opendal-reqsign` to sign with a GCS
+service-account key on native targets.
 
 ```shell
 cargo add opendal-core
-cargo add opendal-reqsign --features rustcrypto
+cargo add opendal-reqsign --features aws-lc
 cargo add opendal-service-gcs
 ```
 
-To choose your own crypto provider, omit `rustcrypto` and call
+To choose your own crypto provider, omit `aws-lc` and `rustcrypto` and call
 `opendal_reqsign::reqsign_core::crypto::install_default(provider)` once before
 building operators. Service-account key signing on `wasm32-unknown-unknown`
 requires a provider that supports RSA PKCS#1 v1.5 signing with SHA-256 on

@@ -17,11 +17,12 @@ service builder, then pass it to `opendal::Operator::new`.
 
 ## Use with `opendal-core`
 
-Enable `rustcrypto` on `opendal-reqsign` to sign Upyun requests with RustCrypto.
+Enable `aws-lc` (native) or `rustcrypto` on `opendal-reqsign` to sign Upyun
+requests. The Upyun service enables MD5 support for both providers.
 
 ```shell
 cargo add opendal-core
-cargo add opendal-reqsign --features rustcrypto
+cargo add opendal-reqsign --features aws-lc
 cargo add opendal-service-upyun
 ```
 

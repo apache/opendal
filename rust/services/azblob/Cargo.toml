@@ -58,7 +58,7 @@ futures = { workspace = true }
 opendal-executor-tokio = { path = "../../executors/tokio", version = "0.60.0" }
 opendal-layer-retry = { path = "../../layers/retry", version = "0.60.0" }
 opendal-reqsign = { path = "../../reqsign", version = "0.60.0", default-features = false, features = [
-  "rustcrypto",
+  "default-crypto",
 ] }
 pretty_assertions = "1"
 serde_json = { workspace = true }

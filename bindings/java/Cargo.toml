@@ -41,7 +41,7 @@ opendal = { version = ">=0", path = "../../rust/opendal", default-features = fal
   "blocking",
   "http-transport-reqwest",
   "executors-tokio",
-  "reqsign-rustcrypto",
+  "reqsign-aws-lc",
 
   # enabled layers
   "layers-cache",

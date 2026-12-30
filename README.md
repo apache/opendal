@@ -135,7 +135,7 @@ OpenDAL connects to 50+ services through one `Operator`. A selection by category
 
 See the [services documentation][Services Docs] for every service and its configuration keys.
 
-Layers wrap an operator to add cross-cutting behavior: [RetryLayer], [TimeoutLayer], [ConcurrentLimitLayer], [ThrottleLayer], [LoggingLayer], [TracingLayer], [MetricsLayer], [PrometheusLayer], [OtelMetricsLayer], [MimeGuessLayer], [RouteLayer], [FoyerLayer], and [more][Layers Docs]. These links point to the Rust core; each binding guide lists the layers it exposes.
+Layers wrap an operator to add cross-cutting behavior: [RetryLayer], [TimeoutLayer], [ConcurrentLimitLayer], [ThrottleLayer], [LoggingLayer], [TracingLayer], [MetricsLayer], [PrometheusLayer], [OtelMetricsLayer], [MimeGuessLayer], [RouteLayer], and [more][Layers Docs]. These links point to the Rust core; each binding guide lists the layers it exposes.
 
 <img src="./website/static/img/architectural.png" alt="OpenDAL Architecture" width="61.8%" />
 
@@ -234,4 +234,3 @@ Apache OpenDAL, OpenDAL, and Apache are either registered trademarks or trademar
 [ConcurrentLimitLayer]: https://opendal.apache.org/docs/rust/opendal/layers/struct.ConcurrentLimitLayer.html
 [MimeGuessLayer]: https://opendal.apache.org/docs/rust/opendal/layers/struct.MimeGuessLayer.html
 [RouteLayer]: https://opendal.apache.org/docs/rust/opendal/layers/struct.RouteLayer.html
-[FoyerLayer]: https://opendal.apache.org/docs/rust/opendal/layers/struct.FoyerLayer.html

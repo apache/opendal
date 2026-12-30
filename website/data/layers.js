@@ -188,18 +188,6 @@ let op = op.layer(metrics);`,
     rust: "let op = op.layer(FastraceLayer::new());",
   },
   {
-    slug: "foyer",
-    description: "Cache objects with Foyer (deprecated).",
-    note: "For new code, use CacheLayer with the Foyer service. This legacy example uses the foyer crate in an async function.",
-    rust: `let cache = foyer::HybridCacheBuilder::new()
-    .memory(1024)
-    .with_shards(4)
-    .storage()
-    .build()
-    .await?;
-let op = op.layer(FoyerLayer::new(cache));`,
-  },
-  {
     slug: "hedge",
     description: "Race extra attempts for slow reads and stats.",
     note: "Hedging can reduce tail latency at the cost of extra requests. Apply it before timeout and retry to bound each race.",

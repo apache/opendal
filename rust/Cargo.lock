@@ -6857,7 +6857,6 @@ dependencies = [
  "opendal-layer-dtrace",
  "opendal-layer-fastmetrics",
  "opendal-layer-fastrace",
- "opendal-layer-foyer",
  "opendal-layer-hedge",
  "opendal-layer-hotpath",
  "opendal-layer-immutable-index",
@@ -7266,21 +7265,6 @@ dependencies = [
  "http 1.6.0",
  "opendal-core",
  "opendal-service-http",
- "tokio",
-]
-
-[[package]]
-name = "opendal-layer-foyer"
-version = "0.60.0"
-dependencies = [
- "foyer",
- "futures",
- "opendal-core",
- "opendal-executor-tokio",
- "opendal-layer-retry",
- "opendal-service-fs",
- "size",
- "tempfile",
  "tokio",
 ]
 

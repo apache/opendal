@@ -27,11 +27,9 @@ import {
 import { checkRange } from "./operator.js";
 
 function file(path: string, operation: string) {
-  const key = path
-    .split("/")
-    .filter((part) => part && part !== ".")
-    .join("/");
-  if (!key || path.endsWith("/")) {
+  const parts = path.split("/");
+  const key = parts.filter((part) => part && part !== ".").join("/");
+  if (!key || path.endsWith("/") || parts[parts.length - 1] === ".") {
     throw new OpenDALError("IsADirectory", operation, "Expected a file path");
   }
   return key;

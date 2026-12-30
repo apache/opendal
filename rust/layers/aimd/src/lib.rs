@@ -24,13 +24,16 @@ use std::fmt::{Debug, Formatter};
 use std::sync::Arc;
 
 use http::StatusCode;
-use opendal_core::raw::{
-    Instant, Layer, Operation, Servicer, parse_retry_after, signed_to_duration,
-};
+use opendal_core::raw::{Layer, Operation, Servicer, parse_retry_after, signed_to_duration};
 use opendal_core::{
     Buffer, Error, ErrorKind, Executor, HttpBody, HttpTransport, HttpTransporter, OperationContext,
     OperatorRegistry, Result, Timestamp,
 };
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+use std::time::Instant;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+use web_time::Instant;
 
 mod bucket;
 mod config;

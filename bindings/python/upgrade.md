@@ -13,6 +13,12 @@ and multipart uploads on exceptional exit. Call `file.abort()` or
 `await file.abort()` to request cleanup explicitly and handle errors.
 Services can retain bytes that were already visible.
 
+## SFTP timeouts
+
+Remove `acquire_timeout` and `connect_timeout` from `SftpConfig` and SFTP
+operator arguments. To set operation and I/O deadlines, apply
+`opendal.layers.TimeoutLayer(timeout=..., io_timeout=...)` with values in seconds.
+
 ## S3 providers in 0.49.0
 
 Use `Scheme.S3` and `S3Config` in place of the removed preset variants and

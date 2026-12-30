@@ -28,6 +28,15 @@ crates, select a release that uses the same compatible version of `opendal` or
 `opendal-core` as your application. For example, `object_store_opendal` 0.61.0
 uses `opendal` 0.60. Keep that pairing until you choose a compatible upgrade.
 
+## Migrate OneDrive copies in Rust 0.61
+
+OneDrive no longer advertises the `copy` capability. `Operator::copy` and
+`Operator::copier` return `ErrorKind::Unsupported`. To keep data on the server,
+call [Microsoft Graph driveItem copy](https://learn.microsoft.com/en-us/graph/api/driveitem-copy?view=graph-rest-1.0)
+and monitor the URL in the `Location` response header until the job finishes.
+Alternatively, read the source and write the destination through OpenDAL.
+This transfers the data through your client.
+
 ## Resume multipart writes in Rust 0.61
 
 Save the `WriteResumeToken` from `Writer::resume_token()` as writes
@@ -53,6 +62,8 @@ saved offset in final size checks and count only new bytes in transfer metrics.
 Operator write methods now accept `impl Into<WriteInput>`. Existing `Into<Buffer>` arguments still work. Code naming the underlying `FutureWrite` argument tuple must replace `(WriteOptions, Buffer)` with `(WriteOptions, WriteInput)`. Incremental writers still accept buffers.
 
 Native WebDAV accepts `(reader, start..end)` as one PUT regardless of chunk settings. Native S3 sends one PUT up to the effective chunk size and schedules larger inputs as independent multipart ranges. Choose a chunk size large enough for at most 10,000 parts. Streamed input rejects append, explicit or required write checksums and S3 `checksum_algorithm` before I/O. Pin the source version or ETag, or keep it unchanged until completion. Use separate source and destination concurrency pools. Replaying an ambiguous write can create another version or fail a condition after an earlier successful commit. Metadata updates can fail after the PUT has committed.
+
+The filesystem service (`fs`) also accepts reader ranges with `direct_io` disabled. Without `atomic_write_dir`, a source failure can leave a partial file. For large transfers with `TimeoutLayer`, set `chunk` to split the range or increase the write deadline with `with_operation_timeout`.
 
 `RouteLayer` uses the selected destination’s part sizes and total upload limit for reader input. Custom routing layers must call `OpWrite::route_source` with the target capability before forwarding the write. Dropping a write future can leave an unfinished multipart upload.
 
@@ -96,6 +107,27 @@ removed TypeScript config properties in Node.js:
 Config maps and URIs that still carry these legacy keys remain accepted and
 ignored, with unchanged runtime capabilities. Java `ServiceConfig` constructors
 are private, so Java callers drop only the removed builder calls.
+
+## Move SFTP timeouts to layers in Rust 0.61
+
+Remove `acquire_timeout` and `connect_timeout` from SFTP configuration,
+Rust builder calls and Python options. Remove `acquireTimeout` and
+`connectTimeout` in Java and `AcquireTimeout` and `ConnectTimeout` in .NET.
+String options with these names no longer enforce deadlines.
+
+SFTP no longer sets a ten-second deadline per pool wait or setup stage.
+In Rust, apply `TimeoutLayer::new().with_timeout(limit).with_io_timeout(limit)`
+with a `Duration` that covers the whole call, including checkout and setup.
+For retries, apply `RetryLayer` after the timeout layer so each attempt gets
+its own deadline. Without a timeout, a stalled call may wait indefinitely.
+Async retries require an executor with a timer. If you disable default
+features, enable `executors-tokio` and call `opendal::install_default()`
+before constructing the operator, or set a timer-capable executor on its
+operation context.
+
+SFTP now buffers each directory and releases the connection before yielding
+its first entry. Allow enough I/O time for the entire directory, including
+close. Deep walks may hold buffered entries for multiple parent directories.
 
 ## Consolidate S3 providers in 0.61
 
@@ -210,8 +242,11 @@ of `/` without a version selector clears a configured directory in place. It
 buffers all direct child paths before deleting them. If the configured root is
 the root of the Azure file system, `azdls` returns `Unsupported`.
 
-The `dropbox`, `gdrive`, and `hf3fs` services reject root deletion. `opfs`
-rejects it for custom roots. On these services, delete named children individually.
+The `dropbox`, `gdrive`, and `hf3fs` services reject root deletion. On these
+services, delete named children individually. On `opfs`, recursively deleting `/`
+clears the contents of the origin root or configured subdirectory and preserves
+the root directory itself. Non-recursive deletion of a configured subdirectory
+root returns `Unsupported`.
 
 For `opendal::Operator`, enable recursion on `delete_with`.
 
@@ -451,18 +486,23 @@ C service options.
 `op.writeWithMetadata(path, data, .{})` or `writer.closeWithMetadata()` and
 release the result with `deinit()`.
 
-## Rust XML error helpers
+## Replace removed Rust raw helpers and features in 0.61
 
-In OpenDAL 0.61, `raw::new_xml_serialize_error` and
-`raw::new_xml_deserialize_error` accept `quick_xml::SeError` and
-`quick_xml::DeError` from `quick-xml` 0.43. If you pass errors to these helpers,
-update your `quick-xml` dependency to 0.43. Rust treats errors from 0.42 and 0.43
-as distinct types, so `map_err` cannot pass a 0.42 error to a 0.61 helper.
+OpenDAL 0.61 removes `new_xml_serialize_error`, `new_xml_deserialize_error`
+and `new_task_join_error` from `opendal_core::raw` and `opendal::raw`.
+Map errors where you call the XML library or join a Tokio task. For example,
+replace `.map_err(raw::new_xml_deserialize_error)` with
+`.map_err(|e| Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e))`.
+Use `"serialize xml"` for serialization and `"tokio task join failed"` for
+task joins to preserve the previous error messages.
 
-Upgrade `opendal-core` and the service crates you use together. Both versions
-of `quick-xml` can coexist in a dependency graph. Keep 0.42 for calls to the
-OpenDAL 0.60.x helpers. Applications that use only `Operator` need no code
-changes.
+Both crates also remove the `raw::Instant` and `raw::SystemTime` re-exports.
+Import these types from `std::time` on native targets. For browser clocks on
+`wasm32-unknown-unknown`, depend on `web-time` and import them from `web_time`.
+
+Remove `internal-tokio-rt` from the features you request on `opendal-core`
+or `opendal`. Enable `blocking` for the blocking API. If your code uses the
+Tokio runtime directly, add `tokio` with the runtime features you need.
 
 ## S3 custom endpoints in path-style mode
 
@@ -578,8 +618,8 @@ use `raw::parse_timestamp(s)` for ISO 8601 responses and
 `.map_err(raw::new_timestamp_error)?` for out-of-range timestamps.
 Use `std::time::SystemTime::try_from(timestamp)` instead of `.into()`
 because the platform may have a narrower range. On `wasm32-unknown-unknown`,
-`raw::SystemTime` is a web clock type. Use `web_time::web::SystemTimeExt` to
-bridge it through `std::time::SystemTime` only for times at or after the Unix epoch.
+use `web_time::web::SystemTimeExt` to convert between `web_time::SystemTime`
+and `std::time::SystemTime` only for times at or after the Unix epoch.
 
 For protocol dates, replace `timestamp.format_http_date()` with
 `opendal::raw::format_http_date(timestamp)` and `Timestamp::parse_rfc2822(s)`

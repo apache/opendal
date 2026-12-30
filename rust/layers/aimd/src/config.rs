@@ -18,9 +18,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::AimdLayer;
 use crate::bucket::Buckets;
-use opendal_core::raw::Instant;
+use crate::{AimdLayer, Instant};
 use opendal_core::{Error, ErrorKind, Result};
 
 /// Configures the four independent request budgets of an [`AimdLayer`].

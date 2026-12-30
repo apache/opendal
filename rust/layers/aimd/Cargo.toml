@@ -37,6 +37,9 @@ futures = { workspace = true }
 http = { workspace = true }
 opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
 
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+web-time = "1.1.0"
+
 [dev-dependencies]
 futures = { workspace = true, features = ["executor"] }
 opendal-layer-retry = { path = "../retry", version = "0.60.0" }

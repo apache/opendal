@@ -119,7 +119,7 @@ impl oio::PositionRead for FsReader {
             })
         })
         .await
-        .map_err(new_task_join_error)?
+        .map_err(|e| Error::new(ErrorKind::Unexpected, "tokio task join failed").set_source(e))?
     }
 
     async fn read_at(handle: &Self::Handle, offset: u64, size: usize) -> Result<Buffer> {
@@ -132,7 +132,9 @@ impl oio::PositionRead for FsReader {
             let file = handle.file.clone();
             return tokio::task::spawn_blocking(move || alignment.read_at(&file, offset, size))
                 .await
-                .map_err(new_task_join_error)?;
+                .map_err(|e| {
+                    Error::new(ErrorKind::Unexpected, "tokio task join failed").set_source(e)
+                })?;
         }
 
         let mut bs = handle.core.buf_pool.get();
@@ -144,7 +146,7 @@ impl oio::PositionRead for FsReader {
             Ok::<_, Error>((n, bs))
         })
         .await
-        .map_err(new_task_join_error)??;
+        .map_err(|e| Error::new(ErrorKind::Unexpected, "tokio task join failed").set_source(e))??;
 
         let frozen = bs.split_to(n).freeze();
         handle.core.buf_pool.put(bs);

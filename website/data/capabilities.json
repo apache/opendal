@@ -1686,7 +1686,6 @@
       "name": "onedrive",
       "scheme": "onedrive",
       "native": {
-        "copy": true,
         "create_dir": true,
         "delete": true,
         "dir_stat": true,
@@ -1916,6 +1915,8 @@
         "list": true,
         "list_with_recursive": true,
         "read": true,
+        "rename": true,
+        "rename_with_if_not_exists": true,
         "stat": true,
         "write": true,
         "write_can_empty": true

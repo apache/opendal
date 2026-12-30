@@ -106,8 +106,8 @@ impl oio::MultipartWrite for GcsWriter {
         }
 
         let buf = resp.into_body();
-        let upload_id: InitiateMultipartUploadResult =
-            quick_xml::de::from_reader(buf.reader()).map_err(new_xml_deserialize_error)?;
+        let upload_id: InitiateMultipartUploadResult = quick_xml::de::from_reader(buf.reader())
+            .map_err(|e| Error::new(ErrorKind::Unexpected, "deserialize xml").set_source(e))?;
         Ok(upload_id.upload_id)
     }
 

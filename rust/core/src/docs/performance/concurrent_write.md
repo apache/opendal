@@ -72,6 +72,16 @@ destination.write_with("backup.bin", (reader, 0..size))
 ```
 
 WebDAV uses one PUT and ignores these two tuning options for reader input.
+
+The filesystem service (`fs`) streams each range to its destination offset.
+Set `chunk` to split the input into independently retryable ranges and
+`concurrent` to write several ranges at once. Without `chunk`, one range
+covers the entire input. `TimeoutLayer` bounds each `write_source` and
+`close` call, even while data is flowing. For large transfers, choose a
+smaller `chunk` or increase the write deadline with `with_operation_timeout`.
+Configure `atomic_write_dir` to prevent a source failure from leaving a
+partial destination file. Reader input requires `direct_io` to be disabled.
+
 The write side retains stream buffers per active request. Account separately
 for source prefetch, read concurrency, and layers that cache whole objects.
 Use separate concurrency limit pools so uploads waiting for reads cannot

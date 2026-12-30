@@ -760,7 +760,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_non_recursive_list_preserves_snapshot_and_live_metadata() -> Result<()> {
-        use futures::TryStreamExt;
+        use neostream::TryStreamExt;
 
         let op = Operator::new(services::Memory::default())?;
         op.write("dir/a.txt", "123").await?;

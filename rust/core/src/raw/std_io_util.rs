@@ -55,6 +55,7 @@ pub fn new_std_io_error(err: io::Error) -> Error {
 /// This function is added privately by design and only valid in current
 /// context (i.e. `raw` mod). We don't want to expose this function to
 /// users.
+#[cfg(any(test, feature = "futures-compat"))]
 #[inline]
 pub(crate) fn format_std_io_error(err: Error) -> io::Error {
     let kind = match err.kind() {

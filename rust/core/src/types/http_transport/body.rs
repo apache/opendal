@@ -16,9 +16,12 @@
 // under the License.
 
 use std::cmp::Ordering;
+#[cfg(feature = "futures-compat")]
+use std::pin::Pin;
+#[cfg(feature = "futures-compat")]
+use std::task::{Context, Poll};
 
-use futures::Stream;
-use futures::StreamExt;
+use neostream::Stream;
 
 use crate::raw::oio;
 use crate::raw::oio::ReadStream;
@@ -53,21 +56,49 @@ unsafe impl Send for HttpBody {}
 // creation thread.
 unsafe impl Sync for HttpBody {}
 
+#[cfg(feature = "futures-compat")]
+#[repr(transparent)]
+struct FuturesToNeostream<S>(S);
+
+#[cfg(feature = "futures-compat")]
+impl<S: futures_core::Stream + Unpin> Stream for FuturesToNeostream<S> {
+    type Item = S::Item;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        futures_core::Stream::poll_next(Pin::new(&mut self.get_mut().0), cx)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.0.size_hint()
+    }
+}
+
+#[cfg(feature = "futures-compat")]
+#[repr(transparent)]
+struct NeostreamToFutures<S>(S);
+
+#[cfg(feature = "futures-compat")]
+impl<S: Stream + Unpin + ?Sized> futures_core::Stream for NeostreamToFutures<Box<S>> {
+    type Item = S::Item;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        Pin::new(self.get_mut().0.as_mut()).poll_next(cx)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.0.size_hint()
+    }
+}
+
 impl HttpBody {
     /// Declared length in bytes, when known.
     pub fn size(&self) -> Option<u64> {
         self.size
     }
 
-    /// Extract the raw stream for a native transport. The consumer owns length validation.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn into_stream(self) -> impl Stream<Item = Result<Buffer>> + Send + Sync + Unpin {
-        self.stream
-    }
-
     /// Create a new `HttpBody` with given stream and optional size.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn new<S>(stream: S, size: Option<u64>) -> Self
+    pub fn from_stream<S>(stream: S, size: Option<u64>) -> Self
     where
         S: Stream<Item = Result<Buffer>> + Send + Sync + Unpin + 'static,
     {
@@ -80,7 +111,7 @@ impl HttpBody {
 
     /// Create a new `HttpBody` with given stream and optional size.
     #[cfg(target_arch = "wasm32")]
-    pub fn new<S>(stream: S, size: Option<u64>) -> Self
+    pub fn from_stream<S>(stream: S, size: Option<u64>) -> Self
     where
         S: Stream<Item = Result<Buffer>> + Unpin + 'static,
     {
@@ -91,28 +122,63 @@ impl HttpBody {
         }
     }
 
+    /// Extract the raw stream for a native transport. The consumer owns length validation.
+    #[cfg(feature = "futures-compat")]
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn into_stream(
+        self,
+    ) -> impl futures_core::Stream<Item = Result<Buffer>> + Send + Sync + Unpin {
+        NeostreamToFutures(self.stream)
+    }
+
+    /// Create a new `HttpBody` with given stream and optional size.
+    #[cfg(feature = "futures-compat")]
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn new<S>(stream: S, size: Option<u64>) -> Self
+    where
+        S: futures_core::Stream<Item = Result<Buffer>> + Send + Sync + Unpin + 'static,
+    {
+        Self::from_stream(FuturesToNeostream(stream), size)
+    }
+
+    /// Create a new `HttpBody` with given stream and optional size.
+    #[cfg(feature = "futures-compat")]
+    #[cfg(target_arch = "wasm32")]
+    pub fn new<S>(stream: S, size: Option<u64>) -> Self
+    where
+        S: futures_core::Stream<Item = Result<Buffer>> + Unpin + 'static,
+    {
+        Self::from_stream(FuturesToNeostream(stream), size)
+    }
+
     /// Map the inner stream.
+    #[cfg(feature = "futures-compat")]
     #[cfg(not(target_arch = "wasm32"))]
     pub fn map_inner(
         mut self,
         f: impl FnOnce(
-            Box<dyn Stream<Item = Result<Buffer>> + Send + Sync + Unpin + 'static>,
-        )
-            -> Box<dyn Stream<Item = Result<Buffer>> + Send + Sync + Unpin + 'static>,
+            Box<dyn futures_core::Stream<Item = Result<Buffer>> + Send + Sync + Unpin + 'static>,
+        ) -> Box<
+            dyn futures_core::Stream<Item = Result<Buffer>> + Send + Sync + Unpin + 'static,
+        >,
     ) -> Self {
-        self.stream = f(self.stream);
+        let mapped = f(Box::new(NeostreamToFutures(self.stream)));
+        self.stream = Box::new(FuturesToNeostream(mapped));
         self
     }
 
     /// Map the inner stream.
+    #[cfg(feature = "futures-compat")]
     #[cfg(target_arch = "wasm32")]
     pub fn map_inner(
         mut self,
         f: impl FnOnce(
-            Box<dyn Stream<Item = Result<Buffer>> + Unpin + 'static>,
-        ) -> Box<dyn Stream<Item = Result<Buffer>> + Unpin + 'static>,
+            Box<dyn futures_core::Stream<Item = Result<Buffer>> + Unpin + 'static>,
+        )
+            -> Box<dyn futures_core::Stream<Item = Result<Buffer>> + Unpin + 'static>,
     ) -> Self {
-        self.stream = f(self.stream);
+        let mapped = f(Box::new(NeostreamToFutures(self.stream)));
+        self.stream = Box::new(FuturesToNeostream(mapped));
         self
     }
 
@@ -147,7 +213,10 @@ impl HttpBody {
 impl oio::ReadStream for HttpBody {
     async fn read(&mut self) -> Result<Buffer> {
         loop {
-            match self.stream.next().await.transpose()? {
+            match neostream::StreamExt::next(&mut self.stream.as_mut())
+                .await
+                .transpose()?
+            {
                 Some(buf) if buf.is_empty() => continue,
                 Some(buf) => {
                     self.consumed += buf.len() as u64;
@@ -164,14 +233,12 @@ impl oio::ReadStream for HttpBody {
 
 #[cfg(test)]
 mod tests {
-    use futures::stream;
-
     use super::*;
 
     #[tokio::test]
     async fn test_http_body_skips_empty_chunks() {
-        let mut body = HttpBody::new(
-            stream::iter([
+        let mut body = HttpBody::from_stream(
+            neostream::from_iter([
                 Ok(Buffer::new()),
                 Ok(Buffer::from("ab")),
                 Ok(Buffer::new()),
@@ -186,7 +253,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_http_body_only_empty_chunks_fails_when_size_expected() {
-        let mut body = HttpBody::new(stream::iter([Ok(Buffer::new())]), Some(5));
+        let mut body = HttpBody::from_stream(neostream::from_iter([Ok(Buffer::new())]), Some(5));
 
         let err = body.to_buffer().await.unwrap_err();
         assert_eq!(err.kind(), ErrorKind::Unexpected);
@@ -199,19 +266,21 @@ mod tests {
 
     #[tokio::test]
     async fn test_http_body_empty_with_zero_size() {
-        let mut empty_stream = HttpBody::new(stream::iter(std::iter::empty()), Some(0));
+        let mut empty_stream =
+            HttpBody::from_stream(neostream::from_iter(std::iter::empty()), Some(0));
         let buf = empty_stream.to_buffer().await.unwrap();
         assert!(buf.is_empty());
 
-        let mut empty_chunk = HttpBody::new(stream::iter([Ok(Buffer::new())]), Some(0));
+        let mut empty_chunk =
+            HttpBody::from_stream(neostream::from_iter([Ok(Buffer::new())]), Some(0));
         let buf = empty_chunk.to_buffer().await.unwrap();
         assert!(buf.is_empty());
     }
 
     #[tokio::test]
     async fn test_http_body_preserves_stream_error_and_remaining_bytes() {
-        let mut body = HttpBody::new(
-            stream::iter([
+        let mut body = HttpBody::from_stream(
+            neostream::from_iter([
                 Ok(Buffer::from("ab")),
                 Ok(Buffer::new()),
                 Err(Error::new(ErrorKind::Unexpected, "body stream interrupted").set_temporary()),

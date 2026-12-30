@@ -41,5 +41,8 @@ quick-xml = { workspace = true, features = ["serialize", "overlapped-lists"] }
 serde = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
-futures = { workspace = true }
+futures = { workspace = true, features = ["alloc"] }
+opendal-core = { path = "../../core", version = "0.60.0", default-features = false, features = [
+  "futures-compat",
+] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

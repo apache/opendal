@@ -15,15 +15,17 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::future::poll_fn;
 use std::io;
 use std::io::BufRead;
 use std::io::Read;
 use std::io::Seek;
 use std::io::SeekFrom;
+use std::pin::Pin;
 
-use futures::AsyncBufReadExt;
-use futures::AsyncReadExt;
-use futures::AsyncSeekExt;
+use futures_io::AsyncBufRead;
+use futures_io::AsyncRead;
+use futures_io::AsyncSeek;
 
 use crate::*;
 
@@ -85,7 +87,7 @@ impl BufRead for StdReader {
             return;
         };
 
-        r.consume_unpin(amt);
+        Pin::new(r).consume(amt);
     }
 }
 
@@ -96,7 +98,8 @@ impl Read for StdReader {
             return Err(Error::new(ErrorKind::Unexpected, "reader has been dropped").into());
         };
 
-        self.handle.block_on(r.read(buf))
+        self.handle
+            .block_on(poll_fn(|cx| Pin::new(&mut *r).poll_read(cx, buf)))
     }
 }
 
@@ -107,7 +110,8 @@ impl Seek for StdReader {
             return Err(Error::new(ErrorKind::Unexpected, "reader has been dropped").into());
         };
 
-        self.handle.block_on(r.seek(pos))
+        self.handle
+            .block_on(poll_fn(|cx| Pin::new(&mut *r).poll_seek(cx, pos)))
     }
 }
 

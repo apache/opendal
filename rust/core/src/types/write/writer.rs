@@ -54,6 +54,8 @@ use crate::*;
 /// ### Write like `Sink`
 ///
 /// ```
+/// # #[cfg(feature = "futures-compat")]
+/// # {
 /// use anyhow::Result;
 /// use futures::SinkExt;
 /// use opendal_core::Operator;
@@ -65,11 +67,14 @@ use crate::*;
 ///     w.close().await?;
 ///     Ok(())
 /// }
+/// # }
 /// ```
 ///
 /// ### Write like `AsyncWrite`
 ///
 /// ```
+/// # #[cfg(feature = "futures-compat")]
+/// # {
 /// use anyhow::Result;
 /// use futures::AsyncWriteExt;
 /// use opendal_core::Operator;
@@ -81,6 +86,7 @@ use crate::*;
 ///     w.close().await?;
 ///     Ok(())
 /// }
+/// # }
 /// ```
 ///
 /// ### Write with append enabled
@@ -330,7 +336,7 @@ impl Writer {
     }
 
     /// Convert this writer into a [`BufferSink`] that implements
-    /// [`Sink<Buffer>`][futures::Sink].
+    /// [`Sink<Buffer>`][futures_sink::Sink].
     ///
     /// # Notes
     ///
@@ -385,11 +391,12 @@ impl Writer {
     ///     Ok(())
     /// }
     /// ```
+    #[cfg(feature = "futures-compat")]
     pub fn into_sink(self) -> BufferSink {
         BufferSink::new(self.inner)
     }
 
-    /// Convert this writer into a [`FuturesAsyncWriter`] that implements [`futures::AsyncWrite`].
+    /// Convert this writer into a [`FuturesAsyncWriter`] that implements [`futures_io::AsyncWrite`].
     ///
     /// The adapter copies input into a 256 KiB buffer. Writing beyond that buffer
     /// or calling `flush()` can produce multiple chunks. Sending multiple chunks
@@ -445,11 +452,12 @@ impl Writer {
     ///     Ok(())
     /// }
     /// ```
+    #[cfg(feature = "futures-compat")]
     pub fn into_futures_async_write(self) -> FuturesAsyncWriter {
         FuturesAsyncWriter::new(self.inner)
     }
 
-    /// Convert this writer into a [`FuturesBytesSink`] that implements [`futures::Sink<Bytes>`].
+    /// Convert this writer into a [`FuturesBytesSink`] that implements [`Sink<Bytes>`][futures_sink::Sink].
     ///
     /// The sink passes owned [`bytes::Bytes`] to the underlying writer without copying
     /// the payload. Sending multiple chunks to the service requires
@@ -507,6 +515,7 @@ impl Writer {
     ///     Ok(())
     /// }
     /// ```
+    #[cfg(feature = "futures-compat")]
     pub fn into_bytes_sink(self) -> FuturesBytesSink {
         FuturesBytesSink::new(self.inner)
     }
@@ -964,6 +973,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(feature = "futures-compat")]
     #[tokio::test]
     async fn test_writer_terminal_state_rejects_writes_across_chunking_and_adapters() -> Result<()>
     {

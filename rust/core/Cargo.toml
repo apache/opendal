@@ -38,13 +38,16 @@ unused_async = "warn"
 all-features = true
 
 [features]
-default = ["auto-simulate"]
+default = ["auto-simulate", "futures-compat"]
 
 # Automatically install SimulateLayer when constructing operators.
 auto-simulate = []
 
 # Enable opendal's blocking support.
-blocking = ["internal-tokio-rt"]
+blocking = ["internal-tokio-rt", "futures-compat"]
+
+# Enable compatibility adapters and trait implementations for the futures ecosystem.
+futures-compat = ["dep:futures-core", "dep:futures-io", "dep:futures-sink"]
 
 # Enable tokio runtime.
 internal-tokio-rt = ["dep:tokio"]
@@ -88,13 +91,16 @@ anyhow = { version = "1.0.100", features = ["std"] }
 asyncband = { workspace = true, features = ["mutex", "once-cell"] }
 base64 = { workspace = true }
 bytes = { workspace = true }
-futures = { workspace = true, features = ["std", "async-await"] }
+futures-core = { workspace = true, features = ["std"], optional = true }
+futures-io = { workspace = true, features = ["std"], optional = true }
+futures-sink = { workspace = true, features = ["std"], optional = true }
 http = { workspace = true }
 jiff = { version = "1.0.1", default-features = false, features = [
   "std",
   "serde",
 ] }
 log = { workspace = true }
+neostream = { workspace = true }
 percent-encoding = "2"
 quick-xml = { workspace = true, features = ["serialize", "overlapped-lists"] }
 reqsign = { version = "0.21.0", default-features = false, optional = true }
@@ -119,6 +125,7 @@ web-time = { version = "1.1.0" }
 
 [dev-dependencies]
 divan = "0.1"
+futures = { workspace = true, features = ["std", "async-await"] }
 logforth = { workspace = true }
 # The types bench uses the executor before it can be published against this core.
 opendal-executor-tokio = { path = "../executors/tokio" }
@@ -129,5 +136,6 @@ tokio = { workspace = true, features = [
   "fs",
   "macros",
   "rt-multi-thread",
+  "sync",
   "time",
 ] }

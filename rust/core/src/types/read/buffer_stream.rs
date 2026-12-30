@@ -21,9 +21,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::Context;
 use std::task::Poll;
-
-use futures::Stream;
-use futures::ready;
+use std::task::ready;
 
 use crate::layers::check_complete;
 use crate::raw::oio::Read as _;
@@ -533,6 +531,7 @@ enum State {
 
 impl BufferStream {
     /// Create a new buffer stream with an already calculated offset and size.
+    #[cfg(feature = "futures-compat")]
     pub(crate) fn new(
         ctx: Arc<ReadContext>,
         offset: u64,
@@ -560,6 +559,7 @@ impl BufferStream {
 
     /// Create a new buffer stream for a suffix range resolved via `stat`,
     /// revalidating the object size on the first read open.
+    #[cfg(feature = "futures-compat")]
     pub(crate) fn new_suffix(ctx: Arc<ReadContext>, reval: SuffixRevalidation) -> Self {
         let resolved = reval.resolved_range();
         let revalidation =
@@ -667,10 +667,12 @@ impl BufferStream {
         }
     }
 
+    #[cfg(feature = "futures-compat")]
     pub(crate) fn take_revalidated_range(&mut self) -> Option<Range<u64>> {
         self.revalidated_range.take()
     }
 
+    #[cfg(feature = "futures-compat")]
     pub(crate) fn suffix_length(&self) -> Option<u64> {
         self.suffix_size
             .zip(self.suffix_object_length)
@@ -719,12 +721,16 @@ impl BufferStream {
         self.state = State::Idle(Some(reader));
         result
     }
-}
 
-impl Stream for BufferStream {
-    type Item = Result<Buffer>;
+    /// Return the next buffer chunk, or `None` once the stream ends.
+    pub async fn next(&mut self) -> Option<Result<Buffer>> {
+        std::future::poll_fn(|cx| Pin::new(&mut *self).poll_next_buffer(cx)).await
+    }
 
-    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+    fn poll_next_buffer(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Buffer>>> {
         let this = self.get_mut();
         if matches!(this.state, State::Done) {
             return Poll::Ready(None);
@@ -816,6 +822,23 @@ impl Stream for BufferStream {
     }
 }
 
+impl neostream::Stream for BufferStream {
+    type Item = Result<Buffer>;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.poll_next_buffer(cx)
+    }
+}
+
+#[cfg(feature = "futures-compat")]
+impl futures_core::Stream for BufferStream {
+    type Item = Result<Buffer>;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.poll_next_buffer(cx)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -824,13 +847,17 @@ mod tests {
 
     use bytes::Buf;
     use bytes::Bytes;
-    use futures::StreamExt;
-    use futures::TryStreamExt;
+    use neostream::StreamExt;
+    use neostream::TryStreamExt;
     use pretty_assertions::assert_eq;
 
     use super::*;
     use crate::types::read::test_utils::ReadFault;
     use crate::types::read::test_utils::new_mock_read_context;
+
+    fn poll_once<F: Future>(future: F) -> Poll<F::Output> {
+        std::pin::pin!(future).poll(&mut Context::from_waker(std::task::Waker::noop()))
+    }
 
     struct PendingOnceReader {
         content: Bytes,
@@ -916,7 +943,7 @@ mod tests {
 
         {
             let mut metadata = std::pin::pin!(stream.metadata());
-            assert!(futures::poll!(&mut metadata).is_pending());
+            assert!(poll_once(&mut metadata).is_pending());
         }
 
         let metadata = stream.metadata().await?;
@@ -936,7 +963,7 @@ mod tests {
 
         {
             let mut metadata = std::pin::pin!(stream.metadata());
-            assert!(futures::poll!(&mut metadata).is_pending());
+            assert!(poll_once(&mut metadata).is_pending());
         }
 
         let buf = stream.next().await.expect("stream must yield a buffer")?;
@@ -955,8 +982,8 @@ mod tests {
         let mut stream = BufferStream::create(ctx, 4..8, None).await?;
 
         {
-            let mut next = std::pin::pin!(stream.next());
-            assert!(futures::poll!(&mut next).is_pending());
+            let mut next = std::pin::pin!(StreamExt::next(&mut stream));
+            assert!(poll_once(&mut next).is_pending());
         }
 
         let err = stream
@@ -1077,7 +1104,7 @@ mod tests {
 
         {
             let mut metadata = std::pin::pin!(reader.metadata());
-            assert!(futures::poll!(metadata.as_mut()).is_pending());
+            assert!(poll_once(metadata.as_mut()).is_pending());
         }
 
         let metadata = reader.metadata().await?;
@@ -1104,7 +1131,7 @@ mod tests {
 
         {
             let mut metadata = std::pin::pin!(stream.metadata());
-            assert!(futures::poll!(metadata.as_mut()).is_pending());
+            assert!(poll_once(metadata.as_mut()).is_pending());
         }
 
         let metadata = stream.metadata().await?;
@@ -1170,7 +1197,7 @@ mod tests {
             {
                 let mut read = std::pin::pin!(reader.read());
                 assert!(
-                    futures::poll!(read.as_mut()).is_pending(),
+                    poll_once(read.as_mut()).is_pending(),
                     "first chunk read should stay pending for concurrent={concurrent}"
                 );
             }

@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 use bytes::Buf;
 use bytes::BufMut;
-use futures::TryStreamExt;
+use neostream::TryStreamExt;
 
 use crate::raw::ConcurrentTasks;
 use crate::raw::RpRead;
@@ -61,6 +61,8 @@ use crate::*;
 /// ## Read like `Stream`
 ///
 /// ```
+/// # #[cfg(feature = "futures-compat")]
+/// # {
 /// use anyhow::Result;
 /// use bytes::Bytes;
 /// use futures::TryStreamExt;
@@ -75,11 +77,14 @@ use crate::*;
 ///     let bs: Vec<Bytes> = s.try_collect().await?;
 ///     Ok(())
 /// }
+/// # }
 /// ```
 ///
 /// ## Read like `AsyncRead` and `AsyncBufRead`
 ///
 /// ```
+/// # #[cfg(feature = "futures-compat")]
+/// # {
 /// use anyhow::Result;
 /// use bytes::Bytes;
 /// use futures::AsyncReadExt;
@@ -95,6 +100,7 @@ use crate::*;
 ///     let n = r.read_to_end(&mut bs).await?;
 ///     Ok(())
 /// }
+/// # }
 /// ```
 #[derive(Clone)]
 pub struct Reader {
@@ -491,7 +497,7 @@ impl Reader {
     /// use std::io;
     ///
     /// use bytes::Bytes;
-    /// use futures::TryStreamExt;
+    /// use neostream::TryStreamExt;
     /// use opendal_core::Buffer;
     /// use opendal_core::Operator;
     /// use opendal_core::Result;
@@ -521,7 +527,7 @@ impl Reader {
     /// use std::io;
     ///
     /// use bytes::Bytes;
-    /// use futures::TryStreamExt;
+    /// use neostream::TryStreamExt;
     /// use opendal_core::Buffer;
     /// use opendal_core::Operator;
     /// use opendal_core::Result;
@@ -560,8 +566,8 @@ impl Reader {
         BufferStream::create(self.ctx, range, limit).await
     }
 
-    /// Convert reader into [`FuturesAsyncReader`] which implements [`futures::AsyncRead`],
-    /// [`futures::AsyncSeek`] and [`futures::AsyncBufRead`].
+    /// Convert reader into [`FuturesAsyncReader`] which implements [`futures_io::AsyncRead`],
+    /// [`futures_io::AsyncSeek`] and [`futures_io::AsyncBufRead`].
     ///
     /// Unbounded ranges resolve the object length only for operations that require it, such as
     /// seeking relative to the end. Seeking from the start or current position can move beyond
@@ -632,6 +638,7 @@ impl Reader {
     /// }
     /// ```
     #[inline]
+    #[cfg(feature = "futures-compat")]
     pub async fn into_futures_async_read(
         self,
         range: impl Into<BytesRange>,
@@ -639,7 +646,7 @@ impl Reader {
         FuturesAsyncReader::new(self.ctx, range).await
     }
 
-    /// Convert reader into [`FuturesBytesStream`] which implements [`futures::Stream`].
+    /// Convert reader into [`FuturesBytesStream`] which implements [`futures_core::Stream`].
     ///
     /// # Inputs
     ///
@@ -695,6 +702,7 @@ impl Reader {
     /// }
     /// ```
     #[inline]
+    #[cfg(feature = "futures-compat")]
     pub async fn into_bytes_stream(
         self,
         range: impl Into<BytesRange>,
@@ -787,15 +795,16 @@ mod tests {
 
     #[tokio::test]
     async fn test_reader_with_prefetch() -> Result<()> {
+        use std::pin::Pin;
         use std::sync::atomic::{AtomicUsize, Ordering};
-
-        use futures::FutureExt;
+        use std::task::{Context, Waker};
 
         struct EagerExecutor(Arc<AtomicUsize>);
 
         impl Execute for EagerExecutor {
-            fn execute(&self, future: BoxedStaticFuture<()>) {
-                assert!(future.now_or_never().is_some());
+            fn execute(&self, mut future: BoxedStaticFuture<()>) {
+                let mut cx = Context::from_waker(Waker::noop());
+                assert!(Pin::new(&mut future).poll(&mut cx).is_ready());
                 self.0.fetch_add(1, Ordering::Relaxed);
             }
         }
@@ -1069,6 +1078,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(feature = "futures-compat")]
     #[tokio::test]
     async fn test_reader_into_futures_async_read_suffix() -> Result<()> {
         let op = Operator::via_iter(services::MEMORY_SCHEME, [])?;

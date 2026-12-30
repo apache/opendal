@@ -26,10 +26,10 @@ use std::task::ready;
 
 use bytes::Buf;
 use bytes::Bytes;
-use futures::AsyncBufRead;
-use futures::AsyncRead;
-use futures::AsyncSeek;
-use futures::StreamExt;
+use futures_io::AsyncBufRead;
+use futures_io::AsyncRead;
+use futures_io::AsyncSeek;
+use neostream::Stream as _;
 
 use crate::raw::*;
 use crate::*;
@@ -193,7 +193,7 @@ impl FuturesAsyncReader {
         }
 
         loop {
-            let mut next = ready!(self.stream.poll_next_unpin(cx));
+            let mut next = ready!(Pin::new(&mut self.stream).poll_next(cx));
             if let Some(suffix) = &mut self.suffix {
                 if let Some(length) = self.stream.suffix_length() {
                     suffix.length = Some(suffix.offset + length);
@@ -252,8 +252,20 @@ impl FuturesAsyncReader {
         }
     }
 
+    #[cfg(feature = "blocking")]
+    pub(crate) async fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        self.merge_read_to_end_parts();
+        while !self.buf.has_remaining() {
+            match self.next_buffer().await? {
+                Some(buf) => self.buf = buf,
+                None => return Ok(&[]),
+            }
+        }
+        Ok(self.buf.chunk())
+    }
+
     async fn next_buffer(&mut self) -> io::Result<Option<Buffer>> {
-        futures::future::poll_fn(|cx| self.poll_next_buffer(cx)).await
+        std::future::poll_fn(|cx| self.poll_next_buffer(cx)).await
     }
 
     /// Take all unread bytes, including chunks staged by an interrupted

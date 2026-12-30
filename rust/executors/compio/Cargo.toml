@@ -38,8 +38,11 @@ log = { workspace = true }
 opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-futures = { workspace = true, features = ["executor"] }
+futures = { workspace = true, features = ["alloc", "async-await", "executor"] }
 http = { workspace = true }
+opendal-core = { path = "../../core", version = "0.60.0", default-features = false, features = [
+  "futures-compat",
+] }
 opendal-layer-retry = { path = "../../layers/retry", version = "0.60.0" }
 opendal-layer-timeout = { path = "../../layers/timeout", version = "0.60.0" }
 opendal-layer-tracing = { path = "../../layers/tracing", version = "0.60.0" }

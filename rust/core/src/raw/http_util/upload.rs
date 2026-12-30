@@ -18,11 +18,45 @@
 use crate::raw::MaybeSend;
 use crate::raw::oio::ReadStream;
 use crate::{Buffer, Error, ErrorKind, HttpBody, HttpTransporter, Reader, Result};
-use futures::{Stream, StreamExt, stream};
 use http::{Request, Response, StatusCode, Uri};
+use neostream::{Stream, StreamExt, from_iter, poll_fn};
 use std::ops::Range;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::task::Poll;
 use url::Url;
+
+fn try_unfold<S, T, F>(initial: S, mut step: impl FnMut(S) -> F) -> impl Stream<Item = Result<T>>
+where
+    F: Future<Output = Result<Option<(T, S)>>>,
+{
+    enum State<S, F> {
+        Idle(S),
+        Running(Pin<Box<F>>),
+        Done,
+    }
+
+    let mut state = State::Idle(initial);
+    poll_fn(move |cx| {
+        let mut future = match std::mem::replace(&mut state, State::Done) {
+            State::Idle(input) => Box::pin(step(input)),
+            State::Running(future) => future,
+            State::Done => return Poll::Ready(None),
+        };
+        match future.as_mut().poll(cx) {
+            Poll::Pending => {
+                state = State::Running(future);
+                Poll::Pending
+            }
+            Poll::Ready(Ok(Some((item, next)))) => {
+                state = State::Idle(next);
+                Poll::Ready(Some(Ok(item)))
+            }
+            Poll::Ready(Ok(None)) => Poll::Ready(None),
+            Poll::Ready(Err(err)) => Poll::Ready(Some(Err(err))),
+        }
+    })
+}
 
 // A BufferStream may own a Send-only read future. HttpBody is also Sync,
 // but polling always has exclusive access and never needs to lock.
@@ -31,8 +65,8 @@ fn upload_body(
     size: Option<u64>,
 ) -> HttpBody {
     let mut stream = Mutex::new(Box::pin(stream));
-    HttpBody::new(
-        stream::poll_fn(move |cx| stream.get_mut().unwrap().as_mut().poll_next(cx)),
+    HttpBody::from_stream(
+        poll_fn(move |cx| stream.get_mut().unwrap().as_mut().poll_next(cx)),
         size,
     )
 }
@@ -51,7 +85,7 @@ pub fn map_upload_stream<R: ReadStream + 'static>(
         };
 
         upload_body(
-            stream::try_unfold(map(body), |mut reader| async move {
+            try_unfold(map(body), |mut reader| async move {
                 let buf = reader.read().await?;
                 Ok((!buf.is_empty()).then_some((buf, reader)))
             }),
@@ -68,7 +102,7 @@ async fn source_body(
     state: Arc<Mutex<Result<bool>>>,
 ) -> Result<HttpBody> {
     if size == 0 {
-        Ok(HttpBody::new(stream::empty(), Some(0)))
+        Ok(HttpBody::from_stream(from_iter([]), Some(0)))
     } else {
         let mut reader = reader;
         let map = reader.upload_map.take();
@@ -80,7 +114,7 @@ async fn source_body(
             input = map(input);
         }
 
-        let chunks = stream::try_unfold((input, size), |(mut input, remaining)| async move {
+        let chunks = try_unfold((input, size), |(mut input, remaining)| async move {
             if remaining == 0 {
                 return Ok(None);
             }
@@ -189,12 +223,15 @@ mod tests {
     impl oio::StreamRead for Source {
         async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
             assert_eq!(range, BytesRange::from(7..13));
-            let chunks = stream::iter([
+            let chunks = neostream::from_iter([
                 Ok(Buffer::from("abc")),
                 Ok(Buffer::from("def")),
                 Err(Error::new(self.0, "source verification")),
             ]);
-            Ok((RpRead::default(), Box::new(HttpBody::new(chunks, Some(6)))))
+            Ok((
+                RpRead::default(),
+                Box::new(HttpBody::from_stream(chunks, Some(6))),
+            ))
         }
     }
     struct Transport;

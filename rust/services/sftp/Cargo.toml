@@ -48,6 +48,7 @@ url = { workspace = true }
 
 [dev-dependencies]
 anyhow = "1.0"
+futures = { workspace = true, features = ["async-await"] }
 tempfile = "3"
 tokio = { workspace = true, features = [
   "macros",

@@ -38,7 +38,6 @@ use bytes::Buf;
 use bytes::BufMut;
 use bytes::Bytes;
 use bytes::BytesMut;
-use futures::Stream;
 
 use crate::*;
 
@@ -53,7 +52,7 @@ use crate::*;
 ///
 /// ## Features
 ///
-/// - [`Buffer`] can be used as [`Buf`], [`Iterator`], [`Stream`] directly.
+/// - [`Buffer`] can be used as [`Buf`], [`Iterator`], [`neostream::Stream`] directly.
 /// - [`Buffer`] is cheap to clone like [`Bytes`], only update reference count, no allocation.
 /// - Convert [`Buffer`] to [`IoSlice`] for vectored writes.
 ///
@@ -92,11 +91,11 @@ use crate::*;
 ///
 /// ```rust
 /// use bytes::Bytes;
-/// use futures::TryStreamExt;
+/// use neostream::TryStreamExt;
 /// use opendal_core::Buffer;
 ///
-/// async fn test(mut buf: Buffer) -> Vec<Bytes> {
-///     buf.into_iter().try_collect().await.unwrap()
+/// async fn test(buf: Buffer) -> Vec<Bytes> {
+///     buf.try_collect().await.unwrap()
 /// }
 /// ```
 ///
@@ -325,7 +324,7 @@ impl Buffer {
     ///
     /// This operation is zero copy if the underlying bytes are contiguous.
     /// Otherwise, it will copy all bytes into one single [`Bytes`].
-    /// Please use API from [`Buf`], [`Iterator`] or [`Stream`] whenever possible.
+    /// Please use API from [`Buf`], [`Iterator`] or [`neostream::Stream`] whenever possible.
     #[inline]
     pub fn to_bytes(&self) -> Bytes {
         match &self.0 {
@@ -356,7 +355,7 @@ impl Buffer {
     /// Combine all bytes together into one single [`Vec<u8>`].
     ///
     /// This operation is not zero copy, it will copy all bytes into one single [`Vec<u8>`].
-    /// Please use API from [`Buf`], [`Iterator`] or [`Stream`] whenever possible.
+    /// Please use API from [`Buf`], [`Iterator`] or [`neostream::Stream`] whenever possible.
     #[inline]
     pub fn to_vec(&self) -> Vec<u8> {
         match &self.0 {
@@ -731,7 +730,20 @@ impl Iterator for Buffer {
     }
 }
 
-impl Stream for Buffer {
+#[cfg(feature = "futures-compat")]
+impl futures_core::Stream for Buffer {
+    type Item = Result<Bytes, Infallible>;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        neostream::Stream::poll_next(self, cx)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        Iterator::size_hint(self)
+    }
+}
+
+impl neostream::Stream for Buffer {
     type Item = Result<Bytes, Infallible>;
 
     fn poll_next(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<Self::Item>> {

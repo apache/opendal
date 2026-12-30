@@ -205,14 +205,14 @@ mod tests {
     impl HttpTransport for DummyTransport {
         #[cfg(not(target_arch = "wasm32"))]
         async fn fetch(&self, _req: Request<Buffer>) -> Result<Response<HttpBody>> {
-            let stream = futures::stream::iter(vec![Ok(Buffer::new())]);
-            Ok(Response::new(HttpBody::new(stream, Some(0))))
+            let stream = neostream::from_iter(vec![Ok(Buffer::new())]);
+            Ok(Response::new(HttpBody::from_stream(stream, Some(0))))
         }
 
         #[cfg(target_arch = "wasm32")]
         async fn fetch(&self, _req: Request<Buffer>) -> Result<Response<HttpBody>> {
-            let stream = futures::stream::iter(vec![Ok(Buffer::new())]);
-            Ok(Response::new(HttpBody::new(stream, Some(0))))
+            let stream = neostream::from_iter(vec![Ok(Buffer::new())]);
+            Ok(Response::new(HttpBody::from_stream(stream, Some(0))))
         }
     }
 
@@ -222,15 +222,15 @@ mod tests {
         #[cfg(not(target_arch = "wasm32"))]
         async fn fetch(&self, _req: Request<Buffer>) -> Result<Response<HttpBody>> {
             let _ = self.0;
-            let stream = futures::stream::iter(vec![Ok(Buffer::new())]);
-            Ok(Response::new(HttpBody::new(stream, Some(0))))
+            let stream = neostream::from_iter(vec![Ok(Buffer::new())]);
+            Ok(Response::new(HttpBody::from_stream(stream, Some(0))))
         }
 
         #[cfg(target_arch = "wasm32")]
         async fn fetch(&self, _req: Request<Buffer>) -> Result<Response<HttpBody>> {
             let _ = self.0;
-            let stream = futures::stream::iter(vec![Ok(Buffer::new())]);
-            Ok(Response::new(HttpBody::new(stream, Some(0))))
+            let stream = neostream::from_iter(vec![Ok(Buffer::new())]);
+            Ok(Response::new(HttpBody::from_stream(stream, Some(0))))
         }
     }
 
@@ -386,8 +386,8 @@ mod tests {
 
                 let body = Buffer::from("ok");
                 let size = body.len() as u64;
-                let stream = futures::stream::iter(vec![Ok(body)]);
-                Ok(Response::new(HttpBody::new(stream, Some(size))))
+                let stream = neostream::from_iter(vec![Ok(body)]);
+                Ok(Response::new(HttpBody::from_stream(stream, Some(size))))
             }
         }
 

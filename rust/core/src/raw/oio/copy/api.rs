@@ -210,9 +210,9 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
     use std::sync::atomic::Ordering;
     use std::task::Context;
+    use std::task::Waker;
 
-    use futures::channel::oneshot;
-    use futures::task::noop_waker;
+    use tokio::sync::oneshot;
 
     use super::*;
 
@@ -267,8 +267,7 @@ mod tests {
 
         {
             let mut close_fut = pin!(copier.close());
-            let waker = noop_waker();
-            let mut cx = Context::from_waker(&waker);
+            let mut cx = Context::from_waker(Waker::noop());
             assert!(close_fut.as_mut().poll(&mut cx).is_pending());
         }
 
@@ -311,8 +310,7 @@ mod tests {
 
         for _ in 0..2 {
             let mut close_fut = pin!(copier.close());
-            let waker = noop_waker();
-            let mut cx = Context::from_waker(&waker);
+            let mut cx = Context::from_waker(Waker::noop());
             assert!(close_fut.as_mut().poll(&mut cx).is_pending());
         }
         assert_eq!(builds.load(Ordering::Relaxed), 1);
@@ -356,8 +354,7 @@ mod tests {
         loop {
             let res = {
                 let mut next_fut = pin!(copier.next());
-                let waker = noop_waker();
-                let mut cx = Context::from_waker(&waker);
+                let mut cx = Context::from_waker(Waker::noop());
                 match next_fut.as_mut().poll(&mut cx) {
                     std::task::Poll::Ready(res) => res,
                     std::task::Poll::Pending => {
@@ -395,14 +392,13 @@ mod tests {
 
         {
             let mut close_fut = pin!(copier.close());
-            let waker = noop_waker();
-            let mut cx = Context::from_waker(&waker);
+            let mut cx = Context::from_waker(Waker::noop());
             assert!(close_fut.as_mut().poll(&mut cx).is_pending());
         }
 
-        assert!(!tx.is_canceled());
+        assert!(!tx.is_closed());
         copier.abort().await.unwrap();
-        assert!(tx.is_canceled());
+        assert!(tx.is_closed());
 
         let err = copier.close().await.unwrap_err();
         assert_eq!(err.kind(), ErrorKind::Unexpected);

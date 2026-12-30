@@ -19,11 +19,10 @@ use std::collections::{HashSet, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::task::{Context, Poll, ready};
+use std::task::{Context, Poll, Waker, ready};
 
-use futures::lock::Mutex;
-use futures::stream::FuturesUnordered;
-use futures::{FutureExt, StreamExt};
+use asyncband::mutex::Mutex;
+use neostream::{FutureSet, Stream, StreamExt};
 
 use crate::raw::oio::Delete;
 use crate::raw::{OpDelete, Service, Servicer, oio};
@@ -37,7 +36,7 @@ pub(super) struct ConcurrentDeleter {
     concurrent: usize,
     batch_size: usize,
     pending: HashSet<DeleteEntry>,
-    running: FuturesUnordered<RunningDelete>,
+    running: FutureSet<RunningDelete>,
     failed: VecDeque<SharedDeleteTask>,
     closing: Option<CloseProgress>,
 }
@@ -63,7 +62,7 @@ impl ConcurrentDeleter {
             concurrent,
             batch_size,
             pending: HashSet::new(),
-            running: FuturesUnordered::new(),
+            running: FutureSet::new(),
             failed: VecDeque::new(),
             closing: None,
         }
@@ -125,14 +124,13 @@ impl oio::Delete for ConcurrentDeleter {
             self.close().await?;
         }
         if self.running.len() == self.concurrent {
-            let completed = self
-                .running
-                .next()
+            let completed = StreamExt::next(&mut self.running)
                 .await
                 .expect("all task slots are occupied");
             self.complete(completed)?;
         }
-        while let Some(Some(completed)) = self.running.next().now_or_never() {
+        let mut cx = Context::from_waker(Waker::noop());
+        while let Poll::Ready(Some(completed)) = Pin::new(&mut self.running).poll_next(&mut cx) {
             self.complete(completed)?;
         }
 
@@ -176,7 +174,7 @@ impl oio::Delete for ConcurrentDeleter {
                     progress.error.get_or_insert(error);
                 }
             }
-            let Some(completed) = self.running.next().await else {
+            let Some(completed) = StreamExt::next(&mut self.running).await else {
                 break;
             };
             if let Err(error) = self.complete(completed) {

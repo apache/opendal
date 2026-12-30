@@ -35,7 +35,9 @@ all-features = true
 fastrace = { version = "0.7.18" }
 futures = { workspace = true }
 http = { workspace = true }
-opendal-core = { path = "../../core", version = "0.60.0", default-features = false }
+opendal-core = { path = "../../core", version = "0.60.0", default-features = false, features = [
+  "futures-compat",
+] }
 
 [dev-dependencies]
 anyhow = "1.0"

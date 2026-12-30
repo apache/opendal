@@ -299,7 +299,6 @@ impl Operator {
     ///
     /// ```
     /// # use anyhow::Result;
-    /// # use futures::io;
     /// use opendal_core::blocking;
     /// # use opendal_core::blocking::Operator;
     /// use opendal_core::ErrorKind;
@@ -385,7 +384,6 @@ impl Operator {
     /// # use opendal_core::Result;
     /// use opendal_core::blocking;
     /// # use opendal_core::blocking::Operator;
-    /// # use futures::TryStreamExt;
     /// # fn test(op: blocking::Operator) -> Result<()> {
     /// op.create_dir("path/to/dir/")?;
     /// # Ok(())
@@ -436,7 +434,6 @@ impl Operator {
     /// # use opendal_core::Result;
     /// use opendal_core::blocking;
     /// # use opendal_core::blocking::Operator;
-    /// # use futures::TryStreamExt;
     /// # fn test(op: blocking::Operator) -> Result<()> {
     /// let r = op.reader("path/to/file")?;
     /// # Ok(())
@@ -470,8 +467,6 @@ impl Operator {
     /// ```no_run
     /// # use opendal_core::Result;
     /// # use opendal_core::blocking::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     /// use opendal_core::blocking;
     ///
@@ -516,8 +511,6 @@ impl Operator {
     /// # use opendal_core::Result;
     /// # use opendal_core::blocking;
     /// # use opendal_core::blocking::Operator;
-    /// # use futures::StreamExt;
-    /// # use futures::SinkExt;
     /// use bytes::Bytes;
     ///
     /// # fn test(op: blocking::Operator) -> Result<()> {
@@ -746,7 +739,6 @@ impl Operator {
     ///
     /// ```no_run
     /// # use anyhow::Result;
-    /// # use futures::io;
     /// use opendal_core::blocking;
     /// # use opendal_core::blocking::Operator;
     /// # fn test(op: blocking::Operator) -> Result<()> {
@@ -922,8 +914,6 @@ impl Operator {
     ///
     /// ```no_run
     /// # use anyhow::Result;
-    /// # use futures::io;
-    /// use futures::TryStreamExt;
     /// use opendal_core::blocking;
     /// use opendal_core::blocking::Operator;
     /// use opendal_core::EntryMode;

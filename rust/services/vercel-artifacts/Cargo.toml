@@ -48,6 +48,9 @@ tokio = { workspace = true }
 [dev-dependencies]
 anyhow = { version = "1.0.100", features = ["std"] }
 futures = { workspace = true }
+opendal-core = { path = "../../core", version = "0.60.0", default-features = false, features = [
+  "futures-compat",
+] }
 tokio = { workspace = true, features = [
   "fs",
   "macros",

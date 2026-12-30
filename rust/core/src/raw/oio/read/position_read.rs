@@ -15,10 +15,10 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::future::Future;
 use std::sync::Arc;
 
 use asyncband::once::OnceCell;
-use futures::Future;
 
 use crate::raw::*;
 use crate::*;

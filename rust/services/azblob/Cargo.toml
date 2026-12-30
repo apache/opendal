@@ -55,6 +55,7 @@ reqsign-command-execute-tokio = { version = "4.0.0", default-features = false }
 [dev-dependencies]
 futures = { workspace = true }
 opendal-core = { path = "../../core", version = "0.60.0", default-features = false, features = [
+  "futures-compat",
   "reqsign-rustcrypto",
 ] }
 opendal-executor-tokio = { path = "../../executors/tokio", version = "0.60.0" }

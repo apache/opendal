@@ -47,4 +47,7 @@ url = { workspace = true }
 
 [dev-dependencies]
 futures = { workspace = true }
+opendal-core = { path = "../../core", version = "0.60.0", default-features = false, features = [
+  "futures-compat",
+] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

@@ -15,11 +15,9 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::future::Future;
 use std::sync::Arc;
 
-use futures::Future;
-use futures::FutureExt;
-use futures::select;
 use uuid::Uuid;
 
 use crate::raw::*;
@@ -148,25 +146,16 @@ impl<W: BlockWrite> BlockWriter<W> {
                         input.bytes.len() as u64,
                         input.bytes.clone(),
                     );
-                    match input.executor.timeout() {
-                        None => {
-                            let result = fut.await;
-                            (input, result)
-                        }
-                        Some(timeout) => {
-                            let result = select! {
-                                result = fut.fuse() => {
-                                    result
-                                }
-                                _ = timeout.fuse() => {
-                                      Err(Error::new(
-                                            ErrorKind::Unexpected, "write block timeout")
-                                                .set_temporary())
-                                }
-                            };
-                            (input, result)
-                        }
-                    }
+                    let result = match input.executor.timeout() {
+                        None => fut.await,
+                        Some(timeout) => crate::raw::race_timeout(fut, timeout)
+                            .await
+                            .unwrap_or_else(|| {
+                                Err(Error::new(ErrorKind::Unexpected, "write block timeout")
+                                    .set_temporary())
+                            }),
+                    };
+                    (input, result)
                 })
             }),
         }

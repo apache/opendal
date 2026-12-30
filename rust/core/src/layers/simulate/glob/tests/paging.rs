@@ -16,13 +16,21 @@
 // under the License.
 
 use std::pin::pin;
+use std::task::{Context, Poll, Waker};
 
-use futures::FutureExt;
-use futures::channel::{mpsc, oneshot};
+use neostream::TryStreamExt;
+use tokio::sync::{mpsc, oneshot};
 
 use super::*;
 
 type Request = (String, oneshot::Sender<()>);
+
+fn poll_once<F: Future>(future: F) -> Option<F::Output> {
+    match pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(value) => Some(value),
+        Poll::Pending => None,
+    }
+}
 
 #[derive(Clone, Debug)]
 pub(super) struct FixturePages {
@@ -61,7 +69,7 @@ impl oio::PageList for Pages {
             let (release, wait) = oneshot::channel();
             self.fixture
                 .requests
-                .unbounded_send((self.path.clone(), release))
+                .send((self.path.clone(), release))
                 .unwrap();
             wait.await.unwrap();
         }
@@ -77,7 +85,7 @@ fn operator(
     split: Option<(&'static str, usize)>,
     hold_children: bool,
 ) -> (Operator, mpsc::UnboundedReceiver<Request>) {
-    let (requests, receiver) = mpsc::unbounded();
+    let (requests, receiver) = mpsc::unbounded_channel();
     let fixture = ListFixture {
         pages: Some(FixturePages {
             requests,
@@ -97,13 +105,13 @@ async fn glob_descends_before_listing_siblings() -> Result<()> {
     let (op, mut requests) = operator(&paths, None, true);
     let mut list = pin!(op.list_with("/").glob("*/*/*.jpg").into_future());
     for expected in ["a/", "a/1/", "a/2/", "b/"] {
-        assert!(futures::poll!(list.as_mut()).is_pending());
+        assert!(poll_once(list.as_mut()).is_none());
         let (path, release) = requests.try_recv().unwrap();
         assert_eq!(path, expected);
         assert!(requests.try_recv().is_err());
         release.send(()).unwrap();
     }
-    let entries = list.now_or_never().unwrap()?;
+    let entries = poll_once(list).unwrap()?;
     assert_eq!(
         entries.iter().map(Entry::path).collect::<Vec<_>>(),
         ["a/1/file.jpg", "a/2/file.jpg"]
@@ -123,10 +131,7 @@ async fn glob_yields_first_match_before_requesting_next_page() -> Result<()> {
     ] {
         let (op, mut requests) = operator(paths, Some((directory, 1)), false);
         let mut lister = op.lister_with("/").glob(pattern).await?;
-        let first = lister
-            .try_next()
-            .now_or_never()
-            .expect("first match is ready")?;
+        let first = poll_once(lister.try_next()).expect("first match is ready")?;
         assert_eq!(first.unwrap().path(), paths[paths.len() - 2]);
         assert!(
             requests.try_recv().is_err(),
@@ -134,7 +139,7 @@ async fn glob_yields_first_match_before_requesting_next_page() -> Result<()> {
         );
 
         let mut next = pin!(lister.try_next());
-        assert!(futures::poll!(next.as_mut()).is_pending());
+        assert!(poll_once(next.as_mut()).is_none());
         let (path, release) = requests.try_recv().unwrap();
         assert_eq!(path, directory);
         release.send(()).unwrap();
@@ -150,22 +155,22 @@ async fn glob_leaves_the_parent_page_unrequested_while_descending() -> Result<()
         let mut lister = op.lister_with("/").glob("*/*.jpg").await?;
         {
             let mut first = pin!(lister.try_next());
-            assert!(futures::poll!(first.as_mut()).is_pending());
+            assert!(poll_once(first.as_mut()).is_none());
             let (path, release) = requests.try_recv().unwrap();
             assert_eq!(path, "a/");
             release.send(()).unwrap();
-            assert_eq!(first.now_or_never().unwrap()?.unwrap().path(), "a/file.jpg");
+            assert_eq!(poll_once(first).unwrap()?.unwrap().path(), "a/file.jpg");
         }
         assert!(requests.try_recv().is_err());
         if finish {
             let mut rest = pin!(lister.try_next());
             for expected in ["b/", "/", "c/"] {
-                assert!(futures::poll!(rest.as_mut()).is_pending());
+                assert!(poll_once(rest.as_mut()).is_none());
                 let (path, release) = requests.try_recv().unwrap();
                 assert_eq!(path, expected);
                 release.send(()).unwrap();
             }
-            assert!(rest.now_or_never().unwrap()?.is_none());
+            assert!(poll_once(rest).unwrap()?.is_none());
         } else {
             drop(lister);
             assert!(requests.try_recv().is_err());

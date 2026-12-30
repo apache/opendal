@@ -15,10 +15,11 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::future::poll_fn;
 use std::io;
+use std::pin::Pin;
 
 use bytes::Bytes;
-use futures::StreamExt;
 
 use crate::*;
 
@@ -56,7 +57,9 @@ impl Iterator for StdBytesIterator {
             .into()));
         };
 
-        self.handle.block_on(inner.next())
+        self.handle.block_on(poll_fn(|cx| {
+            futures_core::Stream::poll_next(Pin::new(&mut *inner), cx)
+        }))
     }
 }
 

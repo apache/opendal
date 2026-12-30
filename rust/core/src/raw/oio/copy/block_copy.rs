@@ -18,8 +18,6 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use futures::FutureExt;
-use futures::select;
 use uuid::Uuid;
 
 use crate::raw::*;
@@ -136,30 +134,20 @@ impl<C: BlockCopy> BlockCopier<C> {
                     let fut = input.copier.copy_block(input.block_id, input.range);
 
                     let result = match input.executor.timeout() {
-                        None => fut.await.map(|_| CopiedBlock {
-                            block_id: input.block_id,
-                            block_number: input.block_number,
-                            size,
-                        }),
-                        Some(timeout) => {
-                            select! {
-                                result = fut.fuse() => {
-                                    result.map(|_| CopiedBlock {
-                                        block_id: input.block_id,
-                                        block_number: input.block_number,
-                                        size,
-                                    })
-                                }
-                                _ = timeout.fuse() => {
-                                    Err(Error::new(
-                                        ErrorKind::Unexpected, "copy block timeout")
-                                            .with_context("block_id", input.block_id.to_string())
-                                            .set_temporary())
-                                }
-                            }
-                        }
-                    };
-
+                        None => fut.await,
+                        Some(timeout) => crate::raw::race_timeout(fut, timeout)
+                            .await
+                            .unwrap_or_else(|| {
+                                Err(Error::new(ErrorKind::Unexpected, "copy block timeout")
+                                    .with_context("block_id", input.block_id.to_string())
+                                    .set_temporary())
+                            }),
+                    }
+                    .map(|_| CopiedBlock {
+                        block_id: input.block_id,
+                        block_number: input.block_number,
+                        size,
+                    });
                     (input, result)
                 })
             }),

@@ -20,8 +20,6 @@ use std::task::Context;
 use std::task::Poll;
 use std::task::ready;
 
-use futures::Stream;
-
 use crate::raw::*;
 use crate::*;
 
@@ -93,12 +91,16 @@ impl Lister {
             resumable,
         }
     }
-}
 
-impl Stream for Lister {
-    type Item = Result<Entry>;
+    /// Return the next entry, or `None` once listing completes or fails.
+    pub async fn next(&mut self) -> Option<Result<Entry>> {
+        std::future::poll_fn(|cx| Pin::new(&mut *self).poll_next_entry(cx)).await
+    }
 
-    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+    fn poll_next_entry(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Entry>>> {
         self.state = match std::mem::replace(&mut self.state, State::Failed) {
             State::Idle(mut lister) => State::Next(Box::pin(async move {
                 let entry = lister.next_dyn().await;
@@ -130,6 +132,23 @@ impl Stream for Lister {
     }
 }
 
+impl neostream::Stream for Lister {
+    type Item = Result<Entry>;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.poll_next_entry(cx)
+    }
+}
+
+#[cfg(feature = "futures-compat")]
+impl futures_core::Stream for Lister {
+    type Item = Result<Entry>;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.poll_next_entry(cx)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::error::Error as _;
@@ -138,7 +157,7 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use futures::{StreamExt, channel::oneshot};
+    use tokio::sync::oneshot;
 
     use super::*;
 
@@ -179,7 +198,11 @@ mod tests {
 
         {
             let mut next = pin!(lister.next());
-            assert!(futures::poll!(&mut next).is_pending());
+            assert!(
+                next.as_mut()
+                    .poll(&mut Context::from_waker(std::task::Waker::noop()))
+                    .is_pending()
+            );
         }
         assert!(!dropped.load(Ordering::Relaxed));
         assert_eq!(

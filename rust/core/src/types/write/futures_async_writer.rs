@@ -22,8 +22,8 @@ use std::task::Context;
 use std::task::Poll;
 use std::task::ready;
 
-use futures::AsyncWrite;
-use futures::SinkExt;
+use futures_io::AsyncWrite;
+use futures_sink::Sink as _;
 
 use crate::raw::*;
 use crate::*;
@@ -102,11 +102,11 @@ impl AsyncWrite for FuturesAsyncWriter {
                 return Poll::Ready(Ok(n));
             }
 
-            ready!(this.sink.poll_ready_unpin(cx)).map_err(format_std_io_error)?;
+            ready!(Pin::new(&mut this.sink).poll_ready(cx)).map_err(format_std_io_error)?;
 
             let bs = this.buf.get().expect("frozen buffer must be valid");
-            this.sink
-                .start_send_unpin(Buffer::from(bs))
+            Pin::new(&mut this.sink)
+                .start_send(Buffer::from(bs))
                 .map_err(format_std_io_error)?;
             this.buf.clean();
         }
@@ -119,12 +119,14 @@ impl AsyncWrite for FuturesAsyncWriter {
             // Make sure buf has been frozen.
             this.buf.freeze();
             let Some(bs) = this.buf.get() else {
-                return this.sink.poll_flush_unpin(cx).map_err(format_std_io_error);
+                return Pin::new(&mut this.sink)
+                    .poll_flush(cx)
+                    .map_err(format_std_io_error);
             };
 
-            ready!(this.sink.poll_ready_unpin(cx)).map_err(format_std_io_error)?;
-            this.sink
-                .start_send_unpin(Buffer::from(bs))
+            ready!(Pin::new(&mut this.sink).poll_ready(cx)).map_err(format_std_io_error)?;
+            Pin::new(&mut this.sink)
+                .start_send(Buffer::from(bs))
                 .map_err(format_std_io_error)?;
             this.buf.clean();
         }
@@ -137,12 +139,14 @@ impl AsyncWrite for FuturesAsyncWriter {
             // Make sure buf has been frozen.
             this.buf.freeze();
             let Some(bs) = this.buf.get() else {
-                return this.sink.poll_close_unpin(cx).map_err(format_std_io_error);
+                return Pin::new(&mut this.sink)
+                    .poll_close(cx)
+                    .map_err(format_std_io_error);
             };
 
-            ready!(this.sink.poll_ready_unpin(cx)).map_err(format_std_io_error)?;
-            this.sink
-                .start_send_unpin(Buffer::from(bs))
+            ready!(Pin::new(&mut this.sink).poll_ready(cx)).map_err(format_std_io_error)?;
+            Pin::new(&mut this.sink)
+                .start_send(Buffer::from(bs))
                 .map_err(format_std_io_error)?;
             this.buf.clean();
         }

@@ -15,12 +15,12 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::future::Future;
 use std::mem;
 use std::ops::Deref;
 use std::ops::DerefMut;
 
 use bytes::Bytes;
-use futures::Future;
 
 use crate::raw::*;
 use crate::*;

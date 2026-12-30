@@ -15,7 +15,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use futures::Future;
+use std::future::Future;
 
 use crate::raw::oio::ReadStream;
 use crate::raw::*;

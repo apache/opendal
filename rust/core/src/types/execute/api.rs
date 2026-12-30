@@ -16,18 +16,18 @@
 // under the License.
 
 use std::future::Future;
+use std::future::poll_fn;
 use std::panic::AssertUnwindSafe;
+use std::panic::catch_unwind;
 use std::panic::resume_unwind;
 use std::pin::Pin;
+use std::pin::pin;
+use std::sync::Arc;
+use std::sync::Mutex;
 use std::task::Context;
 use std::task::Poll;
+use std::task::Waker;
 use std::time::Duration;
-
-use futures::FutureExt;
-use futures::channel::oneshot;
-use futures::future::Either;
-use futures::future::poll_fn;
-use futures::future::select;
 
 use crate::Error;
 use crate::ErrorKind;
@@ -80,7 +80,49 @@ impl Execute for () {
 
 /// The result of a background task. Dropping the handle cancels the task.
 pub(crate) struct Task<T> {
-    result: oneshot::Receiver<std::thread::Result<T>>,
+    state: Arc<Mutex<TaskState<T>>>,
+}
+
+// Waker callbacks and output destructors can re-enter this mutex. Clone wakers
+// before locking and move replaced values out to drop after unlocking.
+struct TaskState<T> {
+    result: Option<std::thread::Result<T>>,
+    receiver_waker: Option<Waker>,
+    sender_waker: Option<Waker>,
+    canceled: bool,
+    dropped: bool,
+}
+
+struct DropGuard<T>(Arc<Mutex<TaskState<T>>>);
+
+impl<T> Drop for DropGuard<T> {
+    fn drop(&mut self) {
+        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        state.dropped = true;
+        if state.result.is_none() {
+            let waker = state.receiver_waker.take();
+            drop(state);
+            if let Some(waker) = waker {
+                waker.wake();
+            }
+        }
+    }
+}
+
+struct CatchUnwind<F>(F);
+
+impl<F: Future> Future for CatchUnwind<F> {
+    type Output = std::thread::Result<F::Output>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        // SAFETY: The inner future stays pinned with the wrapper. We never move
+        // it out of the wrapper, including during unwinding or drop.
+        let fut = unsafe { self.map_unchecked_mut(|this| &mut this.0) };
+        match catch_unwind(AssertUnwindSafe(|| fut.poll(cx))) {
+            Ok(poll) => poll.map(Ok),
+            Err(panic) => Poll::Ready(Err(panic)),
+        }
+    }
 }
 
 impl<T: MaybeSend + 'static> Task<T> {
@@ -88,38 +130,107 @@ impl<T: MaybeSend + 'static> Task<T> {
     where
         F: Future<Output = T> + MaybeSend + 'static,
     {
-        let (mut sender, result) = oneshot::channel();
+        let state = Arc::new(Mutex::new(TaskState {
+            result: None,
+            receiver_waker: None,
+            sender_waker: None,
+            canceled: false,
+            dropped: false,
+        }));
+        // The executor can discard the task before its first poll.
+        let guard = DropGuard(state.clone());
         executor.try_execute(Box::pin(async move {
-            let canceled = poll_fn(|cx| sender.poll_canceled(cx));
-            let work = AssertUnwindSafe(f).catch_unwind();
-            futures::pin_mut!(canceled, work);
-            let outcome = match select(canceled, work).await {
-                Either::Left(_) => return,
-                Either::Right((outcome, _)) => outcome,
+            let shared = &guard.0;
+            let mut work = pin!(CatchUnwind(f));
+            let outcome = poll_fn(|cx| {
+                let waker = cx.waker().clone();
+                let old_waker = {
+                    let mut state = shared.lock().unwrap_or_else(|e| e.into_inner());
+                    if state.canceled {
+                        return Poll::Ready(None);
+                    }
+                    state.sender_waker.replace(waker)
+                };
+                drop(old_waker);
+                if let Poll::Ready(outcome) = work.as_mut().poll(cx) {
+                    return Poll::Ready(Some(outcome));
+                }
+                let state = shared.lock().unwrap_or_else(|e| e.into_inner());
+                if state.canceled {
+                    Poll::Ready(None)
+                } else {
+                    Poll::Pending
+                }
+            })
+            .await;
+
+            let Some(outcome) = outcome else {
+                return;
             };
-            let _ = sender.send(outcome);
+            let mut state = shared.lock().unwrap_or_else(|e| e.into_inner());
+            if state.canceled {
+                drop(state);
+                return;
+            }
+            state.result = Some(outcome);
+            let old_sender_waker = state.sender_waker.take();
+            let receiver_waker = state.receiver_waker.take();
+            drop(state);
+            drop(old_sender_waker);
+            if let Some(waker) = receiver_waker {
+                waker.wake();
+            }
         }))?;
-        Ok(Self { result })
+        Ok(Self { state })
     }
 }
 
 impl<T> Future for Task<T> {
     type Output = Result<T>;
 
-    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        Poll::Ready(match futures::ready!(self.result.poll_unpin(cx)) {
-            Ok(Ok(output)) => Ok(output),
-            Ok(Err(panic)) => resume_unwind(panic),
-            Err(_) => Err(Error::new(
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let waker = cx.waker().clone();
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(result) = state.result.take() {
+            drop(state);
+            return match result {
+                Ok(output) => Poll::Ready(Ok(output)),
+                Err(panic) => resume_unwind(panic),
+            };
+        }
+        if state.dropped {
+            return Poll::Ready(Err(Error::new(
                 ErrorKind::Unexpected,
                 "executor dropped a background task before it completed",
-            )),
-        })
+            )));
+        }
+        let old_waker = state.receiver_waker.replace(waker);
+        drop(state);
+        drop(old_waker);
+        Poll::Pending
+    }
+}
+
+impl<T> Drop for Task<T> {
+    fn drop(&mut self) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.canceled = true;
+        let receiver_waker = state.receiver_waker.take();
+        let unread = state.result.take();
+        let sender_waker = state.sender_waker.take();
+        drop(state);
+        drop(receiver_waker);
+        drop(unread);
+        if let Some(waker) = sender_waker {
+            waker.wake();
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use tokio::sync::oneshot;
+
     use super::*;
 
     struct AbandoningExecutor;
@@ -136,5 +247,67 @@ mod tests {
         let err = task.await.unwrap_err();
         assert_eq!(err.kind(), ErrorKind::Unexpected);
         assert!(err.to_string().contains("dropped a background task"));
+    }
+
+    #[tokio::test]
+    async fn dropping_task_cancels_pending_work() {
+        let (started, ready) = oneshot::channel();
+        let (mut tx, rx) = oneshot::channel::<()>();
+        let task = crate::test_executor()
+            .execute(async move {
+                started.send(()).unwrap();
+                rx.await.unwrap();
+            })
+            .unwrap();
+
+        ready.await.unwrap();
+        drop(task);
+        tokio::time::timeout(Duration::from_secs(5), tx.closed())
+            .await
+            .expect("the pending receiver should be dropped on cancellation");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn dropping_receiver_waker_can_drop_background_task() {
+        struct ExecutorWaker(Mutex<Option<BoxedStaticFuture<()>>>);
+
+        impl Execute for ExecutorWaker {
+            fn execute(&self, f: BoxedStaticFuture<()>) {
+                *self.0.lock().unwrap() = Some(f);
+            }
+        }
+
+        #[allow(clippy::manual_noop_waker)]
+        impl std::task::Wake for ExecutorWaker {
+            fn wake(self: Arc<Self>) {}
+        }
+
+        let executor = Arc::new(ExecutorWaker(Mutex::new(None)));
+        let mut task = Task::submit(executor.as_ref(), std::future::pending::<()>()).unwrap();
+        let state = task.state.clone();
+        let waker = Waker::from(executor);
+        let mut cx = Context::from_waker(&waker);
+        assert!(Pin::new(&mut task).poll(&mut cx).is_pending());
+        // Leave the stored waker as the sole owner of the queued future and its DropGuard.
+        drop(waker);
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            drop(task);
+            tx.send(()).unwrap();
+        });
+        rx.recv_timeout(Duration::from_secs(5))
+            .expect("dropping the task deadlocked");
+        assert!(state.lock().unwrap().dropped);
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "background task panicked")]
+    async fn awaiting_task_resumes_background_panic() {
+        let task = crate::test_executor()
+            .execute(async { panic!("background task panicked") })
+            .unwrap();
+        task.await.unwrap();
     }
 }

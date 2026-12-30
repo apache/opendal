@@ -15,9 +15,11 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::future::poll_fn;
 use std::io::Write;
+use std::pin::Pin;
 
-use futures::AsyncWriteExt;
+use futures_io::AsyncWrite;
 
 use crate::*;
 
@@ -72,7 +74,9 @@ impl StdWriter {
             return Err(Error::new(ErrorKind::Unexpected, "writer has been dropped").into());
         };
 
-        let result = self.handle.block_on(w.close());
+        let result = self
+            .handle
+            .block_on(poll_fn(|cx| Pin::new(&mut *w).poll_close(cx)));
         self.close_failed = result.is_err();
         result
     }
@@ -84,7 +88,9 @@ impl Write for StdWriter {
             return Err(Error::new(ErrorKind::Unexpected, "writer has been dropped").into());
         };
 
-        let written = self.handle.block_on(w.write(buf));
+        let written = self
+            .handle
+            .block_on(poll_fn(|cx| Pin::new(&mut *w).poll_write(cx, buf)));
         // An empty write transfers nothing, so it cannot prove the writer recovered.
         if !buf.is_empty() {
             self.has_error = written.is_err();
@@ -97,7 +103,9 @@ impl Write for StdWriter {
             return Err(Error::new(ErrorKind::Unexpected, "writer has been dropped").into());
         };
 
-        let flushed = self.handle.block_on(w.flush());
+        let flushed = self
+            .handle
+            .block_on(poll_fn(|cx| Pin::new(&mut *w).poll_flush(cx)));
         self.has_error = flushed.is_err();
         flushed
     }
@@ -122,7 +130,7 @@ impl Drop for StdWriter {
             // A writer that `close` already closed is skipped: closing a closed
             // writer returns an error instead of closing it again.
             if should_close && !v.is_closed() {
-                let _ = v.close().await;
+                let _ = poll_fn(|cx| Pin::new(&mut v).poll_close(cx)).await;
             }
 
             drop(v);

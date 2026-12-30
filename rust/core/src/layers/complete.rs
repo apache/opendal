@@ -710,6 +710,7 @@ impl oio::Write for CompleteWriter {
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
+    use std::task::{Context, Waker};
 
     use super::*;
     use crate::raw::oio::Copy as _;
@@ -1230,7 +1231,7 @@ mod tests {
     #[tokio::test]
     async fn prefix_listing_filters_before_stat() -> Result<()> {
         use crate::layers::SimulateLayer;
-        use futures::TryStreamExt;
+        use neostream::TryStreamExt;
 
         for (native_recursive, layer) in [
             (false, None),
@@ -1379,8 +1380,8 @@ mod tests {
         // 2. Dropping an in-flight next() future keeps "b" pending for retry.
         {
             let fut = oio::List::next(&mut lister);
-            futures::pin_mut!(fut);
-            assert!(futures::FutureExt::now_or_never(fut).is_none());
+            let mut cx = Context::from_waker(Waker::noop());
+            assert!(std::pin::pin!(fut).poll(&mut cx).is_pending());
         }
 
         let entry_b = oio::List::next(&mut lister)

@@ -18,7 +18,7 @@
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
-use futures::TryStreamExt;
+use neostream::TryStreamExt;
 
 use super::*;
 use crate::layers::SimulateLayer;

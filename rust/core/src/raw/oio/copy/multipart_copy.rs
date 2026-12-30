@@ -18,9 +18,6 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use futures::FutureExt;
-use futures::select;
-
 use crate::raw::oio::MultipartPart;
 use crate::raw::*;
 use crate::*;
@@ -150,23 +147,17 @@ impl<C: MultipartCopy> MultipartCopier<C> {
                             .copy_part(&input.upload_id, input.part_number, input.range);
 
                     let result = match input.executor.timeout() {
-                        None => fut.await.map(|part| CopiedPart { part, size }),
-                        Some(timeout) => {
-                            select! {
-                                result = fut.fuse() => {
-                                    result.map(|part| CopiedPart { part, size })
-                                }
-                                _ = timeout.fuse() => {
-                                    Err(Error::new(
-                                        ErrorKind::Unexpected, "copy part timeout")
-                                            .with_context("upload_id", input.upload_id.to_string())
-                                            .with_context("part_number", input.part_number.to_string())
-                                            .set_temporary())
-                                }
-                            }
-                        }
-                    };
-
+                        None => fut.await,
+                        Some(timeout) => crate::raw::race_timeout(fut, timeout)
+                            .await
+                            .unwrap_or_else(|| {
+                                Err(Error::new(ErrorKind::Unexpected, "copy part timeout")
+                                    .with_context("upload_id", input.upload_id.to_string())
+                                    .with_context("part_number", input.part_number.to_string())
+                                    .set_temporary())
+                            }),
+                    }
+                    .map(|part| CopiedPart { part, size });
                     (input, result)
                 })
             }),

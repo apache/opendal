@@ -21,8 +21,6 @@ use std::task::Poll;
 use std::task::ready;
 use std::{fmt, fmt::Formatter};
 
-use futures::Stream;
-
 use crate::raw::*;
 use crate::*;
 
@@ -252,12 +250,8 @@ impl Copier {
             }
         }
     }
-}
 
-impl Stream for Copier {
-    type Item = Result<usize>;
-
-    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+    fn poll_next_step(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Result<usize>>> {
         let this = self.get_mut();
         this.start_step();
 
@@ -275,6 +269,23 @@ impl Stream for Copier {
     }
 }
 
+impl neostream::Stream for Copier {
+    type Item = Result<usize>;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.poll_next_step(cx)
+    }
+}
+
+#[cfg(feature = "futures-compat")]
+impl futures_core::Stream for Copier {
+    type Item = Result<usize>;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.poll_next_step(cx)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
@@ -282,11 +293,14 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
     use std::sync::atomic::Ordering;
 
-    use futures::StreamExt;
-    use futures::TryStreamExt;
-    use futures::poll;
+    use neostream::StreamExt;
+    use neostream::TryStreamExt;
 
     use super::*;
+
+    fn poll_once<F: Future>(future: F) -> Poll<F::Output> {
+        std::pin::pin!(future).poll(&mut Context::from_waker(std::task::Waker::noop()))
+    }
 
     /// Content length returned by [`MockCopy::close`].
     const CLOSE_CONTENT_LENGTH: u64 = 42;
@@ -405,7 +419,7 @@ mod tests {
         // A completed stream stays completed: it returns `None` without driving
         // the inner copier or closing it again.
         assert!(matches!(
-            poll!(StreamExt::next(&mut copier)),
+            poll_once(StreamExt::next(&mut copier)),
             Poll::Ready(None)
         ));
         assert!(copier.next().await.unwrap().is_none());
@@ -437,7 +451,7 @@ mod tests {
         // A failed close terminates the copier instead of retrying it.
         assert!(copier.next().await.unwrap().is_none());
         assert!(matches!(
-            poll!(StreamExt::next(&mut copier)),
+            poll_once(StreamExt::next(&mut copier)),
             Poll::Ready(None)
         ));
         assert!(copier.close().await.is_err());
@@ -456,7 +470,7 @@ mod tests {
         });
 
         // Cancel the first poll while the `next` step is in flight.
-        assert!(poll!(StreamExt::next(&mut copier)).is_pending());
+        assert!(poll_once(StreamExt::next(&mut copier)).is_pending());
 
         // `abort` must reach the inner copier instead of returning early
         // because the in-flight step owns it.
@@ -466,7 +480,7 @@ mod tests {
         // The aborted copier is terminal.
         assert!(copier.next().await.unwrap().is_none());
         assert!(matches!(
-            poll!(StreamExt::next(&mut copier)),
+            poll_once(StreamExt::next(&mut copier)),
             Poll::Ready(None)
         ));
         assert!(copier.close().await.is_err());
@@ -501,7 +515,7 @@ mod tests {
             ..MockCopy::new(&calls, [Ok(Some(4)), Ok(None)])
         });
 
-        assert!(poll!(StreamExt::next(&mut copier)).is_pending());
+        assert!(poll_once(StreamExt::next(&mut copier)).is_pending());
 
         // `close` resumes the in-flight step, drives the copy to completion and
         // closes the inner copier.
@@ -519,7 +533,7 @@ mod tests {
             ..MockCopy::new(&calls, [Ok(Some(4)), Ok(None)])
         });
 
-        assert!(poll!(StreamExt::next(&mut copier)).is_pending());
+        assert!(poll_once(StreamExt::next(&mut copier)).is_pending());
 
         // `next` resumes the in-flight step instead of dropping its progress.
         assert_eq!(copier.next().await.unwrap(), Some(4));
@@ -539,7 +553,7 @@ mod tests {
         {
             // Cancel `next` itself while its step is in flight.
             let mut fut = std::pin::pin!(copier.next());
-            assert!(poll!(&mut fut).is_pending());
+            assert!(poll_once(&mut fut).is_pending());
         }
 
         // Canceled `next` calls keep the in-flight step resumable.

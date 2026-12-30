@@ -18,7 +18,7 @@
 import { runInNewContext } from "node:vm";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { memory, Operator, OperatorRegistry } from "@opendal/web";
+import { memory, OpenDALError, Operator, OperatorRegistry } from "@opendal/web";
 import { conformance, memoryRegistry, suffixConformance } from "./conformance.mjs";
 
 const invalid = { kind: "ConfigInvalid" };
@@ -354,4 +354,54 @@ test("bounded reads settle reader.closed after delivering the final chunk", asyn
   } finally {
     await op[Symbol.asyncDispose]();
   }
+});
+
+test("a failed write keeps its original error when abort also fails", async () => {
+  const instance = await memory.instantiate({});
+  const adapter = await instance.createAdapter("memory", [], fetch);
+  const original = new OpenDALError("PermissionDenied", "write", "commit denied");
+  let aborts = 0;
+  adapter.write = async () => ({
+    async write() {},
+    async close() {
+      throw original;
+    },
+    async abort() {
+      aborts++;
+      throw new Error("abort failed");
+    },
+  });
+  const op = new Operator(adapter, instance);
+  try {
+    await assert.rejects(
+      op.write("file", Uint8Array.of(1), { maxSingleWriteBytes: 1n }),
+      (error) => error === original,
+    );
+    assert.equal(aborts, 1);
+  } finally {
+    await op[Symbol.asyncDispose]();
+  }
+});
+
+test("a failed adapter open keeps its original error when disposal also fails", async () => {
+  const registry = new OperatorRegistry();
+  const original = new OpenDALError("ConfigInvalid", "load", "invalid options");
+  let disposals = 0;
+  registry.register({
+    ...memory,
+    async instantiate() {
+      return {
+        async createAdapter() {
+          throw original;
+        },
+        async [Symbol.asyncDispose]() {
+          disposals++;
+          throw new Error("disposal failed");
+        },
+      };
+    },
+  });
+
+  await assert.rejects(registry.load("memory"), (error) => error === original);
+  assert.equal(disposals, 1);
 });

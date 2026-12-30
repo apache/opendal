@@ -7777,6 +7777,7 @@ dependencies = [
  "log",
  "opendal-core",
  "opendal-executor-tokio",
+ "opendal-layer-retry",
  "rustix 1.1.7",
  "serde",
  "tempfile",

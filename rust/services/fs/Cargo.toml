@@ -52,5 +52,6 @@ xattr = "1"
 
 [dev-dependencies]
 opendal-executor-tokio = { path = "../../executors/tokio", version = "0.60.0" }
+opendal-layer-retry = { path = "../../layers/retry", version = "0.60.0" }
 tempfile = "3"
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

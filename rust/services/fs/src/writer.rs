@@ -18,6 +18,7 @@
 #[cfg(unix)]
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -127,6 +128,37 @@ impl oio::Write for FsLazyWriter {
                 writer.write(bs).await
             }
         }
+    }
+
+    async fn write_source(&mut self, reader: Reader, range: Range<u64>) -> Result<()> {
+        if range.start > range.end {
+            return Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "inverted write source range",
+            ));
+        }
+        // Raw callers must not bypass the factory's reader input checks.
+        if self.op.source().is_none() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "filesystem writer was not configured for reader input",
+            ));
+        }
+
+        self.open().await?;
+        let FsLazyState::Position {
+            writer,
+            file,
+            temp_path,
+            ..
+        } = self.inner.as_mut().expect("writer must be initialized")
+        else {
+            unreachable!("reader input cannot append");
+        };
+        if let Err(err) = file.drain_pending_sync().await {
+            return Err(cleanup_staged_file_on_permanent_error(temp_path.as_deref(), err).await);
+        }
+        writer.write_source(reader, range).await
     }
 
     async fn close(&mut self) -> Result<Metadata> {
@@ -1890,6 +1922,152 @@ mod tests {
             write_fut.await.unwrap();
             assert_eq!(std::fs::read(root.join("file")).unwrap(), replacement);
         });
+    }
+
+    #[tokio::test]
+    async fn test_write_source_ranges_and_conditions() -> Result<()> {
+        let root = tempfile::tempdir().unwrap();
+        let staging = root.path().join("staging");
+        let op = operator(root.path(), Some(&staging));
+        let ctx = op.base_context().with_executor(Executor::with(
+            opendal_executor_tokio::TokioExecutor::default(),
+        ));
+        let op = op.with_context(ctx);
+        let memory = Operator::new(services::Memory::default())?;
+        memory.write("input", "__abcdefghij__").await?;
+        let reader = memory.reader_with("input").chunk(2).await?;
+        let meta = op
+            .write_with("file", (reader.clone(), 2..12))
+            .chunk(3)
+            .concurrent(2)
+            .if_not_exists(true)
+            .await?;
+        assert_eq!(meta.content_length(), 10);
+        assert_eq!(
+            std::fs::read(root.path().join("file")).unwrap(),
+            b"abcdefghij"
+        );
+
+        let err = op
+            .write_with("file", (reader, 0..2))
+            .if_not_exists(true)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
+        let dst = operator(root.path(), None);
+        let meta = dst.write("copy", (op.reader("file").await?, 1..9)).await?;
+        assert_eq!(meta.content_length(), 8);
+        assert_eq!(
+            std::fs::read(root.path().join("copy")).unwrap(),
+            b"bcdefghi"
+        );
+
+        let meta = op
+            .write("empty", (op.reader("missing").await?, 0..0))
+            .await?;
+        assert_eq!(meta.content_length(), 0);
+        assert!(std::fs::read(root.path().join("empty")).unwrap().is_empty());
+        assert!(staging_is_empty(&staging));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_staged_write_retries_partial_source_range() -> Result<()> {
+        use opendal_layer_retry::{RetryEvent, RetryLayer};
+        use std::sync::atomic::AtomicUsize;
+
+        struct FailSecondRead {
+            inner: HttpBody,
+            reads: Arc<AtomicUsize>,
+        }
+
+        impl oio::ReadStream for FailSecondRead {
+            async fn read(&mut self) -> Result<Buffer> {
+                if self.reads.fetch_add(1, Ordering::Relaxed) == 1 {
+                    return Err(
+                        Error::new(ErrorKind::Unexpected, "source interrupted").set_temporary()
+                    );
+                }
+                oio::ReadStream::read(&mut self.inner).await
+            }
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let staging = root.path().join("staging");
+        let op = operator(root.path(), Some(&staging));
+        let ctx = op.base_context().with_executor(Executor::with(
+            opendal_executor_tokio::TokioExecutor::default(),
+        ));
+        let retries = Arc::new(AtomicUsize::new(0));
+        let observed = retries.clone();
+        let op = op.with_context(ctx).layer(
+            RetryLayer::new()
+                .with_min_delay(Duration::ZERO)
+                .with_max_times(1)
+                .with_notify(move |event: RetryEvent<'_>| {
+                    assert_eq!(event.err.message(), "source interrupted");
+                    observed.fetch_add(1, Ordering::Relaxed);
+                }),
+        );
+        let source = Operator::new(services::Memory::default())?;
+        source.write("input", "_abcdef").await?;
+        let reader = source.reader_with("input").chunk(3).await?;
+        let reads = Arc::new(AtomicUsize::new(0));
+        let reader = map_upload_stream(reader, move |inner| FailSecondRead {
+            inner,
+            reads: reads.clone(),
+        });
+
+        let meta = op.write("out", (reader, 1..7)).await?;
+        assert_eq!(retries.load(Ordering::Relaxed), 1);
+        assert_eq!(meta.content_length(), 6);
+        assert_eq!(std::fs::read(root.path().join("out")).unwrap(), b"abcdef");
+        assert!(staging_is_empty(&staging));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_unstaged_source_failure_leaves_partial_file() -> Result<()> {
+        let root = tempfile::tempdir().unwrap();
+        let op = operator(root.path(), None);
+        op.write("short", "abc").await?;
+        op.write("out", "original").await?;
+
+        let err = op
+            .write("out", (op.reader("short").await?, 0..4))
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(err.is_permanent());
+        assert_eq!(std::fs::read(root.path().join("out")).unwrap(), b"abc");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_write_source_failure_discards_staged_file() -> Result<()> {
+        let root = tempfile::tempdir().unwrap();
+        let staging = root.path().join("staging");
+        let op = operator(root.path(), Some(&staging));
+        op.write("short", "abc").await?;
+        let err = op
+            .write("out", (op.reader("short").await?, 0..4))
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(err.is_permanent());
+        assert!(!root.path().join("out").exists());
+        assert!(staging_is_empty(&staging));
+
+        op.write("out", "original").await?;
+        let err = op
+            .write("out", (op.reader("missing").await?, 0..1))
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::NotFound);
+        assert!(err.is_permanent());
+        assert_eq!(std::fs::read(root.path().join("out")).unwrap(), b"original");
+        assert!(staging_is_empty(&staging));
+        Ok(())
     }
 
     #[tokio::test]

@@ -797,7 +797,35 @@ class IOTest < ActiveSupport::TestCase
         assert_equal "old", op.read("existing")
         assert_raise(ArgumentError) { op.open("existing", mode: mode) { flunk "unexpected writer" } }
         assert_equal "old", op.read("existing")
+
+        text = +"w:UTF-8"
+        mutable_mode = Object.new
+        mutable_mode.define_singleton_method(:to_str) { text }
+        flags = Object.new
+        flags.define_singleton_method(:to_int) do
+          text.clear
+          0
+        end
+        assert_raise(ArgumentError) do
+          op.open("existing", mode: mutable_mode, flags: flags) { flunk "unexpected writer" }
+        end
+        assert_equal "old", op.read("existing")
       end
+    end
+
+    test "#open tries to_int only on the original mode on #{service}" do
+      op = (service == "fs") ? @op : OpenDal::Operator.new("memory", {})
+      op.write("existing", "old")
+      text = Class.new(String) do
+        def to_int = File::WRONLY | File::TRUNC
+      end.new("r")
+      mode = Object.new
+      mode.define_singleton_method(:to_str) { text }
+
+      op.open("existing", mode) { |io| assert_equal "old", io.read }
+      assert_equal "old", op.read("existing")
+      op.open("existing", text) { |io| io.write("new") }
+      assert_equal "new", op.read("existing")
     end
   end
 

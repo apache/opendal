@@ -339,17 +339,23 @@ impl Io {
         if mode.is_nil() {
             mode = kwargs.delete(*MODE)?;
         }
-        if !mode.is_nil()
-            && Integer::from_value(mode).is_none()
-            && RString::from_value(mode).is_none()
-        {
+        let mut has_mode_encoding = false;
+        if !mode.is_nil() && Integer::from_value(mode).is_none() {
             mode = match mode
                 .check_funcall::<_, _, Value>(*TO_INT, ())
                 .transpose()?
                 .and_then(Integer::from_value)
             {
                 Some(flags) => flags.as_value(),
-                None => RString::try_convert(mode)?.as_value(),
+                None => {
+                    // A to_str result may itself implement to_int, and option callbacks
+                    // can mutate it. Give Ruby a plain String with the same bytes and encoding.
+                    let text = RString::try_convert(mode)?;
+                    let bytes = text.to_bytes();
+                    has_mode_encoding = bytes.contains(&b':');
+                    ruby.enc_str_new(bytes, RbEncoding::from(text.enc_get()))
+                        .as_value()
+                }
             };
         }
         let (_open_flags, fmode, encoding) =
@@ -371,8 +377,6 @@ impl Io {
         // converter state, stateful encodings (such as `w:UTF-16` BOM emission)
         // and multi-call decorators would silently corrupt output.
         // TODO: support explicit `:ENCODING` modes and streaming transcoding.
-        let has_mode_encoding =
-            RString::from_value(mode).is_some_and(|s| s.to_bytes().contains(&b':'));
         let has_encoding_kwarg = !kwargs.is_empty()
             && UNSUPPORTED_ENCODING_OPTION_KEYS
                 .iter()

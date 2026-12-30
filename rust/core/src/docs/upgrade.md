@@ -249,11 +249,16 @@ of `/` without a version selector clears a configured directory in place. It
 buffers all direct child paths before deleting them. If the configured root is
 the root of the Azure file system, `azdls` returns `Unsupported`.
 
-The `dropbox`, `gdrive`, and `hf3fs` services reject root deletion. On these
-services, delete named children individually. On `opfs`, recursively deleting `/`
-clears the contents of the origin root or configured subdirectory and preserves
-the root directory itself. Non-recursive deletion of a configured subdirectory
-root returns `Unsupported`.
+The `dropbox` and `hf3fs` services reject root deletion. On these services,
+delete named children individually.
+
+On `opfs`, recursively deleting `/` clears the contents of the origin root or
+configured subdirectory and preserves the root directory itself. Non-recursive
+deletion of a configured subdirectory root returns `Unsupported`.
+
+When `gdrive` uses a folder as its configured root, recursively deleting `/`
+moves the folder's children to the trash and keeps the folder. Clearing the
+root of My Drive or a shared drive returns `Unsupported`.
 
 For `opendal::Operator`, enable recursion on `delete_with`.
 

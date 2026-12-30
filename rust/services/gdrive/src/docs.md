@@ -106,6 +106,11 @@ require the Contributor role or higher. Delete, rename, and copy onto an
 existing path move items or send them to the trash, which requires the Content
 manager role or higher.
 
+When `root` names a folder, `delete_with("/").recursive(true)` moves its
+children to the trash and preserves the folder. Clearing My Drive or a shared
+drive at its top level and non-recursive deletion of `"/"` return
+`ErrorKind::Unsupported`.
+
 ## Example
 
 ### Via Builder

@@ -277,11 +277,36 @@ TEST(OptionsTest, StatOptionsErrorsStartWithErrorKind) {
 }
 
 TEST(OptionsTest, DeleteOptionsPositionalInitializerReachesBridge) {
-  // Every member in the order `data_structure.hpp` declared them before
-  // `DeleteOptions` was generated.
+  // Intentionally omit all five conditions to check the two-member initializer.
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic error "-Wmissing-field-initializers"
+#endif
+  const opendal::DeleteOptions positional{"version", true};
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+  const auto partial = opendal::utils::ToFfiOptions(positional);
+  EXPECT_TRUE(partial.version.has_value);
+  EXPECT_EQ(std::string(partial.version.value), "version");
+  EXPECT_TRUE(partial.recursive);
+  EXPECT_FALSE(partial.if_match.has_value);
+  EXPECT_FALSE(partial.if_none_match.has_value);
+  EXPECT_FALSE(partial.if_version_match.has_value);
+  EXPECT_FALSE(partial.if_version_not_match.has_value);
+  EXPECT_FALSE(partial.if_not_changed.has_value);
+
+  opendal::Metadata snapshot;
+  snapshot.version = "snap-v1";
+  snapshot.etag = "W/\"weak-etag\"";
   const opendal::DeleteOptions options{
       /*version=*/"version",
       /*recursive=*/true,
+      /*if_match=*/"\"match\"",
+      /*if_none_match=*/"\"none-match\"",
+      /*if_version_match=*/"v1",
+      /*if_version_not_match=*/"v2",
+      /*if_not_changed=*/snapshot,
   };
 
   const auto ffi = opendal::utils::ToFfiOptions(options);
@@ -289,18 +314,42 @@ TEST(OptionsTest, DeleteOptionsPositionalInitializerReachesBridge) {
   EXPECT_TRUE(ffi.version.has_value);
   EXPECT_EQ(std::string(ffi.version.value), "version");
   EXPECT_TRUE(ffi.recursive);
+  EXPECT_TRUE(ffi.if_match.has_value);
+  EXPECT_EQ(std::string(ffi.if_match.value), "\"match\"");
+  EXPECT_TRUE(ffi.if_none_match.has_value);
+  EXPECT_EQ(std::string(ffi.if_none_match.value), "\"none-match\"");
+  EXPECT_TRUE(ffi.if_version_match.has_value);
+  EXPECT_EQ(std::string(ffi.if_version_match.value), "v1");
+  EXPECT_TRUE(ffi.if_version_not_match.has_value);
+  EXPECT_EQ(std::string(ffi.if_version_not_match.value), "v2");
+  EXPECT_TRUE(ffi.if_not_changed.has_value);
+  EXPECT_TRUE(ffi.if_not_changed.version.has_value);
+  EXPECT_EQ(std::string(ffi.if_not_changed.version.value), "snap-v1");
+  EXPECT_TRUE(ffi.if_not_changed.etag.has_value);
+  EXPECT_EQ(std::string(ffi.if_not_changed.etag.value), "W/\"weak-etag\"");
 }
 
 TEST(OptionsTest, DeleteOptionsStructuredBindingsKeepMemberOrder) {
   opendal::DeleteOptions options;
-  auto &[version, recursive] = options;
+  auto &[version, recursive, if_match, if_none_match, if_version_match,
+         if_version_not_match, if_not_changed] = options;
 
   static_assert(
-      std::is_same_v<std::tuple<decltype(version), decltype(recursive)>,
-                     std::tuple<OptionalString, bool>>);
+      std::is_same_v<
+          std::tuple<decltype(version), decltype(recursive), decltype(if_match),
+                     decltype(if_none_match), decltype(if_version_match),
+                     decltype(if_version_not_match), decltype(if_not_changed)>,
+          std::tuple<OptionalString, bool, OptionalString, OptionalString,
+                     OptionalString, OptionalString,
+                     std::optional<opendal::Metadata>>>);
 
   EXPECT_EQ(&version, &options.version);
   EXPECT_EQ(&recursive, &options.recursive);
+  EXPECT_EQ(&if_match, &options.if_match);
+  EXPECT_EQ(&if_none_match, &options.if_none_match);
+  EXPECT_EQ(&if_version_match, &options.if_version_match);
+  EXPECT_EQ(&if_version_not_match, &options.if_version_not_match);
+  EXPECT_EQ(&if_not_changed, &options.if_not_changed);
 }
 
 TEST(OptionsTest, DefaultDeleteOptionsReachBridgeAbsent) {
@@ -310,6 +359,13 @@ TEST(OptionsTest, DefaultDeleteOptionsReachBridgeAbsent) {
 
   EXPECT_FALSE(ffi.version.has_value);
   EXPECT_FALSE(ffi.recursive);
+  EXPECT_FALSE(ffi.if_match.has_value);
+  EXPECT_FALSE(ffi.if_none_match.has_value);
+  EXPECT_FALSE(ffi.if_version_match.has_value);
+  EXPECT_FALSE(ffi.if_version_not_match.has_value);
+  EXPECT_FALSE(ffi.if_not_changed.has_value);
+  EXPECT_FALSE(ffi.if_not_changed.version.has_value);
+  EXPECT_FALSE(ffi.if_not_changed.etag.has_value);
 }
 
 TEST(OptionsTest, DeleteOptionsRecursiveScopesOnMemory) {
@@ -352,6 +408,56 @@ TEST(OptionsTest, DeleteOptionsRecursiveScopesOnMemory) {
   EXPECT_TRUE(op.Exists("ab/z"));
 }
 
+namespace {
+
+template <typename Remover>
+void ExpectDeleteConditionErrorsOnMemory(Remover &remover, const char *path) {
+  const auto check = [&](const char *condition,
+                         const opendal::DeleteOptions &options,
+                         const char *kind) {
+    EXPECT_THAT(
+        [&] { remover.Remove(path, options); },
+        ::testing::ThrowsMessage<std::exception>(::testing::StartsWith(kind)))
+        << condition;
+  };
+
+  opendal::DeleteOptions match;
+  match.if_match = "\"etag\"";
+  check("if_match", match, "Unsupported");
+
+  opendal::DeleteOptions none_match;
+  none_match.if_none_match = "\"etag\"";
+  check("if_none_match", none_match, "Unsupported");
+
+  opendal::DeleteOptions version_match;
+  version_match.if_version_match = "v1";
+  check("if_version_match", version_match, "Unsupported");
+
+  opendal::DeleteOptions version_not_match;
+  version_not_match.if_version_not_match = "v1";
+  check("if_version_not_match", version_not_match, "Unsupported");
+
+  opendal::DeleteOptions unchanged;
+  unchanged.if_not_changed = opendal::Metadata{};
+  check("empty snapshot", unchanged, "ConfigInvalid");
+  unchanged.if_not_changed->etag = "W/\"weak\"";
+  check("weak ETag", unchanged, "ConfigInvalid");
+  unchanged.if_not_changed->etag = "\"etag\"";
+  check("strong ETag", unchanged, "Unsupported");
+  unchanged.if_not_changed->etag.reset();
+  unchanged.if_not_changed->version = "v1";
+  check("version", unchanged, "Unsupported");
+
+  // Core rejects conflicting equality conditions before checking capabilities.
+  match.if_not_changed = opendal::Metadata{};
+  match.if_not_changed->etag = "\"other\"";
+  check("conflicting if_match", match, "ConditionNotMatch");
+  unchanged.if_version_match = "v2";
+  check("conflicting if_version_match", unchanged, "ConditionNotMatch");
+}
+
+}  // namespace
+
 TEST(OptionsTest, DeleteOptionsErrorsStartWithErrorKind) {
   using ::testing::AllOf;
   using ::testing::HasSubstr;
@@ -382,6 +488,9 @@ TEST(OptionsTest, DeleteOptionsErrorsStartWithErrorKind) {
         << path;
   }
   EXPECT_TRUE(op.Exists("delete_errors"));
+
+  ExpectDeleteConditionErrorsOnMemory(op, "delete_errors");
+  EXPECT_EQ(op.Read("delete_errors"), "hello");
 }
 
 TEST(OptionsTest, ReadOptionsPositionalInitializerReachesBridge) {
@@ -1023,9 +1132,11 @@ TEST(OptionsTest, ReaderOptionsStatNeedsStatCapabilityOnFs) {
               ThrowsMessage<std::exception>(StartsWith("ConditionNotMatch")));
 }
 
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic error "-Wmissing-field-initializers"
+#endif
 TEST(OptionsTest, WriteOptionsPositionalInitializerReachesBridge) {
-  // Every member in the order `data_structure.hpp` declared them before
-  // `WriteOptions` was generated.
   const opendal::WriteOptions options{
       /*append=*/true,
       /*cache_control=*/"cache_control",
@@ -1070,13 +1181,46 @@ TEST(OptionsTest, WriteOptionsPositionalInitializerReachesBridge) {
   EXPECT_EQ(ffi.concurrent, std::size_t{4});
   EXPECT_TRUE(ffi.chunk.has_value);
   EXPECT_EQ(ffi.chunk.value, std::size_t{16});
+  EXPECT_EQ(options.checksum, std::nullopt);
+  EXPECT_FALSE(ffi.checksum.has_value);
+}
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+
+TEST(OptionsTest, WriteOptionsChecksumFollowsChunk) {
+  const opendal::Checksum checksum{"crc32c", {0xff, 0x00, 0x01, 0x80}};
+  const opendal::WriteOptions options{
+      /*append=*/false,
+      /*cache_control=*/{},
+      /*content_type=*/{},
+      /*content_disposition=*/{},
+      /*content_encoding=*/{},
+      /*user_metadata=*/{},
+      /*if_match=*/{},
+      /*if_none_match=*/{},
+      /*if_not_exists=*/false,
+      /*concurrent=*/1,
+      /*chunk=*/16,
+      /*checksum=*/opendal::WriteChecksum::Expected(checksum),
+  };
+
+  const auto ffi = opendal::utils::ToFfiOptions(options);
+  ASSERT_TRUE(ffi.chunk.has_value);
+  EXPECT_EQ(ffi.chunk.value, std::size_t{16});
+  ASSERT_TRUE(ffi.checksum.has_value);
+  EXPECT_EQ(ffi.checksum.kind, 2);
+  EXPECT_EQ(std::string(ffi.checksum.algorithm), checksum.algorithm);
+  EXPECT_EQ(std::vector<std::uint8_t>(ffi.checksum.digest.begin(),
+                                      ffi.checksum.digest.end()),
+            checksum.digest);
 }
 
 TEST(OptionsTest, WriteOptionsStructuredBindingsKeepMemberOrder) {
   opendal::WriteOptions options;
   auto &[append, cache_control, content_type, content_disposition,
          content_encoding, user_metadata, if_match, if_none_match,
-         if_not_exists, concurrent, chunk] = options;
+         if_not_exists, concurrent, chunk, checksum] = options;
 
   static_assert(
       std::is_same_v<
@@ -1085,13 +1229,14 @@ TEST(OptionsTest, WriteOptionsStructuredBindingsKeepMemberOrder) {
                      decltype(content_encoding), decltype(user_metadata),
                      decltype(if_match), decltype(if_none_match),
                      decltype(if_not_exists), decltype(concurrent),
-                     decltype(chunk)>,
+                     decltype(chunk), decltype(checksum)>,
           std::tuple<
               bool, OptionalString, OptionalString, OptionalString,
               OptionalString,
               std::optional<std::unordered_map<std::string, std::string>>,
               OptionalString, OptionalString, bool, std::size_t,
-              std::optional<std::size_t>>>);
+              std::optional<std::size_t>,
+              std::optional<opendal::WriteChecksum>>>);
 
   EXPECT_EQ(&append, &options.append);
   EXPECT_EQ(&cache_control, &options.cache_control);
@@ -1104,6 +1249,7 @@ TEST(OptionsTest, WriteOptionsStructuredBindingsKeepMemberOrder) {
   EXPECT_EQ(&if_not_exists, &options.if_not_exists);
   EXPECT_EQ(&concurrent, &options.concurrent);
   EXPECT_EQ(&chunk, &options.chunk);
+  EXPECT_EQ(&checksum, &options.checksum);
 }
 
 TEST(OptionsTest, DefaultWriteOptionsReachBridgeAbsent) {
@@ -1123,6 +1269,37 @@ TEST(OptionsTest, DefaultWriteOptionsReachBridgeAbsent) {
   EXPECT_FALSE(ffi.if_not_exists);
   EXPECT_EQ(ffi.concurrent, std::size_t{0});
   EXPECT_FALSE(ffi.chunk.has_value);
+  EXPECT_EQ(options.checksum, std::nullopt);
+  EXPECT_FALSE(ffi.checksum.has_value);
+}
+
+TEST(OptionsTest, WriteChecksumErrorsOnMemory) {
+  using opendal::WriteChecksum;
+  using ::testing::StartsWith;
+  using ::testing::ThrowsMessage;
+
+  opendal::Operator op("memory");
+  ASSERT_FALSE(op.Info().write_with_checksum);
+  const std::pair<WriteChecksum, const char *> cases[] = {
+      {WriteChecksum::Any(), "Unsupported"},
+      {WriteChecksum::Algorithm("crc32c"), "Unsupported"},
+      {WriteChecksum::Expected("crc32c", {0xe3, 0x06, 0x92, 0x83}),
+       "Unsupported"},
+      {WriteChecksum::Algorithm("bogus"), "ConfigInvalid"},
+      {WriteChecksum::Algorithm("\xff"), "ConfigInvalid"},
+      {WriteChecksum::Expected("crc32c", {1, 2}), "ConfigInvalid"},
+      {WriteChecksum{static_cast<WriteChecksum::Type>(3), {}, {}},
+       "ConfigInvalid"},
+  };
+  for (const auto &[checksum, kind] : cases) {
+    SCOPED_TRACE(checksum.algorithm);
+    opendal::WriteOptions options;
+    options.checksum = checksum;
+    const auto error = ThrowsMessage<std::exception>(StartsWith(kind));
+    EXPECT_THAT([&] { op.Write("checksum", "123456789", options); }, error);
+    EXPECT_THAT([&] { op.GetWriter("checksum", options); }, error);
+  }
+  EXPECT_FALSE(op.Exists("checksum"));
 }
 
 TEST(OptionsTest, WriteOptionsSucceedOnMemory) {
@@ -1643,6 +1820,10 @@ TEST(OptionsTest, DeleterRemoveOptionsRecursiveAndUnsupportedOnMemory) {
                   AllOf(StartsWith("Unsupported"),
                         HasSubstr("with the arguments version."))));
   EXPECT_TRUE(op.Exists("ab/z"));
+
+  ExpectDeleteConditionErrorsOnMemory(deleter, "ab/z");
+  deleter.Close();
+  EXPECT_EQ(op.Read("ab/z"), "z");
 
   deleter.Remove("ab/z");
   deleter.Close();

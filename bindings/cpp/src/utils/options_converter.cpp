@@ -100,6 +100,22 @@ ffi::options::FfiBytesRange ToFfiBytesRange(const ReadRange &range) {
                                      range.start, range.end};
 }
 
+ffi::options::OptionalWriteChecksum ToFfiOptionalWriteChecksum(
+    const std::optional<WriteChecksum> &value) {
+  if (!value.has_value()) {
+    return {};
+  }
+  rust::Vec<std::uint8_t> digest;
+  digest.reserve(value->digest.size());
+  for (auto byte : value->digest) {
+    digest.push_back(byte);
+  }
+  // Invalid UTF-8 cannot match an ASCII name. Let Rust report ConfigInvalid.
+  return ffi::options::OptionalWriteChecksum{
+      true, static_cast<std::uint8_t>(value->type),
+      rust::String::lossy(value->algorithm), std::move(digest)};
+}
+
 ffi::options::OptionalMetadataCondition ToFfiOptionalMetadataCondition(
     const std::optional<Metadata> &value) {
   if (!value.has_value()) {
@@ -146,6 +162,11 @@ ffi::options::FfiDeleteOptions ToFfiOptions(const DeleteOptions &options) {
   return ffi::options::FfiDeleteOptions{
       ToFfiOptionalString(options.version),
       options.recursive,
+      ToFfiOptionalString(options.if_match),
+      ToFfiOptionalString(options.if_none_match),
+      ToFfiOptionalString(options.if_version_match),
+      ToFfiOptionalString(options.if_version_not_match),
+      ToFfiOptionalMetadataCondition(options.if_not_changed),
   };
 }
 
@@ -193,6 +214,7 @@ ffi::options::FfiWriteOptions ToFfiOptions(const WriteOptions &options) {
       options.if_not_exists,
       options.concurrent,
       ToFfiOptionalUsize(options.chunk),
+      ToFfiOptionalWriteChecksum(options.checksum),
   };
 }
 

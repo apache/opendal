@@ -34,15 +34,15 @@ all-features = true
 [features]
 # Explicitly enable AWS-LC (`reqsign-crypto-aws-lc-rs`) on native targets.
 aws-lc = ["dep:reqsign-crypto-aws-lc-rs"]
-# Signing services select the Reqsign integration for their protocol.
-azure = ["service"]
 # Default signing crypto provider:
 # - Native (`not(target_arch = "wasm32")`): AWS-LC (`reqsign-crypto-aws-lc-rs`),
 #   matching `reqwest`'s default Rustls crypto provider.
-# - Wasm (`target_arch = "wasm32"`): RustCrypto via `reqsign/default-crypto`,
-#   selecting only the algorithms required by enabled signing services.
-default-crypto = ["dep:reqsign-crypto-aws-lc-rs", "reqsign?/default-crypto"]
-google = ["service"]
+# - Wasm (`target_arch = "wasm32"`): RustCrypto via `reqsign/default-crypto`.
+default-crypto = [
+  "dep:reqsign-crypto-aws-lc-rs",
+  "dep:reqsign",
+  "reqsign?/default-crypto",
+]
 # Explicitly enable RustCrypto (`reqsign-crypto-rustcrypto`) with RSA, P-256,
 # and AES-GCM on supported targets.
 rustcrypto = [
@@ -51,7 +51,6 @@ rustcrypto = [
   "reqsign-crypto-rustcrypto/p256",
   "reqsign-crypto-rustcrypto/rsa",
 ]
-service = ["dep:reqsign"]
 
 [dependencies]
 anyhow = { version = "1.0.100", features = ["std"] }

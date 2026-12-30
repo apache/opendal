@@ -48,9 +48,10 @@ operator.
 
 For split crates, replace `opendal_core::reqsign_core` with
 `opendal_reqsign::reqsign_core`. The new crate provides the former
-`opendal-core/reqsign` support without any features. Move the other
-`reqsign-*` features from `opendal-core` to `opendal-reqsign` and drop the
-prefix. For example, use `opendal-reqsign/aws-lc` for AWS-LC on native targets
+`opendal-core/reqsign` support without any features and only exposes provider
+features (`default-crypto`, `aws-lc`, and `rustcrypto`); service-specific
+`reqsign-*` features (`reqsign-service`, `reqsign-azure`, `reqsign-google`) are
+removed. For example, use `opendal-reqsign/aws-lc` for AWS-LC on native targets
 or `opendal-reqsign/rustcrypto` for RustCrypto.
 
 Service authors should replace `raw::reqsign_context()` with

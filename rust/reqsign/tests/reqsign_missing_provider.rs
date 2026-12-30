@@ -22,10 +22,7 @@
     ),
     all(
         target_arch = "wasm32",
-        any(
-            feature = "rustcrypto",
-            all(feature = "default-crypto", feature = "service")
-        )
+        any(feature = "default-crypto", feature = "rustcrypto")
     )
 )))]
 

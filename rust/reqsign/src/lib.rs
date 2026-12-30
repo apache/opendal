@@ -61,10 +61,7 @@ pub fn context() -> Context {
         ),
         all(
             target_arch = "wasm32",
-            any(
-                feature = "rustcrypto",
-                all(feature = "default-crypto", feature = "service")
-            )
+            any(feature = "default-crypto", feature = "rustcrypto")
         )
     ))]
     let ctx = if reqsign_core::crypto::get_default().is_none() {
@@ -98,8 +95,7 @@ fn bind_default_crypto(ctx: Context) -> Context {
 #[cfg(all(
     target_arch = "wasm32",
     not(feature = "rustcrypto"),
-    feature = "default-crypto",
-    feature = "service"
+    feature = "default-crypto"
 ))]
 fn bind_default_crypto(ctx: Context) -> Context {
     ctx.with_crypto(reqsign::RustCryptoProvider::new())
@@ -114,10 +110,7 @@ fn bind_default_crypto(ctx: Context) -> Context {
         ),
         all(
             target_arch = "wasm32",
-            any(
-                feature = "rustcrypto",
-                all(feature = "default-crypto", feature = "service")
-            )
+            any(feature = "default-crypto", feature = "rustcrypto")
         )
     )
 ))]

@@ -91,6 +91,7 @@ impl Builder for CompfsBuilder {
                 .with_write_can_multi(true)
                 .with_create_dir(true)
                 .with_delete(true)
+                .with_delete_with_recursive(true)
                 .with_list(true)
                 .with_copy(true)
                 .with_rename(true)

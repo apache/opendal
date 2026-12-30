@@ -15,11 +15,18 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use super::core::*;
 use opendal_core::raw::*;
 use opendal_core::*;
+
+// Win32 `FILE_ATTRIBUTE_DIRECTORY`: set on directories, directory symlinks,
+// and NTFS junctions/mount points, all of which must be removed via
+// `remove_dir` (`RemoveDirectoryW`) rather than `remove_file`.
+#[cfg(windows)]
+const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
 
 pub struct CompfsDeleter {
     core: Arc<CompfsCore>,
@@ -29,29 +36,98 @@ impl CompfsDeleter {
     pub fn new(core: Arc<CompfsCore>) -> Self {
         Self { core }
     }
+
+    async fn clear_root(&self) -> Result<()> {
+        let root = self.core.root.clone();
+        self.core
+            .exec_blocking(move || clear_dir_children(&root))
+            .await?
+    }
+}
+
+fn remove_entry_recursive(path: &Path, is_dir: bool, is_dir_entry: bool) -> Result<()> {
+    let result = if is_dir {
+        std::fs::remove_dir_all(path)
+    } else if is_dir_entry {
+        std::fs::remove_dir(path)
+    } else {
+        std::fs::remove_file(path)
+    };
+    match result {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        result => result.map_err(new_std_io_error),
+    }
+}
+
+fn clear_dir_children(root: &Path) -> Result<()> {
+    let entries = match std::fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(new_std_io_error(err)),
+    };
+
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(new_std_io_error(err)),
+        };
+        let child_path = entry.path();
+
+        #[cfg(windows)]
+        let (is_dir, is_dir_entry) = {
+            use std::os::windows::fs::{FileTypeExt, MetadataExt};
+
+            let meta = match std::fs::symlink_metadata(&child_path) {
+                Ok(meta) => meta,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(err) => return Err(new_std_io_error(err)),
+            };
+            let file_type = meta.file_type();
+            let is_dir = file_type.is_dir();
+            let is_dir_entry = is_dir
+                || file_type.is_symlink_dir()
+                || (meta.file_attributes() & FILE_ATTRIBUTE_DIRECTORY) != 0;
+            (is_dir, is_dir_entry)
+        };
+
+        #[cfg(not(windows))]
+        let (is_dir, is_dir_entry) = {
+            let file_type = match entry.file_type() {
+                Ok(file_type) => file_type,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(err) => return Err(new_std_io_error(err)),
+            };
+            let is_dir = file_type.is_dir();
+            (is_dir, is_dir)
+        };
+
+        remove_entry_recursive(&child_path, is_dir, is_dir_entry)?;
+    }
+
+    Ok(())
 }
 
 impl oio::OneShotDelete for CompfsDeleter {
-    async fn delete_once(&self, path: String, _: OpDelete) -> Result<()> {
+    async fn delete_once(&self, path: String, args: OpDelete) -> Result<()> {
         let is_dir_path = path.ends_with('/');
         let path = self.core.prepare_path(&path)?;
         if path == self.core.root {
-            return Ok(());
+            if !args.recursive() {
+                return Ok(());
+            }
+
+            return self.clear_root().await;
         }
 
-        let remove_as_dir = {
+        let (is_dir, is_dir_entry) = {
             #[cfg(windows)]
             let (is_dir, is_symlink, is_dir_entry) = {
                 use std::os::windows::fs::{FileTypeExt, MetadataExt};
 
-                // Win32 `FILE_ATTRIBUTE_DIRECTORY`: set on directories, directory
-                // symlinks, and NTFS junctions/mount points, all of which must be
-                // removed via `remove_dir` (`RemoveDirectoryW`) rather than
-                // `remove_file`. We query `std::fs::symlink_metadata` directly
-                // because `compio::fs::FileType::from(std::fs::FileType)` drops
+                // We query `std::fs::symlink_metadata` directly because
+                // `compio::fs::FileType::from(std::fs::FileType)` drops
                 // Windows' `is_symlink_dir()` bit.
-                const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
-
                 let meta = match self
                     .core
                     .exec_blocking({
@@ -136,10 +212,20 @@ impl oio::OneShotDelete for CompfsDeleter {
                 }
             }
 
-            is_dir_entry
+            (is_dir, is_dir_entry)
         };
 
-        let result = if remove_as_dir {
+        if is_dir && args.recursive() {
+            return self
+                .core
+                .exec_blocking(move || match std::fs::remove_dir_all(&path) {
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                    result => result.map_err(new_std_io_error),
+                })
+                .await?;
+        }
+
+        let result = if is_dir_entry {
             self.core
                 .exec(move || async move { compio::fs::remove_dir(path).await })
                 .await
@@ -382,9 +468,13 @@ mod tests {
         let sibling = temp_dir.path().join("sibling.txt");
         std::fs::write(&sibling, "keep").unwrap();
 
-        let op = Operator::new(crate::Compfs::default().root(root.to_str().unwrap()))
-            .unwrap()
-            .layer(opendal_core::layers::SimulateLayer::default());
+        let service = crate::Compfs::default()
+            .root(root.to_str().unwrap())
+            .build()
+            .unwrap();
+        let op = Operator::from_parts(OperationContext::default(), Arc::new(service));
+        assert!(op.info().capability().delete_with_recursive());
+
         op.write("file.txt", "hello").await.unwrap();
         op.create_dir("empty_dir/").await.unwrap();
         op.write("nested/dir/deep.txt", "deep").await.unwrap();
@@ -406,5 +496,176 @@ mod tests {
         // Subsequent operations continue working cleanly.
         op.write("after.txt", "ok").await.unwrap();
         assert_eq!(op.read("after.txt").await.unwrap().to_bytes(), "ok");
+    }
+
+    #[tokio::test]
+    async fn test_delete_recursive_nested_dir_boundaries_and_errors() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let root = temp_dir.path();
+        let service = crate::Compfs::default()
+            .root(root.to_str().unwrap())
+            .build()
+            .unwrap();
+        let op = Operator::from_parts(OperationContext::default(), Arc::new(service));
+
+        // Missing paths are idempotent no-ops.
+        for missing in ["missing", "missing/", "missing/child", "missing/child/"] {
+            op.delete_with(missing).recursive(true).await.unwrap();
+        }
+
+        // Recursive delete on both "d/" and "d" removes descendants and preserves sibling prefixes.
+        for target in ["d/", "d"] {
+            op.write("d/a.txt", "a").await.unwrap();
+            op.write("d/sub/b.txt", "b").await.unwrap();
+            op.write("d0/keep.txt", "k0").await.unwrap();
+            op.write("dd/keep.txt", "kd").await.unwrap();
+            op.write("d-foo", "kf").await.unwrap();
+
+            op.delete_with(target).recursive(true).await.unwrap();
+
+            assert!(!op.exists("d/a.txt").await.unwrap(), "{target}");
+            assert!(!op.exists("d/sub/b.txt").await.unwrap(), "{target}");
+            assert!(!op.exists("d/").await.unwrap(), "{target}");
+            assert!(op.exists("d0/keep.txt").await.unwrap(), "{target}");
+            assert!(op.exists("dd/keep.txt").await.unwrap(), "{target}");
+            assert!(op.exists("d-foo").await.unwrap(), "{target}");
+        }
+
+        // Directory path on a regular file is rejected even with recursive(true).
+        op.write("file.txt", "hello").await.unwrap();
+        let err = op
+            .delete_with("file.txt/")
+            .recursive(true)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::NotADirectory, "{err:?}");
+        assert!(!err.is_temporary(), "{err:?}");
+
+        // File-ancestor paths return NotADirectory and preserve the ancestor file.
+        for child in ["file.txt/child", "file.txt/child/", "file.txt/a/b"] {
+            let err = op.delete_with(child).recursive(true).await.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::NotADirectory, "{child}: {err:?}");
+            assert!(!err.is_temporary(), "{child}: {err:?}");
+            #[cfg(windows)]
+            {
+                use std::error::Error as _;
+                let source = err
+                    .source()
+                    .and_then(|s| s.downcast_ref::<std::io::Error>())
+                    .expect("original OS error should be preserved as direct source");
+                assert!(source.raw_os_error().is_some(), "{child}: {source:?}");
+            }
+        }
+        assert!(op.exists("file.txt").await.unwrap());
+
+        // Non-trailing-slash recursive delete removes a regular file cleanly.
+        op.delete_with("file.txt").recursive(true).await.unwrap();
+        assert!(!op.exists("file.txt").await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn test_delete_root_recursive_missing_root_is_no_op() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let root = temp_dir.path().join("root");
+        let op = Operator::new(crate::Compfs::default().root(root.to_str().unwrap())).unwrap();
+
+        std::fs::remove_dir(&root).unwrap();
+        op.delete_with("/").recursive(true).await.unwrap();
+        assert!(!root.exists());
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn test_delete_recursive_junction_unlinks_link_and_preserves_target() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let root = temp_dir.path().join("root");
+        let external = temp_dir.path().join("external");
+        std::fs::create_dir_all(&external).unwrap();
+        std::fs::write(external.join("keep.txt"), b"keep").unwrap();
+
+        let op = Operator::new(crate::Compfs::default().root(root.to_str().unwrap())).unwrap();
+
+        let mk_junction = |link: &std::path::Path, target: &std::path::Path| {
+            let status = std::process::Command::new("cmd")
+                .args([
+                    "/C",
+                    "mklink",
+                    "/J",
+                    link.to_str().unwrap(),
+                    target.to_str().unwrap(),
+                ])
+                .output()
+                .unwrap();
+            assert!(
+                status.status.success(),
+                "mklink /J failed: {}",
+                String::from_utf8_lossy(&status.stderr)
+            );
+        };
+
+        for path in ["linkdir", "linkdir/"] {
+            let link = root.join("linkdir");
+            mk_junction(&link, &external);
+
+            op.delete_with(path).recursive(true).await.unwrap();
+            assert_eq!(
+                std::fs::symlink_metadata(&link).unwrap_err().kind(),
+                std::io::ErrorKind::NotFound,
+                "{path} should unlink junction"
+            );
+            assert_eq!(std::fs::read(external.join("keep.txt")).unwrap(), b"keep");
+        }
+
+        // Root recursive delete must also unlink junctions without touching targets.
+        mk_junction(&root.join("ext_link"), &external);
+        std::fs::create_dir(root.join("dir")).unwrap();
+        for i in 0..4 {
+            mk_junction(&root.join(format!("link{i}")), &root.join("dir"));
+        }
+        op.write("file.txt", "hello").await.unwrap();
+
+        op.delete_with("/").recursive(true).await.unwrap();
+        assert!(root.is_dir(), "configured root directory must be preserved");
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+        assert_eq!(std::fs::read(external.join("keep.txt")).unwrap(), b"keep");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_delete_root_recursive_unlinks_dir_symlink_without_touching_target() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let root = temp_dir.path().join("root");
+        let external = temp_dir.path().join("external");
+        std::fs::create_dir_all(&external).unwrap();
+        std::fs::write(external.join("keep.txt"), "keep").unwrap();
+
+        let op = Operator::new(crate::Compfs::default().root(root.to_str().unwrap())).unwrap();
+        for path in ["linkdir", "linkdir/"] {
+            std::os::unix::fs::symlink(&external, root.join("linkdir")).unwrap();
+            op.delete_with(path).recursive(true).await.unwrap();
+            assert_eq!(
+                std::fs::symlink_metadata(root.join("linkdir"))
+                    .unwrap_err()
+                    .kind(),
+                std::io::ErrorKind::NotFound
+            );
+            assert!(external.join("keep.txt").exists());
+        }
+
+        std::os::unix::fs::symlink(&external, root.join("link")).unwrap();
+        std::fs::create_dir(root.join("dir")).unwrap();
+        for i in 0..8 {
+            std::os::unix::fs::symlink("dir", root.join(format!("link{i}"))).unwrap();
+        }
+        op.write("file.txt", "hello").await.unwrap();
+
+        op.delete_with("/").recursive(true).await.unwrap();
+
+        assert!(root.is_dir(), "configured root directory must be preserved");
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+        assert!(
+            external.join("keep.txt").exists(),
+            "symlink target must remain intact"
+        );
     }
 }

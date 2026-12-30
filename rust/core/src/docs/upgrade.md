@@ -205,9 +205,13 @@ and version selectors with `Unsupported`. To target a particular file version
 or check a condition, delete the named file directly.
 
 Native recursive delete implementations must preserve the configured root or
-reject `/` with `Unsupported`. The `azdls`, `dropbox`, `gdrive`, and `hf3fs`
-services reject root deletion. `opfs` rejects it for custom roots. On these
-services, delete named children individually.
+reject `/` with `Unsupported`. With `azdls`, an unconditional recursive delete
+of `/` without a version selector clears a configured directory in place. It
+buffers all direct child paths before deleting them. If the configured root is
+the root of the Azure file system, `azdls` returns `Unsupported`.
+
+The `dropbox`, `gdrive`, and `hf3fs` services reject root deletion. `opfs`
+rejects it for custom roots. On these services, delete named children individually.
 
 For `opendal::Operator`, enable recursion on `delete_with`.
 

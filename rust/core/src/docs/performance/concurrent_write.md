@@ -71,7 +71,8 @@ destination.write_with("backup.bin", (reader, 0..size))
 # }
 ```
 
-WebDAV uses one PUT and ignores these two tuning options for reader input.
+WebDAV and remoteStorage use one PUT for reader input and ignore `chunk`
+and `concurrent`.
 The write side retains stream buffers per active request. Account separately
 for source prefetch, read concurrency, and layers that cache whole objects.
 Use separate concurrency limit pools so uploads waiting for reads cannot

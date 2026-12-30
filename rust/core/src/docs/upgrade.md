@@ -16,6 +16,11 @@ the service alone no longer activates the facade's fallback. Enable `services-s3
 or `reqsign-rustcrypto` on `opendal`, enable `opendal-reqsign/rustcrypto`, or call
 `opendal_reqsign::reqsign_core::crypto::install_default` before building the operator.
 
+If your Aliyun Drive build previously left `opendal-core/reqsign` disabled
+(for example, the standalone service or `--no-default-features --features services-aliyun-drive`),
+handle `ConfigInvalid` instead of `Unexpected` when Reqsign rejects a malformed
+access token locally during signing. Server response handling is unchanged.
+
 For split crates, replace `opendal_core::reqsign_core` with
 `opendal_reqsign::reqsign_core`. The new crate provides the former
 `opendal-core/reqsign` support without any features. Move the other

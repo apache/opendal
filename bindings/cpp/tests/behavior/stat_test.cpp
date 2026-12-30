@@ -75,9 +75,7 @@ OPENDAL_TEST_F(StatBehaviorTest, StatWithIfVersionMatch) {
 
   op_.Write(path, "v1-payload");
   auto meta1 = op_.Stat(path);
-  if (!meta1.Version().has_value()) {
-    GTEST_SKIP() << "Stat metadata lacks version";
-  }
+  ASSERT_TRUE(meta1.Version().has_value()) << "Stat metadata must have version";
   const std::string version1 = *meta1.Version();
 
   opendal::StatOptions match_v1;
@@ -92,11 +90,13 @@ OPENDAL_TEST_F(StatBehaviorTest, StatWithIfVersionMatch) {
 
   op_.Write(path, "v2-payload-longer");
   auto meta2 = op_.Stat(path);
-  if (meta2.Version().has_value() && *meta2.Version() != version1) {
-    EXPECT_THAT([&] { op_.Stat(path, match_v1); },
-                ::testing::ThrowsMessage<std::exception>(
-                    ::testing::StartsWith("ConditionNotMatch")));
-  }
+  ASSERT_TRUE(meta2.Version().has_value())
+      << "Overwritten stat metadata must have version";
+  ASSERT_NE(*meta2.Version(), version1)
+      << "Overwrite must produce a new object version";
+  EXPECT_THAT([&] { op_.Stat(path, match_v1); },
+              ::testing::ThrowsMessage<std::exception>(
+                  ::testing::StartsWith("ConditionNotMatch")));
 }
 
 OPENDAL_TEST_F(StatBehaviorTest, StatWithIfVersionNotMatch) {
@@ -112,9 +112,7 @@ OPENDAL_TEST_F(StatBehaviorTest, StatWithIfVersionNotMatch) {
 
   op_.Write(path, "v1-payload");
   auto meta1 = op_.Stat(path);
-  if (!meta1.Version().has_value()) {
-    GTEST_SKIP() << "Stat metadata lacks version";
-  }
+  ASSERT_TRUE(meta1.Version().has_value()) << "Stat metadata must have version";
   const std::string version1 = *meta1.Version();
 
   opendal::StatOptions not_v1;
@@ -129,11 +127,13 @@ OPENDAL_TEST_F(StatBehaviorTest, StatWithIfVersionNotMatch) {
 
   op_.Write(path, "v2-payload-longer");
   auto meta2 = op_.Stat(path);
-  if (meta2.Version().has_value() && *meta2.Version() != version1) {
-    auto updated = op_.Stat(path, not_v1);
-    EXPECT_EQ(updated.ContentLength(), 17U);
-    EXPECT_EQ(updated.Version(), meta2.Version());
-  }
+  ASSERT_TRUE(meta2.Version().has_value())
+      << "Overwritten stat metadata must have version";
+  ASSERT_NE(*meta2.Version(), version1)
+      << "Overwrite must produce a new object version";
+  auto updated = op_.Stat(path, not_v1);
+  EXPECT_EQ(updated.ContentLength(), 17U);
+  EXPECT_EQ(updated.Version(), meta2.Version());
 }
 
 OPENDAL_TEST_F(StatBehaviorTest, StatWithChecksumHint) {

@@ -99,8 +99,9 @@ if (const auto& checksum = metadata.Checksum()) {
 - `if_version_match` and `if_version_not_match` require
   `opendal::Capability::stat_with_if_version_match` and
   `opendal::Capability::stat_with_if_version_not_match` respectively;
-  unsupported services fail with `Unsupported` and mismatched versions fail
-  with `ConditionNotMatch`.
+  unsupported services fail with `Unsupported`. An existing file that fails
+  either condition returns `ConditionNotMatch`. A missing file returns
+  `NotFound`.
 - `checksum` defaults to `false` and hints that the service should return
   full-file checksum metadata when available without reading object data.
 
